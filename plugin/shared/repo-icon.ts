@@ -15,24 +15,23 @@
  * root. A directory anywhere in the path — a parent as much as the final
  * component — swapped for a link in any window before that resolution is
  * therefore outside the root and refused rather than followed out of the
- * repository. A platform that exposes no view of an open file's path binds
- * the descriptor's device and inode to those of the path resolved inside the
- * root before the open instead, which a swap can only redirect to another
- * file. The open is nonblocking, so a FIFO put in the path's place is
- * refused by its descriptor's type rather than waited on. Reads are capped
- * at 64 KiB and checked to be valid SVG markup or PNG bytes, so an
- * unconfigured or broken path never breaks a tick and can never exfiltrate
- * files outside the repository.
+ * repository. A platform that exposes no view of an open file's path cannot
+ * establish that the descriptor's file is inside the root, so it reads no
+ * icon rather than authorizing the read from a path resolved before the
+ * open, which a swap can redirect to a file outside. The open is
+ * nonblocking, so a FIFO put in the path's place is refused by its
+ * descriptor's type rather than waited on. Reads are capped at 64 KiB and
+ * checked to be valid SVG markup or PNG bytes, so an unconfigured or broken
+ * path never breaks a tick and can never exfiltrate files outside the
+ * repository.
  */
 import {
   closeSync,
   constants,
   fstatSync,
-  lstatSync,
   openSync,
   readSync,
   realpathSync,
-  type Stats,
 } from "node:fs";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isMapping } from "./config-layers.ts";
@@ -127,14 +126,12 @@ function isInsideRoot(rootReal: string, fileReal: string): boolean {
 interface ContainedCandidate {
   rootReal: string;
   fileReal: string;
-  /** The identity the contained path had before the open. */
-  stat: Stats;
 }
 
 /**
- * The candidate's real path inside the root, refused here when it is absent,
- * outside, not a regular file or too large — the cheap refusal ahead of the
- * open, whose containment the read re-establishes.
+ * The candidate's real path inside the root, refused here when it is absent
+ * or outside — the refusal ahead of the open, whose containment the read
+ * re-establishes from the descriptor.
  */
 function resolveContainedFile(
   repoRoot: string,
@@ -144,11 +141,7 @@ function resolveContainedFile(
   if (rootReal === null) return null;
   const fileReal = realPath(resolve(repoRoot, candidate));
   if (fileReal === null || !isInsideRoot(rootReal, fileReal)) return null;
-  const stat = attempt("stat", "cannot stat icon", () => lstatSync(fileReal));
-  if (!stat.ok || !stat.value.isFile()) return null;
-  return stat.value.size > 0 && stat.value.size <= MAX_REPO_ICON_BYTES
-    ? { rootReal, fileReal, stat: stat.value }
-    : null;
+  return { rootReal, fileReal };
 }
 
 /**
@@ -156,7 +149,8 @@ function resolveContainedFile(
  * place since the containment above resolved `fileReal`, and without waiting
  * for a writer where the path now names a FIFO, or `null`. A link that took
  * a parent component's place is followed here and refused by the check after
- * the open, which resolves the descriptor's own file.
+ * the open, which resolves the descriptor's own file or refuses where the
+ * platform exposes no view of it.
  */
 function openContained(fileReal: string): number | null {
   const attempted = attempt("open", "cannot open icon", () =>
@@ -186,29 +180,21 @@ function descriptorPath(fd: number): string | null {
 
 /**
  * Whether the open descriptor is the regular file inside `rootReal` that the
- * containment above decided on, within the size bound — authorized while it
- * is open, never by a pathname resolved after the open. Where the platform
- * resolves a descriptor's own path, that path must be inside the root. Where
- * it exposes no such view, the descriptor's device and inode must be the
- * ones the contained path had before the open: a swap can redirect that
- * path only to another or an outside file, never to the descriptor's file,
- * so the read stays bound to the file that was verified inside.
+ * containment above decided on, within the size bound — authorized by the
+ * file the descriptor refers to, never by a pathname resolved after the
+ * open. Where the platform exposes no view of an open file's path, there is
+ * no way to establish that the descriptor's file is inside the root, so the
+ * read is refused rather than authorized from a path resolved before the
+ * open, which a swap can redirect to a file outside.
  */
 function stillOneRegularFile(
   opened: ReturnType<typeof fstatSync>,
   rootReal: string,
-  candidate: ContainedCandidate,
-  fd: number,
+  fromDescriptor: string | null,
 ): boolean {
   if (!opened.isFile() || opened.size <= 0) return false;
   if (opened.size > MAX_REPO_ICON_BYTES) return false;
-  const fromDescriptor = descriptorPath(fd);
-  if (fromDescriptor !== null) return isInsideRoot(rootReal, fromDescriptor);
-  return (
-    candidate.stat.isFile() &&
-    candidate.stat.dev === opened.dev &&
-    candidate.stat.ino === opened.ino
-  );
+  return fromDescriptor !== null && isInsideRoot(rootReal, fromDescriptor);
 }
 
 /**
@@ -244,7 +230,8 @@ function readContainedBytes(
   if (fd === null) return null;
   try {
     hooks.afterOpen?.(candidate.fileReal);
-    return stillOneRegularFile(fstatSync(fd), candidate.rootReal, candidate, fd)
+    const view = (hooks.descriptorPath ?? descriptorPath)(fd);
+    return stillOneRegularFile(fstatSync(fd), candidate.rootReal, view)
       ? readBounded(fd)
       : null;
   } catch {
@@ -266,16 +253,21 @@ function iconMime(ext: ".svg" | ".png", bytes: Uint8Array): string | null {
  * path's place inside that window. `afterOpen` is for tests too: it runs
  * after the open and before the check, so a test can put the path back where
  * it was and show that the read is still decided on the descriptor.
+ * `descriptorPath` is for tests too: it stands in for the platform's view of
+ * an open file's path, which a test answers `null` to for a platform that
+ * exposes none.
  */
 export interface RepoIconReadHooks {
   beforeOpen?: (fileReal: string) => void;
   afterOpen?: (fileReal: string) => void;
+  descriptorPath?: (fd: number) => string | null;
 }
 
 /**
  * Read a single icon file at `candidate` under `repoRoot` and encode it as a
  * bounded base64 `data:` address, or return `null` when absent, outside the
- * repo, oversized, or not a valid SVG/PNG image.
+ * repo, oversized, not a valid SVG/PNG image, or where the platform exposes
+ * no view of an open file's path.
  */
 export function readRepoIconFile(
   repoRoot: string,

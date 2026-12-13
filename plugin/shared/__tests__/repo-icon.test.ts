@@ -209,9 +209,7 @@ describe("resolveRepoIcon", () => {
   test.skipIf(process.platform === "win32")(
     "refuses the outside path an open descriptor names, even when the file is also linked inside the root",
     () => {
-      // Windows exposes no view of an open file's path, so the read is bound
-      // by the file's identity there instead; this pins the descriptor view
-      // where the platform has one.
+      // This pins the descriptor's own path where the platform exposes one.
       const repo = tempRepo();
       const outside = tempRepo();
       const secret = join(outside, "favicon.svg");
@@ -233,6 +231,35 @@ describe("resolveRepoIcon", () => {
       expect(uri).toBeNull();
     },
   );
+
+  test("refuses where the platform exposes no view of an open file's path", () => {
+    const repo = tempRepo();
+    const outside = tempRepo();
+    writeFileSync(join(outside, "favicon.svg"), VALID_SVG);
+    mkdirSync(join(repo, "public"));
+    writeFileSync(join(repo, "public", "favicon.svg"), VALID_SVG);
+
+    // The containment cannot be established without the descriptor's own
+    // path, so even a regular icon the resolution accepted is refused
+    // rather than authorized from the path resolved before the open.
+    expect(
+      readRepoIconFile(repo, "public/favicon.svg", {
+        descriptorPath: () => null,
+      }),
+    ).toBeNull();
+
+    // A parent swapped for an outside link in the window between the
+    // containment resolution and the open is therefore not followed out.
+    const uri = readRepoIconFile(repo, "public/favicon.svg", {
+      beforeOpen: () => {
+        renameSync(join(repo, "public"), join(repo, "hidden"));
+        symlinkSync(outside, join(repo, "public"));
+      },
+      descriptorPath: () => null,
+    });
+
+    expect(uri).toBeNull();
+  });
 
   test.skipIf(process.platform === "win32")(
     "refuses a FIFO put in the path's place before the open, without waiting for a writer",

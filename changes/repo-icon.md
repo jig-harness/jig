@@ -2,7 +2,7 @@
 release: minor
 ---
 
-Repositories now carry a visual icon that the dispatch dashboard and hub auto-detect and display beside repository names wherever one is available: cards, repository rows, repository filter chips and enrolled hub hosts. A repository without a usable icon shows none, and the chips fall back to a branch glyph on small screens or beyond the desktop chip limit.
+Repositories now carry a visual icon that the dispatch dashboard and hub auto-detect and display beside repository names wherever one is available: cards, repository rows, repository filter chips and enrolled hub hosts. A repository without a usable icon shows none, and the chips fall back to a branch glyph on small screens or beyond the desktop chip limit. An icon is read only within the repository's own root, decided on the open file itself, so a host whose platform exposes no view of that file reads no icon rather than trusting a path a swapped link can redirect.
 
 ### Added
 
