@@ -33,6 +33,7 @@
  */
 import { attempt } from "../outcome.ts";
 import { isoFromMs, parseMs } from "../time.ts";
+import { CodexLineage } from "./codex-lineage.ts";
 import type { QuotaReading, SessionTelemetry, TimedUsage } from "./port.ts";
 import {
   addToModel,
@@ -315,37 +316,6 @@ function codexQuota(value: unknown, atMs: number): QuotaReading | null {
     plan: typeof plan === "string" && PLAN.test(plan) ? plan : null,
     windows,
   };
-}
-
-/** A Codex session id: a UUID. */
-const CODEX_SESSION =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-function sessionId(value: unknown): string | null {
-  const id = typeof value === "string" ? value.toLowerCase() : null;
-  return id !== null && CODEX_SESSION.test(id) ? id : null;
-}
-
-/**
- * Which session a Codex rollout belongs to, from its `session_meta`
- * records: the first names the rollout's own session, and a subagent's
- * names the session it was started from in `session_id` (the root of its
- * tree) or in a later record that carries the parent's own id.
- */
-class CodexLineage {
-  private own: string | null = null;
-  parent: string | null = null;
-  meta(payload: Line): void {
-    const id = sessionId(payload.id);
-    if (this.own === null) {
-      this.own = id;
-      const root = sessionId(payload.session_id);
-      if (root !== null && root !== id) this.parent = root;
-      return;
-    }
-    if (this.parent === null && id !== null && id !== this.own)
-      this.parent = id;
-  }
 }
 
 /** The kind of Codex record a line holds, read from its text before it is parsed; `null` for one the reader skips. */

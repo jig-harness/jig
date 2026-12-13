@@ -404,6 +404,19 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.410.0] - 2026-12-13
+
+### Added
+
+- Dispatched pass usage rows (`pass_usage` in the dispatch state database, described in [RECORDS.md](plugin/RECORDS.md)) now record the plugin release (`release`), an optional skill variant identifier (`skill_variant`), the assigned [route](GLOSSARY.md) (`route_agent`, `route_tier`, `route_model`, `route_effort`), and for pickups whether implementation ran in a subagent (`delegation` and `delegated_role`, reported via the closing report's optional `delegation` field or recorded as `unknown` when unreported). Existing state databases migrate additively, keeping earlier rows unchanged. **Consumer action:** none.
+- Codex pass usage now discovers child subagent rollouts linked by `session_meta`, counts their tokens once in the pass totals and `subagent_tokens`, and splits them by recorded role in `subagent_roles`. Harnesses that expose no subagent transcripts keep empty subagent counts rather than zero. **Consumer action:** none.
+
+### Fixed
+
+- Dispatched pass usage now records the model the pass's own session transcript actually ran on in `pass_usage.model`, keeping it empty when the session transcript names no model instead of filling it in from the assigned route or from a subagent's transcript.
+- Dispatched pass usage now leaves every route field empty unless routing actually derived a route, and still records a pickup usage row as delegation `unknown` when its closing report remains unreadable after the bounded settlement retries.
+- Subagent role names containing spaces, characters outside `[\w.:@/-]`, control characters, or more than 100 characters are now normalized to bounded, printable, deterministic role keys instead of being grouped under `unknown`. Only subagents with no recorded role, unreadable metadata, or a role literally named `unknown` are counted under `unknown`.
+
 ## [0.409.6] - 2026-12-13
 
 ### Changed
@@ -14849,7 +14862,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.6...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.410.0...HEAD
+[0.410.0]: https://github.com/jig-harness/jig/compare/v0.409.6...v0.410.0
 [0.409.6]: https://github.com/jig-harness/jig/compare/v0.409.5...v0.409.6
 [0.409.5]: https://github.com/jig-harness/jig/compare/v0.409.4...v0.409.5
 [0.409.4]: https://github.com/jig-harness/jig/compare/v0.409.3...v0.409.4
