@@ -3039,7 +3039,9 @@ The profile is the host's own file. Jig reads it failing closed, as it
 reads the host's other host-local declarations
 ([ADR-0028](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)):
 it refuses a path that is not a regular file, a file Git tracks in any
-working tree it lies in (a nested one's or an outer one's), and a file, or a directory above it up to the filesystem
+working tree it lies in (a nested one's or an outer one's), a file beneath a
+`.git` entry Git cannot open (a broken nested repository, whose index might
+track it), and a file, or a directory above it up to the filesystem
 root, that anyone but the reader's user or `root` owns or that its group
 or everyone may write. Each symbolic link on the way to the file is held
 to the same rules, and Git must not track it either, so a link in a
@@ -3850,6 +3852,9 @@ is resolved to its real file, and the reader refuses:
   in a directory someone else may write, whether the file is there or not;
 - anything that is not a regular file;
 - a file Git tracks in any working tree it lies in, a nested or an outer one;
+- a file beneath a `.git` entry Git cannot open, such as a nested repository
+  whose link to its Git directory is broken: its index might track the file,
+  so the refusal names that entry;
 - a file, or a directory above it up to the filesystem root, that someone
   other than the reader's user or `root` owns, or that its group or everyone
   may write (a sticky directory such as `/tmp` included).

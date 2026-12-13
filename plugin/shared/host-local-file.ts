@@ -487,7 +487,8 @@ function askWorkingTree(
     return {
       problem: `${realPath} is tracked by Git; a host's own declarations are never committed`,
     };
-  if (notARepository(listed)) return pastNoRepository(dir, realPath);
+  if (notARepository(listed))
+    return { problem: pastNoRepository(dir, realPath) };
   if (listed.error !== undefined || listed.status !== 1)
     return { problem: gitUnsure(realPath, listed) };
   const top = runGit(program, env, dir, ["rev-parse", "--show-toplevel"]);
@@ -499,27 +500,24 @@ function askWorkingTree(
 }
 
 /**
- * Where to ask next when Git finds no repository at `dir`. A `.git` entry Git
- * could not open (a nested repository whose link to its Git directory is
- * broken, or one beyond a filesystem boundary Git stops at) does not end the
- * search: a working tree around it can still track the path.
+ * Why `realPath` is refused when Git finds no repository at `dir`, or `null`
+ * when no `.git` entry lies at or above it. A `.git` entry Git could not open
+ * (a nested repository whose link to its Git directory is broken, or one
+ * beyond a filesystem boundary Git stops at) may hold an index that tracks
+ * the path, so the check fails closed on it rather than reading past it.
  */
-function pastNoRepository(dir: string, realPath: string): TreeAnswer {
+function pastNoRepository(dir: string, realPath: string): string | null {
   for (let at = dir; ; ) {
     const marker = join(at, ".git");
     try {
       lstatSync(marker);
-      if (at !== dir) return { above: at };
-      const above = dirname(at);
-      return above === at ? { problem: null } : { above };
+      return `${marker} is a Git entry Git cannot open, so Git cannot say whether ${realPath} is committed`;
     } catch (error) {
       if (code(error) !== "ENOENT")
-        return {
-          problem: `${marker} cannot be inspected, so Git cannot say whether ${realPath} is committed`,
-        };
+        return `${marker} cannot be inspected, so Git cannot say whether ${realPath} is committed`;
     }
     const up = dirname(at);
-    if (up === at) return { problem: null };
+    if (up === at) return null;
     at = up;
   }
 }

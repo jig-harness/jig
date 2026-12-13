@@ -225,7 +225,28 @@ localTest(
     writeFileSync(join(nested, ".git"), "gitdir: /nonexistent\n");
     const read = readBriefProfile(profile);
     expect(read.ok).toBe(false);
-    if (!read.ok) expect(read.failure.reason).toContain("tracked by Git");
+    if (!read.ok)
+      expect(read.failure.reason).toContain(
+        `${join(nested, ".git")} is a Git entry Git cannot open`,
+      );
+  },
+);
+
+localTest(
+  "refuses a profile inside a broken repository no outer checkout tracks it in",
+  () => {
+    const dir = makeHomeDir();
+    const broken = join(dir, "broken");
+    mkdirSync(broken, { recursive: true });
+    chmodSync(broken, 0o700);
+    const profile = writeProfile(broken, "profile.md", "guidance\n");
+    writeFileSync(join(broken, ".git"), "gitdir: /nonexistent\n");
+    const read = readBriefProfile(profile);
+    expect(read.ok).toBe(false);
+    if (!read.ok)
+      expect(read.failure.reason).toContain(
+        `${join(broken, ".git")} is a Git entry Git cannot open`,
+      );
   },
 );
 
