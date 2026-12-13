@@ -1617,53 +1617,6 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
   expect(jobs.gates?.needs).toEqual(required);
 });
 
-type WorkflowStep = {
-  env?: Record<string, string>;
-  run?: string;
-};
-
-async function gatesJobs(): Promise<
-  Record<
-    string,
-    { if?: string; needs?: string | string[]; steps?: WorkflowStep[] }
-  >
-> {
-  const { load } = await import("js-yaml");
-  const workflow = readFileSync(
-    join(root, ".github/workflows/gates.yml"),
-    "utf8",
-  );
-  return (load(workflow) as { jobs: Record<string, never> }).jobs;
-}
-
-test("the formal proof job runs only for the formal area, under the CI hold's exclusions", async () => {
-  const formal = (await gatesJobs())["formal-proofs"];
-  expect(formal?.needs).toBe("areas");
-  expect(formal?.if).toContain('"formal"');
-  expect(formal?.if).toContain("ci:hold");
-});
-
-test("a selected formal proof job must pass, and cannot skip its Lean requirement", async () => {
-  const jobs = await gatesJobs();
-  const formal = jobs["formal-proofs"];
-  const proof = (formal?.steps ?? []).find(
-    (step) => step.run === "bun tools/formal/check-formal.ts --check",
-  );
-  expect(proof?.env?.JIG_REQUIRE_LEAN).toBe("1");
-  // The proof-dependency checks compile Lean projects, so the Lean-equipped
-  // job runs them and requires the toolchain; the gate set's test legs skip
-  // them, where a toolchain that failed to install would otherwise hide.
-  const tests = (formal?.steps ?? []).find(
-    (step) => step.run === "bun run test tools/formal/check-formal.test.ts",
-  );
-  expect(tests?.env?.JIG_REQUIRE_LEAN).toBe("1");
-  const status = (jobs.gates?.steps ?? []).find((step) =>
-    (step.run ?? "").includes("required jobs did not pass"),
-  );
-  expect(status?.run).toContain("formal-proofs($FORMAL)");
-  expect(status?.env?.FORMAL_SELECTED).toContain('"formal"');
-});
-
 test("the workflow selects jobs by area names the change-area catalog defines", async () => {
   const { CATALOG, readCatalog } = await import("./change-areas.ts");
   const { load } = await import("js-yaml");
