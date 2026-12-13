@@ -1,6 +1,7 @@
 ---
 name: plan-epic
-description: "Order an epic's sub-issues, write each dependency as a native blocks relation and the epic's execution plan; re-run when the epic changes; sweep ranks epics by plan health. Not for filing or splitting (file-issue), batching (work-batch) or starting a child (do-item)."
+description: "Order an epic's sub-issues, write native blocks relations and the execution plan, or sweep epics by plan health. Not for filing or splitting (file-issue), batching (work-batch), or starting a child (do-item)."
+disable-model-invocation: true
 argument-hint: "<epic-key> | sweep"
 allowed-tools: "Read Grep Glob Write Bash(bun *) AskUserQuestion"
 ---

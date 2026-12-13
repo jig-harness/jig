@@ -1,6 +1,6 @@
 ---
 name: priorities
-description: "Change what a repository or host declares as priorities: validate a priorities/v1 record, prepare a record change as a pull request plan, or a host weights or individual priorities change as a local diff, show how the dispatcher's shortlist would move, or run the progress review. Never starts work or edits tracker Priority. Not for starting work (use do-item) or commanding stations (use operator)."
+description: "Validate or update a repository priorities/v1 record or host lane weights, preview dispatcher shortlist changes, or run a progress review. Never starts work (do-item) or commands stations (operator)."
 argument-hint: "[validate | weights | shortlist | review | the change you want]"
 disable-model-invocation: true
 ---

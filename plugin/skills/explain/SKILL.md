@@ -1,6 +1,6 @@
 ---
 name: explain
-description: "Write a sourced how-it-works explainer sheet: when someone must understand how a part of the system works today, render the explanation as a cited, dated HTML sheet plus markdown, for a decision, a review or onboarding."
+description: "Write a cited, dated how-it-works explainer sheet (HTML + Markdown) for a decision, review, or onboarding when someone must understand current system behaviour."
 argument-hint: "<what to explain> [<issue-key> it serves]"
 allowed-tools:
   - Read
