@@ -1,14 +1,13 @@
 /** Record CI retries and charged repairs in the state mirrored to the drive ledger. */
 import type { Report } from "../finish-round-report.ts";
-import { run, tsArgv } from "../proc.ts";
-import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 export async function recordCiAttempt(
   pr: string,
   action: "rerun" | "repair",
   detail: string,
 ): Promise<boolean> {
-  const result = await run(tsArgv(driveState, ["record-event", pr]), {
+  const result = await runDriveState(["record-event", pr], {
     stdin: JSON.stringify({ kind: "ci", cause: `${action}: ${detail}` }),
     stderr: "pipe",
     timeoutSec: 60,

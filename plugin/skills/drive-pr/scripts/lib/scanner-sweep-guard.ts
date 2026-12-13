@@ -1,5 +1,3 @@
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   alertNumberOf,
   isCodeScanningLogin,
@@ -7,18 +5,10 @@ import {
 } from "../../../resolve-review-comments/scripts/lib/code-scanning.ts";
 import { swallow } from "../../../../shared/errors.ts";
 import { isTransparentFollowUp } from "./bot-confirmation.ts";
+import { writeCliStdout } from "./cli.ts";
+import { runResolveThread } from "./rrc-scripts.ts";
 import { hasLeaveOpenMarker, qualifyingOutcome } from "./outcome.ts";
-import { ghCall, run, tsArgv } from "./proc.ts";
-
-const resolveThread = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "..",
-  "resolve-review-comments",
-  "scripts",
-  "resolve-thread.ts",
-);
+import { ghCall } from "./proc.ts";
 
 /** The alert states that let a code-scanning thread close, per outcome. */
 const SETTLED_STATES: Record<"declined" | "moot", ReadonlySet<string>> = {
@@ -316,7 +306,7 @@ export async function resolveHeldUnlessAlertOpen(
     );
     return { code: 0, stdout: "false\n" };
   }
-  return run(tsArgv(resolveThread, [threadId]), {
+  return runResolveThread([threadId], {
     timeoutSec,
     stderr: "inherit",
   });
@@ -367,10 +357,10 @@ export async function resolveDeclinedThread(
     );
     return { code: 0, exit: 4 };
   }
-  const resolved = await run(tsArgv(resolveThread, [threadId]), {
+  const resolved = await runResolveThread([threadId], {
     timeoutSec,
-    stdout: "inherit",
     stderr: "inherit",
   });
+  if (resolved.stdout !== "") writeCliStdout(resolved.stdout);
   return { code: resolved.code, exit: 0 };
 }

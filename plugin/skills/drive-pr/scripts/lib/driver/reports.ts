@@ -1,14 +1,11 @@
 /** Render stop reports and verify the final worktree without changing round accounting. */
 import {
   readTimeoutEnv,
-  run,
-  tsArgv,
   git,
   gitCallTimeoutSeconds,
   unconcludedGitOpMarker,
 } from "./../proc.ts";
-
-import { loopMetrics } from "./paths.ts";
+import { runLoopMetrics } from "../in-process-scripts.ts";
 
 /**
  * The loop-economy block a drive prints when it stops: rounds,
@@ -34,7 +31,7 @@ export async function loopEconomy(pr: string): Promise<string> {
   // variable: a malformed deadline there refuses an announcement, and here it
   // would refuse a decoration. Fall back to the documented default instead.
   const read = readTimeoutEnv("DRIVE_PR_HELPER_TIMEOUT", 120);
-  const r = await run(tsArgv(loopMetrics, [pr]), {
+  const r = await runLoopMetrics([pr], {
     timeoutSec: read.ok ? read.seconds : 120,
     stderr: "ignore",
   });
@@ -51,7 +48,7 @@ export async function loopEconomy(pr: string): Promise<string> {
  */
 export async function severityWarnings(pr: string): Promise<string> {
   const read = readTimeoutEnv("DRIVE_PR_HELPER_TIMEOUT", 120);
-  const r = await run(tsArgv(loopMetrics, [pr, "--severity-warnings"]), {
+  const r = await runLoopMetrics([pr, "--severity-warnings"], {
     timeoutSec: read.ok ? read.seconds : 120,
     stderr: "ignore",
   });

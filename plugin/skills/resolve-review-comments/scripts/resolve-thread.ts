@@ -11,7 +11,7 @@
  * never resolve a thread with no audit trail.
  */
 
-import { runMain } from "../../../shared/cli.ts";
+import { printCliErr, runMain, writeCliStdout } from "../../../shared/cli.ts";
 import { ghOrExit } from "./lib/gh.ts";
 import { assertThreadPrOpen } from "./lib/thread-liveness.ts";
 import { assertResolutionReply } from "./lib/resolution-reply.ts";
@@ -20,16 +20,18 @@ import { assertResolutionReply } from "./lib/resolution-reply.ts";
 // side effect is a MUTATION, so importing it — the pattern the rest of this
 // family supports for its pure helpers — would resolve a thread for real.
 // See the sibling note in unresolve-thread.ts.
-async function main(): Promise<number> {
-  const threadId = process.argv[2] ?? "";
+export async function executeResolveThread(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  const threadId = argv[0] ?? "";
   if (threadId === "") {
-    console.error("usage: resolve-thread.ts <thread-node-id>");
+    printCliErr("usage: resolve-thread.ts <thread-node-id>");
     return 2;
   }
 
   await assertResolutionReply(threadId);
   await assertThreadPrOpen("resolve-thread", threadId);
-  process.stdout.write(
+  writeCliStdout(
     await ghOrExit("resolve-thread", [
       "api",
       "graphql",
@@ -47,4 +49,4 @@ mutation($threadId:ID!){
   return 0;
 }
 
-if (import.meta.main) runMain("resolve-thread", main);
+if (import.meta.main) runMain("resolve-thread", () => executeResolveThread());

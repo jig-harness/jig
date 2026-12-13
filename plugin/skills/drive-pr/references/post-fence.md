@@ -1,5 +1,15 @@
 # The `POST` fence is an optional dependency
 
+## Contents
+
+- [Why an absent `drive-pr` may skip](#why-an-absent-drive-pr-may-skip)
+- [Why the fence is not vendored into `resolve-review-comments`](#why-the-fence-is-not-vendored-into-resolve-review-comments)
+- [Why the integration is not declared in a manifest](#why-the-integration-is-not-declared-in-a-manifest)
+- [The residual](#the-residual)
+- [What would change this decision](#what-would-change-this-decision)
+- [Note: a second cross-skill spawn exists, and it is NOT a fence](#note-a-second-cross-skill-spawn-exists-and-it-is-not-a-fence)
+- [Note: the existing parity copies have no drift gate](#note-the-existing-parity-copies-have-no-drift-gate)
+
 **Where the fence is installed**, no **outcome reply or summary-finding answer**
 reaches GitHub without first meeting the lease, so a pass whose lease another
 live session has taken over cannot get an irreversible `**accepted**` onto a

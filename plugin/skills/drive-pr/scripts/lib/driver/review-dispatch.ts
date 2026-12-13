@@ -36,11 +36,11 @@ import {
   withPassRound,
 } from "./pass-round.ts";
 
-import { run, tsArgv, helperTimeoutSeconds } from "./../proc.ts";
+import { helperTimeoutSeconds } from "./../proc.ts";
 
 import type { RunHandle } from "../proc.ts";
 
-import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { DRIVE_HELD_ELSEWHERE_EXIT } from "./../state/lease.ts";
 
@@ -271,8 +271,8 @@ export async function dispatchReviewPass(
     return await stopAtCeiling(context.circuit, "wall-clock", round, false);
   }
   context.passes += 1;
-  const bump = await run(
-    tsArgv(driveState, ["bump-attempt", context.pr, "--head", apiHead]),
+  const bump = await runDriveState(
+    ["bump-attempt", context.pr, "--head", apiHead],
     { stderr: "inherit" },
   );
   // A PR-wide refusal is not a persistence fault, and flattening it into
@@ -327,13 +327,8 @@ export async function dispatchReviewPass(
         ...(spawnDeadlineSec > 0 ? { timeoutSec: spawnDeadlineSec } : {}),
         onSpawn: (handle) => {
           passStartTicks = pendingPassStart(handle.pid);
-          passSpawnProgressStamp = run(
-            tsArgv(driveState, [
-              "progress",
-              context.pr,
-              "--phase",
-              "pass-spawned",
-            ]),
+          passSpawnProgressStamp = runDriveState(
+            ["progress", context.pr, "--phase", "pass-spawned"],
             { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
           ).then((progressStamp) => {
             if (progressStamp.code !== 0) {

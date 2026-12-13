@@ -1,8 +1,9 @@
 /** Record a quota park, and stop the drive on a wall it cannot sleep through: the review and repair passes' shared ending. */
-import { run, tsArgv, helperTimeoutSeconds } from "./../proc.ts";
+import { helperTimeoutSeconds } from "./../proc.ts";
 import { reportPassLeftovers } from "./restart.ts";
 import { QUOTA_PARKED_EXIT } from "./settings.ts";
 import { driveState, driveTs } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 import { armCommand, passBotsOnly } from "./rearm.ts";
 import {
   type AccountIdentity,
@@ -119,8 +120,8 @@ export async function recordQuotaPark(
   block: { vendor: string; window: string; resetAt: Temporal.Instant | null },
   account: string | null,
 ): Promise<void> {
-  const park = await run(
-    tsArgv(driveStatePath, [
+  const park = await runDriveState(
+    [
       "quota-park",
       pr,
       "--vendor",
@@ -130,11 +131,15 @@ export async function recordQuotaPark(
       ...(block.resetAt !== null ? ["--reset-at", isoOf(block.resetAt)] : []),
       // Whose wall it is: a re-arm from another account may pass it.
       ...(account !== null ? ["--account", account] : []),
-    ]),
+    ],
     // Deadlined per `references/consistency.md` — on the exiting
     // path an undeadlined hang would hold the drive's locks open
     // indefinitely at the one moment whose whole job is to release them.
-    { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
+    {
+      stderr: "inherit",
+      timeoutSec: helperTimeoutSeconds(),
+      scriptPath: driveStatePath,
+    },
   );
   if (park.code !== 0) {
     console.error(

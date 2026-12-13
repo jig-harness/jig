@@ -218,7 +218,7 @@ make, use the entry's term instead.
   tests, and prose instruction files.
 - **Vendoring** — copying external material into a repo so it remains
   available and stable regardless of the original's location or lifetime.
-- **MCP (Model Context Protocol)** — an open standard for connecting AI
+- <a id="mcp-model-context-protocol"></a>**MCP (Model Context Protocol)** — an open standard for connecting AI
   agents to external tools and data sources; an MCP server exposes a set of
   callable tools to any compatible agent runtime.
 
