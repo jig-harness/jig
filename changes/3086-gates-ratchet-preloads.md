@@ -18,15 +18,19 @@ Faster gate runs, quality ratchets, and test preloads.
   and file-text cache, and a per-command deadline; a fatal counter stops
   scheduling and settles every active worker before the temporary worktree
   is removed.
-- [M2 generated-artifact runner](../modules/M2-generated-artifact-freshness/reference/inventory/README.md):
+- [M2 generated-artifact runner](../modules/M2-generated-artifact-freshness/reference/inventory/README.md)
+  and [M3 catalog schema](../modules/M3-change-area-catalog/reference/catalog/README.md):
   a check runs concurrently only when every entry declaring it sets
   `parallel: true`; every other check keeps the serial declaration order and
-  live output, and a buffered output that lost its early bytes says so.
+  live output, a buffered output that lost its early bytes says so, and the
+  canonical schema names the field.
 - `scripts/test.ts`: `--timings` / `--update-timings` follow
   `JIG_TEST_TIMINGS` / `JIG_TEST_UPDATE_TIMINGS`, option values are never
-  read as flags, and a sharded run refuses the shared in-place update.
+  read as flags, and a sharded run refuses the shared in-place update, on the
+  command line as well as from the environment.
 - Test preloads: a worker that spawns no child skips process-table polling,
-  the teardown reap still runs once for an unrecorded launch, and applying a
-  Bun shell template no longer starts it.
+  creating a worker thread starts polling for the processes it spawns, the
+  teardown reap still runs once for an unrecorded launch, and applying a Bun
+  shell template no longer starts it.
 - `.config/change-areas.yaml`: narrower `ownTests` areas and pruned
   `site-sources` entries.

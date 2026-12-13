@@ -154,6 +154,20 @@ function observeShell(shell: ShellCallable): ShellCallable {
   });
 }
 
+/** Wrap a worker constructor: a worker thread may spawn through its own globals. */
+function observeWorker(creator: unknown): unknown {
+  if (typeof creator !== "function") return creator;
+  return new Proxy(creator as new (...args: unknown[]) => object, {
+    construct(target, args) {
+      // A worker's own `Bun.spawn` cannot be observed from this realm, so a
+      // created worker starts polling: this realm's captures read the whole
+      // process tree, including what the worker starts.
+      if (!fixtureObserverActive()) noteLaunch();
+      return Reflect.construct(target, args, target);
+    },
+  });
+}
+
 function installSpawnObserver(): void {
   if (activity.installed) return;
   activity.installed = true;
@@ -172,6 +186,14 @@ function installSpawnObserver(): void {
     return origSpawnSync(...args);
   }) as typeof Bun.spawnSync;
   Bun.$ = observeShell(Bun.$ as unknown as ShellCallable) as typeof Bun.$;
+  const globalsWithWorker = globalThis as { Worker?: unknown };
+  globalsWithWorker.Worker = observeWorker(globalsWithWorker.Worker);
+  try {
+    const workers = require("node:worker_threads") as { Worker?: unknown };
+    workers.Worker = observeWorker(workers.Worker);
+  } catch (error) {
+    swallow(error, "could not observe worker threads");
+  }
 }
 
 installSpawnObserver();

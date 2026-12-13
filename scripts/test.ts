@@ -42,6 +42,9 @@ import {
   withoutNightlyEnv,
 } from "./nightly/invocation.ts";
 
+/** A caller's argument this run cannot accept. */
+class InputError extends Error {}
+
 /** The fixed `bun test` arguments; the caller's extra ones follow them. */
 export const TEST_ARGS = ["test", "--timeout", "30000"];
 
@@ -129,6 +132,15 @@ export function timingsArgs(
 ): string[] {
   const end = extra.indexOf("--");
   const options = end < 0 ? extra : extra.slice(0, end);
+  // Every shard would rewrite the timing input another shard reads, so an
+  // explicit combination is refused rather than silently accepted.
+  if (
+    optionGiven(options, "--update-timings") &&
+    optionGiven(options, "--shard")
+  )
+    throw new InputError(
+      "bun run test refuses --update-timings with --shard: shards share the timing input",
+    );
   const hasTimings = optionGiven(options, "--timings");
   const raw = env[TIMINGS_ENV]?.trim() ?? "";
   const files = raw

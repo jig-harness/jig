@@ -127,13 +127,17 @@ test("JIG_TEST_TIMINGS and JIG_TEST_UPDATE_TIMINGS add --timings flags unless ca
       [UPDATE_TIMINGS_ENV]: "1",
     }),
   ).toEqual(["--timings=a.json", "--update-timings"]);
-  // A sharded run refuses the shared in-place update of its timing input.
+  // A sharded run refuses the shared in-place update of its timing input,
+  // and so does an explicit combination on the command line.
   expect(
     timingsArgs(["--shard=2/4"], {
       [TIMINGS_ENV]: "a.json",
       [UPDATE_TIMINGS_ENV]: "1",
     }),
   ).toEqual(["--timings=a.json"]);
+  expect(() =>
+    timingsArgs(["--shard=1/4", "--timings=a.json", "--update-timings"], {}),
+  ).toThrow(/refuses --update-timings with --shard/);
   expect(
     testCommand(["./website/"], "bun", "linux", {
       [TIMINGS_ENV]: "timings.json",
