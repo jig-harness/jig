@@ -954,14 +954,21 @@ a base head that does not read, leaves it unplaced for that tick.
 
 A person is told only once this machine's re-drive of that change leaves the
 ledger stopped `9`, whether the re-drive stopped so itself or ended without
-writing a stop of its own (a refusal at its attach, a crash), since nothing
-else drives the pull request until its head or its base moves. Any other exit
-it stops on reads as that exit's row says. A stuck conflict therefore costs one
-launch per base move, and the base moving is what makes it a new attempt, so
-there is no loop: a re-drive that changes nothing leaves the change as it was,
-and a change is never re-driven twice. A converged drive's re-drive is keyed on
-its head and whether it conflicts, so one that stops `9` gets one more attempt
-under this key: at most one launch more. The serialized areas' holds and a
+writing a stop of its own (a refusal at its attach, a crash). While the forge
+still reports the pull request conflicting, its re-drives are counted at its
+head across every base (`conflict-head.ts`), here, in another host's claims and
+in the conflict handoff alike: on a busy base branch every merge moves the
+base, and a conflict a re-drive could not settle would otherwise be re-driven
+after each one. So nothing else drives it until its head moves, the forge no
+longer reports it conflicting (a base that moved past the conflict), or a
+person's rearm request asks for one more drive. Any other exit it stops on
+reads as that exit's row says. A stuck conflict therefore costs the re-drives
+the repository allows at its head and no more, whichever of these stops it
+was re-driven for: a converged drive that now conflicts is keyed on the same
+pair, and its re-drive counts at that head as well. The conflict handoff
+counts this host's launch records only, so on several hosts it can hand off a
+conflict whose allowance another host already spent; that stop then goes to a
+person, as any spent one does. The serialized areas' holds and a
 person's `hold` label keep a re-drive off as they keep any re-arm, and a person's
 stop is never re-armed.
 
@@ -1030,11 +1037,11 @@ kill could not be witnessed never reads `15`: that driver keeps its locks and
 leaves its ledger running, so it is a silent drive (below). Exit `1` names a
 crash, a failed pass or an unreadable state, not a next step, and stays a
 person's, with one exception: while the pull request also conflicts with its
-base, the stop is re-driven once per pair of the pull request's head and its
+base, the stop is re-driven for the pair of the pull request's head and its
 base branch's head, the change a stop on a conflict is keyed on, so the
-drive's conflict-resolve round runs; either stop's re-drive at that pair
-counts, and a person is told once one leaves the drive stopped at the same
-pair. While the forge still computes whether it conflicts, the stop is
+drive's conflict-resolve round runs; while the pull request still conflicts,
+either stop's re-drive at that head counts, whatever its base, and a person
+is told once the re-drives allowed are spent. While the forge still computes whether it conflicts, the stop is
 unplaced for that tick.
 
 A needs-a-person stop whose pull request also conflicts with its base says so
@@ -3300,9 +3307,9 @@ One pull request each, in this order; each is usable on its own.
    change, it holds the re-drive while required checks run and refreshes
    the verified head and merge-ready claim once they pass. A change to
    the pull request's contribution or an unreadable proof re-arms it on
-   an admitted account. A conflict re-arms it once per pair of heads, as
-   for a drive that stopped `9`. A conflict that remains at that pair
-   goes to a person. Mergeability that the forge is still computing
+   an admitted account. A conflict re-arms it for its pair of heads, as
+   for a drive that stopped `9`. A conflict that remains at that head,
+   whatever its base, goes to a person once the re-drives allowed are spent. Mergeability that the forge is still computing
    leaves the pull request unplaced.
 8. **Admit Codex accounts.** The drive skill documents the Codex pass
    command beside Claude Code's, with the pass model read per vendor from

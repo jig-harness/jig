@@ -404,6 +404,19 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.417.1] - 2026-12-13
+
+### Fixed
+
+- `jig dispatch` no longer re-drives a pull request that stopped on a merge conflict (exit `9`, or a failure or a park while it conflicts) each time its base branch takes another merge. While the forge still reports the pull request conflicting, the re-drives [`dispatch.redrive.conflict`](plugin/CONFIGURATION.md#dispatch) allows are counted at its head commit across every base, for this host's launches, another host's claims and the conflict handoff alike; once they are spent the pull request goes to a person, who is told, not again for a base that moves (a standing notice still repeats at `dispatch.renotify_after`), until its head moves, the base clears the conflict, or a person asks for a rearm.
+
+## [0.417.0] - 2026-12-13
+
+### Changed
+
+- Marked the explicit-only `audit`, `capacity`, `design-brief-builder`, `orchestrate`, `plan-epic`, and `review-reflections` skills with `disable-model-invocation: true` (removing redundant `user-invocable: true` on `design-brief-builder`) so they stay invocable by `/jig:<name>` and routable via `/jig:jig` without consuming the always-loaded session discovery listing. This is Claude Code frontmatter only; Codex keeps its own control. **Consumer action:** advised at instructions. Claude Code no longer selects these skills on its own, so invoke them explicitly with `/jig:<name>`.
+- Tightened always-loaded discovery descriptions across shipped plugin skills and the `review-arbiter` agent (cutting the aggregate skill listing from 7,688 to 4,110 characters and `review-arbiter` from 447 to 180 characters) and added explicit negative triggers to `descar`, `promote-memory`, and `work-batch`. **Consumer action:** none.
+
 ## [0.416.0] - 2026-12-13
 
 ### Changed
@@ -14995,7 +15008,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.416.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.417.1...HEAD
+[0.417.1]: https://github.com/jig-harness/jig/compare/v0.417.0...v0.417.1
+[0.417.0]: https://github.com/jig-harness/jig/compare/v0.416.0...v0.417.0
 [0.416.0]: https://github.com/jig-harness/jig/compare/v0.415.0...v0.416.0
 [0.415.0]: https://github.com/jig-harness/jig/compare/v0.414.1...v0.415.0
 [0.414.1]: https://github.com/jig-harness/jig/compare/v0.414.0...v0.414.1

@@ -1,7 +1,8 @@
 ---
 name: review-reflections
-description: "Review the findings recorded with /jig:reflect: reconcile approved fixes with what merged, group the open findings by owner and class, propose a change, deferral, dismissal or escalation for each group, and once a person approves, make the changes in a pull request and record each decision. Use periodically, or when a class keeps recurring."
+description: "Review /jig:reflect findings: reconcile merged fixes, group open findings by owner and class, propose changes or deferrals, and apply approved updates in a PR. Use periodically or on recurring classes."
 argument-hint: "[--class <c>] [--target <t>] [--severity <s>] [--since <time>]"
+disable-model-invocation: true
 allowed-tools: "Read Edit Write Grep Glob Bash(bun *) Bash(git *) Bash(gh *)"
 ---
 
