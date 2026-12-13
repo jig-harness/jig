@@ -20,6 +20,7 @@ import {
   type UsageRead,
 } from "../dispatch/lib/pass-usage.ts";
 import { launchUsageRead } from "../dispatch/lib/provider-usage.ts";
+import { releaseOf } from "../dispatch/lib/release.ts";
 import { closeStateDb, statePath } from "../dispatch/lib/state.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";
 import { codex } from "../shared/agent-harness/codex.ts";
@@ -262,6 +263,12 @@ function recordDispatchPassUsageBestEffort(input: UsageSettlementInput): void {
   const provider = input.account.provider;
   const billing: PassUsageRow["billing"] =
     provider === undefined ? "subscription" : provider.billing;
+  let release: string | null = null;
+  try {
+    release = releaseOf() ?? null;
+  } catch (error) {
+    swallow(error, "worker plugin release could not be read");
+  }
   try {
     recordPassUsage(
       {
@@ -270,7 +277,7 @@ function recordDispatchPassUsageBestEffort(input: UsageSettlementInput): void {
         stage: `worker:${input.role}`,
         account: input.account.name,
         accountKind: provider === undefined ? "subscription" : "provider",
-        harness: accountHarnessName(input.account),
+        harness: input.account.vendor,
         model: input.brief.model,
         usage: input.brief.usage,
         inputTokens: input.brief.tokens.input,
@@ -285,7 +292,7 @@ function recordDispatchPassUsageBestEffort(input: UsageSettlementInput): void {
         outcome: outcomeOfStatus(input.brief.status, input.brief.exit_code),
         exitCode: input.brief.exit_code,
         recordedAt: isoFromMs(input.nowMs),
-        release: null,
+        release,
         skillVariant: null,
         routeAgent: null,
         routeTier: null,

@@ -25,6 +25,7 @@
  * the launch's exit from being recorded.
  */
 import { normalizeRoleKey } from "../../shared/agent-harness/role-key.ts";
+import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
 import type { PickupDelegation } from "../../shared/closing-report.ts";
 import { swallow } from "../../shared/errors.ts";
 import type { PassUsage } from "../../shared/outbound/provider-cost.ts";
@@ -332,7 +333,13 @@ export function passUsageOf(
     stage: row.stage,
     account: row.account,
     accountKind: row.account_kind,
-    harness: row.harness,
+    // Older worker rows used the executable name rather than the canonical
+    // vendor name. Normalize on read so historical capacity queries do not
+    // split Claude usage into separate buckets.
+    harness:
+      row.harness === claudeCode.name
+        ? claudeCode.name.replace("-code", "")
+        : row.harness,
     model: row.model,
     usage: row.usage,
     inputTokens: row.input_tokens,
