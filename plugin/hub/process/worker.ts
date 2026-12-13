@@ -7,17 +7,18 @@
  */
 import { parentPort, workerData } from "node:worker_threads";
 import { systemClock } from "../../shared/clock.ts";
-import { Defect, failed } from "../../shared/outcome.ts";
+import { Defect, failed, ok } from "../../shared/outcome.ts";
 import { signalingStorage } from "../core/change-wait.ts";
 import type { HubPorts } from "../core/ports.ts";
 import { runUnit } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
+import { readHealthSources } from "./health-sources.ts";
 import type { JobModule } from "./jobs.ts";
 import { forwardingObservability } from "./telemetry-forward.ts";
 import { openHubSqlite } from "./sqlite.ts";
 import { outboundPort } from "./outbound.ts";
 import type {
-  RunMessage,
+  MainMessage,
   WorkerData,
   WorkerMessage,
 } from "./worker-protocol.ts";
@@ -50,7 +51,14 @@ else {
     serving: { serve: async () => unsupported("serve") },
     scheduling: {
       schedule: async () => unsupported("schedule a job"),
-      runSoon: async () => unsupported("schedule a job"),
+      runSoon: async (_context, job) => {
+        post({ kind: "wake", job });
+        return ok(undefined);
+      },
+      wakeAfter: async (_context, job, delayMs) => {
+        post({ kind: "wake", job, delayMs });
+        return ok(undefined);
+      },
       cancel: async () => unsupported("schedule a job"),
     },
     outbound: outboundPort(data),
@@ -64,7 +72,26 @@ else {
     linearQueues: data.linearQueues ?? [],
     linearRead: data.linearTokenFile !== undefined,
   });
-  port.on("message", async (message: RunMessage) => {
+  port.on("message", async (message: MainMessage) => {
+    if (message.kind === "health-sources") {
+      const read = readHealthSources(
+        {
+          sqlite,
+          ledger: message.ledger,
+          baseline: message.baseline,
+          walks: message.walks,
+        },
+        message.kept,
+        message.now,
+      );
+      post({
+        kind: "health-sources",
+        id: message.id,
+        sources: read.sources,
+        failures: read.failures,
+      });
+      return;
+    }
     const handler = handlers.get(message.job);
     const ran =
       handler === undefined

@@ -44,7 +44,6 @@ import {
   asClaim,
   claimState,
   malformedLiveWrapper,
-  processFacts,
   uncertainCleanupState,
   type StageSupervision,
 } from "./launch-supervision.ts";
@@ -91,7 +90,7 @@ import {
 import { type ProcessRow, processTable } from "../../shared/process-table.ts";
 import { LAUNCH_RECORD_ID } from "../../shared/records/launch-claims.ts";
 import { pendingRearm } from "./rearm-state.ts";
-import { pickupClaims } from "./pickup-claim-table.ts";
+import { allPickupClaims, pickupClaims } from "./pickup-claim-table.ts";
 import { DRIVER_REFUSAL_EXITS } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { stateRoot } from "../receipts.ts";
 import { upsertLaunchRecord } from "./launch-record-write.ts";
@@ -107,8 +106,19 @@ import {
   latestDrives,
 } from "./launch-keep.ts";
 import { latestPickups } from "./launch-pickups.ts";
-import { removeUnwritten, unwrittenOf } from "./unwritten-result.ts";
-import { latestDeaths, witnessedState, witnessed } from "./launch-recovery.ts";
+import {
+  removeUnwritten,
+  unwrittenIndex,
+  unwrittenOf,
+  type UnwrittenIndex,
+} from "./unwritten-result.ts";
+import {
+  latestDeaths,
+  NO_PROCESS,
+  wallUnrecordedState,
+  witnessed,
+  witnessedState,
+} from "./launch-recovery.ts";
 import { hostWitness, witnessDriveDeaths } from "./launch-drive-gone.ts";
 import { rowResult } from "./launch-result.ts";
 import { isDrive } from "./launch-kind.ts";
@@ -529,6 +539,7 @@ export function recordOf(
   control?: Map<string, ControlRows>,
   db: Database = stateDb(root),
   onIdentityMismatch?: () => void,
+  claims?: ReadonlyMap<string, readonly string[]>,
 ): LaunchRecord | null {
   const value = parseJson(row.record, `launch record ${row.id}`);
   // The indexed identity is written with the record and remains fixed on rewrites.
@@ -547,10 +558,13 @@ export function recordOf(
       ? controlRows(root, row.id).get(row.id)
       : control.get(row.id);
   const record = normalized(value);
-  const claims = pickupClaims(row.id, db);
-  if (claims.length > 0)
+  const claimed =
+    claims === undefined
+      ? pickupClaims(row.id, db)
+      : (claims.get(row.id) ?? []);
+  if (claimed.length > 0)
     record.claimedItems = [
-      ...new Set([...(record.claimedItems ?? []), ...claims]),
+      ...new Set([...(record.claimedItems ?? []), ...claimed]),
     ];
   return { ...record, ...(rows ?? EMPTY) };
 }
@@ -591,6 +605,7 @@ function answerOf(
   row: LaunchRow,
   record: LaunchRecord,
   root: string,
+  unwritten?: UnwrittenIndex,
 ): Omit<ReadRecord, "record" | "state"> {
   return {
     result: rowResult(row),
@@ -598,7 +613,7 @@ function answerOf(
     ...waitsOf(row),
     refusal: readRefusal(row.refusal),
     ...framedOf(row.result_decision),
-    ...unwrittenOf(root, row.id, record.token),
+    ...unwrittenOf(root, row.id, record.token, unwritten),
     report: readKeptReport(row.report),
     sessions: readRoundSessions(row.sessions),
   };
@@ -661,33 +676,6 @@ export function unrecordedWalls(ids: string[], root = stateRoot()): string[] {
       if (exitOf(r)?.wallUnrecorded === true) found.push(r.id);
   }
   return found;
-}
-
-const NO_PROCESS: LaunchClaim = {
-  hostId: "",
-  host: "",
-  bootId: "",
-  pid: 0,
-  start: "",
-  claimedAt: "",
-};
-
-/** The state of a launch that ended on its account's wall, which was never written: the account stays held until a person clears the record. */
-function wallUnrecordedState(
-  claim: LaunchClaim | null | undefined,
-  rows: ProcessRow[] | null,
-  here: HostIdentity,
-): LaunchState {
-  return {
-    kind: "unknown",
-    reason: "it ended on its account's wall, which could not be recorded",
-    wallUnrecorded: true,
-    process: claim ?? NO_PROCESS,
-    // Only a judged process table proves the stage's processes gone.
-    ...(claim == null
-      ? { unjudged: true as const }
-      : processFacts(claim, rows, here)),
-  };
 }
 
 /** One record's state, read from its row and `rows` (one process-table read per tick). */
@@ -762,13 +750,23 @@ export async function readLaunches(
     .all() as LaunchRow[];
   const rows = all.length === 0 ? [] : await processTable();
   const control = controlRows(root, undefined, db);
+  const claims =
+    all.length === 0 ? new Map<string, string[]>() : allPickupClaims(db);
+  const unwritten = all.length === 0 ? undefined : unwrittenIndex(root);
   const records: ReadRecord[] = [];
   const unreadable: string[] = [];
   for (const row of all) {
     let identityMismatch = false;
-    const record = recordOf(row, root, control, db, () => {
-      identityMismatch = true;
-    });
+    const record = recordOf(
+      row,
+      root,
+      control,
+      db,
+      () => {
+        identityMismatch = true;
+      },
+      claims,
+    );
     if (record === null) {
       unreadable.push(
         `launch record ${row.id} in ${statePath(root)}${identityMismatch ? ": indexed identity does not match" : ""}`,
@@ -777,8 +775,8 @@ export async function readLaunches(
     }
     records.push({
       record,
-      state: witnessedState(stateOf(row, rows, here), record, root),
-      ...answerOf(row, record, root),
+      state: witnessedState(stateOf(row, rows, here), record, root, unwritten),
+      ...answerOf(row, record, root, unwritten),
     });
   }
   return { records: await witnessDriveDeaths(records, witness), unreadable };

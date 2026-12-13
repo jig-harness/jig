@@ -44,6 +44,10 @@ usage with `--help`.
 bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" facts <PR>
 ```
 
+A dispatched pass's prompt names the skill without an argument and carries
+the number as `Pull request:` in its launch details: that value is the
+argument.
+
 It prints the facts as JSON and starts the run (a run again for the same
 pull request starts over):
 

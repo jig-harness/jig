@@ -371,8 +371,9 @@ development and shipped as a version.
   headless pass on the follow-up command, with the host's `drive.pass_args`
   (a Codex account's: `drive.codex_bypass` and `drive.codex_pass_args`, as
   the launch record keeps them) and under the pass deadline; for a pickup it starts the account's agent
-  as a headless pass on `/jig:do-item <key>` (or `work-batch` for a served
-  batch), keeping its served-person claim context. It records the exit
+  as a headless pass on `/jig:do-item` (or `work-batch` for a served
+  batch), with the item's key in the prompt's launch details, keeping its
+  served-person claim context. It records the exit
   every way, with the last question of a follow-up pass that stopped short
   of done; first it records what the pass used, one row per launch, its
   tokens by kind read through the harness's `usage` operation, on a

@@ -15,7 +15,11 @@ import { pullReadHold, type WorldReader } from "./world-reader.ts";
 export type WorldJobPorts = Pick<
   HubPorts,
   "storage" | "clock" | "observability"
->;
+> & {
+  readonly scheduling?:
+    | Pick<HubPorts["scheduling"], "wakeAfter" | "runSoon">
+    | undefined;
+};
 
 export const ACTIVE_INTERVAL_MS = 10 * 60_000;
 // Allow one missed report interval before an unlabelled target leaves this class.

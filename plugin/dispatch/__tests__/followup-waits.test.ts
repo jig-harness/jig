@@ -427,9 +427,8 @@ it("tells a follow-up's pass that a rate limit is a wait, not a question", () =>
     marker: 901,
   });
   const prompt = followupPassArgv(record, []).at(-1) ?? "";
-  expect(prompt).toContain(
-    `dispatch result ${record.id} earlier-token waits --until <that time>`,
-  );
+  expect(prompt).toContain("<result-cmd> waits --until <that time>");
+  expect(prompt).toContain(`dispatch result ${record.id} earlier-token`);
   expect(prompt).toContain("API rate limit exceeded");
   expect(prompt).toContain("ask no question");
 });
