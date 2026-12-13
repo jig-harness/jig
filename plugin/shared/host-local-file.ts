@@ -278,7 +278,7 @@ function linkProblem(path: string, uid: number, git?: string): string | null {
   const parts = resolve(path)
     .split(sep)
     .filter((part) => part !== "");
-  let at = sep;
+  let at: string = sep;
   let followed = 0;
   while (parts.length > 0) {
     const part = parts.shift() as string;
