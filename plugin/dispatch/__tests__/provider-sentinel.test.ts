@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { withoutLeakyGitEnv } from "../../shared/guarded-git-spawn.ts";
 import {
   SENTINEL,
   type SentinelResult,
@@ -31,7 +32,13 @@ it.skipIf(process.platform === "win32")(
     const home = mkdtempSync(join(tmpdir(), "provider-sentinel-"));
     const scripts = mkdtempSync(join(tmpdir(), "provider-sentinel-scripts-"));
     const workspace = join(home, "workspace");
+    const env = { ...withoutLeakyGitEnv(process.env), HOME: home };
     mkdirSync(workspace);
+    const initialized = Bun.spawnSync(["git", "init", "--quiet", workspace], {
+      env,
+      stderr: "pipe",
+    });
+    expectSpawnExit(initialized, 0);
     const credential = join(scripts, "credential.ts");
     writeFileSync(
       credential,
@@ -51,7 +58,7 @@ it.skipIf(process.platform === "win32")(
         workspace,
         SESSION,
       ],
-      { env: { ...process.env, HOME: home }, stderr: "pipe" },
+      { env, stderr: "pipe" },
     );
     expectSpawnExit(child, 0);
     const out: SentinelResult = JSON.parse(

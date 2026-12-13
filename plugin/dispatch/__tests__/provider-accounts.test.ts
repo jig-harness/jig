@@ -549,4 +549,73 @@ describe("a subscription account", () => {
       "provider_hosts.constructor",
     );
   });
+
+  it("loads context_window on claude-code provider accounts and refuses invalid values or unsupported harnesses", () => {
+    const parsed = load([
+      router({ model: "gateway/custom-model", context_window: 200000 }),
+    ]);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      const [account] = parsed.value.accounts;
+      expect(account).toBeDefined();
+      if (account !== undefined) {
+        expect(account.provider?.contextWindow).toBe(200000);
+        expect(providerLaunchOf(account)?.contextWindow).toBe(200000);
+      }
+    }
+
+    const cleared = load([router({ context_window: null })]);
+    expect(cleared.ok).toBe(true);
+    if (cleared.ok)
+      expect(
+        cleared.value.accounts[0]?.provider?.contextWindow,
+      ).toBeUndefined();
+
+    expect(refusal([router({ context_window: 200000 })])).toContain(
+      "context_window requires",
+    );
+
+    for (const bad of [0, -1, 128000.5, "200000", true]) {
+      expect(refusal([router({ context_window: bad })])).toContain(
+        "context_window",
+      );
+    }
+
+    expect(
+      refusal([
+        router({
+          harness: "codex",
+          provider: "openai",
+          base_url: undefined,
+          context_window: 200000,
+        }),
+      ]),
+    ).toContain("context_window");
+
+    expect(
+      refusal([
+        router({
+          harness: "opencode",
+          provider: "melious",
+          base_url: "https://api.melious.ai/v1",
+          context_window: 200000,
+        }),
+      ]),
+    ).toContain("context_window");
+
+    expect(
+      refusal(
+        [
+          {
+            name: "work",
+            vendor: "claude",
+            config_dir: "/home/me/.claude-work",
+            identity: "me@example.com",
+            context_window: 200000,
+          },
+        ],
+        {},
+      ),
+    ).toContain("context_window");
+  });
 });
