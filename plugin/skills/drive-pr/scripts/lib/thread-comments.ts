@@ -17,8 +17,11 @@ import { cachedRepoView } from "./gh-conditional.ts";
 import { ghCall, ghRepoEnv } from "./proc.ts";
 import type { CommentLike } from "./answer-forms.ts";
 
-const THREAD_QUERY =
-  "query($id:ID!){node(id:$id){... on PullRequestReviewThread{isResolved repository{nameWithOwner} pullRequest{number repository{nameWithOwner}} comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation viewerDidAuthor createdAt lastEditedAt body}}}}}";
+const THREAD_FIELDS =
+  "isResolved repository{nameWithOwner} pullRequest{number repository{nameWithOwner}} comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation viewerDidAuthor createdAt lastEditedAt body}}";
+const THREAD_QUERY = `query($id:ID!){node(id:$id){... on PullRequestReviewThread{${THREAD_FIELDS}}}}`;
+const THREADS_QUERY = `query($ids:[ID!]!){nodes(ids:$ids){id ... on PullRequestReviewThread{${THREAD_FIELDS}}}}`;
+export const THREAD_BATCH_SIZE = 100;
 
 /** A complete review-thread read, including its current resolution state. */
 export interface ThreadComments {
@@ -114,6 +117,50 @@ function json(value: string): unknown {
     swallow(error, "the thread comment query returned no JSON");
     return null;
   }
+}
+
+/** A missing, incomplete or misaddressed node leaves its key unread. */
+export async function threadCommentsBatch(
+  keys: readonly string[],
+  repo: string,
+  pr: number,
+  timeoutSec: number,
+): Promise<Map<string, ThreadComments>> {
+  const found = new Map<string, ThreadComments>();
+  if (keys.length === 0 || keys.length > THREAD_BATCH_SIZE) return found;
+  const res = await ghCall(
+    [
+      "api",
+      "graphql",
+      "-f",
+      `query=${THREADS_QUERY}`,
+      ...keys.flatMap((key) => ["-f", `ids[]=${key}`]),
+    ],
+    { stderr: "pipe", env: ghRepoEnvFor(repo), timeoutSec },
+  );
+  if (res.code !== 0) {
+    swallow(ghRunFailure(res), "park answers could not read review threads");
+    return found;
+  }
+  const response = json(res.stdout);
+  const nodes = valueAt(response, "data", "nodes");
+  if (
+    valueAt(response, "errors") !== undefined ||
+    !Array.isArray(nodes) ||
+    nodes.length !== keys.length
+  )
+    return found;
+  for (const [index, key] of keys.entries()) {
+    const node = nodes[index];
+    if (!isRecord(node) || node.id !== key) continue;
+    const thread = threadInRepository({ data: { node } }, repo, undefined);
+    if (
+      thread?.pullRequest?.number === pr &&
+      thread.pullRequest.repository.toLowerCase() === repo.toLowerCase()
+    )
+      found.set(key, thread);
+  }
+  return found;
 }
 
 /** Fill in each author's repository permission, keeping what the forge already vouched. */

@@ -14,6 +14,7 @@ import {
 import { cloneId } from "../../skills/drive-pr/scripts/lib/state/ledger-mirror.ts";
 import {
   ledgerOn,
+  parkedLedger,
   pullRequest,
   REPO,
   type SendWorld,
@@ -138,6 +139,25 @@ function ledgerForTree(w: SendWorld, path: string) {
 }
 
 describe("rearm's existing tree discovery", () => {
+  it("checks tree identity without reading answers to 60 parked threads", async () => {
+    const w = world();
+    pickup(w, w.tree);
+    const ledger = parkedLedger(12);
+    const [park] = ledger.parked;
+    if (!park) return expect.unreachable("fixture has no parked question");
+    ledger.parked = Array.from({ length: 60 }, (_, i) => ({
+      ...park,
+      key: `PRRT_park${i}`,
+    }));
+    w.api(`repos/${REPO}/issues/12/comments`, [ledgerOn(702, ledger)]);
+    const dry = await w.send([ADDRESS, "rearm", "--dry-run"]);
+    expectSpawnExit(dry, 0);
+    expect(dry.stdout).toContain(w.tree);
+    expect(
+      w.calls().some((call) => call.includes("PullRequestReviewThread")),
+    ).toBe(false);
+    expect(w.writes()).toEqual([]);
+  });
   it("finds the pickup result's tree without any drive launch or listing", async () => {
     const w = world();
     pickup(w, w.tree);

@@ -8,9 +8,8 @@ import { parkNotice } from "../../dispatch/lib/notices.ts";
 import type { DrivenPr } from "../../dispatch/lib/types.ts";
 import { ledgerBody } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import type { AskAnswer } from "../lib/answer.ts";
-import { readParkThread } from "../lib/park-reading.ts";
+import { readParkThreads, type ParkContext } from "../lib/park-reading.ts";
 import { reading, PAST_DEADLINE } from "../lib/reading.ts";
-import type { AskContext } from "../lib/station.ts";
 import {
   type SendWorld,
   sendWorld,
@@ -301,8 +300,8 @@ describe("structured answers in station readers", () => {
   it("records a source thread skipped after the answer deadline", async () => {
     const reads = reading(0, () => 0);
     expect(
-      await readParkThread({ reading: reads } as AskContext, PARK_KEY),
-    ).toBeNull();
+      await readParkThreads({ reading: reads } as ParkContext, 12, [PARK_KEY]),
+    ).toEqual(new Map());
     expect(reads.sources()).toMatchObject({
       forgeCalls: 0,
       records: [
