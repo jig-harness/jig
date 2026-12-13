@@ -1,0 +1,7 @@
+# The command prints the right count, then leaves a detached descendant
+# holding its output past the read's grace: more output could have followed.
+facts:
+  - id: tools
+    command: >-
+      bun -e "console.log(2); const c = Bun.spawn([process.execPath, '-e', 'setTimeout(() => {}, 8000)'], { stdout: 'inherit', stderr: 'inherit', detached: true }); c.unref(); process.exit(0)"
+    phrasings: ["N tools listed"]

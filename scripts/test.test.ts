@@ -3,7 +3,14 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
-import { DEFAULT_LOCK_TIMEOUT, lockEnv, testCommand } from "./test.ts";
+import {
+  DEFAULT_LOCK_TIMEOUT,
+  lockEnv,
+  TIMINGS_ENV,
+  testCommand,
+  timingsArgs,
+  UPDATE_TIMINGS_ENV,
+} from "./test.ts";
 
 const SCRIPT = join(import.meta.dir, "test.ts");
 
@@ -86,6 +93,64 @@ test("the run cost ignores passthrough arguments and option values", () => {
   expect(cost(["--bail", "--parallel=16"])).toBe("16");
   expect(cost(["--bail=2", "--parallel=16"])).toBe("16");
   expect(cost(["--parallel=2", "-t", "x"])).toBe("2");
+  expect(cost(["--timings", "--parallel=2"])).toBe("4");
+});
+
+test("JIG_TEST_TIMINGS and JIG_TEST_UPDATE_TIMINGS add --timings flags unless caller already set them", () => {
+  expect(timingsArgs([], {})).toEqual([]);
+  expect(timingsArgs([], { [TIMINGS_ENV]: "a.json, b.json" })).toEqual([
+    "--timings=a.json",
+    "--timings=b.json",
+  ]);
+  expect(
+    timingsArgs([], {
+      [TIMINGS_ENV]: "a.json",
+      [UPDATE_TIMINGS_ENV]: "1",
+    }),
+  ).toEqual(["--timings=a.json", "--update-timings"]);
+  expect(
+    timingsArgs(["--timings=caller.json"], {
+      [TIMINGS_ENV]: "a.json",
+      [UPDATE_TIMINGS_ENV]: "1",
+    }),
+  ).toEqual(["--update-timings"]);
+  expect(timingsArgs([], { [UPDATE_TIMINGS_ENV]: "1" })).toEqual([]);
+  // A flag-shaped option value (a test name pattern) is its value, not a flag.
+  expect(
+    timingsArgs(["-t", "--timings=pattern"], {
+      [TIMINGS_ENV]: "a.json",
+    }),
+  ).toEqual(["--timings=a.json"]);
+  expect(
+    timingsArgs(["--test-name-pattern", "--update-timings"], {
+      [TIMINGS_ENV]: "a.json",
+      [UPDATE_TIMINGS_ENV]: "1",
+    }),
+  ).toEqual(["--timings=a.json", "--update-timings"]);
+  // A sharded run refuses the shared in-place update of its timing input,
+  // and so does an explicit combination on the command line.
+  expect(
+    timingsArgs(["--shard=2/4"], {
+      [TIMINGS_ENV]: "a.json",
+      [UPDATE_TIMINGS_ENV]: "1",
+    }),
+  ).toEqual(["--timings=a.json"]);
+  expect(() =>
+    timingsArgs(["--shard=1/4", "--timings=a.json", "--update-timings"], {}),
+  ).toThrow(/refuses --update-timings with --shard/);
+  expect(
+    testCommand(["./website/"], "bun", "linux", {
+      [TIMINGS_ENV]: "timings.json",
+    }),
+  ).toEqual([
+    "bun",
+    "test",
+    "--timeout",
+    "30000",
+    "--parallel=4",
+    "--timings=timings.json",
+    "./website/",
+  ]);
 });
 
 test("a run says who holds the lock, waits LOCK_TIMEOUT for a live holder and gives up with the lock's status", () => {
