@@ -21,6 +21,17 @@ import {
 
 const lake = findLake();
 
+/** The proof-dependency tests below compile Lean projects, so they skip where
+    Lean 4 is not installed. `JIG_REQUIRE_LEAN=1` marks a run that installs it,
+    where a missing toolchain fails instead of skipping; the gate set's test legs
+    skip them and the Lean-equipped CI job runs them. */
+if (lake === null && process.env.JIG_REQUIRE_LEAN === "1")
+  test("a Lean 4 toolchain is available", () => {
+    throw new Error(
+      "the proof-dependency checks need Lean 4 and found no lake; JIG_REQUIRE_LEAN=1 makes a missing toolchain fail instead of skipping",
+    );
+  });
+
 /** A minimal Lake project built with `lake`, whose `Main` executable root
     holds `theorem`, and whose library module `Lib.Deep` is clean: the
     dependency check reads the compiled constants of both. Without `lake`

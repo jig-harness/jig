@@ -330,6 +330,14 @@ jobs:
         env:
           JIG_REQUIRE_LEAN: "1"
         run: bun tools/formal/check-formal.ts --check
+      # The proof-dependency checks compile a small Lean project, so they run
+      # only where the toolchain above is installed: the gate set's test legs
+      # skip them. JIG_REQUIRE_LEAN makes a toolchain that failed to install
+      # fail the tests instead of skipping them.
+      - name: Test the proof-dependency checks
+        env:
+          JIG_REQUIRE_LEAN: "1"
+        run: bun run test tools/formal/check-formal.test.ts
 
   # Branch protection requires a check named `gates`; this job reports it,
   # passing only when the areas resolved, the gate set passed, and the

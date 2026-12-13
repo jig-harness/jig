@@ -1647,9 +1647,16 @@ test("a selected formal proof job must pass, and cannot skip its Lean requiremen
   const jobs = await gatesJobs();
   const formal = jobs["formal-proofs"];
   const proof = (formal?.steps ?? []).find(
-    (step) => step.env?.JIG_REQUIRE_LEAN === "1",
+    (step) => step.run === "bun tools/formal/check-formal.ts --check",
   );
-  expect(proof?.run).toBe("bun tools/formal/check-formal.ts --check");
+  expect(proof?.env?.JIG_REQUIRE_LEAN).toBe("1");
+  // The proof-dependency checks compile Lean projects, so the Lean-equipped
+  // job runs them and requires the toolchain; the gate set's test legs skip
+  // them, where a toolchain that failed to install would otherwise hide.
+  const tests = (formal?.steps ?? []).find(
+    (step) => step.run === "bun run test tools/formal/check-formal.test.ts",
+  );
+  expect(tests?.env?.JIG_REQUIRE_LEAN).toBe("1");
   const status = (jobs.gates?.steps ?? []).find((step) =>
     (step.run ?? "").includes("required jobs did not pass"),
   );
