@@ -166,20 +166,11 @@ lists each such item, with the comment to post on it:
 bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" references
 ```
 
-- Each item of kind `contributes` keeps its state. After a merge,
-  `references` checks each such Linear issue for an archive time. For an
-  archived issue it explains why the issue is read-only and returns
-  `null` for both `comment` and `marker`. Skip the comment. When you
-  record the tracker arm, the script adds the key and the reason to the
-  evidence. Record `owed` even if all the references are archived, with
-  the archive check as evidence. A failed lookup or comment, including
-  exit `10` (not found), is still an error. A preview also returns
-  `null` and posts nothing.
-  Otherwise read its comments
-  (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" <KEY>`);
+- Each `contributes` item keeps its state. After a merge, `references` checks each Linear issue for an archive time.
+  An archived issue is read-only: skip it, record its reason as evidence, and preserve failed reads or comments as errors.
+  Otherwise read its comments (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" <KEY>`);
   when none holds its `marker` line, an earlier run has not commented, so
-  write its `comment`, which names the pull request and its merge commit
-  and ends with that marker, to a file and post it with
+  write its `comment`, which names the pull request and its merge commit and ends with that marker, to a file and post it with
   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment <KEY> --body-file <file>`.
   On GitHub Issues a `#123` may name a pull request: when `get_issue.ts`
   does not find it as an issue, post nothing on it. Report the item as
@@ -221,21 +212,8 @@ reconciliation.
    name every item the merge closes once, or a configuration it cannot read.
    An item `get_issue.ts` cannot find or read cannot be planned: record the
    tracker arm `unread`, naming it, which ends the run failed for a person.
-   An archived Linear issue carrying the manual-operations label cannot
-   receive its operator checklist, even in `ops_pending`. Keep its
-   plan and record the tracker arm `unread` with the missing checklist
-   and any outstanding move. This is the exception to the ordinary
-   manual-operations rule: the run fails rather than merely parking while a
-   person must resolve an archived checklist. A writable manual-operations item takes
-   the steps if available. Otherwise file each unchecked step separately.
-   `settle` reports the archived checklist and ends the run `failed`
-   for a person regardless of the recorded verdict.
-   For every archived closing link, when `archivedAt` is
-   set, report the key and its read-only state. Where
-   the plan still requires a state change, record the tracker arm
-   `unread` with the outstanding move for a person. Where the item
-   already has its planned state, record that fact. In either case
-   skip writes to the archived issue and continue checking its epic.
+   An archived manual-operations item cannot receive its checklist: record the tracker arm `unread` and let `settle` fail for a person.
+   For every archived closing link, record an outstanding required move as `unread`, skip writes, and continue checking its epic.
 3. **Status**: move each writable item to its plan's `state` with
    `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition <KEY> <state> --post-merge`,
    which refuses a move to done the setting forbids; report a refusal and

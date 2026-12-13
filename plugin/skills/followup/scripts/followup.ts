@@ -140,13 +140,16 @@ import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
 import { renderSettled, settle } from "./lib/settle.ts";
 import {
-  ArchiveReferenceError,
+  type ArchiveReferenceError,
   type ArchiveReferenceCheck,
-  archivedReferences,
   issueOf,
   referencedItems,
   withItemPlans,
 } from "./lib/item-status.ts";
+import {
+  clearArchiveReferenceEvidence,
+  readArchiveReferences,
+} from "./lib/archive-reference-read.ts";
 import { parsePostMerge } from "../../do-item/scripts/lib/post-merge.ts";
 import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
 import { failureExit } from "../../do-item/scripts/tracker.ts";
@@ -174,11 +177,8 @@ const USAGE = [
 
 /** How long a local git call may take. */
 const GIT_TIMEOUT_SEC = 60;
-/** How long a fetch may take. */
 const FETCH_TIMEOUT_SEC = 300;
-/** Bound the complete reference-status scan, not just each Linear request. */
 const REFERENCE_STATUS_TIMEOUT_MS = 60_000;
-/** How long the change-area resolver may take. */
 const AREAS_TIMEOUT_SEC = 120;
 /** How long `status.ts` may take: it asks the forge about the release run and the tags. */
 const STATUS_TIMEOUT_SEC = 300;
@@ -536,37 +536,6 @@ async function itemCommand(args: string[]): Promise<number> {
   return 0;
 }
 
-function clearArchiveReferenceEvidence(dir: string, run: RunFile): void {
-  const {
-    archivedReferences: _archivedReferences,
-    archiveReferenceFailures: _archiveReferenceFailures,
-    ...clearedRun
-  } = run;
-  writeRun(dir, clearedRun);
-}
-
-async function readArchiveReferences(
-  run: RunFile,
-  archiveStatus: NonNullable<ReturnType<typeof openTracker>["archiveStatus"]>,
-  tracker: ReturnType<typeof openTracker>,
-): Promise<{
-  read: ArchiveReferenceCheck;
-  failure: ArchiveReferenceError | null;
-}> {
-  const signal = AbortSignal.timeout(REFERENCE_STATUS_TIMEOUT_MS);
-  try {
-    return {
-      read: await archivedReferences(run.facts, (key) =>
-        archiveStatus.call(tracker, key, signal),
-      ),
-      failure: null,
-    };
-  } catch (error) {
-    if (!(error instanceof ArchiveReferenceError)) throw error;
-    return { read: error.check, failure: error };
-  }
-}
-
 function saveArchiveReferenceRead(
   dir: string,
   run: RunFile,
@@ -590,7 +559,6 @@ function saveArchiveReferenceRead(
   });
 }
 
-/** Refresh current archive evidence and preserve partial results on failure. */
 async function refreshArchiveReferences(
   dir: string,
   run: RunFile,
@@ -622,6 +590,7 @@ async function refreshArchiveReferences(
     run,
     archiveStatus,
     tracker,
+    REFERENCE_STATUS_TIMEOUT_MS,
   );
   saveArchiveReferenceRead(dir, run, read);
   return failure;

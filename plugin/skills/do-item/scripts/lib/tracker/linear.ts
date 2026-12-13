@@ -80,6 +80,7 @@ export {
 } from "./linear-transport.ts";
 import { LinearApiError, type LinearTransport } from "./linear-transport.ts";
 export { LinearApiError, type LinearTransport };
+import { ARCHIVE_STATUS_QUERY, issueOrNull } from "./linear-issue-read.ts";
 import { isoFromMs, parseMs } from "../../../../../shared/time.ts";
 // ── Shape helpers ──────────────────────────────────────────────────────────
 
@@ -96,7 +97,6 @@ export const pageAll = pager({
 
 // ── Issue pickup ───────────────────────────────────────────────────────────
 
-// Stay below 3,000 objects with up to 100 labels and a parent per issue.
 const NESTED = 25;
 const LABELS = "labels(first: 100) { pageInfo { hasNextPage } nodes { name } }";
 
@@ -128,7 +128,6 @@ function summaryOf(v: unknown, where: string): IssueSummary {
   };
 }
 
-/** Parse one `issue` node of `issueQuery`. */
 export function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
   const n = record(v, "issue");
   const where = `issue ${typeof n.identifier === "string" ? n.identifier : "?"}`;
@@ -188,12 +187,6 @@ query TrackerChildren($id: String!, $after: String) {
 const ISSUE_ID_QUERY = `
 query TrackerIssueId($id: String!) { issue(id: $id) { id team { id key } } }`;
 
-/** The bounded read a follow-up needs before commenting on a reference. */
-const ARCHIVE_STATUS_QUERY = `
-query TrackerIssueArchiveStatus($id: String!) {
-  issue(id: $id) { archivedAt }
-}`;
-
 const STATES_QUERY = `
 query TrackerStates($teamId: String!) {
   team(id: $teamId) {
@@ -233,7 +226,6 @@ const FACT_FIELDS = `
   ${parentFragment(PARENT_DEPTH + 1)}
 `;
 
-/** Parse one issue node into an `IssueFact`; fails the read on anything unreadable. */
 export function parseIssueFact(raw: unknown): IssueFact {
   if (!isRecord(raw) || typeof raw.identifier !== "string")
     throw new ShapeError("issue node: missing identifier");
@@ -374,7 +366,6 @@ query TrackerLedgerResources($label: String!, $project: String!, $withProject: B
   }
 }`;
 
-/** Parse one ledger node; a truncated label page is recorded, not fatal. */
 export function parseLedgerNode(raw: unknown): LedgerIssue {
   const n = record(raw, "ledger issue");
   const where = `ledger issue ${typeof n.identifier === "string" ? n.identifier : "?"}`;
@@ -416,7 +407,6 @@ export function parseLedgerNode(raw: unknown): LedgerIssue {
   };
 }
 
-/** What an epic belongs to: its project, its assignee and its labels. */
 function parseEpicPlacement(
   raw: Record<string, unknown>,
   where: string,
@@ -440,7 +430,6 @@ function parseEpicPlacement(
   };
 }
 
-/** One child of a started epic: its state and its last update. */
 function parseChildActivity(
   c: unknown,
   epic: string,
@@ -546,12 +535,10 @@ query TrackerSearch($filter: IssueFilter!, $includeArchived: Boolean!, $after: S
   }
 }`;
 
-/** A label as Linear lists it, with its id. */
 interface LinearLabel extends TrackerLabel {
   id: string;
 }
 
-/** Parse one label node; a group's own label is marked by `isGroup`. */
 function parseLabel(
   raw: unknown,
   where: string,
@@ -595,7 +582,6 @@ function onlyMatch(
   return record(matches[0], what);
 }
 
-/** The fields of a patch Linear takes as they are. */
 function plainFields(patch: IssuePatch): Record<string, unknown> {
   const input: Record<string, unknown> = {};
   for (const f of ["title", "description", "priority"] as const)
@@ -618,7 +604,6 @@ export interface LinearTrackerOptions {
   files?: LinearFiles; // default: Linear's file store with the environment's key
 }
 
-/** The Linear implementation of the tracker port. */
 export function linearTracker(opts: LinearTrackerOptions): Tracker {
   const { team, states } = opts;
   const transport: LinearTransport = (query, variables, signal) =>
@@ -720,23 +705,6 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     return str(node.id, `project '${name}'.id`);
   }
 
-  /** Reads one issue, treating Linear's absent-node response as no issue. */
-  async function issueOrNull(
-    query: string,
-    key: string,
-    signal?: AbortSignal,
-  ): Promise<Record<string, unknown> | null> {
-    let data: unknown;
-    try {
-      data = await transport(query, { id: key }, signal);
-    } catch (err) {
-      if (err instanceof LinearApiError && err.notFound) return null;
-      throw err;
-    }
-    const raw = record(data, "data").issue;
-    return raw === null ? null : record(raw, `issue ${key}`);
-  }
-
   const tracker: lf.CoreTracker = {
     adapter: "linear",
     team,
@@ -755,7 +723,11 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     ),
 
     async getIssue(key) {
-      const issue = await issueOrNull(issueQuery(estimates.fields), key);
+      const issue = await issueOrNull(
+        transport,
+        issueQuery(estimates.fields),
+        key,
+      );
       if (issue === null) return null;
       const children = record(issue.children, `issue ${key}.children`);
       if (!complete(children)) {
@@ -780,7 +752,12 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     },
 
     async archiveStatus(key, signal) {
-      const issue = await issueOrNull(ARCHIVE_STATUS_QUERY, key, signal);
+      const issue = await issueOrNull(
+        transport,
+        ARCHIVE_STATUS_QUERY,
+        key,
+        signal,
+      );
       if (issue === null) return null;
       return {
         archivedAt: optTimestamp(issue.archivedAt, `issue ${key}.archivedAt`),
