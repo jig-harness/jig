@@ -11,6 +11,7 @@
  * open: no answer retires nothing.
  */
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import type { RepoReport } from "./types.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentMs } from "../../shared/time.ts";
 import { boundAt, ended, type TickBound, within } from "./sources/bounded.ts";
@@ -60,5 +61,28 @@ export function closedReleaseItems(
         `the release items did not read: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  };
+}
+
+/**
+ * `read`, whose failure goes on `report` as the tracker's own record and
+ * reads as no item closed: the tags this tick read stand, and the items are
+ * read again at their next check.
+ */
+export function reportedClosedReads(
+  read: ClosedItems,
+  report: Pick<RepoReport, "records">,
+  slug: string,
+): ClosedItems {
+  return async (items, bound) => {
+    const closed = await read(items, bound);
+    if (closed.ok) return closed;
+    report.records.push({
+      record: "tracker",
+      source: `${slug} release items`,
+      ok: false,
+      detail: `Keeping the release items' previous reading: ${closed.failure.reason}`,
+    });
+    return ok(new Set());
   };
 }

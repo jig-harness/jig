@@ -38,7 +38,7 @@ import {
   type RepoObservation,
 } from "./tick-observe.ts";
 import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
-import { closedReleaseItems } from "./release-closed.ts";
+import { closedReleaseItems, reportedClosedReads } from "./release-closed.ts";
 import { observeReleaseTags } from "./release-gates.ts";
 import { rereadPendingArms } from "./arm-reread.ts";
 import { releaseStationOn } from "./release-handoff.ts";
@@ -255,15 +255,19 @@ export async function observeOpenedTurn(
         context.reads.clone,
         {
           tagPrefix: tagPrefixOf(opened.values),
-          closed: closedReleaseItems(
-            () =>
-              tracked.tracker ??
-              opened.tracker ??
-              openTracker(
-                trackerConfigOf(opened.values, opened.repo.slug),
-                opened.repo.path,
-                bound?.signal,
-              ),
+          closed: reportedClosedReads(
+            closedReleaseItems(
+              () =>
+                tracked.tracker ??
+                opened.tracker ??
+                openTracker(
+                  trackerConfigOf(opened.values, opened.repo.slug),
+                  opened.repo.path,
+                  bound?.signal,
+                ),
+            ),
+            opened.report,
+            opened.repo.slug,
           ),
         },
       ),

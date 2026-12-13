@@ -35,8 +35,11 @@
  *   only once its follow-up finished (its first trusted marker says done):
  *   that follow-up left the item where it is on purpose (a pull request
  *   that delivered part of it), so releasing the claim would only start a
- *   second pickup of work already landed. An item a follow-up that has not
- *   finished still leaves unmoved by then is a stalled pickup again.
+ *   second pickup of work already landed. That holds while the tick still
+ *   lists the merge: the follow-up stage's look-back keeps a merge whose
+ *   follow-up is done for 7 days (`followup-window.ts`), after which the
+ *   item is a stalled pickup again. An item a follow-up that has not
+ *   finished still leaves unmoved after a day is a stalled pickup again.
  * - Where the open pull requests, their links or a linked pull request's
  *   drive did not read this tick, the stall watch reads the item as it reads
  *   one no pull request links, and its need says what could not be told.

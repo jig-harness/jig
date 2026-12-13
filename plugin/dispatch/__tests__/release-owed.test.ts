@@ -14,7 +14,7 @@ import { hostOf } from "../lib/shared-launches.ts";
 import { readOutcomes } from "../lib/followup-outcomes.ts";
 import { readLine } from "../lib/line-store.ts";
 import { recordExit, type LaunchRecord } from "../lib/launches.ts";
-import { releaseNeeds } from "../lib/release-needs.ts";
+import { releaseNeeds, reserveRelease } from "../lib/release-needs.ts";
 import type { LineNeed } from "../lib/dashboard-contract.ts";
 import { currentIso } from "../../shared/time.ts";
 import { mergedPr, SLUG, type World, world } from "./fixtures.ts";
@@ -70,8 +70,9 @@ async function release(
   record: LaunchRecord,
   item?: string,
   state?: string,
+  tag = TAG,
 ): Promise<unknown> {
-  const args = ["release-owed", record.id, record.token, TAG];
+  const args = ["release-owed", record.id, record.token, tag];
   if (item !== undefined) args.push(item);
   if (state !== undefined) args.push("--state", state);
   const result = await w.dispatch(args);
@@ -181,6 +182,21 @@ it("records a release named by its bare version under the repository's tag prefi
   expectSpawnExit(await w.dispatch(args), 0);
   expectSpawnExit(await w.dispatch([...args, ITEM]), 0);
   expect(releaseNeeds(SLUG, dispatchState(w)).map((n) => n.tag)).toEqual([TAG]);
+});
+
+it("keeps a release already recorded by its bare version under that version", async () => {
+  const w = fixture();
+  const first = pass(w, 9);
+  const root = dispatchState(w);
+  expect(reserveRelease(SLUG, "1.2.3", first.id, undefined, root).ok).toBe(
+    true,
+  );
+  expect(reserveRelease(SLUG, "1.2.3", first.id, ITEM, root).ok).toBe(true);
+  expect(await release(w, pass(w, 10), undefined, undefined, "1.2.3")).toEqual({
+    status: "recorded",
+    item: ITEM,
+  });
+  expect(releaseNeeds(SLUG, root).map((n) => n.tag)).toEqual(["1.2.3"]);
 });
 
 function git(w: World, ...args: string[]): string {

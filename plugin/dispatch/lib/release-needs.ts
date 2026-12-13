@@ -66,6 +66,15 @@ function readNeed(
     .get(repo, tag) as ReleaseNeed | null;
 }
 
+/** Whether a release need is recorded for `tag` exactly as written. */
+export function hasReleaseNeed(
+  repo: string,
+  tag: string,
+  root = stateRoot(),
+): boolean {
+  return readNeed(stateDb(root), repo, tag) !== null;
+}
+
 /** Assign a new or abandoned reservation, retaining work held by an active pass or the owner. */
 function reserveReleaseIn(
   db: ReturnType<typeof stateDb>,

@@ -580,6 +580,15 @@ describe("a claimed item an open pull request carries", () => {
     // Without an open pull request of its own, nothing carries it and a fresh pickup is the way on.
     const free = { ...need, evidence: { state: "In Progress" } };
     expect(recommended(stationDecision(free, ctx))).toBe("Release the claim");
+    // A pickup that ended without moving the item is read the same way.
+    const ended = {
+      ...need,
+      cause: "pickup-ended" as const,
+      evidence: { ...need.evidence, record: "20261114T170000Z-00000001" },
+    };
+    expect(recommended(stationDecision(ended, ctx))).toBe(
+      "I'll handle it — hide this card",
+    );
   });
 
   it("is a stalled pickup when no pull request links it", () => {
