@@ -586,6 +586,7 @@ const issueJson = (over: Record<string, string> = {}) => {
     description: "null",
     url: '"https://tracker.example/ENG-1"',
     updatedAt: '"2026-09-28T11:12:15.915Z"',
+    archivedAt: "null",
     state: '{"name":"In Progress","type":"started"}',
     labels: labels(),
     priority: "0",
