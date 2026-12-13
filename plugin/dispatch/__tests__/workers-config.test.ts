@@ -7,10 +7,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { duration, localInterval } from "../lib/duration.ts";
 import {
   parseMachineConfigText,
   readMachineConfig,
 } from "../lib/machine-config.ts";
+import { parseOverlap } from "../lib/overlap-config.ts";
+import { dispatchSection } from "../lib/section.ts";
 import { WORKERS_DEFAULTS } from "../lib/workers-config.ts";
 
 const tempDirs: string[] = [];
@@ -341,4 +344,62 @@ workers:
       );
     },
   );
+
+  test("accepts day-unit durations up to 24d for workers.ttl and dispatch durations while rejecting 25d and localInterval 1d", () => {
+    const dir = makeTempDir();
+    expect(duration("7d", "workers.ttl")).toEqual({
+      ok: true,
+      value: 7 * 86_400_000,
+    });
+    expect(duration("24d", "workers.ttl")).toEqual({
+      ok: true,
+      value: 24 * 86_400_000,
+    });
+    const overMax = duration("25d", "workers.ttl");
+    expect(overMax.ok).toBe(false);
+    if (!overMax.ok) expect(overMax.failure.reason).toContain("at most 24d");
+    expect(duration("0d", "workers.ttl").ok).toBe(false);
+    expect(localInterval("1d", "local_loop.interval").ok).toBe(false);
+
+    const parsed = parseMachineConfigText(
+      `${baseAccountsYaml(dir)}
+workers:
+  ttl: 7d
+  default_timeout: 1d
+  roles:
+    scout:
+      account: router-claude
+      timeout: 2d
+`,
+      join(dir, "dispatch.yaml"),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.workers?.ttlMs).toBe(7 * 86_400_000);
+    expect(parsed.value.workers?.defaultTimeoutMs).toBe(86_400_000);
+    expect(parsed.value.workers?.roles.scout?.timeoutMs).toBe(2 * 86_400_000);
+
+    const section = dispatchSection({
+      dispatch: {
+        notices_linger: "0d",
+        renotify_after: "2d",
+      },
+    });
+    expect(section.ok).toBe(true);
+    if (section.ok) {
+      expect(section.value.noticesLingerMs).toBe(0);
+      expect(section.value.renotifyAfterMs).toBe(2 * 86_400_000);
+    }
+
+    const overlap = parseOverlap({
+      quiet_after: "14d",
+      patience: { high: "0d", low: "1d" },
+    });
+    expect(overlap.ok).toBe(true);
+    if (overlap.ok) {
+      expect(overlap.value.quietAfterMs).toBe(14 * 86_400_000);
+      expect(overlap.value.patienceMs.high).toBe(0);
+      expect(overlap.value.patienceMs.low).toBe(86_400_000);
+    }
+  });
 });

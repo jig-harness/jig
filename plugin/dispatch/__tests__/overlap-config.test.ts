@@ -115,7 +115,10 @@ describe("dispatch.overlap", () => {
     expect(refusal({ quiet_after: "0s" })).toStartWith(
       "dispatch.overlap.quiet_after must be a positive duration",
     );
-    expect(refusal({ bound_patience: "2d" })).toStartWith(
+    expect(refusal({ bound_patience: "2w" })).toStartWith(
+      "dispatch.overlap.bound_patience must be a positive duration",
+    );
+    expect(refusal({ bound_patience: "25d" })).toStartWith(
       "dispatch.overlap.bound_patience must be a positive duration",
     );
     expect(refusal({ patience: { high: "soon" } })).toStartWith(
