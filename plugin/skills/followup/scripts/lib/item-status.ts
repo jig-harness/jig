@@ -16,6 +16,7 @@
  * references keeps its state and, if writable, gets a comment. An item
  * whose link is ambiguous is left for a person.
  */
+import { parseMs } from "../../../../shared/time.ts";
 import { isMapping } from "../../../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import type { PostMergeState } from "../../../do-item/scripts/lib/post-merge.ts";
@@ -214,7 +215,15 @@ export function issueOf(
       "not-an-issue",
       `${source}: ${key} carries no readable label list, so whether it is the steps' home cannot be told`,
     );
-  return ok({ key, labels, ...(value.archivedAt ? { archived: true } : {}) });
+  const { archivedAt } = value;
+  if (archivedAt === null || archivedAt === undefined)
+    return ok({ key, labels });
+  if (typeof archivedAt !== "string" || !Number.isFinite(parseMs(archivedAt)))
+    return failed(
+      "not-an-issue",
+      `${source}: ${key}.archivedAt is not a timestamp`,
+    );
+  return ok({ key, labels, archived: true });
 }
 
 /**

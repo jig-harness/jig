@@ -11,6 +11,7 @@ import { planArms } from "../scripts/lib/arms.ts";
 import type { Facts } from "../scripts/lib/facts.ts";
 import {
   type ItemInput,
+  issueOf,
   planItem,
   planItems,
   withItemPlans,
@@ -369,4 +370,15 @@ describe("followup.ts item", () => {
     expectSpawnExit(run, 2);
     expect(run.stderr).toContain("no readable label list");
   });
+});
+
+test("rejects malformed archive times before skipping a closing write", () => {
+  for (const archivedAt of [true, "unknown", ""]) {
+    const read = issueOf(
+      { identifier: "ENG-12", labels: [], archivedAt },
+      "item.json",
+    );
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.failure.reason).toContain("ENG-12.archivedAt");
+  }
 });
