@@ -32,7 +32,10 @@ Faster gate runs, quality ratchets, and test preloads.
   `parallel: true`; every other check keeps the serial declaration order and
   live output, a buffered output that lost its early bytes says so, a check
   whose output was cut off before it ended could not decide, and the
-  canonical schema names the field.
+  canonical schema names the field. The
+  [M2 prose-facts check](../modules/M2-generated-artifact-freshness/reference/prose-facts/README.md)
+  takes a command's count only from output read to its end: a count whose
+  output was cut off at the grace could not be checked.
 - `scripts/test.ts`: `--timings` / `--update-timings` follow
   `JIG_TEST_TIMINGS` / `JIG_TEST_UPDATE_TIMINGS`, option values are never
   read as flags, and a sharded run refuses the shared in-place update, on the
