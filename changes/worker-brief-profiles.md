@@ -22,4 +22,5 @@ release: minor
   passes through a symbolic link that Git tracks, that another user owns, or
   that sits in a directory someone else may write, and a missing file under
   such a link is no longer read as absent. A file Git tracks is refused when
-  any enclosing working tree tracks it, not only the nearest.
+  any enclosing working tree tracks it, not only the nearest. On Windows, a
+  missing file beneath a symbolic link or junction is refused.

@@ -130,10 +130,34 @@ function absentOutcome(
     return unsafe(
       `${dangling}, a directory above ${path}, is a symbolic link whose target does not resolve`,
     );
-  if ((options.platform ?? process.platform) === "win32") return ok(null);
+  if ((options.platform ?? process.platform) === "win32") {
+    const link = linkOnTheWay(path);
+    return link === null
+      ? ok(null)
+      : unsafe(
+          `${link}, on the way to ${path}, is a link or cannot be inspected, and its owner and permissions cannot be checked on Windows, so ${path} is not read as absent`,
+        );
+  }
   const uid = options.uid ?? process.getuid?.() ?? -1;
   const links = linkProblem(path, uid, options.git, true);
   return links === null ? ok(null) : unsafe(links);
+}
+
+/** The first symbolic link or junction among the existing components of `path`, or `null`. */
+function linkOnTheWay(path: string): string | null {
+  let at: string = sep;
+  for (const part of componentsOf(resolve(path))) {
+    at = join(at, part);
+    let stats: Stats;
+    try {
+      stats = lstatSync(at);
+    } catch (error) {
+      // Missing: nothing further down exists. Anything else cannot be verified.
+      return code(error) === "ENOENT" ? null : at;
+    }
+    if (stats.isSymbolicLink()) return at;
+  }
+  return null;
 }
 
 /**

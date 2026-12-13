@@ -3048,7 +3048,8 @@ rules. It opens the
 file once and every byte comes from
 that open file, whose device and inode it compares with the resolved
 path's before and after the Git check. On Windows a present profile is
-refused, since its owner and permissions are not checked there yet. Jig
+refused, since its owner and permissions are not checked there yet, and so
+is a missing one beneath a symbolic link or junction. Jig
 also refuses a profile over 64 KiB, one that holds a NUL byte, one that is
 empty or not valid UTF-8 text, and a brief whose rendered prompt with the
 profile is more than one process argument. The commands refuse before a

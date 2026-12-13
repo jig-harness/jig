@@ -229,6 +229,16 @@ localTest("refuses a missing profile beneath a link a checkout tracks", () => {
   symlinkSync(elsewhere, own);
   const absent = readHostLocalFile(join(own, "missing.md"));
   expect(absent).toEqual({ ok: true, value: null });
+
+  const onWindows = readHostLocalFile(join(own, "missing.md"), {
+    platform: "win32",
+  });
+  expect(onWindows.ok).toBe(false);
+  if (!onWindows.ok)
+    expect(onWindows.failure.reason).toContain("cannot be checked on Windows");
+  expect(
+    readHostLocalFile(join(elsewhere, "missing.md"), { platform: "win32" }),
+  ).toEqual({ ok: true, value: null });
 });
 
 localTest("refuses an empty, oversized, NUL-bearing or invalid profile", () => {
