@@ -45,6 +45,8 @@ describe("the review worker procedure", () => {
     expect(run).toContain("worker run --role");
     expect(run).toContain("--mode ro");
     expect(settled).toContain('worker-delegation.ts" settle');
+    expect(settled).toContain('--role "<role>"');
+    expect(settled).toContain('--model "<resolved model>"');
     for (const command of commands())
       for (const match of command.matchAll(/"<skill-dir>\/([^"]+)"/g))
         expect(existsSync(resolve(SKILL_DIR, match[1] ?? ""))).toBe(true);

@@ -3100,7 +3100,9 @@ read-only lens and design reviewers on the role `review`, whatever model the
 repository's `routing.subagents.review_standard` resolves, and those of a
 high-risk review on `review-high-risk`, which keeps them in the session
 until a host configures it on the model the review resolves (a custom role,
-so the skill passes `--mode ro`). The do-item skill runs its read-only
+so the skill passes `--mode ro`); a run leases a slot from any of that
+role's accounts, so a brief that ran on another model is never read and
+that pass stays in the session. The do-item skill runs its read-only
 scouts on the role `scout`.
 Reserve `review` for one final check on a finished diff (not step-by-step
 review), and split parallel `implement` patch briefs by context (independent

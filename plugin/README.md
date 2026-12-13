@@ -2452,7 +2452,10 @@ for a high-risk review only where the host configures that role on the
 model the review resolved. [`/jig:do-item`](skills/do-item/README.md#scouts-before-a-pickup)
 runs its read-only scouts on the role `scout` where the host admits it.
 Both decide through `shared/worker-delegation.ts`, which reads
-`jig worker check` and a run's manifest.
+`jig worker check` before the run and a run's manifest after it. A run
+leases a slot from any account its role admits, so a `review-high-risk`
+pass whose brief ran on another model than the review resolved is never
+read, and that pass stays in the session.
 
 - **When it pays:** a self-contained brief, a parallel fan-out across several
   independent briefs, or a lookup whose answer the parent can trust without

@@ -238,6 +238,72 @@ describe("settle when the run is not read brief by brief", () => {
   });
 });
 
+describe("a model-bound role's answer", () => {
+  const answers = (models: Array<string | null>): string =>
+    manifest(
+      models.map((model, index) => ({
+        brief_path: `brief-${index}.md`,
+        status: "ok",
+        outbox_md: `/o/${index}.md`,
+        model,
+      })),
+    );
+
+  test("is read only from a brief that ran on the model the caller resolved", () => {
+    const settled = settle(
+      0,
+      answers(["opus", "gpt-6"]),
+      ["brief-0.md", "brief-1.md"],
+      { role: "review-high-risk", resolvedModel: "opus" },
+    );
+    expect(settled.outcome).toBe("partial");
+    expect(settled.answers).toEqual([
+      {
+        brief_path: "brief-0.md",
+        status: "ok",
+        outbox_md: "/o/0.md",
+        question: null,
+      },
+    ]);
+    expect(settled.native).toEqual([
+      {
+        brief_path: "brief-1.md",
+        status: "model-mismatch",
+        outbox_md: null,
+        question: null,
+      },
+    ]);
+    expect(settled.reason).toContain("is never read");
+  });
+
+  test("is never read from a run that does not name the model the caller resolved", () => {
+    for (const model of ["gpt-6", null]) {
+      const settled = settle(0, answers([model]), ["brief-0.md"], {
+        role: "review-high-risk",
+        resolvedModel: "opus",
+      });
+      expect(settled.outcome).toBe("native");
+      expect(settled.native.map((brief) => brief.status)).toEqual([
+        "model-mismatch",
+      ]);
+    }
+    const resolvedNone = settle(0, answers([null]), ["brief-0.md"], {
+      role: "review-high-risk",
+    });
+    expect(resolvedNone.outcome).toBe("answers");
+  });
+
+  test("is read whatever model it ran on for a role the check does not bind", () => {
+    for (const role of ["scout", "review", null]) {
+      const settled = settle(0, answers(["gpt-6"]), ["brief-0.md"], {
+        role,
+        resolvedModel: "opus",
+      });
+      expect(settled.outcome).toBe("answers");
+    }
+  });
+});
+
 describe("command line", () => {
   test("admit on a host with no worker roles falls back with the check's reason", () => {
     const home = mkdtempSync(join(tmpdir(), "jig-worker-delegation-"));
@@ -282,6 +348,8 @@ describe("command line", () => {
         process.execPath,
         SCRIPT,
         "settle",
+        "--role",
+        "scout",
         "--manifest",
         file,
         "--exit",
@@ -301,7 +369,39 @@ describe("command line", () => {
     const file = join(dir, "manifest.json");
     writeFileSync(file, manifest([]));
     const result = Bun.spawnSync(
-      [process.execPath, SCRIPT, "settle", "--manifest", file, "--exit", "0"],
+      [
+        process.execPath,
+        SCRIPT,
+        "settle",
+        "--role",
+        "scout",
+        "--manifest",
+        file,
+        "--exit",
+        "0",
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(result, 2);
+  });
+
+  test("settle without a role is a usage error", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-worker-settle-"));
+    scratch.push(dir);
+    const file = join(dir, "manifest.json");
+    writeFileSync(file, manifest([]));
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        SCRIPT,
+        "settle",
+        "--manifest",
+        file,
+        "--exit",
+        "0",
+        "--brief",
+        "a.md",
+      ],
       { stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(result, 2);

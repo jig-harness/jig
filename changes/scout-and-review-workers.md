@@ -14,7 +14,8 @@ release: minor
   go to a worker role (`admit`, over `jig worker check`) and reads a
   finished `jig worker run` into the answers to read and the briefs to run
   natively (`settle`); a manifest that does not say the tree it read stayed
-  clean runs every brief natively, and `settle` needs the run's briefs.
+  clean runs every brief natively, and `settle` needs the run's briefs and
+  role (`--role`, with `--model` for the model the caller resolved).
 
 ### Fixed
 
@@ -24,4 +25,6 @@ release: minor
   or a native model name that differs from the worker's model; before, such
   reviews always fell back to the session's own subagents. A high-risk
   review still uses `review-high-risk` only when the host configures it on
-  the model the review resolved.
+  the model the review resolved: a run may lease a slot from another of
+  that role's accounts, so a pass whose brief ran on another model is
+  never read and stays in the session.

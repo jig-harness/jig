@@ -40,7 +40,7 @@ describe("the scout worker procedure", () => {
     const [admit, run, settled] = commands();
     expect(admit).toContain('worker-delegation.ts" admit --role scout');
     expect(run).toContain("worker run --role scout --mode ro");
-    expect(settled).toContain('worker-delegation.ts" settle');
+    expect(settled).toContain('worker-delegation.ts" settle --role scout');
   });
 
   test("its outcome table covers every outcome settle returns", () => {

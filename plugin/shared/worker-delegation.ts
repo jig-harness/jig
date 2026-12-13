@@ -16,13 +16,17 @@
  * `settle` reads a `jig worker run` manifest into the briefs whose answers
  * the skill reads and the briefs it runs the native way instead, and stops
  * the skill's use of every answer when the run changed the tree under it.
+ * A run leases from every account the role admits while the check reports
+ * one of them, so the manifest's own per-brief model is what decides a
+ * model-bound role's answer: a brief that ran on another model is never
+ * read, whatever the check said before the run.
  * Both decisions are values: nothing here stops the skill, which always has
  * its native way left.
  *
  * Usage:
  *   worker-delegation.ts admit --role <role> --dir <root> [--model <resolved>] [--briefs <n>]
  *                        ask `jig worker check` and print the admission
- *   worker-delegation.ts settle --manifest <file> --exit <code> --brief <path> [--brief <path>]...
+ *   worker-delegation.ts settle --role <role> [--model <resolved>] --manifest <file> --exit <code> --brief <path> [--brief <path>]...
  *                        print which answers to read and which briefs to run natively
  *
  * Exit codes: 0 printed, 2 usage.
@@ -131,13 +135,13 @@ export function shellTimeoutMs(
   return waves * (timeoutMs ?? DEFAULT_WORKER_TIMEOUT_MS) + SHELL_HEADROOM_MS;
 }
 
-/** Whether the admitted role's model may take passes the caller resolved `resolved` for. */
+/** Whether a run of `role` on `workerModel` may take passes the caller resolved `resolved` for. */
 function modelFits(
-  role: string,
+  role: string | null,
   workerModel: string | null,
   resolved: string | null,
 ): boolean {
-  if (!MODEL_BOUND_ROLES.has(role)) return true;
+  if (role === null || !MODEL_BOUND_ROLES.has(role)) return true;
   return workerModel === resolved;
 }
 
@@ -256,6 +260,8 @@ interface ManifestBrief {
   status: string;
   outbox_md: string | null;
   question: string | null;
+  /** The model the brief itself ran on (`null`: its account's default). */
+  model: string | null;
 }
 
 interface ManifestFields {
@@ -278,6 +284,7 @@ function manifestFields(text: string): ManifestFields | null {
       status: stringOrNull(brief["status"]) ?? "unknown",
       outbox_md: stringOrNull(brief["outbox_md"]),
       question: stringOrNull(brief["question"]),
+      model: stringOrNull(brief["model"]),
     });
   }
   const treeClean = parsed.value["tree_clean"];
@@ -338,7 +345,19 @@ function unreadRun(
   return null;
 }
 
-function settledBrief(brief: ManifestBrief): SettledBrief {
+function settledBrief(
+  brief: ManifestBrief,
+  options: SettleOptions,
+): SettledBrief {
+  if (
+    !modelFits(options.role ?? null, brief.model, options.resolvedModel ?? null)
+  )
+    return {
+      brief_path: brief.brief_path,
+      status: "model-mismatch",
+      outbox_md: null,
+      question: brief.status === "blocked" ? brief.question : null,
+    };
   return {
     brief_path: brief.brief_path,
     status: brief.status,
@@ -351,8 +370,9 @@ function settledBrief(brief: ManifestBrief): SettledBrief {
 function sortBriefs(
   manifest: ManifestFields,
   briefs: readonly string[],
+  options: SettleOptions,
 ): { answers: SettledBrief[]; native: SettledBrief[] } {
-  const settled = manifest.briefs.map(settledBrief);
+  const settled = manifest.briefs.map((brief) => settledBrief(brief, options));
   const answers = settled.filter((brief) => brief.outbox_md !== null);
   const native = settled.filter((brief) => brief.outbox_md === null);
   const missing = briefs.filter(
@@ -373,26 +393,40 @@ function outcomeOf(answers: number, native: number): SettleOutcome {
   return answers === 0 ? "native" : "partial";
 }
 
+export interface SettleOptions {
+  /** The role the briefs ran on; a model-bound role checks each brief's own model. */
+  role?: string | null;
+  /** The model the caller resolved for its own subagents (`null`: none). */
+  resolvedModel?: string | null;
+}
+
 /**
  * Read a finished `jig worker run`: its exit and its printed manifest
  * (`null` when it printed none). `briefs` are the paths the caller passed,
- * so a brief the manifest leaves out still runs the native way.
+ * so a brief the manifest leaves out still runs the native way. `options`
+ * names the role, so a model-bound role's answer is read only from a brief
+ * that ran on the model the caller resolved.
  */
 export function settle(
   exit: number,
   manifestText: string | null,
   briefs: readonly string[] = [],
+  options: SettleOptions = {},
 ): Settlement {
   const manifest = manifestText === null ? null : manifestFields(manifestText);
   const unread = unreadRun(exit, manifest, briefs);
   if (unread !== null || manifest === null)
     return unread ?? nativeAll("no manifest", briefs);
-  const { answers, native } = sortBriefs(manifest, briefs);
+  const { answers, native } = sortBriefs(manifest, briefs, options);
   const outcome = outcomeOf(answers.length, native.length);
+  const mismatched = native.some((brief) => brief.status === "model-mismatch");
+  const note = mismatched
+    ? `; a ${options.role} brief that ran on another model is never read: the role keeps the model the caller resolved`
+    : "";
   const reason =
     outcome === "answers"
       ? "every brief answered: read each outbox_md as data"
-      : `${native.length} brief(s) ${native.map((b) => b.status).join(", ")}: run them the native way`;
+      : `${native.length} brief(s) ${native.map((b) => b.status).join(", ")}: run them the native way${note}`;
   return { outcome, reason, answers, native };
 }
 
@@ -458,7 +492,7 @@ function parseFlags(args: string[], allowed: readonly string[]): Flags {
 
 const USAGE =
   "usage: worker-delegation.ts admit --role <role> --dir <root> [--model <resolved>] [--briefs <n>]\n" +
-  "       worker-delegation.ts settle --manifest <file> --exit <code> --brief <path> [--brief <path>]...";
+  "       worker-delegation.ts settle --role <role> [--model <resolved>] --manifest <file> --exit <code> --brief <path> [--brief <path>]...";
 
 function required(flags: Flags, flag: string): string {
   const value = flags.values.get(flag);
@@ -489,12 +523,26 @@ function manifestText(path: string): string | null {
 }
 
 function settleCommand(args: string[]): number {
-  const flags = parseFlags(args, ["--manifest", "--exit", "--brief"]);
+  const flags = parseFlags(args, [
+    "--manifest",
+    "--exit",
+    "--brief",
+    "--role",
+    "--model",
+  ]);
   const path = required(flags, "--manifest");
+  const role = required(flags, "--role");
   const exit = wholeNumber(required(flags, "--exit"), "--exit");
   if (flags.briefs.length === 0)
     fail(USAGE_EXIT, "settle needs at least one --brief");
-  console.log(formatJson(settle(exit, manifestText(path), flags.briefs)));
+  console.log(
+    formatJson(
+      settle(exit, manifestText(path), flags.briefs, {
+        role,
+        resolvedModel: flags.values.get("--model") || null,
+      }),
+    ),
+  );
   return 0;
 }
 
