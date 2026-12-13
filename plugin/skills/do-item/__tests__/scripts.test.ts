@@ -23,6 +23,12 @@ import { parseNewIssue, parsePatch, UsageError } from "../scripts/tracker.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import {
+  child,
+  children,
+  issueJson,
+  labels,
+} from "./fixtures/linear-issue-payload.ts";
+import {
   gitCleanEnv,
   linearApiStub,
   OVERLAY,
@@ -573,39 +579,6 @@ describe("catalog agent resolution", () => {
 
 const ISSUE_OP = "query TrackerIssue";
 const ISSUE_VARS = '{"id":"ENG-1"}';
-const labels = (...names: string[]) =>
-  JSON.stringify({
-    pageInfo: { hasNextPage: false },
-    nodes: names.map((name) => ({ name })),
-  });
-const issueJson = (over: Record<string, string> = {}) => {
-  const fields: Record<string, string> = {
-    id: '"uuid-1"',
-    identifier: '"ENG-1"',
-    title: '"t"',
-    description: "null",
-    url: '"https://tracker.example/ENG-1"',
-    updatedAt: '"2026-09-28T11:12:15.915Z"',
-    archivedAt: "null",
-    state: '{"name":"In Progress","type":"started"}',
-    labels: labels(),
-    priority: "0",
-    parent: "null",
-    children: '{"pageInfo":{"hasNextPage":false},"nodes":[]}',
-    assignee: "null",
-    project: "null",
-    ...over,
-  };
-  const body = Object.entries(fields)
-    .filter(([, v]) => v !== "")
-    .map(([k, v]) => `"${k}":${v}`)
-    .join(",");
-  return `{"data":{"issue":{${body}}}}`;
-};
-const children = (...nodes: string[]) =>
-  `{"pageInfo":{"hasNextPage":false},"nodes":[${nodes.join(",")}]}`;
-const child = (id: string, state: string, childLabels?: string) =>
-  `{"identifier":"${id}","title":"c","state":${state}${childLabels === undefined ? "" : `,"labels":${childLabels}`}}`;
 
 describe("get_issue.ts reads the issue through the tracker", () => {
   const dirs: string[] = [];
