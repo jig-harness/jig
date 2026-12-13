@@ -191,6 +191,38 @@ after the plan is either added by the next run or reported, never left
 waiting unseen; the consumer's copy is gone; and a re-audit of Jig scores
 M6's new criteria.
 
+### 61. Epic delivery: acceptance review, finished-but-open trigger, and line-steering
+
+An epic can be planned (`/jig:plan-epic`) and its children delivered through
+the line, but nothing verifies the finished epic against its designed scope or
+steers one epic from planning to closure. [design/epic-delivery.md](epic-delivery.md)
+has the design and build order. Wave 1 ships the acceptance stage:
+write-permission-checked and `editedAt`-safe verdict reads with a deterministic
+child watermark (`epic-acceptance-meta`), `/jig:accept-epic` and
+verdict-backed closure in `epic-sweep.ts --close-accepted`, tightening
+`reconcile_parent_status.ts` and `/jig:do-item` Step 5a so child counts alone
+or `ACCEPT-WITH-FOLLOWUPS` never close an epic and `ACCEPT` closures route
+through `epic-sweep.ts --close-accepted`, and teaching `jig dispatch` (owner
+host) to detect finished-but-open and tail-only epics across all open/parked
+states, launch `epic-accept` under `ADR-0021` bounds and a shared tracker claim
+with exit settlement and crash lease expiry, and surface framed needs for
+human-confirmed closure or `REJECT` gap approval (plus `jig send ... accept`
+for explicit re-runs). Wave 2 adds bounded read-only `jig ask --epic <KEY>`,
+extracts `plugin/shared/notebook.ts`, widens `/jig:operator`'s standing grant
+with mutually exclusive epic ownership, and ships line-steering `/jig:do-epic`
+with clean local degradation when no dispatcher runs. Opt-in deterministic
+`epic-close` waits on item 40 credential isolation.
+
+Done when a finished-but-open or tail-only epic on an owner dispatch host
+triggers one `/jig:accept-epic` pass per watermark, `ACCEPT` and
+`ACCEPT-WITH-FOLLOWUPS` surface framed human close needs (closing cleanly via
+`epic-sweep.ts --close-accepted`), `REJECT` blocks closure and proposes gap
+sub-issues without looping until the watermark moves or a person runs
+`jig send ... accept`, `jig ask --epic <KEY>` joins bounded tracker state with
+`LineSnapshot` (and degrades cleanly without one), and `/jig:do-epic` steers a
+real epic from planning through acceptance closure without bypassing
+`jig dispatch`.
+
 ### 50. What the line hands a person: each class of need settled at its source
 
 Most of what the dispatcher hands a person is not a decision: a flaky
@@ -1367,10 +1399,10 @@ conditions for considering a tap without adopting one ahead of that evidence.
   with decisions and audits them; M0), with its paths as configuration; and a
   SOLID-principles review skill, once its generic procedure is separated from
   the stack-specific checks it carries.
-- **Tracker planning.** Prioritisation, the epic acceptance review, a
-  review-debt report and a skill that applies approved learnings, as skills
-  on the tracker interface, where the procedure is generic rather than one
-  organization's workflow. Epic planning is item 56.
+- **Tracker planning.** Prioritisation, a review-debt report and a skill that
+  applies approved learnings, as skills on the tracker interface, where the
+  procedure is generic rather than one organization's workflow. Epic planning
+  is item 56. Epic acceptance and delivery are item 61.
 - **A forge interface.** GitHub is the only forge: the skills that work on
   pull requests call `gh` directly. An interface on the tracker's model (pull
   requests, review threads, checks and required checks, labels and comments),

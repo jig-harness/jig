@@ -3261,9 +3261,12 @@ changes, keep an operator `settings.json` untouched when it already enables
 non-empty directory (failing closed before the stage starts). Before the stage
 starts, the wrapper also provisions workspace trust in the claimed profile's
 `.claude.json`, setting `projects["<path>"].hasTrustDialogAccepted: true` for
-the launch's primary repository checkout and workspace directory (plus their
-canonical real paths when symlinks resolve elsewhere), so headless passes load
-the repository's tracked `.claude/settings.json` without an interactive prompt.
+the launch's primary repository checkout (plus its canonical real path when
+symlinks resolve elsewhere), so headless passes load the repository's tracked
+`.claude/settings.json` without an interactive prompt. Claude Code resolves a
+linked git worktree's trust to its primary checkout, so a launch workspace that
+is a linked worktree of that checkout needs no entry of its own; any other
+workspace directory is checked and provisioned beside it.
 Trust provisioning serializes per profile, creates a missing profile
 exclusively, and skips paths already trusted. It never replaces an existing
 `.claude.json`, because Claude Code can update that file without participating
