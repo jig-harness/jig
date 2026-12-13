@@ -28,9 +28,14 @@ type NestedField = {
 
 function nestedFields(field: typeof families): Record<string, NestedField> {
   const valuesType = field?.values_type;
-  return typeof valuesType === "string" || valuesType?.fields === undefined
-    ? {}
-    : (valuesType.fields as Record<string, NestedField>);
+  if (
+    valuesType === undefined ||
+    typeof valuesType === "string" ||
+    !("fields" in valuesType) ||
+    valuesType.fields === undefined
+  )
+    return {};
+  return valuesType.fields as Record<string, NestedField>;
 }
 
 const ACCOUNTS = `credential_command: [/bin/true]

@@ -404,6 +404,16 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.414.1] - 2026-12-13
+
+### Fixed
+
+- When `jig worker` writes a `pass_usage` row, it uses the canonical harness name (`claude`, `codex` or `opencode`) and installed plugin release; historical Claude worker rows are read under the canonical harness name too, keeping dispatcher usage and capacity aggregations aligned across stages.
+- `jig worker` now stops a started redirect-guard forwarder and preserves resolved secrets for redaction when a parent signal arrives during launch preparation, and reports an uncleaned partial worktree when `git worktree add` fails in `patch` mode so `tree_clean` fails closed.
+- `jig worker` avoids doubling a leading one- or two-digit numeric prefix when deriving brief IDs (for example `01-smoke.md` becomes `01-smoke` instead of `01-01-smoke`).
+- Dispatcher and worker duration settings (including `workers.ttl` and `jig worker run --timeout`) now accept day units (`d`, up to `24d`) in addition to `s`, `m` and `h`.
+- The audit configuration check now accepts all zero-valued `dispatch.overlap.patience` forms the dispatcher accepts, including numeric and unitless zero.
+
 ## [0.414.0] - 2026-12-13
 
 ### Added
@@ -14945,7 +14955,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.414.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.414.1...HEAD
+[0.414.1]: https://github.com/jig-harness/jig/compare/v0.414.0...v0.414.1
 [0.414.0]: https://github.com/jig-harness/jig/compare/v0.413.0...v0.414.0
 [0.413.0]: https://github.com/jig-harness/jig/compare/v0.412.1...v0.413.0
 [0.412.1]: https://github.com/jig-harness/jig/compare/v0.412.0...v0.412.1

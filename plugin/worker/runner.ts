@@ -84,20 +84,21 @@ export interface WorkerRunOptions {
   baseEnv?: Record<string, string | undefined>;
 }
 
-/** Parse `--timeout <dur>` supporting `ms`, `s`, `m`, `h` up to 24d. */
+/** Parse `--timeout <dur>` supporting `ms`, `s`, `m`, `h`, `d` up to 24d. */
 function parseCliTimeout(value: string): Outcome<number, "usage"> {
-  const match = /^(\d+)\s*(ms|s|m|h)$/.exec(value.trim());
+  const match = /^(\d+)\s*(ms|s|m|h|d)$/.exec(value.trim());
   const units: Record<string, number> = {
     ms: 1,
     s: 1000,
     m: 60_000,
     h: 3_600_000,
+    d: 86_400_000,
   };
   const ms = match ? Number(match[1]) * (units[match[2] ?? ""] ?? 0) : 0;
   if (!match || !Number.isFinite(ms) || ms <= 0 || ms > MAX_CLI_TIMEOUT_MS)
     return failed(
       "usage",
-      `--timeout must be a positive duration such as 500ms, 90s, 5m or 1h, at most 24d (got ${JSON.stringify(value)})`,
+      `--timeout must be a positive duration such as 500ms, 90s, 5m, 1h or 7d, at most 24d (got ${JSON.stringify(value)})`,
     );
   return ok(ms);
 }
@@ -110,14 +111,18 @@ function newWorkerRunId(nowMs = currentMs()): string {
   return `${stamp}-${randomBytes(4).toString("hex")}`;
 }
 
-/** Derive a deterministic, safe brief ID (`01-<slug>`). */
-function deriveBriefId(index: number, briefPath: string): string {
-  const slug = basename(briefPath)
-    .replace(/\.[^.]*$/, "")
+/** Derive a deterministic, safe brief ID (`01-<slug>`), avoiding a duplicate 1-2 digit prefix. */
+export function deriveBriefId(index: number, briefPath: string): string {
+  const stem = basename(briefPath).replace(/\.[^.]*$/, "");
+  const rawSlug = stem
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 40);
+    .replace(/^-|-$/g, "");
+  const numberedStem = /^\d{1,2}[-_ ]+(?=.+)/.test(stem);
+  const deduped = numberedStem
+    ? rawSlug.replace(/^\d{1,2}-(?=[a-z0-9])/, "")
+    : rawSlug;
+  const slug = (deduped || rawSlug || "brief").slice(0, 40).replace(/-$/, "");
   return `${String(index + 1).padStart(2, "0")}-${slug || "brief"}`;
 }
 
@@ -565,6 +570,7 @@ function finalizeBriefEntry(params: {
   };
   if (
     treeClean === false &&
+    allWorktreesRemoved &&
     (brief.status === "ok" || brief.status === "blocked")
   ) {
     brief.status = "failed";
