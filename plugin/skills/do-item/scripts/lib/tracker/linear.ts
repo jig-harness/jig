@@ -152,7 +152,7 @@ export function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
     description: optStr(n.description, `${where}.description`) ?? "",
     url: optStr(n.url, `${where}.url`),
     ...(typeof n.updatedAt === "string" ? { updatedAt: n.updatedAt } : {}),
-    archivedAt: optTimestamp(n.archivedAt ?? null, `${where}.archivedAt`),
+    archivedAt: optTimestamp(n.archivedAt, `${where}.archivedAt`),
     state: stateOf(n.state, `${where}.state`),
     labels: labelNames(n.labels, where),
     priority: priorityOf(n.priority, where),
@@ -720,6 +720,23 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     return str(node.id, `project '${name}'.id`);
   }
 
+  /** Reads one issue, treating Linear's absent-node response as no issue. */
+  async function issueOrNull(
+    query: string,
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown> | null> {
+    let data: unknown;
+    try {
+      data = await transport(query, { id: key }, signal);
+    } catch (err) {
+      if (err instanceof LinearApiError && err.notFound) return null;
+      throw err;
+    }
+    const raw = record(data, "data").issue;
+    return raw === null ? null : record(raw, `issue ${key}`);
+  }
+
   const tracker: lf.CoreTracker = {
     adapter: "linear",
     team,
@@ -738,16 +755,8 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     ),
 
     async getIssue(key) {
-      let data: unknown;
-      try {
-        data = await transport(issueQuery(estimates.fields), { id: key });
-      } catch (err) {
-        if (err instanceof LinearApiError && err.notFound) return null;
-        throw err;
-      }
-      const raw = record(data, "data").issue;
-      if (raw === null) return null;
-      const issue = record(raw, `issue ${key}`);
+      const issue = await issueOrNull(issueQuery(estimates.fields), key);
+      if (issue === null) return null;
       const children = record(issue.children, `issue ${key}.children`);
       if (!complete(children)) {
         // Re-read the connection through the pager, which checks duplicate
@@ -771,18 +780,8 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     },
 
     async archiveStatus(key, signal) {
-      let data: unknown;
-      try {
-        data = await cancellableRequest(signal, () =>
-          transport(ARCHIVE_STATUS_QUERY, { id: key }, signal),
-        );
-      } catch (err) {
-        if (err instanceof LinearApiError && err.notFound) return null;
-        throw err;
-      }
-      const raw = record(data, "data").issue;
-      if (raw === null) return null;
-      const issue = record(raw, `issue ${key}`);
+      const issue = await issueOrNull(ARCHIVE_STATUS_QUERY, key, signal);
+      if (issue === null) return null;
       return {
         archivedAt: optTimestamp(issue.archivedAt, `issue ${key}.archivedAt`),
       };
