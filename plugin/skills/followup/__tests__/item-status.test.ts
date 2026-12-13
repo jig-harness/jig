@@ -329,7 +329,12 @@ describe("followup.ts item", () => {
     const path = join(root, "issue.json");
     writeFileSync(
       path,
-      JSON.stringify({ found: true, identifier: "ENG-12", labels }),
+      JSON.stringify({
+        found: true,
+        identifier: "ENG-12",
+        labels,
+        archivedAt: null,
+      }),
     );
     return path;
   }
@@ -373,7 +378,7 @@ describe("followup.ts item", () => {
 });
 
 test("rejects malformed archive times before skipping a closing write", () => {
-  for (const archivedAt of [true, "unknown", ""]) {
+  for (const archivedAt of [undefined, true, "unknown", ""]) {
     const read = issueOf(
       { identifier: "ENG-12", labels: [], archivedAt },
       "item.json",

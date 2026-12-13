@@ -224,7 +224,9 @@ reconciliation.
    An archived Linear issue carrying the manual-operations label cannot
    receive its operator checklist, even in `ops_pending`. Keep its
    plan and record the tracker arm `unread` with the missing checklist
-   and any outstanding move. A writable manual-operations item takes
+   and any outstanding move. This is the exception to the ordinary
+   manual-operations rule: the run fails rather than merely parking while a
+   person must resolve an archived checklist. A writable manual-operations item takes
    the steps if available. Otherwise file each unchecked step separately.
    `settle` reports the archived checklist and ends the run `failed`
    for a person regardless of the recorded verdict.

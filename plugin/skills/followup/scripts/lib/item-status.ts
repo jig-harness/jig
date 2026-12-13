@@ -216,8 +216,9 @@ export function issueOf(
       `${source}: ${key} carries no readable label list, so whether it is the steps' home cannot be told`,
     );
   const { archivedAt } = value;
-  if (archivedAt === null || archivedAt === undefined)
-    return ok({ key, labels });
+  if (archivedAt === null) return ok({ key, labels });
+  if (archivedAt === undefined)
+    return failed("not-an-issue", `${source}: ${key}.archivedAt is missing`);
   if (typeof archivedAt !== "string" || !Number.isFinite(parseMs(archivedAt)))
     return failed(
       "not-an-issue",
@@ -296,6 +297,18 @@ export interface ReferencedItem {
   marker: string | null;
 }
 
+/** A contribution whose archive status could not be read. */
+export interface ArchiveReferenceFailure {
+  key: string;
+  reason: string;
+}
+
+/** The complete outcome of checking reference comment targets. */
+export interface ArchiveReferenceCheck {
+  archived: string[];
+  failures: ArchiveReferenceFailure[];
+}
+
 /** The hidden line that marks the comment on `facts`' merge. */
 function referenceMarker(facts: Facts): string | null {
   if (facts.mode !== "post-merge" || facts.mergeSha === null) return null;
@@ -329,37 +342,56 @@ function referenceComment(
 export async function archivedReferences(
   facts: Facts,
   lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
-): Promise<Outcome<string[], "not-found">> {
+): Promise<Outcome<ArchiveReferenceCheck, never>> {
   const archived: string[] = [];
+  const failures: ArchiveReferenceFailure[] = [];
   if (referenceMarker(facts) !== null) {
     for (const link of facts.links ?? []) {
       if (link.kind !== "contributes") continue;
-      const issue = await lookup(link.key);
-      if (issue === null)
-        return failed("not-found", `Issue ${link.key} not found`);
-      if (issue.archivedAt) archived.push(link.key);
+      try {
+        const issue = await lookup(link.key);
+        if (issue === null) {
+          failures.push({
+            key: link.key,
+            reason: `Issue ${link.key} not found`,
+          });
+          continue;
+        }
+        if (issue.archivedAt) archived.push(link.key);
+      } catch (error) {
+        failures.push({
+          key: link.key,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
-  return ok(archived);
+  return ok({ archived, failures });
 }
 
 /** What the follow-up reports and posts for each item the merge names without closing. */
 export function referencedItems(
   facts: Facts,
   archived: readonly string[] = [],
+  failures: readonly ArchiveReferenceFailure[] = [],
 ): ReferencedItem[] {
   const items: ReferencedItem[] = [];
   for (const link of facts.links ?? []) {
     if (link.kind === "closes") continue;
+    const unread = failures.find((failure) => failure.key === link.key);
     const readOnly = link.kind === "contributes" && archived.includes(link.key);
-    const post = link.kind === "contributes" && !readOnly;
+    const post =
+      link.kind === "contributes" && !readOnly && unread === undefined;
     items.push({
       key: link.key,
       kind: link.kind,
       namedBy: link.namedBy,
-      reason: readOnly
-        ? "archived and read-only, so no reference comment is posted"
-        : link.reason,
+      reason:
+        unread === undefined
+          ? readOnly
+            ? "archived and read-only, so no reference comment is posted"
+            : link.reason
+          : `archive status unread: ${unread.reason}`,
       comment: post ? referenceComment(facts, link.key, link.namedBy) : null,
       marker: post ? referenceMarker(facts) : null,
     });

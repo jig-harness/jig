@@ -173,6 +173,8 @@ const USAGE = [
 const GIT_TIMEOUT_SEC = 60;
 /** How long a fetch may take. */
 const FETCH_TIMEOUT_SEC = 300;
+/** Bound the complete reference-status scan, not just each Linear request. */
+const REFERENCE_STATUS_TIMEOUT_MS = 60_000;
 /** How long the change-area resolver may take. */
 const AREAS_TIMEOUT_SEC = 120;
 /** How long `status.ts` may take: it asks the forge about the release run and the tags. */
@@ -544,16 +546,41 @@ async function referencesCommand(args: string[]): Promise<number> {
     run.facts.mode === "post-merge" &&
     run.facts.links?.some((l) => l.kind === "contributes")
   ) {
-    const config = trackerConfigFrom(layeredConfig().values);
+    // A prior read is evidence about an earlier tracker state. Clear it
+    // before rechecking so a failed refresh cannot be mistaken for current
+    // evidence by a later settle or report command.
+    const {
+      archivedReferences: _archivedReferences,
+      archiveReferenceFailures: _archiveReferenceFailures,
+      ...clearedRun
+    } = run;
+    writeRun(dir, clearedRun);
+    const settings = await settingsFor(
+      dir,
+      run.facts.remote,
+      run.facts.integrationBranch,
+    );
+    const config = trackerConfigFrom(settings.values);
     if (config.adapter === "linear") {
       const tracker = openTracker(config);
+      const archiveStatus = tracker.archiveStatus;
+      if (archiveStatus === undefined)
+        stop(
+          2,
+          "the Linear tracker does not provide the bounded archive-status read",
+        );
+      const signal = AbortSignal.timeout(REFERENCE_STATUS_TIMEOUT_MS);
       const read = await archivedReferences(run.facts, (key) =>
-        tracker.getIssue(key),
+        archiveStatus.call(tracker, key, signal),
       ).catch((error: unknown) => {
         const { code, line } = failureExit(error);
         return failFrom(error, code, `followup: ${line}`);
       });
-      run.archivedReferences = must(read, EXIT_OF_CLASS["not-found"]);
+      run.archivedReferences = must(read, EXIT_OF_CLASS["not-found"]).archived;
+      run.archiveReferenceFailures = must(
+        read,
+        EXIT_OF_CLASS["not-found"],
+      ).failures;
       const current = must(readRun(dir, run.pr), 2);
       if (
         current.startedAt !== run.startedAt ||
@@ -563,11 +590,23 @@ async function referencesCommand(args: string[]): Promise<number> {
           1,
           "the follow-up restarted during the tracker read. Run references again.",
         );
-      writeRun(dir, { ...current, archivedReferences: run.archivedReferences });
+      writeRun(dir, {
+        ...current,
+        archivedReferences: run.archivedReferences,
+        archiveReferenceFailures: run.archiveReferenceFailures,
+      });
     }
   }
   console.log(
-    JSON.stringify(referencedItems(run.facts, run.archivedReferences), null, 2),
+    JSON.stringify(
+      referencedItems(
+        run.facts,
+        run.archivedReferences,
+        run.archiveReferenceFailures,
+      ),
+      null,
+      2,
+    ),
   );
   return 0;
 }

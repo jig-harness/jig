@@ -216,7 +216,12 @@ console.log(JSON.stringify({ data: { issue: {
     expectSpawnExit(runScript(root, ["settle"]), 1);
     writeFileSync(
       join(root, "issue.json"),
-      JSON.stringify({ found: true, identifier: "ENG-12", labels: [] }),
+      JSON.stringify({
+        found: true,
+        identifier: "ENG-12",
+        labels: [],
+        archivedAt: null,
+      }),
     );
     expectSpawnExit(runScript(root, ["item", join(root, "issue.json")]), 0);
     const run = runScript(root, ["settle", "--json"]);

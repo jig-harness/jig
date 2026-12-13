@@ -188,6 +188,12 @@ query TrackerChildren($id: String!, $after: String) {
 const ISSUE_ID_QUERY = `
 query TrackerIssueId($id: String!) { issue(id: $id) { id team { id key } } }`;
 
+/** The bounded read a follow-up needs before commenting on a reference. */
+const ARCHIVE_STATUS_QUERY = `
+query TrackerIssueArchiveStatus($id: String!) {
+  issue(id: $id) { archivedAt }
+}`;
+
 const STATES_QUERY = `
 query TrackerStates($teamId: String!) {
   team(id: $teamId) {
@@ -762,6 +768,24 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
         });
       }
       return parseIssue(issue);
+    },
+
+    async archiveStatus(key, signal) {
+      let data: unknown;
+      try {
+        data = await cancellableRequest(signal, () =>
+          transport(ARCHIVE_STATUS_QUERY, { id: key }, signal),
+        );
+      } catch (err) {
+        if (err instanceof LinearApiError && err.notFound) return null;
+        throw err;
+      }
+      const raw = record(data, "data").issue;
+      if (raw === null) return null;
+      const issue = record(raw, `issue ${key}`);
+      return {
+        archivedAt: optTimestamp(issue.archivedAt, `issue ${key}.archivedAt`),
+      };
     },
 
     async listComments(key, signal) {

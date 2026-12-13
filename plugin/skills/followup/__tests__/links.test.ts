@@ -91,9 +91,16 @@ describe("only a closing link moves an item the merge names", () => {
         archivedAt: key === "ABC-123" ? "2026-01-15T00:00:00Z" : null,
       }),
     );
-    expect(archived).toEqual({ ok: true, value: ["ABC-123"] });
+    expect(archived).toEqual({
+      ok: true,
+      value: { archived: ["ABC-123"], failures: [] },
+    });
     if (!archived.ok) return;
-    const refs = itemStatus.referencedItems(merged, archived.value);
+    const refs = itemStatus.referencedItems(
+      merged,
+      archived.value.archived,
+      archived.value.failures,
+    );
     expect(refs[0]).toMatchObject({
       key: "ABC-123",
       comment: null,
@@ -109,7 +116,7 @@ describe("only a closing link moves an item the merge names", () => {
         arms: { apply: ["tracker"], skipped: [] },
         verdicts: {},
         marker: 1,
-        archivedReferences: archived.value,
+        archivedReferences: archived.value.archived,
       },
       "tracker",
       "owed",
@@ -127,7 +134,7 @@ describe("only a closing link moves an item the merge names", () => {
     expect(settled.ok && settled.value.rows[0]?.items).toContain("ABC-123");
   });
 
-  test("only merged contributions are checked, and a missing issue is an error", async () => {
+  test("only merged contributions are checked, and a missing issue is retained as failed evidence", async () => {
     const merged = mergeFacts(
       facts.itemOf(linear(), "Closes ABC-123. References ABC-124", BRANCH),
     );
@@ -139,7 +146,13 @@ describe("only a closing link moves an item the merge names", () => {
     await itemStatus.archivedReferences({ ...merged, mode: "preview" }, lookup);
     const missing = await itemStatus.archivedReferences(merged, lookup);
     expect(calls).toEqual(["ABC-124"]);
-    expect(missing.ok).toBe(false);
+    expect(missing).toEqual({
+      ok: true,
+      value: {
+        archived: [],
+        failures: [{ key: "ABC-124", reason: "Issue ABC-124 not found" }],
+      },
+    });
   });
 
   test("the same branch with a closing keyword still plans the post-merge state", () => {

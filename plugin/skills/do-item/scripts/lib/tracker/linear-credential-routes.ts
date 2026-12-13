@@ -39,6 +39,7 @@ export const LINEAR_CREDENTIAL_ROUTES: Readonly<
   // Issue, queue and pool reads.
   TrackerIssue: "application",
   TrackerIssueId: "application",
+  TrackerIssueArchiveStatus: "application",
   TrackerChildren: "application",
   TrackerIssuesByNumber: "application",
   TrackerIssuesByFilter: "application",

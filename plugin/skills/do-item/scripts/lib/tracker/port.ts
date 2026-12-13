@@ -666,6 +666,11 @@ export interface Tracker
   // ── Issue pickup ──
   /** One issue with its labels and children; `null` when it does not exist. */
   getIssue(key: string): Promise<Issue | null>;
+  /** The read-only status needed before posting a follow-up reference comment. */
+  archiveStatus?(
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<{ archivedAt: string | null } | null>;
   /** Complete labels, workflow state and verified size for an item linked to a delegated merge. */
   mergeItemEvidence?(
     key: string,

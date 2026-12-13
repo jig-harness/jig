@@ -79,6 +79,17 @@ function reportArchivedChecklists(run: RunFile, rows: ReportRow[]): void {
   }
 }
 
+function reportUnreadReferenceChecks(run: RunFile, rows: ReportRow[]): void {
+  const tracker = rows.find((row) => row.arm === "tracker");
+  const failures = run.archiveReferenceFailures ?? [];
+  if (tracker === undefined || failures.length === 0) return;
+  tracker.verdict = "unread";
+  tracker.evidence += ` Archive status unread for ${failures.map((f) => `${f.key}: ${f.reason}`).join("; ")}.`;
+  tracker.items = [
+    ...new Set([...tracker.items, ...failures.map((f) => f.key)]),
+  ];
+}
+
 /** The run's report and ending; refused, naming the arms, while an arm has no verdict. */
 export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
   const missing = run.arms.apply.filter((a) => run.verdicts[a] === undefined);
@@ -95,7 +106,12 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
     );
   const rows = reportRows(run);
   reportArchivedChecklists(run, rows);
-  const referenced = referencedItems(run.facts, run.archivedReferences);
+  reportUnreadReferenceChecks(run, rows);
+  const referenced = referencedItems(
+    run.facts,
+    run.archivedReferences,
+    run.archiveReferenceFailures,
+  );
   const { ending, because } = endingOf(
     run.facts.mode,
     rows,
