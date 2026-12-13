@@ -359,4 +359,38 @@ describe("openReader", () => {
     expect(opened.ok).toBe(false);
     if (!opened.ok) expect(opened.failure.code).toBe("newer-schema");
   });
+
+  it("skips migration re-verification on cached opens when schema/data stamp is unchanged, and catches external changes", () => {
+    const path = fresh();
+    const migrations = [V1, V2_ADDITIVE];
+    const first = openDatabase({ path, migrations });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const db = first.value;
+    const queries: string[] = [];
+    const rawQuery = db.query.bind(db);
+    db.query = ((sql: string) => {
+      queries.push(sql);
+      return rawQuery(sql);
+    }) as typeof db.query;
+
+    // Repeated open with the same migrations skips sqlite_master and db_migrations scans.
+    const second = openDatabase({ path, migrations });
+    expect(second.ok && second.value).toBe(db);
+    expect(queries.some((sql) => sql.includes("db_migrations"))).toBe(false);
+    expect(queries.some((sql) => sql.includes("sqlite_master"))).toBe(false);
+
+    // An external connection bumping user_version + min_reader invalidates the stamp and is caught.
+    const external = new Database(path);
+    external.run("PRAGMA user_version = 3");
+    external.run("UPDATE db_meta SET version = 3, min_reader = 3 WHERE id = 1");
+    external.close();
+
+    queries.length = 0;
+    const refused = openDatabase({ path, migrations });
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.failure.code).toBe("newer-schema");
+    expect(queries.some((sql) => sql.includes("db_meta"))).toBe(true);
+    closeDatabase(path);
+  });
 });

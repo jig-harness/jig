@@ -14,10 +14,17 @@ const TABLE = `CREATE TABLE IF NOT EXISTS db_migrations (
   evidence TEXT NOT NULL CHECK (evidence IN ('schema', 'applied'))
 )`;
 
+const digests = new WeakMap<Migration, string>();
+
 function digest(migration: Migration): string {
-  return createHash("sha256")
-    .update(JSON.stringify([migration.sql, migration.additive]))
-    .digest("hex");
+  let hash = digests.get(migration);
+  if (hash === undefined) {
+    hash = createHash("sha256")
+      .update(JSON.stringify([migration.sql, migration.additive]))
+      .digest("hex");
+    digests.set(migration, hash);
+  }
+  return hash;
 }
 
 function hasHistory(db: Database): boolean {
@@ -69,20 +76,41 @@ function schema(db: Database): string {
   );
 }
 
+const expectedSchemas = new WeakMap<
+  readonly Migration[],
+  Map<number, string>
+>();
+
+function expectedSchemaAt(
+  migrations: readonly Migration[],
+  version: number,
+): string {
+  let byVersion = expectedSchemas.get(migrations);
+  if (byVersion === undefined) {
+    byVersion = new Map();
+    expectedSchemas.set(migrations, byVersion);
+  }
+  const cached = byVersion.get(version);
+  if (cached !== undefined) return cached;
+  const expected = new Database(":memory:");
+  try {
+    for (const migration of migrations.slice(0, version))
+      expected.run(migration.sql);
+    const ddl = schema(expected);
+    byVersion.set(version, ddl);
+    return ddl;
+  } finally {
+    expected.close();
+  }
+}
+
 /** Whether `db`'s current structure matches a fresh replay of `spec.migrations[0..version)`. */
 function schemaMatches(
   db: Database,
   spec: DatabaseSpec,
   version: number,
 ): boolean {
-  const expected = new Database(":memory:");
-  try {
-    for (const migration of spec.migrations.slice(0, version))
-      expected.run(migration.sql);
-    return schema(db) === schema(expected);
-  } finally {
-    expected.close();
-  }
+  return schema(db) === expectedSchemaAt(spec.migrations, version);
 }
 
 /** Every non-internal schema object (`type:name`) and every table's column set. */
@@ -107,6 +135,54 @@ function schemaObjects(db: Database): {
   return { entries, columns };
 }
 
+interface RangeDelta {
+  addedEntries: string[];
+  addedColumns: Array<[string, string]>;
+}
+
+const rangeDeltas = new WeakMap<
+  readonly Migration[],
+  Map<string, RangeDelta>
+>();
+
+function expectedRangeDelta(
+  migrations: readonly Migration[],
+  fromVersion: number,
+  end: number,
+): RangeDelta {
+  let byRange = rangeDeltas.get(migrations);
+  if (byRange === undefined) {
+    byRange = new Map();
+    rangeDeltas.set(migrations, byRange);
+  }
+  const key = `${fromVersion}:${end}`;
+  const cached = byRange.get(key);
+  if (cached !== undefined) return cached;
+  const expected = new Database(":memory:");
+  try {
+    for (const migration of migrations.slice(0, fromVersion - 1))
+      expected.run(migration.sql);
+    const before = schemaObjects(expected);
+    for (const migration of migrations.slice(fromVersion - 1, end))
+      expected.run(migration.sql);
+    const after = schemaObjects(expected);
+    const addedEntries: string[] = [];
+    for (const entry of after.entries)
+      if (!before.entries.has(entry)) addedEntries.push(entry);
+    const addedColumns: Array<[string, string]> = [];
+    for (const [table, cols] of after.columns) {
+      const prior = before.columns.get(table);
+      for (const col of cols)
+        if (!prior?.has(col)) addedColumns.push([table, col]);
+    }
+    const delta = { addedEntries, addedColumns };
+    byRange.set(key, delta);
+    return delta;
+  } finally {
+    expected.close();
+  }
+}
+
 /** Whether every table, index and column added by canonical `fromVersion..end` exists in `db`. */
 function rangeSchemaPresent(
   db: Database,
@@ -114,27 +190,13 @@ function rangeSchemaPresent(
   fromVersion: number,
   end: number,
 ): boolean {
-  const expected = new Database(":memory:");
-  try {
-    for (const migration of spec.migrations.slice(0, fromVersion - 1))
-      expected.run(migration.sql);
-    const before = schemaObjects(expected);
-    for (const migration of spec.migrations.slice(fromVersion - 1, end))
-      expected.run(migration.sql);
-    const after = schemaObjects(expected);
-    const live = schemaObjects(db);
-    for (const entry of after.entries)
-      if (!before.entries.has(entry) && !live.entries.has(entry)) return false;
-    for (const [table, cols] of after.columns) {
-      const prior = before.columns.get(table);
-      const present = live.columns.get(table);
-      for (const col of cols)
-        if (!prior?.has(col) && !present?.has(col)) return false;
-    }
-    return true;
-  } finally {
-    expected.close();
-  }
+  const delta = expectedRangeDelta(spec.migrations, fromVersion, end);
+  const live = schemaObjects(db);
+  for (const entry of delta.addedEntries)
+    if (!live.entries.has(entry)) return false;
+  for (const [table, col] of delta.addedColumns)
+    if (!live.columns.get(table)?.has(col)) return false;
+  return true;
 }
 
 /** Expected migration for 1-based `stepVersion` under `candidate`, or canonical outside its range. */

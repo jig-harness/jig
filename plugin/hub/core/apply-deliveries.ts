@@ -5,7 +5,7 @@
  */
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { ChangeKind } from "./change-kinds.ts";
-import { runJob } from "./jobs.ts";
+import { readJobProgress, runJob } from "./jobs.ts";
 import { DIRECTORY_PARTITION, parsePartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import type { JobHandler } from "./scheduling.ts";
@@ -17,6 +17,7 @@ import {
   type Payload,
   parsePayload,
 } from "./webhook-payload.ts";
+import { MARKED_JOB } from "./world-marked.ts";
 import { APPLY_JOB } from "./webhooks.ts";
 import {
   checkFact,
@@ -533,12 +534,16 @@ async function applyOne(
   return ok(targets);
 }
 
+/** Matches `READ_DELAY_MS` in `world-write.ts` so marked reads run promptly without 2s polling. */
+const MARKED_WAKE_DELAY_MS = 10_000;
+
 /** One bounded page from a partition, applied in receipt order. */
 async function applyPage(
   ports: HubPorts,
   context: UnitContext,
   partition: string,
-): Promise<Outcome<void>> {
+): Promise<Outcome<boolean>> {
+  let touched = false;
   for (let page = 0; page < 32; page++) {
     const pending = await ports.storage.run(context, partition, readUnapplied, {
       limit: BODY_BATCH,
@@ -553,12 +558,13 @@ async function applyPage(
         observeCoalesced(ports, context, applied);
         return result;
       }
+      if (result.value.length > 0) touched = true;
       applied.push({ source: delivery.source, targets: result.value });
     }
     observeCoalesced(ports, context, applied);
     if (pending.value.length < BODY_BATCH) break;
   }
-  return ok(undefined);
+  return ok(touched);
 }
 
 /** Run under one lease so deliveries for one partition cannot apply concurrently. */
@@ -567,6 +573,19 @@ export function applyHandler(
   listPartitions: ListPartitions,
 ): JobHandler {
   return async (context) => {
+    const held = await readJobProgress<string>(
+      ports,
+      context,
+      DIRECTORY_PARTITION,
+      APPLY_JOB,
+    );
+    if (!held.ok) return held;
+    if (held.value === null) {
+      const initial = listPartitions(context, "");
+      if (!initial.ok) return initial;
+      if (initial.value.length === 0) return ok(undefined);
+    }
+    let markedTargets = false;
     const ran = await runJob<string, string>(
       ports,
       {
@@ -582,6 +601,7 @@ export function applyHandler(
         for (const partition of partitions.value) {
           const applied = await applyPage(ports, unit, partition);
           if (!applied.ok) return applied;
+          if (applied.value) markedTargets = true;
         }
         const last = partitions.value.at(-1);
         return ok({
@@ -590,6 +610,12 @@ export function applyHandler(
         });
       },
     );
+    if (ran.ok && markedTargets)
+      void ports.scheduling.wakeAfter?.(
+        context,
+        MARKED_JOB,
+        MARKED_WAKE_DELAY_MS,
+      );
     return ran.ok ? ok(undefined) : ran;
   };
 }

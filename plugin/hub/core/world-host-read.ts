@@ -52,6 +52,7 @@ import { withWorldReadLease } from "./world-read-lease.ts";
 import { persistWorldRead } from "./world-read-write.ts";
 import { pullReadHold, type WorldReader } from "./world-reader.ts";
 import { ACTIVE_REPORT_MS, drift } from "./world-refresh.ts";
+import { MARKED_JOB } from "./world-marked.ts";
 import { METRIC, type ReadServed } from "./signals.ts";
 import { stepWorldInventory } from "./world-inventory.ts";
 import {
@@ -81,7 +82,11 @@ interface ReadTarget {
   readonly inventory?: true;
 }
 
-type ReadPorts = Pick<HubPorts, "clock" | "storage" | "observability">;
+type ReadPorts = Pick<HubPorts, "clock" | "storage" | "observability"> & {
+  readonly scheduling?:
+    | Pick<HubPorts["scheduling"], "wakeAfter" | "runSoon">
+    | undefined;
+};
 
 /** Who reads: the host itself, or one of its drive passes under the watch credential. */
 interface ReadCaller {
@@ -449,6 +454,8 @@ async function markLate(
           read: null,
           applied: [],
         });
+  if (marked?.ok === true)
+    void ports.scheduling?.wakeAfter?.(context, MARKED_JOB, 10_000);
   ports.observability.event(context, {
     name: "hub.world.read-through-late",
     at: ports.clock.now(),

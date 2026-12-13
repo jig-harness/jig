@@ -636,6 +636,7 @@ export function sweepHandler(
       blocked: 0,
       outcome: ok(undefined),
     };
+    const resume: { walk: Progress | null } = { walk: null };
     const ran = await runJob<Progress, string>(
       ports,
       {
@@ -652,7 +653,10 @@ export function sweepHandler(
         if (walk?.phase !== "sweep") {
           const started = await startWalk(ports, unit, options);
           if (!started.ok) return started;
-          return ok({ ...started.value, yield: sliceReached(ports, unit) });
+          const willYield = sliceReached(ports, unit);
+          if (willYield && !started.value.done)
+            resume.walk = started.value.progress;
+          return ok({ ...started.value, yield: willYield });
         }
         const now = ports.clock.now();
         if (walk.pending.length === 0 || now >= walk.startedAt + WALK_MS) {
@@ -660,9 +664,14 @@ export function sweepHandler(
           return ok(finishWalk(run.job, walk, chunk));
         }
         const lane = walk.pending.find((entry) => entry.nextAt <= now);
-        if (lane === undefined)
+        if (lane === undefined) {
+          resume.walk = walk;
           return ok({ progress: walk, done: false, yield: true });
-        if (sliceReached(ports, unit)) return ok(pauseWalk(walk));
+        }
+        if (sliceReached(ports, unit)) {
+          resume.walk = walk;
+          return ok(pauseWalk(walk));
+        }
         return turnOrPause(ports, unit, walk, async () => {
           const result = await (lane.kind === "repo"
             ? readRepository(ports, reader, unit, lane, walk.startedAt)
@@ -678,19 +687,28 @@ export function sweepHandler(
             result.value,
             chunk,
           );
-          return ok(
-            shouldYield(
-              progress,
-              chunk,
-              sliceReached(ports, unit),
-              ports.clock.now(),
-            )
-              ? pauseWalk(progress)
-              : { progress, done: false },
+          const paused = shouldYield(
+            progress,
+            chunk,
+            sliceReached(ports, unit),
+            ports.clock.now(),
           );
+          if (paused) resume.walk = progress;
+          return ok(paused ? pauseWalk(progress) : { progress, done: false });
         });
       },
     );
+    if (ran.ok && resume.walk !== null) {
+      const heldWalk = resume.walk;
+      if (heldWalk.phase === "sweep" && heldWalk.pending.length > 0) {
+        const now = ports.clock.now();
+        const soonest = Math.min(
+          ...heldWalk.pending.map((entry) => entry.nextAt),
+        );
+        const delayMs = soonest > now ? Math.max(2_000, soonest - now) : 2_000;
+        void ports.scheduling?.wakeAfter?.(context, run.job, delayMs);
+      }
+    }
     return ran.ok ? chunk.outcome : ran;
   };
 }

@@ -162,6 +162,16 @@ export function operationName(query: string): string {
 function positive(n: number | undefined, fallback = 0): number {
   return n !== undefined && Number.isFinite(n) && n >= 0 ? n : fallback;
 }
+/** Highest pruned retention cutoff per open Database handle so retention sweeps run once per hour, not per API call. */
+const lastPrunedCutoff = new WeakMap<Database, number>();
+
+function pruneLedgerHours(db: Database, cutoff: number): void {
+  db.query("DELETE FROM outbound_cost WHERE hour < ?").run(cutoff);
+  db.query("DELETE FROM outbound_cost_quota WHERE hour < ?").run(cutoff);
+  db.query("DELETE FROM outbound_cost_not_modified WHERE hour < ?").run(cutoff);
+  db.query("DELETE FROM outbound_cost_repository WHERE hour < ?").run(cutoff);
+}
+
 /**
  * The row's quota owner and window sit beside it, in a table of their own, so
  * a copy that writes the row's columns by position still can.
@@ -170,9 +180,7 @@ function writeQuota(
   db: Database,
   keys: (string | number)[],
   input: CallRecord,
-  cutoff: number,
 ): void {
-  db.query("DELETE FROM outbound_cost_quota WHERE hour < ?").run(cutoff);
   if (input.owner == null && input.window == null) return;
   db.query(
     "INSERT OR REPLACE INTO outbound_cost_quota VALUES (?,?,?,?,?,?,?,?)",
@@ -183,9 +191,7 @@ function writeNotModified(
   db: Database,
   keys: (string | number)[],
   input: CallRecord,
-  cutoff: number,
 ): void {
-  db.query("DELETE FROM outbound_cost_not_modified WHERE hour < ?").run(cutoff);
   const count = positive(input.notModified);
   if (count === 0) return;
   db.query(
@@ -198,9 +204,7 @@ function writeRepository(
   keys: (string | number)[],
   input: CallRecord,
   part: Omit<RepositoryPart, "repository">,
-  cutoff: number,
 ): void {
-  db.query("DELETE FROM outbound_cost_repository WHERE hour < ?").run(cutoff);
   const repository = input.repository?.trim().toLowerCase() ?? "";
   if (repository === "") return;
   db.query(
@@ -313,13 +317,15 @@ function storeCall(
     caller,
     unit,
   ];
-  inTransaction(
+  const cutoff = Math.ceil((at - LEDGER_RETENTION_MS) / HOUR) * HOUR;
+  const prevCutoff = lastPrunedCutoff.get(db);
+  const shouldPrune = prevCutoff === undefined || cutoff > prevCutoff;
+  const wrote = inTransaction(
     db,
     () => {
-      if (input.once !== undefined && !claimOnce(db, input.once, at)) return;
-      db.query("DELETE FROM outbound_cost WHERE hour < ?").run(
-        Math.ceil((at - LEDGER_RETENTION_MS) / HOUR) * HOUR,
-      );
+      if (input.once !== undefined && !claimOnce(db, input.once, at))
+        return false;
+      if (shouldPrune) pruneLedgerHours(db, cutoff);
       const prior = db
         .query(
           "SELECT * FROM outbound_cost WHERE hour=? AND system=? AND credential=? AND operation=? AND caller=? AND unit=?",
@@ -341,24 +347,23 @@ function storeCall(
         (prior?.duration_ms ?? 0) + duration,
         JSON.stringify(failures),
       );
-      const cutoff = Math.ceil((at - LEDGER_RETENTION_MS) / HOUR) * HOUR;
-      writeQuota(db, keys, input, cutoff);
-      writeNotModified(db, keys, input, cutoff);
-      writeRepository(
-        db,
-        keys,
-        input,
-        {
-          requests,
-          cost,
-          unknownCost: unknown,
-          notModified: positive(input.notModified),
-        },
-        cutoff,
-      );
+      writeQuota(db, keys, input);
+      writeNotModified(db, keys, input);
+      writeRepository(db, keys, input, {
+        requests,
+        cost,
+        unknownCost: unknown,
+        notModified: positive(input.notModified),
+      });
+      return true;
     },
     0,
   );
+  if (wrote) {
+    if (shouldPrune) lastPrunedCutoff.set(db, cutoff);
+    else if (prevCutoff !== undefined && hour < prevCutoff)
+      lastPrunedCutoff.set(db, hour);
+  }
 }
 interface RawRow {
   hour: number;

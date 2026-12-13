@@ -503,8 +503,9 @@ describe("the pickup's prompt", () => {
       "the pre-push hook refused the push only because its wait for the host's test lock ran out",
     );
     expect(prompt).toContain(
-      `jig.ts dispatch result ${record.id} t waits --reason test-lock; ask no question`,
+      "<result-cmd> waits --reason test-lock; ask no question",
     );
+    expect(prompt).toContain(`jig.ts dispatch result ${record.id} t`);
   });
 
   it("offers no test-lock wait to a batch, which is never relaunched", () => {

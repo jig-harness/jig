@@ -23,3 +23,26 @@ export function pickupClaims(launch: string, db: Database): string[] {
     .all(launch)
     .map((row) => (row as { item: string }).item);
 }
+
+/** Claimed item keys for every launch in one query, avoiding per-row lookups. */
+export function allPickupClaims(db: Database): Map<string, string[]> {
+  const claims = new Map<string, string[]>();
+  const table = db
+    .query(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pickup_claims'",
+    )
+    .get();
+  if (table === null) return claims;
+  const rows = db
+    .query("SELECT launch, item FROM pickup_claims ORDER BY launch, item")
+    .all() as Array<{ launch: string; item: string }>;
+  for (const row of rows) {
+    let items = claims.get(row.launch);
+    if (items === undefined) {
+      items = [];
+      claims.set(row.launch, items);
+    }
+    items.push(row.item);
+  }
+  return claims;
+}
