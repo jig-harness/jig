@@ -40,12 +40,15 @@ export type TypeSpec =
       items?: Items;
       values_type?: TypeSpec;
       pattern?: string;
+      min?: number;
+      max?: number;
       nonempty?: boolean;
       fields?: Record<string, TypeSpec>;
       optional?: string[];
       /** enum: the allowed values. */
       values?: string[];
-    };
+    }
+  | { one_of: TypeSpec[]; type?: never };
 
 /**
  * A list's entries: one type for all, or mappings with a type per key, the
@@ -138,9 +141,12 @@ type Entry = Record<string, unknown>;
 
 const SPEC_KEYS = new Set([
   "type",
+  "one_of",
   "items",
   "values_type",
   "pattern",
+  "min",
+  "max",
   "nonempty",
   "fields",
   "optional",
@@ -175,8 +181,18 @@ function validNested(spec: Record<string, unknown>): boolean {
 /** Whether `spec` is a type name, or a list or map spec with typed entries. */
 function validSpec(spec: unknown): boolean {
   if (isType(spec)) return true;
-  if (!isRecord(spec) || !isType(spec.type)) return false;
+  if (!isRecord(spec)) return false;
+  if (Object.hasOwn(spec, "one_of"))
+    return (
+      Object.keys(spec).length === 1 &&
+      Array.isArray(spec.one_of) &&
+      spec.one_of.length > 0 &&
+      spec.one_of.every(validSpec)
+    );
+  if (!isType(spec.type)) return false;
   if (Object.keys(spec).some((k) => !SPEC_KEYS.has(k))) return false;
+  if (spec.min !== undefined && typeof spec.min !== "number") return false;
+  if (spec.max !== undefined && typeof spec.max !== "number") return false;
   if (!validNested(spec)) return false;
   if (!validSpecPattern(spec.type, spec.pattern)) return false;
   return spec.values_type === undefined
@@ -547,9 +563,21 @@ function enumProblem(value: unknown, field?: Field): string | null {
 
 /** What is wrong with a value of a nested type spec, or null. */
 function specProblem(value: unknown, spec: TypeSpec): string | null {
+  if (typeof spec !== "string" && "one_of" in spec)
+    return spec.one_of.some(
+      (alternative) => specProblem(value, alternative) === null,
+    )
+      ? null
+      : `must be one of ${spec.one_of.map(specDescription).join(", ")}`;
   return typeof spec === "string"
     ? typeProblem(value, spec)
     : typeProblem(value, spec.type, spec as Field);
+}
+
+function specDescription(spec: TypeSpec): string {
+  if (typeof spec === "string") return spec;
+  if ("one_of" in spec) return spec.one_of.map(specDescription).join(" or ");
+  return spec.type;
 }
 
 type MappingFields = {

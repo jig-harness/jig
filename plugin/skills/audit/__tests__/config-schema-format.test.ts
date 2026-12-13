@@ -84,6 +84,23 @@ describe("the schema's own format", () => {
       "type:a.b",
     ]);
   });
+  test("a nested one_of accepts one alternative and rejects malformed alternatives", () => {
+    expect(() =>
+      parseSchema(
+        withField({ type: "list", items: { one_of: ["string", "wat"] } }),
+      ),
+    ).toThrow("a list needs items");
+    const nested = parseSchema(
+      withField({
+        type: "list",
+        items: { one_of: [{ type: "string", pattern: "^x$" }, "integer"] },
+      }),
+    );
+    expect(checkConfig({ a: { b: ["x", 0] } }, nested)).toEqual([]);
+    expect(checkConfig({ a: { b: ["y"] } }, nested).map((f) => f.id)).toEqual([
+      "type:a.b",
+    ]);
+  });
   test("a number takes a fraction within its bounds", () => {
     const rate = parseSchema(withField({ type: "number", min: 0, max: 1 }));
     expect(checkConfig({ a: { b: 0.25 } }, rate)).toEqual([]);

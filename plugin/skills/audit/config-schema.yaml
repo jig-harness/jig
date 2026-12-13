@@ -14,6 +14,7 @@
 #               path:    relative to the repository root unless absolute
 #   values    enum: the allowed values, also in a nested type spec of an
 #             enum (a list's `items`); integer: words allowed besides a number
+#   one_of    nested type spec: alternatives, one of which must accept the value
 #   min       integer, number: the least allowed number
 #   max       integer, number: the greatest allowed number
 #   excluded  integer: whole numbers inside min..max that are refused
@@ -369,8 +370,12 @@ fields:
     type: map
     keys: [urgent, high, medium, low, none]
     values_type:
-      type: string
-      pattern: "^\\s*(?:0+\\s*[smhd]|0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s))\\s*$"
+      one_of:
+        - type: string
+          pattern: "^\\s*(?:0+\\s*[smhd]?|0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s))\\s*$"
+        - type: integer
+          min: 0
+          max: 0
     read_by: [dispatch]
     repository_only: true
     since: 0.283.0
