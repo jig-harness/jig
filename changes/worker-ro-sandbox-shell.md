@@ -19,8 +19,10 @@ release: minor
 ### Fixed
 
 - A read-only Codex worker's shell no longer inherits the worker's
-  environment, which could carry a provider credential: it gets only Codex's
-  core variables (`HOME`, `PATH`, the user's and temporary directory's
-  names). The shell policy's whitelist is that same set, so a value the
-  account's own Codex configuration adds to its shell policy is refused too.
-  Files the user can read stay readable to it, as they are to a `Read` tool.
+  environment, which could carry a provider credential: it gets only the
+  core variables the worker itself holds (`HOME`, `PATH`, the user's and
+  temporary directory's names). The shell policy's whitelist is that same
+  set and each of its names is set from the worker's environment after the
+  account's own Codex configuration, so a value that configuration adds
+  there is replaced or refused. Files the user can read stay readable to
+  it, as they are to a `Read` tool.

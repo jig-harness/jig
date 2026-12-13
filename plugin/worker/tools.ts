@@ -424,6 +424,12 @@ export interface HarnessCommandInput {
   effort: string | null;
   title: string;
   prompt: string;
+  /**
+   * The worker's own environment, before the child's preparation. In
+   * `--mode ro` on Codex its core variables are the shell's, and only those
+   * (`codexRoShellEnv`). Defaults to this process's.
+   */
+  baseEnv?: Record<string, string | undefined>;
 }
 
 export interface HarnessCommandSpec {
@@ -504,12 +510,6 @@ function buildClaudeCommand(input: HarnessCommandInput): HarnessCommandSpec {
  * keeps on this platform: `HOME`, `PATH`, the user's and temporary
  * directory's names, and the shell's locale, plus on Windows the variables
  * its sandbox keeps.
- *
- * `inherit="core"` alone does not keep the account configuration out: Codex
- * applies that configuration's own `shell_environment_policy.set` after the
- * inherited set, so a credential a host sets there would reach the shell.
- * `include_only` is a whitelist over everything the policy would pass, so
- * naming the core set here gives the shell those variables and nothing else.
  */
 const CODEX_CORE_VARIABLES: readonly string[] =
   process.platform === "win32"
@@ -553,11 +553,37 @@ const CODEX_CORE_VARIABLES: readonly string[] =
         "TEMP",
       ];
 
-/** In `--mode ro` the worker's shell gets Codex's core variables and no other. */
-const CODEX_RO_SHELL_ENV = [
-  'shell_environment_policy.inherit="core"',
-  `shell_environment_policy.include_only=[${CODEX_CORE_VARIABLES.map((name) => JSON.stringify(name)).join(", ")}]`,
-] as const;
+/**
+ * In `--mode ro` the worker's shell gets the core variables the worker
+ * itself holds, and no other.
+ *
+ * `inherit="core"` alone does not keep the account configuration out: Codex
+ * applies that configuration's own `shell_environment_policy.set` after the
+ * inherited set, so a value a host sets there would reach the shell.
+ * `include_only` is a whitelist over everything the policy would pass, but it
+ * keeps only the names it lists, and the account configuration can set one of
+ * them (`HOME`, `PATH`) before it. Each kept name is therefore also set from
+ * the worker's own environment on the command line, which Codex applies after
+ * the account configuration and before the whitelist, so the shell gets the
+ * worker's values. A core variable the worker does not hold is left out of the
+ * whitelist, so a value the account configuration sets for it is refused.
+ */
+function codexRoShellEnv(
+  workerEnv: Record<string, string | undefined>,
+): string[] {
+  const kept = CODEX_CORE_VARIABLES.flatMap((name) => {
+    const value = workerEnv[name];
+    return value === undefined ? [] : [{ name, value }];
+  });
+  return [
+    'shell_environment_policy.inherit="core"',
+    `shell_environment_policy.include_only=[${kept.map(({ name }) => JSON.stringify(name)).join(", ")}]`,
+    ...kept.map(
+      ({ name, value }) =>
+        `shell_environment_policy.set.${name}=${JSON.stringify(value)}`,
+    ),
+  ];
+}
 
 function buildCodexCommand(input: HarnessCommandInput): HarnessCommandSpec {
   // Never pass `--dangerously-bypass-approvals-and-sandbox` in `--mode ro`:
@@ -573,7 +599,10 @@ function buildCodexCommand(input: HarnessCommandInput): HarnessCommandSpec {
     argv.push(
       "-c",
       "mcp_servers={}",
-      ...CODEX_RO_SHELL_ENV.flatMap((setting) => ["-c", setting]),
+      ...codexRoShellEnv(input.baseEnv ?? process.env).flatMap((setting) => [
+        "-c",
+        setting,
+      ]),
     );
   if (input.model !== null) argv.push("-m", input.model);
   if (input.effort !== null)

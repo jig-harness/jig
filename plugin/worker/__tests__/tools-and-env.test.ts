@@ -154,6 +154,12 @@ describe("per-harness command and policy builders", () => {
       effort: "low",
       title: "scout",
       prompt: "inspect foo",
+      baseEnv: {
+        HOME: "/home/scout",
+        PATH: "/usr/local/bin:/usr/bin",
+        LOGNAME: "scout",
+        OPENAI_API_KEY: "worker-secret",
+      },
     });
     expect(spec.argv.slice(0, 8)).toEqual([
       "codex",
@@ -168,16 +174,26 @@ describe("per-harness command and policy builders", () => {
     expect(spec.argv).not.toContain(
       "--dangerously-bypass-approvals-and-sandbox",
     );
-    // The account configuration can add variables to the shell
-    // (`shell_environment_policy.set`), so the read-only worker names the
-    // core set as the policy's whitelist.
+    // Codex applies the account configuration's `shell_environment_policy.set`
+    // before the whitelist, so the read-only command also sets each kept name
+    // from the worker's environment, after the account configuration. A name
+    // the worker does not hold is left out of the whitelist.
     const includeOnly = spec.argv.find((arg) =>
       arg.startsWith("shell_environment_policy.include_only="),
     );
-    expect(includeOnly).toBeDefined();
-    expect(includeOnly).toContain('"HOME"');
-    expect(includeOnly).toContain('"PATH"');
-    expect(includeOnly).not.toContain('"*"');
+    expect(includeOnly).toBe(
+      'shell_environment_policy.include_only=["HOME", "LOGNAME", "PATH"]',
+    );
+    expect(spec.argv).toContain(
+      'shell_environment_policy.set.HOME="/home/scout"',
+    );
+    expect(spec.argv).toContain(
+      'shell_environment_policy.set.PATH="/usr/local/bin:/usr/bin"',
+    );
+    expect(spec.argv).toContain('shell_environment_policy.set.LOGNAME="scout"');
+    // Only the worker's core names are kept: the credential it holds never
+    // reaches the shell.
+    expect(spec.argv.join(" ")).not.toContain("OPENAI_API_KEY");
     expect(spec.argv.at(-1)).toBe("-");
     expect(spec.stdin).toBe("inspect foo");
   });

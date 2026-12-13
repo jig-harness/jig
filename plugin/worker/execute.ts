@@ -792,6 +792,7 @@ async function runBriefLifecycle(
     effort: input.roleConfig.effort ?? null,
     title: `jig worker ${input.role} ${input.briefId}`,
     prompt,
+    baseEnv: input.baseEnv ?? process.env,
   });
   const prepared = await prepareWorkerLaunch({
     account: input.account,
