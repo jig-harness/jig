@@ -150,16 +150,24 @@ jobs:
       - name: Check the supply-chain policy lockstep
         if: matrix.part == 'checks'
         run: bun scripts/check-supply-chain-lockstep.ts
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ matrix.part == 'checks' && format('checks-{0}', hashFiles('mise.toml', 'bun.lock', 'website/bun.lock')) || hashFiles('mise.toml', 'bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
       # Claude Code's validator checks the plugin as the tools install it
-      # (scripts/check-plugin.ts, and the tests of that check). The native
+      # (scripts/check-plugin.ts; its unit tests stub the binary). The native
       # binary comes from its platform package, which has no install script,
       # rather than as a dependency, which would add hundreds of megabytes to
       # every contributor's install. npm checks the tarball against the
       # registry's integrity record for the pinned version; no hash of it is
-      # kept here.
+      # kept here. Only the checks leg runs check-plugin.ts.
       - name: Fetch Claude Code for the plugin check
+        if: matrix.part == 'checks'
         env:
           # renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64
           CLAUDE_CODE_VERSION: 2.1.316
@@ -221,8 +229,8 @@ jobs:
           # otherwise prefer; the AppArmor profile above attaches to Chrome's
           # own executable alone, so they launch that one.
           JIG_TEST_CHROMIUM: /opt/google/chrome/chrome
-          # And Claude Code is fetched above, so the plugin check fails
-          # without its validator instead of skipping it.
+          # The checks leg fetches Claude Code above, so its plugin check
+          # fails without the validator instead of skipping it.
           JIG_REQUIRE_CLAUDE: "1"
         run: bun run gates
       # The website steps run after a failed gate set too, so one run reports
@@ -267,6 +275,13 @@ jobs:
           # of this repository, which a shallow checkout does not have.
           fetch-depth: 0
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Run this shard of the drive-pr suite

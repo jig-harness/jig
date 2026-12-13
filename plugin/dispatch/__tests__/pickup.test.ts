@@ -171,12 +171,14 @@ describe("jig dispatch --apply picks up assigned items", () => {
     expect(argv).not.toContain("--model");
     expect(argv).not.toContain("--effort");
     const prompt = argv.at(-1) ?? "";
-    expect(prompt.startsWith("/jig:do-item #12\nroute: rules\n")).toBe(true);
+    expect(prompt.startsWith("/jig:do-item\nroute: rules\n")).toBe(true);
+    expect(prompt).toContain("Target item: #12");
     expect(prompt).toContain("nobody can answer a question while it runs");
     expect(prompt).toContain(
       'end your output with one line that starts "Question:"',
     );
-    expect(prompt).toContain(`dispatch result ${id} ${record?.token} done`);
+    expect(prompt).toContain(`dispatch result ${id} ${record?.token}`);
+    expect(prompt).toContain("<result-cmd> done --pr");
 
     // The pass runs: its wrapper holds the item and its slot.
     const second = await applyTick(w, false);

@@ -35,8 +35,8 @@ import {
   machineFile,
   showReceipts,
   strictDispatchCommand,
-  winningIntervalArguments,
 } from "./cli.ts";
+import { strictDispatchArguments } from "./command.ts";
 import {
   dispatchJobSpec,
   installDispatch,
@@ -231,12 +231,7 @@ export const dispatchComponent: Component<DispatchArguments> = {
   // `dispatch install` holds its interval to whole minutes, which only the
   // interval that wins has to meet.
   strictCommand: strictDispatchCommand,
-  strictArguments: (args, argv) =>
-    args.action === "install" &&
-    args.intervalMs !== undefined &&
-    args.intervalMs % 60_000 !== 0
-      ? winningIntervalArguments(argv)
-      : null,
+  strictArguments: strictDispatchArguments,
   job,
   // The change probes' and the local loop's jobs, which its install writes beside the tick's and upgrade keeps.
   companionJobs: () => [

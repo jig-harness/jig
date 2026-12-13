@@ -404,6 +404,41 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.409.6] - 2026-12-13
+
+### Changed
+
+- Reduced process-polling and filesystem churn across active drives and dispatch supervision: backed off `driver-observation` to a 2-second steady cadence and skipped identical observation rewrites, replaced 1-second and tight `ps -A` polling in `run-stage` with direct parent checks and process-group `kill(-pgid, 0)` probes, limited Linux `/proc/<pid>/stat` enrichment in `foreground-wait` to the tracked subtree, implemented `processRuntime.sessionsOnce()` so host-wide process/working-directory scans and launch reads run once per tick across all repositories, batched `/proc/*/status` checks in `process-cwd` into one shell probe without `cat` forks, and switched `liveness` to single-process probes with a bounded Linux `/proc`-backed confirmation cache. **Consumer action:** none.
+- Eliminated database and configuration overhead in hot paths: memoized SQLite migration digests and schema replays and skipped re-verification on cached `openDatabase()` calls when the SQLite data/user/schema stamp is unchanged, batched `pickup_claims` and `unwritten` lookups in `readLaunches()` and `markedSince()`, moved `outbound/ledger` retention `DELETE` sweeps from every outbound call to once per retention cutoff hour, and cached parsed YAML configuration layers with content-checked invalidation. **Consumer action:** none.
+- Eliminated hub idle write churn and dashboard polling amplification: moved hub world and webhook-apply jobs to a 60-second idle safety-net cadence with worker-driven wake timers and zero-write idle guards, skipped per-tick `job_schedules` writes for short recurring jobs, added a covering `(source, received_at)` index on `webhook_deliveries` (`HUB_SCHEMA` 13) with loose-index-scan recency reads moved off the main HTTP thread, cached Drizzle prepared statements in `openHubSqlite()`, converted `metric-windows` to constant-time head-pointer eviction, stopped dashboard background-tab polling and unnecessary `/rows` and `/pr` fan-out, and read the local plugin install record before spawning agent CLIs on 60-second hub and dashboard copy-watcher ticks. **Consumer action:** none.
+- Reordered headless dispatch prompts (`pickup`, `work-batch`, `followup`, and `steward`) so static rules and report/decision schemas sit in a stable prefix ahead of a compact volatile footer carrying launch identifiers, tokens, target keys, pinned paths, and the per-pass deadline, maximizing prompt prefix-cache reuse across passes. **Consumer action:** none.
+
+## [0.409.5] - 2026-12-13
+
+### Changed
+
+- Lazy-loaded `plugin/jig.ts` subcommand parsers and component implementations (including `dispatch run` bypassing Optique and withheld `upgrade --scheduled` ticks skipping component/harness imports), cutting single-command and `--help` startup latency by 6–10× and peak memory usage by 40–70%. **Consumer action:** none.
+- Updated `plugin/runtime/launcher.ts`, `plugin/runtime/released-copy.ts`, and `plugin/runtime/doctor.ts` to read Claude Code (`installed_plugins.json`, `known_marketplaces.json`) metadata and Codex marketplace metadata locally before falling back to `<tool> plugin list --json` / `marketplace list --json`. Codex still uses `codex plugin list --json` to identify its active plugin version because its local configuration does not record that selection. Release-integrity and checkout-boundary checks remain in place. **Consumer action:** none.
+
+## [0.409.4] - 2026-12-12
+
+### Changed
+
+- `drive-pr`'s `SKILL.md` now holds only the operative loop: the pass role,
+  the entry decision, the arm, the driver pass's rules, the end-state table
+  and each round step's command and decisions. Its body comes in under
+  24,000 bytes, so a harness that loads only the start of a long skill still
+  sees the whole loop. Each step's full text, rationale and recovery detail
+  moved unchanged into new files under
+  [`references/`](plugin/skills/drive-pr/references), one link from the
+  step that needs them. The protocol itself is unchanged.
+
+## [0.409.3] - 2026-12-12
+
+### Changed
+
+- Reused one TypeScript 7 service and memoized unchanged single-file programs across `drive-pr` terminal-state consistency tests (`plugin/skills/drive-pr/__tests__/`) while retaining subprocess-boundary checks in the protocol gate and dispatcher tests. **Consumer action:** none.
+
 ## [0.409.2] - 2026-12-12
 
 ### Changed
@@ -14814,7 +14849,11 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.6...HEAD
+[0.409.6]: https://github.com/jig-harness/jig/compare/v0.409.5...v0.409.6
+[0.409.5]: https://github.com/jig-harness/jig/compare/v0.409.4...v0.409.5
+[0.409.4]: https://github.com/jig-harness/jig/compare/v0.409.3...v0.409.4
+[0.409.3]: https://github.com/jig-harness/jig/compare/v0.409.2...v0.409.3
 [0.409.2]: https://github.com/jig-harness/jig/compare/v0.409.1...v0.409.2
 [0.409.1]: https://github.com/jig-harness/jig/compare/v0.409.0...v0.409.1
 [0.409.0]: https://github.com/jig-harness/jig/compare/v0.408.2...v0.409.0

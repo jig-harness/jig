@@ -386,7 +386,9 @@ Never pick on the user's behalf.
 
 **exact** — The issue key passed in the skill's arguments (in any form the
 scripts accept; see [Tracker operations](#tracker-operations)) is quoted
-whenever it is passed to them.
+whenever it is passed to them. A dispatched pass's prompt names the skill
+without an argument and carries the key as `Target item:` in its launch
+details: that value is the argument.
 
 **Renamed configuration section.** If the configuration the scripts read has
 a top-level `do_issue` section, stop before doing anything else and tell the
@@ -1707,8 +1709,8 @@ implementation. Skip this check for issues about the repository's own code.
         and the doctor verdict the refusal names; do not retry. Do not stop a
         driver that is making progress; when the refusal says it is `WEDGED`
         and prints the `--take-over` command, run that command instead
-        (`${CLAUDE_SKILL_DIR}/../drive-pr/SKILL.md` § Picking up a stopped
-        drive).
+        (`${CLAUDE_SKILL_DIR}/../drive-pr/references/running.md` § Picking up a
+        stopped drive).
       - Exit `11` on the **worktree** lock → read the diagnostics. The same
         PR means already armed (report as above); a different PR means this
         worktree is busy with other work (report the conflict; do not retry
@@ -2149,12 +2151,13 @@ Without such a runner, ask as in [Asking the user](#asking-the-user).
 
 `jig dispatch` starts this skill as a headless pass for an item assigned to
 the factory identity, or an unassigned one from the repository's ready pool
-(`dispatch.pool`), which Step 4a's claim assigns: `/jig:do-item <KEY>`
-followed by the line
+(`dispatch.pool`), which Step 4a's claim assigns: `/jig:do-item` followed by
+the line
 `route: rules`, with nobody at the keyboard and nobody to answer while it
-runs. Its prompt says so, and names the `jig dispatch result` commands that
-record how it ended and the `jig dispatch report` command for its closing
-report. In such a pass:
+runs. Its prompt says so, and the launch details at its end name the item as
+`Target item: <KEY>`, which is this pass's argument to the skill. It also
+names the `jig dispatch result` commands that record how the pass ended and
+the `jig dispatch report` command for its closing report. In such a pass:
 
 - **The route reaches the implementer, not this session**: forward it as
   [Step 4a item 1](#step-4a-standard-start-no-sub-issues) says.

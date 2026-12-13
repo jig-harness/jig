@@ -842,10 +842,11 @@ The job records its environment and the path of Bun, but not the plugin
 copy's, which changes with each release. It runs a launcher that install
 copies, with the trusted startup file, to `~/.local/state/jig/gc/launcher/`
 (the `jig` command runs its own copy of the same launcher).
-At each run the launcher asks the agent tool (`claude plugin list --json`, or
-`codex plugin list --json`, by the absolute path found at install) for the
-installed copy of the plugin and runs that copy's collector, so a plugin
-update reaches the job without a new install. A copy inside a git checkout is
+At each run the launcher reads the agent tool's local plugin registration and
+cache for the installed copy, falling back to `claude plugin list --json` or
+`codex plugin list --json` (by the absolute path found at install) when those
+records cannot decide, and runs that copy's collector. A plugin update reaches
+the job without a new install. A copy inside a git checkout is
 refused, as at install, and so is an agent tool found inside one, by its path
 or by any directory or symbolic link its resolution passes through. Install itself fails when the launcher could
 not find the plugin it would run. Removing a repository while others remain

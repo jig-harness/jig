@@ -145,8 +145,8 @@ test.each([
   expect(result.stderr.toString()).toContain(reason);
 });
 
-test("bare gc parses as a report and bare dispatch as a tick", () => {
-  expect(parseCommandLine(["gc"])).toEqual({
+test("bare gc parses as a report and bare dispatch as a tick", async () => {
+  expect(await parseCommandLine(["gc"])).toEqual({
     component: "gc",
     args: {
       action: "collect",
@@ -156,7 +156,7 @@ test("bare gc parses as a report and bare dispatch as a tick", () => {
       json: false,
     },
   });
-  expect(parseCommandLine(["dispatch"])).toEqual({
+  expect(await parseCommandLine(["dispatch"])).toEqual({
     component: "dispatch",
     args: {
       action: "tick",
@@ -168,12 +168,12 @@ test("bare gc parses as a report and bare dispatch as a tick", () => {
   });
 });
 
-test("the installed jobs' command lines parse as the scheduled run and the applying tick", () => {
-  expect(parseCommandLine(gcJobSpec().args)).toMatchObject({
+test("the installed jobs' command lines parse as the scheduled run and the applying tick", async () => {
+  expect(await parseCommandLine(gcJobSpec().args)).toMatchObject({
     component: "gc",
     args: { action: "collect", mode: "scheduled" },
   });
-  expect(parseCommandLine(dispatchJobSpec(5).args)).toMatchObject({
+  expect(await parseCommandLine(dispatchJobSpec(5).args)).toMatchObject({
     component: "dispatch",
     args: { action: "tick", apply: true },
   });
@@ -243,8 +243,8 @@ test.each([
       args: { action: "receipts", runId: undefined },
     },
   ],
-])("the earlier form jig %p parses as it did", (args, parsed) => {
-  expect(parseCommandLine(args) as unknown).toStrictEqual(parsed);
+])("the earlier form jig %p parses as it did", async (args, parsed) => {
+  expect((await parseCommandLine(args)) as unknown).toStrictEqual(parsed);
 });
 
 test("the earlier install and receipts forms stay out of help", () => {
@@ -333,8 +333,8 @@ test.each([
     { verb: "receipts", component: "dispatch", query: "2026-10-31" },
   ],
   [["run"], { verb: "run", components: [] }],
-])("the lifecycle verb jig %p parses", (args, parsed) => {
-  expect(parseCommandLine(args) as unknown).toStrictEqual(parsed);
+])("the lifecycle verb jig %p parses", async (args, parsed) => {
+  expect((await parseCommandLine(args)) as unknown).toStrictEqual(parsed);
 });
 
 test("dispatch --apply reaches the tick, which asks for the machine file", () => {

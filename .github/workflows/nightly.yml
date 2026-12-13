@@ -8,9 +8,8 @@
 # website dependencies installed. The drive-pr suite runs in its own jobs, one
 # per platform, split into parallel shards; the do-item suite runs inside the
 # gate set on both. On Windows the gate script leaves out only the POSIX-only
-# suites (POSIX_ONLY_SUITES in scripts/gates.ts, and the separate suites the
-# change-area catalog marks), and the gate set runs as parallel jobs, each
-# taking a part of the test files.
+# and separate suites. Its test legs each take one part of the test files,
+# while the dedicated checks leg runs the non-test gates once.
 # Before its gates, Windows exercises the documented pickup and drive
 # commands in PowerShell against local fake services. The normal gate set
 # runs the same smoke with native argument arrays.
@@ -50,7 +49,7 @@ concurrency:
 
 jobs:
   platform-gates:
-    name: gates (${{ matrix.os }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
+    name: gates (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
       matrix:
@@ -58,37 +57,37 @@ jobs:
           - os: macos
             runner: macos-latest
           # Windows runs test files one at a time and starts processes several
-          # times slower, so its test stage, about an hour whole, is split
-          # into parts. Bun deals the files out in turn, and the
-          # resolve-conflicts suite alone takes some 25 minutes there, its
-          # check-resolution file 10, so fewer parts leave one that holds
-          # several of its files near the job's budget. Each part also runs
-          # the rest of the gate set, a few minutes, so each reports on its
-          # own as the macOS job does.
-          - { os: windows, runner: windows-latest, shard: 1/7 }
-          - { os: windows, runner: windows-latest, shard: 2/7 }
-          - { os: windows, runner: windows-latest, shard: 3/7 }
-          - { os: windows, runner: windows-latest, shard: 4/7 }
-          - { os: windows, runner: windows-latest, shard: 5/7 }
-          - { os: windows, runner: windows-latest, shard: 6/7 }
-          - { os: windows, runner: windows-latest, shard: 7/7 }
+          # times slower, so its non-test gates run once in a dedicated checks
+          # leg and its test stage (~1 hour whole) is split into parallel
+          # shards without repeating Biome, typecheck, ratchet, and build.
+          - { os: windows, runner: windows-latest, part: checks }
+          - { os: windows, runner: windows-latest, part: tests, shard: 1/7 }
+          - { os: windows, runner: windows-latest, part: tests, shard: 2/7 }
+          - { os: windows, runner: windows-latest, part: tests, shard: 3/7 }
+          - { os: windows, runner: windows-latest, part: tests, shard: 4/7 }
+          - { os: windows, runner: windows-latest, part: tests, shard: 5/7 }
+          - { os: windows, runner: windows-latest, part: tests, shard: 6/7 }
+          - { os: windows, runner: windows-latest, part: tests, shard: 7/7 }
     runs-on: ${{ matrix.runner }}
-    # A Windows part takes the longest, up to about 17 minutes on the
-    # standard image.
+    # A Windows test shard takes the longest, up to about 17 minutes on the
+    # standard image. The checks leg also fits in this budget.
     timeout-minutes: 25
     env:
       # The drive-pr-suite, drive-pr-suite-windows and website jobs below run
       # the separate suites; on Windows the gate script also leaves out the
       # POSIX-only suites.
       JIG_GATES_SKIP_SEPARATE_SUITES: "1"
+      # The gate-set part this job runs (scripts/gates.ts); empty, on macOS,
+      # runs checks and tests together.
+      JIG_GATES_PART: ${{ matrix.part }}
       # The part of the test files this job runs (scripts/gates.ts); empty,
-      # on macOS, runs them all.
+      # on macOS or checks-only legs, runs them all (or none for checks).
       JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
       # Every runner image has Google Chrome, so a sheet's browser checks
       # fail here when it is missing instead of being skipped with a warning.
       JIG_REQUIRE_BROWSER: "1"
       # The job's name, as its test results and the tracking issue give it.
-      JIG_NIGHTLY_JOB: gates (${{ matrix.os }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
+      JIG_NIGHTLY_JOB: gates (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,14 +99,21 @@ jobs:
         if: matrix.os == 'windows'
         shell: pwsh
         run: New-Item -ItemType Directory -Force -Path "C:\Program Files\Git\tmp" | Out-Null
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
       # This small smoke uses a local repository and strict fake services. It
       # checks the installed artifact's documented pickup and drive commands
       # in the actual Windows shell, independently of an authenticated agent.
-      # One part runs it.
+      # The Windows checks leg runs it once.
       - name: Run documented skill commands in PowerShell
-        if: matrix.shard == '1/7'
+        if: matrix.os == 'windows' && matrix.part == 'checks'
         shell: pwsh
         env:
           JIG_TEST_PWSH: "1"
@@ -144,6 +150,13 @@ jobs:
           # of this repository, which a shallow checkout does not have.
           fetch-depth: 0
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Run this shard of the drive-pr suite
@@ -184,6 +197,13 @@ jobs:
       - name: Create the /tmp directory Git Bash expects
         shell: pwsh
         run: New-Item -ItemType Directory -Force -Path "C:\Program Files\Git\tmp" | Out-Null
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Enable Windows drive timing spans
@@ -226,8 +246,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Install locked dependencies, scripts off
-        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-website-${{ runner.os }}-${{ hashFiles('mise.toml', 'website/bun.lock') }}
+          restore-keys: |
+            bun-website-${{ runner.os }}-
       - name: Install the website's locked dependencies, scripts off
         working-directory: website
         run: bun install --frozen-lockfile --ignore-scripts

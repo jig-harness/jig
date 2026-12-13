@@ -5,7 +5,7 @@
  * a connection that dropped is tried once more before the page says so.
  */
 import { focusManager, QueryClient, useQuery } from "@tanstack/react-query";
-import { useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type {
   RowsAnswer,
   StateAnswer,
@@ -50,7 +50,7 @@ export const queryClient = new QueryClient({
     queries: {
       networkMode: "always",
       refetchInterval: READ_EVERY_MS,
-      refetchIntervalInBackground: true,
+      refetchIntervalInBackground: false,
       refetchOnWindowFocus: true,
       staleTime: 0,
       retry: (count, error) => failureOf(error)?.kind === "gone" && count < 1,
@@ -98,15 +98,26 @@ export function useRowsRead(
   filter: LogFilter,
   token: string,
   timeZone: string | null,
+  poll = true,
 ): Read<RowsAnswer> {
   const query = rowsQuery(filter, timeZone);
+  // A range is a time on the host's clock, so it waits until the host's zone is known.
+  const ready = filter.window !== "range" || timeZone !== null;
   const read = useQuery({
     queryKey: ["rows", query],
+    refetchInterval: poll ? READ_EVERY_MS : false,
     queryFn: async ({ signal }): Promise<RowsAnswer> =>
       answerOf(await readRows(token, query, signal)),
-    // A range is a time on the host's clock, so it waits until the host's zone is known.
-    enabled: filter.window !== "range" || timeZone !== null,
+    enabled: ready,
   });
+  // Rows are read only while the History tab shows them, so becoming active must
+  // fetch what changed elsewhere instead of leaving the cached answer up to a
+  // full interval stale; `refetch` is bound to its observer, so this runs only
+  // when the tab switch (or the range's zone) changes.
+  const refetch = read.refetch;
+  useEffect(() => {
+    if (poll && ready) void refetch();
+  }, [poll, ready, refetch]);
   const last = useRef<RowsAnswer | null>(null);
   if (read.data !== undefined) last.current = read.data;
   return {

@@ -68,48 +68,160 @@ export interface MetricWindows {
   names(): string[];
 }
 
+const COMPACT_MIN_HEAD = 1024;
+
+interface MetricBucket {
+  items: KeptSample[];
+  head: number;
+  monotonic: boolean;
+  latestCache: {
+    scanned: number;
+    byKey: Map<string, { index: number; sample: KeptSample }>;
+  } | null;
+}
+
+function labelKey(labels: KeptSample["labels"]): string {
+  const entries = Object.entries(labels);
+  if (entries.length === 0) return "";
+  if (entries.length === 1) {
+    const [k, v] = entries[0] as [string, string];
+    return `${k}\0${v}`;
+  }
+  entries.sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify(entries);
+}
+
+/** First index in `[head, items.length)` whose `at >= since` (assumes `monotonic`). */
+function lowerBound(
+  items: readonly KeptSample[],
+  head: number,
+  since: number,
+): number {
+  let lo = head;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((items[mid] as KeptSample).at < since) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function cacheValid(
+  cache: MetricBucket["latestCache"],
+  head: number,
+  length: number,
+): cache is NonNullable<MetricBucket["latestCache"]> {
+  if (cache === null || cache.scanned < head || cache.scanned > length)
+    return false;
+  for (const entry of cache.byKey.values()) {
+    if (entry.index < head) return false;
+  }
+  return true;
+}
+
+function syncLatestCache(
+  bucket: MetricBucket,
+): Map<string, { index: number; sample: KeptSample }> {
+  const { items, head } = bucket;
+  const cache = cacheValid(bucket.latestCache, head, items.length)
+    ? bucket.latestCache
+    : {
+        scanned: head,
+        byKey: new Map<string, { index: number; sample: KeptSample }>(),
+      };
+  bucket.latestCache = cache;
+  for (let i = cache.scanned; i < items.length; i++) {
+    const sample = items[i] as KeptSample;
+    const key = labelKey(sample.labels);
+    const held = cache.byKey.get(key);
+    if (held === undefined || held.sample.at <= sample.at)
+      cache.byKey.set(key, { index: i, sample });
+  }
+  cache.scanned = items.length;
+  return cache.byKey;
+}
+
 export function metricWindows(now: () => number): MetricWindows {
-  const kept = new Map<string, KeptSample[]>();
-  const trim = (list: KeptSample[]) => {
+  const kept = new Map<string, MetricBucket>();
+  const trim = (bucket: MetricBucket) => {
+    const { items } = bucket;
     const oldest = now() - KEEP_MS;
-    let drop = 0;
-    while (drop < list.length && (list[drop]?.at ?? 0) < oldest) drop++;
-    if (list.length - drop > MOST_SAMPLES) drop = list.length - MOST_SAMPLES;
-    if (drop > 0) list.splice(0, drop);
+    while (bucket.head < items.length && (items[bucket.head]?.at ?? 0) < oldest)
+      bucket.head++;
+    if (items.length - bucket.head > MOST_SAMPLES)
+      bucket.head = items.length - MOST_SAMPLES;
+    if (bucket.head >= COMPACT_MIN_HEAD && bucket.head * 2 >= items.length) {
+      bucket.items = items.slice(bucket.head);
+      bucket.head = 0;
+      bucket.latestCache = null;
+    }
   };
-  const values = (name: string, since: number, filter?: LabelFilter) =>
-    (kept.get(name) ?? [])
-      .filter((sample) => sample.at >= since && matches(sample.labels, filter))
-      .map((sample) => sample.value);
+  const startOf = (bucket: MetricBucket, since: number): number =>
+    bucket.monotonic
+      ? lowerBound(bucket.items, bucket.head, since)
+      : bucket.head;
+  const values = (name: string, since: number, filter?: LabelFilter) => {
+    const bucket = kept.get(name);
+    if (bucket === undefined) return [];
+    const { items } = bucket;
+    const out: number[] = [];
+    for (let i = startOf(bucket, since); i < items.length; i++) {
+      const sample = items[i] as KeptSample;
+      if (sample.at >= since && matches(sample.labels, filter))
+        out.push(sample.value);
+    }
+    return out;
+  };
   return {
     record: (sample) => {
       if (!Number.isFinite(sample.value)) return;
-      let list = kept.get(sample.name);
-      if (list === undefined) {
-        list = [];
-        kept.set(sample.name, list);
+      let bucket = kept.get(sample.name);
+      if (bucket === undefined) {
+        bucket = { items: [], head: 0, monotonic: true, latestCache: null };
+        kept.set(sample.name, bucket);
       }
-      list.push({ at: sample.at, value: sample.value, labels: sample.labels });
-      trim(list);
+      if (
+        bucket.monotonic &&
+        bucket.items.length > bucket.head &&
+        sample.at < (bucket.items[bucket.items.length - 1] as KeptSample).at
+      )
+        bucket.monotonic = false;
+      bucket.items.push({
+        at: sample.at,
+        value: sample.value,
+        labels: sample.labels,
+      });
+      trim(bucket);
     },
     values,
-    sum: (name, since, filter) =>
-      values(name, since, filter).reduce((total, value) => total + value, 0),
+    sum: (name, since, filter) => {
+      const bucket = kept.get(name);
+      if (bucket === undefined) return 0;
+      const { items } = bucket;
+      let total = 0;
+      for (let i = startOf(bucket, since); i < items.length; i++) {
+        const sample = items[i] as KeptSample;
+        if (sample.at >= since && matches(sample.labels, filter))
+          total += sample.value;
+      }
+      return total;
+    },
     percentile: (name, since, p, filter) =>
       percentile(values(name, since, filter), p),
     latest: (name, filter) => {
-      const newest = new Map<string, KeptSample>();
-      for (const sample of kept.get(name) ?? []) {
-        if (!matches(sample.labels, filter)) continue;
-        const key = JSON.stringify(
-          Object.entries(sample.labels).sort(([a], [b]) => a.localeCompare(b)),
-        );
-        const held = newest.get(key);
-        if (held === undefined || held.at <= sample.at) newest.set(key, sample);
-      }
-      return [...newest.values()];
+      const bucket = kept.get(name);
+      if (bucket === undefined) return [];
+      const out: KeptSample[] = [];
+      for (const { sample } of syncLatestCache(bucket).values())
+        if (matches(sample.labels, filter)) out.push(sample);
+      return out;
     },
-    names: () =>
-      [...kept.keys()].filter((name) => (kept.get(name)?.length ?? 0) > 0),
+    names: () => {
+      const out: string[] = [];
+      for (const [name, bucket] of kept)
+        if (bucket.items.length > bucket.head) out.push(name);
+      return out;
+    },
   };
 }

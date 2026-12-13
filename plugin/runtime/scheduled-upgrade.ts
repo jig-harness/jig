@@ -25,23 +25,8 @@
 import { mkdirSync } from "node:fs";
 import { withFileLock } from "../shared/file-lock.ts";
 import type { Component } from "./component.ts";
-import {
-  available,
-  DEFAULT_SOURCE,
-  describeSource,
-  followsReleases,
-  type Harness,
-  HARNESSES,
-  type HarnessResult,
-  installed,
-  PLUGIN_ID,
-  type Programs,
-  registeredMarketplace,
-  type Say,
-  upgradeHarnesses,
-} from "./harness.ts";
+import type { Harness, HarnessResult, Programs, Say } from "./harness.ts";
 import type { RefreshResult } from "./refresh.ts";
-import { refreshFromInstalled } from "./upgrade.ts";
 import {
   appendUpgradeHistory,
   bounded,
@@ -76,48 +61,61 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+type HarnessModule = typeof import("./harness.ts");
+
 /** What the harness has installed and follows, and so what the upgrade does with it. */
-function planFor(harness: Harness, program: string): Plan {
+function planFor(
+  harnessMod: HarnessModule,
+  harness: Harness,
+  program: string,
+): Plan {
   const plan = (kind: Plan["kind"], detail: string): Plan => ({
     harness,
     kind,
     detail: `${harness}: ${detail}`,
   });
   try {
-    if (!available(harness, program)) return plan("absent", "not on PATH");
-    const state = installed(harness, program);
+    if (!harnessMod.available(harness, program))
+      return plan("absent", "not on PATH");
+    const state = harnessMod.installed(harness, program);
     if (state === null || !state.enabled)
-      return plan("absent", `${PLUGIN_ID} is not installed and enabled`);
+      return plan(
+        "absent",
+        `${harnessMod.PLUGIN_ID} is not installed and enabled`,
+      );
     if (state.inPlace !== undefined)
       return plan(
         "in-place",
         `loaded in place from ${state.inPlace}, which is left to whoever maintains that folder`,
       );
-    const registered = registeredMarketplace(harness, program);
+    const registered = harnessMod.registeredMarketplace(harness, program);
     if (registered === null)
       return plan("absent", "no jig marketplace is registered");
     if (!registered.git)
       return plan(
         "in-place",
-        `installed from ${describeSource(registered)}, which is left to whoever maintains that folder`,
+        `installed from ${harnessMod.describeSource(registered)}, which is left to whoever maintains that folder`,
       );
-    if (!followsReleases(registered))
+    if (!harnessMod.followsReleases(registered))
       return plan(
         "pinned",
-        `follows ${describeSource(registered)}, and a pin receives nothing`,
+        `follows ${harnessMod.describeSource(registered)}, and a pin receives nothing`,
       );
-    return plan("follows", `follows ${describeSource(registered)}`);
+    return plan("follows", `follows ${harnessMod.describeSource(registered)}`);
   } catch (error) {
     return plan("failed", message(error));
   }
 }
 
 /** The harnesses the job recorded, or with none recorded, both. */
-function harnessesOf(programs: Programs): Harness[] {
-  const recorded = HARNESSES.filter(
+function harnessesOf(
+  harnesses: readonly Harness[],
+  programs: Programs,
+): Harness[] {
+  const recorded = harnesses.filter(
     (harness) => programs[harness] !== undefined,
   );
-  return recorded.length > 0 ? recorded : [...HARNESSES];
+  return recorded.length > 0 ? recorded : [...harnesses];
 }
 
 /** One sentence per part, joined. */
@@ -181,25 +179,31 @@ function summarize(
   };
 }
 
+type ComponentSource =
+  | readonly Component[]
+  | (() => Promise<readonly Component[]>);
+
 interface ScheduledOptions {
   programs: Programs;
-  components: readonly Component[];
+  components: ComponentSource;
   script: string;
   say: Say;
 }
 
 /** The upgrade of every harness that follows releases, then the refresh from the copy now installed. */
 async function attempt(options: ScheduledOptions): Promise<Result> {
-  const plans = harnessesOf(options.programs).map((harness) =>
-    planFor(harness, options.programs[harness] ?? harness),
+  const harnessMod = await import("./harness.ts");
+  const plans = harnessesOf(harnessMod.HARNESSES, options.programs).map(
+    (harness) =>
+      planFor(harnessMod, harness, options.programs[harness] ?? harness),
   );
   const results: HarnessResult[] = [];
   for (const plan of plans)
     if (plan.kind === "follows")
       results.push(
-        ...upgradeHarnesses(
+        ...harnessMod.upgradeHarnesses(
           {
-            source: DEFAULT_SOURCE,
+            source: harnessMod.DEFAULT_SOURCE,
             explicit: false,
             defaulted: false,
             only: plan.harness,
@@ -211,24 +215,31 @@ async function attempt(options: ScheduledOptions): Promise<Result> {
   const current = results.some(
     (r) => r.outcome === "updated" || r.outcome === "unchanged",
   );
-  const refresh = current
-    ? await refreshFromInstalled(
-        {
-          request: {
-            source: DEFAULT_SOURCE,
-            explicit: false,
-            defaulted: false,
-            only: null,
-            programs: options.programs,
-          },
-          components: options.components,
-          script: options.script,
-          say: options.say,
-          scheduled: true,
+  let refresh: RefreshResult[] = [];
+  if (current) {
+    const [{ refreshFromInstalled }, components] = await Promise.all([
+      import("./upgrade.ts"),
+      typeof options.components === "function"
+        ? options.components()
+        : Promise.resolve(options.components),
+    ]);
+    refresh = await refreshFromInstalled(
+      {
+        request: {
+          source: harnessMod.DEFAULT_SOURCE,
+          explicit: false,
+          defaulted: false,
+          only: null,
+          programs: options.programs,
         },
-        results,
-      )
-    : [];
+        components,
+        script: options.script,
+        say: options.say,
+        scheduled: true,
+      },
+      results,
+    );
+  }
   return summarize(plans, results, refresh);
 }
 
@@ -345,7 +356,7 @@ async function scheduledUpgrade(
 /** Runs `jig upgrade --scheduled`: one line of JSON on standard output, progress on standard error. */
 export async function scheduledUpgradeVerb(
   programs: Programs,
-  context: { components: readonly Component[]; script: string },
+  context: { components: ComponentSource; script: string },
 ): Promise<number> {
   let upgrade: ScheduledUpgrade;
   try {

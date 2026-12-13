@@ -108,6 +108,60 @@ export function sqliteUnavailable(kind: ThrownClass): boolean {
   return kind === "unavailable" || kind === "busy";
 }
 
+const MAX_CACHED_STATEMENTS = 256;
+
+/** Bounded LRU prepared-statement cache over a `bun:sqlite` `Database` so Drizzle avoids re-preparing identical SQL on every call. */
+function cachedPrepareClient(client: Database): {
+  readonly proxy: Database;
+  clear(): void;
+} {
+  const rawPrepare = client.prepare;
+  const statements = new Map<string, ReturnType<Database["prepare"]>>();
+  const proxy = new Proxy(client, {
+    get(target, prop, receiver) {
+      if (prop === "prepare") {
+        return (sqlText: string) => {
+          // If a caller or test replaced `client.prepare` (e.g. a query spy), bypass the cache.
+          if (target.prepare !== rawPrepare) return target.prepare(sqlText);
+          const hit = statements.get(sqlText);
+          if (hit !== undefined) {
+            statements.delete(sqlText);
+            statements.set(sqlText, hit);
+            return hit;
+          }
+          const stmt = rawPrepare.call(target, sqlText);
+          if (statements.size >= MAX_CACHED_STATEMENTS) {
+            const oldestKey = statements.keys().next().value;
+            if (oldestKey !== undefined) {
+              const evicted = statements.get(oldestKey);
+              statements.delete(oldestKey);
+              evicted?.finalize();
+            }
+          }
+          statements.set(sqlText, stmt);
+          return stmt;
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return {
+    proxy,
+    clear: () => {
+      for (const stmt of statements.values()) {
+        const finalized = attempt(
+          "unavailable",
+          "finalizing cached hub SQLite statement",
+          () => stmt.finalize(),
+        );
+        if (!finalized.ok) dropped(finalized.failure, "connection is closing");
+      }
+      statements.clear();
+    },
+  };
+}
+
 /**
  * Opens (creating it if absent) the hub's database at `path`, sets
  * write-ahead-log mode, the busy timeout and foreign keys, and applies
@@ -125,6 +179,7 @@ export function openHubSqlite(
   );
   if (!opened.ok) return opened;
   const client = opened.value;
+  const cached = cachedPrepareClient(client);
   const ready = attempt(
     "unavailable",
     `preparing the hub's database ${path}`,
@@ -132,7 +187,7 @@ export function openHubSqlite(
       client.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
       client.run("PRAGMA journal_mode = WAL");
       client.run("PRAGMA foreign_keys = ON");
-      const db = drizzle({ client });
+      const db = drizzle({ client: cached.proxy });
       migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
       if (busyTimeoutMs !== BUSY_TIMEOUT_MS)
         client.run(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
@@ -140,6 +195,7 @@ export function openHubSqlite(
     },
   );
   if (!ready.ok) {
+    cached.clear();
     const closed = attempt(
       "unavailable",
       "closing the unprepared hub database",
@@ -159,6 +215,7 @@ export function openHubSqlite(
       close: () => {
         if (closed) return;
         closed = true;
+        cached.clear();
         client.close();
       },
     },

@@ -157,10 +157,12 @@ describe("jig dispatch --apply follows up a merge", () => {
     expect(argv.at(-2)).toBe("-p");
     expect(argv).not.toContain("--permission-mode");
     const prompt = argv.at(-1) ?? "";
-    expect(prompt.startsWith("/followup 9\n")).toBe(true);
+    expect(prompt.startsWith("/followup\n")).toBe(true);
+    expect(prompt).toContain("Pull request: #9");
     expect(prompt).toContain("headless");
     expect(prompt).toContain(`marker check 9 --comment ${marker.id}`);
-    expect(prompt).toContain(`dispatch result ${id} ${record.token} done`);
+    expect(prompt).toContain(`dispatch result ${id} ${record.token}`);
+    expect(prompt).toContain("<result-cmd> done");
   });
 
   it("runs the pass on the followup stage's standard model where the repository's routing.stages row sets one, and on the runtime's standard default otherwise", async () => {

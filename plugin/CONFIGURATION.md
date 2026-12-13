@@ -3177,9 +3177,9 @@ scope) in `plugins/installed_plugins.json`, `plugins/known_marketplaces.json`,
 `plugins/marketplaces/jig/.claude-plugin/marketplace.json` and
 `settings.json` (`enabledPlugins: { "jig@jig": true }`), tracking its managed
 record in `.jig-provider-plugin.json`. That enables `/jig:*` slash commands
-inside the pass and lets consumer hooks discover Jig through
-`claude plugin list --json` in that `CLAUDE_CONFIG_DIR`. Subsequent launches
-refresh the registration idempotently, update it and prune obsolete version
+inside the pass and lets consumer hooks discover Jig through the local plugin
+registration in that `CLAUDE_CONFIG_DIR` (with the CLI as fallback).
+Subsequent launches refresh the registration idempotently, update it and prune obsolete version
 directories under `plugins/cache/jig/jig/` when the installed Jig version
 changes, keep an operator `settings.json` untouched when it already enables
 `jig@jig`, and refuse to overwrite unmanaged operator files or an unclaimed

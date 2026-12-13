@@ -5,11 +5,11 @@
  * command next to its code, and `jig.ts` combines them and runs the parse.
  */
 import { resolve } from "node:path";
+import { USAGE_EXIT } from "./cli.ts";
 import { message, type ValueParser } from "./vendor/optique.mjs";
 import { isoFromMs, parseMs } from "./time.ts";
 
-/** The exit code of a command line the parser refuses. */
-export const USAGE_EXIT = 2;
+export { USAGE_EXIT };
 
 /**
  * A directory, resolved against the working directory. An option name in its
