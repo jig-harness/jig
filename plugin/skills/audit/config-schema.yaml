@@ -773,7 +773,7 @@ fields:
     file: true
     repository_only: true
     read_by: [dispatch]
-    since: next
+    since: 0.413.0
 
   pull_requests.stacking:
     type: enum

@@ -288,7 +288,7 @@ criteria:
   - id: repository-icon-present
     level: lite
     requires: convention
-    since: next
+    since: 0.413.0
     statement: >-
       The repository carries a square visual icon at a conventional path (or
       declares `repository.icon` in `.config/jig.yaml`) so multi-repository
