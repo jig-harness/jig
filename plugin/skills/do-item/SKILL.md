@@ -321,7 +321,7 @@ pre-flight.
    - Run the complete validation plan (from the change-area catalog, or the
      repository's gate command).
    - Run every applicable `do_item.gates` skill and obtain its approval before
-     committing. Then run the **Pre-PR code review gate**: check non-test changed lines
+     committing. Commit the approved implementation, then run the **Pre-PR code review gate**: check non-test changed lines
      (`bun "${CLAUDE_SKILL_DIR}/scripts/changed-lines.ts" <base>`); under 20
      lines skips Tiers 1–3 only (never skips `reviewSkills` or the
      unconditional runbook pass). Otherwise run Tiers 1–3 plus review lenses
