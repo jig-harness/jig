@@ -10,7 +10,7 @@ import { availableParallelism } from "node:os";
 import { timeoutSec } from "../lib/bounded-shell.ts";
 import { withRepoFilesCache } from "../lib/files.ts";
 import { couldNotCheck } from "../lib/findings.ts";
-import { endTree, spawnRooted } from "../lib/tree-root.ts";
+import { endTree, readBounded, spawnRooted } from "../lib/tree-root.ts";
 
 export type RunnableStage = { name: string } & (
   | { command: string[]; env?: Record<string, string | undefined> }
@@ -49,7 +49,8 @@ async function spawnCommandStage(
   const env = extraEnv ? { ...baseEnv, ...extraEnv } : baseEnv;
   // A buffered stage's output is read after it ends, so the tree must be
   // reachable then: `spawnRooted` leaves a root on the platform that needs
-  // one, and `endTree` ends the whole tree through it.
+  // one, and `endTree` ends the whole tree through it. A descendant that
+  // detached itself can still hold the pipe, so the read is bounded too.
   const { child, ended } = buffered
     ? spawnRooted([process.execPath, ...stage.command], {
         cwd: root,
@@ -63,10 +64,13 @@ async function spawnCommandStage(
         stdout: "inherit",
         stderr: "inherit",
       });
+  // `buffered` is what chose the pipes; the union of the two spawns' types
+  // does not carry that into `child`.
+  const piped = child as Bun.Subprocess<"ignore", "pipe", "pipe">;
   const output = buffered
     ? Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
+        readBounded(piped.stdout, ended),
+        readBounded(piped.stderr, ended),
       ])
     : Promise.resolve(["", ""] as const);
   let timedOut = false;
@@ -77,12 +81,13 @@ async function spawnCommandStage(
     escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), GRACE_MS);
   }, timeoutSec() * 1000);
   // The stage's end, not its output's: a descendant it left running can hold
-  // the pipes open, and ending the tree is what closes them.
+  // the pipes open, and ending the tree is what closes them. The deadline
+  // bounds the stage, which has ended; the read has its own bound.
   const end = await ended;
   endTree(child.pid, "SIGKILL");
-  const [stdout, stderr] = await output;
   clearTimeout(timer);
   if (escalate) clearTimeout(escalate);
+  const [stdout, stderr] = await output;
   if (timedOut) {
     return {
       status: couldNotCheck(stage.name, `${stage.name} timed out`),

@@ -9,15 +9,18 @@ Faster gate runs, quality ratchets, and test preloads.
 - `scripts/gates.ts` and `scripts/gates-runner.ts`: independent non-test
   stages run with bounded concurrency under one memoized `repoFiles()`
   snapshot, and a stage that exceeds its command deadline is ended with its
-  descendants. Test stages keep running alone with inherited stdio, and
+  descendants. Its output is read no longer than a short grace after it
+  ends, so a descendant that detached itself, outside the tree, cannot hold
+  the gate. Test stages keep running alone with inherited stdio, and
   outcomes, output and verdicts keep their declaration order. The
   `review-risk.ts --check` stage stays explicitly wired, and a test also
   holds its catalog binding. **Consumer action:** none.
 - [M1 quality ratchet](../modules/M1-gates-enforcement-ladder/reference/ratchet/README.md):
   subprocess counters run concurrently with a bounded pool, a shared listing
-  and file-text cache, and a per-command deadline; a fatal counter stops
-  scheduling and settles every active worker before the temporary worktree
-  is removed.
+  and file-text cache, and a per-command deadline, and each command's
+  output is read no longer than a short grace after it ends; a fatal counter
+  stops scheduling and settles every active worker before the temporary
+  worktree is removed.
 - [M2 generated-artifact runner](../modules/M2-generated-artifact-freshness/reference/inventory/README.md)
   and [M3 catalog schema](../modules/M3-change-area-catalog/reference/catalog/README.md):
   a check runs concurrently only when every entry declaring it sets

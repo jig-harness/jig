@@ -19,7 +19,7 @@
 import { $ } from "bun";
 import { cli } from "./cli.ts";
 import { isRecord } from "./record.ts";
-import { endTree } from "./tree-root.ts";
+import { endTree, readWithin } from "./tree-root.ts";
 
 /** A setting or argument the caller supplied that cannot be used. */
 class InputError extends Error {}
@@ -80,24 +80,27 @@ function forwardSignals(): void {
 
 async function drain(
   stream: ReadableStream<Uint8Array>,
+  ended: Promise<unknown>,
   echo: ((chunk: Uint8Array) => void) | undefined,
 ): Promise<{ text: string; truncated: boolean }> {
   let kept = new Uint8Array(0);
   let truncated = false;
-  for await (const chunk of stream) {
+  await readWithin(stream, ended, (chunk) => {
     echo?.(chunk);
     const joined = new Uint8Array(kept.length + chunk.length);
     joined.set(kept);
     joined.set(chunk, kept.length);
     if (joined.length > KEEP_BYTES) truncated = true;
     kept = truncated ? joined.slice(-KEEP_BYTES) : joined;
-  }
+  });
   return { text: new TextDecoder().decode(kept), truncated };
 }
 
 /**
  * Run `command` through Bun's shell from `cwd`, killed with its descendants
- * once `timeoutSec` passes. With `echo`, its output is shown as it runs.
+ * once `timeoutSec` passes, and its output read until a short grace after it
+ * ends: a descendant that detached itself is outside the tree and can still
+ * hold the pipes. With `echo`, its output is shown as it runs.
  */
 export async function runShell(
   command: string,
@@ -132,35 +135,45 @@ export async function runShell(
     endTree(child.pid, "SIGTERM");
     escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), GRACE_MS);
   }, seconds * 1000);
-  const output = Promise.all([
-    drain(child.stdout, echo ? (c) => process.stdout.write(c) : undefined),
-    drain(child.stderr, echo ? (c) => process.stderr.write(c) : undefined),
-  ]);
-  // The command's end, not its output's: a descendant it left running can
-  // hold the pipes open, and ending the tree is what closes them.
-  const ended = await (POSIX
+  const ended = POSIX
     ? child.exited.then((code) => ({ code, reported: true }))
     : Promise.race([
         report.promise.then((code) => ({ code, reported: true })),
         child.exited.then((code) => ({ code, reported: false })),
-      ]));
+      ]);
+  const output = Promise.all([
+    drain(
+      child.stdout,
+      ended,
+      echo ? (c) => process.stdout.write(c) : undefined,
+    ),
+    drain(
+      child.stderr,
+      ended,
+      echo ? (c) => process.stderr.write(c) : undefined,
+    ),
+  ]);
+  // The command's end, not its output's: a descendant it left running can
+  // hold the pipes open, and ending the tree is what closes them. The
+  // deadline bounds the command, which has ended; the read has its own bound.
+  const end = await ended;
   endTree(child.pid, "SIGKILL");
-  const [stdout, stderr] = await output;
-  await child.exited;
   clearTimeout(timer);
   if (escalate) clearTimeout(escalate);
+  const [stdout, stderr] = await output;
+  await child.exited;
   live.delete(child.pid);
   const killed =
-    timedOut || !ended.reported || (POSIX && child.signalCode !== null);
+    timedOut || !end.reported || (POSIX && child.signalCode !== null);
   return {
-    exitCode: killed ? -1 : ended.code,
+    exitCode: killed ? -1 : end.code,
     stdout: stdout.text,
     stderr: stderr.text,
     stdoutTruncated: stdout.truncated,
     stderrTruncated: stderr.truncated,
     timedOut,
     cannotParse:
-      ended.code === CANNOT_PARSE && stderr.text.includes(CANNOT_PARSE_MARK),
+      end.code === CANNOT_PARSE && stderr.text.includes(CANNOT_PARSE_MARK),
   };
 }
 

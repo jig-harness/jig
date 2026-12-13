@@ -8,7 +8,11 @@ import { availableParallelism } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { timeoutSec } from "../../../../lib/bounded-shell.ts";
-import { endTree, spawnRooted } from "../../../../lib/tree-root.ts";
+import {
+  endTree,
+  readBounded,
+  spawnRooted,
+} from "../../../../lib/tree-root.ts";
 import { LEAKY_GIT_ENV } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import { readable } from "./ratchet-common.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
@@ -63,7 +67,8 @@ export async function runAsync(
   const [name = "", ...args] = cmd;
   // The output is read after the command ends, so the tree must be reachable
   // then: `spawnRooted` leaves a root on the platform that needs one, and
-  // `endTree` ends the whole tree through it.
+  // `endTree` ends the whole tree through it. A descendant that detached
+  // itself can still hold the pipe, so the read is bounded too.
   const { child, ended } = spawnRooted([resolveBin(name, cwd), ...args], {
     cwd,
     env: { ...cleanEnv(), ...extraEnv },
@@ -78,16 +83,17 @@ export async function runAsync(
     escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), GRACE_MS);
   }, timeoutSec() * 1000);
   const output = Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
+    readBounded(child.stdout, ended),
+    readBounded(child.stderr, ended),
   ]);
   // The command's end, not its output's: a descendant it left running can
-  // hold the pipes open, and ending the tree is what closes them.
+  // hold the pipes open, and ending the tree is what closes them. The
+  // deadline bounds the command, which has ended; the read has its own bound.
   const end = await ended;
   endTree(child.pid, "SIGKILL");
-  const [stdout, stderr] = await output;
   clearTimeout(timer);
   if (escalate) clearTimeout(escalate);
+  const [stdout, stderr] = await output;
   if (timedOut)
     throw new CountsError(`${cmd.join(" ")} timed out after ${timeoutSec()}s`);
   if (!end.reported)

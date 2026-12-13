@@ -2,7 +2,12 @@ import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExited } from "./test-helpers/expect-spawn-exit.ts";
-import { endTree, spawnRooted } from "./tree-root.ts";
+import {
+  DRAIN_GRACE_MS,
+  endTree,
+  readBounded,
+  spawnRooted,
+} from "./tree-root.ts";
 
 const cwd = tmpdir();
 const TREE_ROOT = join(import.meta.dir, "tree-root.ts");
@@ -98,3 +103,44 @@ test("a command that is ended loses its tree", async () => {
   expect(end.reported).toBe(true);
   expect(await goneWithin(child.pid, 5_000)).toBe(true);
 }, 20_000);
+
+// A descendant that detaches itself leaves the tree's group: it inherits the
+// pipes and outlives the command, so ending the tree does not close them,
+// and the read is bounded instead of pending.
+test("a descendant that detached itself holds the output no longer than the read's grace", async () => {
+  const started = Date.now();
+  const { child, ended } = spawnRooted(
+    bun(
+      "console.log('kept'); const c = Bun.spawn([process.execPath, '-e', 'setTimeout(() => {}, 15000)'], { stdout: 'inherit', stderr: 'inherit', detached: true }); c.unref(); process.exit(0)",
+    ),
+    { cwd, stdout: "pipe", stderr: "pipe" },
+  );
+  const output = readBounded(child.stdout, ended);
+  const end = await ended;
+  endTree(child.pid, "SIGKILL");
+  const stdout = await output;
+  expect(end).toEqual({ code: 0, reported: true });
+  expect(stdout).toBe("kept\n");
+  expect(Date.now() - started).toBeLessThan(DRAIN_GRACE_MS + 8_000);
+}, 20_000);
+
+// Only the tree's group is signalled: a pid whose group is gone, as the
+// leader's is once it has been reaped, may be another process's, and is
+// never signalled on its own.
+test.skipIf(process.platform === "win32")(
+  "a pid that leads no process group is not signalled",
+  async () => {
+    const command = Bun.spawn(
+      [process.execPath, "-e", "setTimeout(() => {}, 30000)"],
+      { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+    );
+    try {
+      endTree(command.pid, "SIGKILL");
+      expect(await goneWithin(command.pid, 500)).toBe(false);
+    } finally {
+      command.kill("SIGKILL");
+      await command.exited;
+    }
+  },
+  20_000,
+);
