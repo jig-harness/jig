@@ -68,6 +68,7 @@ function buildTwoCommitTemplate(
   const dir = join(rootDir(), slot);
   mkdirSync(dir, { recursive: true });
   runGit(dir, ["init", "-q", "-b", "main"], env);
+  runGit(dir, ["config", "maintenance.auto", "false"], env);
   runGit(dir, ["config", "user.email", "probe@example.invalid"], env);
   runGit(dir, ["config", "user.name", "drive-pr probe"], env);
   runGit(dir, ["config", "commit.gpgsign", "false"], env);
@@ -150,6 +151,7 @@ export function copyEmptyRepo(
       const dir = join(rootDir(), "empty");
       mkdirSync(dir, { recursive: true });
       runGit(dir, ["init", "-q", "-b", "main"], env);
+      runGit(dir, ["config", "maintenance.auto", "false"], env);
       emptyTpl = dir;
     }
     cpSync(emptyTpl, destDir, { recursive: true });
@@ -159,6 +161,7 @@ export function copyEmptyRepo(
     const dir = join(rootDir(), "empty-seeded");
     mkdirSync(dir, { recursive: true });
     runGit(dir, ["init", "-q", "-b", "main"], env);
+    runGit(dir, ["config", "maintenance.auto", "false"], env);
     runGit(
       dir,
       [
@@ -207,6 +210,7 @@ export function copyTrackedTree(
     const tree = join(rootDir(), "tracked-tree");
     copyScratchClean(tree, env);
     runGit(rootDir(), ["init", "-q", "--bare", origin], env);
+    runGit(origin, ["config", "maintenance.auto", "false"], env);
     runGit(tree, ["remote", "add", "origin", origin], env);
     runGit(tree, ["push", "-q", "-u", "origin", "main"], env);
     trackedTpl = { origin, tree };
@@ -236,7 +240,9 @@ export function copyAttachClone(
     const g = (cwd: string, ...args: string[]) =>
       runGit(cwd, ["-c", "commit.gpgsign=false", ...args], env, realGit);
     g(base, "init", "-q", "--bare", "-b", "main", remote);
+    g(remote, "config", "maintenance.auto", "false");
     g(base, "clone", "-q", remote, primary);
+    g(primary, "config", "maintenance.auto", "false");
     g(primary, "config", "core.hooksPath", hooks);
     writeFileSync(join(primary, ".git", "info", "exclude"), ".context/\n");
     writeFileSync(join(primary, "seed.txt"), "seed.txt\n");
