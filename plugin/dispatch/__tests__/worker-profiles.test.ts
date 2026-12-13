@@ -147,6 +147,43 @@ localTest(
   },
 );
 
+localTest(
+  "refuses a link a checkout tracks or another writer could repoint",
+  () => {
+    const dir = makeHomeDir();
+    const safe = join(dir, "safe");
+    mkdirSync(safe, { recursive: true });
+    chmodSync(safe, 0o700);
+    const secret = writeProfile(safe, "secret.md", "private\n");
+
+    const repo = join(dir, "checkout");
+    mkdirSync(repo, { recursive: true });
+    chmodSync(repo, 0o700);
+    gitIn(repo, "init", "-q");
+    const trackedLink = join(repo, "profile.md");
+    symlinkSync(secret, trackedLink);
+    symlinkSync(safe, join(repo, "briefs"));
+    gitIn(repo, "add", "profile.md", "briefs");
+    const viaLink = readBriefProfile(trackedLink);
+    expect(viaLink.ok).toBe(false);
+    if (!viaLink.ok) expect(viaLink.failure.reason).toContain("tracked by Git");
+    const viaDirectory = readBriefProfile(join(repo, "briefs", "secret.md"));
+    expect(viaDirectory.ok).toBe(false);
+    if (!viaDirectory.ok)
+      expect(viaDirectory.failure.reason).toContain("tracked by Git");
+
+    const shared = join(dir, "shared");
+    mkdirSync(shared, { recursive: true });
+    const sharedLink = join(shared, "profile.md");
+    symlinkSync(secret, sharedLink);
+    chmodSync(shared, 0o770);
+    const viaShared = readBriefProfile(sharedLink);
+    expect(viaShared.ok).toBe(false);
+    if (!viaShared.ok)
+      expect(viaShared.failure.reason).toContain("writable by its group");
+  },
+);
+
 localTest("refuses an empty, oversized, NUL-bearing or invalid profile", () => {
   const dir = makeHomeDir();
   for (const [name, text] of [

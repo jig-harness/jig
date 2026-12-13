@@ -14,3 +14,10 @@ release: minor
   tracks or another user may change, an empty one, invalid UTF-8, a NUL byte,
   one over 64 KiB, and a brief whose prompt no longer fits one process
   argument.
+
+### Changed
+
+- Host-local files (brief profiles, `priorities.local.yaml` and the other
+  files a host keeps beside its machine file) are refused when the path
+  passes through a symbolic link that Git tracks, that another user owns, or
+  that sits in a directory someone else may write.

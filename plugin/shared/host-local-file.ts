@@ -11,9 +11,13 @@
  * any ancestor directory up to the filesystem root that anyone but its owner
  * may write, or that someone other than the reader's user or `root` owns (a
  * sticky directory such as `/tmp` is no exception), and a target Git tracks
- * in a working tree. The open file's device and inode are compared with the
- * resolved path's before and after the Git check, so a link or directory
- * swapped up to the end of the check is a refusal too.
+ * in a working tree. Every symbolic link the path passes through is held to
+ * the same rules: another user's link, a link in a directory anyone but its
+ * owner may write, and a link Git tracks are refused, so a checkout cannot
+ * point the path at another of the reader's files. The open file's device
+ * and inode are compared with the resolved path's before and after the Git
+ * check, so a link or directory swapped up to the end of the check is a
+ * refusal too.
  *
  * Windows keeps ownership in access-control lists, which this reader does
  * not read yet, so a present file is refused there.
@@ -26,11 +30,12 @@ import {
   lstatSync,
   openSync,
   readSync,
+  readlinkSync,
   realpathSync,
   type Stats,
   statSync,
 } from "node:fs";
-import { basename, dirname } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { failed, ok, type Outcome } from "./outcome.ts";
 
 /** The largest file the reader reads: a declaration file is a few kilobytes. */
@@ -41,6 +46,9 @@ const GIT_TIMEOUT_MS = 10_000;
 
 /** The administrative user, whose files and directories are trusted with the reader's own. */
 const ROOT_UID = 0;
+
+/** The most symbolic links followed on one path, as the kernel's own bound. */
+const MAX_LINKS = 40;
 
 export type HostFileCode = "host-file-unreadable" | "host-file-unsafe";
 
@@ -163,8 +171,12 @@ function readOpen(
   if (swapped !== null) return swapped;
   const tracked = hostLocalTrackingProblem(realPath, options.git);
   if (tracked !== null) return unsafe(tracked);
+  const links = linkProblem(path, uid, options.git);
+  if (links !== null) return unsafe(links);
   const after = identityProblem(realPath, opened);
   if (after !== null) return after;
+  const moved = resolvesElsewhere(path, realPath);
+  if (moved !== null) return unsafe(moved);
   return readBounded(fd, path, realPath, limit, options.strict === true);
 }
 
@@ -228,21 +240,106 @@ function ownershipProblem(
 ): string | null {
   const fileProblem = statProblem(realPath, opened, uid, "file");
   if (fileProblem !== null) return fileProblem;
-  let dir = dirname(realPath);
+  return directoryChainProblem(dirname(realPath), realPath, uid);
+}
+
+/**
+ * Why `dir` or a directory above it is not the reader's own, or `null`.
+ * `dir` is a resolved path, so its ancestors are the ones the kernel uses.
+ */
+function directoryChainProblem(
+  start: string,
+  below: string,
+  uid: number,
+): string | null {
+  let dir = start;
   for (;;) {
     let stats: Stats;
     try {
       stats = statSync(dir);
     } catch (error) {
-      return `${dir}, a directory above ${realPath}, cannot be inspected: ${message(error)}`;
+      return `${dir}, a directory above ${below}, cannot be inspected: ${message(error)}`;
     }
     const problem = statProblem(dir, stats, uid, "directory");
     if (problem !== null)
-      return `${problem}, so ${realPath} beneath it is not read`;
+      return `${problem}, so ${below} beneath it is not read`;
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
   }
+}
+
+/**
+ * Why a symbolic link `path` passes through cannot be trusted, or `null`.
+ * The path is walked as the kernel resolves it: each link is checked where
+ * it lies (its owner, the directories above it, Git) and then followed.
+ */
+function linkProblem(path: string, uid: number, git?: string): string | null {
+  const parts = resolve(path)
+    .split(sep)
+    .filter((part) => part !== "");
+  let at = sep;
+  let followed = 0;
+  while (parts.length > 0) {
+    const part = parts.shift() as string;
+    if (part === ".") continue;
+    if (part === "..") {
+      at = dirname(at);
+      continue;
+    }
+    const next = join(at, part);
+    let stats: Stats;
+    try {
+      stats = lstatSync(next);
+    } catch (error) {
+      return `${next}, on the way to ${path}, cannot be inspected: ${message(error)}`;
+    }
+    if (!stats.isSymbolicLink()) {
+      at = next;
+      continue;
+    }
+    followed += 1;
+    if (followed > MAX_LINKS)
+      return `${path} passes through more than ${MAX_LINKS} symbolic links`;
+    const problem = oneLinkProblem(next, at, stats, uid, git);
+    if (problem !== null) return problem;
+    let target: string;
+    try {
+      target = readlinkSync(next);
+    } catch (error) {
+      return `the symbolic link ${next} cannot be read: ${message(error)}`;
+    }
+    parts.unshift(...target.split(sep).filter((piece) => piece !== ""));
+    if (isAbsolute(target)) at = sep;
+  }
+  return null;
+}
+
+/** Why the symbolic link `link`, lying in the resolved directory `dir`, cannot be trusted. */
+function oneLinkProblem(
+  link: string,
+  dir: string,
+  stats: Stats,
+  uid: number,
+  git?: string,
+): string | null {
+  if (stats.uid !== uid && stats.uid !== ROOT_UID)
+    return `the symbolic link ${link} is owned by another user (uid ${stats.uid})`;
+  const chain = directoryChainProblem(dir, link, uid);
+  if (chain !== null) return chain;
+  const tracked = hostLocalTrackingProblem(link, git);
+  return tracked === null ? null : `the symbolic link ${link}: ${tracked}`;
+}
+
+/** Why `path` no longer resolves to `realPath` after the checks, or `null`. */
+function resolvesElsewhere(path: string, realPath: string): string | null {
+  let now: string;
+  try {
+    now = realpathSync(path);
+  } catch (error) {
+    return `${path} changed while it was read: ${message(error)}`;
+  }
+  return now === realPath ? null : `${path} was repointed while it was read`;
 }
 
 function statProblem(
