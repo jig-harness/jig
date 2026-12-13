@@ -244,6 +244,8 @@ export interface Issue extends FacetValues {
   description: string;
   url: string | null;
   updatedAt?: string;
+  /** When the tracker archived this issue, or null when it is still writable. */
+  archivedAt?: string | null;
   state: IssueState;
   /** Several distinct configured workflow labels are present on this open issue. */
   conflictingWorkflowLabels?: true;

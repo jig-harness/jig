@@ -77,7 +77,7 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
       `not settled: the tracker arm has no item plan for ${unplanned.join(", ")}; run item with the issue file of every item the merge closes, in one call, before the run ends`,
     );
   const rows = reportRows(run);
-  const referenced = referencedItems(run.facts);
+  const referenced = referencedItems(run.facts, run.archivedReferences);
   const { ending, because } = endingOf(
     run.facts.mode,
     rows,

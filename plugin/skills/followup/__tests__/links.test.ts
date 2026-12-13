@@ -4,7 +4,7 @@ import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
 import { issueKeysOf } from "../../do-item/scripts/lib/tracker/keys.ts";
 import * as facts from "../scripts/lib/facts.ts";
 import * as itemStatus from "../scripts/lib/item-status.ts";
-import type { RunFile } from "../scripts/lib/run.ts";
+import { recordVerdict, type RunFile } from "../scripts/lib/run.ts";
 import { settle } from "../scripts/lib/settle.ts";
 import { factsOf } from "./helpers.ts";
 
@@ -76,6 +76,70 @@ describe("only a closing link moves an item the merge names", () => {
     });
     expect(referenced?.comment).toContain(MERGE);
     expect(referenced?.comment).toContain("#7");
+  });
+
+  test("an archived Linear reference settles with evidence and no comment", async () => {
+    const read = facts.itemOf(
+      linear(),
+      "References ABC-123 and ABC-124",
+      BRANCH,
+    );
+    const merged = mergeFacts(read);
+    const archived = await itemStatus.archivedReferences(
+      merged,
+      async (key) => ({
+        archivedAt: key === "ABC-123" ? "2026-01-15T00:00:00Z" : null,
+      }),
+    );
+    expect(archived).toEqual({ ok: true, value: ["ABC-123"] });
+    if (!archived.ok) return;
+    const refs = itemStatus.referencedItems(merged, archived.value);
+    expect(refs[0]).toMatchObject({
+      key: "ABC-123",
+      comment: null,
+      marker: null,
+    });
+    expect(refs[1]?.comment).toContain(MERGE);
+    const recorded = recordVerdict(
+      {
+        schema: 1,
+        pr: merged.pr,
+        startedAt: "2026-12-09T00:00:00.000Z",
+        facts: merged,
+        arms: { apply: ["tracker"], skipped: [] },
+        verdicts: {},
+        marker: 1,
+        archivedReferences: archived.value,
+      },
+      "tracker",
+      "owed",
+      "Commented on ABC-124",
+      ["ABC-124"],
+    );
+    expect(recorded.ok).toBe(true);
+    if (!recorded.ok) return;
+    const settled = settle(recorded.value);
+    expect(settled.ok && settled.value.ending).toBe("done");
+    expect(settled.ok && settled.value.referenced).toEqual(refs);
+    expect(settled.ok && settled.value.rows[0]?.evidence).toContain(
+      "ABC-123 is archived",
+    );
+    expect(settled.ok && settled.value.rows[0]?.items).toContain("ABC-123");
+  });
+
+  test("only merged contributions are checked, and a missing issue is an error", async () => {
+    const merged = mergeFacts(
+      facts.itemOf(linear(), "Closes ABC-123. References ABC-124", BRANCH),
+    );
+    const calls: string[] = [];
+    const lookup = async (key: string) => {
+      calls.push(key);
+      return null;
+    };
+    await itemStatus.archivedReferences({ ...merged, mode: "preview" }, lookup);
+    const missing = await itemStatus.archivedReferences(merged, lookup);
+    expect(calls).toEqual(["ABC-124"]);
+    expect(missing.ok).toBe(false);
   });
 
   test("the same branch with a closing keyword still plans the post-merge state", () => {

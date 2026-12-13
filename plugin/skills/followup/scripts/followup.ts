@@ -29,8 +29,8 @@
  *   home. It takes `get_issue.ts`'s JSON for every item the merge closes.
  * - `references` prints the items the merge names without closing them
  *   (JSON): each one it contributes to, with the comment naming the merge
- *   the tracker arm posts on it, and each whose link is ambiguous, which
- *   is left for a person. None is moved.
+ *   or the reason an archived Linear issue gets no comment, and each
+ *   whose link is ambiguous, left for a person. None is moved.
  * - `record` writes one arm's verdict with its evidence; empty evidence is
  *   refused.
  * - `check` runs a repository arm's check command, as the integration
@@ -60,7 +60,8 @@
  * `guard` otherwise exits as `jig dispatch marker check` did: 1 the forge
  * could not be read, 2 the marker is missing or not trusted, 3 an earlier
  * marker holds the follow-up. `deploy-run` exits 1 when the forge could not
- * be read and 5 when it refused for its rate limit.
+ * be read and 5 when it refused for its rate limit. `references` preserves
+ * tracker failure exits, including 10 for a missing Linear reference.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -137,8 +138,15 @@ import {
 import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
 import { renderSettled, settle } from "./lib/settle.ts";
-import { issueOf, referencedItems, withItemPlans } from "./lib/item-status.ts";
+import {
+  archivedReferences,
+  issueOf,
+  referencedItems,
+  withItemPlans,
+} from "./lib/item-status.ts";
 import { parsePostMerge } from "../../do-item/scripts/lib/post-merge.ts";
+import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
+import { EXIT_OF_CLASS, failureExit } from "../../do-item/scripts/tracker.ts";
 import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
 
 import {
@@ -531,8 +539,27 @@ async function referencesCommand(args: string[]): Promise<number> {
     options: { pr: { type: "string" } },
     strict: true,
   });
-  const { run } = loadRun(values.pr);
-  console.log(JSON.stringify(referencedItems(run.facts), null, 2));
+  const { dir, run } = loadRun(values.pr);
+  if (
+    run.facts.mode === "post-merge" &&
+    run.facts.links?.some((l) => l.kind === "contributes")
+  ) {
+    const config = trackerConfigFrom(layeredConfig().values);
+    if (config.adapter === "linear") {
+      const tracker = openTracker(config);
+      const read = await archivedReferences(run.facts, (key) =>
+        tracker.getIssue(key),
+      ).catch((error: unknown) => {
+        const { code, line } = failureExit(error);
+        return stop(code, line);
+      });
+      run.archivedReferences = must(read, EXIT_OF_CLASS["not-found"]);
+      writeRun(dir, run);
+    }
+  }
+  console.log(
+    JSON.stringify(referencedItems(run.facts, run.archivedReferences), null, 2),
+  );
   return 0;
 }
 

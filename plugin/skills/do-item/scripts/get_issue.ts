@@ -161,6 +161,7 @@ export function issueResult(
     title: issue.title,
     description: issue.description,
     updatedAt: issue.updatedAt,
+    archivedAt: issue.archivedAt,
     // `{ name: "Unknown", type: "unknown" }` is the unreadable-state sentinel
     // the reconciler and do-item's SKILL.md reject, so it is emitted only
     // when the tracker gave neither field. A real state named "Unknown"

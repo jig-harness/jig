@@ -18,7 +18,7 @@
  * report lists it with its state, what it waits on and who closes it.
  *
  * Only an item the merge closes is planned (`links.ts`): one it only
- * references keeps its state and gets a comment naming the merge, and one
+ * references keeps its state and, if writable, gets a comment. An item
  * whose link is ambiguous is left for a person.
  */
 import { isMapping } from "../../../../shared/config-layers.ts";
@@ -259,7 +259,7 @@ export interface ReferencedItem {
   reason: string;
   /**
    * The comment the tracker arm posts on it, naming the merge, for an item
-   * the merge contributes to; `null` for an ambiguous one, which is left
+   * the merge contributes to; `null` when archived, for an ambiguous one left
    * for a person, and before the merge (an open pull request has no merge
    * commit to name, so SKILL.md's tracker step posts nothing for it).
    */
@@ -301,23 +301,44 @@ function referenceComment(
   ].join("\n");
 }
 
-/** The items the merge names without closing them (it contributes to them, or which it closes cannot be told), each with what the follow-up reports and posts. */
-export function referencedItems(facts: Facts): ReferencedItem[] {
-  return (facts.links ?? []).flatMap((link) =>
-    link.kind === "closes"
-      ? []
-      : [
-          {
-            key: link.key,
-            kind: link.kind,
-            namedBy: link.namedBy,
-            reason: link.reason,
-            comment:
-              link.kind === "contributes"
-                ? referenceComment(facts, link.key, link.namedBy)
-                : null,
-            marker: link.kind === "contributes" ? referenceMarker(facts) : null,
-          },
-        ],
-  );
+/** Check only Linear items that would receive a reference comment. */
+export async function archivedReferences(
+  facts: Facts,
+  lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
+): Promise<Outcome<string[], "not-found">> {
+  const archived: string[] = [];
+  if (referenceMarker(facts) !== null) {
+    for (const link of facts.links ?? []) {
+      if (link.kind !== "contributes") continue;
+      const issue = await lookup(link.key);
+      if (issue === null)
+        return failed("not-found", `Issue ${link.key} not found`);
+      if (issue.archivedAt) archived.push(link.key);
+    }
+  }
+  return ok(archived);
+}
+
+/** What the follow-up reports and posts for each item the merge names without closing. */
+export function referencedItems(
+  facts: Facts,
+  archived: readonly string[] = [],
+): ReferencedItem[] {
+  const items: ReferencedItem[] = [];
+  for (const link of facts.links ?? []) {
+    if (link.kind === "closes") continue;
+    const readOnly = link.kind === "contributes" && archived.includes(link.key);
+    const post = link.kind === "contributes" && !readOnly;
+    items.push({
+      key: link.key,
+      kind: link.kind,
+      namedBy: link.namedBy,
+      reason: readOnly
+        ? "archived and read-only, so no reference comment is posted"
+        : link.reason,
+      comment: post ? referenceComment(facts, link.key, link.namedBy) : null,
+      marker: post ? referenceMarker(facts) : null,
+    });
+  }
+  return items;
 }

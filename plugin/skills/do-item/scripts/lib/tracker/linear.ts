@@ -96,15 +96,14 @@ export const pageAll = pager({
 
 // ── Issue pickup ───────────────────────────────────────────────────────────
 
-// Keep the issue/children and ledger requests below 3,000 returned objects:
-// 25 issues with at most 100 labels each, plus their scalar parent records.
+// Stay below 3,000 objects with up to 100 labels and a parent per issue.
 const NESTED = 25;
 const LABELS = "labels(first: 100) { pageInfo { hasNextPage } nodes { name } }";
 
 const issueQuery = (extra: string) => `
 query TrackerIssue($id: String!) {
   issue(id: $id) {
-    id identifier title description url updatedAt priority${extra}
+    id identifier title description url updatedAt archivedAt priority${extra}
     state { name type }
     ${LABELS}
     parent { identifier title }
@@ -153,6 +152,7 @@ export function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
     description: optStr(n.description, `${where}.description`) ?? "",
     url: optStr(n.url, `${where}.url`),
     ...(typeof n.updatedAt === "string" ? { updatedAt: n.updatedAt } : {}),
+    archivedAt: optTimestamp(n.archivedAt ?? null, `${where}.archivedAt`),
     state: stateOf(n.state, `${where}.state`),
     labels: labelNames(n.labels, where),
     priority: priorityOf(n.priority, where),

@@ -166,8 +166,15 @@ lists each such item, with the comment to post on it:
 bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" references
 ```
 
-- Each item of kind `contributes` keeps its state. A `comment` and `marker`
-  of `null` (a preview of an open pull request) mean nothing is posted yet.
+- Each item of kind `contributes` keeps its state. After a merge,
+  `references` checks each such Linear issue for an archive time. For an
+  archived issue it explains why the issue is read-only and returns
+  `null` for both `comment` and `marker`. Skip the comment. When you
+  record the tracker arm, the script adds the key and the reason to the
+  evidence. Record `owed` even if all the references are archived, with
+  the archive check as evidence. A failed lookup or comment, including
+  exit `10` (not found), is still an error. A preview also returns
+  `null` and posts nothing.
   Otherwise read its comments
   (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" <KEY>`);
   when none holds its `marker` line, an earlier run has not commented, so
@@ -214,7 +221,13 @@ reconciliation.
    name every item the merge closes once, or a configuration it cannot read.
    An item `get_issue.ts` cannot find or read cannot be planned: record the
    tracker arm `unread`, naming it, which ends the run failed for a person.
-3. **Status**: move each item to its plan's `state` with
+   Keep archived Linear issues with closing links in the plan. If
+   `archivedAt` is set, report the key and its read-only state. Where
+   the plan still requires a state change, record the tracker arm
+   `unread` with the outstanding move for a person. Where the item
+   already has its planned state, record that fact. In either case
+   skip writes to the archived issue and continue checking its epic.
+3. **Status**: move each writable item to its plan's `state` with
    `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition <KEY> <state> --post-merge`,
    which refuses a move to done the setting forbids; report a refusal and
    leave the item where it is. Never reopen an item the merge closed to
@@ -223,7 +236,7 @@ reconciliation.
    hold the item in `in_review` instead, as `do-item`'s `manual-ops` rule
    says. An item that
    is itself an epic is closed only by the epic rule below.
-4. **Closing comment**: the merge commit; for an item left open, the steps
+4. **Closing comment** (writable items only): the merge commit; for an item left open, the steps
    it waits on as unchecked boxes and the plan's `closing`, which names who
    closes it; for one that ends done, each owed step's own item, so post it
    once the out-of-tree arm has filed them. Write it to a file and post it:
