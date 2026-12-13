@@ -8,6 +8,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Window } from "happy-dom";
+import type {
+  CapacitySnapshot,
+  WorkerSpend,
+} from "../../../shared/capacity/snapshot.ts";
+import { validateSnapshot } from "../../../shared/capacity/validate.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { loadCatalog, parseCatalog } from "../scripts/lib/catalog.ts";
 import {
@@ -193,6 +199,90 @@ describe("the simulator page", () => {
       sim.startingMix(snapshot, catalog),
     );
     expect(renderSimulator(snapshot, catalog)).toContain(code);
+  });
+});
+
+function spend(briefs: number): WorkerSpend {
+  return {
+    briefs,
+    outcomes: { ok: briefs - 1, blocked: 0, failed: 1, timeout: 0, refused: 0 },
+    usage: { complete: briefs, partial: 0, unavailable: 0 },
+    tokens: { input: 1_000, cacheWrite: null, cacheRead: 500, output: 100 },
+    costMicros: 1_500,
+    pricedBriefs: briefs,
+    wallMs: 60_000,
+  };
+}
+
+/** The page's worker section once its script has run. */
+async function workerSection(snapshot: CapacitySnapshot) {
+  const window = new Window({
+    settings: {
+      enableJavaScriptEvaluation: true,
+      suppressInsecureJavaScriptEnvironmentWarning: true,
+    },
+  });
+  try {
+    window.document.write(renderSimulator(snapshot, testCatalog()));
+    await window.happyDOM.waitUntilComplete();
+    const d = window.document;
+    const text = (id: string) => d.getElementById(id)?.textContent ?? "";
+    return {
+      hidden: d.getElementById("workers")?.hasAttribute("hidden"),
+      tables: d.getElementById("workerTables")?.hasAttribute("hidden"),
+      roles: d.getElementById("workerRoles")?.children.length,
+      models: text("workerModels"),
+      note: text("workersNote"),
+    };
+  } finally {
+    await window.happyDOM.close();
+  }
+}
+
+describe("the simulator page's worker section", () => {
+  const read: CapacitySnapshot = {
+    ...weekSnapshot(),
+    workers: {
+      telemetry: "read",
+      total: spend(2),
+      roles: [{ role: "scout", ...spend(2) }],
+      models: [
+        {
+          account: "flat-a",
+          provider: null,
+          model: "kimi-k3",
+          tier: null,
+          ...spend(2),
+        },
+      ],
+      recordsLeftOut: 0,
+    },
+  };
+
+  it("stays hidden for a report without one", async () => {
+    expect((await workerSection(weekSnapshot())).hidden).toBe(true);
+  });
+
+  it("lists each role and model, a total, and an unreported count as a dash", async () => {
+    expect(validateSnapshot(read).ok).toBe(true);
+    const section = await workerSection(read);
+    expect(section.hidden).toBe(false);
+    // The role and the total over all roles.
+    expect(section.roles).toBe(2);
+    expect(section.models).toContain("kimi-k3");
+    expect(section.models).toContain("flat-a");
+    expect(section.models).toContain("–");
+    expect(section.models).toContain("0.0015");
+  });
+
+  it("says the spend is unknown when the telemetry did not read", async () => {
+    const section = await workerSection({
+      ...weekSnapshot(),
+      workers: { telemetry: "unreadable" },
+    });
+    expect(section.hidden).toBe(false);
+    expect(section.tables).toBe(true);
+    expect(section.note).toContain("did not read");
   });
 });
 

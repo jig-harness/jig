@@ -2528,6 +2528,9 @@ and metadata only (never prompt text, code or credentials), including
 `run_wall_ms`, `parent_cache_ttl_exceeded`, `parent_session`, `rework_tag`
 (from `--tag`), `cited_paths` parsed from each answer, and token/cost fields
 using `null` whenever unavailable (never a false zero).
+`jig dispatch capacity` reads them into its report's `workers` section, by
+role and by account, provider and model
+([capacity README](skills/capacity/README.md#the-report)).
 
 | Exit | Meaning |
 | --- | --- |

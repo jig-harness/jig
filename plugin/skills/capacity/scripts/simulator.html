@@ -161,6 +161,14 @@
     <h2>Coupling</h2>
     <dl id="coupling" class="stats"></dl>
   </section>
+  <section id="workers" hidden>
+    <h2>Worker briefs</h2>
+    <p class="note" id="workersNote">What <code>jig worker</code> briefs spent over the window, by role and by account, provider and model. They are counted here only, beside the stages and accounts above, never in them or in the scenario. A dash is a count no brief reported, never a zero.</p>
+    <div id="workerTables">
+    <div class="scroll"><table><thead><tr><th>Role</th><th>Briefs</th><th>OK</th><th>Blocked</th><th>Failed</th><th>Timeout</th><th>Refused</th><th>Input</th><th>Cache write</th><th>Cache read</th><th>Output</th><th>Usage not read in full</th><th>Cost (USD)</th></tr></thead><tbody id="workerRoles"></tbody></table></div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Model</th><th>Account</th><th>Provider</th><th>Briefs</th><th>OK</th><th>Blocked</th><th>Failed</th><th>Timeout</th><th>Refused</th><th>Input</th><th>Cache write</th><th>Cache read</th><th>Output</th><th>Usage not read in full</th><th>Cost (USD)</th></tr></thead><tbody id="workerModels"></tbody></table></div>
+    </div>
+  </section>
   <section>
     <h2>Scenario</h2>
     <p class="note">Scale development (pickup) throughput: the tokens of pickups and of the work they bring (re-arms, follow-ups, takeovers, reviews) are multiplied by it; steward and interactive work stay as measured. Each tier's demand is served by the plans that cover it. Work is assumed to move between the models of a tier. A weekly figure the page filled in is an estimate from this machine's own sessions, shown as at least: an account also used elsewhere has more.</p>
@@ -267,8 +275,34 @@ function renderGaps() {
   document.getElementById("incomplete").hidden = gaps.length === 0;
 }
 
+function workerCells(w) {
+  var o = w.outcomes, t = w.tokens;
+  function n(v) { return v === null ? "–" : fmt(v); }
+  var cost = w.costMicros === null ? "unknown" : (w.pricedBriefs < w.briefs ? "at least " : "") + (w.costMicros / 1e6).toFixed(w.costMicros < 1e6 ? 4 : 2);
+  return [w.briefs, o.ok, o.blocked, o.failed, o.timeout, o.refused, n(t.input), n(t.cacheWrite), n(t.cacheRead), n(t.output),
+    w.usage.partial + w.usage.unavailable, cost];
+}
+function renderWorkers() {
+  var w = snapshot.workers;
+  var section = document.getElementById("workers");
+  section.hidden = !w;
+  if (!w) return;
+  if (w.telemetry === "unreadable") {
+    document.getElementById("workersNote").textContent = "The jig worker telemetry did not read, so what worker briefs spent is unknown.";
+    document.getElementById("workerTables").hidden = true;
+    return;
+  }
+  var roles = clear(document.getElementById("workerRoles"));
+  w.roles.forEach(function (r) { roles.appendChild(row([r.role].concat(workerCells(r)))); });
+  roles.appendChild(row(["All roles"].concat(workerCells(w.total)), true));
+  var models = clear(document.getElementById("workerModels"));
+  w.models.forEach(function (m) { models.appendChild(row([m.model, m.account === null ? "–" : m.account, m.provider === null ? "–" : m.provider].concat(workerCells(m)))); });
+  if (w.recordsLeftOut > 0)
+    section.appendChild(el("p", { class: "note", text: w.recordsLeftOut + " line(s) of the telemetry file were not a worker record and are left out." }));
+}
 function renderStatic() {
   renderGaps();
+  renderWorkers();
   document.getElementById("window").textContent =
     snapshot.window.days + " days from " + snapshot.window.since + " to " + snapshot.window.until + "; report made " + snapshot.generatedAt;
   var findings = clear(document.getElementById("findings"));

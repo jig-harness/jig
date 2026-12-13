@@ -197,6 +197,84 @@ export interface ReviewSource {
   rowsLeftOut: number;
 }
 
+/** The outcomes a `jig worker` brief records. */
+export const WORKER_STATUSES = [
+  "ok",
+  "blocked",
+  "failed",
+  "timeout",
+  "refused",
+] as const;
+export type WorkerStatus = (typeof WORKER_STATUSES)[number];
+
+/** How completely a worker read a brief's token counts. */
+export const WORKER_USAGE_READS = [
+  "complete",
+  "partial",
+  "unavailable",
+] as const;
+export type WorkerUsageRead = (typeof WORKER_USAGE_READS)[number];
+
+/**
+ * The tokens a group of briefs reported, each the sum over the briefs that
+ * reported it, and `null` when none did: an unknown count is never a zero.
+ */
+export interface WorkerTokens {
+  input: number | null;
+  cacheWrite: number | null;
+  cacheRead: number | null;
+  output: number | null;
+}
+
+/** What a group of `jig worker` briefs spent and how they ended. */
+export interface WorkerSpend {
+  briefs: number;
+  /** Briefs by how each ended. */
+  outcomes: Record<WorkerStatus, number>;
+  /** Briefs by how completely their token counts were read; a token total is a floor while any is `partial` or `unavailable`. */
+  usage: Record<WorkerUsageRead, number>;
+  tokens: WorkerTokens;
+  /** What the priced briefs cost, in millionths of a US dollar; `null` when none was priced. */
+  costMicros: number | null;
+  /** Briefs whose cost is in `costMicros`. */
+  pricedBriefs: number;
+  /** The briefs' wall time together, in milliseconds. */
+  wallMs: number;
+}
+
+/** One role's briefs: `scout`, `review`, `implement`, or a host's own. */
+export interface WorkerRoleSpend extends WorkerSpend {
+  role: string;
+}
+
+/** One account, provider and model's briefs. */
+export interface WorkerModelSpend extends WorkerSpend {
+  /** The account the briefs ran on; `null` where the record names none. */
+  account: string | null;
+  provider: string | null;
+  model: string;
+  /** Its M0 tier, from Jig's model families; `null` for a model outside them. */
+  tier: M0Tier | null;
+}
+
+/**
+ * What `jig worker` briefs on this host spent over the window, from the
+ * worker telemetry file. It stands beside the stages and accounts, never in
+ * them: a brief's tokens are counted here only, whatever else recorded
+ * them. `unreadable` when the file is there and did not read, so its spend
+ * is unknown.
+ */
+export type WorkerSummary =
+  | {
+      telemetry: "read";
+      total: WorkerSpend;
+      roles: WorkerRoleSpend[];
+      models: WorkerModelSpend[];
+      /** Lines in the window that were not a worker record and are left out. */
+      recordsLeftOut: number;
+    }
+  | { telemetry: "unreadable" };
+
 export interface CapacitySnapshot {
   schema: typeof CAPACITY_SCHEMA;
   generatedAt: string;
@@ -206,6 +284,8 @@ export interface CapacitySnapshot {
   reviewSources: ReviewSource[];
   coupling: Coupling;
   findings: Finding[];
+  /** `jig worker` briefs in the window; absent when the host recorded none. */
+  workers?: WorkerSummary;
   /** What did not read and is left out of the counts. */
   unread: {
     receipts: number;

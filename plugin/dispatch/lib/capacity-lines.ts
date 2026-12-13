@@ -8,6 +8,9 @@ import type {
   CapacitySnapshot,
   Finding,
   StageAnatomy,
+  WorkerModelSpend,
+  WorkerRoleSpend,
+  WorkerSpend,
 } from "../../shared/capacity/snapshot.ts";
 
 /** A token count as a person reads it: `1.2M`, `340k`. */
@@ -84,6 +87,65 @@ function findingLine(f: Finding): string {
   return `  stage ${f.subject} reads ${f.valuePct}% of its input from the cache (finding below ${f.thresholdPct}%)`;
 }
 
+function count(n: number | null): string {
+  return n === null ? "-" : tokens(n);
+}
+
+/** A share of a group's briefs, or `-` with none. */
+function share(part: number, whole: number): string {
+  return pct(whole === 0 ? null : (100 * part) / whole);
+}
+
+/** A group of worker briefs: how they ended, what they spent, and whether that is all of it. */
+function workerSpend(w: WorkerSpend): string {
+  const t = w.tokens;
+  const known = [t.input, t.cacheWrite, t.cacheRead, t.output].filter(
+    (n): n is number => n !== null,
+  );
+  const short = w.usage.partial + w.usage.unavailable;
+  const total =
+    known.length === 0
+      ? "tokens unknown"
+      : `${short > 0 ? "at least " : ""}${tokens(known.reduce((a, b) => a + b, 0))} tokens (input ${count(t.input)}, cache write ${count(t.cacheWrite)}, cache read ${count(t.cacheRead)}, output ${count(t.output)})`;
+  const read =
+    short === 0
+      ? ""
+      : `, usage of ${short} not read in full (${w.usage.partial} partial, ${w.usage.unavailable} unavailable)`;
+  const cost =
+    w.costMicros === null
+      ? "cost unknown"
+      : `${w.pricedBriefs < w.briefs ? "at least " : ""}$${(w.costMicros / 1e6).toFixed(w.costMicros < 1e6 ? 4 : 2)} over ${w.pricedBriefs} priced`;
+  const o = w.outcomes;
+  return `${w.briefs} briefs (ok ${o.ok}, blocked ${o.blocked}, failed ${o.failed}, timeout ${o.timeout}, refused ${o.refused}; failure ${share(o.failed, w.briefs)}, timeout ${share(o.timeout, w.briefs)}, blocked ${share(o.blocked, w.briefs)}), ${total}${read}, ${cost}, ${(w.wallMs / 3_600_000).toFixed(2)} agent-hours`;
+}
+
+function workerRoleLine(r: WorkerRoleSpend): string {
+  return `  role ${r.role}: ${workerSpend(r)}`;
+}
+
+function workerModelLine(m: WorkerModelSpend): string {
+  const on = [m.account, m.provider].filter((n) => n !== null).join(" via ");
+  return `  model ${m.model}${on === "" ? "" : ` on ${on}`}: ${workerSpend(m)}`;
+}
+
+/** The worker section, reported beside the stages and never added to them. */
+function workerLines(w: CapacitySnapshot["workers"]): string[] {
+  if (w === undefined) return [];
+  if (w.telemetry === "unreadable")
+    return [
+      "workers: the jig worker telemetry did not read; worker spend unknown",
+    ];
+  const leftOut =
+    w.recordsLeftOut > 0
+      ? `; ${w.recordsLeftOut} line(s) not a worker record, left out`
+      : "";
+  return [
+    `workers (jig worker briefs, counted beside the stages, not in them): ${workerSpend(w.total)}${leftOut}`,
+    ...w.roles.map(workerRoleLine),
+    ...w.models.map(workerModelLine),
+  ];
+}
+
 export function capacityLines(s: CapacitySnapshot): string[] {
   const c = s.coupling;
   const per = (n: number | null) => (n === null ? "-" : String(n));
@@ -100,6 +162,7 @@ export function capacityLines(s: CapacitySnapshot): string[] {
     lines.push(
       `review sources: ${s.reviewSources.map((r) => `${r.source} ${r.reviews} reviews${r.rowsLeftOut > 0 ? ` (${r.rowsLeftOut} rows left out)` : ""}`).join(", ")}`,
     );
+  lines.push(...workerLines(s.workers));
   lines.push(
     s.findings.length === 0 ? "findings: none" : "findings:",
     ...s.findings.map(findingLine),

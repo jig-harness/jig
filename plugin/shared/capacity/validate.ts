@@ -19,6 +19,8 @@ import {
   REVIEW_STAGE,
   REVIEW_TIERS,
   SOURCE_SHAPE,
+  WORKER_STATUSES,
+  WORKER_USAGE_READS,
 } from "./snapshot.ts";
 
 type Value = Record<string, unknown>;
@@ -291,6 +293,73 @@ function finding(value: unknown, at: string): void {
   count(f.thresholdPct, `${at}.thresholdPct`);
 }
 
+const WORKER_TOKEN_FIELDS = ["input", "cacheWrite", "cacheRead", "output"];
+const SPEND_FIELDS = [
+  "briefs",
+  "outcomes",
+  "usage",
+  "tokens",
+  "costMicros",
+  "pricedBriefs",
+  "wallMs",
+];
+
+/** A group of briefs' spend: each tally adds up to its briefs. */
+function workerSpend(
+  value: unknown,
+  at: string,
+  keys: readonly string[] = [],
+): Value {
+  const s = obj(value, at, [...SPEND_FIELDS, ...keys]);
+  for (const f of ["briefs", "pricedBriefs", "wallMs"])
+    count(s[f], `${at}.${f}`);
+  for (const [field, names] of [
+    ["outcomes", WORKER_STATUSES],
+    ["usage", WORKER_USAGE_READS],
+  ] as const) {
+    const tally = obj(s[field], `${at}.${field}`, names);
+    for (const name of names) count(tally[name], `${at}.${field}.${name}`);
+    const sum = names.reduce((n, name) => n + (tally[name] as number), 0);
+    if (sum !== s.briefs) fail(`${at}.${field}`);
+  }
+  const tokens = obj(s.tokens, `${at}.tokens`, WORKER_TOKEN_FIELDS);
+  for (const f of WORKER_TOKEN_FIELDS)
+    countOrNull(tokens[f], `${at}.tokens.${f}`);
+  countOrNull(s.costMicros, `${at}.costMicros`);
+  if ((s.costMicros === null) !== (s.pricedBriefs === 0))
+    fail(`${at}.pricedBriefs`);
+  return s;
+}
+
+function workers(value: unknown): void {
+  if (value === undefined) return;
+  const w = obj(
+    value,
+    "workers",
+    ["telemetry"],
+    ["total", "roles", "models", "recordsLeftOut"],
+  );
+  if (w.telemetry === "unreadable") {
+    if (Object.keys(w).length !== 1) fail("workers");
+    return;
+  }
+  oneOf(w.telemetry, ["read"], "workers.telemetry");
+  workerSpend(w.total, "workers.total");
+  count(w.recordsLeftOut, "workers.recordsLeftOut");
+  list(w.roles, "workers.roles").forEach((r, i) => {
+    const at = `workers.roles[${i}]`;
+    shaped(workerSpend(r, at, ["role"]).role, NAME_SHAPE, `${at}.role`);
+  });
+  list(w.models, "workers.models").forEach((m, i) => {
+    const at = `workers.models[${i}]`;
+    const s = workerSpend(m, at, ["account", "provider", "model", "tier"]);
+    shapedOrNull(s.account, NAME_SHAPE, `${at}.account`);
+    shapedOrNull(s.provider, NAME_SHAPE, `${at}.provider`);
+    model(s.model, `${at}.model`);
+    oneOf(s.tier, [...M0_TIERS, null], `${at}.tier`);
+  });
+}
+
 const SNAPSHOT_FIELDS = [
   "schema",
   "generatedAt",
@@ -310,7 +379,7 @@ const UNREAD_FIELDS = [
 ];
 
 function snapshot(value: unknown): CapacitySnapshot {
-  const s = obj(value, "snapshot", SNAPSHOT_FIELDS);
+  const s = obj(value, "snapshot", SNAPSHOT_FIELDS, ["workers"]);
   oneOf(s.schema, [CAPACITY_SCHEMA], "schema");
   shaped(s.generatedAt, ISO_SHAPE, "generatedAt");
   const window = obj(s.window, "window", ["since", "until", "days"]);
@@ -339,6 +408,7 @@ function snapshot(value: unknown): CapacitySnapshot {
   });
   const unread = obj(s.unread, "unread", UNREAD_FIELDS);
   for (const f of UNREAD_FIELDS) count(unread[f], `unread.${f}`);
+  workers(s.workers);
   return value as CapacitySnapshot;
 }
 
