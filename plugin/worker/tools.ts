@@ -1,8 +1,9 @@
 /**
  * Execution modes, `--tools` validation, one-shot prompt framing (with no role
- * persona, the backstop deadline line, file:line citation request, and single-line
- * `BLOCKED:` contract), cited-path extraction, Claude/OpenCode output parsers,
- * POSIX `timeout` prefixing, and per-harness command & policy builders.
+ * persona, file:line citation request, single-line `BLOCKED:` contract and a
+ * closing backstop deadline line), cited-path extraction, Claude/OpenCode
+ * output parsers, POSIX `timeout` prefixing, and per-harness command & policy
+ * builders.
  */
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { codex } from "../shared/agent-harness/codex.ts";

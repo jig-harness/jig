@@ -54,8 +54,8 @@ const SESSION_DEADLINE: DeadlineSubject = {
 
 /**
  * The prompt line for a session that starts now under a deadline of
- * `deadlineSec` seconds, worded for `subject`; `null` for a session with no deadline (`0`, or no
- * positive whole value), which carries no line.
+ * `deadlineSec` seconds, worded for `subject`; `null` for a session with
+ * no deadline (`0`, or no positive whole value), which carries no line.
  */
 export function deadlineLine(
   deadlineSec: number | null | undefined,
