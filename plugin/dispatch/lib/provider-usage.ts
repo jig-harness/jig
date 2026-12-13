@@ -5,8 +5,9 @@
  * account's configuration directory, and the harness's `usage` operation reads
  * the tokens, the model and any reported cost from them
  * (`shared/agent-harness/transcript-usage.ts`). A session's subagents'
- * transcripts, which Claude Code files beside the session's own, are read
- * with it, and their tokens are also kept apart by role.
+ * transcripts, where its harness files them apart (Claude Code's sidechain
+ * files, Codex's child rollouts), are read with it, and their tokens are also
+ * kept apart by role.
  *
  * A launch with no session, any session whose transcript is not found, a
  * harness that reads no usage, or transcripts too large to read whole,
@@ -62,11 +63,17 @@ export interface SubagentUsage {
 export interface LaunchUsageRead {
   /** The whole launch's usage, its subagents' requests included; `null` when nothing was read. */
   usage: PassUsage | null;
+  /** The model the launch's own session transcripts named, excluding subagents; `null` when none was named or nothing was read. */
+  sessionModel: string | null;
   /** `null` where the harness files no subagent transcripts apart, or none was read. */
   subagents: SubagentUsage | null;
 }
 
-const NOTHING_READ: LaunchUsageRead = { usage: null, subagents: null };
+const NOTHING_READ: LaunchUsageRead = {
+  usage: null,
+  sessionModel: null,
+  subagents: null,
+};
 
 /** The role a subagent with no recorded role is counted under. */
 const UNKNOWN_ROLE = "unknown";
@@ -105,21 +112,13 @@ interface SessionTexts {
   subagents: { text: string; role: string | null }[];
 }
 
-/** Read one session's transcripts, adding their size to `bytes`. */
+/** Read one session's transcripts, skipping subagent paths already in `seen` and adding their size to `bytes`. */
 function sessionTexts(
   harness: Harness,
-  record: Pick<LaunchRecord, "configDir" | "createdAt">,
-  session: string,
+  path: string,
+  seen: Set<string>,
   bytes: { read: number },
 ): SessionTexts | null {
-  const path = harness.transcript({
-    configDir: record.configDir,
-    session,
-    startedMs: parseMs(record.createdAt),
-    walk: forEachDirEntry,
-  });
-  // A session whose transcript is not found leaves the launch's cost unknown, never undercounted.
-  if (path === null) return null;
   const readText = (file: string): string | null => {
     bytes.read += statSync(file).size;
     return bytes.read > MOST_BYTES ? null : readFileSync(file, "utf8");
@@ -134,6 +133,8 @@ function sessionTexts(
   // Subagents that could not be listed leave the launch's usage unknown, never undercounted.
   if (listed === null) return null;
   for (const subagent of listed) {
+    if (seen.has(subagent.path)) continue;
+    seen.add(subagent.path);
     const sub = readText(subagent.path);
     if (sub === null) return null;
     subagents.push({ text: sub, role: subagent.role });
@@ -150,8 +151,23 @@ function launchTexts(
   const bytes = { read: 0 };
   const read: SessionTexts[] = [];
   try {
+    const paths: string[] = [];
     for (const session of sessions) {
-      const texts = sessionTexts(harness, record, session, bytes);
+      const path = harness.transcript({
+        configDir: record.configDir,
+        session,
+        startedMs: parseMs(record.createdAt),
+        walk: forEachDirEntry,
+      });
+      // A session whose transcript is not found leaves the launch's cost unknown, never undercounted.
+      if (path === null) return null;
+      paths.push(path);
+    }
+    // Every top-level session path is registered upfront so a subagent rollout
+    // that also appears in `sessions` is never read and counted a second time.
+    const seen = new Set<string>(paths);
+    for (const path of paths) {
+      const texts = sessionTexts(harness, path, seen, bytes);
       if (texts === null) return null;
       read.push(texts);
     }
@@ -172,12 +188,19 @@ function readTogether(
   const sources = [...sessions, ...subagents.map((s) => s.text)];
   if (harness.usageBySource === undefined) {
     const usage = harness.usage(sources.join("\n"));
-    return usage.ok ? { usage: usage.value, subagents: null } : NOTHING_READ;
+    return usage.ok
+      ? { usage: usage.value, sessionModel: usage.value.model, subagents: null }
+      : NOTHING_READ;
   }
-  const read = harness.usageBySource(sources);
+  const read = harness.usageBySource(sources, sessions.length);
   if (!read.ok) return NOTHING_READ;
+  const sessionModel =
+    read.value.sessionModel !== undefined
+      ? read.value.sessionModel
+      : read.value.usage.model;
   return {
     usage: read.value.usage,
+    sessionModel,
     subagents: subagentUsage(
       subagents,
       read.value.shares.slice(sessions.length),
