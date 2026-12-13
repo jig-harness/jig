@@ -17,26 +17,28 @@ falls back to the latest reply by anyone.
 
 ## Where the issue key comes from
 
-Take a deferral's issue key from `outcomeSummary`, the reply that carries
+First set aside every record that carries `fullReadRequired`: its previews
+cannot say whether the thread holds a deferral at all, so read that whole
+thread before deciding, whatever its `outcome` reads
+([thread stream](../../resolve-review-comments/references/thread-stream.md#--resolved-summary)
+names each of its `fullReadReasons`). For the others, take a deferral's
+issue key from `outcomeSummary`, the reply that carries
 the trusted outcome, and never treat a key in a different reply as the
 deferral's. Inside that preview, the key the reply *filed* is the
 deferral's (`Filed ENG-11 for this finding.`); a key it only depends on
 (`depends on ENG-10`) is not, and a reply that names neither leaves the
-key to the full thread. An `outcomeSummary` with no `trustedOutcome` is
-inconclusive: re-run with `--verify-authors`, or read the pull request's
-comments for the reply a verified writer posted, before using it.
-
-An `outcomeUnverified` record is inconclusive too: a later reply whose
-author permission could not be read may have superseded the trusted
-outcome, so read the pull request's comments for that reply before acting
-on the older one.
+key to the full thread. A record with no `trustedOutcome`, with
+`outcomeUnverified`, with a cut preview or with a person's reply the
+previews leave out carries `fullReadRequired`, so it never reaches this
+step on its previews.
 
 Re-run the stream with `--include-resolved` when the preview does not name
-the key, or when `markersTruncated` is `true`; that mode returns the
+the key or the record carries `fullReadRequired`; that mode returns the
 resolved threads' full comment bodies. It does not complete a thread whose
 `commentsTruncated` is `true`: the listing reads one page of replies, so a
 deferral posted after that page stays out of the stream either way, and
-its key has to come from the thread on the pull request.
+whether the thread was deferred, and under which key, has to come from the
+thread's every reply on the pull request.
 
 ## A finding in the reviewer's summary
 

@@ -302,6 +302,155 @@ describe("summarizeResolvedThread outcomes", () => {
   });
 });
 
+describe("summarizeResolvedThread full-read reasons", () => {
+  const base = {
+    threadId: "PRRT_y",
+    redacted: false,
+    confirmedHumanStarted: false,
+    startedByBot: true,
+    path: "src/foo.ts",
+    line: 1,
+    startLine: null,
+    diffSide: "RIGHT",
+    startDiffSide: null,
+    isOutdated: false,
+    url: null,
+    commentsTruncated: false,
+    redactBody: (b: string | null | undefined) => b ?? null,
+  };
+  const bot = { login: "bot[bot]", __typename: "Bot" };
+  const alice = { login: "alice", __typename: "User" };
+
+  test("a bot finding with one verified decision reply is conclusive", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        { author: bot, body: "**Bug.**\nDetails on a second line." },
+        {
+          author: alice,
+          authorRepositoryWriter: true,
+          body: "**deferred** filed ENG-11\n<!-- drive-pr-deferred: ENG-11 -->",
+        },
+      ],
+    });
+    expect(summary.fullReadRequired).toBeUndefined();
+    expect(summary.fullReadReasons).toBeUndefined();
+  });
+
+  test("an unreadable reply between a verified decision and a non-writer's reply leaves it unverified", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        { author: bot, body: "**Bug.**" },
+        {
+          author: alice,
+          authorRepositoryWriter: true,
+          body: "**accepted** — fixed.",
+        },
+        {
+          author: { login: "carol", __typename: "User" },
+          authorRepositoryWriter: null,
+          body: "**rejected** — not a bug.",
+        },
+        {
+          author: { login: "dave", __typename: "User" },
+          authorRepositoryWriter: false,
+          body: "**moot** — gone.",
+        },
+      ],
+    });
+    expect(summary.outcomeAuthorRepositoryWriter).toBe(false);
+    expect(summary.outcomeUnverified).toBe(true);
+    expect(summary.fullReadReasons).toContain("later-unverified-outcome");
+  });
+
+  test("a later unverified reply with the same outcome token still supersedes", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        { author: bot, body: "**Bug.**" },
+        {
+          author: alice,
+          authorRepositoryWriter: true,
+          body: "**deferred** filed ENG-11",
+        },
+        {
+          author: { login: "carol", __typename: "User" },
+          authorRepositoryWriter: null,
+          body: "**deferred** filed ENG-12 instead",
+        },
+      ],
+    });
+    expect(summary.outcomeSummary).toContain("ENG-11");
+    expect(summary.outcomeUnverified).toBe(true);
+    expect(summary.fullReadRequired).toBe(true);
+  });
+
+  test("a person's middle reply the previews do not show requires the full thread", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        { author: bot, body: "**Bug.**" },
+        {
+          author: alice,
+          authorRepositoryWriter: true,
+          body: "Do not make this fix.",
+        },
+        {
+          author: alice,
+          authorRepositoryWriter: true,
+          body: "**accepted** — fixed.",
+        },
+      ],
+    });
+    expect(summary.fullReadReasons).toEqual(["person-reply-not-shown"]);
+  });
+
+  test("an outcome preview cut inside a key requires the full thread", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        { author: bot, body: "**Bug.**" },
+        {
+          author: alice,
+          authorRepositoryWriter: true,
+          body: `**deferred** — ${"x".repeat(180)} filed ENG-12345`,
+        },
+      ],
+    });
+    expect(summary.outcomeSummary).toEndWith("…");
+    expect(summary.fullReadReasons).toContain("outcome-preview-cut");
+  });
+
+  test("a truncated comment page requires the full thread whatever the previews show", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      commentsTruncated: true,
+      comments: [
+        { author: bot, body: "**Bug.**" },
+        {
+          author: alice,
+          authorRepositoryWriter: true,
+          body: "**accepted** — fixed.",
+        },
+      ],
+    });
+    expect(summary.fullReadRequired).toBe(true);
+    expect(summary.fullReadReasons).toEqual(["comments-truncated"]);
+  });
+
+  test("a decision no verified writer posted requires the full thread", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        { author: bot, body: "**Bug.**" },
+        { author: alice, body: "**accepted** — fixed." },
+      ],
+    });
+    expect(summary.fullReadReasons).toEqual(["outcome-unverified-author"]);
+  });
+});
+
 describe("list-unresolved-threads.ts CLI --resolved-summary & boilerplate stripping", () => {
   test("strips bot boilerplate by default, preserves full with --raw-bodies, and summarizes resolved threads under --resolved-summary", () => {
     const scratch = mkdtempSync(join(tmpdir(), "jig-list-threads-compact-"));

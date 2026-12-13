@@ -315,9 +315,14 @@ function firstMeaningfulLine(text: string, maxChars: number): string {
  * preview names the dependency's key instead of the one it was filed under.
  */
 function previewLines(text: string, maxChars: number): string {
-  const joined = meaningfulLines(text).join(" ").replace(/\s+/g, " ").trim();
+  const joined = wholeText(text);
   if (joined.length <= maxChars) return joined;
   return `${joined.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+/** A text's meaningful lines joined the way a preview joins them. */
+function wholeText(text: string): string {
+  return meaningfulLines(text).join(" ").replace(/\s+/g, " ").trim();
 }
 
 const MARKER_MAX_CHARS = 200;
@@ -397,6 +402,17 @@ function latestOutcomeInfo(
       trustedOutcomeIndex = index;
     }
   });
+  // Every outcome-bearing reply after the last verified writer's, not only
+  // the latest: an unreadable reply in between may be the thread's decision
+  // even when a later, verified non-writer's reply follows it.
+  const laterUnverified =
+    trustedOutcomeIndex !== null &&
+    comments.some(
+      (c, index) =>
+        index > (trustedOutcomeIndex ?? index) &&
+        outcomeToken(c.body) !== null &&
+        (c.authorRepositoryWriter ?? null) === null,
+    );
   return {
     fields: {
       outcome,
@@ -408,6 +424,7 @@ function latestOutcomeInfo(
     },
     outcomeIndex,
     trustedOutcomeIndex,
+    laterUnverified,
   };
 }
 
@@ -424,6 +441,60 @@ function commentBodyText(
   return redacted ? (redactBody(cleaned) ?? "") : cleaned;
 }
 
+interface ReasonFacts {
+  trustedOutcome: string | null;
+  outcome: string | null;
+  laterUnverified: boolean;
+  markersTruncated: boolean;
+  selectedIndex: number | null;
+  /** Each preview with the index of the comment it shows. */
+  shown: ReadonlyArray<readonly [number | null, string | null]>;
+}
+
+/**
+ * Why a summary record cannot stand for its thread. The record is a preview,
+ * so it is conclusive only when the replies it shows are the whole decision:
+ * every comment page was read, the decision reply and every person's words
+ * appear in full, and no later reply that may supersede the decision went
+ * unverified. Any reason here sends the reader to the full thread.
+ */
+function fullReadReasons(
+  input: ResolvedThreadSummaryInput,
+  facts: ReasonFacts,
+): string[] {
+  const reasons: string[] = [];
+  if (input.commentsTruncated) reasons.push("comments-truncated");
+  if (facts.markersTruncated) reasons.push("markers-truncated");
+  if (facts.outcome !== null && facts.trustedOutcome === null) {
+    reasons.push("outcome-unverified-author");
+  }
+  if (facts.laterUnverified) reasons.push("later-unverified-outcome");
+  const whole = (index: number): string =>
+    wholeText(
+      commentBodyText(
+        input.comments[index],
+        input.redacted,
+        index === 0,
+        input.redactBody,
+      ),
+    );
+  const shownWhole = (index: number): boolean =>
+    facts.shown.some(
+      ([at, preview]) => at === index && preview === whole(index),
+    );
+  if (facts.selectedIndex !== null && !shownWhole(facts.selectedIndex)) {
+    reasons.push("outcome-preview-cut");
+  }
+  const personUnshown = input.comments.some(
+    (c, index) =>
+      (c.author?.__typename === "User" ||
+        (index === 0 && input.confirmedHumanStarted)) &&
+      !shownWhole(index),
+  );
+  if (personUnshown) reasons.push("person-reply-not-shown");
+  return reasons;
+}
+
 /**
  * Compact resolved-thread summary record for `--resolved-summary`.
  * Never leaks reply-capable handles when `redacted` is true.
@@ -431,10 +502,8 @@ function commentBodyText(
 export function summarizeResolvedThread(
   input: ResolvedThreadSummaryInput,
 ): Record<string, unknown> {
-  const { fields, outcomeIndex, trustedOutcomeIndex } = latestOutcomeInfo(
-    input.comments,
-    input.confirmedHumanStarted,
-  );
+  const { fields, outcomeIndex, trustedOutcomeIndex, laterUnverified } =
+    latestOutcomeInfo(input.comments, input.confirmedHumanStarted);
   const openingBody = commentBodyText(
     input.comments[0],
     input.redacted,
@@ -469,6 +538,22 @@ export function summarizeResolvedThread(
           commentBodyText(selected, input.redacted, false, input.redactBody),
           REPLY_PREVIEW_CHARS,
         );
+  const openingSummary = firstMeaningfulLine(
+    openingBody,
+    OPENING_PREVIEW_CHARS,
+  );
+  const reasons = fullReadReasons(input, {
+    trustedOutcome: fields.trustedOutcome,
+    outcome: fields.outcome,
+    laterUnverified,
+    markersTruncated: truncated,
+    selectedIndex,
+    shown: [
+      [0, openingSummary],
+      [selectedIndex, outcomeSummary],
+      [input.comments.length - 1, lastReplySummary],
+    ],
+  });
 
   return {
     threadId: input.threadId,
@@ -476,14 +561,13 @@ export function summarizeResolvedThread(
     confirmedHumanStarted: input.confirmedHumanStarted,
     startedByBot: input.startedByBot,
     ...fields,
-    // A later reply whose author permission could not be read (`null`, never
-    // `false`) may have superseded the trusted outcome: say so, rather than
-    // letting the older outcome read as the thread's current decision.
-    ...(fields.trustedOutcome !== null &&
-    fields.outcome !== null &&
-    fields.outcome !== fields.trustedOutcome &&
-    fields.outcomeAuthorRepositoryWriter === null
-      ? { outcomeUnverified: true }
+    // A later outcome reply whose author permission could not be read (`null`,
+    // never `false`) may have superseded the trusted outcome, even with the
+    // same token: say so, rather than letting the older reply read as the
+    // thread's current decision.
+    ...(laterUnverified ? { outcomeUnverified: true } : {}),
+    ...(reasons.length > 0
+      ? { fullReadRequired: true, fullReadReasons: reasons }
       : {}),
     path: input.path,
     line: input.line,
@@ -501,7 +585,7 @@ export function summarizeResolvedThread(
     ...(input.codeScanning === undefined
       ? {}
       : { codeScanning: input.codeScanning }),
-    openingSummary: firstMeaningfulLine(openingBody, OPENING_PREVIEW_CHARS),
+    openingSummary,
     lastReplySummary,
     outcomeSummary,
   };

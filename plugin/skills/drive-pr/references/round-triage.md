@@ -120,9 +120,10 @@ the threads on its file in which a person spoke, open or resolved (start with
 the `--resolved-summary` index of `list-unresolved-threads.ts` and read full
 bodies with `--include-resolved --raw-bodies` only when a person's resolved
 thread sits on that file). The index is a preview — the opening's, the last
-reply's and the outcome reply's first meaningful line — so open the full
-thread whenever those previews leave the decision or the construct uncertain,
-or `commentsTruncated`/`markersTruncated` is `true`. A fix that
+reply's and the outcome reply's leading lines — so open the full thread
+whenever its record carries `fullReadRequired` (a person's reply the previews
+leave out among its reasons) or the previews leave the decision or the
+construct uncertain. A fix that
 would undo, narrow or contradict what the person asked for or settled is
 never an ordinary accept ([triage rubric § Guardrails](../../resolve-review-comments/references/triage-rubric.md#guardrails)):
 give the finding and the person's thread to the review arbiter, record its
