@@ -62,11 +62,19 @@ refused a read outside the `--dir` it runs in:
 - **A lens** uses the brief the lens step's `brief` command printed
   ([lenses.md § 2](lenses.md#2-write-each-brief)): it carries the lens, the
   effective diff and the earlier tiers' findings, and names the reviewed
-  tree and its touched files by absolute path. Its instruction files are in
-  the base snapshot, outside that tree, and its work steps tell the
-  reviewer to read them there, so write a copy of the brief beside it that
-  replaces that step with the instruction to use the text appended below,
-  under each file's path as a heading, and hand the worker the copy.
+  tree and its touched files by absolute path. Everything else it names
+  lies outside that tree — the base snapshot's instruction files, the
+  complete diff, and the file the diff's footer names when it stops at a
+  count — so write a copy of the brief beside it that:
+  - replaces the step reading the instruction files with the instruction
+    to use the text appended below, under each file's path as a heading,
+    and appends each of those texts;
+  - replaces the complete diff's path and the omitted-path file's with the
+    same instruction, keeping its requirement to enumerate every omitted
+    file there and read its patch before the lens concludes, and appends
+    the complete diff and, when the footer names one, that list;
+
+  then hand the worker the copy rather than the brief.
 - **A plan's design reviewer** gets a brief written in the folder that
   holds `<session>`: the reviewer's charge (review the plan as the
   repository's architect would, against the decisions it touches), the
