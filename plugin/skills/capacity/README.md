@@ -106,9 +106,10 @@ that reported it, and `null` when none did; a group whose `usage` is not all
 US dollar over the `pricedBriefs`, and `null` when no brief was priced. A
 line of the file in the window that is not a worker record is left out and
 counted in `recordsLeftOut`, and named on standard error like any other
-input left out. An absent file, or one with no record in the window, leaves
-`workers` out, so such a report is the one an earlier release made; a file
-that is there and does not read makes it `{"telemetry": "unreadable"}`.
+input left out; so is a line whose time does not read, which may be in the
+window. An absent file, or one with nothing in the window, leaves `workers`
+out, so such a report is the one an earlier release made; a file that is
+there and does not read makes it `{"telemetry": "unreadable"}`.
 A reader of an earlier release refuses a report that carries `workers`
 (its check refuses a field it does not name); render such a report with
 this release or later.

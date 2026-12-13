@@ -14,10 +14,11 @@
  * Unknown is never zero: a token count no brief of a group reported is
  * `null`, a cost no brief was priced at is `null`, and a file that is there
  * and does not read makes the section `unreadable`. An absent file, or one
- * with no record in the window, leaves the section out, so the report reads
- * as it did before workers existed.
+ * with nothing in the window, leaves the section out, so the report reads
+ * as it did before workers existed. A line whose time does not read may be
+ * in the window, so it is counted as left out whatever the window.
  */
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { modelLabel } from "../../shared/agent-harness/token-anatomy.ts";
 import { modelTier } from "../../shared/capacity/model-tier.ts";
@@ -114,6 +115,7 @@ function briefOf(
   const wall = countOrNull(record.wall_ms);
   if (tokens === null || cost === undefined || wall === undefined)
     return "holds a count that is not a count";
+  if (wall === null) return "has no wall time";
   return {
     role,
     status: status as WorkerOutcome,
@@ -123,7 +125,7 @@ function briefOf(
     model: modelLabel(record.model),
     tokens,
     costMicros: cost,
-    wallMs: wall ?? 0,
+    wallMs: wall,
   };
 }
 
@@ -139,7 +141,11 @@ export function readWorkerTelemetry(
   names: ReadonlyMap<string, string>,
   onLeftOut: (cause: string) => void = () => undefined,
 ): WorkerRead {
-  if (!existsSync(path)) return { file: "absent" };
+  const found = attempt("unreadable", "it could not be looked up", () =>
+    statSync(path, { throwIfNoEntry: false }),
+  );
+  if (!found.ok) return { file: "unreadable", cause: found.failure.reason };
+  if (found.value === undefined) return { file: "absent" };
   const briefs: WorkerBrief[] = [];
   let leftOut = 0;
   const leave = (cause: string) => {
@@ -148,9 +154,11 @@ export function readWorkerTelemetry(
   };
   const read = forEachLine(path, (line) => {
     if (line.trim() === "") return;
-    const parsed = attempt("unreadable", "not JSON", () => JSON.parse(line));
-    if (!parsed.ok || !isMapping(parsed.value))
-      return leave("a line is not a JSON object");
+    const parsed = attempt("unreadable", "a line is not JSON", () =>
+      JSON.parse(line),
+    );
+    if (!parsed.ok) return leave(parsed.failure.reason);
+    if (!isMapping(parsed.value)) return leave("a line is not a JSON object");
     const record = parsed.value;
     const atMs = typeof record.ts === "string" ? parseMs(record.ts) : NaN;
     if (!Number.isFinite(atMs)) return leave("a line has no time that reads");

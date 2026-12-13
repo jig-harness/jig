@@ -129,6 +129,8 @@ const MIXED = [
   // In the window but not a worker record, and not JSON: left out.
   JSON.stringify({ ts: isoFromMs(NOW - HOUR), role: "scout", status: "ok" }),
   "{not json",
+  // No wall time: its agent-hours would be a false zero, so it is left out.
+  brief({ wall_ms: null }),
 ];
 
 function collected(w: World, onUnread?: (item: UnreadItem) => void) {
@@ -191,13 +193,14 @@ describe("the capacity report's worker section", () => {
     expect(validateSnapshot(report).ok).toBe(true);
     // The stages, accounts and the rest read as they did without workers.
     expect(withoutWorkers(report)).toEqual(before);
-    expect(unread.map((u) => u.kind)).toEqual([
-      "workerTelemetry",
-      "workerTelemetry",
+    expect(unread.map((u) => [u.kind, u.cause])).toEqual([
+      ["workerTelemetry", "a line does not say how its usage was read"],
+      ["workerTelemetry", expect.stringMatching(/^a line is not JSON/)],
+      ["workerTelemetry", "a line has no wall time"],
     ]);
     const workers = report.workers;
     if (workers?.telemetry !== "read") throw new Error("no worker section");
-    expect(workers.recordsLeftOut).toBe(2);
+    expect(workers.recordsLeftOut).toBe(3);
     expect(workers.total).toEqual({
       briefs: 5,
       outcomes: { ok: 1, blocked: 1, failed: 1, timeout: 1, refused: 1 },
