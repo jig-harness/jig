@@ -72,6 +72,12 @@ export interface GeneratedEntry {
   command: string;
   /** The command that exits 0 when the outputs are fresh and 1 when stale. */
   check: string;
+  /**
+   * The check may run concurrently with other checks. Only declare it for a
+   * check that writes no shared state and whose result does not depend on
+   * another check running first; every other check runs alone, in order.
+   */
+  parallel?: boolean | undefined;
   notes?: string | undefined;
   /** Where the inventory declares it: `generated[1]`, `areas.docs.generated[0]`. */
   where: string;
@@ -79,7 +85,7 @@ export interface GeneratedEntry {
   ownerPaths?: string[] | undefined;
 }
 
-const FIELDS = ["outputs", "source", "command", "check", "notes"];
+const FIELDS = ["outputs", "source", "command", "check", "parallel", "notes"];
 
 const isPathList = (v: unknown): v is string[] =>
   Array.isArray(v) &&
@@ -102,6 +108,8 @@ export function entryProblems(value: unknown, where: string): string[] {
       problems.push(`${where}.${field}: must be a command`);
   if (value.notes !== undefined && typeof value.notes !== "string")
     problems.push(`${where}.notes: not text`);
+  if (value.parallel !== undefined && typeof value.parallel !== "boolean")
+    problems.push(`${where}.parallel: must be true or false`);
   return problems;
 }
 
@@ -123,6 +131,7 @@ function toEntry(
     source: entry.source as string[],
     command: (entry.command as string).trim(),
     check: (entry.check as string).trim(),
+    parallel: entry.parallel === true,
     notes: typeof entry.notes === "string" ? entry.notes : undefined,
     where,
     ownerPaths,
@@ -345,6 +354,9 @@ interface ExecutedCheck {
   result: Omit<CheckResult, "check" | "entries">;
   stdout: string;
   stderr: string;
+  /** The retained output is only its tail, the early bytes lost. */
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
 }
 
 /** One check's result; an error starting it is a result, not an exception. */
@@ -365,6 +377,8 @@ async function runCheck(
       result: { exitCode: result.exitCode, outcome, reason },
       stdout: echo ? "" : result.stdout,
       stderr: echo ? "" : result.stderr,
+      stdoutTruncated: !echo && result.stdoutTruncated,
+      stderrTruncated: !echo && result.stderrTruncated,
     };
   } catch (error) {
     return {
@@ -375,20 +389,44 @@ async function runCheck(
       },
       stdout: "",
       stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
     };
   }
 }
 
 function flushBufferedOutput(executed: ExecutedCheck): void {
   if (executed.stdout) process.stdout.write(executed.stdout);
+  if (executed.stdoutTruncated)
+    process.stdout.write(
+      "\n  (output truncated: only the last 64 KiB of stdout is shown)\n",
+    );
   if (executed.stderr) process.stderr.write(executed.stderr);
+  if (executed.stderrTruncated)
+    process.stderr.write(
+      "\n  (output truncated: only the last 64 KiB of stderr is shown)\n",
+    );
+}
+
+interface CheckItem {
+  check: string;
+  owners: GeneratedEntry[];
+  /** Declaration index, for the run's `[i/n]` heading. */
+  index: number;
+}
+
+/** A check runs concurrently only when every entry declaring it opted in. */
+function parallelCheck(item: CheckItem): boolean {
+  return item.owners.every((entry) => entry.parallel === true);
 }
 
 /**
- * Run every distinct check once with bounded concurrency from `cwd`, printing
- * each check's output and verdict in declaration order. Every check runs
- * whatever the earlier ones did, a check that cannot start or times out
- * included, so one run reports every stale artifact.
+ * Run every distinct check once from `cwd`. A check whose every entry
+ * declares `parallel: true` runs concurrently with its adjacent such checks;
+ * every other check runs alone, in declaration order, showing its output as
+ * it runs. Either way the output and verdict print in declaration order, and
+ * every check runs whatever the earlier ones did, a check that cannot start
+ * or times out included, so one run reports every stale artifact.
  */
 export async function runChecks(
   entries: GeneratedEntry[],
@@ -397,40 +435,64 @@ export async function runChecks(
   const byCheck = new Map<string, GeneratedEntry[]>();
   for (const entry of entries)
     byCheck.set(entry.check, [...(byCheck.get(entry.check) ?? []), entry]);
-  const items = [...byCheck.entries()];
-  const concurrency = Math.max(
-    1,
-    Math.min(4, availableParallelism(), items.length),
+  const items: CheckItem[] = [...byCheck.entries()].map(
+    ([check, owners], index) => ({ check, owners, index }),
   );
-  if (concurrency === 1) {
-    const results: CheckResult[] = [];
-    for (const [check, owners] of items) {
-      console.log(`[${results.length + 1}/${items.length}] ${check}`);
-      const executed = await runCheck(check, cwd, true);
+  const total = items.length;
+  const concurrency = Math.max(1, Math.min(4, availableParallelism(), total));
+  const results: CheckResult[] = [];
+  const heading = (item: CheckItem) =>
+    console.log(`[${item.index + 1}/${total}] ${item.check}`);
+  const record = (item: CheckItem, executed: ExecutedCheck) => {
+    results.push({
+      check: item.check,
+      entries: item.owners,
+      ...executed.result,
+    });
+  };
+
+  let batch: CheckItem[] = [];
+  const flush = async (): Promise<void> => {
+    if (batch.length === 0) return;
+    const running = batch;
+    batch = [];
+    const completed = new Array<ExecutedCheck | undefined>(running.length);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < running.length) {
+        const i = next++;
+        completed[i] = await runCheck(
+          (running[i] as CheckItem).check,
+          cwd,
+          false,
+        );
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, running.length) }, worker),
+    );
+    for (let i = 0; i < running.length; i++) {
+      const item = running[i] as CheckItem;
+      const executed = completed[i] as ExecutedCheck;
+      heading(item);
+      flushBufferedOutput(executed);
       console.log(`  ${describe(executed.result)}`);
-      results.push({ check, entries: owners, ...executed.result });
-    }
-    return results;
-  }
-  const completed: Array<ExecutedCheck | undefined> = new Array(items.length);
-  let nextIndex = 0;
-  const worker = async (): Promise<void> => {
-    while (nextIndex < items.length) {
-      const index = nextIndex++;
-      const [check] = items[index] as [string, GeneratedEntry[]];
-      completed[index] = await runCheck(check, cwd, false);
+      record(item, executed);
     }
   };
-  await Promise.all(Array.from({ length: concurrency }, worker));
-  const results: CheckResult[] = [];
-  for (let i = 0; i < items.length; i++) {
-    const [check, owners] = items[i] as [string, GeneratedEntry[]];
-    const executed = completed[i] as ExecutedCheck;
-    console.log(`[${i + 1}/${items.length}] ${check}`);
-    flushBufferedOutput(executed);
+
+  for (const item of items) {
+    if (concurrency > 1 && parallelCheck(item)) {
+      batch.push(item);
+      continue;
+    }
+    await flush();
+    heading(item);
+    const executed = await runCheck(item.check, cwd, true);
     console.log(`  ${describe(executed.result)}`);
-    results.push({ check, entries: owners, ...executed.result });
+    record(item, executed);
   }
+  await flush();
   return results;
 }
 
@@ -440,6 +502,7 @@ function listEntry(entry: GeneratedEntry): string {
     `  source: ${entry.source.join(", ")}`,
     `  command: ${entry.command}`,
     `  check: ${entry.check}`,
+    ...(entry.parallel ? ["  parallel: true"] : []),
     ...(entry.notes ? [`  notes: ${entry.notes}`] : []),
   ].join("\n");
 }

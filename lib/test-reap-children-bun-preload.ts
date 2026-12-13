@@ -19,6 +19,7 @@
 // timeout rather than inheriting the runner's (5 s for a bare `bun test`),
 // which one process-table read and the reap's own deadline can outlast.
 import { afterAll, afterEach } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { swallow } from "../plugin/shared/errors.ts";
 import { fixtureObserverActive } from "../plugin/shared/fixture-observer.ts";
 import {
@@ -34,11 +35,15 @@ let lastCapture = 0;
 let capturing: Promise<unknown> | null = null;
 let sampler: ReturnType<typeof setInterval> | null = null;
 let captureCalls = 0;
+let reapCalls = 0;
+let lastLaunch = 0;
 
 interface SpawnActivityState {
   installed: boolean;
   hasSpawned: boolean;
   liveAsyncChildren: number;
+  /** A shell template was applied, whose run this realm cannot observe. */
+  shellApplied: boolean;
   onActivity: () => void;
 }
 
@@ -47,12 +52,28 @@ const globals = globalThis as typeof globalThis & {
   [activityKey]?: SpawnActivityState;
 };
 
-function hasActiveWork(): boolean {
-  return activity.liveAsyncChildren > 0 || captured.size > 0;
+/** True once a launch happened; an idle worker never reads the process table. */
+function reading(): boolean {
+  return activity.hasSpawned;
+}
+
+function stopSamplerIfIdle(): void {
+  if (
+    sampler === null ||
+    activity.liveAsyncChildren > 0 ||
+    captured.size > 0 ||
+    // A shell's execution is unobservable here, so its sampler stays until
+    // teardown rather than risk missing the descendants it starts.
+    activity.shellApplied ||
+    currentMs() - lastLaunch < CAPTURE_INTERVAL_MS
+  )
+    return;
+  clearInterval(sampler);
+  sampler = null;
 }
 
 function capture(): Promise<unknown> {
-  if (!hasActiveWork()) return Promise.resolve();
+  if (!reading()) return Promise.resolve();
   captureCalls++;
   capturing ??= recordDescendants(process.pid, captured)
     .catch((error) =>
@@ -61,16 +82,13 @@ function capture(): Promise<unknown> {
     .finally(() => {
       lastCapture = currentMs();
       capturing = null;
-      if (!hasActiveWork() && sampler !== null) {
-        clearInterval(sampler);
-        sampler = null;
-      }
+      stopSamplerIfIdle();
     });
   return capturing;
 }
 
 function ensureSampler(): void {
-  if (sampler !== null || !hasActiveWork()) return;
+  if (sampler !== null || !reading()) return;
   sampler = setInterval(() => void capture(), CAPTURE_INTERVAL_MS);
   sampler.unref();
 }
@@ -79,10 +97,19 @@ const activity: SpawnActivityState = globals[activityKey] ?? {
   installed: false,
   hasSpawned: false,
   liveAsyncChildren: 0,
+  shellApplied: false,
   onActivity: ensureSampler,
 };
+activity.shellApplied ??= false;
 activity.onActivity = ensureSampler;
 globals[activityKey] = activity;
+
+/** Note a launch and start polling; one poll interval after it, an idle worker stops. */
+function noteLaunch(): void {
+  activity.hasSpawned = true;
+  lastLaunch = currentMs();
+  ensureSampler();
+}
 
 function trackAsyncPromise(promise: unknown): void {
   if (
@@ -95,6 +122,7 @@ function trackAsyncPromise(promise: unknown): void {
   activity.onActivity();
   const done = () => {
     activity.liveAsyncChildren = Math.max(0, activity.liveAsyncChildren - 1);
+    stopSamplerIfIdle();
   };
   (promise as PromiseLike<unknown>).then(done, done);
 }
@@ -104,9 +132,12 @@ function observeShell(shell: ShellCallable): ShellCallable {
   return new Proxy(shell, {
     apply(target, receiver, args) {
       const result: unknown = Reflect.apply(target, receiver, args);
+      // Building a Bun shell promise does not run it, and subscribing to its
+      // `then` would start it before the caller configures or awaits it, so
+      // only note the launch and poll until teardown.
       if (!fixtureObserverActive()) {
-        activity.hasSpawned = true;
-        trackAsyncPromise(result);
+        activity.shellApplied = true;
+        noteLaunch();
       }
       return result;
     },
@@ -131,13 +162,13 @@ function installSpawnObserver(): void {
   Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
     const child = origSpawn(...args);
     if (!fixtureObserverActive()) {
-      activity.hasSpawned = true;
+      noteLaunch();
       trackAsyncPromise(child?.exited);
     }
     return child;
   }) as typeof Bun.spawn;
   Bun.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) => {
-    if (!fixtureObserverActive()) activity.hasSpawned = true;
+    if (!fixtureObserverActive()) noteLaunch();
     return origSpawnSync(...args);
   }) as typeof Bun.spawnSync;
   Bun.$ = observeShell(Bun.$ as unknown as ShellCallable) as typeof Bun.$;
@@ -153,14 +184,20 @@ Object.defineProperty(globalThis, Symbol.for("jig.test-reap.captured"), {
   value: () => [...captured.values()],
 });
 
-// Read-only telemetry for tests asserting idle workers skip process-table polls.
-Object.defineProperty(globalThis, Symbol.for("jig.test-reap.stats"), {
-  configurable: true,
-  value: () => ({
+/** The telemetry a test reads: the two table reads count capture and the teardown reap. */
+function statsValue() {
+  return {
     hasSpawned: activity.hasSpawned,
     liveAsyncChildren: activity.liveAsyncChildren,
     captureCalls,
-  }),
+    reapCalls,
+  };
+}
+
+// Read-only telemetry for tests asserting idle workers skip process-table polls.
+Object.defineProperty(globalThis, Symbol.for("jig.test-reap.stats"), {
+  configurable: true,
+  value: statsValue,
 });
 
 // Drop what a capture recorded about one pid, for a test that needs the
@@ -178,7 +215,7 @@ Object.defineProperty(globalThis, Symbol.for("jig.test-reap.forget"), {
 });
 
 afterEach(async () => {
-  if (hasActiveWork() && currentMs() - lastCapture >= CAPTURE_INTERVAL_MS)
+  if (reading() && currentMs() - lastCapture >= CAPTURE_INTERVAL_MS)
     await capture();
 }, HOOK_TIMEOUT_MS);
 
@@ -188,7 +225,21 @@ afterAll(async () => {
     sampler = null;
   }
   await capturing;
-  if (!activity.hasSpawned && captured.size === 0) return;
+  // Always read the table once here: this realm only observes its own Bun
+  // globals, and a worker thread can start a process through its own, so the
+  // teardown scan is the safe fallback for an unrecorded launch.
+  reapCalls++;
+  // A test that asserts the teardown read writes the final telemetry here,
+  // since the harness may not run an `exit` listener.
+  if (process.env.JIG_TEST_REAP_STATS !== undefined)
+    try {
+      writeFileSync(
+        process.env.JIG_TEST_REAP_STATS,
+        JSON.stringify(statsValue()),
+      );
+    } catch (error) {
+      swallow(error, "could not write the test-reap telemetry");
+    }
   const report = await reapSurvivingDescendants(process.pid, {}, [
     ...captured.values(),
   ]);

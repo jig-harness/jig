@@ -1,5 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
@@ -517,11 +523,28 @@ test("a command stage runs with exactly the environment it names", async () => {
 
 test("runStages preserves stage order and fail-closed verdicts across concurrent stages", async () => {
   const { runStages, verdict } = await import("./gates.ts");
+  const dir = mkdtempSync(join(tmpdir(), "jig-gates-runner-"));
+  roots.push(dir);
+  const started = join(dir, "slow-started");
+  const ended = join(dir, "slow-ended");
+  const observed = join(dir, "observed");
   const outcomes = await runStages(
     [
       {
         name: "slow-pass",
-        command: ["-e", "await Bun.sleep(40); process.exit(0);"],
+        command: [
+          "-e",
+          `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(started)}, ""); await Bun.sleep(100); fs.writeFileSync(${JSON.stringify(ended)}, "");`,
+        ],
+      },
+      {
+        // Witness real overlap: this stage only starts once the slow stage
+        // has started, and records whether the slow stage had already ended.
+        name: "overlap-witness",
+        command: [
+          "-e",
+          `const fs = require("node:fs"); const deadline = Date.now() + 2_000; while (!fs.existsSync(${JSON.stringify(started)}) && Date.now() < deadline) await Bun.sleep(5); fs.writeFileSync(${JSON.stringify(observed)}, fs.existsSync(${JSON.stringify(ended)}) ? "after" : "overlap");`,
+        ],
       },
       { name: "fast-fail", command: ["-e", "process.exit(1);"] },
       {
@@ -532,10 +555,12 @@ test("runStages preserves stage order and fail-closed verdicts across concurrent
       },
       { name: "check-pass", check: () => 0 },
     ],
-    import.meta.dir,
+    dir,
   );
+  expect(readFileSync(observed, "utf8")).toBe("overlap");
   expect(outcomes).toEqual([
     { name: "slow-pass", status: 0 },
+    { name: "overlap-witness", status: 0 },
     { name: "fast-fail", status: 1 },
     { name: "throws", status: 2 },
     { name: "check-pass", status: 0 },
@@ -556,29 +581,4 @@ test("withRepoFilesCache memoizes snapshots inside its scope and stays live outs
   });
   expect(inside.second).toEqual(["a.txt"]);
   expect(repoFiles(dir)).toEqual(["a.txt", "b.txt"]);
-});
-
-test("fast-gates pass stamp matches identical trees (including before commit) and invalidates on edits", async () => {
-  const { matchingFastGatesStamp, writeFastGatesStamp } = await import(
-    "./gates-stamp.ts"
-  );
-  const dir = changedRepository("gates:\n  command: bun run gates\n");
-  expect(matchingFastGatesStamp(dir)).toBeNull();
-
-  // Stamp written on a dirty working tree stays valid after committing the exact same content.
-  writeFastGatesStamp(dir);
-  const beforeCommit = matchingFastGatesStamp(dir);
-  expect(beforeCommit).not.toBeNull();
-
-  git(dir, "add", "-A");
-  git(dir, "commit", "-qm", "commit identical tree");
-  expect(matchingFastGatesStamp(dir)).toBe(beforeCommit);
-
-  // Any working-tree edit invalidates the stamp immediately.
-  writeFileSync(join(dir, "lib/thing.ts"), "export const thing = 3;\n");
-  expect(matchingFastGatesStamp(dir)).toBeNull();
-
-  // Re-stamping then expiring TTL invalidates it too.
-  writeFastGatesStamp(dir);
-  expect(matchingFastGatesStamp(dir, -1)).toBeNull();
 });

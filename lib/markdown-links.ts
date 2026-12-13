@@ -51,28 +51,6 @@ interface Read {
   email: boolean;
 }
 
-/** Every link destination `content` declares without locating line numbers. */
-export function markdownLinkTargets(content: string): string[] {
-  const targets: string[] = [];
-  Bun.markdown.render(content, {
-    link(children: string | undefined, meta: { href?: string } | undefined) {
-      const href = meta?.href;
-      if (typeof href === "string") {
-        const email =
-          (children ?? "") === href && !href.includes(":") && EMAIL.test(href);
-        targets.push(email ? `mailto:${href}` : unescapeDestination(href));
-      }
-      return children ?? "";
-    },
-    image(_children: string | undefined, meta: { src?: string } | undefined) {
-      const src = meta?.src;
-      if (typeof src === "string") targets.push(unescapeDestination(src));
-      return "";
-    },
-  });
-  return targets;
-}
-
 /** Every link destination `content` declares, ordered by line. */
 export function markdownLinks(content: string): MarkdownLink[] {
   const lineOf = lineFinder(content);

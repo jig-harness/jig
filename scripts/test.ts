@@ -110,6 +110,18 @@ export function effectiveWorkers(
   return count;
 }
 
+/**
+ * True when `options` carries `name` (`--name` or `--name=value`) as an option
+ * of its own: a token consumed by a value-taking option is its value, not a flag.
+ */
+function optionGiven(options: readonly string[], name: string): boolean {
+  return options.some(
+    (arg, i) =>
+      (arg === name || arg.startsWith(`${name}=`)) &&
+      !VALUE_OPTIONS.has(options[i - 1] ?? ""),
+  );
+}
+
 /** `--timings` / `--update-timings` flags derived from `env` when not already set in `extra`. */
 export function timingsArgs(
   extra: readonly string[],
@@ -117,9 +129,7 @@ export function timingsArgs(
 ): string[] {
   const end = extra.indexOf("--");
   const options = end < 0 ? extra : extra.slice(0, end);
-  const hasTimings = options.some(
-    (arg) => arg === "--timings" || arg.startsWith("--timings="),
-  );
+  const hasTimings = optionGiven(options, "--timings");
   const raw = env[TIMINGS_ENV]?.trim() ?? "";
   const files = raw
     ? raw
@@ -129,10 +139,14 @@ export function timingsArgs(
     : [];
   const args: string[] = [];
   if (!hasTimings) for (const file of files) args.push(`--timings=${file}`);
+  // A sharded run rewrites the timing input every invocation, so a later
+  // shard would read one an earlier shard already changed: refuse the shared
+  // in-place update instead.
   const update =
     env[UPDATE_TIMINGS_ENV] === "1" &&
     (hasTimings || files.length > 0) &&
-    !options.includes("--update-timings");
+    !optionGiven(options, "--update-timings") &&
+    !optionGiven(options, "--shard");
   if (update) args.push("--update-timings");
   return args;
 }

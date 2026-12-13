@@ -158,10 +158,12 @@ function measureOne(
   c: Counter,
   historical: boolean,
   getListed: () => string[],
-  textCache: Map<string, string>,
+  textCache: TextCache,
 ): Measured {
   if (c.format === "file-lines") {
-    const counts = fileLineCounts(tree, getListed(), c, historical);
+    const counts = fileLineCounts(tree, getListed(), c, historical, (file) =>
+      readCachedText(tree, file, textCache),
+    );
     return { ratcheted: counts, all: counts };
   }
   if (c.format === "grep") {
@@ -196,7 +198,7 @@ export function measure(
   let cached: string[] | undefined;
   const getListed = () =>
     (cached ??= listedFiles(tree, ["-co", "--exclude-standard"]));
-  const textCache = new Map<string, string>();
+  const textCache: TextCache = new Map();
   return new Map(
     counters.map((c) => [
       c.name,
@@ -206,17 +208,14 @@ export function measure(
 }
 
 import {
-  canShortCircuitSameTree,
   cleanEnv,
-  configOrSupportChanged,
   copyHeadConfiguration,
-  EXPORT_HEAD_ENV,
   grepCountsWithCache,
-  HEAD_CACHE_ENV,
   interpretCommandResult,
   measureTreeAsync,
-  ownMeasurementCounters,
+  readCachedText,
   runAsync,
+  type TextCache,
 } from "./ratchet-fast.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
 import { record } from "./ratchet-common.ts";
@@ -499,14 +498,10 @@ async function measureAllAsync(
   tree: string,
   counters: Counter[],
   historical: boolean,
-  headCacheDir?: string,
-  exportHeadDir?: string,
 ): Promise<Map<string, Measured>> {
   const raw = await measureTreeAsync(tree, counters, {
     historical,
     catchErrors: false,
-    headCacheDir,
-    exportHeadDir,
     listedFiles: (dir) => listedFiles(dir, ["-co", "--exclude-standard"]),
     parseBiome,
     parseTsc,
@@ -518,7 +513,7 @@ async function measureOwn(
   tree: string,
   counters: Counter[],
 ): Promise<Map<string, Measured | Error>> {
-  return measureTreeAsync(tree, ownMeasurementCounters(counters), {
+  return measureTreeAsync(tree, counters, {
     historical: true,
     catchErrors: true,
     listedFiles: (dir) => listedFiles(dir, ["-co", "--exclude-standard"]),
@@ -528,37 +523,35 @@ async function measureOwn(
 }
 
 /**
- * Check out `commit` beside the repository and measure it with the head's
- * configuration, support files and dependencies — and before copying them,
- * with its own configuration whenever any config or support path changed.
- * Repository hooks and large-file filters do not run.
+ * Check out `commit` beside the repository and measure it with its own
+ * configuration, then with the head's configuration, support files and
+ * dependencies. Repository hooks and large-file filters do not run.
  */
 async function measureBase(
   root: string,
   commit: string,
   config: RatchetConfig,
-  needOwn: boolean,
 ): Promise<BaseMeasurement> {
   const scratch = mkdtempSync(join(tmpdir(), "ratchet-"));
   const tree = join(scratch, "base");
   const hooks = join(scratch, "no-hooks");
   mkdirSync(hooks);
-  git(["worktree", "prune"], root);
-  const added = await runAsync(
-    [
-      "git",
-      "-c",
-      `core.hooksPath=${hooks}`,
-      "worktree",
-      "add",
-      "--detach",
-      tree,
-      commit,
-    ],
-    root,
-    { GIT_LFS_SKIP_SMUDGE: "1" },
-  );
   try {
+    git(["worktree", "prune"], root);
+    const added = await runAsync(
+      [
+        "git",
+        "-c",
+        `core.hooksPath=${hooks}`,
+        "worktree",
+        "add",
+        "--detach",
+        tree,
+        commit,
+      ],
+      root,
+      { GIT_LFS_SKIP_SMUDGE: "1" },
+    );
     if (added.code !== 0)
       throw new Error(`cannot check out ${commit}: ${added.stderr}`);
     if (existsSync(join(root, "node_modules")))
@@ -578,16 +571,9 @@ async function measureBase(
     const orderingMap = new Map(
       config.configs.map((c) => [c.path, ordering(c.kind, tree, c.path)]),
     );
-    let own: Map<string, Measured | Error>;
-    let counts: Map<string, Measured>;
-    if (needOwn) {
-      own = await measureOwn(tree, config.counters);
-      copyHeadConfiguration(root, tree, config);
-      counts = await measureAllAsync(tree, config.counters, true);
-    } else {
-      counts = await measureAllAsync(tree, config.counters, true);
-      own = new Map(counts);
-    }
+    const own = await measureOwn(tree, config.counters);
+    copyHeadConfiguration(root, tree, config);
+    const counts = await measureAllAsync(tree, config.counters, true);
     return {
       counts,
       own,
@@ -904,27 +890,24 @@ async function main(args: string[]): Promise<number> {
     printReport(await measureAllAsync(root, config.counters, false));
     return 0;
   }
+  // Start HEAD before the base lookup: an unreadable counter must fail even
+  // when no comparison is possible, not pass as an unavailable base.
+  const headRun = measureAllAsync(root, config.counters, false);
   const mergeBase = baseOf(root, opts.baseRef);
-  if (!mergeBase) return missingBase(opts.baseRef);
-
-  const headCacheDir = process.env[HEAD_CACHE_ENV];
-  const exportHeadDir = process.env[EXPORT_HEAD_ENV];
-  if (canShortCircuitSameTree(root, mergeBase, configPath, git)) {
-    await measureAllAsync(
-      root,
-      config.counters,
-      false,
-      headCacheDir,
-      exportHeadDir,
-    );
-    console.log(passLine(mergeBase, config));
-    return 0;
+  if (!mergeBase) {
+    await headRun;
+    return missingBase(opts.baseRef);
   }
-  const needOwn = configOrSupportChanged(root, mergeBase, config, git);
-  const [head, base] = await Promise.all([
-    measureAllAsync(root, config.counters, false, headCacheDir, exportHeadDir),
-    measureBase(root, mergeBase, config, needOwn),
-  ]);
+
+  // HEAD and BASE measurement run together, and both settle before either
+  // error is reported: BASE's cleanup must not race a live worker, and the
+  // worktree must not outlive a failed run.
+  const baseRun = measureBase(root, mergeBase, config);
+  const [headResult, baseResult] = await Promise.allSettled([headRun, baseRun]);
+  if (headResult.status === "rejected") throw headResult.reason;
+  if (baseResult.status === "rejected") throw baseResult.reason;
+  const head = headResult.value;
+  const base = baseResult.value;
   const ratcheted = (m: Map<string, Measured>) =>
     new Map([...m].map(([name, v]) => [name, v.ratcheted]));
   const tsc = config.counters

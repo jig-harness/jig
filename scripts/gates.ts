@@ -45,7 +45,6 @@ import { checkNightlyBaseline } from "./check-nightly-baseline.ts";
 import { checkLifecycleMap } from "./check-lifecycle-map.ts";
 import { checkRoadmap } from "./check-roadmap.ts";
 import { runStagesConcurrent } from "./gates-runner.ts";
-import { matchingFastGatesStamp, writeFastGatesStamp } from "./gates-stamp.ts";
 import { checkContextBudget } from "./check-context-budget.ts";
 import { checkSupplyChainLockstep } from "./check-supply-chain-lockstep.ts";
 import { checkPlugin } from "./check-plugin.ts";
@@ -533,44 +532,7 @@ export function omittedDispatchChecks(stages: Stage[]): string {
   return `CI checks omitted: ${omitted.join(", ") || "none"}`;
 }
 
-function reuseVerifiedPass(fast: boolean, reusePass: boolean): boolean {
-  if (!fast || !reusePass || process.env.CI) return false;
-  const matched = matchingFastGatesStamp(root);
-  if (matched === null) return false;
-  console.log(
-    `fast gates passed (reused verified pass for tree ${matched.slice(0, 12)})`,
-  );
-  return true;
-}
-
-function recordVerifiedPass(
-  status: number,
-  dispatch: boolean,
-  part: Part | undefined,
-): void {
-  if (status === 0 && !process.env.CI && !dispatch && part !== "tests") {
-    writeFastGatesStamp(root);
-  }
-}
-
-function reportResult(
-  run: ReturnType<typeof gateRun>,
-  outcomes: Outcome[],
-  status: number,
-  fast: boolean,
-  part: Part | undefined,
-): void {
-  const result =
-    run.dispatch && !status
-      ? "dispatch gates passed"
-      : summary(outcomes, fast || run.dispatch, part);
-  (status ? console.error : console.log)(
-    run.dispatch ? `${result} (${omittedDispatchChecks(run.stages)})` : result,
-  );
-}
-
-async function gates(fast: boolean, reusePass = false): Promise<number> {
-  if (reuseVerifiedPass(fast, reusePass)) return 0;
+async function gates(fast: boolean): Promise<number> {
   let part: Part | undefined;
   try {
     part = fast ? undefined : partOf(process.env);
@@ -585,15 +547,13 @@ async function gates(fast: boolean, reusePass = false): Promise<number> {
   for (const note of run.notes) console.log(note);
   const outcomes = await runStages(run.stages, root);
   const status = verdict(outcomes);
-  recordVerifiedPass(status, run.dispatch, part);
-  reportResult(run, outcomes, status, fast, part);
+  const result =
+    run.dispatch && !status
+      ? "dispatch gates passed"
+      : summary(outcomes, fast || run.dispatch, part);
+  (status ? console.error : console.log)(
+    run.dispatch ? `${result} (${omittedDispatchChecks(run.stages)})` : result,
+  );
   return status;
 }
-if (import.meta.main)
-  cli(() =>
-    gates(
-      process.argv.includes("--fast"),
-      process.argv.includes("--reuse-pass") ||
-        process.env.JIG_GATES_REUSE_PASS === "1",
-    ),
-  );
+if (import.meta.main) cli(() => gates(process.argv.includes("--fast")));

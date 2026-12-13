@@ -128,6 +128,8 @@ function launchArguments(args: unknown[]): Launch | null {
  * nested child read `state: "opaque"`, so reusing it eliminates per-spawn lock
  * and file churn on native subprocesses (`git`, `gh`, `sh`, `bun --version`).
  */
+/** The most opaque launches one watch process remembers, so a long watch cannot grow without bound. */
+const OPAQUE_EDGE_CAP = 1024;
 function ensureOpaqueEdge(
   parent: FixtureMembership,
   opaqueReason: "native" | "prior-work" = "native",
@@ -135,6 +137,7 @@ function ensureOpaqueEdge(
   const cacheKey = `${parent.registry}\0${parent.node}\0${opaqueReason}`;
   const existing = state.opaqueEdges.get(cacheKey);
   if (existing !== undefined) return existing;
+  if (state.opaqueEdges.size >= OPAQUE_EDGE_CAP) state.opaqueEdges.clear();
   const created = must(beginFixtureLaunch(parent, false, opaqueReason));
   state.opaqueEdges.set(cacheKey, created);
   return created;

@@ -1,7 +1,5 @@
 import {
-  parse,
   parseSync,
-  type ParseResult,
   Visitor,
   type Node,
   type Expression,
@@ -169,101 +167,8 @@ function sourceLines(source: string): (offset: number) => number {
   };
 }
 
-function templateMatchesFilter(
-  node: TemplateLiteral,
-  filter: ((text: string) => boolean) | undefined,
-): boolean {
-  if (filter === undefined) return true;
-  return node.quasis.some(
-    (q) => filter(q.value.cooked ?? q.value.raw) || filter(q.value.raw),
-  );
-}
-
-function extractFromParsed(
-  source: string,
-  parsed: ParseResult,
-  filter?: (text: string) => boolean,
-): SqlSource[] {
-  // Syntax and semantic validity above are always enforced; only skip AST
-  // walking when no literal (raw or escape-decoded) can match `filter`.
-  if (
-    filter !== undefined &&
-    !filter(source) &&
-    !/\\(?:u|x|\r?\n|\u2028|\u2029)/.test(source)
-  )
-    return [];
-  const ast = parsed.program;
-  const lineAt = sourceLines(source);
-  // Conservatively withhold built-in semantics throughout a file that binds
-  // String. This includes nested scopes and declarations after the tag.
-  let bindsString = false;
-  if (source.includes("String") && source.includes("`")) {
-    const binding = (node: Node | null) => {
-      bindsString ||= bindsStringName(node);
-    };
-    const fn = (node: { id?: Node | null; params: Node[] }) => {
-      binding(node.id ?? null);
-      for (const param of node.params) binding(param);
-    };
-    new Visitor({
-      VariableDeclarator: (node) => binding(node.id),
-      FunctionDeclaration: fn,
-      FunctionExpression: fn,
-      ArrowFunctionExpression: fn,
-      TSDeclareFunction: fn,
-      TSEmptyBodyFunctionExpression: fn,
-      CatchClause: (node) => binding(node.param),
-      ClassDeclaration: (node) => binding(node.id),
-      ClassExpression: (node) => binding(node.id),
-      ImportSpecifier: (node) => binding(node.local),
-      ImportDefaultSpecifier: (node) => binding(node.local),
-      ImportNamespaceSpecifier: (node) => binding(node.local),
-      TSImportEqualsDeclaration: (node) => binding(node.id),
-      TSEnumDeclaration: (node) => binding(node.id),
-      TSModuleDeclaration: (node) => binding(node.id),
-    }).visit(ast);
-  }
-  const rawTemplates = new Set<TemplateLiteral>();
-  const unknownTemplates = new Set<TemplateLiteral>();
-  const found: SqlSource[] = [];
-  new Visitor({
-    TaggedTemplateExpression(node) {
-      if (!bindsString && rawTag(node.tag)) rawTemplates.add(node.quasi);
-      else unknownTemplates.add(node.quasi);
-    },
-    TemplateLiteral(node) {
-      if (!templateMatchesFilter(node, filter)) return;
-      found.push(
-        ...templateSources(
-          source,
-          node,
-          rawTemplates.has(node),
-          unknownTemplates.has(node),
-          lineAt,
-        ),
-      );
-    },
-    Literal(node) {
-      if (typeof node.value !== "string") return;
-      if (filter !== undefined && !filter(node.value)) return;
-      const sql: SqlSource = { text: "", lines: [] };
-      append(
-        sql,
-        source.slice(node.start + 1, node.end - 1),
-        lineAt(node.start),
-        false,
-      );
-      found.push(sql);
-    },
-  }).visit(ast);
-  return found;
-}
-
 /** Parse TypeScript syntax so regexes and division never change literal boundaries. */
-export function sourceLiterals(
-  source: string,
-  filter?: (text: string) => boolean,
-): SqlSource[] {
+export function sourceLiterals(source: string): SqlSource[] {
   // Module syntax permits top-level await; CommonJS also admits return in
   // the source snippets checked by callers. Never walk an error-recovered tree.
   let parsed = parseSync("source.ts", source, {
@@ -281,28 +186,65 @@ export function sourceLiterals(
     throw new SourceParseError(
       parsed.errors.map((error) => error.message).join("; "),
     );
-  return extractFromParsed(source, parsed, filter);
-}
-
-/** Async multi-threaded twin of `sourceLiterals` using oxc's worker pool. */
-export async function sourceLiteralsAsync(
-  source: string,
-  filter?: (text: string) => boolean,
-): Promise<SqlSource[]> {
-  let parsed = await parse("source.ts", source, {
-    sourceType: "module",
-    showSemanticErrors: true,
-    preserveParens: false,
-  });
-  if (parsed.errors.length)
-    parsed = await parse("source.ts", source, {
-      sourceType: "commonjs",
-      showSemanticErrors: true,
-      preserveParens: false,
-    });
-  if (parsed.errors.length)
-    throw new SourceParseError(
-      parsed.errors.map((error) => error.message).join("; "),
-    );
-  return extractFromParsed(source, parsed, filter);
+  const ast = parsed.program;
+  const lineAt = sourceLines(source);
+  // Conservatively withhold built-in semantics throughout a file that binds
+  // String. This includes nested scopes and declarations after the tag.
+  let bindsString = false;
+  const binding = (node: Node | null) => {
+    bindsString ||= bindsStringName(node);
+  };
+  const fn = (node: { id?: Node | null; params: Node[] }) => {
+    binding(node.id ?? null);
+    for (const param of node.params) binding(param);
+  };
+  new Visitor({
+    VariableDeclarator: (node) => binding(node.id),
+    FunctionDeclaration: fn,
+    FunctionExpression: fn,
+    ArrowFunctionExpression: fn,
+    TSDeclareFunction: fn,
+    TSEmptyBodyFunctionExpression: fn,
+    CatchClause: (node) => binding(node.param),
+    ClassDeclaration: (node) => binding(node.id),
+    ClassExpression: (node) => binding(node.id),
+    ImportSpecifier: (node) => binding(node.local),
+    ImportDefaultSpecifier: (node) => binding(node.local),
+    ImportNamespaceSpecifier: (node) => binding(node.local),
+    TSImportEqualsDeclaration: (node) => binding(node.id),
+    TSEnumDeclaration: (node) => binding(node.id),
+    TSModuleDeclaration: (node) => binding(node.id),
+  }).visit(ast);
+  const rawTemplates = new Set<TemplateLiteral>();
+  const unknownTemplates = new Set<TemplateLiteral>();
+  const found: SqlSource[] = [];
+  new Visitor({
+    TaggedTemplateExpression(node) {
+      if (!bindsString && rawTag(node.tag)) rawTemplates.add(node.quasi);
+      else unknownTemplates.add(node.quasi);
+    },
+    TemplateLiteral(node) {
+      found.push(
+        ...templateSources(
+          source,
+          node,
+          rawTemplates.has(node),
+          unknownTemplates.has(node),
+          lineAt,
+        ),
+      );
+    },
+    Literal(node) {
+      if (typeof node.value !== "string") return;
+      const sql: SqlSource = { text: "", lines: [] };
+      append(
+        sql,
+        source.slice(node.start + 1, node.end - 1),
+        lineAt(node.start),
+        false,
+      );
+      found.push(sql);
+    },
+  }).visit(ast);
+  return found;
 }

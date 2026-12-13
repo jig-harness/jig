@@ -1,20 +1,15 @@
-// Concurrent stage execution and HEAD-output sharing for scripts/gates.ts.
+// Concurrent stage execution for scripts/gates.ts.
 //
 // Keeps every stage's outcome in its exact declaration order while overlapping
 // independent subprocess commands (`lint`, `format:check`, `typecheck`, `pins`,
 // `deadcode`, `audit`, `quality`, `build`), async-heavy repository checks
-// (`check-generated-files`, `check-plugin`, `check-records-registry`), and
-// synchronous repository checks sharing one memoized `repoFiles()` snapshot.
-// Test stages always run alone with inherited stdio so live output streams
-// cleanly without CPU contention.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
-import { join } from "node:path";
+// (`check-generated-files`), and synchronous repository checks sharing one
+// memoized `repoFiles()` snapshot. Test stages always run alone with inherited
+// stdio so live output streams cleanly without CPU contention.
+import { availableParallelism } from "node:os";
+import { timeoutSec } from "../lib/bounded-shell.ts";
 import { withRepoFilesCache } from "../lib/files.ts";
 import { couldNotCheck } from "../lib/findings.ts";
-import { EXPORT_HEAD_ENV } from "../modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet-fast.ts";
-import { swallow } from "../plugin/shared/errors.ts";
-import { isRecord } from "../plugin/shared/guards.ts";
 
 export type RunnableStage = { name: string } & (
   | { command: string[]; env?: Record<string, string | undefined> }
@@ -26,19 +21,28 @@ export interface StageOutcome {
   status: number;
 }
 
-const ASYNC_HEAVY_CHECKS = new Set([
-  "bun scripts/check-generated-files.ts",
-  "bun scripts/check-plugin.ts",
-  "bun scripts/check-records-registry.ts",
-]);
+const ASYNC_HEAVY_CHECKS = new Set(["bun scripts/check-generated-files.ts"]);
 
-const BIOME_RATCHET_COMMAND = JSON.stringify([
-  "biome",
-  "lint",
-  "--reporter=json",
-  "--max-diagnostics=none",
-  ".",
-]);
+const POSIX = process.platform !== "win32";
+/** How long a terminated stage's descendants may take to exit, in ms. */
+const GRACE_MS = 2_000;
+
+/** End the process tree `pid` leads: its group on POSIX, the process itself elsewhere. */
+function killTree(pid: number, signal: NodeJS.Signals): void {
+  if (POSIX) {
+    try {
+      process.kill(-pid, signal);
+      return;
+    } catch {
+      // Already gone; fall through to the single-process kill.
+    }
+  }
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // Already gone.
+  }
+}
 
 function isTestStage(stage: RunnableStage): boolean {
   if (!("command" in stage)) return false;
@@ -64,48 +68,38 @@ async function spawnCommandStage(
     cwd: root,
     env,
     stdin: "ignore",
+    detached: POSIX,
     stdout: buffered ? "pipe" : "inherit",
     stderr: buffered ? "pipe" : "inherit",
   });
-  if (!buffered) {
-    return { status: await child.exited, stdout: "", stderr: "" };
+  const output = buffered
+    ? Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ])
+    : Promise.resolve(["", ""] as const);
+  let timedOut = false;
+  let escalate: ReturnType<typeof setTimeout> | undefined;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killTree(child.pid, "SIGTERM");
+    escalate = setTimeout(() => killTree(child.pid, "SIGKILL"), GRACE_MS);
+  }, timeoutSec() * 1000);
+  // The stage's end, not its output's: a descendant it left running can hold
+  // the pipes open, and ending the tree is what closes them.
+  const status = await child.exited;
+  killTree(child.pid, "SIGKILL");
+  const [stdout, stderr] = await output;
+  clearTimeout(timer);
+  if (escalate) clearTimeout(escalate);
+  if (timedOut) {
+    return {
+      status: couldNotCheck(stage.name, `${stage.name} timed out`),
+      stdout,
+      stderr,
+    };
   }
-  const [stdout, stderr, status] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
   return { status, stdout, stderr };
-}
-
-/**
- * Reuse `bun run quality`'s exported HEAD Biome result when it passed cleanly
- * (exit 0), skipping a second full-repo Biome run. When Biome failed or the
- * ratchet did not export a verified pass, fall back to `bun run lint` so the
- * caller gets Biome's human-formatted diagnostics.
- */
-async function resolveLintFromQuality(
-  stage: Extract<RunnableStage, { command: string[] }>,
-  root: string,
-  exportDir: string,
-): Promise<BufferedResult> {
-  const file = join(exportDir, "biome.json");
-  if (existsSync(file)) {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-      if (
-        isRecord(parsed) &&
-        parsed.format === "biome-json" &&
-        JSON.stringify(parsed.command) === BIOME_RATCHET_COMMAND &&
-        parsed.code === 0
-      ) {
-        return { status: 0, stdout: "", stderr: "" };
-      }
-    } catch (error) {
-      swallow(error, "unreadable exported biome result; falling back to lint");
-    }
-  }
-  return runSingleCommandSafe(stage, root, true);
 }
 
 async function runSingleCheck(
@@ -133,7 +127,7 @@ async function runSingleCommandSafe(
 ): Promise<BufferedResult> {
   try {
     return await spawnCommandStage(stage, root, buffered, extraEnv);
-  } catch (error: unknown) {
+  } catch (error) {
     const status = couldNotCheck(
       stage.name,
       error instanceof Error ? error.message : String(error),
@@ -146,8 +140,6 @@ interface BatchPlan {
   commandIndices: number[];
   asyncCheckIndices: number[];
   syncCheckIndices: number[];
-  lintIndex: number;
-  qualityIndex: number;
 }
 
 function classifyBatch(stages: RunnableStage[]): BatchPlan {
@@ -155,19 +147,11 @@ function classifyBatch(stages: RunnableStage[]): BatchPlan {
     commandIndices: [],
     asyncCheckIndices: [],
     syncCheckIndices: [],
-    lintIndex: -1,
-    qualityIndex: -1,
   };
   stages.forEach((stage, i) => {
-    if ("command" in stage) {
-      plan.commandIndices.push(i);
-      if (stage.name === "bun run lint") plan.lintIndex = i;
-      if (stage.name === "bun run quality") plan.qualityIndex = i;
-    } else if (ASYNC_HEAVY_CHECKS.has(stage.name)) {
-      plan.asyncCheckIndices.push(i);
-    } else {
-      plan.syncCheckIndices.push(i);
-    }
+    if ("command" in stage) plan.commandIndices.push(i);
+    else if (ASYNC_HEAVY_CHECKS.has(stage.name)) plan.asyncCheckIndices.push(i);
+    else plan.syncCheckIndices.push(i);
   });
   return plan;
 }
@@ -179,8 +163,8 @@ async function runSyncChecks(
   statuses: number[],
 ): Promise<void> {
   // Yield between synchronous repository checks so subprocess completions
-  // (lint -> quality, generated-files workers, command pool) schedule promptly
-  // instead of waiting behind the full synchronous check queue.
+  // (lint, generated-files workers, command pool) schedule promptly instead
+  // of waiting behind the full synchronous check queue.
   for (const index of plan.syncCheckIndices) {
     await Bun.sleep(0);
     const stage = stages[index] as Extract<
@@ -191,89 +175,33 @@ async function runSyncChecks(
   }
 }
 
-async function executeCommandStage(
-  stage: Extract<RunnableStage, { command: string[] }>,
-  index: number,
-  plan: BatchPlan,
-  root: string,
-  exportDir: string | undefined,
-  shareBiome: boolean,
-): Promise<BufferedResult> {
-  if (shareBiome && index === plan.lintIndex && exportDir !== undefined) {
-    return resolveLintFromQuality(stage, root, exportDir);
-  }
-  const extraEnv =
-    shareBiome && index === plan.qualityIndex && exportDir !== undefined
-      ? { [EXPORT_HEAD_ENV]: exportDir }
-      : undefined;
-  return runSingleCommandSafe(stage, root, true, extraEnv);
-}
-
 async function runCommandBatch(
   stages: RunnableStage[],
   plan: BatchPlan,
   root: string,
-  exportDir: string | undefined,
   bufferedOutputs: Map<number, BufferedResult>,
   statuses: number[],
 ): Promise<void> {
-  const shareBiome =
-    exportDir !== undefined &&
-    plan.lintIndex >= 0 &&
-    plan.qualityIndex >= 0 &&
-    existsSync(join(root, "tools/quality/ratchet.jsonc"));
-  // Start `bun run quality` first so its HEAD + BASE measurements begin at t=0
-  // and overlap with all other stages; `bun run lint` reuses its HEAD Biome
-  // pass once quality finishes (falling back to a pretty lint run on failure).
-  const deferredLint = shareBiome ? plan.lintIndex : -1;
-  const others = plan.commandIndices.filter(
-    (i) => i !== deferredLint && (!shareBiome || i !== plan.qualityIndex),
-  );
-  const immediate = shareBiome ? [plan.qualityIndex, ...others] : others;
   const concurrency = Math.max(
     1,
-    Math.min(4, availableParallelism(), immediate.length || 1),
+    Math.min(4, availableParallelism(), plan.commandIndices.length || 1),
   );
   let nextPos = 0;
 
-  const executeOne = async (index: number): Promise<void> => {
-    const stage = stages[index] as Extract<
-      RunnableStage,
-      { command: string[] }
-    >;
-    const res = await executeCommandStage(
-      stage,
-      index,
-      plan,
-      root,
-      exportDir,
-      shareBiome,
-    );
-    bufferedOutputs.set(index, res);
-    statuses[index] = res.status;
-  };
-
-  const qualityResolver = Promise.withResolvers<void>();
   const worker = async (): Promise<void> => {
-    while (nextPos < immediate.length) {
-      const index = immediate[nextPos++] as number;
-      try {
-        await executeOne(index);
-      } finally {
-        if (shareBiome && index === plan.qualityIndex)
-          qualityResolver.resolve();
-      }
+    while (nextPos < plan.commandIndices.length) {
+      const index = plan.commandIndices[nextPos++] as number;
+      const stage = stages[index] as Extract<
+        RunnableStage,
+        { command: string[] }
+      >;
+      const res = await runSingleCommandSafe(stage, root, true);
+      bufferedOutputs.set(index, res);
+      statuses[index] = res.status;
     }
   };
 
-  const immediatePool = Promise.all(
-    Array.from({ length: concurrency }, worker),
-  );
-  if (deferredLint >= 0) {
-    await qualityResolver.promise;
-    await executeOne(deferredLint);
-  }
-  await immediatePool;
+  await Promise.all(Array.from({ length: concurrency }, worker));
 }
 
 async function runConcurrentBatch(
@@ -290,25 +218,12 @@ async function runConcurrentBatch(
   }
 
   const plan = classifyBatch(stages);
-  const needsCache =
-    plan.qualityIndex >= 0 &&
-    existsSync(join(root, "tools/quality/ratchet.jsonc"));
-  const headCacheDir = needsCache
-    ? mkdtempSync(join(tmpdir(), "jig-ratchet-head-"))
-    : undefined;
   const statuses = new Array<number>(stages.length).fill(2);
   const bufferedOutputs = new Map<number, BufferedResult>();
 
-  try {
-    const commandsPromise = runCommandBatch(
-      stages,
-      plan,
-      root,
-      headCacheDir,
-      bufferedOutputs,
-      statuses,
-    );
-    const asyncChecksPromise = Promise.all(
+  await Promise.all([
+    runCommandBatch(stages, plan, root, bufferedOutputs, statuses),
+    Promise.all(
       plan.asyncCheckIndices.map(async (index) => {
         const stage = stages[index] as Extract<
           RunnableStage,
@@ -316,13 +231,9 @@ async function runConcurrentBatch(
         >;
         statuses[index] = await runSingleCheck(stage, root);
       }),
-    );
-    await runSyncChecks(stages, plan, root, statuses);
-    await Promise.all([commandsPromise, asyncChecksPromise]);
-  } finally {
-    if (headCacheDir !== undefined)
-      rmSync(headCacheDir, { recursive: true, force: true });
-  }
+    ),
+    runSyncChecks(stages, plan, root, statuses),
+  ]);
 
   for (let i = 0; i < stages.length; i++) {
     const out = bufferedOutputs.get(i);

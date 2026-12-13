@@ -28,10 +28,9 @@ import { GcError } from "./gc-error.ts";
  */
 import { randomUUID } from "node:crypto";
 import {
-  linkSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
+  linkSync,
   readFileSync,
   rmSync,
   statSync,
@@ -136,43 +135,25 @@ function namedPid(name: string): number | null {
 
 /** A Worker has its own set even when its process id matches this isolate's. */
 const heldReaderTokens = new Set<string>();
-const ensuredLockDirs = new Set<string>();
 class GcAdmissionBusy extends GcError {}
 class StaleScratchCollector extends GcError {}
 
-function ensureLockDir(dir: string): void {
-  if (ensuredLockDirs.has(dir)) return;
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  ensuredLockDirs.add(dir);
-}
-
-function writeReaderToken(dir: string, token: string): void {
-  ensureLockDir(dir);
-  const body = encodeIdentity(ownIdentity());
-  try {
-    writeFileSync(token, body, { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if (errnoCode(error) !== "ENOENT") throw error;
-    ensuredLockDirs.delete(dir);
-    ensureLockDir(dir);
-    writeFileSync(token, body, { flag: "wx", mode: 0o600 });
-  }
-}
-
 export function sharedGcLock(kind: string, root = gcLockRoot()): () => void {
   const dir = join(root, kind);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const token = join(dir, `reader-${process.pid}-${randomUUID()}`);
-  writeReaderToken(dir, token);
+  writeFileSync(token, encodeIdentity(ownIdentity()), {
+    flag: "wx",
+    mode: 0o600,
+  });
   try {
     // A reader publishes before checking the writer. The writer publishes
     // before enumerating readers, so at least one side observes the other.
     // A writer whose process is gone collects nothing, so it cannot race
     // this creation; it stays for the next collector to report.
-    const writerPath = join(dir, "writer");
-    const writer =
-      lstatSync(writerPath, { throwIfNoEntry: false }) !== undefined
-        ? judged(writerPath, null)
-        : null;
+    const writer = readdirSync(dir).includes("writer")
+      ? judged(join(dir, "writer"), null)
+      : null;
     if (writer !== null && !writer.gone)
       throw new GcAdmissionBusy(
         `gc ${kind}: collection in progress (${writer.text}); retry creation`,

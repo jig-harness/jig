@@ -555,6 +555,7 @@ areas:
           - "plugin/shared/forge-logins.ts"
         command: "bun dashboard/build.ts"
         check: "bun dashboard/build.ts --check"
+        parallel: true
         notes: >-
           The page jig dispatch dashboard serves. The plugin runs from a copy
           without node_modules, so it carries the page as one HTML document
@@ -574,6 +575,7 @@ areas:
           - "tools/hub/migrations.ts"
         command: "bun tools/hub/migrations.ts"
         check: "bun tools/hub/migrations.ts --check"
+        parallel: true
         notes: >-
           The hub's storage migrations, which drizzle-kit generates from the
           schema and each adapter applies when the hub starts. The check
@@ -598,6 +600,7 @@ areas:
           - "plugin/skills/changelog/scripts/config.ts"
         command: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --write"
         check: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --check"
+        parallel: true
         notes: >-
           The consumer-actions record the plugin ships: every consumer action
           the changelog's released sections declare, with its id
@@ -610,6 +613,7 @@ areas:
         source: ["LICENSE", "NOTICE"]
         command: "cp LICENSE NOTICE plugin/"
         check: "git diff --no-index --exit-code LICENSE plugin/LICENSE && git diff --no-index --exit-code NOTICE plugin/NOTICE"
+        parallel: true
         notes: >-
           The plugin installs only plugin/, so it carries byte copies of the
           root licence files; scripts/check-licences.ts compares them as well.
@@ -621,6 +625,7 @@ areas:
           - "plugin/skills/docs/__tests__/fixtures/index/docs/**/*.md"
         command: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts\""
         check: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts --check\""
+        parallel: true
         notes: >-
           The docs skill's index generator over its test fixture. One
           generator writes both (Bun's shell sets the variable on every
@@ -643,6 +648,7 @@ areas:
         source: ["package.json", "bun.lock", ".config/vendored-sources.yaml", "scripts/vendored-sources.ts"]
         command: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && cp node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && cp node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE"
         check: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
+        parallel: true
         notes: >-
           The plugin runs from a copy without node_modules, so the plugin ships
           js-yaml's own build, byte for byte (no generated header: the file
@@ -665,6 +671,7 @@ areas:
           - "tools/plugin/vendor-optique.ts"
         command: "bun tools/plugin/vendor-optique.ts"
         check: "bun tools/plugin/vendor-optique.ts --check"
+        parallel: true
         notes: >-
           Optique, the parser the jig command line is written with, ships no
           single-file build, so the plugin carries Bun's unminified bundle of
@@ -689,6 +696,7 @@ areas:
           - "tools/plugin/vendor-drizzle.ts"
         command: "bun tools/plugin/vendor-drizzle.ts"
         check: "bun tools/plugin/vendor-drizzle.ts --check"
+        parallel: true
         notes: >-
           Drizzle, the object-relational mapper the hub's storage is written
           with, ships no single-file build, so the plugin carries Bun's
@@ -744,6 +752,7 @@ areas:
         source: ["package.json", "bun.lock", ".config/vendored-sources.yaml", "scripts/vendored-sources.ts"]
         command: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && cp node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && cp node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
         check: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
+        parallel: true
         notes: >-
           A second copy of the plugin's vendored parser, because lib/ is
           vendored without plugin/; lib/module-gates.test.ts compares both
@@ -968,6 +977,7 @@ areas:
           - "plugin/shared/decisions/station.ts"
         command: "bun tools/protocol/generate.ts"
         check: "bun tools/protocol/generate.ts --check"
+        parallel: true
         notes: >-
           Each chapter's prose outside its markers, and the index page's
           introduction, are written by hand: only the title, the status line
@@ -1015,6 +1025,7 @@ areas:
           - "modules/M2-generated-artifact-freshness/reference/triad/fixture/docs/**/*.md"
         command: "bun modules/M2-generated-artifact-freshness/reference/triad/generate-index.ts modules/M2-generated-artifact-freshness/reference/triad/fixture/docs"
         check: "bun modules/M2-generated-artifact-freshness/reference/triad/check-index-fresh.ts modules/M2-generated-artifact-freshness/reference/triad/fixture/docs"
+        parallel: true
         notes: "The triad's worked example: its fixture index is itself a derived file."
 
   module-templates:
@@ -1058,6 +1069,7 @@ areas:
         source: ["package.json"]
         command: "bun install"
         check: "bun install --frozen-lockfile --dry-run --silent"
+        parallel: true
         notes: >-
           Fails when the lockfile no longer matches package.json (CI installs
           with --frozen-lockfile as well); an edit that keeps the two in
@@ -1124,6 +1136,7 @@ areas:
         source: [".config/change-areas.yaml", "scripts/review-risk.ts"]
         command: "bun scripts/review-risk.ts --write"
         check: "bun scripts/review-risk.ts --check"
+        parallel: true
         notes: >-
           Only its high_risk_path_patterns block is derived (one pattern per
           path glob of every reviewRisk: high area); the rest of the file is
@@ -1167,6 +1180,7 @@ areas:
         source: ["website/package.json"]
         command: "bun install --cwd website"
         check: "bun install --cwd website --frozen-lockfile --dry-run --silent"
+        parallel: true
         notes: >-
           The website steps in gates.yml and the deploy in website.yml install
           with --frozen-lockfile in website/, with the same limit as the root
@@ -1266,6 +1280,7 @@ areas:
           - "tools/design/unpack-export.ts"
         command: "bun tools/design/unpack-export.ts design/prototypes/dispatch-dashboard"
         check: "bun tools/design/unpack-export.ts --check design/prototypes/dispatch-dashboard"
+        parallel: true
         notes: >-
           The design round's self-standing pages and React builds, unpacked
           from the raw export and its addenda (`export-<name>.html`). The

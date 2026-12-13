@@ -115,6 +115,25 @@ test("JIG_TEST_TIMINGS and JIG_TEST_UPDATE_TIMINGS add --timings flags unless ca
     }),
   ).toEqual(["--update-timings"]);
   expect(timingsArgs([], { [UPDATE_TIMINGS_ENV]: "1" })).toEqual([]);
+  // A flag-shaped option value (a test name pattern) is its value, not a flag.
+  expect(
+    timingsArgs(["-t", "--timings=pattern"], {
+      [TIMINGS_ENV]: "a.json",
+    }),
+  ).toEqual(["--timings=a.json"]);
+  expect(
+    timingsArgs(["--test-name-pattern", "--update-timings"], {
+      [TIMINGS_ENV]: "a.json",
+      [UPDATE_TIMINGS_ENV]: "1",
+    }),
+  ).toEqual(["--timings=a.json", "--update-timings"]);
+  // A sharded run refuses the shared in-place update of its timing input.
+  expect(
+    timingsArgs(["--shard=2/4"], {
+      [TIMINGS_ENV]: "a.json",
+      [UPDATE_TIMINGS_ENV]: "1",
+    }),
+  ).toEqual(["--timings=a.json"]);
   expect(
     testCommand(["./website/"], "bun", "linux", {
       [TIMINGS_ENV]: "timings.json",

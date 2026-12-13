@@ -2,20 +2,31 @@
 release: patch
 ---
 
-Faster gate runs, quality ratchets, and test fixture lock handling.
+Faster gate runs, quality ratchets, and test preloads.
 
 ### Changed
 
-- `plugin/shared/gc-lock.ts` and `plugin/shared/test-fixture-registry.ts`:
-  writer-lock checks now stat the writer token directly instead of listing
-  the lock directory, lock-directory setup is cached per path, and fixture
-  publication skips unlinking the temporary staging file after a successful
-  rename. **Consumer action:** none.
-- [M1 quality ratchet](../modules/M1-gates-enforcement-ladder/reference/ratchet/README.md)
-  and [M2 generated-artifact runner](../modules/M2-generated-artifact-freshness/reference/inventory/README.md):
-  `ratchet.ts` now short-circuits base-worktree checkout on a clean tree at
-  `merge-base`, skips `measureOwn` when no counter configuration or support
-  file changed, omits `grep` and `file-lines` counters from `measureOwn`,
-  runs subprocess counters concurrently with optional HEAD-count reuse, and
-  `run-generated-checks.ts` runs independent generated-file checks in
-  parallel while preserving deterministic output order.
+- `scripts/gates.ts` and `scripts/gates-runner.ts`: independent non-test
+  stages run with bounded concurrency under one memoized `repoFiles()`
+  snapshot, and a stage that exceeds its command deadline is ended with its
+  descendants. Test stages keep running alone with inherited stdio, and
+  outcomes, output and verdicts keep their declaration order. The duplicate
+  `review-risk.ts --check` stage is dropped, and a test holds its catalog
+  binding. **Consumer action:** none.
+- [M1 quality ratchet](../modules/M1-gates-enforcement-ladder/reference/ratchet/README.md):
+  subprocess counters run concurrently with a bounded pool, a shared listing
+  and file-text cache, and a per-command deadline; a fatal counter stops
+  scheduling and settles every active worker before the temporary worktree
+  is removed.
+- [M2 generated-artifact runner](../modules/M2-generated-artifact-freshness/reference/inventory/README.md):
+  a check runs concurrently only when every entry declaring it sets
+  `parallel: true`; every other check keeps the serial declaration order and
+  live output, and a buffered output that lost its early bytes says so.
+- `scripts/test.ts`: `--timings` / `--update-timings` follow
+  `JIG_TEST_TIMINGS` / `JIG_TEST_UPDATE_TIMINGS`, option values are never
+  read as flags, and a sharded run refuses the shared in-place update.
+- Test preloads: a worker that spawns no child skips process-table polling,
+  the teardown reap still runs once for an unrecorded launch, and applying a
+  Bun shell template no longer starts it.
+- `.config/change-areas.yaml`: narrower `ownTests` areas and pruned
+  `site-sources` entries.

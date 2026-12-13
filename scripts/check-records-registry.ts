@@ -45,7 +45,7 @@ import { cli } from "../lib/cli.ts";
 import { readRegularFile, repoFiles } from "../lib/files.ts";
 import { parseSync } from "oxc-parser";
 import { type AstNode, isNode } from "./check-throws.ts";
-import { sqlTables, sqlTablesAsync } from "./records-sql.ts";
+import { sqlTables } from "./records-sql.ts";
 import {
   couldNotCheck,
   type Finding,
@@ -213,11 +213,8 @@ function drizzleTables(
   return found;
 }
 
-function collectNamed(
-  path: string,
-  text: string,
-  sql: Array<{ name: string | null; line: number }>,
-): Named[] {
+/** The markers, families and tables one file names. */
+export function namedIn(path: string, text: string): Named[] {
   const consts = constants(text);
   const family = path.startsWith(STATE_LIBRARY);
   const lines = text.split("\n");
@@ -237,7 +234,10 @@ function collectNamed(
       })),
     ];
   });
-  for (const { name, line } of [...sql, ...drizzleTables(path, text)]) {
+  for (const { name, line } of [
+    ...sqlTables(text),
+    ...drizzleTables(path, text),
+  ]) {
     named.push({
       what: "table",
       text: name ?? "unclassified table declaration",
@@ -247,15 +247,6 @@ function collectNamed(
     });
   }
   return named;
-}
-
-/** The markers, families and tables one file names. */
-export function namedIn(path: string, text: string): Named[] {
-  return collectNamed(path, text, sqlTables(text));
-}
-
-async function namedInAsync(path: string, text: string): Promise<Named[]> {
-  return collectNamed(path, text, await sqlTablesAsync(text));
 }
 
 /** Whether marker text `text` opens with `marker`, the next character unable to continue a name. */
@@ -419,7 +410,7 @@ export function findings(
   ];
 }
 
-export async function checkRecordsRegistry(root = "."): Promise<number> {
+export function checkRecordsRegistry(root = "."): number {
   if (
     !existsSync(join(root, "plugin")) ||
     !statSync(join(root, "plugin")).isDirectory()
@@ -433,30 +424,12 @@ export async function checkRecordsRegistry(root = "."): Promise<number> {
   } catch (error) {
     return couldNotCheck(RULE, reason(error));
   }
-  const contents: Array<[string, string]> = [];
+  const named: Named[] = [];
   for (const path of paths) {
     try {
-      contents.push([path, readRegularFile(join(root, path))]);
+      named.push(...namedIn(path, readRegularFile(join(root, path))));
     } catch (error) {
       return couldNotCheck(RULE, `${path}: ${reason(error)}`);
-    }
-  }
-  const named: Named[] = [];
-  const BATCH = 64;
-  for (let i = 0; i < contents.length; i += BATCH) {
-    const slice = contents.slice(i, i + BATCH);
-    const settled = await Promise.all(
-      slice.map(async ([path, text]) => {
-        try {
-          return { ok: true as const, items: await namedInAsync(path, text) };
-        } catch (error) {
-          return { ok: false as const, message: `${path}: ${reason(error)}` };
-        }
-      }),
-    );
-    for (const entry of settled) {
-      if (!entry.ok) return couldNotCheck(RULE, entry.message);
-      named.push(...entry.items);
     }
   }
   const found = findings(root, named);

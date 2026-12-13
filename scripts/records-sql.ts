@@ -4,11 +4,7 @@
  * locations preserved. SQL comments and quoted values cannot start declarations.
  * This does not evaluate expressions or assemble SQL from separate strings.
  */
-import {
-  sourceLiterals,
-  sourceLiteralsAsync,
-  type SqlSource,
-} from "./records-source.ts";
+import { sourceLiterals, type SqlSource } from "./records-source.ts";
 
 interface Token {
   text: string;
@@ -83,23 +79,11 @@ function literalName(tokens: Tokens): string | null {
   return is(end, "(") || is(end, "AS") || is(end, "USING") ? name.text : null;
 }
 
-const CREATE_RE = /create/i;
-const TABLE_RE = /table/i;
-const mayCreateTable = (text: string): boolean =>
-  CREATE_RE.test(text) && TABLE_RE.test(text);
-
 /** A recognized header always produces either a literal name or a null name. */
 export function sqlTables(
   source: string,
 ): { name: string | null; line: number }[] {
-  return sourceLiterals(source, mayCreateTable).flatMap(tablesIn);
-}
-
-/** Async multi-threaded twin of `sqlTables`. */
-export async function sqlTablesAsync(
-  source: string,
-): Promise<{ name: string | null; line: number }[]> {
-  return (await sourceLiteralsAsync(source, mayCreateTable)).flatMap(tablesIn);
+  return sourceLiterals(source).flatMap(tablesIn);
 }
 
 function tablesIn(sql: SqlSource): { name: string | null; line: number }[] {

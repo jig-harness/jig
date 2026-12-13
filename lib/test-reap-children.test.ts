@@ -722,19 +722,20 @@ test("a test process that spawns no children skips idle process-table polling", 
   writeFileSync(
     probe,
     `import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+const stats = () => globalThis[Symbol.for("jig.test-reap.stats")]();
 test("runs pure JS past the capture interval without polling ps", async () => {
   await Bun.sleep(2_300);
-  const stats = globalThis[Symbol.for("jig.test-reap.stats")]();
-  writeFileSync(${JSON.stringify(statsFile)}, JSON.stringify(stats));
-  expect(stats.hasSpawned).toBe(false);
-  expect(stats.captureCalls).toBe(0);
+  expect(stats().hasSpawned).toBe(false);
+  expect(stats().captureCalls).toBe(0);
 }, 15_000);
 `,
   );
   try {
+    // JIG_TEST_REAP_STATS makes the preload write the final telemetry from
+    // its teardown reap, so the test observes that read rather than assuming it.
     const run = Bun.spawnSync([process.execPath, "test", probe], {
       cwd: root,
+      env: { ...process.env, JIG_TEST_REAP_STATS: statsFile },
       stdout: "pipe",
       stderr: "pipe",
       timeout: 30_000,
@@ -743,8 +744,14 @@ test("runs pure JS past the capture interval without polling ps", async () => {
     const stats = JSON.parse(readFileSync(statsFile, "utf8")) as {
       hasSpawned: boolean;
       captureCalls: number;
+      reapCalls: number;
     };
-    expect(stats).toMatchObject({ hasSpawned: false, captureCalls: 0 });
+    // No idle polling, and exactly the one teardown read every worker makes.
+    expect(stats).toMatchObject({
+      hasSpawned: false,
+      captureCalls: 0,
+      reapCalls: 1,
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

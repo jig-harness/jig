@@ -32,6 +32,7 @@ import {
   PLUGIN_DIR,
   writeWorkingArtifact,
 } from "../tools/plugin/artifact.ts";
+import { spawnSync } from "../plugin/shared/guarded-git-spawn.ts";
 
 const RULE = "plugin-as-installed";
 
@@ -199,35 +200,30 @@ function resolvesInside(out: string, path: string, target: string): boolean {
   );
 }
 
-/** Locate `claude` on the effective PATH; null when absent. */
-function claudeExecutable(
-  env: Record<string, string | undefined>,
-): string | null {
-  return Bun.which("claude", { PATH: env.PATH ?? "" });
+/** Whether `claude` runs here; only a missing executable means it does not. */
+function claudeAvailable(): boolean {
+  const result = spawnSync("claude", ["--version"], {
+    env: gitEnv(),
+    timeout: 60_000,
+  });
+  return (result.error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT";
 }
 
-/** Run `claude plugin validate --strict` on `target` asynchronously; a finding when it fails. */
-async function validate(
-  claude: string,
-  target: string,
-  shown: string,
-): Promise<Finding | null> {
-  const child = Bun.spawn([claude, "plugin", "validate", "--strict", target], {
-    env: gitEnv(),
-    stdout: "pipe",
-    stderr: "pipe",
-    stdin: "ignore",
-    timeout: 120_000,
-  });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code === 0) return null;
+/** Run `claude plugin validate --strict` on `target`; a finding when it fails. */
+function validate(target: string, shown: string): Finding | null {
+  const result = spawnSync(
+    "claude",
+    ["plugin", "validate", "--strict", target],
+    {
+      env: gitEnv(),
+      timeout: 120_000,
+    },
+  );
+  if (result.error) throw result.error;
+  if (result.status === 0) return null;
   return finding(
     shown,
-    `claude plugin validate --strict fails as installed:\n${(stdout + stderr).trim()}`,
+    `claude plugin validate --strict fails as installed:\n${(result.stdout + result.stderr).trim()}`,
     "fix what the validator names; a file only development needs belongs in __tests__/ or is left out by tools/plugin/artifact.ts",
   );
 }
@@ -251,26 +247,20 @@ function readFiles(out: string): Record<string, Json> | string {
 
 /**
  * Claude Code's validator over the artifact: its marketplace (which validates
- * the plugin it lists) and its plugin, run concurrently. Null when `claude` is
- * not here.
+ * the plugin it lists) and its plugin. Null when `claude` is not here.
  */
-async function validatorFindings(
-  out: string,
-  env: Record<string, string | undefined>,
-): Promise<Finding[] | null> {
-  const claude = claudeExecutable(env);
-  if (claude === null) return null;
-  const results = await Promise.all([
-    validate(claude, out, CLAUDE_MARKETPLACE),
-    validate(claude, join(out, PLUGIN_DIR), PLUGIN_DIR),
-  ]);
-  return results.filter((found): found is Finding => found !== null);
+function validatorFindings(out: string): Finding[] | null {
+  if (!claudeAvailable()) return null;
+  return [
+    validate(out, CLAUDE_MARKETPLACE),
+    validate(join(out, PLUGIN_DIR), PLUGIN_DIR),
+  ].filter((found): found is Finding => found !== null);
 }
 
-export async function checkPlugin(
+export function checkPlugin(
   root = ".",
   env: Record<string, string | undefined> = process.env,
-): Promise<number> {
+): number {
   const out = mkdtempSync(join(tmpdir(), "jig-plugin-artifact-"));
   try {
     let written: string[];
@@ -285,7 +275,7 @@ export async function checkPlugin(
     }
     const files = readFiles(out);
     if (typeof files === "string") return couldNotCheck(RULE, files, env);
-    const validated = await validatorFindings(out, env);
+    const validated = validatorFindings(out);
     if (validated === null && env.JIG_REQUIRE_CLAUDE === "1")
       return couldNotCheck(
         RULE,

@@ -1,23 +1,13 @@
-// Fast-path and concurrent measurement helpers for ratchet.ts:
-// - short-circuit when mergeBase === HEAD and the working tree is clean;
-// - detect whether any tracked config or support path changed since mergeBase
-//   so measureOwn can be skipped when copyHeadConfiguration would be a no-op;
+// Concurrent measurement helpers for ratchet.ts:
 // - share one file listing and file-text cache across file-lines/grep counters;
-// - run subprocess counters concurrently with bounded concurrency and optional
-//   HEAD output cache reuse from an outer gate runner.
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+// - run subprocess counters concurrently with bounded concurrency and a
+//   per-command deadline, stopping the pool at the first fatal failure so
+//   every active worker settles before the caller cleans up.
+import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
-import { isRecord } from "../../../../plugin/shared/guards.ts";
+import { timeoutSec } from "../../../../lib/bounded-shell.ts";
 import { LEAKY_GIT_ENV } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import { readable } from "./ratchet-common.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
@@ -29,26 +19,19 @@ import type {
   RatchetConfig,
 } from "./ratchet-types.ts";
 
-export const HEAD_CACHE_ENV = "JIG_RATCHET_HEAD_CACHE";
-export const EXPORT_HEAD_ENV = "JIG_RATCHET_EXPORT_HEAD";
-
 export interface CommandResult {
   code: number;
   stdout: string;
   stderr: string;
 }
 
-export interface HeadCacheEntry {
-  format: Counter["format"];
-  command: string[];
-  code: number;
-  stdout: string;
-  stderr?: string;
-}
-
 export type ParseBiomeFn = (stdout: string) => Measured;
 export type ParseTscFn = (stdout: string) => Counts;
 export type GitQueryFn = (args: string[], cwd: string) => string | undefined;
+
+const POSIX = process.platform !== "win32";
+/** How long a terminated command's descendants may take to exit, in ms. */
+const GRACE_MS = 2_000;
 
 export function cleanEnv(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -66,7 +49,29 @@ function resolveBin(name: string, cwd: string): string {
   return Bun.which(name, { PATH: path }) ?? name;
 }
 
-/** Run `cmd` asynchronously in `cwd`, keeping node_modules/.bin first on PATH. */
+/** End the process tree `pid` leads: its group on POSIX, the process elsewhere. */
+function killTree(pid: number, signal: NodeJS.Signals): void {
+  if (POSIX) {
+    try {
+      process.kill(-pid, signal);
+      return;
+    } catch {
+      // Already gone; fall through to the single-process kill.
+    }
+  }
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // Already gone.
+  }
+}
+
+/**
+ * Run `cmd` asynchronously in `cwd`, keeping node_modules/.bin first on PATH.
+ * The command and its descendants are ended when `JIG_COMMAND_TIMEOUT_SEC`
+ * passes, so an exited leader whose descendant holds a descriptor cannot keep
+ * the await pending.
+ */
 export async function runAsync(
   cmd: string[],
   cwd: string,
@@ -77,43 +82,28 @@ export async function runAsync(
     cwd,
     env: { ...cleanEnv(), ...extraEnv },
     stdin: "ignore",
+    detached: POSIX,
     stdout: "pipe",
     stderr: "pipe",
   });
+  let timedOut = false;
+  let escalate: ReturnType<typeof setTimeout> | undefined;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killTree(child.pid, "SIGTERM");
+    escalate = setTimeout(() => killTree(child.pid, "SIGKILL"), GRACE_MS);
+  }, timeoutSec() * 1000);
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
   ]);
+  killTree(child.pid, "SIGKILL");
+  clearTimeout(timer);
+  if (escalate) clearTimeout(escalate);
+  if (timedOut)
+    throw new CountsError(`${cmd.join(" ")} timed out after ${timeoutSec()}s`);
   return { code, stdout, stderr };
-}
-
-function isInsideRoot(root: string, filePath: string): boolean {
-  const rel = relative(resolve(root), resolve(filePath));
-  return rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep);
-}
-
-/**
- * True when HEAD equals `mergeBase`, no merge is in progress, the working tree
- * has no tracked or untracked changes, and the wiring config lives inside `root`.
- * In that state the working tree is byte-for-byte identical to `mergeBase`.
- */
-export function canShortCircuitSameTree(
-  root: string,
-  mergeBase: string,
-  configPath: string,
-  git: GitQueryFn,
-): boolean {
-  if (!isInsideRoot(root, configPath)) return false;
-  if (git(["rev-parse", "-q", "--verify", "MERGE_HEAD"], root) !== undefined)
-    return false;
-  const head = git(["rev-parse", "HEAD"], root);
-  if (head !== mergeBase) return false;
-  const status = git(
-    ["status", "--porcelain", "--untracked-files=normal"],
-    root,
-  );
-  return status === "";
 }
 
 /** Give `tree` the head's configuration and support files. */
@@ -131,75 +121,6 @@ export function copyHeadConfiguration(
     if (!existsSync(join(root, p))) continue;
     mkdirSync(dirname(join(tree, p)), { recursive: true });
     cpSync(join(root, p), join(tree, p), { recursive: true });
-  }
-}
-
-/**
- * True when any path copied by `copyHeadConfiguration` (`configs` or `support`)
- * differs between `mergeBase` and the working tree, or has an untracked file
- * under it. Fails closed (`true`) when git cannot answer.
- */
-export function configOrSupportChanged(
-  root: string,
-  mergeBase: string,
-  config: RatchetConfig,
-  git: GitQueryFn,
-): boolean {
-  const paths = [
-    ...config.configs.map((c) => c.path),
-    ...(config.support ?? []),
-  ];
-  if (paths.length === 0) return false;
-  const diff = git(["diff", "--name-only", mergeBase, "--", ...paths], root);
-  if (diff === undefined || diff !== "") return true;
-  const untracked = git(
-    ["ls-files", "--others", "--exclude-standard", "--", ...paths],
-    root,
-  );
-  return untracked === undefined || untracked !== "";
-}
-
-/**
- * Counters that `measureOwn` needs to run when configs or support files
- * changed. `grep` findings are ignored by `measuredLoosenings`, and
- * `file-lines` depends only on the ratchet wiring itself (checked by
- * `wiringLoosenings`), never on config or support files.
- */
-export function ownMeasurementCounters(counters: Counter[]): Counter[] {
-  return counters.filter(
-    (c) => c.format !== "grep" && c.format !== "file-lines",
-  );
-}
-
-function readCachedCommand(
-  cacheDir: string | undefined,
-  counter: Extract<Counter, { command: string[] }>,
-): CommandResult | null {
-  if (!cacheDir) return null;
-  const file = join(cacheDir, `${counter.name}.json`);
-  if (!existsSync(file)) return null;
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (
-      !isRecord(parsed) ||
-      parsed.format !== counter.format ||
-      typeof parsed.stdout !== "string" ||
-      typeof parsed.code !== "number" ||
-      JSON.stringify(parsed.command) !== JSON.stringify(counter.command)
-    ) {
-      return null;
-    }
-    return {
-      code: parsed.code,
-      stdout: parsed.stdout,
-      stderr: typeof parsed.stderr === "string" ? parsed.stderr : "",
-    };
-  } catch (error) {
-    swallow(
-      error,
-      "unreadable ratchet head cache entry; falling back to direct measurement",
-    );
-    return null;
   }
 }
 
@@ -236,14 +157,16 @@ function addCount(counts: Counts, rule: string, file: string, n: number): void {
   counts.set(rule, files);
 }
 
-function cachedReadable(
+/** A file's text, cached including its absence, so an unreadable file stays distinct from an empty one. */
+export type TextCache = Map<string, string | undefined>;
+
+export function readCachedText(
   tree: string,
   file: string,
-  cache: Map<string, string>,
-): string {
-  const existing = cache.get(file);
-  if (existing !== undefined) return existing;
-  const text = readable(tree, file) ?? "";
+  cache: TextCache,
+): string | undefined {
+  if (cache.has(file)) return cache.get(file);
+  const text = readable(tree, file);
   cache.set(file, text);
   return text;
 }
@@ -253,7 +176,7 @@ export function grepCountsWithCache(
   listed: string[],
   patterns: Record<string, string>,
   files: string | undefined,
-  textCache: Map<string, string>,
+  textCache: TextCache,
 ): Counts {
   const counts: Counts = new Map();
   const res = Object.entries(patterns).map(
@@ -268,7 +191,7 @@ export function grepCountsWithCache(
       file.startsWith("node_modules/")
     )
       continue;
-    const text = cachedReadable(tree, file, textCache);
+    const text = readCachedText(tree, file, textCache) ?? "";
     for (const [rule, re] of res) {
       const n = text.match(re)?.length ?? 0;
       if (n) addCount(counts, rule, file, n);
@@ -282,10 +205,12 @@ function measureLocalCounter(
   c: Extract<Counter, { format: "file-lines" | "grep" }>,
   historical: boolean,
   getListed: () => string[],
-  textCache: Map<string, string>,
+  textCache: TextCache,
 ): Measured {
   if (c.format === "file-lines") {
-    const counts = fileLineCounts(tree, getListed(), c, historical);
+    const counts = fileLineCounts(tree, getListed(), c, historical, (file) =>
+      readCachedText(tree, file, textCache),
+    );
     return { ratcheted: counts, all: counts };
   }
   const counts = grepCountsWithCache(
@@ -298,57 +223,9 @@ function measureLocalCounter(
   return { ratcheted: counts, all: counts };
 }
 
-function exportCommandResult(
-  exportDir: string | undefined,
-  c: Extract<Counter, { command: string[] }>,
-  r: CommandResult,
-): void {
-  if (!exportDir) return;
-  const target = join(exportDir, `${c.name}.json`);
-  const tmp = `${target}.${process.pid}.tmp`;
-  try {
-    writeFileSync(
-      tmp,
-      JSON.stringify({
-        format: c.format,
-        command: c.command,
-        code: r.code,
-        stdout: r.stdout,
-        stderr: r.stderr,
-      }),
-    );
-    renameSync(tmp, target);
-  } catch (error) {
-    swallow(error, "could not export ratchet head counter result");
-  }
-}
-
-async function measureCommandCounter(
-  tree: string,
-  c: Extract<Counter, { command: string[] }>,
-  historical: boolean,
-  headCacheDir: string | undefined,
-  exportHeadDir: string | undefined,
-  parseBiome: ParseBiomeFn,
-  parseTsc: ParseTscFn,
-): Promise<Measured> {
-  const cached = historical ? null : readCachedCommand(headCacheDir, c);
-  const result =
-    cached ??
-    (await runAsync(
-      c.command,
-      tree,
-      c.format === "json" && historical ? { RATCHET_HISTORICAL: "1" } : {},
-    ));
-  if (!historical) exportCommandResult(exportHeadDir, c, result);
-  return interpretCommandResult(c, result, parseBiome, parseTsc);
-}
-
 interface MeasureTreeOptions {
   historical: boolean;
   catchErrors: boolean;
-  headCacheDir?: string | undefined;
-  exportHeadDir?: string | undefined;
   listedFiles: (tree: string) => string[];
   parseBiome: ParseBiomeFn;
   parseTsc: ParseTscFn;
@@ -369,32 +246,40 @@ async function runCommandPool(
     Math.min(4, availableParallelism(), counters.length),
   );
   let nextIndex = 0;
+  let failure: Error | undefined;
   const worker = async (): Promise<void> => {
     while (nextIndex < counters.length) {
+      // A fatal failure stops scheduling new work, and every active worker
+      // settles before the caller cleans up the tree.
+      if (!opts.catchErrors && failure !== undefined) return;
       const counter = counters[nextIndex++] as CommandCounter;
       try {
         results.set(
           counter.name,
-          await measureCommandCounter(
-            tree,
-            counter,
-            opts.historical,
-            opts.headCacheDir,
-            opts.exportHeadDir,
-            opts.parseBiome,
-            opts.parseTsc,
-          ),
+          await measureCommandCounter(tree, counter, opts),
         );
       } catch (error) {
-        if (!opts.catchErrors) throw error;
-        results.set(
-          counter.name,
-          error instanceof Error ? error : new Error(String(error)),
-        );
+        const reason =
+          error instanceof Error ? error : new Error(String(error));
+        if (opts.catchErrors) results.set(counter.name, reason);
+        else failure ??= reason;
       }
     }
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
+  if (failure !== undefined) throw failure;
+}
+
+function measureCommandCounter(
+  tree: string,
+  c: CommandCounter,
+  opts: MeasureTreeOptions,
+): Promise<Measured> {
+  return runAsync(
+    c.command,
+    tree,
+    c.format === "json" && opts.historical ? { RATCHET_HISTORICAL: "1" } : {},
+  ).then((r) => interpretCommandResult(c, r, opts.parseBiome, opts.parseTsc));
 }
 
 function runLocalCounters(
@@ -406,7 +291,7 @@ function runLocalCounters(
   if (counters.length === 0) return;
   const listed = opts.listedFiles(tree);
   const getListed = () => listed;
-  const textCache = new Map<string, string>();
+  const textCache: TextCache = new Map();
   for (const counter of counters) {
     try {
       results.set(
@@ -433,7 +318,7 @@ function runLocalCounters(
  * Measure all counters for `tree` concurrently (bounded pool for subprocess
  * counters, shared `git ls-files` and text cache for local file-lines/grep
  * counters). When `catchErrors` is true (used by `measureOwn`), per-counter
- * failures are stored as `Error` values instead of throwing.
+ * failures are stored as `Error` values instead of stopping the pool.
  */
 export async function measureTreeAsync(
   tree: string,

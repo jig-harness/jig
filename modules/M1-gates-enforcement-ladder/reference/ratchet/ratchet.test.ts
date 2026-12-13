@@ -1,7 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { HEAD_CACHE_ENV, ownMeasurementCounters } from "./ratchet-fast.ts";
 import {
   biome,
   biomeCounter,
@@ -9,7 +6,6 @@ import {
   expectApproved,
   gate,
   repo,
-  scratch,
   sh,
   todoCounter,
   tsconfig,
@@ -714,145 +710,6 @@ describe("loosening the configuration", () => {
         "LOOSENED with a Ratchet-Loosen trailer: types TS6133",
       );
       expect(code).toBe(0);
-    });
-  });
-
-  describe("fast paths and deduplication", () => {
-    function countingRepo(
-      extraFiles: Record<string, string> = {},
-      support: string[] = ["count.ts"],
-    ) {
-      const logDir = scratch("ratchet-invocations-");
-      const logFile = join(logDir, "calls.log");
-      const script = [
-        'import { appendFileSync } from "node:fs";',
-        `appendFileSync(${JSON.stringify(logFile)}, \`\${process.env.RATCHET_HISTORICAL === "1" ? "base" : "head"}\\n\`);`,
-        'console.log(JSON.stringify({ counts: { rule: { "a.ts": 1 } } }));',
-        "",
-      ].join("\n");
-      const wiring = {
-        ...defaultWiring,
-        counters: [
-          todoCounter,
-          {
-            name: "counted",
-            format: "json",
-            command: [process.execPath, "count.ts"],
-          },
-        ],
-        support,
-      };
-      const r = repo(
-        {
-          "a.ts": "export const a = 1;\n",
-          "biome.json": biome("error"),
-          "tsconfig.json": tsconfig({ noUnusedLocals: true }),
-          "count.ts": script,
-          ...extraFiles,
-        },
-        wiring,
-      );
-      const calls = () => {
-        try {
-          return readFileSync(logFile, "utf8")
-            .trim()
-            .split("\n")
-            .filter(Boolean);
-        } catch {
-          return [];
-        }
-      };
-      return { r, logDir, logFile, calls };
-    }
-
-    test("short-circuits base comparison when mergeBase === HEAD and tree is clean, but still measures dirty trees", () => {
-      const { r, calls } = countingRepo();
-      expect(r.ratchet().code).toBe(0);
-      expect(calls()).toEqual(["head"]);
-
-      // An uncommitted change at mergeBase === HEAD must NOT short-circuit.
-      r.write("a.ts", "// TODO added locally\n");
-      const dirty = r.ratchet();
-      expect(dirty.code).toBe(1);
-      expect(dirty.out).toContain("todo todo: 0 → 1");
-    });
-
-    test("skips measureOwn when no tracked config or support path changed, and runs it when one did", () => {
-      const { r, calls } = countingRepo();
-      r.write("a.ts", "export const a = 2;\n");
-      r.commit("code-only change");
-      expect(r.ratchet().code).toBe(0);
-      // Only head + base under head config (2 runs instead of 3).
-      expect(calls()).toEqual(["head", "base"]);
-
-      // Modifying a config file triggers measureOwn as well (3 runs).
-      r.write(
-        "tsconfig.json",
-        tsconfig({ noUnusedLocals: true, noUnusedParameters: true }),
-      );
-      r.commit("touch tsconfig");
-      const before = calls().length;
-      expect(r.ratchet().code).toBe(0);
-      expect(calls().slice(before)).toEqual(["head", "base", "base"]);
-    });
-
-    test("omits grep and file-lines counters from measureOwn", () => {
-      const counters = [
-        {
-          name: "source-size",
-          format: "file-lines" as const,
-          limit: 1000,
-          files: "\\.ts$",
-        },
-        {
-          name: "suppressions",
-          format: "grep" as const,
-          files: "\\.ts$",
-          patterns: { todo: "TODO" },
-        },
-        {
-          name: "biome",
-          format: "biome-json" as const,
-          command: ["biome", "lint", "--reporter=json", "."],
-        },
-        {
-          name: "voice",
-          format: "json" as const,
-          command: ["bun", "scripts/check-voice.ts", "--json"],
-        },
-      ];
-      expect(ownMeasurementCounters(counters).map((c) => c.name)).toEqual([
-        "biome",
-        "voice",
-      ]);
-    });
-
-    test("reuses valid HEAD output from JIG_RATCHET_HEAD_CACHE without re-running the counter", () => {
-      const { r, logDir, calls } = countingRepo();
-      writeFileSync(
-        join(logDir, "counted.json"),
-        JSON.stringify({
-          format: "json",
-          command: [process.execPath, "count.ts"],
-          code: 0,
-          stdout: JSON.stringify({ counts: { rule: { "a.ts": 1 } } }),
-        }),
-      );
-      expect(r.ratchet({ [HEAD_CACHE_ENV]: logDir }).code).toBe(0);
-      expect(calls()).toEqual([]);
-
-      // Mismatched command in cache is ignored and falls back to live run.
-      writeFileSync(
-        join(logDir, "counted.json"),
-        JSON.stringify({
-          format: "json",
-          command: [process.execPath, "other.ts"],
-          code: 0,
-          stdout: JSON.stringify({ counts: {} }),
-        }),
-      );
-      expect(r.ratchet({ [HEAD_CACHE_ENV]: logDir }).code).toBe(0);
-      expect(calls()).toEqual(["head"]);
     });
   });
 });

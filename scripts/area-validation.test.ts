@@ -461,3 +461,17 @@ test("Jig's catalog is refused when an own-tests command takes another shape", (
     "gc: validation.ownTests must be",
   );
 });
+
+test("Jig's catalog keeps the review-risk generated check the gate set no longer runs directly", () => {
+  // `gates` relies on check-generated-files to run this check, so the catalog
+  // must keep the exact output and command that bind it.
+  const doc = readCatalog(join(root, CATALOG)) as Document;
+  expect(doc.areas["review-config"]?.generated).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        outputs: [".config/ai-review.yaml"],
+        check: "bun scripts/review-risk.ts --check",
+      }),
+    ]),
+  );
+});
