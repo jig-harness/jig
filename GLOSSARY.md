@@ -9,6 +9,12 @@ make, use the entry's term instead.
 
 ## Core ideas
 
+<a id="watermark"></a>
+
+- **Watermark** — a deterministic digest of the exact scope and state a
+  decision examined. A reader compares it with freshly derived inputs to tell
+  whether a later change makes that decision stale.
+
 <a id="occurrence-identity"></a>
 
 - **Occurrence identity** — the stable identifier for one specific need for

@@ -90,7 +90,7 @@ where no dispatcher runs:
 | Capability | On a dispatcher host | Without a dispatcher |
 | --- | --- | --- |
 | Child execution | `jig dispatch` admits ready children in parallel (`tracker.ts start <epic>` or served assignment), batches eligible small items, monitors drives, and launches follow-ups | `/jig:do-epic` reads ready children through `select_execution_issue.ts` and batch candidates through `plugin/skills/work-batch/scripts/candidates.ts "<EPIC>"`, guides local single-child `/jig:do-item` or `/jig:work-batch` runs, hands merges to the person, runs `/jig:followup`, and points to `jig dispatch` for parallel unattended execution |
-| Epic state view | `jig ask --epic <KEY>` joins live tracker state with the local `LineSnapshot` (sessions, queue, needs, ready-to-merge, idle slots) | `jig ask --epic <KEY>` returns the live tracker, execution-plan, and acceptance-verdict state with `dispatcher: null` and an explicit `unread` note explaining that no local line snapshot exists |
+| Epic state view | `jig ask --epic <KEY>` joins live tracker state with the local `LineSnapshot` (sessions, queue, needs, ready-to-merge, idle slots) | `jig ask --epic <KEY>` returns the live tracker, execution-plan, and acceptance-verdict state with `dispatcher: { available: false, reason }` and an explicit `unread` note explaining that no local line snapshot exists |
 | Acceptance trigger | The owner host's dispatcher tick detects finished-but-open and tail-only epics and launches a fresh headless `/jig:accept-epic` pass (or raises a need if the stage is off) | `reconcile_parent_status.ts` and `/jig:followup` direct the person (or `/jig:do-epic`) to run `/jig:accept-epic <KEY>` once children settle |
 | Closure | Wave 1: a framed need — a dispatcher wait card carrying structured options a person answers in one command or click — hands closure to a person via `/jig:do-epic` or `epic-sweep.ts`. Post-item-40 opt-in: deterministic tick auto-close on clean `ACCEPT` once pass credentials are isolated | Person confirms closure via `/jig:do-epic` or `epic-sweep.ts` |
 
@@ -140,11 +140,13 @@ every child sorted by normalized key, where each entry carries:
 - `disposition` is `epicChildDisposition`'s classification (`completed`,
   `abandoned`, `person-check`, `extractable-tail`, `incomplete`).
 - `terminalRef` pairs the terminal category with the child's immutable
-  completion/close timestamp when the tracker supplies one (fetched in batch
-  via `issuesByKeys` / `poolIssues`), or its canonical state name otherwise.
-  Adding a child, removing a child, reopening a closed child, re-closing a
-  reopened child, or changing a tail's disposition changes `childWatermark`;
-  commenting on a closed child leaves it unchanged.
+  completion/close timestamp, fetched in batch via `issuesByKeys` /
+  `poolIssues`. A tracker that cannot supply a reliable transition generation
+  for a terminal child cannot produce a fresh acceptance verdict: it fails
+  closed rather than substituting a state name that cannot distinguish a
+  reopen-and-reclose cycle. Adding a child, removing a child, reopening a
+  closed child, re-closing a reopened child, or changing a tail's disposition
+  changes `childWatermark`; commenting on a closed child leaves it unchanged.
 
 `epicDescHash` is the SHA-256 hash of the epic's normalized description (line
 endings normalized, trailing whitespace trimmed), so edits to the epic's goal
@@ -159,11 +161,11 @@ matching `commentTimes` in
 
 - A verdict comment with an unreadable timestamp or with `editedAt < createdAt`
   is rejected as invalid (never silently accepted).
-- A verdict comment's effective ordering time is `editedAt ?? createdAt`. If a
-  comment carrying `epic-acceptance-meta` was edited after its envelope's `at`
-  timestamp, `newestEpicAcceptance` rejects the envelope as tampered/stale so
-  an in-place edit can neither backdate nor silently rewrite a recorded
-  verdict.
+- A verdict comment's effective ordering time is `editedAt ?? createdAt`. Any
+  comment carrying `epic-acceptance-meta` whose tracker-owned `editedAt` is
+  present is rejected as tampered/stale; the envelope's `at` is descriptive
+  only and never supplies an edit boundary. An in-place edit therefore cannot
+  backdate or silently rewrite a recorded verdict.
 
 ### The acceptance stage: `/jig:accept-epic`
 
@@ -230,12 +232,14 @@ Because of that boundary:
 
 - **`/jig:accept-epic` never closes the epic**, never moves tails, and never
   files gap sub-issues.
-- **Wave 1 ships human-confirmed closure only.** On every host in Wave 1, a
+- **Wave 1 ships operator-mediated closure only.** On every host in Wave 1, a
   verified `ACCEPT` or `ACCEPT-WITH-FOLLOWUPS` verdict surfaces one framed need
   (`cause: "epic-acceptance-ready"`) naming the verdict, its report link, any
-  tails to extract, and deterministic plan/roadmap status. A person confirms
-  closure through `/jig:do-epic` or `epic-sweep.ts`. No headless pass verdict
-  triggers automatic closure under a shared login.
+  tails to extract, and deterministic plan/roadmap status. A person initiates
+  closure through `/jig:do-epic` or `epic-sweep.ts`. This is a process control,
+  not a cryptographic human boundary: under a shared login a headless pass can
+  forge the same comment, so no Wave 1 script may treat that comment as proof
+  of personhood or trigger automatic closure from it.
 - **Opt-in deterministic `epic-close` is gated on plan item 40.** Once item 40
   isolates pass credentials (so a headless acceptance pass uses a distinct
   credential that cannot forge a person's sign-off, or closure reads an
@@ -280,13 +284,15 @@ bun epic-sweep.ts --close-accepted --epic "<KEY>" --input "<scope.json>" --reply
 ```
 
 - `--close-accepted` reads the epic fresh through `epic-sweep-tracker.ts`,
-  verifies a write-permission-checked, unedited `ACCEPT` or
-  `ACCEPT-WITH-FOLLOWUPS` verdict (never `REJECT`) whose
-  `epic-acceptance-meta` matches the current `epicDescHash` and
-  `childWatermark`, verifies that `<comment-url>` is a write-verified person's
-  confirmation naming the epic and verdict comment URL, verifies plan/roadmap
-  removal on the fetched integration branch, extracts any tails and posts
-  operator steps idempotently, and transitions the epic to `done`.
+  verifies an unedited `ACCEPT` verdict (never `REJECT` or
+  `ACCEPT-WITH-FOLLOWUPS`) whose `epic-acceptance-meta` matches the current
+  `epicDescHash` and `childWatermark`, verifies that `<comment-url>` is an
+  operator confirmation bound to the exact scope-input digest, epic, verdict
+  comment URL, extracted-tail list, and operator-step list, verifies
+  plan/roadmap removal on the fetched integration branch, then extracts those
+  bound tails, posts those bound steps idempotently, and transitions the epic
+  to `done`. The shared-login confirmation remains process evidence only;
+  item 40 is required before it can be treated as a human attestation.
 - The existing `--propose` / `--accept` sweep (`<!-- jig:epic-waiver -->`)
   stays intact for multi-epic human waivers when nobody ran an acceptance
   review; a waiver never overrides a `REJECT` verdict.
@@ -317,9 +323,12 @@ bun epic-sweep.ts --close-accepted --epic "<KEY>" --input "<scope.json>" --reply
   `epic-accept-request` (registered in `registry-forge.ts`) bound to the epic's
   current `childWatermark` and `epicDescHash`. On the next tick, the owner host
   verifies the requester's repository write permission and launches one
-  `epic-accept` pass even if a `REJECT` or prior verdict already exists for
-  that watermark. Without such a request, the dispatcher never re-runs after a
-  verdict until `childWatermark` or `epicDescHash` moves.
+  `epic-accept` pass even if a `REJECT`, `ACCEPT`, or prior verdict already
+  exists for that watermark. The claim records the request comment URL it
+  consumes. A request posted while a claim is active is left unconsumed; once
+  that claim ends or expires, the next tick opens a fresh claim for it. Without
+  a newer unconsumed request, the dispatcher never re-runs after a verdict
+  until `childWatermark` or `epicDescHash` moves.
 
 ### Parent-status reconciliation (`reconcile_parent_status.ts`)
 
@@ -396,9 +405,12 @@ In `plugin/dispatch/lib/sources/served.ts`,
 - **Cached inspection and per-tick cap (`ADR-0021`).** Finished-epic comment
   and child-watermark reads are cached in `view.itemFact`
   (`plugin/dispatch/lib/sources/served-reads.ts`) keyed to the epic's
-  metadata/membership epoch, so steady ticks with unchanged epics issue zero
-  extra tracker calls. Newly changed finished epics are inspected under a
-  per-tick cap (at most 5 per tick; the rest wait for the next tick). On
+  metadata/membership epoch and the revisions of every child fact used by the
+  derived watermark. A changed child invalidates the epic-derived fact even
+  when the parent itself is unchanged, while steady ticks with unchanged
+  dependencies issue zero extra tracker calls. Newly changed finished epics are
+  inspected under a per-tick cap (at most 5 per tick; the rest wait for the next
+  tick). On
   `TrackerRateLimited` or `OutboundError`, the tick records the unread epic in
   `failedReads` / `unplaced`, launches nothing, and raises no false need.
 - **Owner-host restriction and shared tracker claim lifecycle.** Because launch
@@ -420,18 +432,21 @@ In `plugin/dispatch/lib/sources/served.ts`,
   - **Crash expiry:** an open `epic-accept-claim` with no recorded end expires
     after a bounded lease window (the pass deadline plus a grace margin), so a
     crashed host cannot permanently wedge the watermark.
-  - **Re-run supersession:** a write-verified `epic-accept-request` posted
-    after an ended or expired claim for the same watermark supersedes that
-    prior claim and opens a fresh claim window for the new pass; an active,
-    unexpired claim still blocks duplicate launches.
+  - **Re-run supersession:** every newest unconsumed write-verified
+    `epic-accept-request` for the same watermark supersedes a prior verdict.
+    The claim records its consumed request URL only after launch; a request
+    posted during an active, unexpired claim waits for that claim to settle or
+    expire, then opens a fresh claim window rather than being lost.
 - **Deterministic tick outcomes per finished epic:**
   - **Fresh, verified `ACCEPT` or `ACCEPT-WITH-FOLLOWUPS` matching current
-    watermark:** raise one framed need `epic-acceptance-ready` (`Authorize`)
+    watermark (and no newer unconsumed `epic-accept-request`):** raise one
+    framed need `epic-acceptance-ready` (`Authorize`)
     linking the report and naming tails and plan/roadmap status.
   - **Fresh, verified `REJECT` matching current watermark (and no newer
-    `epic-accept-request`):** raise one framed need `epic-acceptance-rejected`
-    (`Decide`, class `reopen-or-waive`); launch nothing until `childWatermark`,
-    `epicDescHash`, or an explicit `epic-accept-request` moves past it.
+    unconsumed `epic-accept-request`):** raise one framed need
+    `epic-acceptance-rejected` (`Decide`, class `reopen-or-waive`); launch
+    nothing until `childWatermark`, `epicDescHash`, or an explicit
+    `epic-accept-request` moves past it.
   - **No verdict, stale watermark/description, or newer `epic-accept-request`:**
     if `epic-accept` is enabled in the owner host's `repositories[].stages`,
     plan one headless `/jig:accept-epic <KEY>` launch (bounded by pass deadline
@@ -467,7 +482,8 @@ epic across the tracker and the local dispatcher.
    `readLine(dispatcherRoot())` from `plugin/dispatch/lib/line-store.ts`. Match
    the epic key and every child key against `sessions` (including batch pickups
    via `links.items` / `covers`), `queue`, `needs`, `answeredHolds`, `carried`,
-   `ready`, and `accounts` (total vs held slots and walled accounts).
+   `ready`, and `accounts` (total vs held slots and walled accounts), matching
+   every epic and child by the resolved repository plus its key.
 3. **Clean degradation without a dispatcher:** If `dispatcherRoot()` is null or
    no `LineSnapshot` exists, `jig ask --epic <KEY>` exits `0` with the full
    tracker, child census, execution-plan eligibility, and acceptance-verdict
@@ -569,10 +585,12 @@ grant as `/jig:orchestrate`:
    `jig ask --epic <KEY>` reports finished-but-open / tail-only), ensure a
    fresh-context `/jig:accept-epic <KEY>` pass runs (or read the dispatcher's
    verdict):
-   - On `ACCEPT` or `ACCEPT-WITH-FOLLOWUPS`: present the sourced report,
-     deterministic plan/roadmap removal status, and any extractable tails for
-     human confirmation; on confirmation, run
-     `epic-sweep.ts --close-accepted` to extract tails and close the epic.
+   - On `ACCEPT`: present the sourced report and deterministic plan/roadmap
+     removal status for operator-mediated closure; on confirmation, run
+     `epic-sweep.ts --close-accepted` with its content-bound scope input to
+     close the epic. On `ACCEPT-WITH-FOLLOWUPS`, settle the named tails and
+     plan/roadmap cleanup, then run a fresh acceptance pass; only its clean
+     `ACCEPT` can be closed.
    - On `REJECT`: present each unmet criterion and proposed gap sub-issues for
      the person's scope approval ([ADR-0031](../docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)),
      file approved gaps via `/jig:file-issue`, re-plan via `/jig:plan-epic`,
