@@ -11,10 +11,18 @@
  * open: no answer retires nothing.
  */
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { readFailureOf } from "./read-failures.ts";
 import type { RepoReport } from "./types.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentMs } from "../../shared/time.ts";
-import { boundAt, ended, type TickBound, within } from "./sources/bounded.ts";
+import { OutboundError } from "../../shared/outbound/failure.ts";
+import {
+  boundAt,
+  ended,
+  passedBefore,
+  type TickBound,
+  within,
+} from "./sources/bounded.ts";
 
 /** The tracker's closed state types: done, canceled or closed as a duplicate. */
 const CLOSED: ReadonlySet<string> = new Set([
@@ -42,7 +50,8 @@ export function closedReleaseItems(
     if (held !== undefined && ended(held))
       return failed(
         "refused",
-        "the tick's deadline passed before the release items were read",
+        passedBefore("the release items were read"),
+        new OutboundError("unreachable", "stopped at the tick's deadline"),
       );
     try {
       const read = open().issuesByKeys(items);
@@ -59,6 +68,7 @@ export function closedReleaseItems(
       return failed(
         "refused",
         `the release items did not read: ${error instanceof Error ? error.message : String(error)}`,
+        error,
       );
     }
   };
@@ -77,11 +87,13 @@ export function reportedClosedReads(
   return async (items, bound) => {
     const closed = await read(items, bound);
     if (closed.ok) return closed;
+    const failure = readFailureOf(closed.failure);
     report.records.push({
       record: "tracker",
       source: `${slug} release items`,
       ok: false,
       detail: `Keeping the release items' previous reading: ${closed.failure.reason}`,
+      ...(failure === undefined ? {} : { failure }),
     });
     return ok(new Set());
   };

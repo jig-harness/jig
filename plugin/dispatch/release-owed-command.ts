@@ -13,14 +13,18 @@ import {
 import { releaseTag } from "../shared/records/release-tags.ts";
 import { sameToken } from "./result.ts";
 
-/** The prefix of the release tags of the repository at `path`: its `changelog.tag_prefix`, else `v`, also when its configuration does not read. */
-function tagPrefixAt(path: string): string {
+/** The prefix of the release tags of the repository at `path`: its `changelog.tag_prefix`, else `v`; `null`, with the reason on stderr, when its configuration does not read. */
+function tagPrefixAt(path: string): string | null {
   const values = attempt(
     "unreadable",
     "the repository's configuration does not read",
     () => layeredConfig(path).values,
   );
-  return tagPrefixOf(values.ok ? values.value : {});
+  if (values.ok) return tagPrefixOf(values.value);
+  console.error(
+    `jig dispatch release-owed: ${values.failure.reason}; the release is recorded as named, and the tick matches a bare version against its prefixed tag`,
+  );
+  return null;
 }
 
 /** Reserve the release's filing, then attach the tracker item before completing the follow-up; `state`, the version's state in the tag plan, is kept for the release decision. A bare version is recorded as the tag the repository's prefix makes of it, unless it is already recorded bare. */
@@ -39,9 +43,10 @@ export function releaseOwedMain(
     return 2;
   }
   // A version already recorded bare keeps its row, which tag observation matches against the prefixed tag.
-  const tag = hasReleaseNeed(record.repo, named)
-    ? named
-    : prefixedTag(named, tagPrefixAt(record.repoPath));
+  const prefix = hasReleaseNeed(record.repo, named)
+    ? null
+    : tagPrefixAt(record.repoPath);
+  const tag = prefix === null ? named : prefixedTag(named, prefix);
   if (!releaseTag(tag) || (item !== undefined && shapeOfKey(item) === null)) {
     console.error(
       "jig dispatch release-owed: expected a release tag and, when supplied, a canonical tracker item",
