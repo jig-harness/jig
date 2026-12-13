@@ -336,9 +336,9 @@ model in an open field, stop the review and report the unsupported model.
 A failed resolution also stops the review. Before Tier 3 starts a read-only
 reviewer (a lens, a plan's design reviewer), read
 [references/worker.md](references/worker.md): where the host admits a
-`jig worker` role for the review's risk, those passes run on it, and a
-refusal (exit `3`) falls back to the ways below. A high-risk review stays
-with this session unless the host configures that role.
+`jig worker` role for the review's risk, those passes run on it (routine:
+any resolved model), and a refusal falls back to the ways below. A high-risk
+review stays with this session unless the host configures that role.
 
 **Tier 1, pattern checks (fast model when the role is unset):** run the applicable rules' patterns
 with grep or a regular expression against the files in `<effective-files>`,

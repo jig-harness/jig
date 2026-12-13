@@ -54,10 +54,11 @@ line; (c) the bug is generalizable — a class of mistake likely repeated
 elsewhere (a missing authorization or ownership filter, an off-by-one, a
 swallowed error, a missing `await`, an unparameterized query, a hidden
 dependency on the wall clock), not a typo, a single content fix or a one-off
-data regression. Spawn one explore scout using the scout role, or a fast,
-inexpensive model when that role is unset, for sibling occurrences of the same
-class before delegating. Three or fewer mechanically identical siblings: add
-them to the delegation prompt as further locations to fix in the same PR. Four
+data regression. Run one explore scout for sibling occurrences of the same
+class before delegating: on the `scout` worker role where the host admits it
+([scout-workers.md](scout-workers.md)), otherwise as a subagent using the
+scout role, or a fast, inexpensive model when that role is unset. Three or
+fewer mechanically identical siblings: add them to the delegation prompt as further locations to fix in the same PR. Four
 or more, or siblings spanning several owners or modules: **stop**, post a
 tracker comment listing them, and ask the user whether to (1) expand this
 issue's scope, (2) file the siblings as separate `pattern:<slug>` issues via
@@ -123,8 +124,10 @@ stdin) and the consumer's routing from the overlay:
 How each of these fields matches an issue (labels ignoring case, title
 keywords, path globs, first or every match) is the
 [rule matchers' chapter](../../../protocol/rule-matchers.md)'s to say. Unless
-Step 2 returned `reuse`, spawn the scouts it names using the scout role once
-item 2 has started the issue.
+Step 2 returned `reuse`, run the scouts it names once item 2 has started the
+issue: on the `scout` worker role where the host admits it
+([scout-workers.md](scout-workers.md)), otherwise as subagents using the
+scout role.
 
 **Deriving the route (`determine_route.ts`).** It prints
 `{ agent, type, tier, effort, model, runtime_model, runtime_effort, runtime, declared, fields, reasons }`:

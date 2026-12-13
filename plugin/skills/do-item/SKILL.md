@@ -68,6 +68,11 @@ leaves its model open; a failed or unsupported resolution stops the
 delegation. For pre-PR review, use the review skill's `role` subcommand in its
 base-snapshot session instead. Full rules:
 [references/pickup-intake.md § Routing delegated work](references/pickup-intake.md#routing-delegated-work).
+Before launching any read-only scout (pre-flight, bug pattern, footprint or
+`scout` mode), read
+[references/scout-workers.md](references/scout-workers.md): where the host
+admits the `jig worker` role `scout`, the scouts run on it, and otherwise
+the native way.
 
 ### Consumer configuration
 
