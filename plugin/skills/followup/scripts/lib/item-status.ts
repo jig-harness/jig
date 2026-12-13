@@ -315,18 +315,52 @@ export interface ArchiveReferenceCheck {
   failures: ArchiveReferenceFailure[];
 }
 
+/** A completed scan whose individual failures still make the command fail. */
+export class ArchiveReferenceError extends OutboundError {
+  readonly check: ArchiveReferenceCheck;
+  constructor(
+    code: FailureClass,
+    reason: string,
+    check: ArchiveReferenceCheck,
+    source?: OutboundError,
+  ) {
+    super(
+      code,
+      reason,
+      source === undefined
+        ? {}
+        : {
+            until: source.until,
+            sent: source.sent,
+            retryAfterMs: source.retryAfterMs,
+            cause: source,
+            noCredential: source.noCredential,
+          },
+    );
+    this.check = check;
+  }
+}
+
 async function archiveStatus(
   key: string,
   lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
-): Promise<{ archivedAt?: string | null } | ArchiveReferenceFailure> {
+): Promise<
+  | { issue: { archivedAt?: string | null } }
+  | { failure: ArchiveReferenceFailure; source?: OutboundError }
+> {
   try {
     const issue = await lookup(key);
     if (issue === null)
-      return { key, code: "not-found", reason: `Issue ${key} not found` };
-    return issue;
+      return {
+        failure: { key, code: "not-found", reason: `Issue ${key} not found` },
+      };
+    return { issue };
   } catch (error) {
     if (error instanceof OutboundError)
-      return { key, code: error.code, reason: error.message };
+      return {
+        failure: { key, code: error.code, reason: error.message },
+        source: error,
+      };
     throw error;
   }
 }
@@ -367,17 +401,29 @@ export async function archivedReferences(
 ): Promise<ArchiveReferenceCheck> {
   const archived: string[] = [];
   const failures: ArchiveReferenceFailure[] = [];
+  let firstFailure: {
+    failure: ArchiveReferenceFailure;
+    source?: OutboundError;
+  } | null = null;
   if (referenceMarker(facts) !== null) {
     for (const link of facts.links ?? []) {
       if (link.kind !== "contributes") continue;
       const issue = await archiveStatus(link.key, lookup);
-      if ("code" in issue) {
-        failures.push(issue);
+      if ("failure" in issue) {
+        failures.push(issue.failure);
+        firstFailure ??= issue;
         continue;
       }
-      if (issue.archivedAt) archived.push(link.key);
+      if (issue.issue.archivedAt) archived.push(link.key);
     }
   }
+  if (firstFailure !== null)
+    throw new ArchiveReferenceError(
+      firstFailure.failure.code,
+      firstFailure.failure.reason,
+      { archived, failures },
+      firstFailure.source,
+    );
   return { archived, failures };
 }
 

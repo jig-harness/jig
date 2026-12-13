@@ -67,7 +67,7 @@ import { formatJson } from "../../../shared/json-out.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { fail, isDigits, runMain } from "../../../shared/cli.ts";
+import { fail, failFrom, isDigits, runMain } from "../../../shared/cli.ts";
 import {
   consumerRoot,
   layeredConfig,
@@ -140,6 +140,7 @@ import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
 import { renderSettled, settle } from "./lib/settle.ts";
 import {
+  ArchiveReferenceError,
   archivedReferences,
   issueOf,
   referencedItems,
@@ -147,6 +148,7 @@ import {
 } from "./lib/item-status.ts";
 import { parsePostMerge } from "../../do-item/scripts/lib/post-merge.ts";
 import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
+import { failureExit } from "../../do-item/scripts/tracker.ts";
 import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
 
 import {
@@ -570,7 +572,22 @@ async function referencesCommand(args: string[]): Promise<number> {
       const signal = AbortSignal.timeout(REFERENCE_STATUS_TIMEOUT_MS);
       const read = await archivedReferences(run.facts, (key) =>
         archiveStatus.call(tracker, key, signal),
-      );
+      ).catch((error: unknown) => {
+        if (error instanceof ArchiveReferenceError) {
+          const current = must(readRun(dir, run.pr), 2);
+          if (
+            current.startedAt === run.startedAt &&
+            current.facts.mergeSha === run.facts.mergeSha
+          )
+            writeRun(dir, {
+              ...current,
+              archivedReferences: error.check.archived,
+              archiveReferenceFailures: error.check.failures,
+            });
+        }
+        const { code, line } = failureExit(error);
+        failFrom(error, code, `followup: ${line}`);
+      });
       run.archivedReferences = read.archived;
       run.archiveReferenceFailures = read.failures;
       const current = must(readRun(dir, run.pr), 2);

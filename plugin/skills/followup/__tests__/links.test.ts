@@ -146,15 +146,18 @@ describe("only a closing link moves an item the merge names", () => {
     await itemStatus.archivedReferences({ ...merged, mode: "preview" }, lookup);
     await expect(
       itemStatus.archivedReferences(merged, lookup),
-    ).resolves.toEqual({
-      archived: ["ABC-125"],
-      failures: [
-        {
-          key: "ABC-124",
-          code: "not-found",
-          reason: "Issue ABC-124 not found",
-        },
-      ],
+    ).rejects.toMatchObject({
+      code: "not-found",
+      check: {
+        archived: ["ABC-125"],
+        failures: [
+          {
+            key: "ABC-124",
+            code: "not-found",
+            reason: "Issue ABC-124 not found",
+          },
+        ],
+      },
     });
     expect(calls).toEqual(["ABC-124", "ABC-125"]);
   });

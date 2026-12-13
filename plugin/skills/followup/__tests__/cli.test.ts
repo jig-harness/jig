@@ -208,14 +208,7 @@ console.log(JSON.stringify({ data: { issue: null } }));
       LINEAR_API_KEY: "",
       LINEAR_API_TOKEN: "",
     });
-    expectSpawnExit(refs, 0);
-    expect(JSON.parse(refs.stdout)).toMatchObject([
-      {
-        key: "ENG-404",
-        reason: expect.stringContaining("not-found"),
-        comment: null,
-      },
-    ]);
+    expectSpawnExit(refs, 10);
     const run = readRun(root, 7);
     expect(run.ok && run.value.archiveReferenceFailures).toEqual([
       {
