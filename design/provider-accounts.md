@@ -355,11 +355,16 @@ replaced only while they still hold the text the plan read.
 **Claude Code workspace trust and context window.** Before a `claude-code`
 provider launch starts, the wrapper also ensures `.claude.json` in the claimed
 `config_dir` records `projects["<path>"].hasTrustDialogAccepted: true` for the
-launch's host-configured repository root and workspace path (and their
-canonical real paths when symlinks resolve elsewhere), because Claude Code
-resolves git worktree trust to the primary checkout root and otherwise ignores
-`.claude/settings.json` `permissions.allow` in headless passes. A missing
-profile is created exclusively and writes skip paths already trusted. Jig does
+launch's primary checkout root (and its canonical real path when symlinks
+resolve elsewhere), because Claude Code otherwise ignores
+`.claude/settings.json` `permissions.allow` in headless passes. Claude Code
+resolves a linked git worktree's trust to its primary checkout root, so a
+workspace that is a linked worktree of that checkout (Git names the same
+primary checkout for both, compared by real path) needs no entry of its own:
+every fresh dispatch worktree is trusted through the primary checkout's entry.
+A workspace that is not one of its linked worktrees, or whose primary checkout
+Git cannot name, needs its own entry as well. A missing profile is created
+exclusively and writes skip paths already trusted. Jig does
 not replace an existing `.claude.json`: Claude Code can write it without
 participating in Jig's lock, so an update that needs an existing profile fails
 closed and its paths must be provisioned before that profile is first used.

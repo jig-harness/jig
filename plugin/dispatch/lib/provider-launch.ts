@@ -33,7 +33,8 @@ import { Defect, swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { git, gitIdentityEnv } from "../../shared/proc.ts";
 import { currentIso } from "../../shared/time.ts";
-import { dirname } from "node:path";
+import { realPath } from "../../shared/worktree-hooks.ts";
+import { dirname, resolve } from "node:path";
 import { passEnvironment, providerPassEnvironment } from "./accounts.ts";
 import {
   isDrive,
@@ -122,6 +123,24 @@ async function primaryCheckout(
       `the primary checkout for ${path} could not be read from Git`,
     );
   return ok(dirname(common.stdout.trim()));
+}
+
+/**
+ * The paths a Claude Code launch needs trusted: the primary checkout, and the
+ * workspace only when it is not a linked worktree of that checkout. Claude
+ * Code resolves a linked worktree's trust to its primary checkout root, so a
+ * fresh worktree path never needs its own entry; a workspace whose primary
+ * checkout cannot be read, or differs, is checked on its own.
+ */
+async function launchTrustPaths(
+  primary: string,
+  workspace: string | undefined,
+): Promise<readonly string[]> {
+  if (workspace === undefined) return [primary];
+  const owner = await primaryCheckout(workspace);
+  if (owner.ok && realPath(resolve(owner.value)) === realPath(resolve(primary)))
+    return [primary];
+  return [primary, workspace];
 }
 
 /** Stamp `record` with its account's provider launch, or leave it a subscription account's. */
@@ -344,10 +363,7 @@ async function resolveLaunchCredential(
   if (trustMode !== undefined) {
     const primary = await primaryCheckout(record.repoPath);
     if (!primary.ok) return failed("changed", primary.failure.reason);
-    trustPaths =
-      record.workspace === null
-        ? [primary.value]
-        : [primary.value, record.workspace.path];
+    trustPaths = await launchTrustPaths(primary.value, record.workspace?.path);
   }
   const profile = writeProfile(
     record.account,

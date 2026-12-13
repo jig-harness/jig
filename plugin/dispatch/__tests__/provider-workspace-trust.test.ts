@@ -124,6 +124,49 @@ function writeProviderMachine(
   );
 }
 
+function recordProviderLaunch(
+  w: World,
+  id: string,
+  configDir: string,
+  workspace: string,
+): void {
+  earlierRecord(w, {
+    id,
+    account: "router",
+    token: "the-token",
+    configDir,
+    workspace: { id: `ws-${id}`, path: workspace },
+    provider: {
+      provider: "openrouter",
+      harness: "claude-code",
+      baseUrl: "https://openrouter.ai/api",
+      identity: IDENTITY,
+      model: "gateway/custom-model",
+      contextWindow: 200000,
+    },
+  });
+}
+
+/** A `.claude.json` text whose projects carry `trusted` for both the plain and canonical forms of each path. */
+function claudeJsonTrusting(entries: Record<string, unknown>): string {
+  const projects: Record<string, unknown> = {};
+  for (const [path, trusted] of Object.entries(entries)) {
+    const entry =
+      trusted === undefined ? {} : { hasTrustDialogAccepted: trusted };
+    projects[resolve(path)] = entry;
+    projects[realpathSync(path)] = entry;
+  }
+  return `${JSON.stringify({ machineID: "machine-1", projects }, null, 2)}\n`;
+}
+
+/** Claim `configDir` and seed it with an existing `.claude.json`, as a profile a person provisioned or an earlier launch created. */
+function seedProfile(configDir: string, text: string): string {
+  expect(claimAccountDirectory(configDir)).toBe(true);
+  const path = join(configDir, ".claude.json");
+  writeFileSync(path, text);
+  return path;
+}
+
 describe("Claude Code provider workspace trust provisioning", () => {
   it("declares workspaceTrust on the Claude Code harness environment", () => {
     expect(harnessNamed("claude")?.environment.workspaceTrust).toBe(
@@ -400,9 +443,8 @@ describe("Claude Code provider workspace trust provisioning", () => {
       expect(claudeJson.projects[resolve(w.repo)]?.hasTrustDialogAccepted).toBe(
         true,
       );
-      expect(
-        claudeJson.projects[resolve(worktree)]?.hasTrustDialogAccepted,
-      ).toBe(true);
+      // A linked worktree's trust resolves to its primary checkout root.
+      expect(claudeJson.projects[resolve(worktree)]).toBeUndefined();
 
       const stageEnv = JSON.parse(
         readFileSync(join(w.dir, "drive-env.json"), "utf8"),
@@ -431,6 +473,111 @@ describe("Claude Code provider workspace trust provisioning", () => {
       const drifted = await runWrapper(w, driftedId);
       expectSpawnExit(drifted, 2);
       expect(drifted.stderr).toContain("no longer the provider account");
+    },
+  );
+  it.skipIf(process.platform === "win32")(
+    "admits a linked worktree launch when the existing profile trusts only the primary checkout, leaving it untouched",
+    async () => {
+      const w = world();
+      currentWorld = w;
+      const configDir = join(w.root, "config-router");
+      const worktree = join(w.root, "worktree-pr42");
+      checkoutOn(w.repo, worktree, "pr42", w.env);
+      writeProviderMachine(w, configDir, 200000);
+      const existing = claudeJsonTrusting({ [w.repo]: true });
+      const claudeJson = seedProfile(configDir, existing);
+
+      const id = "20261213T100000Z-abcdef11";
+      recordProviderLaunch(w, id, configDir, worktree);
+      const ran = await runWrapper(w, id);
+      expectSpawnExit(ran, 0);
+      expect(readFileSync(claudeJson, "utf8")).toBe(existing);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "runs launches in two fresh linked worktrees on one profile: the first creates it trusting the primary, the second reuses it",
+    async () => {
+      const w = world();
+      currentWorld = w;
+      const configDir = join(w.root, "config-router");
+      const first = join(w.root, "worktree-pr42");
+      const second = join(w.root, "worktree-pr43");
+      checkoutOn(w.repo, first, "pr42", w.env);
+      checkoutOn(w.repo, second, "pr43", w.env);
+      writeProviderMachine(w, configDir, 200000);
+      const claudeJson = join(configDir, ".claude.json");
+
+      const firstId = "20261213T100100Z-abcdef12";
+      recordProviderLaunch(w, firstId, configDir, first);
+      expectSpawnExit(await runWrapper(w, firstId), 0);
+      const created = readFileSync(claudeJson, "utf8");
+      const data = JSON.parse(created) as {
+        projects: Record<string, { hasTrustDialogAccepted?: boolean }>;
+      };
+      expect(data.projects[resolve(w.repo)]?.hasTrustDialogAccepted).toBe(true);
+      expect(data.projects[resolve(first)]).toBeUndefined();
+
+      const secondId = "20261213T100200Z-abcdef13";
+      recordProviderLaunch(w, secondId, configDir, second);
+      expectSpawnExit(await runWrapper(w, secondId), 0);
+      expect(readFileSync(claudeJson, "utf8")).toBe(created);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a linked worktree launch when the existing profile does not trust the primary checkout, leaving it untouched",
+    async () => {
+      const w = world();
+      currentWorld = w;
+      const worktree = join(w.root, "worktree-pr42");
+      checkoutOn(w.repo, worktree, "pr42", w.env);
+      const cases: [string, string][] = [
+        ["20261213T100300Z-abcdef14", claudeJsonTrusting({ [w.repo]: false })],
+        [
+          "20261213T100400Z-abcdef15",
+          claudeJsonTrusting({ [worktree]: true, [w.repo]: undefined }),
+        ],
+      ];
+      for (const [id, existing] of cases) {
+        const configDir = join(w.root, `config-${id}`);
+        writeProviderMachine(w, configDir, 200000);
+        const claudeJson = seedProfile(configDir, existing);
+        recordProviderLaunch(w, id, configDir, worktree);
+        const ran = await runWrapper(w, id);
+        expectSpawnExit(ran, 2);
+        expect(ran.stderr).toContain("will not replace");
+        expect(readFileSync(claudeJson, "utf8")).toBe(existing);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "still checks a workspace that is not a linked worktree of the primary checkout and refuses it when untrusted",
+    async () => {
+      const w = world();
+      currentWorld = w;
+      const configDir = join(w.root, "config-router");
+      const separate = join(w.root, "separate-checkout");
+      mkdirSync(separate, { recursive: true });
+      expectSpawnExit(
+        Bun.spawnSync(["git", "init", "-q", separate], {
+          env: w.env,
+          stdout: "pipe",
+          stderr: "pipe",
+        }),
+        0,
+      );
+      writeProviderMachine(w, configDir, 200000);
+      const existing = claudeJsonTrusting({ [w.repo]: true });
+      const claudeJson = seedProfile(configDir, existing);
+
+      const id = "20261213T100500Z-abcdef16";
+      recordProviderLaunch(w, id, configDir, separate);
+      const ran = await runWrapper(w, id);
+      expectSpawnExit(ran, 2);
+      expect(ran.stderr).toContain("will not replace");
+      expect(readFileSync(claudeJson, "utf8")).toBe(existing);
     },
   );
 });
