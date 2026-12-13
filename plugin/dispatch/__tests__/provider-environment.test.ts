@@ -298,4 +298,103 @@ describe("a launch's environment", () => {
       JIG_PROVIDER_IDENTITY: PROVIDER.identity,
     });
   });
+
+  it("strips ambient Claude Code context-window overrides and emits the provider account's declared window", () => {
+    const ambient = {
+      PATH: "/usr/bin",
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: "999999",
+      claude_code_disable_1m_context: "1",
+    };
+
+    const sub = passEnvironment(ambient, SUBSCRIPTION, []);
+    expect(sub.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
+    expect(sub.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBeUndefined();
+    expect(sub.claude_code_disable_1m_context).toBeUndefined();
+
+    const defaultLaunch = providerLaunchOf(PROVIDER);
+    if (defaultLaunch === undefined) throw new Error("no provider launch");
+    const unconfigured = providerPassEnvironment(
+      ambient,
+      PROVIDER,
+      defaultLaunch,
+      null,
+      [],
+    );
+    expect(unconfigured.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
+    expect(unconfigured.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBeUndefined();
+
+    const baseProvider = PROVIDER.provider;
+    if (baseProvider === undefined) throw new Error("no provider fixture");
+    const windowedAccount: Account = {
+      ...PROVIDER,
+      provider: {
+        ...baseProvider,
+        model: "gateway/custom-model",
+        contextWindow: 200000,
+      },
+    };
+    const windowedLaunch = providerLaunchOf(windowedAccount);
+    if (windowedLaunch === undefined) throw new Error("no provider launch");
+    const windowed = providerPassEnvironment(
+      ambient,
+      windowedAccount,
+      windowedLaunch,
+      "secret-key",
+      [],
+    );
+    expect(windowed.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("200000");
+    expect(windowed.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBeUndefined();
+
+    const oneMSuffixAccount: Account = {
+      ...PROVIDER,
+      provider: {
+        ...baseProvider,
+        model: "gateway/custom-model[1m]",
+        contextWindow: 400000,
+      },
+    };
+    const oneMLaunch = providerLaunchOf(oneMSuffixAccount);
+    if (oneMLaunch === undefined) throw new Error("no provider launch");
+    const oneM = providerPassEnvironment(
+      ambient,
+      oneMSuffixAccount,
+      oneMLaunch,
+      "secret-key",
+      [],
+    );
+    expect(oneM.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("400000");
+    expect(oneM.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBe("1");
+
+    const fullOneMAccount: Account = {
+      ...PROVIDER,
+      provider: {
+        ...baseProvider,
+        model: "gateway/custom-model[1m]",
+        contextWindow: 1_000_000,
+      },
+    };
+    const fullOneMLaunch = providerLaunchOf(fullOneMAccount);
+    if (fullOneMLaunch === undefined) throw new Error("no provider launch");
+    const fullOneM = providerPassEnvironment(
+      ambient,
+      fullOneMAccount,
+      fullOneMLaunch,
+      "secret-key",
+      [],
+    );
+    expect(fullOneM.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("1000000");
+    expect(fullOneM.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBeUndefined();
+
+    const proc = processEnvironment(
+      { ...HOST, ...ambient },
+      {
+        path: "/installed/bin",
+        envKeep: ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
+      },
+      windowedAccount,
+      "record-3",
+      windowedLaunch,
+    );
+    expect(proc.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("200000");
+  });
 });

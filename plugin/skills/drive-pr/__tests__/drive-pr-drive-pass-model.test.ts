@@ -61,6 +61,30 @@ describe("the CI repair pass model", () => {
       ),
     ).toThrow("must name a model on provider other");
   });
+
+  it("does not replace a pass model while its context window is declared", () => {
+    const before = process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
+    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = "200000";
+    try {
+      expect(() =>
+        ciRepairPassModel(
+          ["claude", "--model", "gateway/model", ...CLAUDE_PASS.slice(1)],
+          () => ({
+            routing: {
+              subagents: { ci_repair: { "claude-code": "standard" } },
+            },
+          }),
+          "rearm",
+        ),
+      ).toThrow(
+        "cannot replace the model of a pass with a declared context window",
+      );
+    } finally {
+      if (before === undefined)
+        delete process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
+      else process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = before;
+    }
+  });
 });
 
 async function dryRun(flags: string[], env: Record<string, string> = {}) {

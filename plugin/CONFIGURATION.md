@@ -2948,6 +2948,7 @@ The local file accepts these settings:
 - `accounts.<name>.max_per_account`, `accounts.<name>.stages`,
   `accounts.<name>.tiers`, `accounts.<name>.escalate_repairs`,
   `accounts.<name>.pass_timeout`, `accounts.<name>.model`,
+  `accounts.<name>.context_window`,
   `accounts.<name>.outside_consumers` and `accounts.<name>.reserve`. Each
   account must exist in the machine file. A slot cap of `0` prevents new
   launches on the account. Stage names, pickup complexity tiers,
@@ -2957,8 +2958,8 @@ The local file accepts these settings:
   `reserve: null` to clear a base declaration when rotating a shared consumer
   to another account. `escalate_repairs` takes `true` or `false`, and `null`
   clears an override back to the account kind's default (`true` for a provider
-  account, `false` for a subscription account). Set `pass_timeout: null` to
-  clear a base value and fall back to the global pass deadline.
+  account, `false` for a subscription account). Set `pass_timeout: null` or
+  `context_window: null` to clear a base value.
 - The host-wide `wall_backoff` and `priorities.enforce`.
 - `load.enforce`, `load.load_per_core`, `load.memory_free`, `load.lock_waiters`,
   `load.validation` and `load.disk_free_gb`, with the same validation rules
@@ -3196,6 +3197,7 @@ credential command.
 | `accounts[].spend_cap.per_run` | None; the ceiling of one pass, in the same form |
 | `accounts[].spend_cap.timezone` | `UTC`; the time zone name (`Europe/Amsterdam`) whose midnight starts the cap's day |
 | `accounts[].model` | Optional model for dispatched passes. For OpenCode, write `<provider>/<model>` with an optional `#<variant>`. The provider prefix must match `accounts[].provider`. |
+| `accounts[].context_window` | Optional positive whole number of tokens declaring the real context window of the required `accounts[].model` gateway or custom model ID on a harness that accepts a context-window override (`claude-code`). On `claude-code`, the launch exports `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (and `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` when `accounts[].model` carries a `[1m]` suffix with a declared window under 1,000,000), after removing any ambient host values from every launch. A routed pass selecting another model is refused. Set to `null` or omit to leave the harness default. Refused on harnesses without a context-window override and on subscription accounts. |
 | `accounts[].models` | None, any model the harness accepts; the models the account may run (refusing a route that names a model outside the list is not enforced yet), a list of `{id, price}`, where `price` is optional (an entry with only `id` loads) and, when given, carries both `price.input` and `price.output`, what each costs in US dollars per million tokens, as quoted decimal strings, where the provider reports no cost |
 
 For OpenCode drives, an explicit `--pass-model` wins, followed by the
@@ -3254,8 +3256,18 @@ Subsequent launches refresh the registration idempotently, update it and prune o
 directories under `plugins/cache/jig/jig/` when the installed Jig version
 changes, keep an operator `settings.json` untouched when it already enables
 `jig@jig`, and refuse to overwrite unmanaged operator files or an unclaimed
-non-empty directory (failing closed before the stage starts). Idle session
-cleanup leaves the provisioned plugin files and `settings.json` in place.
+non-empty directory (failing closed before the stage starts). Before the stage
+starts, the wrapper also provisions workspace trust in the claimed profile's
+`.claude.json`, setting `projects["<path>"].hasTrustDialogAccepted: true` for
+the launch's primary repository checkout and workspace directory (plus their
+canonical real paths when symlinks resolve elsewhere), so headless passes load
+the repository's tracked `.claude/settings.json` without an interactive prompt.
+Trust provisioning serializes per profile, creates a missing profile
+exclusively, and skips paths already trusted. It never replaces an existing
+`.claude.json`, because Claude Code can update that file without participating
+in Jig's lock: an update that needs an existing profile fails closed and its
+paths must be provisioned before the profile is first used. Idle session cleanup
+leaves the provisioned plugin files, `settings.json` and `.claude.json` in place.
 
 ### Provider credential rechecks
 

@@ -39,9 +39,8 @@ let binDir: string;
 let scratchWorktree: string; // git-init'd cwd for every spawned script — see beforeAll
 
 /**
- * `process.env` minus every git-repo-location variable, for EVERY spawn in
- * this file — the `git init` below, `runTs`, `heldKeys`, and the direct
- * `drive-state.ts hold` calls.
+ * `process.env` minus every Git location variable and the driver's pinned worktree,
+ * for EVERY spawn here: `git init`, `runTs`, `heldKeys`, and direct `drive-state.ts hold` calls.
  *
  * Scrubbing only the `git init` call was the gap: this suite runs under the
  * `drive-pr-selftest` pre-commit hook, which EXPORTS GIT_DIR/GIT_WORK_TREE
@@ -52,16 +51,16 @@ let scratchWorktree: string; // git-init'd cwd for every spawned script — see 
  * exactly what decides whether a hold is this driver's to release, which
  * several tests here assert on. The hook-env-leak class.
  *
- * Prefix-matched, not an enumerated list: an enumeration is one
- * counterexample behind permanently (this file's own carried four of the
- * seven location vars). `GIT_` is what drive-pr.test.ts, drives.test.ts and
- * resolve-review-comments/__tests__/scripts.test.ts already use, and nothing
- * here needs a GIT_* var preserved.
+ * Git variables are prefix-matched, not enumerated: an enumeration is permanently one
+ * counterexample behind (this file's own carried four of seven location vars). A dispatched
+ * pass also exports DRIVE_PR_WORKTREE; keeping it resolves its checkout instead of this fixture.
+ * `GIT_` is what related suites already use, and this one needs no GIT_* var preserved.
  */
 function scrubbedGitEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (k.startsWith("GIT_") || v === undefined) continue;
+    if (k.startsWith("GIT_") || k === "DRIVE_PR_WORKTREE" || v === undefined)
+      continue;
     env[k] = v;
   }
   return env;

@@ -758,3 +758,57 @@ localTest(
     });
   },
 );
+
+localTest(
+  "overrides and clears a claude-code provider account's context_window in dispatch.local.yaml",
+  () => {
+    const dir = mkdtempSync(join(homedir(), ".jig-overlay-test-"));
+    dirs.push(dir);
+    const file = join(dir, "dispatch.yaml");
+    const local = join(dir, "dispatch.local.yaml");
+    writeFileSync(
+      file,
+      [
+        "credential_command: [op, read, --no-newline]",
+        "accounts:",
+        "  - name: router",
+        "    kind: provider",
+        "    harness: claude-code",
+        "    provider: openrouter",
+        "    base_url: https://openrouter.ai/api",
+        "    credential: op://Jig/router/credential",
+        "    spend_cap: { daily: '20.00' }",
+        "    model: gateway/model-a",
+        "    context_window: 200000",
+        "",
+      ].join("\n"),
+    );
+
+    writeFileSync(
+      local,
+      "accounts:\n  router:\n    model: gateway/model-b\n    context_window: 400000\n",
+      { mode: 0o600 },
+    );
+    const overridden = readMachineConfig(file);
+    expect(overridden.ok).toBe(true);
+    if (overridden.ok) {
+      expect(overridden.value?.accounts[0]?.provider?.contextWindow).toBe(
+        400000,
+      );
+      expect(overridden.value?.localSources).toMatchObject({
+        "accounts.router.context_window": local,
+      });
+    }
+
+    writeFileSync(local, "accounts:\n  router:\n    context_window: null\n", {
+      mode: 0o600,
+    });
+    const cleared = readMachineConfig(file);
+    expect(cleared.ok).toBe(true);
+    if (cleared.ok) {
+      expect(
+        cleared.value?.accounts[0]?.provider?.contextWindow,
+      ).toBeUndefined();
+    }
+  },
+);

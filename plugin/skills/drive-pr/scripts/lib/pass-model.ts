@@ -358,6 +358,14 @@ export function ciRepairPassModel(
         `${cell.field} must name a model on provider ${provider}`,
       );
   }
+  const pinned = modelOption(argv)?.value;
+  if (
+    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
+    pinned !== model
+  )
+    throw new RoutingError(
+      `${cell.field} cannot replace the model of a pass with a declared context window`,
+    );
   console.error(`  CI repair pass model: ${model} (${cell.field}).`);
   return withHarnessModel(argv, model);
 }
