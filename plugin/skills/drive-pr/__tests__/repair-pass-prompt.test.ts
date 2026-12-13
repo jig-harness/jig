@@ -14,21 +14,28 @@ import {
   withRepairPassPrompt,
 } from "../scripts/lib/pass-command.ts";
 
+function rewrittenPrompt(
+  vendor: (typeof PASS_VENDORS)[number],
+  task: "ci-repair" | "ci-diagnose" | "conflict-resolve" | "backlog-verify",
+  options: { repairSkill?: string } = {},
+): { prompt: string } {
+  const base = passCommand(vendor, 42);
+  const rewritten = withRepairPassPrompt(base, { task, pr: 42, ...options });
+  expect(rewritten.slice(0, -1)).toEqual(base.slice(0, -1));
+  const prompt = rewritten.at(-1) as string;
+  expect(prompt).toBe(repairPassPrompt(vendor, task, 42, options));
+  expect(prompt.startsWith(`${skillPrompt(vendor, "/jig:drive-pr")} `)).toBe(
+    true,
+  );
+  expect(prompt).toContain(`${PASS_ROLE_OPENING}42,`);
+  expect(prompt).not.toContain("\n");
+  return { prompt };
+}
+
 describe("repair pass prompt routing", () => {
   for (const vendor of PASS_VENDORS) {
     it(`${vendor}: ci-repair routes through drive-pr before loading repair guidance`, () => {
-      const base = passCommand(vendor, 42);
-      const rewritten = withRepairPassPrompt(base, {
-        task: "ci-repair",
-        pr: 42,
-      });
-      expect(rewritten.slice(0, -1)).toEqual(base.slice(0, -1));
-      const prompt = rewritten.at(-1) as string;
-      expect(prompt).toBe(repairPassPrompt(vendor, "ci-repair", 42));
-      expect(
-        prompt.startsWith(`${skillPrompt(vendor, "/jig:drive-pr")} `),
-      ).toBe(true);
-      expect(prompt).toContain(`${PASS_ROLE_OPENING}42,`);
+      const { prompt } = rewrittenPrompt(vendor, "ci-repair");
       expect(prompt).toContain("CONVERGED");
       expect(prompt).toContain('finish-round.ts" --bots-only');
       expect(prompt).toContain("round-report.ts");
@@ -36,33 +43,15 @@ describe("repair pass prompt routing", () => {
     });
 
     it(`${vendor}: ci-repair retains configured guidance for the admitted task`, () => {
-      const base = passCommand(vendor, 42);
-      const rewritten = withRepairPassPrompt(base, {
-        task: "ci-repair",
-        pr: 42,
+      const { prompt } = rewrittenPrompt(vendor, "ci-repair", {
         repairSkill: "ci-support",
       });
-      const prompt = rewritten.at(-1) as string;
-      expect(
-        prompt.startsWith(`${skillPrompt(vendor, "/jig:drive-pr")} `),
-      ).toBe(true);
       expect(prompt).toContain("DRIVE_PR_ROUND_REPAIR_SKILL");
     });
 
     it(`${vendor}: conflict-resolve routes through drive-pr and preserves merge entry`, () => {
-      const base = passCommand(vendor, 42);
-      const rewritten = withRepairPassPrompt(base, {
-        task: "conflict-resolve",
-        pr: 42,
-      });
-      expect(rewritten.slice(0, -1)).toEqual(base.slice(0, -1));
-      const prompt = rewritten.at(-1) as string;
-      expect(prompt).toBe(repairPassPrompt(vendor, "conflict-resolve", 42));
-      expect(
-        prompt.startsWith(`${skillPrompt(vendor, "/jig:drive-pr")} `),
-      ).toBe(true);
+      const { prompt } = rewrittenPrompt(vendor, "conflict-resolve");
       expect(prompt).toContain("DRIVE_PR_ROUND_TASK_DETAIL");
-      expect(prompt).toContain(`${PASS_ROLE_OPENING}42,`);
       expect(prompt).toContain("PR_CONFLICTING");
       expect(prompt).toContain("base-sync.ts");
       expect(prompt).toContain('finish-round.ts" --bots-only');
@@ -70,17 +59,7 @@ describe("repair pass prompt routing", () => {
     });
 
     it(`${vendor}: backlog-verify routes through drive-pr for task admission`, () => {
-      const base = passCommand(vendor, 42);
-      const rewritten = withRepairPassPrompt(base, {
-        task: "backlog-verify",
-        pr: 42,
-      });
-      expect(rewritten.slice(0, -1)).toEqual(base.slice(0, -1));
-      const prompt = rewritten.at(-1) as string;
-      expect(prompt).toBe(repairPassPrompt(vendor, "backlog-verify", 42));
-      expect(
-        prompt.startsWith(`${skillPrompt(vendor, "/jig:drive-pr")} `),
-      ).toBe(true);
+      const { prompt } = rewrittenPrompt(vendor, "backlog-verify");
       expect(prompt).toContain("--no-count --backlog-verify");
       expect(prompt).toContain("answer-summary-finding.ts");
       expect(prompt).toContain("round-report.ts");
@@ -88,15 +67,7 @@ describe("repair pass prompt routing", () => {
     });
 
     it(`${vendor}: ci-diagnose routes to /jig:fix-ci with diagnosis receipt instructions`, () => {
-      const base = passCommand(vendor, 42);
-      const rewritten = withRepairPassPrompt(base, {
-        task: "ci-diagnose",
-        pr: 42,
-      });
-      const prompt = rewritten.at(-1) as string;
-      expect(
-        prompt.startsWith(`${skillPrompt(vendor, "/jig:drive-pr")} `),
-      ).toBe(true);
+      const { prompt } = rewrittenPrompt(vendor, "ci-diagnose");
       expect(prompt).toContain("DRIVE_PR_CI_DIAGNOSIS_REPORT");
       expect(prompt).toContain("round-gate.md");
       expect(prompt).not.toContain("\n");
