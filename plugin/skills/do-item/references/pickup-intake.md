@@ -98,8 +98,8 @@ bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>
 
 Use `scout`, `review_standard`, `review_high_risk` or `ci_repair`. A
 read-only scout then checks the host's `scout` worker role first
-([scout-workers.md](scout-workers.md)). The `ci_repair` role reads its repository configuration from the trusted
-base snapshot a driver names (`$DRIVE_PR_POLICY_BASE`, or
+([scout-workers.md](scout-workers.md)). The `ci_repair` role reads its
+repository configuration from the trusted base snapshot a driver names (`$DRIVE_PR_POLICY_BASE`, or
 `$DRIVE_PR_POLICY_BOUND` for a stacked pull request), never a pull
 request's own checkout, and a snapshot it cannot read fails the resolution;
 inside a driver a repaired branch never routes its own repair delegate.

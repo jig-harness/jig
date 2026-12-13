@@ -57,8 +57,8 @@ dependency on the wall clock), not a typo, a single content fix or a one-off
 data regression. Run one explore scout for sibling occurrences of the same
 class before delegating: on the `scout` worker role where the host admits it
 ([scout-workers.md](scout-workers.md)), otherwise as a subagent using the
-scout role, or a fast, inexpensive model when that role is unset. Three or fewer mechanically identical siblings: add
-them to the delegation prompt as further locations to fix in the same PR. Four
+scout role, or a fast, inexpensive model when that role is unset. Three or
+fewer mechanically identical siblings: add them to the delegation prompt as further locations to fix in the same PR. Four
 or more, or siblings spanning several owners or modules: **stop**, post a
 tracker comment listing them, and ask the user whether to (1) expand this
 issue's scope, (2) file the siblings as separate `pattern:<slug>` issues via
