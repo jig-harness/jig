@@ -16,9 +16,12 @@ import { ghRunFailure } from "../../shared/outbound/github.ts";
 import { failedBy, outboundOf } from "../../shared/outbound/failure.ts";
 import { type CloneReads, clonedTags } from "./clone-reads.ts";
 import { failedGateRuns } from "./release-gate-reads.ts";
+import type { ClosedItems } from "./release-closed.ts";
 import {
   claimReleaseRerun,
-  dueReleaseTags,
+  dueReleases,
+  prefixedTag,
+  recordClosed,
   recordTagged,
 } from "./release-needs.ts";
 import {
@@ -294,18 +297,48 @@ export async function finishedRuns(
   return ok({ finished, unread, failure });
 }
 
+/** How the release station reads a repository's owed releases: the prefix of its tags and, where its tracker opens, which items are closed. */
+export interface ReleaseReads {
+  tagPrefix: string;
+  closed?: ClosedItems | undefined;
+}
+
+/**
+ * Observe the owed releases whose check is due: each is tagged once the
+ * forge holds its tag, a bare version matched against the tag the prefix
+ * makes of it, and retired once its tracker item is closed.
+ */
 export async function observeReleaseTags(
   repo: RepoTarget,
   now: number,
   bound?: TickBound,
   clone?: CloneReads,
+  reads: ReleaseReads = { tagPrefix: "v" },
 ): Promise<Outcome<null, "refused">> {
   if (ended(bound)) return ok(null);
-  const tags = dueReleaseTags(repo.slug, now);
-  if (tags.length === 0) return ok(null);
-  const read = await taggedReleases(repo, tags, bound, clone);
+  const due = dueReleases(repo.slug, now);
+  if (due.length === 0) return ok(null);
+  const onForge = (tag: string) => prefixedTag(tag, reads.tagPrefix);
+  const read = await taggedReleases(
+    repo,
+    [...new Set(due.map(({ tag }) => onForge(tag)))],
+    bound,
+    clone,
+  );
   if (!read.ok) return read;
-  if (read.value.size > 0) recordTagged(repo.slug, [...read.value]);
+  const tagged = due
+    .filter(({ tag }) => read.value.has(onForge(tag)))
+    .map(({ tag }) => tag);
+  if (tagged.length > 0) recordTagged(repo.slug, tagged);
+  const open = due.filter(({ tag }) => !tagged.includes(tag));
+  if (reads.closed === undefined || open.length === 0 || ended(bound))
+    return ok(null);
+  const closed = await reads.closed(
+    open.map(({ item }) => item),
+    bound,
+  );
+  if (!closed.ok) return closed;
+  if (closed.value.size > 0) recordClosed(repo.slug, [...closed.value]);
   return ok(null);
 }
 

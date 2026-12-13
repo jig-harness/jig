@@ -14,6 +14,7 @@ import { hostOf } from "../lib/shared-launches.ts";
 import { readOutcomes } from "../lib/followup-outcomes.ts";
 import { readLine } from "../lib/line-store.ts";
 import { recordExit, type LaunchRecord } from "../lib/launches.ts";
+import { releaseNeeds } from "../lib/release-needs.ts";
 import type { LineNeed } from "../lib/dashboard-contract.ts";
 import { currentIso } from "../../shared/time.ts";
 import { mergedPr, SLUG, type World, world } from "./fixtures.ts";
@@ -171,6 +172,15 @@ it("refuses a tag-plan state a release is never owed under", async () => {
     "pending",
   ]);
   expectSpawnExitNot(result, 0);
+});
+
+it("records a release named by its bare version under the repository's tag prefix", async () => {
+  const w = fixture();
+  const record = pass(w, 9);
+  const args = ["release-owed", record.id, record.token, "1.2.3"];
+  expectSpawnExit(await w.dispatch(args), 0);
+  expectSpawnExit(await w.dispatch([...args, ITEM]), 0);
+  expect(releaseNeeds(SLUG, dispatchState(w)).map((n) => n.tag)).toEqual([TAG]);
 });
 
 function git(w: World, ...args: string[]): string {

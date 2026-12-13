@@ -1,18 +1,32 @@
 import { shapeOfKey } from "../skills/do-item/scripts/lib/tracker/keys.ts";
+import { layeredConfig } from "../shared/consumer.ts";
+import { attempt } from "../shared/outcome.ts";
 import { isRecordId, readRecord } from "./lib/launches.ts";
 import {
   delegateRelease,
+  prefixedTag,
   reserveRelease,
+  tagPrefixOf,
   type OwedPlanState,
 } from "./lib/release-needs.ts";
 import { releaseTag } from "../shared/records/release-tags.ts";
 import { sameToken } from "./result.ts";
 
-/** Reserve the release's filing, then attach the tracker item before completing the follow-up; `state`, the version's state in the tag plan, is kept for the release decision. */
+/** The prefix of the release tags of the repository at `path`: its `changelog.tag_prefix`, else `v`, also when its configuration does not read. */
+function tagPrefixAt(path: string): string {
+  const values = attempt(
+    "unreadable",
+    "the repository's configuration does not read",
+    () => layeredConfig(path).values,
+  );
+  return tagPrefixOf(values.ok ? values.value : {});
+}
+
+/** Reserve the release's filing, then attach the tracker item before completing the follow-up; `state`, the version's state in the tag plan, is kept for the release decision. A bare version is recorded as the tag the repository's prefix makes of it. */
 export function releaseOwedMain(
   id: string,
   token: string,
-  tag: string,
+  named: string,
   item?: string,
   state?: OwedPlanState,
 ): number {
@@ -23,6 +37,7 @@ export function releaseOwedMain(
     );
     return 2;
   }
+  const tag = prefixedTag(named, tagPrefixAt(record.repoPath));
   if (!releaseTag(tag) || (item !== undefined && shapeOfKey(item) === null)) {
     console.error(
       "jig dispatch release-owed: expected a release tag and, when supplied, a canonical tracker item",

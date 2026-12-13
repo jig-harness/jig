@@ -770,6 +770,11 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: "CREATE TABLE followup_terminal_waivers (repo TEXT NOT NULL, pr INTEGER NOT NULL, workspace TEXT NOT NULL, answered_by TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (repo, pr, workspace));",
   },
   passUsageSchema.PASS_USAGE_TELEMETRY_MIGRATION,
+  {
+    // A release whose tracker item was read closed is retired, tagged or not (`release-needs.ts`).
+    additive: true,
+    sql: "ALTER TABLE release_needs ADD COLUMN closed INTEGER NOT NULL DEFAULT 0;",
+  },
 ];
 
 /**

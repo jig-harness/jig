@@ -50,3 +50,21 @@ export function releaseTrackerAnswer(
   }
   return undefined;
 }
+
+/** The answer to `TrackerIssuesByNumber`: each issue the query asks for by alias, `null` for one the world does not hold. */
+export function issuesByNumber(
+  query: string,
+  issues: Array<Record<string, unknown>>,
+): unknown {
+  const asked = [...query.matchAll(/i(\d+): issue\(number: \d+\)/g)].map(
+    ([, n]) => Number(n),
+  );
+  return {
+    repository: Object.fromEntries(
+      asked.map((n) => [
+        `i${n}`,
+        issues.find((node) => node.number === n) ?? null,
+      ]),
+    ),
+  };
+}

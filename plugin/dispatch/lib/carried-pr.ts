@@ -31,9 +31,12 @@
  *   it: the follow-up moves it, so the stall watch raises nothing. A link
  *   that rests on the forge's closing references (an issue in a separate
  *   repository) is unknown for a merged pull request, whose listing does
- *   not carry them, so it settles nothing. One merged longer ago no longer
- *   does: an item its follow-up has not moved by then is a stalled pickup
- *   again.
+ *   not carry them, so it settles nothing. One merged longer ago settles it
+ *   only once its follow-up finished (its first trusted marker says done):
+ *   that follow-up left the item where it is on purpose (a pull request
+ *   that delivered part of it), so releasing the claim would only start a
+ *   second pickup of work already landed. An item a follow-up that has not
+ *   finished still leaves unmoved by then is a stalled pickup again.
  * - Where the open pull requests, their links or a linked pull request's
  *   drive did not read this tick, the stall watch reads the item as it reads
  *   one no pull request links, and its need says what could not be told.
@@ -43,7 +46,7 @@
  */
 import { parseMs } from "../../shared/time.ts";
 import { stateOf } from "./labels.ts";
-import type { DrivenPr, MergedPr } from "./types.ts";
+import type { DrivenPr, MarkedPr, MergedPr } from "./types.ts";
 import { type LinkRules, type PrLinkText, workLinks } from "./work-links.ts";
 
 /** An open pull request, by number and link. */
@@ -52,6 +55,8 @@ export interface CarrierPr {
   url: string;
   /** Set where the pull request's head repository did not read: it cannot carry the item, and the stall need says why. */
   headUnread?: true;
+  /** Set on a merged pull request whose follow-up finished. */
+  followedUp?: true;
 }
 
 /** What the stall watch reads to tell whether an open pull request carries a claimed item. */
@@ -165,8 +170,8 @@ export function carrierInput(read: {
   read: ReadonlySet<number>;
   /** Under `only_labeled`, the pull requests in scope: one outside it has no drive the tick reads. */
   inScope?: ReadonlySet<number>;
-  /** The pull requests merged since the follow-up stage's start, as the tick listed them. */
-  merged?: readonly MergedPr[];
+  /** The pull requests merged since the follow-up stage's start, as the tick listed them, with their follow-up markers where they read. */
+  merged?: readonly (MergedPr & Partial<Pick<MarkedPr, "markers">>)[];
   /** The tick's time, which a merged pull request's age is read against; without it no merged pull request settles an item. */
   nowMs?: number;
 }): CarrierInput {
@@ -179,17 +184,24 @@ export function carrierInput(read: {
   const { nowMs } = read;
   const recent = (p: MergedPr) =>
     nowMs !== undefined && nowMs - parseMs(p.mergedAt) <= MERGED_SETTLES_MS;
-  const merged = (read.merged ?? []).filter(recent).map(
-    (p): PrLinkText => ({
-      number: p.number,
-      url: p.url,
-      headRefName: p.head,
-      body: p.body ?? "",
-      // The merged listing carries no closing references, so only a link the branch or the description affirms is read; an item in another repository linked by closing references alone reads as not linked.
-      closing: [],
-      closingComplete: true,
-    }),
+  const followedUp = new Set(
+    (read.merged ?? []).filter(followupDone).map((p) => p.number),
   );
+  const merged = (read.merged ?? [])
+    .filter(
+      (p) => nowMs !== undefined && (recent(p) || followedUp.has(p.number)),
+    )
+    .map(
+      (p): PrLinkText => ({
+        number: p.number,
+        url: p.url,
+        headRefName: p.head,
+        body: p.body ?? "",
+        // The merged listing carries no closing references, so only a link the branch or the description affirms is read; an item in another repository linked by closing references alone reads as not linked.
+        closing: [],
+        closingComplete: true,
+      }),
+    );
   const mergedLinks =
     read.rules === null
       ? null
@@ -212,8 +224,25 @@ export function carrierInput(read: {
           })(),
     drive: (pr) => carrierDrive(pr, read.drives, read.read, read.inScope),
     merged: (key) =>
-      (mergedLinks ?? []).flatMap(({ links }) => links.prsOf(key) ?? []),
+      (mergedLinks ?? []).flatMap(({ links }) =>
+        (links.prsOf(key) ?? []).map((p) =>
+          followedUp.has(p.number) ? { ...p, followedUp: true as const } : p,
+        ),
+      ),
   };
+}
+
+/** Whether a merged pull request's follow-up finished: its first trusted marker says done. */
+function followupDone(pr: Partial<Pick<MarkedPr, "markers">>): boolean {
+  if (!Array.isArray(pr.markers)) return false;
+  const [first] = pr.markers
+    .filter((m) => m.trusted)
+    .sort((a, b) => a.id - b.id);
+  if (first === undefined) return false;
+  const { run } = first;
+  return run.kind === "tick"
+    ? run.outcome === "done"
+    : run.kind === "manual" && run.done;
 }
 
 function prName(pr: CarrierPr, named?: number): string {
@@ -264,7 +293,10 @@ function mergedCarriage(
   return {
     kind: "merged",
     pr,
-    why: `in ${item.state} with no running session: ${prName(pr)}, which links it, merged; its follow-up settles it`,
+    why:
+      pr.followedUp === true
+        ? `in ${item.state} with no running session: ${prName(pr)}, which links it, merged and its follow-up finished, which left it in ${item.state}`
+        : `in ${item.state} with no running session: ${prName(pr)}, which links it, merged; its follow-up settles it`,
   };
 }
 

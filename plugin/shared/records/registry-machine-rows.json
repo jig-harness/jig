@@ -148,7 +148,7 @@
       "dispatch-release-need",
       "dispatch/lib/release-needs.ts",
       "release_needs",
-      "The follow-up that reserved tracker filing for a release, the issue that carries it, the observed tag state, and whether the dispatcher claimed its one authorized rerun."
+      "The follow-up that reserved tracker filing for a release, the issue that carries it, the observed tag state, whether that issue was read closed, and whether the dispatcher claimed its one authorized rerun."
     ],
     [
       "dispatch-rearm-lock-need",
