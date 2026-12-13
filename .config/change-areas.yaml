@@ -795,6 +795,27 @@ areas:
       profile: area
       ownTests: "bun run test ./tools/"
 
+  formal:
+    title: "Lean 4 formal protocol models and conformance vectors"
+    category: tooling
+    paths: ["formal/**", "tools/formal/**"]
+    workspace: []
+    impliedBy: [dispatch, toolchain]
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/formal/"
+    generated:
+      - outputs: ["formal/vectors/delegated-merge.json"]
+        source: ["formal/**", "tools/formal/check-formal.ts"]
+        command: "bun tools/formal/check-formal.ts --write"
+        check: "bun tools/formal/check-formal.ts --check"
+        notes: >-
+          Compiled from the Lean 4 models under formal/ by Lake and replayed
+          against the TypeScript implementation by tools/formal/. Skips
+          with a warning locally when lake is absent; CI enforces freshness
+          with JIG_REQUIRE_LEAN=1 in the formal-proofs job.
+
   protocol:
     title: "The Jig Protocol: its chapters and their generator"
     # The chapters ship in the plugin; the generator that writes them from the
