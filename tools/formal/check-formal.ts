@@ -414,16 +414,36 @@ export function formatVectorsJson(
 
 type EmitResult = { ok: true; json: string } | { ok: false; code: number };
 
+/** `source` as a Lean string literal. A module name carries neither a
+    backslash nor a double quote, and escaping both keeps the literal
+    well-formed whatever the file names hold. */
+function leanStringLiteral(source: string): string {
+  return `"${source.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
 /** The Lean program the proof-dependency check compiles, once its imports
-    of every discovered module are prepended: a declaration that depends on
-    the `sorryAx` axiom is an unproved proof. `sorry`, `admit` and a direct
-    `sorryAx` all compile to that axiom, and a quoted identifier such as
-    `«sorryAx»` resolves to the same constant, so the check reads the
-    compiled dependencies rather than how the source spells it. */
-const AXIOM_CHECK = `import Lean.Elab.Command
+    of every discovered module are prepended, over those modules' names: a
+    declaration that depends on the `sorryAx` axiom is an unproved proof.
+    `sorry`, `admit` and a direct `sorryAx` all compile to that axiom, and a
+    quoted identifier such as `«sorryAx»` resolves to the same constant, so
+    the check reads the compiled dependencies rather than how the source
+    spells it. The list is every discovered module, not the ones whose name
+    carries a prefix: the vector generator's root `Main` is a proof module
+    like any other, and a filter would leave its unproved theorems unchecked. */
+function axiomCheckProgram(modules: string[]): string {
+  const listed = modules
+    .map((name) => `  ${leanStringLiteral(name)},`)
+    .join("\n");
+  return `import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
 open Lean
+
+/-- Every module the check imports, so a constant from Lean or a package
+    reached through them is skipped. -/
+def projectModules : List String := [
+${listed}
+]
 
 run_cmd do
   let env ← getEnv
@@ -431,7 +451,7 @@ run_cmd do
   for (name, _) in env.constants.toList do
     let some moduleIdx := env.getModuleIdxFor? name | continue
     let some moduleName := env.header.moduleNames[moduleIdx.toNat]? | continue
-    unless moduleName.toString.startsWith "JigFormal" do
+    unless projectModules.contains moduleName.toString do
       continue
     let axioms ← Lean.collectAxioms name
     if axioms.contains \`sorryAx then
@@ -439,19 +459,24 @@ run_cmd do
   unless unproved.isEmpty do
     throwError m!"proof(s) depend on the sorryAx axiom: {unproved}"
 `;
+}
+
+/** The Lake targets of every discovered source, in path order. */
+function moduleNamesOf(formalDir: string): string[] {
+  return listLeanFiles(formalDir).map((file) => moduleNameOf(formalDir, file));
+}
 
 /** The dependency-check source: an import of every discovered module, so a
     proof outside the root's import graph is checked too, then the check
     itself. */
 export function axiomCheckSource(formalDir: string): string {
-  const imports = listLeanFiles(formalDir)
-    .map((file) => `import ${moduleNameOf(formalDir, file)}`)
-    .join("\n");
-  return `${imports}\n\n${AXIOM_CHECK}`;
+  const modules = moduleNamesOf(formalDir);
+  const imports = modules.map((name) => `import ${name}`).join("\n");
+  return `${imports}\n\n${axiomCheckProgram(modules)}`;
 }
 
-/** Compile the dependency check and fail the gate when a proof under
-    `JigFormal` depends on `sorryAx`. */
+/** Compile the dependency check and fail the gate when a discovered
+    module's proof depends on `sorryAx`. */
 function checkProofDependencies(
   lake: string,
   formalDir: string,
@@ -503,9 +528,7 @@ function runBuilds(
   // as well covers a proof outside their import graph, which the default
   // targets alone would never compile: it would pass the scan and the build
   // while still being unchecked.
-  const targets = listLeanFiles(formalDir).map((file) =>
-    moduleNameOf(formalDir, file),
-  );
+  const targets = moduleNamesOf(formalDir);
   for (const args of [["build"], ["build", ...targets]]) {
     const build = spawnSync(lake, args, {
       cwd: formalDir,

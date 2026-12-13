@@ -107,7 +107,7 @@ describe("tools/formal/check-formal", () => {
     }
   });
 
-  test("imports every module into the proof-dependency check", () => {
+  test("imports and checks every module in the proof-dependency check", () => {
     const dir = mkdtempSync(join(tmpdir(), "jig-formal-axioms-test-"));
     try {
       writeFileSync(join(dir, "Root.lean"), "import Mod.A\n");
@@ -121,6 +121,9 @@ describe("tools/formal/check-formal", () => {
       expect(source).toContain("import Mod.A\n");
       expect(source).toContain("import Mod.OutsideRoot\n");
       expect(source).toContain("import Root\n");
+      expect(source).toContain('  "Mod.A",\n');
+      expect(source).toContain('  "Mod.OutsideRoot",\n');
+      expect(source).toContain('  "Root",\n');
       expect(source).toContain("collectAxioms");
       expect(source).toContain("sorryAx");
     } finally {
