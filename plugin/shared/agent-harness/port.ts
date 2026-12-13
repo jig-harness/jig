@@ -230,7 +230,9 @@ export interface HarnessCapabilities {
    * Whether the harness can run a pass inside a read-only sandbox of its own,
    * one in which commands run but every write to the filesystem is refused.
    * A read-only worker on such a harness is given a shell; on any other it
-   * keeps a list of file-reading tools.
+   * keeps a list of file-reading tools. A harness that declares it also
+   * passes its sandbox in the worker's read-only command
+   * (`buildHarnessCommand` in `worker/tools.ts`).
    */
   readOnlySandbox: boolean;
   /** Whether `readQuotaWindows` reads live subscription quota windows from the account's directory. */

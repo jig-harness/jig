@@ -18,4 +18,5 @@ release: minor
 - A read-only Codex worker's shell no longer inherits the worker's
   environment, which could carry a provider credential: it gets only
   Codex's core variables (`HOME`, `PATH`, the user's and temporary
-  directory's names).
+  directory's names). Files the user can read stay readable to it, as they
+  are to a `Read` tool.
