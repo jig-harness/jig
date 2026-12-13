@@ -179,12 +179,18 @@ const ORIGIN_TTL_MS = 30_000;
 const origins = new Map<string, { repo: string | null; at: number }>();
 
 /** One local `git config` read of `dir`: its stdout, or `null` when the read failed (a spawn error, a timeout), which is not an absence. */
-function gitConfig(dir: string, args: readonly string[]): string | null {
+function gitConfig(
+  dir: string,
+  args: readonly string[],
+  env: Env = process.env,
+): string | null {
   try {
     // Scrubbed of the variables that point git at another repository, so
-    // the answer is about the directory asked about.
+    // the answer is about the directory asked about. The base environment is
+    // the caller's, so an in-process invocation's `HOME`/`XDG_CONFIG_HOME`
+    // select the config files this read sees.
     const read = spawnSync("git", ["-C", dir, "config", ...args], {
-      env: gitIdentityEnv(),
+      env: gitIdentityEnv(env),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: ORIGIN_DEADLINE_MS,
@@ -228,16 +234,20 @@ export function originRepoFresh(
   env: Record<string, string | undefined> = process.env,
 ): string | null {
   if (gitConfigEnvOverride(env)) return null;
-  return readOriginRepo(resolve(dir));
+  return readOriginRepo(resolve(dir), env);
 }
 
 /** One uncached read of the repository `dir` addresses: the resolved remote, else `origin`. */
-function readOriginRepo(at: string): string | null {
+function readOriginRepo(
+  at: string,
+  env: Record<string, string | undefined> = process.env,
+): string | null {
   let remote = "origin";
-  const resolved = gitConfig(at, [
-    "--get-regexp",
-    "^remote\\..*\\.gh-resolved$",
-  ]);
+  const resolved = gitConfig(
+    at,
+    ["--get-regexp", "^remote\\..*\\.gh-resolved$"],
+    env,
+  );
   if (resolved === null) return null;
   for (const line of resolved.split("\n")) {
     const match = /^remote\.(.+)\.gh-resolved\s+(\S+)/.exec(line);
@@ -248,7 +258,7 @@ function readOriginRepo(at: string): string | null {
       if (named !== null) return named;
     }
   }
-  const url = gitConfig(at, ["--get", `remote.${remote}.url`]);
+  const url = gitConfig(at, ["--get", `remote.${remote}.url`], env);
   if (url === null) return null;
   return repoOfRemote(url);
 }

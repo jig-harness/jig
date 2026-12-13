@@ -125,7 +125,15 @@ function resolveRunScope<
     };
   }
   const effectiveEnv = effectiveCliEnv(rawOpts.env);
-  const signal = rawOpts.signal ?? cliIoStorage.getStore()?.signal;
+  // Either the caller's own cancellation or the enclosing CLI scope's
+  // deadline must stop the work: one does not replace the other.
+  const scopeSignal = cliIoStorage.getStore()?.signal;
+  const signal =
+    rawOpts.signal === undefined
+      ? scopeSignal
+      : scopeSignal === undefined || scopeSignal === rawOpts.signal
+        ? rawOpts.signal
+        : AbortSignal.any([rawOpts.signal, scopeSignal]);
   if (
     effective === rawOpts.timeoutSec &&
     effectiveEnv === rawOpts.env &&
@@ -244,12 +252,24 @@ export async function runCliInProcess(
     onStdout: (chunk) => void outChunks.push(chunk),
     onStderr: makeStderrWriter(opts.stderr ?? "pipe", parentScope, errChunks),
   };
-  let code: number;
+  // The bound also ends the wait itself, not only the signal: an operation
+  // that never reaches a scoped runner still cannot hold the caller past the
+  // deadline. Cooperative work it did start is cancelled by the same signal.
+  const deadlineReached = new Promise<"deadline">((resolve) => {
+    controller?.signal.addEventListener("abort", () => resolve("deadline"), {
+      once: true,
+    });
+  });
+  let code: number | "deadline";
   try {
-    code = await executeInCliScope(scope, fn);
+    code =
+      controller === undefined
+        ? await executeInCliScope(scope, fn)
+        : await Promise.race([executeInCliScope(scope, fn), deadlineReached]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
+  if (code === "deadline") return expiredCliResult();
   // A late completion is not a success: work that outlived the bound answers
   // as timed out whatever exit code it produced.
   const expired = deadlineAt !== undefined && currentMs() >= deadlineAt;

@@ -2,16 +2,55 @@ import { describe, expect, it } from "bun:test";
 import { runCliInProcess, withRunScope } from "../cli.ts";
 
 describe("runCliInProcess deadlines", () => {
-  it("reports a late exit 0 as timed out rather than success", async () => {
+  it("returns at the deadline even when the entry never reaches a scoped runner", async () => {
+    let finished = false;
+    const started = performance.now();
     const res = await runCliInProcess(
       async () => {
-        await Bun.sleep(80);
+        await Bun.sleep(300);
+        finished = true;
         return 0;
       },
       { timeoutSec: 0.02 },
     );
+    // The wait itself ends at the bound: a non-cooperative entry cannot hold
+    // the caller past it, whatever the entry does with the signal.
     expect(res.code).toBe(124);
     expect(res.timedOut).toBe(true);
+    expect(finished).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("combines a caller signal with the enclosing scope's deadline signal", async () => {
+    const caller = new AbortController();
+    let seen: AbortSignal | undefined;
+    const runner = withRunScope<
+      { code: number },
+      { signal?: AbortSignal; timeoutSec?: number }
+    >(async (_argv, opts) => {
+      seen = opts.signal;
+      await new Promise<void>((resolve) => {
+        if (opts.signal?.aborted) resolve();
+        else
+          opts.signal?.addEventListener("abort", () => resolve(), {
+            once: true,
+          });
+      });
+      return { code: 124 };
+    });
+
+    // A caller signal that never aborts must not replace the scope's
+    // deadline: the scope deadline still cancels work that carries both.
+    const res = await runCliInProcess(
+      async () => {
+        await runner(["git"], { signal: caller.signal });
+        return 0;
+      },
+      { timeoutSec: 0.02 },
+    );
+    expect(res.timedOut).toBe(true);
+    expect(seen?.aborted).toBe(true);
+    expect(caller.signal.aborted).toBe(false);
   });
 
   it("aborts the scope's signal so work under way is cancelled at the deadline", async () => {

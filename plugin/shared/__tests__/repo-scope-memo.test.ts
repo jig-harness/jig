@@ -290,6 +290,25 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     ).toBeNull();
   });
 
+  it("reads a fresh origin through the invocation environment, not the parent process's", () => {
+    // The invocation's own HOME selects a different included gh-resolved
+    // configuration than this process's. The Git probes must read the
+    // invocation's environment, or placeholder expansion addresses the
+    // parent's repository.
+    const home = join(root, "invocation-home");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(
+      join(home, ".gitconfig"),
+      '[remote "origin"]\n\tgh-resolved = other-owner/other-repo\n',
+    );
+    const env = {
+      ...CLEAN_GIT_ENV,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, ".config"),
+    };
+    expect(originRepoFresh(repo, env)).toBe("other-owner/other-repo");
+  });
+
   it("WaitingEvaluationCache and FinalCiWait emit zero git spawns after initial scope resolution", () => {
     const binDir = join(root, "bin");
     mkdirSync(binDir, { recursive: true });

@@ -57,8 +57,10 @@ const GIT_CONFIG_VARS = [
  * names ARE case-sensitive, so the exact-match form stays correct and cheaper
  * there.
  */
-export function gitIdentityEnv(): Record<string, string | undefined> {
-  const env = { ...process.env };
+export function gitIdentityEnv(
+  base: Record<string, string | undefined> = process.env,
+): Record<string, string | undefined> {
+  const env = { ...base };
   if (process.platform === "win32") {
     const targets = new Set(GIT_LOCATION_VARS.map((k) => k.toLowerCase()));
     for (const key of Object.keys(env)) {

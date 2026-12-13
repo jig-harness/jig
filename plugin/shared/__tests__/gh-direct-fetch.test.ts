@@ -496,7 +496,7 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
     }
   });
 
-  it("refuses a non-loopback API override and follows only same-origin redirects", async () => {
+  it("refuses a non-loopback API override and any redirect that cannot be governed as its own request", async () => {
     const cliCalls: string[][] = [];
     const wrapped = withDirectGhFetch<Run, Opts>(async (argv) => {
       cliCalls.push(argv);
@@ -525,16 +525,15 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
             : input.url,
       );
       requested.push(url.href);
-      if (url.pathname === "/start") {
+      if (url.pathname === "/start" || url.pathname === "/away") {
         return new Response(null, {
           status: 302,
-          headers: { location: "/target" },
-        });
-      }
-      if (url.pathname === "/away") {
-        return new Response(null, {
-          status: 302,
-          headers: { location: "https://evil.example.test/x" },
+          headers: {
+            location:
+              url.pathname === "/away"
+                ? "https://evil.example.test/x"
+                : "/target",
+          },
         });
       }
       return Response.json({ ok: true });
@@ -548,18 +547,22 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
       throw new Error("should not call CLI");
     }, fetchStub);
 
+    // One admitted call sends exactly one HTTP request: a same-origin
+    // redirect is refused rather than followed, so it cannot spend a second
+    // request under the first one's budget and ledger row.
     const sameOrigin = await redirecting(["api", "start"], { env });
-    expect(sameOrigin.code).toBe(0);
-    expect(JSON.parse(sameOrigin.stdout)).toEqual({ ok: true });
-    expect(requested).toEqual([
-      "http://127.0.0.1:4444/start",
-      "http://127.0.0.1:4444/target",
-    ]);
+    expect(sameOrigin.code).toBe(1);
+    expect(sameOrigin.stderr).toContain("redirect cannot be governed");
+    expect(requested).toEqual(["http://127.0.0.1:4444/start"]);
 
     const offOrigin = await redirecting(["api", "away"], { env });
     expect(offOrigin.code).toBe(1);
-    expect(offOrigin.stderr).toContain("refused off-origin redirect");
+    expect(offOrigin.stderr).toContain("redirect cannot be governed");
     expect(requested).not.toContain("https://evil.example.test/x");
+    expect(requested).toEqual([
+      "http://127.0.0.1:4444/start",
+      "http://127.0.0.1:4444/away",
+    ]);
   });
 
   it("shares one deadline across the token probe and the request", async () => {

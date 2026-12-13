@@ -33,7 +33,6 @@ const TOKEN_TTL_MS = 15 * 60_000;
 const NEGATIVE_TOKEN_TTL_MS = 60_000;
 const TOKEN_CACHE_MAX = 32;
 const AUTH_TIMEOUT_SEC = 10;
-const MAX_REDIRECTS = 10;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const RATE_LIMIT_RE = /rate limit/i;
 
@@ -615,46 +614,13 @@ async function consumeResponse<T extends GhRun>(
   return { response, body: read.text, tookMs: currentMs() - startedAt };
 }
 
-type RedirectStep =
-  | { url: string; method: string; body: string | undefined }
-  | { refusal: string };
-
-/** The next hop of a redirect, or why it is refused (see `sendDirectRequest`). */
-function redirectStep(
-  response: Response,
-  location: string | null,
-  origin: string,
-  url: string,
-  method: string,
-  body: string | undefined,
-  hop: number,
-): RedirectStep {
-  if (hop >= MAX_REDIRECTS) return { refusal: "too many redirects" };
-  if (location === null || location.trim() === "") {
-    return { refusal: "redirect without a Location header" };
-  }
-  let next: URL;
-  try {
-    next = new URL(location, url);
-  } catch (err) {
-    swallow(err, "direct fetch refuses an unparseable redirect destination");
-    return { refusal: "invalid redirect destination" };
-  }
-  if (next.origin !== origin || next.username !== "" || next.password !== "") {
-    return { refusal: `refused off-origin redirect: ${next.origin}` };
-  }
-  return {
-    url: next.toString(),
-    method: response.status === 303 ? "GET" : method,
-    body: response.status === 303 ? undefined : body,
-  };
-}
-
 /**
- * One HTTP request, following only redirects that stay on the request's own
- * origin. `fetch` would otherwise follow a server's `Location` to loopback,
- * an internal service or another origin, taking the Authorization header
- * with it — past the check `buildAbsoluteRestRequest` made on the start URL.
+ * One HTTP request. A redirect is refused rather than followed: this call is
+ * admitted and recorded once (`trace.ts`), so following a hop would send a
+ * second request under the first one's budget and ledger row (ADR-0021).
+ * Refusing also keeps the Authorization header on the one origin
+ * `buildAbsoluteRestRequest` validated. A caller that needs the redirect can
+ * take the CLI path.
  */
 async function sendDirectRequest<T extends GhRun>(
   req: Extract<DirectApiRequest, { kind: "rest" | "graphql" }>,
@@ -668,40 +634,25 @@ async function sendDirectRequest<T extends GhRun>(
   const lifecycle = createAbortLifecycle(opts, deadlineAt);
   const startedAt = currentMs();
   const maxBytes = opts.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
-  const origin = new URL(req.url).origin;
-  let url = req.url;
-  let method: string = req.kind === "graphql" ? "POST" : "GET";
-  let body: string | undefined = req.kind === "graphql" ? req.body : undefined;
+  const method = req.kind === "graphql" ? "POST" : "GET";
+  const body = req.kind === "graphql" ? req.body : undefined;
   try {
-    for (let hop = 0; ; hop += 1) {
-      const response = await fetchImpl(url, {
-        method,
-        headers: buildRequestHeaders(req, token),
-        signal: lifecycle.controller.signal,
-        redirect: "manual",
-        ...(body === undefined ? {} : { body }),
-      });
-      if (!REDIRECT_STATUSES.has(response.status)) {
-        return await consumeResponse<T>(response, startedAt, maxBytes);
-      }
-      const location = response.headers.get("location");
+    const response = await fetchImpl(req.url, {
+      method,
+      headers: buildRequestHeaders(req, token),
+      signal: lifecycle.controller.signal,
+      redirect: "manual",
+      ...(body === undefined ? {} : { body }),
+    });
+    if (REDIRECT_STATUSES.has(response.status)) {
       await response.body?.cancel().catch((err) => {
         swallow(err, "direct fetch ignores cancel error on redirect response");
       });
-      const step = redirectStep(
-        response,
-        location,
-        origin,
-        url,
-        method,
-        body,
-        hop,
+      return refusedRedirectResult<T>(
+        "redirect cannot be governed as a separate request",
       );
-      if ("refusal" in step) return refusedRedirectResult<T>(step.refusal);
-      url = step.url;
-      method = step.method;
-      body = step.body;
     }
+    return await consumeResponse<T>(response, startedAt, maxBytes);
   } catch (error) {
     return networkFailureResult<T>(req.host, lifecycle.isTimedOut(), error);
   } finally {
