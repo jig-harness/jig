@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.412.0] - 2026-12-13
+
+### Added
+
+- `/jig:review` runs its read-only lens reviewers and a plan's design reviewer on a [`jig worker`](plugin/README.md#running-isolated-workers) where the host admits one: it checks the role with `jig worker check`, hands every brief to one parallel `jig worker run --mode ro`, and reads each answer from the run's outbox. Routine reviews use the role `review`; a high-risk review uses `review-high-risk` and stays with the session unless the host configures that role. A role the host lacks or refuses falls back to the session's own reviewers, and the summary says which way each pass ran. A host that wants it configures `workers.roles.review` in its machine file. **Consumer action:** none.
+
 ## [0.411.0] - 2026-12-13
 
 ### Added
@@ -14892,7 +14898,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.411.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.412.0...HEAD
+[0.412.0]: https://github.com/jig-harness/jig/compare/v0.411.0...v0.412.0
 [0.411.0]: https://github.com/jig-harness/jig/compare/v0.410.2...v0.411.0
 [0.410.2]: https://github.com/jig-harness/jig/compare/v0.410.1...v0.410.2
 [0.410.1]: https://github.com/jig-harness/jig/compare/v0.410.0...v0.410.1
