@@ -22,6 +22,7 @@
  * or ledger row: the view is for showing and waking, never an input to
  * admitting a launch.
  */
+import { formatJson } from "../shared/json-out.ts";
 import { join } from "node:path";
 import { ExitError } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
@@ -122,7 +123,7 @@ function formatLocal(view: LocalView): string {
  * few seconds grows only when the loop woke a tick.
  */
 function print(options: LocalOptions, view: LocalView): void {
-  if (options.json) console.log(JSON.stringify(view, null, 2));
+  if (options.json) console.log(formatJson(view));
   else if (!options.apply || view.wakes.length > 0)
     console.log(formatLocal(view));
 }

@@ -23,6 +23,7 @@
  * prints the same as one object. Exit 0; 2 when the input is malformed or a
  * finding names a lens that did not run.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { readFileSync } from "node:fs";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { isRecord } from "../../../shared/guards.ts";
@@ -251,11 +252,15 @@ async function main(): Promise<number> {
   const args = process.argv.slice(2);
   const path = args.find((arg) => !arg.startsWith("--"));
   const json = args.includes("--json");
-  if (path === undefined || args.length !== (json ? 2 : 1)) fail(2, USAGE);
+  // `formatJson` reads `--pretty` from argv; this only accepts it.
+  const flags = args.filter((arg) => arg.startsWith("--"));
+  if (
+    path === undefined ||
+    flags.some((flag) => flag !== "--json" && flag !== "--pretty")
+  )
+    fail(2, USAGE);
   const summary = summarize(readInput(path));
-  process.stdout.write(
-    json ? `${JSON.stringify(summary, null, 2)}\n` : renderText(summary),
-  );
+  process.stdout.write(json ? `${formatJson(summary)}\n` : renderText(summary));
   return 0;
 }
 

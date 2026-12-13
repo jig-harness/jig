@@ -105,9 +105,10 @@ each in a session of its own, subject to the usual dispatch holds and capacity.
 
 3. **exact** — **Fetch the selected sub-issue in full, then rewrite the
    intent-chain snapshot** per Step 3.5's split. `nextSubIssue` (from
-   `sub_issue_analysis.next_issue`, or chosen in item 2 above) may carry only
-   key, title and state — a children listing does not include descriptions —
-   so building the snapshot from it would lose the sub-issue's scope. Fetch it
+   `sub_issue_analysis.next_issue`, or chosen in item 2 above) may now be a
+   child's key rather than its record, and a children listing does not
+   include descriptions either — so building the snapshot from it would lose
+   the sub-issue's scope. Fetch it
    with get-issue first. Then: **if this issue is an epic** (`isEpic`), pass
    the fetched sub-issue as `issue` and this issue as `epic` (the arm is
    bucketed by `issue`, and the epic's intent is read from `epic`);

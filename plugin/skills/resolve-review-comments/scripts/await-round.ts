@@ -151,6 +151,7 @@ import {
 import { ghCall, resolvePr, run, tsArgv } from "../../../shared/proc.ts";
 import { countRound, settleRounds } from "./lib/review-rounds.ts";
 import { skillsParentIsIntact } from "./reply-to-thread.ts";
+import { parseSummaryReportLite } from "../../../shared/summary-compact.ts";
 import { currentMs } from "../../../shared/time.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -264,6 +265,18 @@ function probeDriveRoot(): DriveRootProbe {
  * probe it once ahead of a remaining-budget computation the probe itself
  * should not be charged against.
  */
+/**
+ * The report's unaddressed fingerprints, read with the same compact-reference
+ * validation as the drive's own readers: a bare fingerprint must name a finding
+ * the report holds, so a malformed report cannot claim work it does not carry.
+ */
+function summaryFingerprints(raw: string): string[] | null {
+  const parsed = parseSummaryReportLite(raw);
+  return parsed === null
+    ? null
+    : parsed.unaddressed.map((entry) => entry.fingerprint);
+}
+
 async function summaryOnlyFindings(
   pr: string,
   head: string,
@@ -293,17 +306,8 @@ async function summaryOnlyFindings(
   });
   if (r.code !== 0) return { kind: "error" };
   try {
-    const parsed = JSON.parse(r.stdout) as {
-      total?: unknown;
-      unaddressed?: unknown;
-    };
-    if (typeof parsed.total !== "number" || !Array.isArray(parsed.unaddressed))
-      return { kind: "error" };
-    const fps: string[] = [];
-    for (const f of parsed.unaddressed as Array<{ fingerprint?: unknown }>) {
-      if (typeof f?.fingerprint !== "string") return { kind: "error" };
-      fps.push(f.fingerprint);
-    }
+    const fps = summaryFingerprints(r.stdout);
+    if (fps === null) return { kind: "error" };
     return { kind: "ok", unaddressed: fps };
   } catch {
     return { kind: "error" };

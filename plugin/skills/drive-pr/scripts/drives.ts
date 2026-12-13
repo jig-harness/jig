@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { formatJson } from "../../../shared/json-out.ts";
 import { settleIdleStop } from "./lib/idle-stop.ts";
 import { gatherDoctorInput } from "./lib/doctor-input.ts";
 import {
@@ -1023,8 +1024,7 @@ async function main(argv: string[]): Promise<number> {
   // clone identity merely to enumerate it.
   const stateDir = await peekResolvedStateDir();
   if (stateDir === null) {
-    if (json)
-      console.log(JSON.stringify({ stateDir: null, rows: [] }, null, 2));
+    if (json) console.log(formatJson({ stateDir: null, rows: [] }));
     else console.log("no drive locks: this clone has never been driven");
     return 0;
   }
@@ -1056,8 +1056,7 @@ async function listDrives(
   stderr.flush();
   const repository = await driveRepository();
   const withRepository = doctored.map((row) => ({ ...row, repository }));
-  if (json)
-    console.log(JSON.stringify({ stateDir, rows: withRepository }, null, 2));
+  if (json) console.log(formatJson({ stateDir, rows: withRepository }));
   else if (doctorMode) printDoctor(stateDir, withRepository, repository);
   else printHuman(stateDir, withRepository, repository);
   return 0;

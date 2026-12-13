@@ -20,6 +20,7 @@
  * 2 usage, or the field is set in no layer.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { fail, runMain } from "../../../shared/cli.ts";
 import {
   formatField,
@@ -125,7 +126,7 @@ async function main(argv: string[]): Promise<number> {
   if (!set) fail(2, `jig-config: ${field} is not set in any layer`);
   const fields = report(config, field);
   if (json) {
-    console.log(JSON.stringify(fields, null, 2));
+    console.log(formatJson(fields));
     return 0;
   }
   console.log(`repository: ${consumerRoot()}`);

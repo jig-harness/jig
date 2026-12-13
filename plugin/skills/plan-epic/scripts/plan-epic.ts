@@ -22,6 +22,7 @@
  * be verified (do not retry blindly; inspect the saved section first).
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { applyPlan, rowsToRun } from "./lib/apply.ts";
@@ -307,7 +308,7 @@ function lintCommand(inv: Invocation): number {
     nowMs: runtime.nowMs(),
     scope: runtime.settings().scope,
   });
-  if (values.format === "json") out(JSON.stringify(findings, null, 2));
+  if (values.format === "json") out(formatJson(findings));
   else if (findings.length === 0) out("No findings.");
   else
     for (const f of findings)
@@ -393,7 +394,10 @@ function decisionCommand(inv: Invocation): number {
     throw new UsageError(
       "no row needs approval, so there is no decision to park",
     );
-  const text = JSON.stringify(decision, null, 2);
+  const text =
+    inv.values.out === undefined
+      ? formatJson(decision)
+      : JSON.stringify(decision, null, 2);
   if (inv.values.out === undefined) inv.out(text);
   else {
     writeFileSync(inv.values.out, `${text}\n`);

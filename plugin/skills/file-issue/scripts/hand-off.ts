@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /** Compatibility entry point for starting a newly filed issue for the line. */
+import { formatJson } from "../../../shared/json-out.ts";
 import { parseArgs } from "node:util";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { runStart } from "../../do-item/scripts/lib/start-command.ts";
@@ -26,7 +27,7 @@ async function main(argv: string[]): Promise<number> {
     );
     const [item] = results;
     if (item === undefined) return 1;
-    console.log(JSON.stringify(handOffResult(item), null, 2));
+    console.log(formatJson(handOffResult(item)));
     return item.outcome === "started" ? 0 : 3;
   } catch (error) {
     if (error instanceof UsageError) fail(2, error.message, USAGE);
@@ -40,7 +41,7 @@ async function main(argv: string[]): Promise<number> {
       outcome: "refused",
       reason: error.message,
     };
-    console.log(JSON.stringify(handOffResult(refusal), null, 2));
+    console.log(formatJson(handOffResult(refusal)));
     return 3;
   }
 }

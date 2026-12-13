@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.417.2",
+    "version": "0.418.0",
     "date": "2026-12-13"
   },
   "releases": [
@@ -795,6 +795,29 @@
           "description": "Marked the explicit-only `audit`, `capacity`, `design-brief-builder`, `orchestrate`, `plan-epic`, and `review-reflections` skills with `disable-model-invocation: true` (removing redundant `user-invocable: true` on `design-brief-builder`) so they stay invocable by `/jig:<name>` and routable via `/jig:jig` without consuming the always-loaded session discovery listing. This is Claude Code frontmatter only; Codex keeps its own control.",
           "instruction": "Claude Code no longer selects these skills on its own, so invoke them explicitly with `/jig:<name>`.",
           "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.418.0",
+      "actions": [
+        {
+          "id": "0.418.0#325da18d",
+          "strength": "required",
+          "levels": ["instructions"],
+          "description": "**Breaking:** Deduplicated sibling JSON structures in `summary-findings.ts` (`unaddressed` lists fingerprints, `ignoredBacklog` omits comment prose), `get_issue.ts` (`sub_issue_analysis` references child issue keys instead of repeating child objects), and `change-areas` `emit.ts` (`flags` omits unset entries).",
+          "instruction": "Read an absent `flags` area as not set rather than unknown, and resolve a child key through `get_issue.ts` before reading the child's title or state; the shipped do-item and change-areas instructions say so.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "every area: affected or not"
+            },
+            {
+              "kind": "text",
+              "value": "key, title and state"
+            }
+          ]
         }
       ],
       "retracts": []

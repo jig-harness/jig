@@ -1,32 +1,40 @@
 #!/usr/bin/env bun
-/** Read and submit one owner-local steward run under its launch token. */
+/** Read, inspect and submit one owner-local steward run under its launch token. */
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { runMain, ExitError } from "../../../shared/cli.ts";
+import { formatJson, isPrettyJson } from "../../../shared/json-out.ts";
 import { readRecord, readEnded } from "../../../dispatch/lib/launches.ts";
 import { enterReader } from "../../../dispatch/lib/state.ts";
 import {
   readStewardDigest,
   submitStewardRecords,
 } from "../../../dispatch/lib/steward.ts";
+import {
+  inspectStewardDigest,
+  summarizeStewardDigest,
+} from "../../../dispatch/lib/steward-digest-view.ts";
+
+const USAGE =
+  "usage: steward.ts read <launch-id> <token> [--full] [--pretty] | inspect <launch-id> <token> <target-or-record-id> [--pretty] | submit <launch-id> <token> --input <json-file>";
 
 function stop(message: string, cause?: unknown): never {
   console.error(message);
   throw new ExitError(2, message, { cause });
 }
 
-function argumentsOf() {
-  const [command, id, token, flag, file, ...rest] = process.argv.slice(2);
-  if (
-    !id ||
-    !token ||
-    !["read", "submit"].includes(command ?? "") ||
-    rest.length
-  )
-    stop(
-      "usage: steward.ts read <launch-id> <token> | submit <launch-id> <token> --input <json-file>",
-    );
-  return { command, id, token, flag, file };
+type Command = "read" | "inspect" | "submit";
+
+function argumentsOf(): {
+  command: Command;
+  id: string;
+  token: string;
+  rest: string[];
+} {
+  const [command, id, token, ...rest] = process.argv.slice(2);
+  if (!id || !token || !["read", "inspect", "submit"].includes(command ?? ""))
+    stop(USAGE);
+  return { command: command as Command, id, token, rest };
 }
 
 function authorize(id: string, token: string): void {
@@ -71,19 +79,36 @@ function boundedText(file: string): string {
   }
 }
 
-function readCommand(id: string, flag: string | undefined): void {
-  if (flag !== undefined) stop("read takes no extra arguments");
+function readCommand(id: string, rest: string[]): void {
+  const unknown = rest.find((a) => a !== "--full" && a !== "--pretty");
+  if (unknown !== undefined) stop("read accepts only --full and --pretty");
   const digest = readStewardDigest(id);
   if (!digest.ok) stop(digest.failure.reason);
-  console.log(JSON.stringify(digest.value, null, 2));
+  const out = rest.includes("--full")
+    ? digest.value
+    : summarizeStewardDigest(digest.value);
+  console.log(formatJson(out, rest.includes("--pretty") || isPrettyJson([])));
 }
 
-function submitCommand(
-  id: string,
-  flag: string | undefined,
-  file: string | undefined,
-): void {
-  if (flag !== "--input" || !file) stop("submit requires --input <json-file>");
+function inspectCommand(id: string, rest: string[]): void {
+  const flags = rest.filter((a) => a.startsWith("--"));
+  const positionals = rest.filter((a) => !a.startsWith("--"));
+  if (flags.some((f) => f !== "--pretty") || positionals.length !== 1)
+    stop("inspect takes one <target-or-record-id> and optional --pretty");
+  const digest = readStewardDigest(id);
+  if (!digest.ok) stop(digest.failure.reason);
+  const target = positionals[0] as string;
+  const found = inspectStewardDigest(digest.value, target);
+  if (found === null) stop(`no steward digest entry matches ${target}`);
+  console.log(
+    formatJson(found, flags.includes("--pretty") || isPrettyJson([])),
+  );
+}
+
+function submitCommand(id: string, rest: string[]): void {
+  const [flag, file, ...extra] = rest;
+  if (flag !== "--input" || !file || extra.length > 0)
+    stop("submit requires --input <json-file>");
   const kept = submitStewardRecords(id, readSubmission(file));
   if (!kept.ok) stop(kept.failure.reason);
   if (kept.value !== "submitted")
@@ -95,12 +120,17 @@ function submitCommand(
   console.log(JSON.stringify({ submitted: true }));
 }
 
+const HANDLERS: Record<Command, (id: string, rest: string[]) => void> = {
+  read: readCommand,
+  inspect: inspectCommand,
+  submit: submitCommand,
+};
+
 async function main(): Promise<number> {
-  const { command, id, token, flag, file } = argumentsOf();
-  if (command === "read") enterReader();
+  const { command, id, token, rest } = argumentsOf();
+  if (command !== "submit") enterReader();
   authorize(id, token);
-  if (command === "read") readCommand(id, flag);
-  else submitCommand(id, flag, file);
+  HANDLERS[command](id, rest);
   return 0;
 }
 runMain("jig-steward", main);

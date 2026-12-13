@@ -188,6 +188,7 @@ import {
 } from "./lib/claim-settings.ts";
 import { claimWithMarkerFor } from "./lib/claim-token.ts";
 import { consumerRoot, readOverlay } from "../../../shared/consumer.ts";
+import { formatJson, isPrettyJson } from "../../../shared/json-out.ts";
 import { syncPlanBlocks } from "./lib/plan-blocks.ts";
 import { executionPlanBlock } from "./select_execution_issue.ts";
 import { runEntry, UsageError } from "./lib/cli.ts";
@@ -947,7 +948,7 @@ export async function main(argv: string[]): Promise<number> {
     const input = inputFile(op, rest);
     const { args, flags } = operationArguments(op, name as string, rest);
     const out = await op.run(args, flags, input);
-    console.log(JSON.stringify(out, null, op.indent === true ? 2 : undefined));
+    console.log(formatJson(out, op.indent === true && isPrettyJson()));
     return op.exitOf?.(out) ?? 0;
   } catch (error) {
     return reportFailure(error);

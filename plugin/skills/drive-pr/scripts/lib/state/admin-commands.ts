@@ -1,3 +1,4 @@
+import { formatJson } from "../../../../../shared/json-out.ts";
 import { parseMs } from "../../../../../shared/time.ts";
 import {
   fail,
@@ -194,11 +195,11 @@ export async function leaseCommand(
       ...l,
       self: l.actor === self,
     }));
-    writeCliStdout(`${JSON.stringify(live, null, 2)}\n`);
+    writeCliStdout(`${formatJson(live)}\n`);
     return 0;
   }
   const l = readLease(leaseRef(store.stateDir, pr, await resolveActor()));
-  writeCliStdout(l === null ? "\n" : `${JSON.stringify(l, null, 2)}\n`);
+  writeCliStdout(l === null ? "\n" : `${formatJson(l)}\n`);
   return 0;
 }
 
