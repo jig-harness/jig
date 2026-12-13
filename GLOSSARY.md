@@ -3741,6 +3741,10 @@ make, use the entry's term instead.
   enforcement. It lives in the repository configuration and a host can
   override its individual settings in the *weights file*.
   See [lanes and their weights](design/priorities-and-overview.md#lanes-and-their-weights).
+- **Brief profile** — a file of extra instructions the host adds to a
+  worker's brief. A host can choose one for a role or for a *model family*,
+  a group of model identifiers the host lists together
+  ([host workers](plugin/CONFIGURATION.md#host-workers)).
 - **Person profile** — one person's own preferences on a host, planned to
   hold their time zone, their routine with its timed override, and how chat
   reaches them (direct messages, quiet hours). It is a host-local file,

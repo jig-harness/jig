@@ -15,7 +15,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 
@@ -179,9 +179,17 @@ interface HarnessFixture {
   jigHome: string;
   binDir: string;
   logDir: string;
+  profileDir: string;
   repo: string;
   stateDir: string;
   baseEnv: Record<string, string>;
+}
+
+/** A directory the host's own files can live in: beneath the home, owner-only. */
+function makeProfileDir(): string {
+  const dir = mkdtempSync(join(homedir(), ".jig-worker-profile-"));
+  tempDirs.push(dir);
+  return dir;
 }
 
 export function createFixture(
@@ -286,7 +294,17 @@ workers:
     KEEP_BENIGN_VAR: "still-here",
   };
 
-  return { dir, home, jigHome, binDir, logDir, repo, stateDir, baseEnv };
+  return {
+    dir,
+    home,
+    jigHome,
+    binDir,
+    logDir,
+    profileDir: makeProfileDir(),
+    repo,
+    stateDir,
+    baseEnv,
+  };
 }
 
 export function runJig(
@@ -308,6 +326,13 @@ export function runJig(
 export function writeBrief(dir: string, name: string, text: string): string {
   const path = join(dir, name);
   writeFileSync(path, text);
+  return path;
+}
+
+/** A brief profile the host writes owner-only, as CONFIGURATION.md asks. */
+export function writeProfile(dir: string, name: string, text: string): string {
+  const path = writeBrief(dir, name, text);
+  chmodSync(path, 0o600);
   return path;
 }
 

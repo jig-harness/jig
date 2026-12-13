@@ -24,6 +24,7 @@ import { closeStateDb, stateDb } from "../../dispatch/lib/state.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import { currentMs } from "../../shared/time.ts";
 import { KEEP_MARKER } from "../reaper.ts";
+import { MAX_PROMPT_BYTES } from "../tools.ts";
 import type {
   WorkerBriefResult,
   WorkerManifest,
@@ -40,6 +41,7 @@ import {
   runJig,
   SECRET_KEY,
   writeBrief,
+  writeProfile,
 } from "./run-fixtures.ts";
 
 afterEach(() => {
@@ -47,6 +49,145 @@ afterEach(() => {
 });
 
 describe("jig worker run end-to-end", () => {
+  for (const [model, roleProfile, expected] of [
+    ["small-b", false, "Family guidance"],
+    ["small-big", false, ""],
+    ["small-a", true, "Role guidance"],
+  ] as const) {
+    test(`brief profile for ${model} with role override ${roleProfile}`, () => {
+      const fx = createFixture();
+      const file = join(fx.jigHome, "dispatch.yaml");
+      const family = writeProfile(
+        fx.profileDir,
+        "family.md",
+        "Family guidance\n",
+      );
+      const role = writeProfile(fx.profileDir, "role.md", "Role guidance\n");
+      writeFileSync(
+        file,
+        readFileSync(file, "utf8")
+          .replace(
+            "  roles:",
+            `  model_families:
+    small: { models: [small-a, small-b], profile: ${family} }
+  roles:`,
+          )
+          .replace(
+            "      effort: low",
+            `      model: ${model}
+      ${roleProfile ? `profile: ${role}` : ""}`,
+          ),
+      );
+      const brief = writeBrief(fx.dir, "task.md", "Inspect a.ts");
+      const result = runJig(fx, [
+        "worker",
+        "run",
+        "--role",
+        "scout",
+        "--brief",
+        brief,
+      ]);
+      expectSpawnExit(result, 0, "profiled worker");
+      const stdin = must(
+        readdirSync(fx.logDir).find((f) => f.endsWith(".stdin")),
+        "worker prompt",
+      );
+      const prompt = readFileSync(join(fx.logDir, stdin), "utf8");
+      expect(prompt.includes("Cite file:line")).toBe(expected === "");
+      // Every prompt keeps the shared execution contract, profiled or not.
+      expect(prompt).toContain("This is a one-shot run");
+      expect(prompt).toContain("Mode: ");
+      expect(prompt).toContain("runs under a deadline of ");
+      expect(prompt).toContain("BLOCKED: ");
+      // The profile has a section of its own; the marker introduces the brief.
+      expect(
+        prompt.split("--- BRIEF ---\n\n")[1]?.split("--- END OF BRIEF ---")[0],
+      ).toBe("Inspect a.ts\n\n");
+      expect(prompt.includes("--- BRIEF PROFILE ---")).toBe(expected !== "");
+      if (expected !== "")
+        expect(prompt).toContain(
+          `--- BRIEF PROFILE ---\n\n${expected}\n\n--- BRIEF ---`,
+        );
+    });
+  }
+
+  test("an unreadable profile on a fallback account stops the entire run", () => {
+    const fx = createFixture();
+    const file = join(fx.jigHome, "dispatch.yaml");
+    writeFileSync(
+      file,
+      readFileSync(file, "utf8")
+        .replace(
+          "    max_per_account: 4",
+          "    max_per_account: 4\n    model: small",
+        )
+        .replace(
+          "  roles:",
+          `  model_families:
+    compact: { models: [small], profile: ${join(fx.dir, "missing.md")} }
+  roles:`,
+        )
+        .replace(
+          "      account: router-claude",
+          "      accounts: [sub-codex, router-claude]",
+        ),
+    );
+    const brief = writeBrief(fx.dir, "task.md", "Inspect a.ts");
+    for (const args of [
+      ["check", "--role", "scout"],
+      ["run", "--role", "scout", "--brief", brief, "--brief", brief],
+    ]) {
+      const result = runJig(fx, ["worker", ...args]);
+      expectSpawnExit(result, 2, "missing profile");
+      expect(result.stderr.toString()).toContain("missing.md");
+      expect(readdirSync(fx.logDir)).toEqual([]);
+    }
+  });
+
+  test("a profile holding a NUL byte stops both worker commands", () => {
+    const fx = createFixture();
+    const file = join(fx.jigHome, "dispatch.yaml");
+    const profile = writeProfile(fx.profileDir, "nul.md", "before\0after\n");
+    writeFileSync(
+      file,
+      readFileSync(file, "utf8").replace(
+        "      account: router-claude",
+        `      account: router-claude\n      profile: ${profile}`,
+      ),
+    );
+    const brief = writeBrief(fx.dir, "task.md", "Inspect a.ts");
+    for (const args of [
+      ["check", "--role", "scout"],
+      ["run", "--role", "scout", "--brief", brief],
+    ]) {
+      const result = runJig(fx, ["worker", ...args]);
+      expectSpawnExit(result, 2, "NUL profile");
+      expect(result.stderr.toString()).toContain("NUL");
+      expect(readdirSync(fx.logDir)).toEqual([]);
+    }
+  });
+
+  test("a brief too large for one process argument is a usage error", () => {
+    const fx = createFixture();
+    const brief = writeBrief(
+      fx.dir,
+      "large.md",
+      "x".repeat(MAX_PROMPT_BYTES + 1),
+    );
+    const result = runJig(fx, [
+      "worker",
+      "run",
+      "--role",
+      "scout",
+      "--brief",
+      brief,
+    ]);
+    expectSpawnExit(result, 2, "oversized brief");
+    expect(result.stderr.toString()).toContain("--brief");
+    expect(result.stderr.toString()).toContain("one process argument");
+    expect(readdirSync(fx.logDir)).toEqual([]);
+  });
+
   test("parallel --mode ro fan-out: flags, env hygiene, redaction, cited_paths, telemetry, and pass_usage", () => {
     const fx = createFixture();
     // Initialize dispatcher state.sqlite to verify best-effort pass_usage write.

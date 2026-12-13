@@ -156,6 +156,7 @@ export async function runBriefPool(params: {
   effectiveTimeoutMs: number;
   inboxPaths: readonly string[];
   briefTexts: readonly string[];
+  profiles: ReadonlyMap<string, string>;
   baseEnv: Record<string, string | undefined>;
 }): Promise<{
   entries: Array<PoolEntry | undefined>;
@@ -297,6 +298,7 @@ export async function runBriefPool(params: {
         briefPath,
         inboxPath,
         briefText,
+        profile: params.profiles.get(account.name),
         runDir: ctx.runDir,
         outboxDir: ctx.outboxDir,
         role: ctx.role,

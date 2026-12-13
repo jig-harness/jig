@@ -193,6 +193,7 @@ export interface WorkerPromptInput {
   timeoutMs: number;
   startedMs: number;
   briefText: string;
+  profile?: string | undefined;
 }
 
 /** The deadline line's words for a worker brief. */
@@ -205,12 +206,29 @@ const WORKER_DEADLINE: DeadlineSubject = {
 /** The line that closes the brief, before the deadline line. */
 export const WORKER_BRIEF_END = "--- END OF BRIEF ---";
 
+/** The prompt's line stating what the worker's `--mode` lets it do. */
+function workerModeRule(
+  input: Pick<WorkerPromptInput, "mode" | "tools" | "readOnlyShell">,
+): string {
+  const allowed =
+    input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : "";
+  if (input.mode === "patch")
+    return `Mode: isolated patch (--mode patch). Edit files inside this worktree; your diff will be exported as a patch.${allowed}`;
+  if (input.mode === "inplace")
+    return `Mode: direct edit (--mode inplace). Edit files directly in this working directory.${allowed}`;
+  return input.readOnlyShell
+    ? "Mode: read-only (--mode ro). Do not edit files. You may run read-only shell commands, such as git log, git blame and rg; a read-only sandbox refuses every write."
+    : `Mode: read-only (--mode ro). Do not edit files or run commands. Allowed tools: ${(input.tools ?? RO_TOOLS).join(", ")}.`;
+}
+
 /**
  * Build the one-shot worker prompt.
  * Roles are routing keys only: no persona and no role-specific system prompt.
  * The preamble states the contract (one shot, mode limits, cite `file:line`,
  * the single `BLOCKED:` line) and stays the same for every brief of a run;
- * the brief's body follows it. The deadline line
+ * the brief's body follows it. A host profile replaces the default citation
+ * guidance, in a section of its own so the `--- BRIEF ---` marker still
+ * introduces the caller's task. The deadline line
  * (`shared/session-deadline.ts`) comes last: it carries the brief's start
  * time, so anywhere earlier it would end the prefix several workers of one
  * brief, or one run's preamble, share in a provider's prompt cache. It states
@@ -219,14 +237,7 @@ export const WORKER_BRIEF_END = "--- END OF BRIEF ---";
  * end time in UTC, as a backstop rather than a budget.
  */
 export function buildWorkerPrompt(input: WorkerPromptInput): string {
-  const modeRule =
-    input.mode === "ro"
-      ? input.readOnlyShell
-        ? "Mode: read-only (--mode ro). Do not edit files. You may run read-only shell commands, such as git log, git blame and rg; a read-only sandbox refuses every write."
-        : `Mode: read-only (--mode ro). Do not edit files or run commands. Allowed tools: ${(input.tools ?? RO_TOOLS).join(", ")}.`
-      : input.mode === "patch"
-        ? `Mode: isolated patch (--mode patch). Edit files inside this worktree; your diff will be exported as a patch.${input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : ""}`
-        : `Mode: direct edit (--mode inplace). Edit files directly in this working directory.${input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : ""}`;
+  const modeRule = workerModeRule(input);
   const deadline = deadlineLineMs(
     input.timeoutMs,
     input.startedMs,
@@ -238,9 +249,14 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     ...(deadline === null
       ? []
       : ["The deadline this run is held to is stated after the brief."]),
-    "Cite file:line paths for claims about the repository.",
+    ...(input.profile === undefined
+      ? ["Cite file:line paths for claims about the repository."]
+      : []),
     'If the brief is too ambiguous to act on, reply with a single line starting with "BLOCKED: " followed by the question whose answer you need, and nothing else.',
     "",
+    ...(input.profile === undefined
+      ? []
+      : ["--- BRIEF PROFILE ---", "", input.profile, ""]),
     "--- BRIEF ---",
     "",
     input.briefText.trimEnd(),
@@ -249,6 +265,26 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     ...(deadline === null ? [] : ["", deadline]),
     "",
   ].join("\n");
+}
+
+/**
+ * The largest prompt one process argument carries: the Linux per-argument
+ * limit, which every platform Jig launches workers on stays under.
+ */
+export const MAX_PROMPT_BYTES = 128 * 1024 - 1;
+
+/**
+ * Why `prompt` cannot be passed as one process argument, or null: a NUL byte
+ * cannot be carried in an argument at all, and an argument over the limit
+ * fails the launch rather than the worker.
+ */
+export function promptProblem(prompt: string): string | null {
+  if (prompt.includes("\0"))
+    return "the rendered prompt holds a NUL byte, which no process argument can carry";
+  const bytes = Buffer.byteLength(prompt);
+  return bytes > MAX_PROMPT_BYTES
+    ? `the rendered prompt is ${bytes} bytes, more than one process argument carries (${MAX_PROMPT_BYTES})`
+    : null;
 }
 
 const BLOCKED_HEADER =

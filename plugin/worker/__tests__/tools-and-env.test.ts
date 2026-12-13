@@ -41,6 +41,8 @@ import {
   parseBlockedResponse,
   parseClaudeJsonOutput,
   parseOpenCodeOutput,
+  promptProblem,
+  MAX_PROMPT_BYTES,
   readOnlyBoundary,
   resolveWorkerMode,
   resolveWorkerTools,
@@ -520,6 +522,33 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
     );
   });
 
+  test("a profile gets its own section; the marker stays the brief's", () => {
+    const prompt = buildWorkerPrompt({
+      mode: "ro",
+      tools: ["Read", "Grep", "Glob"],
+      readOnlyShell: false,
+      timeoutMs: 180_000,
+      startedMs: 1_770_000_000_000,
+      briefText: "Where is foo defined?",
+      profile: "Give each finding a heading.",
+    });
+    expect(prompt).not.toContain("Cite file:line");
+    expect(prompt).toContain(
+      "--- BRIEF PROFILE ---\n\nGive each finding a heading.\n\n--- BRIEF ---\n\n",
+    );
+    expect(
+      prompt.split("--- BRIEF ---\n\n")[1]?.split(WORKER_BRIEF_END)[0],
+    ).toBe("Where is foo defined?\n\n");
+  });
+
+  test("refuses a prompt no single process argument carries", () => {
+    expect(promptProblem("one-shot")).toBeNull();
+    expect(promptProblem("before\0after")).toContain("NUL");
+    expect(promptProblem("x".repeat(MAX_PROMPT_BYTES + 1))).toContain(
+      String(MAX_PROMPT_BYTES),
+    );
+  });
+
   test("detects BLOCKED responses and ignores normal answers", () => {
     expect(
       parseBlockedResponse("BLOCKED: Which module should be edited?"),
@@ -819,6 +848,7 @@ workers:
       briefPath: join(dir, "abort.md"),
       inboxPath: join(runDir, "inbox", "01-abort.md"),
       briefText: "Inspect",
+      profile: undefined,
       runDir,
       outboxDir,
       role: "scout",
@@ -897,6 +927,7 @@ workers:
       briefPath: join(dir, "patch.md"),
       inboxPath: join(runDir, "inbox", "01-patch.md"),
       briefText: "Edit a.ts",
+      profile: undefined,
       runDir,
       outboxDir,
       role: "implement",
