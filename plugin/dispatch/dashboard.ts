@@ -70,9 +70,9 @@ import {
 } from "./lib/dashboard-acts.ts";
 import { stopActChildren } from "./lib/dashboard-act-send.ts";
 import { stateRoot } from "./receipts.ts";
+import { DEFAULT_PORT } from "./lib/command-constants.ts";
 
-/** The port the dashboard listens on when neither `--port` nor the address names one. */
-export const DEFAULT_PORT = 8765;
+export { DEFAULT_PORT };
 
 /** Below this a body is sent as it is: compressing it saves nothing. */
 const COMPRESS_FROM_BYTES = 1024;

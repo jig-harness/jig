@@ -48,7 +48,14 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
-import { type Refusal, verifyReleased } from "./released-copy.ts";
+import {
+  type LocalInstall,
+  readClaudeLocalInstall,
+  readClaudeLocalMarketplace,
+  readCodexLocalMarketplace,
+  type Refusal,
+  verifyReleased,
+} from "./released-copy.ts";
 
 const PLUGIN_ID = "jig@jig";
 /** The separators of this platform's paths: a backslash is a filename character on POSIX. */
@@ -60,7 +67,7 @@ class LauncherError extends Error {
 }
 
 /** Where an install's plugin lives; in place when Claude Code loads it from a local folder. */
-type Install = { directory: string; inPlace: boolean; version?: string };
+type Install = LocalInstall;
 
 /** `version` as a field, left out when the tool names none. */
 const reported = (version: unknown): { version?: string } =>
@@ -381,62 +388,96 @@ export interface InstalledCopy {
   version?: string;
 }
 
-/**
- * The installed plugin copy, from the first program that names one outside
- * every checkout. The programs are the absolute paths recorded at install:
- * the job's `PATH` never picks one.
- */
-export async function installedCopy(
+interface CandidateSpec {
+  tool: Tool;
+  program: string;
+  localOf: () => Install | null;
+  installOf: (value: unknown) => Install | null;
+}
+
+/** Resolves one agent tool candidate into an installed copy, or returns a human-readable failure reason. */
+async function resolveCandidate(
+  candidate: CandidateSpec,
+  fallbackList: PluginList,
+): Promise<InstalledCopy | string> {
+  const { tool, program, localOf, installOf } = candidate;
+  let install = localOf();
+  // Fall back to the tool CLI when local metadata is missing or points to a stale path.
+  if (
+    install === null ||
+    (!install.inPlace && !existsSync(join(install.directory, "jig.ts")))
+  )
+    install = installOf(await fallbackList(program));
+  if (!install) return `${tool}: ${PLUGIN_ID} is not installed`;
+  const entry = join(install.directory, "jig.ts");
+  if (!existsSync(entry)) return `${tool}: ${entry} does not exist`;
+  if (!outsideCheckout(entry)) return `${tool}: ${entry} is inside a checkout`;
+  return {
+    entry: realpathSync(entry),
+    tool,
+    program,
+    inPlace: install.inPlace,
+    ...reported(install.version),
+  };
+}
+
+function candidateSpecs(
   programs: { claude?: string; codex?: string },
-  list: PluginList = listPlugins,
-  codexHome?: string,
-): Promise<InstalledCopy> {
-  const failures: string[] = [];
-  const candidates: [
-    Tool,
-    string | undefined,
-    (value: unknown) => Install | null,
-  ][] = [
-    ["claude", programs.claude, claudeInstall],
-    [
-      "codex",
-      programs.codex,
-      (value) => {
+  codexHome: string | undefined,
+  registryEnv: NodeJS.ProcessEnv | null,
+): CandidateSpec[] {
+  const specs: CandidateSpec[] = [];
+  if (programs.claude)
+    specs.push({
+      tool: "claude",
+      program: programs.claude,
+      localOf: () =>
+        registryEnv === null ? null : readClaudeLocalInstall(registryEnv),
+      installOf: claudeInstall,
+    });
+  if (programs.codex)
+    specs.push({
+      tool: "codex",
+      program: programs.codex,
+      // config.toml records whether the plugin is enabled, but not which
+      // cached version Codex selected. Ask Codex for that authoritative value.
+      localOf: () => null,
+      installOf: (value) => {
         const directory = codexPluginDirectory(value, codexHome);
         // The cache folder is named after the version the tool reports.
         return directory === null
           ? null
           : { directory, inPlace: false, version: basename(directory) };
       },
-    ],
-  ];
-  for (const [tool, program, installOf] of candidates) {
-    if (!program) continue;
+    });
+  return specs;
+}
+
+/**
+ * The installed plugin copy, from the first program that names one outside
+ * every checkout. The programs are the absolute paths recorded at install:
+ * the job's `PATH` never picks one. When `localEnv` is provided (or `list`
+ * is omitted), reads local Claude/Codex metadata first and falls back to
+ * `<program> plugin list --json` when absent, malformed or stale.
+ */
+export async function installedCopy(
+  programs: { claude?: string; codex?: string },
+  list?: PluginList,
+  codexHome?: string,
+  localEnv?: NodeJS.ProcessEnv | null,
+): Promise<InstalledCopy> {
+  const fallbackList = list ?? listPlugins;
+  const registryEnv =
+    localEnv !== undefined ? localEnv : list === undefined ? process.env : null;
+  const failures: string[] = [];
+  for (const candidate of candidateSpecs(programs, codexHome, registryEnv)) {
     try {
-      const install = installOf(await list(program));
-      if (!install) {
-        failures.push(`${tool}: ${PLUGIN_ID} is not installed`);
-        continue;
-      }
-      const entry = join(install.directory, "jig.ts");
-      if (!existsSync(entry)) {
-        failures.push(`${tool}: ${entry} does not exist`);
-        continue;
-      }
-      if (!outsideCheckout(entry)) {
-        failures.push(`${tool}: ${entry} is inside a checkout`);
-        continue;
-      }
-      return {
-        entry: realpathSync(entry),
-        tool,
-        program,
-        inPlace: install.inPlace,
-        ...reported(install.version),
-      };
+      const resolved = await resolveCandidate(candidate, fallbackList);
+      if (typeof resolved !== "string") return resolved;
+      failures.push(resolved);
     } catch (error) {
       if (error instanceof LauncherStopped) throw error;
-      failures.push(`${tool}: ${(error as Error).message}`);
+      failures.push(`${candidate.tool}: ${(error as Error).message}`);
     }
   }
   throw new LauncherError(
@@ -447,10 +488,23 @@ export async function installedCopy(
 /** The installed plugin's `jig.ts`: `installedCopy`'s entry. */
 export async function installedEntry(
   programs: { claude?: string; codex?: string },
-  list: PluginList = listPlugins,
+  list?: PluginList,
   codexHome?: string,
+  localEnv?: NodeJS.ProcessEnv | null,
 ): Promise<string> {
-  return (await installedCopy(programs, list, codexHome)).entry;
+  return (await installedCopy(programs, list, codexHome, localEnv)).entry;
+}
+
+function localMarketplace(
+  tool: Tool,
+  codexHome?: string,
+  localEnv: NodeJS.ProcessEnv = process.env,
+): { root: string; git: boolean } | null {
+  const readers: Record<Tool, () => { root: string; git: boolean } | null> = {
+    claude: () => readClaudeLocalMarketplace(localEnv),
+    codex: () => readCodexLocalMarketplace(codexHome, localEnv),
+  };
+  return readers[tool]();
 }
 
 /**
@@ -460,8 +514,17 @@ export async function installedEntry(
 export function checkCopy(
   copy: InstalledCopy,
   signal?: AbortSignal,
+  codexHome?: string,
+  localEnv: NodeJS.ProcessEnv = process.env,
 ): Promise<Refusal | null> {
-  return verifyReleased(copy, captured, signal);
+  return verifyReleased(
+    {
+      ...copy,
+      localMarketplace: () => localMarketplace(copy.tool, codexHome, localEnv),
+    },
+    captured,
+    signal,
+  );
 }
 
 export function parseLauncherArguments(argv: string[]): {
@@ -798,7 +861,12 @@ async function upgraded(
 ): Promise<InstalledCopy | null> {
   const result = await scheduledUpgrade(copy.entry, programs, env);
   env[UPGRADE_RESULT] = result;
-  const moved = await installedCopy(programs, list).catch((error) => {
+  const moved = await installedCopy(
+    programs,
+    list,
+    undefined,
+    process.env,
+  ).catch((error) => {
     if (error instanceof LauncherStopped) throw error;
     console.error(`jig launcher: ${error.message}; running ${copy.entry}`);
     return copy;
@@ -822,7 +890,7 @@ async function main(argv: string[]): Promise<number> {
     // Only a job's copy is checked, not the `jig` command a person runs.
     const allowed = async (copy: InstalledCopy) =>
       role === "command" || (await mayRun(copy, rest, stopped.signal));
-    let copy = await installedCopy(programs, list);
+    let copy = await installedCopy(programs, list, undefined, process.env);
     if (!(await allowed(copy))) return 1;
     if (!role && upgradesFirst(rest)) {
       const moved = await upgraded(copy, programs, env, list, allowed);

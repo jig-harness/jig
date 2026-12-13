@@ -234,9 +234,10 @@ jig run       [COMPONENT...]
   `jig gc --scheduled` and `jig dispatch --apply`.
 
 The `jig` command runs the launcher the scheduled jobs run, from its own copy
-under `~/.local/state/jig/launcher/`: at each run it asks the agent tool
-(`claude plugin list --json`, or `codex plugin list --json`) for the
-installed plugin copy and runs that one, so a plugin update reaches `jig`
+under `~/.local/state/jig/launcher/`: at each run it reads the agent tool's
+local plugin registration and cache for the installed copy, falling back to
+`claude plugin list --json` or `codex plugin list --json` when those records
+cannot decide, and runs that copy. A plugin update therefore reaches `jig`
 without a new install. It runs in your shell's environment, recording only
 the paths of Bun and the agent tools, so run `jig install` again after
 moving either. A file at `~/.local/bin/jig` that `jig install` did not
@@ -3049,12 +3050,14 @@ with a clear message when none is found:
 
 1. `JIG_SKILLS_DIR`, set by the caller (CI jobs and tests point it at
    a checkout of this repository's `plugin/skills`).
-2. Claude Code: the entry with `"id": "jig@jig"` and
-   `"scope": "user"` in `claude plugin list --json`: its `readFromFolder` when
-   present (a plugin loaded in place from a local marketplace), otherwise its
-   `installPath`; append `/skills` and check that the directory exists.
-3. Codex: the `version` of `jig@jig` in `codex plugin list --json`,
-   then `${CODEX_HOME:-~/.codex}/plugins/cache/jig/jig/<version>/skills`.
+2. Claude Code: its local `installed_plugins.json` registration for
+   `jig@jig` in the user scope: `readFromFolder` when present (a plugin
+   loaded in place from a local marketplace), otherwise `installPath`; append
+   `/skills` and check that the directory exists. A missing or malformed
+   registration falls back to `claude plugin list --json`.
+3. Codex: `codex plugin list --json`. Codex's local `config.toml` can confirm
+   that `jig@jig` is enabled, but does not identify its active cached version,
+   so the command is authoritative for the installed copy.
 
 The modules more than one skill uses (the configuration reader, process
 runner, retry and polling policies, cleanup registry, timing traces and YAML

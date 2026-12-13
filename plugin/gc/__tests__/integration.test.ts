@@ -39,6 +39,9 @@ function setup() {
     JIG_GC_HEAVY_LOCK: undefined,
     RESOURCE_LOCK_BYPASS: "1",
     DRIVE_PR_STATE_DIR: undefined,
+    CLAUDE_CONFIG_DIR: undefined,
+    CLAUDE_CODE_PLUGIN_CACHE_DIR: undefined,
+    CODEX_HOME: undefined,
   };
   const command = (args: string[]) => {
     const result = Bun.spawnSync(args, {

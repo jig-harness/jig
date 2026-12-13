@@ -25,3 +25,31 @@ export function duration(
 export function minutes(ms: number): string {
   return `${Math.floor(ms / 60_000)}m`;
 }
+
+/** How often the local loop runs when the file says nothing. */
+export const LOCAL_LOOP_DEFAULT_MS = 30_000;
+/** The shortest interval the loop takes: each run reads every launch record and the process table. */
+const LOCAL_LOOP_MIN_MS = 10_000;
+/** The longest: an hour, the longest step a crontab line keeps for an interval under a day that is not a divisor of one. */
+const LOCAL_LOOP_MAX_MS = 3_600_000;
+
+/** An interval for the loop, `where` naming the setting or option it came from: whole seconds, minutes or hours, from 10s to 1h. */
+export function localInterval(
+  value: unknown,
+  where: string,
+): Outcome<number, "invalid"> {
+  const ms = duration(value, where);
+  if (!ms.ok)
+    return failed(
+      "invalid",
+      `${where} must be whole seconds, minutes or hours, such as 30s or 1m: ${String(value)}`,
+    );
+  if (ms.value < LOCAL_LOOP_MIN_MS)
+    return failed(
+      "invalid",
+      `${where} must be at least ${LOCAL_LOOP_MIN_MS / 1000}s: ${String(value)}`,
+    );
+  if (ms.value > LOCAL_LOOP_MAX_MS)
+    return failed("invalid", `${where} must be at most 1h: ${String(value)}`);
+  return ok(ms.value);
+}

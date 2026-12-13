@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { checkDriveExitPhrases } from "../chapters/drive-exits.ts";
 import { MAILBOX } from "../chapters/mailbox.ts";
@@ -208,13 +208,38 @@ test("held phrases accept either checkout line ending and still reject changed v
 
 const repo = resolve(import.meta.dir, "../../..");
 
+/** drive-pr's instructions: SKILL.md and the references its held phrases moved to. */
+const DRIVE_DIR = "plugin/skills/drive-pr";
+function readDrive(): Map<string, string> {
+  const files = new Map<string, string>();
+  files.set(
+    `${DRIVE_DIR}/SKILL.md`,
+    readFileSync(resolve(repo, DRIVE_DIR, "SKILL.md"), "utf8"),
+  );
+  for (const name of readdirSync(resolve(repo, DRIVE_DIR, "references")))
+    if (name.endsWith(".md"))
+      files.set(
+        `${DRIVE_DIR}/references/${name}`,
+        readFileSync(resolve(repo, DRIVE_DIR, "references", name), "utf8"),
+      );
+  return files;
+}
+
+/** Writes every drive-pr file into `root`, each through `change`. */
+function putDrive(
+  root: string,
+  drive: Map<string, string>,
+  change: (text: string) => string = (text) => text,
+): void {
+  for (const [file, text] of drive) put(root, file, change(text));
+}
+
 test("the stable chapters reject changed operational mailbox, label and association values", () => {
   const root = tempDir("held-chapters");
-  const driveFile = "plugin/skills/drive-pr/SKILL.md";
   const pickupFile = "plugin/skills/do-item/SKILL.md";
-  const drive = readFileSync(resolve(repo, driveFile), "utf8");
+  const drive = readDrive();
   const pickup = readFileSync(resolve(repo, pickupFile), "utf8");
-  put(root, driveFile, drive);
+  putDrive(root, drive);
   put(root, pickupFile, pickup);
   for (const chapter of [MAILBOX, PR_LABELS, COMMENT_MARKERS])
     expect(chapter.check?.(root)).toEqual([]);
@@ -228,19 +253,17 @@ test("the stable chapters reject changed operational mailbox, label and associat
       "directive refuses the push (exit `18`",
     ],
   ]) {
-    put(root, driveFile, drive.replaceAll(before ?? "", after ?? ""));
+    putDrive(root, drive, (t) => t.replaceAll(before ?? "", after ?? ""));
     expect(MAILBOX.check?.(root)?.length).toBeGreaterThan(0);
   }
-  put(
-    root,
-    driveFile,
-    drive.replace(
+  putDrive(root, drive, (t) =>
+    t.replace(
       "A graceful stop exits `18`",
       "A graceful stop exits `19` <!-- A graceful stop exits `18` -->",
     ),
   );
   expect(MAILBOX.check?.(root)?.length).toBeGreaterThan(0);
-  put(root, driveFile, drive.replaceAll("jig:hold", "jig:pause"));
+  putDrive(root, drive, (t) => t.replaceAll("jig:hold", "jig:pause"));
   expect(PR_LABELS.check?.(root)?.length).toBeGreaterThan(0);
   put(
     root,
@@ -286,11 +309,10 @@ test("the steward records chapter rejects a changed kind, field, cause or bound 
 
 test("the drive exit gate checks immediate arm, finish-round, tree lease and push refusal branches", () => {
   const root = tempDir("held-drive-exits");
-  const driveFile = "plugin/skills/drive-pr/SKILL.md";
   const pickupFile = "plugin/skills/do-item/SKILL.md";
-  const drive = readFileSync(resolve(repo, driveFile), "utf8");
+  const drive = readDrive();
   put(root, pickupFile, readFileSync(resolve(repo, pickupFile), "utf8"));
-  put(root, driveFile, drive);
+  putDrive(root, drive);
   expect(checkDriveExitPhrases(root)).toEqual([]);
   for (const [before, after] of [
     ["exit `11` (single-instance lock)", "exit `13` (single-instance lock)"],
@@ -322,7 +344,7 @@ test("the drive exit gate checks immediate arm, finish-round, tree lease and pus
       "also refuses (exit `18`) while a mailbox",
     ],
   ]) {
-    put(root, driveFile, drive.replaceAll(before ?? "", after ?? ""));
+    putDrive(root, drive, (t) => t.replaceAll(before ?? "", after ?? ""));
     expect(checkDriveExitPhrases(root)).toHaveLength(1);
   }
 });
@@ -370,11 +392,10 @@ test("held phrases follow CommonMark paragraph interruption for code spans and H
 
 test("the needs and answers chapter rejects a changed answer form, limit or dispatcher option", () => {
   const root = tempDir("held-needs-and-answers");
-  const driveFile = "plugin/skills/drive-pr/SKILL.md";
   const readme = "plugin/README.md";
-  const drive = readFileSync(resolve(repo, driveFile), "utf8");
+  const drive = readDrive();
   const page = readFileSync(resolve(repo, readme), "utf8");
-  put(root, driveFile, drive);
+  putDrive(root, drive);
   put(root, readme, page);
   expect(NEEDS_AND_ANSWERS.check?.(root)).toEqual([]);
   for (const [before, after] of [
@@ -386,10 +407,10 @@ test("the needs and answers chapter rejects a changed answer form, limit or disp
     ["of at most 500 characters", "of at most 400 characters"],
     ["the first 12 hexadecimal", "the first 16 hexadecimal"],
   ]) {
-    put(root, driveFile, drive.replaceAll(before ?? "", after ?? ""));
+    putDrive(root, drive, (t) => t.replaceAll(before ?? "", after ?? ""));
     expect(NEEDS_AND_ANSWERS.check?.(root)?.length).toBeGreaterThan(0);
   }
-  put(root, driveFile, drive);
+  putDrive(root, drive);
   for (const [before, after] of [
     ["| `launch` | **Clear the record**", "| `launch` | **Drop the record**"],
     ["**I'll handle it — hide this card**", "**Leave it to me**"],

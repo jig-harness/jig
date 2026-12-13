@@ -101,8 +101,7 @@ import { stateRoot } from "../receipts.ts";
 import { PICKUP_CLAIM_ATTEMPTS_SQL } from "./pickup-claim-table.ts";
 import { ALLOCATION_TABLES_SQL } from "./allocation-store.ts";
 import { PROGRESS_REVIEW_TABLES_SQL } from "./progress-review-store.ts";
-import { ExitError } from "../../shared/cli.ts";
-import { USAGE_EXIT } from "../../shared/command-line.ts";
+import { ExitError, USAGE_EXIT } from "../../shared/cli.ts";
 import { Defect, JigError } from "../../shared/errors.ts";
 import type { Outcome } from "../../shared/outcome.ts";
 
