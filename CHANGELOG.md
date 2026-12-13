@@ -404,6 +404,35 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.420.0] - 2026-12-13
+
+### Added
+
+- `/jig:do-item` runs its read-only scouts (a route's pre-flight scouts,
+  the bug pattern pre-scout, the footprint scout and `/jig:do-item scout`)
+  on the host's `jig worker` role `scout` where the host admits it, from
+  self-contained briefs in one parallel read-only run. A refused or failing
+  role, or a scout the worker does not answer, runs on the session's own
+  subagents; a run that changes the repository's tree stops the pickup.
+- `shared/worker-delegation.ts` decides whether a skill's read-only passes
+  go to a worker role (`admit`, over `jig worker check`) and reads a
+  finished `jig worker run` into the answers to read and the briefs to run
+  natively (`settle`); a manifest that does not say the tree it read stayed
+  clean runs every brief natively, and `settle` needs the run's briefs and
+  role (`--role`, with `--model` for the model the caller resolved).
+
+### Fixed
+
+- A routine `/jig:review` now runs its lens and design reviewers on an
+  admitted `review` worker role even when the repository's
+  `routing.subagents.review_standard` resolves to a tier such as `standard`
+  or a native model name that differs from the worker's model; before, such
+  reviews always fell back to the session's own subagents. A high-risk
+  review still uses `review-high-risk` only when the host configures it on
+  the model the review resolved: a run may lease a slot from another of
+  that role's accounts, so a pass whose brief ran on another model is
+  never read and stays in the session.
+
 ## [0.419.1] - 2026-12-13
 
 ### Fixed
@@ -15136,7 +15165,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.419.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.420.0...HEAD
+[0.420.0]: https://github.com/jig-harness/jig/compare/v0.419.1...v0.420.0
 [0.419.1]: https://github.com/jig-harness/jig/compare/v0.419.0...v0.419.1
 [0.419.0]: https://github.com/jig-harness/jig/compare/v0.418.1...v0.419.0
 [0.418.1]: https://github.com/jig-harness/jig/compare/v0.418.0...v0.418.1
