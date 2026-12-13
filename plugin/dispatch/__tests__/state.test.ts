@@ -463,6 +463,13 @@ describe("the state database", () => {
       }),
     );
 
+    // A reader migrates only across additive steps, so a tail with a non-additive step is left to the owner.
+    const readerAdded = MIGRATIONS.slice(v379Migrations.length).every(
+      (step) => step.additive,
+    )
+      ? addedTail
+      : [];
+
     const w = fixture();
     const state = dispatchState(w);
     const path = statePath(state);
@@ -529,7 +536,7 @@ describe("the state database", () => {
           "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
         )
         .all(),
-    ).toEqual([...v379Tail, ...addedTail]);
+    ).toEqual([...v379Tail, ...readerAdded]);
     closeDatabase(path);
 
     const known = openKnownColumns(spec, {

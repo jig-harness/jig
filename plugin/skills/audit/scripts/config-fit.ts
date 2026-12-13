@@ -61,6 +61,7 @@
  * Exit codes: 0 no errors; 1 at least one error; 2 usage or an unreadable
  * configuration file.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import {
   sizePointsFindings,
   skillValidation,
@@ -2329,11 +2330,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     process.stdout.write(report.draft ?? `${NOTHING_TO_SUGGEST}\n`);
     return 0;
   }
-  console.log(
-    options.output === "json"
-      ? JSON.stringify(report, null, 2)
-      : render(report),
-  );
+  console.log(options.output === "json" ? formatJson(report) : render(report));
   return report.findings.some((f) => f.severity === "error") ? 1 : 0;
 }
 

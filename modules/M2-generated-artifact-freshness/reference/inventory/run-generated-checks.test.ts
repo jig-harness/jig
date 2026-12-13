@@ -220,6 +220,10 @@ test("outcomeOf reads a check's exit the way the runner does", () => {
   expect(outcomeOf(2, "")).toBe("undecided");
   expect(outcomeOf(127, "")).toBe("undecided");
   expect(outcomeOf(137, "")).toBe("undecided");
+  // A cut-off output did not report the whole check, so its exit cannot be
+  // read as passed or stale.
+  expect(outcomeOf(0, "", { incomplete: true })).toBe("undecided");
+  expect(outcomeOf(1, "", { incomplete: true })).toBe("undecided");
 });
 
 test("entryProblems names each missing or malformed field", () => {
@@ -497,4 +501,47 @@ test("an inventory path that is not a regular file is refused before it is read"
   const result = run("fresh", [import.meta.dir]);
   expectSpawnExit(result, 2);
   expect(result.stderr).toContain("not a regular file");
+});
+
+test("a parallel check's output and verdict print in declaration order, not completion order", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-generated-parallel-"));
+  try {
+    mkdirSync(join(dir, "out"));
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "out/one.txt"), "one\n");
+    writeFileSync(join(dir, "out/two.txt"), "two\n");
+    writeFileSync(join(dir, "src/a.txt"), "a\n");
+    writeFileSync(
+      join(dir, "generated-files.yaml"),
+      [
+        "generated:",
+        '  - outputs: ["out/one.txt"]',
+        '    source: ["src/*.txt"]',
+        '    command: "bun -e \\"console.log(0) && process.exit(0)\\""',
+        // The first check finishes last; the second finishes first.
+        '    check: "bun -e \\"await Bun.sleep(300); console.log(1) && process.exit(0)\\""',
+        "    parallel: true",
+        '  - outputs: ["out/two.txt"]',
+        '    source: ["src/a.txt"]',
+        '    command: "bun -e \\"console.log(0) && process.exit(0)\\""',
+        '    check: "bun -e \\"console.log(2) && process.exit(0)\\""',
+        "    parallel: true",
+        "",
+      ].join("\n"),
+    );
+    const result = Bun.spawnSync(
+      [process.execPath, runner, "generated-files.yaml"],
+      { cwd: dir, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(result, 0);
+    const out = result.stdout.toString();
+    // The headings and their buffered output keep declaration order even
+    // though the first check finishes after the second.
+    expect(out.indexOf("[1/2]")).toBeGreaterThanOrEqual(0);
+    expect(out.indexOf("1\n")).toBeGreaterThan(out.indexOf("[1/2]"));
+    expect(out.indexOf("[2/2]")).toBeGreaterThan(out.indexOf("1\n"));
+    expect(out.indexOf("2\n")).toBeGreaterThan(out.indexOf("[2/2]"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -109,6 +109,7 @@ import type {
 } from "./types.ts";
 import { currentMs } from "../../shared/time.ts";
 import { redriveAllowanceOf } from "./redrive-config.ts";
+import { tagPrefixOf } from "./release-needs.ts";
 
 /**
  * The apply state of a tick run with `--apply` and a machine file; why it was
@@ -212,6 +213,8 @@ export async function actObserved(
     repo.slug,
     redriveAllowanceOf(section, context.options.machine).conflict,
   );
+  apply.conflictClaims ??= new Map();
+  apply.conflictClaims.set(repo.slug, { claims, host: ctx.host });
   // A steward resume can launch a pickup before the ordinary pickup stage, so
   // it meets the same unreadable-serialization boundary; its other records
   // (follow-ups, needs, facets, causes, re-arms) do not launch pickups.
@@ -312,6 +315,7 @@ export async function actObserved(
           issueRepository: observation.tracked.issueRepository,
           bound: tickBound(context),
           rerunBound: () => rerunBound(context),
+          tagPrefix: tagPrefixOf(opened.values),
           links: lineInput?.links,
           sessions: () => readSessions(context.runtime, repo, observation.join),
         }),

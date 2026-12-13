@@ -19,6 +19,7 @@
  * document changed since the plan; 2 on a command line or document it cannot
  * act on.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
@@ -131,7 +132,7 @@ async function plan(args: string[]): Promise<number> {
       prompt: promptFor(p),
     })),
   };
-  console.log(JSON.stringify(summary, null, 2));
+  console.log(formatJson(summary));
   return 0;
 }
 

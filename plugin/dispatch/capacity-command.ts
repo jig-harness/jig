@@ -5,6 +5,7 @@
  * and changes nothing, and sends nothing off the machine. Exit 1 when its
  * inputs did not read, saying why; 2 for a command line it cannot act on.
  */
+import { formatJson } from "../shared/json-out.ts";
 import { capacityLines } from "./lib/capacity-lines.ts";
 import { unreadPrinter } from "./lib/capacity-unread.ts";
 import {
@@ -40,7 +41,7 @@ export function capacityMain(
     console.error(`jig dispatch capacity: ${read.failure.reason}`);
     return 1;
   }
-  if (options.json) print(JSON.stringify(read.value, null, 2));
+  if (options.json) print(formatJson(read.value));
   else for (const line of capacityLines(read.value)) print(line);
   return 0;
 }

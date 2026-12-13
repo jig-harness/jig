@@ -727,7 +727,7 @@ describe("get_issue.ts reads the issue through the tracker", () => {
     });
   });
 
-  it("keeps a child's labels in the { name } shape reconcile_parent_status.ts reads", () => {
+  it("keeps a child's labels in the { name } shape reconcile_parent_status.ts reads and deduplicates sub_issue_analysis to keys", () => {
     const r = run(
       issueJson({
         children: children(
@@ -739,10 +739,11 @@ describe("get_issue.ts reads the issue through the tracker", () => {
         ),
       }),
     );
+    expect((r.json.children as Array<{ labels: unknown }>)[0]?.labels).toEqual([
+      { name: "manual-ops" },
+    ]);
     const a = r.json.sub_issue_analysis as Record<string, unknown>;
-    expect(
-      (a.incomplete_issues as Array<{ labels: unknown }>)[0]?.labels,
-    ).toEqual([{ name: "manual-ops" }]);
+    expect([a.incomplete_issues, a.next_issue]).toEqual([["ENG-2"], "ENG-2"]);
   });
 
   it("treats canceled and duplicate children as terminal, not as blocking work", () => {

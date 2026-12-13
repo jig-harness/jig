@@ -43,6 +43,7 @@
  *      without --check rewords
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { ExitError, runMain } from "../../../shared/cli.ts";
 import { consumerRoot, remoteName } from "../../../shared/consumer.ts";
 import { JigError } from "../../../shared/errors.ts";
@@ -441,9 +442,7 @@ async function main(): Promise<number> {
     pushed: listed(true),
     unpushed: check ? listed(false) : [],
   };
-  console.log(
-    flags.has("json") ? JSON.stringify(report, null, 2) : formatReport(report),
-  );
+  console.log(flags.has("json") ? formatJson(report) : formatReport(report));
   if (report.pushed.length > 0) return 4;
   return report.unpushed.length > 0 ? 5 : 0;
 }

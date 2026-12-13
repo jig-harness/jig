@@ -20,6 +20,8 @@ export interface BriefInput {
   /** The instruction files of the base snapshot, by absolute path. */
   instructions: string[];
   diff: string;
+  /** The complete diff's path, holding the patch of every file `diff` omits. */
+  completeDiff: string;
   /** What the earlier tiers reported, or null when none were given. */
   earlier: string | null;
 }
@@ -81,7 +83,8 @@ link in it.
 2. Read the repository's instruction files listed below; they name its own
    conventions.
 3. Read the diff, then the touched files around each changed line as you
-   need them.
+   need them; a file the bounded diff leaves out is read from the complete
+   diff before you conclude.
 4. Report every finding this change introduces or exposes, including the
    ones you are unsure of, with your confidence. Report nothing the lens's
    "Not a finding" section excludes.
@@ -99,6 +102,14 @@ The diff (\`a/\` is the base, \`b/\` the reviewed tree; no context lines):
 ${diffFence}diff
 ${input.diff.trimEnd()}
 ${diffFence}
+
+That diff is the bounded one. A file it leaves out is named by a \`# \` line
+after the last patch, as either excluded (a lockfile, bundle or generated
+output) or size-capped; where the footer stops at a count, it names the file
+holding every omitted path. The complete diff, with every touched file's
+patch, is ${input.completeDiff} (read only): before you conclude, enumerate
+every omitted file from the footer or that list, read each one's patch
+there, and never treat such a file as unchanged.
 
 ## The repository's instruction files
 

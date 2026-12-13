@@ -127,6 +127,23 @@ machine_fields:
     default: "24h"
     read_by: [dispatch]
     since: 0.411.0
+  workers.model_families:
+    type: map
+    values_type:
+      type: map
+      fields:
+        models:
+          type: list
+          items:
+            type: string
+            pattern: "^(?!-)[^\\x00-\\x20\\x7f-\\x9f,;=\\u202A-\\u202E\\u2066-\\u2069]+$"
+          nonempty: true
+          distinct: true
+        profile:
+          type: path
+          pattern: "^(?:/|~/)"
+    read_by: [dispatch]
+    since: 0.419.0
   workers.roles:
     type: map
     values_type:
@@ -138,12 +155,16 @@ machine_fields:
           items: string
           nonempty: true
         model: string
+        profile:
+          type: path
+          pattern: "^(?:/|~/)"
+          nullable: true
         effort: string
         timeout:
           type: string
           pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
         max_concurrency: integer
-      optional: [account, accounts, model, effort, timeout, max_concurrency]
+      optional: [account, accounts, model, profile, effort, timeout, max_concurrency]
     read_by: [dispatch]
     since: 0.411.0
 strict:

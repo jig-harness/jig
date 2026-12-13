@@ -63,6 +63,7 @@
  * be read and 5 when it refused for its rate limit. `references` preserves
  * tracker failure exits, including 10 for a missing Linear reference.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -389,7 +390,7 @@ async function factsCommand(args: string[]): Promise<number> {
   if (!gathered.ok)
     stop(FACTS_EXIT[gathered.failure.code], gathered.failure.reason);
   startRun(dir, gathered.value, planOf(read, gathered.value));
-  console.log(JSON.stringify(gathered.value, null, 2));
+  console.log(formatJson(gathered.value));
   return 0;
 }
 
@@ -462,9 +463,7 @@ async function armsCommand(args: string[]): Promise<number> {
   const { dir, run: first } = loadRun(values.pr);
   const updated = await refreshedRun(dir, first);
   console.log(
-    values.json
-      ? JSON.stringify(updated.arms, null, 2)
-      : armLines(updated).join("\n"),
+    values.json ? formatJson(updated.arms) : armLines(updated).join("\n"),
   );
   return 0;
 }
@@ -531,7 +530,7 @@ async function itemCommand(args: string[]): Promise<number> {
     2,
   );
   writeRun(dir, planned.run);
-  console.log(JSON.stringify(planned.plans, null, 2));
+  console.log(formatJson(planned.plans));
   return 0;
 }
 
@@ -598,14 +597,12 @@ async function referencesCommand(args: string[]): Promise<number> {
     }
   }
   console.log(
-    JSON.stringify(
+    formatJson(
       referencedItems(
         run.facts,
         run.archivedReferences,
         run.archiveReferenceFailures,
       ),
-      null,
-      2,
     ),
   );
   return 0;
@@ -712,7 +709,7 @@ async function checkCommand(args: string[]): Promise<number> {
   const answer = await checkAnswer(dir, loaded, arm, command, read);
   const recorded = must(recordCheck(loaded, id, answer), 2);
   writeRun(dir, recorded);
-  console.log(JSON.stringify({ arm: id, ...recorded.verdicts[id] }, null, 2));
+  console.log(formatJson({ arm: id, ...recorded.verdicts[id] }));
   return 0;
 }
 
@@ -760,9 +757,7 @@ async function settleCommand(args: string[]): Promise<number> {
   });
   const { dir, run: first } = loadRun(values.pr);
   const settled = must(settle(await refreshedRun(dir, first)), 1);
-  console.log(
-    values.json ? JSON.stringify(settled, null, 2) : renderSettled(settled),
-  );
+  console.log(values.json ? formatJson(settled) : renderSettled(settled));
   return 0;
 }
 
@@ -779,9 +774,7 @@ async function authorityCommand(args: string[]): Promise<number> {
     loaded.facts.integrationBranch,
   );
   const table = authorityTable(read.settings.authority);
-  console.log(
-    values.json ? JSON.stringify(table, null, 2) : renderAuthority(table),
-  );
+  console.log(values.json ? formatJson(table) : renderAuthority(table));
   return 0;
 }
 
@@ -836,7 +829,7 @@ async function releaseCommand(args: string[]): Promise<number> {
     }),
   );
   const report = { notesDir, notes: notes.notes, notesRead: notes.error };
-  console.log(JSON.stringify({ ...report, status }, null, 2));
+  console.log(formatJson({ ...report, status }));
   return 0;
 }
 
@@ -935,7 +928,7 @@ async function deployRunCommand(args: string[]): Promise<number> {
   );
   if (!read.ok)
     stop(read.failure.code === "rate-limited" ? 5 : 1, read.failure.reason);
-  console.log(JSON.stringify(read.value, null, 2));
+  console.log(formatJson(read.value));
   return 0;
 }
 

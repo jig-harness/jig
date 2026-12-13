@@ -23,6 +23,7 @@
  * (`lib/tracker/`).
  */
 
+import { formatJson, isPrettyJson } from "../../../shared/json-out.ts";
 import { failingAsError, parseArgs, runEntry } from "./lib/cli.ts";
 import { openTracker } from "./lib/tracker/index.ts";
 import { type IssueKeys, issueKeysOrNull } from "./lib/tracker/keys.ts";
@@ -194,6 +195,26 @@ export function issueResult(
   return result;
 }
 
+function bucketChildren(
+  children: ChildOut[],
+  stateNames?: Readonly<StateMap>,
+  childStateNames?: (child: ChildOut) => Readonly<StateMap>,
+) {
+  const buckets = {
+    completed: [] as string[],
+    abandoned: [] as string[],
+    incomplete: [] as string[],
+  };
+  for (const child of children) {
+    const bucket = classifyChildState(
+      child.state,
+      childStateNames?.(child) ?? stateNames,
+    );
+    buckets[bucket].push(child.identifier);
+  }
+  return buckets;
+}
+
 /** Completion counts use the native workflow vocabulary of each child. */
 function analyzeChildren(
   children: ChildOut[],
@@ -201,18 +222,11 @@ function analyzeChildren(
   childStateNames?: (child: ChildOut) => Readonly<StateMap>,
 ): Record<string, unknown> {
   if (children.length === 0) return { total: 0, has_sub_issues: false };
-  const completed: ChildOut[] = [];
-  const abandoned: ChildOut[] = [];
-  const incomplete: ChildOut[] = [];
-  for (const child of children) {
-    const bucket = classifyChildState(
-      child.state,
-      childStateNames?.(child) ?? stateNames,
-    );
-    if (bucket === "completed") completed.push(child);
-    else if (bucket === "abandoned") abandoned.push(child);
-    else incomplete.push(child);
-  }
+  const { completed, abandoned, incomplete } = bucketChildren(
+    children,
+    stateNames,
+    childStateNames,
+  );
   // The denominator is the work that could still complete: abandoned
   // children count in neither the numerator nor the denominator.
   const eligible = children.length - abandoned.length;
@@ -295,22 +309,23 @@ export async function getIssue(
 
 async function main(): Promise<number> {
   const parsed = parseArgs(process.argv.slice(2), {
-    flags: ["verbose"],
+    flags: ["verbose", "pretty"],
     values: [],
-    usage: "usage: get_issue.ts <issue-key> [--verbose]",
+    usage: "usage: get_issue.ts <issue-key> [--verbose] [--pretty]",
   });
   if (!parsed.ok) {
     console.error(parsed.message);
     return 2;
   }
   const verbose = parsed.args.flags.has("verbose");
+  const pretty = parsed.args.flags.has("pretty") || isPrettyJson([]);
   const issueId = parsed.args.positional;
 
   return failingAsError(verbose, async () => {
     if (verbose) console.error(`Fetching issue: ${issueId}`);
     const result = await getIssue(issueId);
     if (verbose) describe(result);
-    console.log(JSON.stringify(result, null, 2));
+    console.log(formatJson(result, pretty));
     return result.found === true ? 0 : 2;
   });
 }

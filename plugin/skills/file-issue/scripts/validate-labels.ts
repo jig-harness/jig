@@ -37,6 +37,7 @@
  * could not be read, or, given an issue type, the label roles could not be
  * read, 2 usage.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, readFileSync } from "node:fs";
 import {
   openTracker,
@@ -239,7 +240,7 @@ function filingDraft(
 
 function print(result: Validation, json: boolean): void {
   if (json) {
-    console.log(JSON.stringify(result, null, 2));
+    console.log(formatJson(result));
     return;
   }
   console.log(

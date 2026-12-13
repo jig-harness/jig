@@ -22,6 +22,7 @@ import { factsOf } from "../lib/actions/drive-hold.ts";
 import { carrierInput } from "../lib/carried-pr.ts";
 import type { LineCarried } from "../lib/dashboard-contract.ts";
 import { buildLine } from "../lib/line.ts";
+import { stationDecision } from "../lib/line-station.ts";
 import { readBy } from "../lib/line-merge.ts";
 import { readLine, writeLine } from "../lib/line-store.ts";
 import { closeStateDb } from "../lib/state.ts";
@@ -33,7 +34,9 @@ import type {
   ClaimedItem,
   DispatchSection,
   DrivenPr,
+  FollowupMarker,
   LedgerClass,
+  MarkedPr,
   MergedPr,
 } from "../lib/types.ts";
 import type { PrLinkText } from "../lib/work-links.ts";
@@ -88,7 +91,7 @@ function stalled(
   drives: DrivenPr[],
   read: ReadonlySet<number> = new Set([31]),
   inScope?: ReadonlySet<number>,
-  merged?: MergedPr[],
+  merged?: (MergedPr & Partial<Pick<MarkedPr, "markers">>)[],
 ): StalledPrInput {
   return {
     prs,
@@ -503,6 +506,85 @@ describe("a claimed item an open pull request carries", () => {
     const old = { ...merged, mergedAt: "2026-11-13T16:00:00Z" };
     expectStalled(
       planPickups(input(stalled([], [], new Set(), undefined, [old]))),
+    );
+  });
+
+  it("raises no stall need, a day after the merge, for an item whose merged pull request's follow-up finished", () => {
+    const merged: MergedPr = {
+      number: 30,
+      url: `https://github.com/${SLUG}/pull/30`,
+      title: "issue 12",
+      head: BRANCH,
+      mergedAt: "2026-11-12T16:00:00Z",
+    };
+    const marker = (run: FollowupMarker["run"], trusted = true) => ({
+      id: 500,
+      login: "dispatch-bot",
+      createdAt: "2026-11-12T17:00:00Z",
+      trusted,
+      run,
+    });
+    const record = "20261112T170000Z-00000001";
+    for (const markers of [
+      [marker({ kind: "tick", record, outcome: "done" })],
+      [marker({ kind: "manual", done: true })],
+    ]) {
+      const plan = planPickups(
+        input(stalled([], [], new Set(), undefined, [{ ...merged, markers }])),
+      );
+      expect(plan.actions).toEqual([]);
+      expect(plan.quiet).toContainEqual({
+        target: "#12",
+        class: "claimed-merged",
+        why: expect.stringContaining("its follow-up finished"),
+      });
+    }
+    // A follow-up that has not finished, a done marker no trusted writer wrote, or markers that did not read leave it a stalled pickup.
+    for (const markers of [
+      [marker({ kind: "tick", record })],
+      [marker({ kind: "manual", done: true }, false)],
+      { unreadable: "the comments did not read" },
+    ]) {
+      expectStalled(
+        planPickups(
+          input(
+            stalled([], [], new Set(), undefined, [{ ...merged, markers }]),
+          ),
+        ),
+      );
+    }
+  });
+
+  it("does not recommend releasing the claim of an item its pickup's open pull request carries, though no link names it", () => {
+    const need = {
+      stage: "notify" as const,
+      target: "#12",
+      record: "tracker" as const,
+      reason: "stalled pickup",
+      evidence: {
+        state: "In Progress",
+        pullRequest: `https://github.com/${SLUG}/pull/31`,
+      },
+      cause: "stalled" as const,
+    };
+    const ctx = { slug: SLUG, carriedBy: () => [], itemsOnForge: true };
+    const recommended = (decision: ReturnType<typeof stationDecision>) =>
+      decision?.options?.find((o) => o.recommended)?.name;
+    expect(recommended(stationDecision(need, ctx))).toBe(
+      "I'll handle it — hide this card",
+    );
+    expect(stationDecision(need, ctx)?.question).toContain("#12");
+    // Without an open pull request of its own, nothing carries it and a fresh pickup is the way on.
+    const free = { ...need, evidence: { state: "In Progress" } };
+    expect(recommended(stationDecision(free, ctx))).toBe("Release the claim");
+    // A pickup that ended without moving the item is read the same way.
+    const ended = {
+      ...need,
+      cause: "pickup-ended" as const,
+      evidence: { ...need.evidence, record: "20261114T170000Z-00000001" },
+    };
+    expect(recommended(stationDecision(ended, ctx))).toBe(
+      "I'll handle it — hide this card",
     );
   });
 

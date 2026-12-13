@@ -428,11 +428,14 @@ reopening the pull request. A change of either head or of the ledger lets the
 next tick re-arm it. A re-drive is
 launched once per change: the drive merges the base in through its
 conflict-resolve round, or reviews the new head in its ordinary rounds. A
-converged drive's change is its pull request's head, conflicting or not. A
-drive that stopped on a conflict (exit `9`) is re-driven once per pair of its
-pull request's head and its base branch's head, whatever the forge reports of
-it by then, and a person is told only when that re-drive leaves it stopped `9`
-at the same pair; a head or a base that moves is a new attempt. A drive
+converged drive's change is its pull request's head while it does not
+conflict. A drive that stopped on a conflict (exit `9`), or converged and now
+conflicts, is re-driven for the pair of its pull request's head and its base
+branch's head, and a person is told once the re-drives allowed are spent (at
+once when none is allowed), a re-drive that leaves it stopped `9` spending the
+last. While the pull request still conflicts, its re-drives are counted at its
+head across every base, so a base that moves is no new attempt; a head that
+moves, or a base that clears the conflict, is. A drive
 parked on a question for a person whose pull request conflicts with its base
 is re-driven once per head of the pull request, a base that moves being no new
 attempt, and not at all while it waits on its round ceiling or divergence
@@ -458,8 +461,8 @@ goes to a person as a systematic read failure, with the pages read. A pass
 deadline that recurred past the drive's restarts (exit `15`)
 is re-driven once per head commit too, one that left work in its tree only in
 that tree, and a failure (exit `1`) while the
-pull request conflicts with its base once per pair of its head and its base
-branch's head, so its conflict-resolve round runs. These re-drives, the
+pull request conflicts with its base once at its head, however its base
+moves while it still conflicts, so its conflict-resolve round runs. These re-drives, the
 takeover of a silent driver no launch started that this host shows gone
 and the run again of a follow-up that died draw on the pull request's recovery budget, with the
 re-arms of stops with no recorded cause: 3 in a rolling hour, after which a
@@ -2481,17 +2484,18 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   prints redacted `manifest.json` to standard output, and appends one redacted
   JSON Lines record per brief to `~/.local/state/jig/workers/telemetry.jsonl`.
 
-Roles are routing keys only: `jig worker` attaches no role persona and no
-role-specific system prompt. The one-shot preamble states only the execution
-contract — mode limits, `file:line` citations, and a single
-`BLOCKED: <question>` line when the brief is too ambiguous to act on. One line
-after the brief states the timeout in force for that brief (`--timeout`, the
-role's `timeout` or `workers.default_timeout`, as resolved) as a duration and
-an end time in Coordinated Universal Time (UTC), as a backstop against a stuck
-worker rather than a budget to pace the work against, in the words every
-headless session Jig starts uses. It comes last because it carries the brief's
-start time: the preamble, and a brief several workers share, stay a common
-prefix a provider's prompt cache can reuse.
+Hosts can add [brief profiles](CONFIGURATION.md#host-workers) by role or
+model family. By default, workers must cite `file:line` for repository claims.
+When a profile applies, it sets the citation rules. The shared preamble
+states the mode limits and a single `BLOCKED: <question>` line when the brief
+is too ambiguous to act on. One line after the brief states the timeout in
+force for that brief (`--timeout`, the role's `timeout` or
+`workers.default_timeout`, as resolved) as a duration and an end time in
+Coordinated Universal Time (UTC), as a backstop against a stuck worker rather
+than a budget to pace the work against, in the words every headless session
+Jig starts uses. It comes last because it carries the brief's start time: the
+preamble, and a brief several workers share, stay a common prefix a
+provider's prompt cache can reuse.
 
 Built-in default modes by role: `scout` and `review` default to `ro`;
 `implement` defaults to `patch`; custom roles must pass `--mode` explicitly
@@ -2499,9 +2503,39 @@ Built-in default modes by role: `scout` and `review` default to `ro`;
 
 | Mode | Parallel briefs | Execution & isolation | Clean-tree check (`tree_clean`) |
 | --- | --- | --- | --- |
-| `ro` | Yes (against `--dir`) | Read-only tools only (`Read`, `Grep`, `Glob`); per-harness enforcement (Claude Code positive allowlist `--tools` + `--allowedTools` + `--disallowedTools` + `--setting-sources ""` + `--strict-mcp-config` + `--no-session-persistence`; Codex `--sandbox read-only` with [Model Context Protocol (MCP)](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#mcp-model-context-protocol) servers disabled; OpenCode isolated read-only global policies and inline permissions). `--tools` may only narrow the read-only set; any mutating tool exits `2`. | Fingerprints `HEAD`, `git status --porcelain=v1 -z --untracked-files=all --ignored=no --ignore-submodules=none`, `git diff --binary HEAD`, staged diffs, and non-ignored untracked file contents before and after (ignoring gitignored caches). Any delta sets `tree_clean: false` and exits `1`. |
+| `ro` | Yes (against `--dir`) | Read-only, kept so by the harness's own read-only sandbox where it has one, otherwise by a list of read-only tools (see [Read-only workers and the shell](#read-only-workers-and-the-shell)). Codex runs in `--sandbox read-only` with a shell, its [Model Context Protocol (MCP)](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#mcp-model-context-protocol) servers disabled. Claude Code and OpenCode keep the tools `Read`, `Grep` and `Glob` and no shell (Claude Code: positive allowlist `--tools` + `--allowedTools` + `--disallowedTools` + `--setting-sources ""` + `--strict-mcp-config` + `--no-session-persistence`; OpenCode: isolated read-only global policies and inline permissions). `--tools` may only narrow the read-only tool list, which binds only on a harness without a sandbox; any mutating tool exits `2`. | Fingerprints `HEAD`, `git status --porcelain=v1 -z --untracked-files=all --ignored=no --ignore-submodules=none`, `git diff --binary HEAD`, staged diffs, and non-ignored untracked file contents before and after (ignoring gitignored caches). Any delta sets `tree_clean: false` and exits `1`. |
 | `patch` | Yes (isolated detached worktrees) | Each brief runs in its own temporary detached git worktree under the run state directory outside the repository, with write tools enabled (optionally narrowed by `--tools`). Exports a binary-safe unified diff against the worktree's base commit (including new non-ignored files via `git add -N` and any commits made inside the worktree) to `outbox/<id>.patch` and records `touched_files`. Every temporary worktree is removed unconditionally on normal exit, error, timeout or parent signal. | `true` only when the parent checkout has zero fingerprint delta and every temporary worktree was cleanly removed; otherwise `false` (exit `1`). |
 | `inplace` | No (refuses >1 `--brief` with exit `2`) | Runs one worker directly in `--dir` with write tools enabled (optionally narrowed by `--tools`). | `null` (direct edits to `--dir` are expected). |
+
+#### Read-only workers and the shell
+
+A read-only worker often needs the repository's history: when a line
+changed, or why, takes `git log`, `git blame`, or `rg` over git's output.
+A list of file-reading tools cannot run those, and a shell can write, so a
+shell is given only where something other than the tool list stops writes.
+
+| Harness | Read-only sandbox | What a read-only worker may use |
+| --- | --- | --- |
+| Codex | Yes (`--sandbox read-only`: commands run, every write is refused) | A shell, for read commands such as `git log`, `git blame` and `rg` |
+| Claude Code | No | `Read`, `Grep`, `Glob` |
+| OpenCode | No | `Read`, `Grep`, `Glob` |
+
+Each harness declares whether it has such a sandbox (its `readOnlySandbox`
+capability), as it declares its other capabilities; the worker reads the
+declaration, and only a harness whose worker command starts in that sandbox
+is given the shell. On Codex the shell gets only the core variables the
+worker itself holds and the machine does not withhold (`HOME`, `PATH`, and
+the user's and temporary directory's names), never the worker's own
+environment. Codex applies the account's own Codex configuration before its
+whitelist, so the whitelist is that same set and each of its names is set
+from the worker's environment after the configuration: a value the
+configuration adds there is replaced or refused, and no credential reaches
+the shell through the environment or the command line. Files
+the user can read stay readable to the shell, as they are to a `Read` tool,
+and the sandbox turns networking off. On every harness the clean-tree check still
+runs after the worker and fails a run that changed a tracked or non-ignored
+untracked file, gitignored caches aside: it is the backstop behind the
+sandbox and the tool list alike.
 
 Before resolving credentials or spawning any worker, `jig worker` reads
 `dispatch.allowed_providers` from the default-branch remote-tracking ref

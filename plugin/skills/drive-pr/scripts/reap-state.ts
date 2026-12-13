@@ -54,6 +54,7 @@
  * arguments.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { reapTraceDays } from "../../../shared/trace.ts";
@@ -463,7 +464,7 @@ async function main(): Promise<number> {
       failures,
     };
     if (args.json) {
-      console.log(JSON.stringify(report, null, 2));
+      console.log(formatJson(report));
     } else {
       console.log(
         `reap-state.ts: ${names.length} entries in ${stateDir}, ${families.size} families`,

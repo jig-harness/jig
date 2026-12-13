@@ -404,6 +404,163 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.419.0] - 2026-12-13
+
+### Added
+
+- Hosts can give `jig worker` extra instructions from a text file for a role or
+  a group of models. A role's instructions take precedence when both match.
+  When a profile applies, it sets the citation rules and gets its own section
+  in the prompt. Other runs keep the default request for `file:line`
+  citations. `profile: null` in `dispatch.local.yaml` clears an inherited
+  profile.
+- A profile is read as the host's own file: Jig refuses one a checkout
+  tracks or another user may change, an empty one, invalid UTF-8, a NUL byte,
+  one over 64 KiB, and a brief whose prompt no longer fits one process
+  argument.
+
+### Changed
+
+- Host-local files (brief profiles, `priorities.local.yaml` and the other
+  files a host keeps beside its machine file) are refused when the path
+  passes through a symbolic link that Git tracks, that another user owns, or
+  that sits in a directory someone else may write, and a missing file under
+  such a link is no longer read as absent. A file Git tracks is refused when
+  any enclosing working tree tracks it, not only the nearest, and a file
+  beneath a `.git` entry Git cannot open, such as a broken nested repository,
+  is refused too. On Windows, a missing file beneath a symbolic link or
+  junction is refused.
+
+## [0.418.1] - 2026-12-13
+
+Faster gate runs, quality ratchets, and test preloads.
+
+### Changed
+
+- `scripts/gates.ts` and `scripts/gates-runner.ts`: independent non-test
+  stages run with bounded concurrency under one memoized `repoFiles()`
+  snapshot, and a stage that exceeds its command deadline is ended with its
+  descendants. One handle owns each stage's tree from its start to its end,
+  so the deadline is validated before the stage runs, a signal to the gate
+  ends the tree too, and its output is read no longer than a short grace
+  after it ends: a descendant that detached itself, outside the tree,
+  cannot hold the gate, and a stage whose output was cut off at the grace
+  could not decide rather than pass. Test stages keep running alone with
+  inherited stdio, and outcomes, output and verdicts keep their
+  declaration order. The `review-risk.ts --check` stage stays explicitly
+  wired, and a test also holds its catalog binding. **Consumer action:**
+  none.
+- [M1 quality ratchet](modules/M1-gates-enforcement-ladder/reference/ratchet/README.md):
+  subprocess counters run concurrently with a bounded pool, a shared listing
+  and file-text cache, and a per-command deadline, and each command's
+  output is read no longer than a short grace after it ends, so a command
+  whose output was cut off is a failure rather than counts; a fatal counter
+  stops scheduling and settles every active worker before the temporary
+  worktree is removed.
+- [M2 generated-artifact runner](modules/M2-generated-artifact-freshness/reference/inventory/README.md)
+  and [M3 catalog schema](modules/M3-change-area-catalog/reference/catalog/README.md):
+  a check runs concurrently only when every entry declaring it sets
+  `parallel: true`; every other check keeps the serial declaration order and
+  live output, a buffered output that lost its early bytes says so, a check
+  whose output was cut off before it ended could not decide, and the
+  canonical schema names the field. The
+  [M2 prose-facts check](modules/M2-generated-artifact-freshness/reference/prose-facts/README.md)
+  takes a command's count only from output read to its end: a count whose
+  output was cut off at the grace could not be checked.
+- `scripts/test.ts`: `--timings` / `--update-timings` follow
+  `JIG_TEST_TIMINGS` / `JIG_TEST_UPDATE_TIMINGS`, option values are never
+  read as flags, and a sharded run refuses the shared in-place update, on the
+  command line as well as from the environment.
+- Test preloads: a worker that spawns no child skips process-table polling,
+  a created worker thread keeps polling until it exits and one capture
+  interval past, so the processes it starts later, even just before it
+  exits, are captured by identity, the teardown reap still runs once for an
+  unrecorded launch, and applying a Bun shell template no longer starts it.
+- `.config/change-areas.yaml`: narrower `ownTests` areas, pruned
+  `site-sources` entries, and an edge from the steward skill to the
+  dispatcher, whose steward runtime installs a copy of the steward script.
+
+## [0.418.0] - 2026-12-13
+
+Compact and bound agent-facing script stdout payloads across the plugin's skills and dispatch commands to reduce per-turn context spend.
+
+### Added
+
+- `steward`: added `steward.ts inspect <launch-id> <token> <target-or-record-id-or-collection>` (plus `--full` and `--pretty` on `read`) so a steward pass can pull full transcript excerpts, output tails, history entries or one trimmed collection on demand after reading the bounded summary index. **Consumer action:** none.
+- `resolve-review-comments`: added `--resolved-summary` and `--raw-bodies` to `list-unresolved-threads.ts` so callers that only need resolved-thread index context (`followup`, `resolve-review-comments` reversal checks, `drive-pr` human-thread checks) avoid loading full multi-round comment history. **Consumer action:** none.
+- `audit`: added `record.ts slice <draft> --surveys <dir>` and `--modules <M0,...>` so parallel survey subagents read only their assigned modules' criteria instead of the entire draft record. **Consumer action:** none.
+
+### Changed
+
+- Agent-facing JSON scripts under `plugin/skills/` now emit compact single-line JSON by default, preserving 2-space indentation behind `--pretty` or `JIG_PRETTY_JSON=1`; `jig dispatch` commands take the environment variable only. **Consumer action:** none.
+- `steward.ts read` now prints a bounded summary index (at most 30,000 bytes of stdout, its newline included) with `inspect` pointers for bulky transcript excerpts, output tails, history rows and historical targets while keeping the authoritative full digest in the host database. **Consumer action:** none.
+- `list-unresolved-threads.ts` now strips collapsible bot walkthrough and duplicated AI-agent prompt blocks from bot-authored comments by default while preserving human comments, committable suggestions, hidden markers and a block that is the comment's only content, and carries the outcome reply's own markers and preview. **Consumer action:** none.
+- `list-unresolved-threads.ts --resolved-summary` reads an outcome with the same grammar `reply-to-thread.ts` validates a posted reply with, carries the outcome reply's leading lines within 200 characters rather than its first line alone — so the issue key a deferral filed is visible when it sits below the outcome token — adds `outcomeUnverified` when any later reply whose author permission could not be read may have superseded the trusted outcome, and marks a record its previews cannot stand for with `fullReadRequired` and the `fullReadReasons` that send the reader to the full thread. **Consumer action:** none.
+- **Breaking:** Deduplicated sibling JSON structures in `summary-findings.ts` (`unaddressed` lists fingerprints, `ignoredBacklog` omits comment prose), `get_issue.ts` (`sub_issue_analysis` references child issue keys instead of repeating child objects), and `change-areas` `emit.ts` (`flags` omits unset entries). **Consumer action:** required at instructions. Read an absent `flags` area as not set rather than unknown, and resolve a child key through `get_issue.ts` before reading the child's title or state; the shipped do-item and change-areas instructions say so. **Detect:** `text:every area: affected or not`, `text:key, title and state`.
+- `review`'s `effective-diff.ts` now excludes lockfiles, minified/vendored bundles and base-catalog generated outputs from raw patch bodies and applies a deterministic 200,000-byte (200 KiB is 204,800) file-boundary cap on raw patch text, with a bounded `# ` stat footer for omitted files whose complete list stays in the session's own artifact; a `--files` read is never capped. The session's complete diff holds every touched path's patch, and each lens brief names it for the files the bounded diff leaves out. A lens brief run on a `jig worker` gets a copy that appends the complete diff and the omitted-path list under their paths, since a worker may be refused a read outside its reviewed tree. **Consumer action:** none.
+
+## [0.417.2] - 2026-12-13
+
+### Fixed
+
+- `jig dispatch` no longer recommends **Release the claim** for a claimed item
+  whose work already sits in a pull request. A merged pull request that links
+  the item keeps it quiet past its first day once its follow-up finished (a
+  follow-up that left the item open on purpose, as for a pull request that
+  delivered part of it), for as long as the follow-up stage's 7-day look-back
+  lists the merge. A stalled or ended pickup whose own pull request is open
+  counts that pull request as carrying the item even where no link names it,
+  so its decision recommends a person's check instead of a fresh pickup.
+- A release need no longer stays open after its release is settled.
+  `jig dispatch release-owed` records a bare version (`1.2.3`) under the
+  repository's `changelog.tag_prefix` (`v1.2.3`); a release already recorded
+  by its bare version is matched against the prefixed tag on the forge and
+  leaves the line once that tag exists; and a release whose tracker item is
+  closed (done or not planned) is retired for good, read in the same
+  five-minute check as its tag, one batched tracker read for up to twenty releases
+  a repository, bounded by a deadline; a failed read of the items is reported as the tracker's.
+
+## [0.417.1] - 2026-12-13
+
+### Fixed
+
+- `jig dispatch` no longer re-drives a pull request that stopped on a merge conflict (exit `9`, or a failure or a park while it conflicts) each time its base branch takes another merge. While the forge still reports the pull request conflicting, the re-drives [`dispatch.redrive.conflict`](plugin/CONFIGURATION.md#dispatch) allows are counted at its head commit across every base, for this host's launches, another host's claims and the conflict handoff alike; once they are spent the pull request goes to a person, who is told, not again for a base that moves (a standing notice still repeats at `dispatch.renotify_after`), until its head moves, the base clears the conflict, or a person asks for a rearm.
+
+## [0.417.0] - 2026-12-13
+
+### Changed
+
+- Marked the explicit-only `audit`, `capacity`, `design-brief-builder`, `orchestrate`, `plan-epic`, and `review-reflections` skills with `disable-model-invocation: true` (removing redundant `user-invocable: true` on `design-brief-builder`) so they stay invocable by `/jig:<name>` and routable via `/jig:jig` without consuming the always-loaded session discovery listing. This is Claude Code frontmatter only; Codex keeps its own control. **Consumer action:** advised at instructions. Claude Code no longer selects these skills on its own, so invoke them explicitly with `/jig:<name>`.
+- Tightened always-loaded discovery descriptions across shipped plugin skills and the `review-arbiter` agent (cutting the aggregate skill listing from 7,688 to 4,110 characters and `review-arbiter` from 447 to 180 characters) and added explicit negative triggers to `descar`, `promote-memory`, and `work-batch`. **Consumer action:** none.
+
+## [0.416.0] - 2026-12-13
+
+### Changed
+
+- `jig worker --mode ro` on a harness with its own read-only sandbox now
+  gives the worker a shell, so a scout can answer history questions with
+  `git log`, `git blame` and `rg`. Codex is that harness today: its worker
+  runs in `--sandbox read-only` and is told it may run read commands. Claude
+  Code and OpenCode keep the read-only tool list (`Read`, `Grep`, `Glob`).
+  The clean-tree check still fails any read-only run that changed a tracked
+  or non-ignored untracked file; gitignored caches stay ignored, as they do
+  for every other mode.
+  A harness declares the sandbox through its new `readOnlySandbox`
+  capability, and only one whose worker command Jig starts in that sandbox
+  is given the shell.
+
+### Fixed
+
+- A read-only Codex worker's shell no longer inherits the worker's
+  environment, which could carry a provider credential: it gets only the
+  core variables the worker itself holds and the machine does not
+  withhold as credential-only (`HOME`, `PATH`, the user's and temporary
+  directory's names). The shell policy's whitelist is that same set and
+  each of its names is set from the worker's environment after the
+  account's own Codex configuration, so a value that configuration adds
+  there is replaced or refused. Files the user can read stay readable to
+  it, as they are to a `Read` tool.
+
 ## [0.415.0] - 2026-12-13
 
 ### Added
@@ -14967,7 +15124,14 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.415.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.419.0...HEAD
+[0.419.0]: https://github.com/jig-harness/jig/compare/v0.418.1...v0.419.0
+[0.418.1]: https://github.com/jig-harness/jig/compare/v0.418.0...v0.418.1
+[0.418.0]: https://github.com/jig-harness/jig/compare/v0.417.2...v0.418.0
+[0.417.2]: https://github.com/jig-harness/jig/compare/v0.417.1...v0.417.2
+[0.417.1]: https://github.com/jig-harness/jig/compare/v0.417.0...v0.417.1
+[0.417.0]: https://github.com/jig-harness/jig/compare/v0.416.0...v0.417.0
+[0.416.0]: https://github.com/jig-harness/jig/compare/v0.415.0...v0.416.0
 [0.415.0]: https://github.com/jig-harness/jig/compare/v0.414.1...v0.415.0
 [0.414.1]: https://github.com/jig-harness/jig/compare/v0.414.0...v0.414.1
 [0.414.0]: https://github.com/jig-harness/jig/compare/v0.413.0...v0.414.0

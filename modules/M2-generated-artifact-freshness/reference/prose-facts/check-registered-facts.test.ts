@@ -44,6 +44,11 @@ const cases: [string, string[], number][] = [
     2,
   ],
   [
+    "a derive command whose output may be cut off",
+    ["facts-command-incomplete.yaml", "instructions.md"],
+    2,
+  ],
+  [
     "a derive command that prints no count",
     ["facts-not-a-count.yaml", "instructions.md"],
     2,
@@ -104,6 +109,9 @@ test("could-not-check says why", () => {
   expect(run(["facts-command-fails.yaml", "instructions.md"]).stderr).toContain(
     'the command of "tools" exited 3',
   );
+  expect(
+    run(["facts-command-incomplete.yaml", "instructions.md"]).stderr,
+  ).toContain("the count may be cut off");
 });
 
 test("usage errors never pass", () => {

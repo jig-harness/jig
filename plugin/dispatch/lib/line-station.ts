@@ -132,8 +132,29 @@ function stalledFacts(
           : {}),
         state: text(action.evidence, "state") ?? "a dispatch state",
         idleSince: text(action.evidence, "idleSince"),
-        carriedBy: ctx.carriedBy(action.target),
+        carriedBy: withLaunchPr(
+          ctx.carriedBy(action.target),
+          text(action.evidence, "pullRequest"),
+        ),
       };
+}
+
+/**
+ * The open pull requests that carry a stalled or ended pickup's item, with the one its own
+ * pickup opened, which the need's evidence names: that pull request holds
+ * the item's work even where the line's links do not name it (a drive whose
+ * first arm ended without a ledger), so a fresh pickup is not the way on.
+ */
+function withLaunchPr(
+  carriedBy: readonly number[] | null,
+  url: string | null,
+): readonly number[] | null {
+  const number = url === null ? null : /\/pull\/(\d+)$/.exec(url)?.[1];
+  if (number == null) return carriedBy;
+  const pr = Number(number);
+  return carriedBy?.includes(pr) === true
+    ? carriedBy
+    : [...(carriedBy ?? []), pr];
 }
 
 function pickupQuestionFacts(action: NeedAction): StationFacts | null {
@@ -160,7 +181,10 @@ function pickupEndedFacts(
         record,
         ended: text(action.evidence, "ended"),
         unrecordedClaim: text(action.evidence, "unrecordedClaim"),
-        carriedBy: ctx.carriedBy(action.target),
+        carriedBy: withLaunchPr(
+          ctx.carriedBy(action.target),
+          text(action.evidence, "pullRequest"),
+        ),
       };
 }
 

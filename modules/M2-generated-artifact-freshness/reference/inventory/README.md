@@ -56,7 +56,13 @@ An entry's fields, all paths relative to the directory the runner runs from:
 | `source` | globs of the files whose change calls for a regeneration; each must match a repository file, so a mistyped source cannot silently stop the coupling from firing |
 | `command` | regenerates the outputs; the runner never runs it, it is the fix a failing check names |
 | `check` | exits 0 when the outputs are fresh and 1 when they are stale; a triad's drift check, a lockfile's frozen install, a byte comparison |
+| `parallel` | optional: `true` lets the check run concurrently with other checks that declare it; absent, the check runs alone |
 | `notes` | optional: what the file derives and the check's limits |
+
+A check runs concurrently only when every entry that declares it sets
+`parallel: true`. Declare it only for a check that neither writes shared
+state nor depends on another check having run first; the default, absent, is
+the safe serial order.
 
 Any other field is refused, so a misspelt field cannot drop a command
 unnoticed.
@@ -88,11 +94,15 @@ describes.
    the current directory; outside a checkout, a walk); in catalog form, each
    output is matched by its own area's `paths`, so a hand-edit to the output
    selects the area that checks it. Each problem is a finding.
-3. **Runs every distinct check once**, in declaration order, through Bun's
-   shell, showing its output as it runs. Every check runs whatever the
-   earlier ones did, so one run reports every stale artifact, not only the
-   first. A check that exits 1 makes a finding per entry that declares it,
-   whose fix is the entry's `command`.
+3. **Runs every distinct check once**, printing its output and verdict in
+   declaration order. A check whose every declaring entry sets
+   `parallel: true` runs concurrently with its adjacent such checks; every
+   other check runs alone through Bun's shell, showing its output as it runs.
+   A concurrent check's output is buffered and printed under its heading; when
+   only the tail was kept, a truncation marker says so. Every check runs
+   whatever the earlier ones did, so one run reports every stale artifact,
+   not only the first. A check that exits 1 makes a finding per entry that
+   declares it, whose fix is the entry's `command`.
 
 Findings print as `place: [generated-files] problem` and `fix: remedy`
 lines, and under GitHub Actions also as annotations

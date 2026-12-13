@@ -14,7 +14,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { readMachineConfig } from "../dispatch/lib/machine-config.ts";
+import {
+  type MachineConfig,
+  readMachineConfig,
+} from "../dispatch/lib/machine-config.ts";
+import { loadBriefProfiles } from "../dispatch/lib/worker-profiles.ts";
 import { WORKERS_DEFAULTS } from "../dispatch/lib/workers-config.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";
 import { openSecretScope } from "../shared/credentials.ts";
@@ -34,7 +38,12 @@ import {
 } from "./pool.ts";
 import { KEEP_MARKER, reapExpiredRuns } from "./reaper.ts";
 import { appendWorkerTelemetry, buildTelemetryRecord } from "./telemetry.ts";
-import { resolveWorkerMode, resolveWorkerTools } from "./tools.ts";
+import {
+  buildWorkerPrompt,
+  promptProblem,
+  resolveWorkerMode,
+  resolveWorkerTools,
+} from "./tools.ts";
 import { snapshotTree } from "./tree.ts";
 import {
   defaultModeForRole,
@@ -189,14 +198,41 @@ function validateTargetDirectory(
   return ok(dir);
 }
 
+interface WorkerSettings {
+  machine: MachineConfig | null;
+  profiles: ReadonlyMap<string, string>;
+}
+
+/** Snapshot each selected profile before any brief starts, including fallback accounts. */
+function readWorkerSettings(
+  options: WorkerCheckOptions,
+): Outcome<WorkerSettings, "usage"> {
+  const loaded = readMachineConfig(options.machineFile);
+  if (!loaded.ok)
+    return failed("usage", `invalid dispatch.yaml: ${loaded.failure.reason}`);
+  const machine = loaded.value;
+  if (machine?.localProblem !== undefined)
+    return failed(
+      "usage",
+      `invalid dispatch.local.yaml: ${machine.localProblem}`,
+    );
+
+  const workers = machine?.workers;
+  const role = workers?.roles[options.role];
+  if (!machine || !workers || !role)
+    return ok({ machine, profiles: new Map() });
+  const selected = loadBriefProfiles(
+    machine,
+    role,
+    options.role,
+    workers.modelProfiles,
+  );
+  return selected.ok ? ok({ machine, profiles: selected.value }) : selected;
+}
+
 function unconfiguredRoleReason(
   role: string,
-  machine: Awaited<ReturnType<typeof readMachineConfig>> extends Outcome<
-    infer T,
-    string
-  >
-    ? T
-    : never,
+  machine: MachineConfig | null,
 ): string {
   return machine === null
     ? `worker role '${role}' is not configured (no dispatch.yaml found)`
@@ -220,32 +256,23 @@ export async function checkWorkerCommand(options: WorkerCheckOptions): Promise<{
     };
   const dir = dirCheck.value;
 
-  const machine = readMachineConfig(options.machineFile);
-  if (!machine.ok) {
+  const settings = readWorkerSettings(options);
+  if (!settings.ok)
     return {
       exitCode: WORKER_EXITS.USAGE,
-      usageError: `invalid dispatch.yaml: ${machine.failure.reason}`,
+      usageError: settings.failure.reason,
     };
-  }
-  if (machine.value?.localProblem !== undefined) {
-    return {
-      exitCode: WORKER_EXITS.USAGE,
-      usageError: `invalid dispatch.local.yaml: ${machine.value.localProblem}`,
-    };
-  }
+  const { machine } = settings.value;
 
   // Check role presence before git resolution so unconfigured hosts answer `role-not-configured`.
-  if (
-    machine.value === null ||
-    machine.value.workers?.roles[options.role] === undefined
-  ) {
+  if (machine === null || machine.workers?.roles[options.role] === undefined) {
     return {
       exitCode: WORKER_EXITS.REFUSED,
       result: refusedCheckResult(
         options.role,
         null,
         "role-not-configured",
-        unconfiguredRoleReason(options.role, machine.value),
+        unconfiguredRoleReason(options.role, machine),
       ),
     };
   }
@@ -270,7 +297,7 @@ export async function checkWorkerCommand(options: WorkerCheckOptions): Promise<{
 
   const admission = await evaluateRoleAdmission({
     role: options.role,
-    machine: machine.value,
+    machine,
     repoContext: repoCtx.value,
     readOnly: true,
     ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
@@ -285,13 +312,12 @@ export async function checkWorkerCommand(options: WorkerCheckOptions): Promise<{
   };
 }
 
-interface ValidatedRunInputs {
+interface ValidatedRunInputs extends WorkerSettings {
   mode: WorkerMode;
   tools: string[] | null;
   cliTimeoutMs: number | undefined;
   briefPaths: string[];
   targetDir: string;
-  machine: Extract<ReturnType<typeof readMachineConfig>, { ok: true }>["value"];
 }
 
 function validateRunInputs(
@@ -321,14 +347,8 @@ function validateRunInputs(
   const dirCheck = validateTargetDirectory(options.dir);
   if (!dirCheck.ok) return dirCheck;
 
-  const machine = readMachineConfig(options.machineFile);
-  if (!machine.ok)
-    return failed("usage", `invalid dispatch.yaml: ${machine.failure.reason}`);
-  if (machine.value?.localProblem !== undefined)
-    return failed(
-      "usage",
-      `invalid dispatch.local.yaml: ${machine.value.localProblem}`,
-    );
+  const settings = readWorkerSettings(options);
+  if (!settings.ok) return settings;
 
   return ok({
     mode: modeOutcome.value,
@@ -336,7 +356,7 @@ function validateRunInputs(
     cliTimeoutMs,
     briefPaths: briefsOutcome.value,
     targetDir: dirCheck.value,
-    machine: machine.value,
+    ...settings.value,
   });
 }
 
@@ -770,6 +790,43 @@ function finalizeRunManifest(params: {
 }
 
 /**
+ * Why a brief rendered with the longest selected profile cannot be one process
+ * argument, or null. Rendering each brief before any of them starts keeps an
+ * over-limit prompt a usage error rather than a failed launch. No account is
+ * chosen yet, so whether a read-only worker gets a shell is unknown: both
+ * wordings are rendered and each must fit.
+ */
+function promptBudgetProblem(params: {
+  briefs: ReadonlyArray<{ path: string; text: string }>;
+  profiles: ReadonlyMap<string, string>;
+  mode: WorkerMode;
+  tools: readonly string[] | null;
+  timeoutMs: number;
+}): string | null {
+  let profile: string | undefined;
+  for (const guidance of params.profiles.values())
+    if (profile === undefined || guidance.length > profile.length)
+      profile = guidance;
+  const startedMs = currentMs();
+  for (const brief of params.briefs) {
+    for (const readOnlyShell of [false, true]) {
+      const prompt = buildWorkerPrompt({
+        mode: params.mode,
+        tools: params.tools,
+        readOnlyShell,
+        timeoutMs: params.timeoutMs,
+        startedMs,
+        briefText: brief.text,
+        ...(profile === undefined ? {} : { profile }),
+      });
+      const problem = promptProblem(prompt);
+      if (problem !== null) return `--brief ${brief.path}: ${problem}`;
+    }
+  }
+  return null;
+}
+
+/**
  * Execute `jig worker run`: validate CLI flags, check default-branch policy
  * and account admission, stage inbox/outbox outside the repo, execute briefs
  * with bounded concurrency and process-group teardown, verify `tree_clean`,
@@ -823,6 +880,19 @@ export async function runWorkerCommand(
 
     const { plan } = admitted;
     const { repoRoot, repo } = plan.repoContext;
+    const briefs = briefPaths.map((src) => ({
+      path: src,
+      text: readFileSync(src, "utf8"),
+    }));
+    const overBudget = promptBudgetProblem({
+      briefs,
+      profiles: validated.value.profiles,
+      mode,
+      tools,
+      timeoutMs: cliTimeoutMs ?? plan.timeoutMs,
+    });
+    if (overBudget !== null)
+      return { exitCode: WORKER_EXITS.USAGE, usageError: overBudget };
     mkdirSync(ctx.inboxDir, { recursive: true, mode: 0o700 });
     mkdirSync(ctx.outboxDir, { recursive: true, mode: 0o700 });
     if (ctx.keep) writeFileSync(join(runDir, KEEP_MARKER), "", { mode: 0o600 });
@@ -832,7 +902,7 @@ export async function runWorkerCommand(
       copyFileSync(briefPaths[i] as string, dest);
       return dest;
     });
-    const briefTexts = briefPaths.map((src) => readFileSync(src, "utf8"));
+    const briefTexts = briefs.map((brief) => brief.text);
 
     let beforeFingerprint: string | null = null;
     if (mode !== "inplace") {
@@ -855,6 +925,7 @@ export async function runWorkerCommand(
       ctx,
       plan,
       machineConfig: admitted.machine,
+      profiles: validated.value.profiles,
       tools,
       effectiveTimeoutMs: cliTimeoutMs ?? plan.timeoutMs,
       inboxPaths,

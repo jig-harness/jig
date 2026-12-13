@@ -34,6 +34,7 @@
  * 2 usage; 3 the store is unavailable, and the findings stay in the journal
  * until the next run.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { fail, runMain } from "../../../shared/cli.ts";
 import {
   currentChange,
@@ -82,7 +83,7 @@ const USAGE = `usage:
   reflect.ts hotspots <report.json>`;
 
 function print(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2));
+  console.log(formatJson(value));
 }
 
 type GatheredClass = ReturnType<typeof classesInUse>[number] & {

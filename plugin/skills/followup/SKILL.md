@@ -1,6 +1,6 @@
 ---
 name: followup
-description: "After a pull request merges, settle what it still owes, each arm with evidence: tracker item and epic, deferred findings, out-of-tree steps, release, scaffolding, live checks, next step; preview an open one. Not for driving one (use drive-pr)."
+description: "After a PR merges, settle owed arms with evidence (tracker, epic, deferrals, out-of-tree steps, release, scaffolding, live checks, next step), or preview an open PR. Not for driving a PR (drive-pr)."
 argument-hint: "<PR number>"
 allowed-tools: "Read Grep Glob Edit Write Bash AskUserQuestion"
 ---
@@ -274,16 +274,15 @@ deferred thread resolves as soon as its reply posts, so include the
 resolved ones:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR> --include-resolved
+bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR> --resolved-summary --verify-authors
 bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/summary-findings.ts" <PR> --json
 ```
 
-A finding in the reviewer's summary has no thread: its answer is a comment
-on the pull request carrying a `drive-pr-addressed` marker; read the
-pull request's comments for the answers that start with `**deferred**`. File each missing item with the deferral step, through the
-tracker interface, as
-`../resolve-review-comments/references/deferral-protocol.md` says (for a
-pull request with no item, its issue-free form).
+`--resolved-summary` previews each resolved thread's outcome and its
+decision reply ([deferred threads](references/deferred-threads.md)), and
+`--verify-authors` makes that reply one a repository writer posted. A
+reviewer's summary finding has no thread, so read its answer from the
+pull request's comments. File each missing item with the deferral step.
 
 ### out-of-tree: steps a person takes outside the code
 

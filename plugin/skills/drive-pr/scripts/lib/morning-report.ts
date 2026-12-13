@@ -14,6 +14,7 @@
  * Every forge read goes through `ghCall`, under its deadline; one that fails
  * is said in the report, never read as nothing.
  */
+import { formatJson } from "../../../../shared/json-out.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -746,9 +747,7 @@ export async function morningReportCommand(opts: {
     now,
   });
   process.stdout.write(
-    opts.json
-      ? `${JSON.stringify(report, null, 2)}\n`
-      : renderMorningReport(report),
+    opts.json ? `${formatJson(report)}\n` : renderMorningReport(report),
   );
   // Only a report that covered the whole default span moves the next one's
   // start: a --since look, or one that could not read everything, would

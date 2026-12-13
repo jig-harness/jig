@@ -2243,7 +2243,7 @@ cannot supply its Bun configuration or preloads, and name the checkout with
 | `dispatch.renotify_after` | zero-allowed duration (for example `0s`) | `24h`: a notification whose cause still stands this long after it was last sent is sent again, saying since when it has waited, until the cause goes. `0s` sends each one once. A `shared-account-quota` need is sent once whatever this says | dispatch |
 | `dispatch.reviewer_failures_before_escalation` | positive whole number | `3`: how many times a drive can stop on the same pull request head after the configured reviewer says it did not complete the review. At that count the dispatcher raises one need naming the reviewer and holds automatic re-arms until the reviewer reviews that head or the head changes | dispatch |
 | `dispatch.redrive.stalled` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stalled (exit `14`) at one head commit before a person is told that the same head stopped the same way again. The machine file's [`redrive_max`](#the-machines-dispatch-file) caps it on each host. `0` tells a person at the first stall, with no re-drive. The re-drives of a stall that left work in its tree still run only in that tree. For this setting and the two below, the re-drives of every host that dispatches the repository count together, and the re-drives that draw on the pull request's recovery budget still do | dispatch |
-| `dispatch.redrive.conflict` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stopped on a conflict with its base (exit `9`, or a failure or a park while its pull request conflicts) at one pair of its head and its base branch's head, so its conflict-resolve round runs again; a head or a base that moves is a new attempt. A park is counted at its head alone, and a park waiting on `round-ceiling` or `divergence-stop` is not re-driven. Capped by the host's `redrive_max`; `0` tells a person at once | dispatch |
+| `dispatch.redrive.conflict` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stopped on a conflict with its base (exit `9`, or a failure or a park while its pull request conflicts) at one pair of its head and its base branch's head, so its conflict-resolve round runs again. While the pull request still conflicts, the re-drives are counted at its head across every base: a base that moves is no new attempt, and a head that moves is, and so is a base that clears the conflict for a stop `9` or a park (a failure, exit `1`, on a pull request that no longer conflicts goes to a person). A park is counted at its head alone, and a park waiting on `round-ceiling` or `divergence-stop` is not re-driven. Capped by the host's `redrive_max`; `0` tells a person at once | dispatch |
 | `dispatch.redrive.ci` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive whose CI-repair passes were spent (exit `21`) at one head commit. Capped by the host's `redrive_max`; `0` tells a person at once. A head whose CI was diagnosed goes to a person whatever this says | dispatch |
 | `dispatch.labels.enabled` | `true` or `false` | `false`: no label is read or written. `true` turns the [pull request state labels](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) on (below), for every writer (the drive, the follow-up through `jig dispatch marker` and the dispatcher's wrapper, and the dispatcher's tick): a repository with no dispatcher turns them on here too | dispatch, drive-pr |
 | `dispatch.labels.prefix` | string of at most 35 characters, with no comma and no space at either end | `jig:`: put before every label name (`jig:driving`, `jig:ready`, `jig:hold`). A repository whose label taxonomy has a convention of its own picks one that fits it | dispatch, drive-pr |
@@ -2813,7 +2813,7 @@ rejects any other form.
 | `followup_concurrency` | `2`; positive whole number of follow-up passes that may run on this host at once, counted from the launch records still holding (pending, alive or unknown). A pending record the tick reports stuck (notified to a person, held until `jig dispatch clear`) keeps its account's slot but is not counted while the runtime shows no session running on its target, so a launch that never started does not hold the lane; one whose target has a session running, or whose sessions cannot be read, is counted, since that wrapper may be running its stage without having claimed the record; a record whose state is unknown (claimed on another host, or an unreadable process table) is counted until it resolves or a person clears it. A follow-up past it waits for the next tick, named as waiting on the lane's cap (`waitsOn: lane-cap`). It is the lane's own cap: a follow-up still needs an admitted account with a free slot (`accounts[].max_per_account`), and one that finds none is named as waiting on the accounts (`waitsOn: accounts`). Two matches the lane's per-tick budget, so every follow-up one tick opens a workspace for can start; on a host whose accounts have few slots, lower it to leave slots for drives |
 | `receipts_days` | 30; days receipts, ended launch records and the transcript copies of runs that left no closing report are kept (a copy goes seven days after the steward records its run's cause, if that is sooner). One record carrying the greatest cumulative launch count per stable account identity is retained beyond this window so weighted allocation cannot restart. The outcome log is never removed |
 | `unclaimed_after` | `15m`; how long after the session runtime answered a launch as started its launch record may stay pending, with no wrapper's claim, before the tick reports it stuck: notified to a person as needing them (once, then on `dispatch.renotify_after`) and shown on the dashboard as needing a person, holding its stage and slot until `jig dispatch clear <record>`. A record claimed within it is never flagged. The wrapper claims its record as its first act, seconds after its terminal starts, and the workspace is opened before the launch, so fifteen minutes is many times a slow start and three ticks at the default `interval`. While the runtime cannot say which sessions run, the tick waits; a session it joins to the record's target is named in the notice, since that wrapper may have started its stage without claiming the record |
-| `redrive_max` | `1`; whole number, `0` or more: the most re-drives per change any repository on this host may ask for with [`dispatch.redrive`](#dispatch) (a stall's and a spent CI-repair budget's per head commit, a stop on a conflict's per pair of head and base head). A repository that asks for more is re-driven this many times; `0` hands every such stop to a person at once. The host pays for the passes, so the ceiling is its own |
+| `redrive_max` | `1`; whole number, `0` or more: the most re-drives per change any repository on this host may ask for with [`dispatch.redrive`](#dispatch) (a stall's and a spent CI-repair budget's per head commit, a stop on a conflict's per head while it still conflicts, else per pair of head and base head). A repository that asks for more is re-driven this many times; `0` hands every such stop to a person at once. The host pays for the passes, so the ceiling is its own |
 | `failures.backoff` | `2m`; how long the tick waits before trying again an action that failed twice in a row, doubled with each failure in a row after that, up to `failures.backoff_max`. A first failure is tried again at the next tick. The actions it paces are the ones a tick tries again on its own, with no record of their own that counts attempts: each pull request's dispatch label write, each notification's delivery, each nudge the runtime refused, and the end of this host's launch claim or the follow-up's answer on its marker. Launches are not among them: a launch record counts its own attempts, one lost twice is stuck (`unclaimed_after` and the records it names), and a refusal that did not change is not tried again. While an action waits, the receipt reports it waiting, with its failures in a row and its next try. The count is this host's, kept in its state database (the `failures` table), and only a tick with `--apply` keeps it. Two minutes is one tick at the interval a sweep is meant to run at; doubling reaches the hour after seven failures in a row |
 | `failures.backoff_max` | `1h`; the longest wait between two tries of an action that keeps failing. It may not be shorter than `failures.backoff` |
 | `failures.notify_after` | `3`; positive whole number of failures in a row at which the tick tells a person, once and then on `dispatch.renotify_after`, through the repository's notifications: an action that kept failing (cause `action-failing`); a repository whose turn was refused, stopped by a defect, or found a record that did not read (`repository-failing`); and this host's ticks of one scope that exited 1 (`ticks-failing`; each single-repository tick, such as a wake-up, has its own scope, and every tick of several repositories shares one). The notice names what failed, how many times in a row, since when, and the last reason. An action's notice goes to its own repository; a repository's and the ticks' go to this host's first repository listed here that it owns with `notify` enabled and whose turn is not failing (the first of them when all are failing); a host failure's notice is the same one wherever it is told, so the destination moving does not send it again. Only the host that owns a repository notifies for it. A row is removed, and its notice retires, when the action succeeds, the repository is read whole or a tick of that scope exits 0, or when the action is no longer wanted. A single-repository tick's row also goes quiet, and its notice retires, when a tick that read that repository whole exits 0: the row keeps its count and is told again, as a new notice, only if a tick of its own scope fails again. Three in a row is past a passing outage and, at the default `interval`, within about a quarter of an hour of a cause that stands. A repository whose every failed read is of a [failure class](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) that clears by waiting does not fail the tick below this count unless every repository read was refused, and a parked drive's thread the forge answers `not-found` never does ([when an outside system refuses or does not answer](#when-an-outside-system-refuses-or-does-not-answer)). An all-refused tick exits 1 immediately; while every refusal is a rate limit before its reset, its own row is neither counted nor cleared. How a repository's and the ticks' rows are told is `failures.group`'s |
@@ -2966,8 +2966,9 @@ The local file accepts these settings:
   as in the machine file.
 - `workers.max_concurrency`, `workers.default_timeout`, `workers.ttl`, and
   `workers.roles.<role>` fields (`account`, `accounts`, `model`, `effort`,
-  `timeout`, `max_concurrency`), validated against the machine file's `accounts`
+  `profile`, `timeout`, `max_concurrency`), validated against the machine file's `accounts`
   and provider model lists.
+- `workers.model_families` replaces the whole family map.
 
 Every other key is refused by name. Keep account identity, connection and
 billing settings in the machine file. These include `vendor`, `kind`,
@@ -3018,12 +3019,79 @@ Unknown keys anywhere under `workers` are refused.
 | `ttl` | `24h` | Positive duration (`s`, `m`, `h` or `d`, at most `24d`): time to live for completed run directories under `~/.local/state/jig/workers/<run-id>/` before automatic reaping (runs created with `--keep` or holding a live lease are preserved). |
 | `roles.<role>.account` / `accounts` | — | Required (mutually exclusive): one account name or a non-empty list of distinct account names from `accounts[]`, tried in preference order. |
 | `roles.<role>.model` | account default | Optional model identifier. For provider accounts that declare `models`, must appear in every candidate account's `models` list (and match the provider prefix for harnesses that require `<provider>/<model>`). |
+| `roles.<role>.profile` | none | Absolute path (or `~/…`) to a brief profile for this role; `null` clears it. |
+| `model_families.<name>.models` | — | Required for each family. List the exact model identifiers that share guidance. Each identifier may appear only once across all lists. |
+| `model_families.<name>.profile` | — | Required for each family. Absolute path (or `~/…`) to its brief profile. |
 | `roles.<role>.effort` | harness default | Optional reasoning effort token (for example `low`, `medium`, `high`). |
 | `roles.<role>.timeout` | `default_timeout` | Optional per-role duration override. |
 | `roles.<role>.max_concurrency` | `max_concurrency` | Optional per-role positive whole-number cap. |
 
-Roles are routing keys only (mode defaults, candidate accounts, model, effort,
-timeout and slot cap) and attach no persona or role-specific system prompt.
+A [brief profile](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+is a plain text file with extra guidance, such as the headings to use for
+findings. Include any citation requirements in the profile. For example,
+you can ask for a file and line number for each finding. Jig puts the
+guidance in its own `--- BRIEF PROFILE ---` section between the shared
+execution rules and the caller's `--- BRIEF ---` task, so the task marker
+still introduces only the brief. The worker receives the file's contents,
+so keep secrets out of it.
+
+The profile is the host's own file. Jig reads it failing closed, as it
+reads the host's other host-local declarations
+([ADR-0028](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)):
+it refuses a path that is not a regular file, a file Git tracks in any
+working tree it lies in (a nested one's or an outer one's), a file beneath a
+`.git` entry Git cannot open (a broken nested repository, whose index might
+track it), and a file, or a directory above it up to the filesystem
+root, that anyone but the reader's user or `root` owns or that its group
+or everyone may write. Each symbolic link on the way to the file is held
+to the same rules, and Git must not track it either, so a link in a
+checkout cannot point the profile at another of your files. A missing
+profile counts as absent only once every link on the way to it passes those
+rules. It opens the
+file once and every byte comes from
+that open file, whose device and inode it compares with the resolved
+path's before and after the Git check. On Windows a present profile is
+refused, since its owner and permissions are not checked there yet, and so
+is a missing one beneath a symbolic link or junction. Jig
+also refuses a profile over 64 KiB, one that holds a NUL byte, one that is
+empty or not valid UTF-8 text, and a brief whose rendered prompt with the
+profile is more than one process argument. The commands refuse before a
+worker starts.
+
+```yaml
+workers:
+  model_families:
+    compact:
+      models: [small-a, small-b]
+      profile: /opt/jig/briefs/compact.md
+  roles:
+    scout:
+      account: router
+      model: small-a
+    review:
+      account: router
+      model: small-a
+      profile: /opt/jig/briefs/review.md
+```
+
+Here `scout` gets the compact guidance. **The role profile wins** when both
+match, so `review` gets only the review guidance. Jig matches the role's
+`model` if set, otherwise the selected account's configured provider model.
+If the harness chooses its own model, only a role profile can apply.
+A family lists the model token the role or account configures, so a
+harness that launches an effort variant of that model (OpenCode's
+`model#effort`) still receives its family's guidance. Without a match the
+prompt stays unchanged, including the default request for `file:line`
+citations. In `dispatch.local.yaml`, `profile: null` clears a profile the
+machine file sets, as the other optional role fields read `null` as unset.
+
+Family names start with a lowercase letter and can contain lowercase letters,
+digits, hyphens and underscores. Profile paths must be absolute or start
+with `~/` for the host user's home directory. Both `jig worker check` and
+`jig worker run` check the profiles the requested role could use across its
+candidate accounts, and `jig audit` reports a profile both commands would
+refuse.
+
 Using `jig worker` is always optional and chosen by the parent session: it
 pays for self-contained briefs, parallel fan-outs and answers the parent will
 not need to re-verify, and does not pay when the task depends on the parent's
@@ -3780,8 +3848,13 @@ file's own objectives the first tick it governs.
 is resolved to its real file, and the reader refuses:
 
 - a dangling symbolic link, which is never read as a missing file;
+- a path through a symbolic link Git tracks, another user owns, or that lies
+  in a directory someone else may write, whether the file is there or not;
 - anything that is not a regular file;
-- a file Git tracks in a working tree;
+- a file Git tracks in any working tree it lies in, a nested or an outer one;
+- a file beneath a `.git` entry Git cannot open, such as a nested repository
+  whose link to its Git directory is broken: its index might track the file,
+  so the refusal names that entry;
 - a file, or a directory above it up to the filesystem root, that someone
   other than the reader's user or `root` owns, or that its group or everyone
   may write (a sticky directory such as `/tmp` included).

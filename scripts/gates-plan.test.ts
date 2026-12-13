@@ -1,5 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
@@ -514,4 +520,66 @@ test("a command stage runs with exactly the environment it names", async () => {
   expect([named?.status, unnamed?.status]).toEqual([0, 1]);
   expectSpawnExit(exit(named?.status), 0, "named");
   expectSpawnExit(exit(unnamed?.status), 1, "unnamed");
+});
+
+test("runStages preserves stage order and fail-closed verdicts across concurrent stages", async () => {
+  const { runStages, verdict } = await import("./gates.ts");
+  const dir = mkdtempSync(join(tmpdir(), "jig-gates-runner-"));
+  roots.push(dir);
+  const started = join(dir, "slow-started");
+  const ended = join(dir, "slow-ended");
+  const observed = join(dir, "observed");
+  const outcomes = await runStages(
+    [
+      {
+        name: "slow-pass",
+        command: [
+          "-e",
+          `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(started)}, ""); await Bun.sleep(100); fs.writeFileSync(${JSON.stringify(ended)}, "");`,
+        ],
+      },
+      {
+        // Witness real overlap: this stage only starts once the slow stage
+        // has started, and records whether the slow stage had already ended.
+        name: "overlap-witness",
+        command: [
+          "-e",
+          `const fs = require("node:fs"); const deadline = Date.now() + 2_000; while (!fs.existsSync(${JSON.stringify(started)}) && Date.now() < deadline) await Bun.sleep(5); fs.writeFileSync(${JSON.stringify(observed)}, fs.existsSync(${JSON.stringify(ended)}) ? "after" : "overlap");`,
+        ],
+      },
+      { name: "fast-fail", command: ["-e", "process.exit(1);"] },
+      {
+        name: "throws",
+        check: () => {
+          throw new Error("boom");
+        },
+      },
+      { name: "check-pass", check: () => 0 },
+    ],
+    dir,
+  );
+  expect(readFileSync(observed, "utf8")).toBe("overlap");
+  expect(outcomes).toEqual([
+    { name: "slow-pass", status: 0 },
+    { name: "overlap-witness", status: 0 },
+    { name: "fast-fail", status: 1 },
+    { name: "throws", status: 2 },
+    { name: "check-pass", status: 0 },
+  ]);
+  expect(verdict(outcomes)).toBe(1);
+});
+
+test("withRepoFilesCache memoizes snapshots inside its scope and stays live outside", async () => {
+  const { repoFiles, withRepoFilesCache } = await import("../lib/files.ts");
+  const dir = mkdtempSync(join(tmpdir(), "jig-files-cache-"));
+  roots.push(dir);
+  writeFileSync(join(dir, "a.txt"), "a\n");
+  const inside = withRepoFilesCache(() => {
+    const first = repoFiles(dir);
+    first.push("mutated-by-caller");
+    writeFileSync(join(dir, "b.txt"), "b\n");
+    return { first, second: repoFiles(dir) };
+  });
+  expect(inside.second).toEqual(["a.txt"]);
+  expect(repoFiles(dir)).toEqual(["a.txt", "b.txt"]);
 });

@@ -11,6 +11,7 @@
  * (`lib/exits.ts`).
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { parseArgs } from "node:util";
 import { currentMs } from "../../../shared/time.ts";
 import { EXIT, UsageError } from "./lib/exits.ts";
@@ -82,7 +83,7 @@ export async function main(
     );
   }
   const ranked = rankEpics(healths);
-  out(json ? JSON.stringify(ranked, null, 2) : formatSweepTable(ranked));
+  out(json ? formatJson(ranked) : formatSweepTable(ranked));
   return EXIT.ok;
 }
 

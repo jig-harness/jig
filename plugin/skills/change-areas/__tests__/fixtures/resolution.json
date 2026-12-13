@@ -26,7 +26,6 @@
     "adr": true,
     "api-schema": true,
     "api-service": true,
-    "ci-infra": false,
     "core-lib": true,
     "docs": true,
     "search-index": true,

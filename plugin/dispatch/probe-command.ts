@@ -24,6 +24,7 @@
  * credential's run refused it wakes nothing, as with a run that starts too
  * soon after the last for the floor under its interval.
  */
+import { formatJson } from "../shared/json-out.ts";
 import { ExitError } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
@@ -336,9 +337,7 @@ async function linearProbeMain(
     wake: (path, reason) => wakeHere(path, reason, LINEAR_REQUESTER),
     ...deps,
   });
-  console.log(
-    options.json ? JSON.stringify(report, null, 2) : formatLinear(report),
-  );
+  console.log(options.json ? formatJson(report) : formatLinear(report));
   if (report.unkept !== undefined) return PROBE_UNKEPT_EXIT;
   const unanswered = report.scopes.some(
     (s) => s.status === "unread" || s.status === "unresolved",
@@ -398,9 +397,7 @@ function printProbe(
 ): void {
   if (forge === null && jira === null) return;
   if (json) {
-    console.log(
-      JSON.stringify(jira === null ? forge : { ...forge, jira }, null, 2),
-    );
+    console.log(formatJson(jira === null ? forge : { ...forge, jira }));
     return;
   }
   if (forge !== null) console.log(formatProbe(forge));
@@ -430,9 +427,7 @@ export async function probeMain(
     });
   if (options.jira === true) {
     const report = await jira();
-    console.log(
-      options.json ? JSON.stringify(report, null, 2) : formatJira(report),
-    );
+    console.log(options.json ? formatJson(report) : formatJira(report));
     return jiraProbeExit(report);
   }
   if (options.service === "linear")

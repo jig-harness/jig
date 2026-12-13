@@ -1,9 +1,18 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
-import { createFixture, runJig, writeBrief } from "./run-integration.test.ts";
+import {
+  cleanupTempDirs,
+  createFixture,
+  runJig,
+  writeBrief,
+} from "./run-fixtures.ts";
+
+afterEach(() => {
+  cleanupTempDirs();
+});
 
 function promptOfRun(args: string[]) {
   const fx = createFixture();

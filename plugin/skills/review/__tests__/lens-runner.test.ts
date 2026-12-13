@@ -75,6 +75,7 @@ test("a selected lens's brief holds the lens, the diff, the touched files and th
   expect(brief).toContain("Tier 1: src/a.ts:1 default-returning catch");
   expect(brief).toContain('"lens": "jig.swallowed-failure@1"');
   expect(brief).toContain("<absorbed-failures:");
+  expect(brief).toContain(`${state.fullDiff} (read only)`);
 });
 
 test("a brief does not list a touched file whose link leads outside the reviewed tree", () => {

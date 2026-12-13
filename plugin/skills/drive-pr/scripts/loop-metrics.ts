@@ -55,6 +55,7 @@
  * calls it best-effort and lets a converged drive still exit 0 without one.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { remoteName } from "../../../shared/consumer.ts";
 import { swallow } from "../../../shared/errors.ts";
 import {
@@ -361,7 +362,7 @@ export function renderReport(
   json: boolean,
 ): string {
   return json
-    ? `${JSON.stringify({ ...metrics, escapeBaseline }, null, 2)}\n`
+    ? `${formatJson({ ...metrics, escapeBaseline })}\n`
     : `${renderLoopMetrics(metrics)}${renderEscapeAnchor(escapeBaseline)}\n`;
 }
 

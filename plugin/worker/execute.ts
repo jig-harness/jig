@@ -10,6 +10,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { providerLaunchOf } from "../dispatch/lib/accounts.ts";
+import { withheldNames } from "../dispatch/lib/credential-env.ts";
 import type {
   MachineAccount,
   MachineConfig,
@@ -17,6 +18,7 @@ import type {
 import { spendOf } from "../dispatch/lib/provider-spend.ts";
 import { removeLaunchTranscripts } from "../dispatch/lib/provider-transcripts.ts";
 import { StageStream } from "../dispatch/lib/stream-redact.ts";
+import { resolvedModelFor } from "../dispatch/lib/worker-profiles.ts";
 import type { WorkerRoleConfig } from "../dispatch/lib/workers-config.ts";
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { harnessNamed } from "../shared/agent-harness/index.ts";
@@ -32,11 +34,7 @@ import { run } from "../shared/proc.ts";
 import { currentMs, isoFromMs } from "../shared/time.ts";
 import { prepareWorkerLaunch, redactWorkerText } from "./env.ts";
 import type { LeaseHandle } from "./leases.ts";
-import {
-  accountHarnessName,
-  accountProviderName,
-  resolvedModelFor,
-} from "./policy.ts";
+import { accountHarnessName, accountProviderName } from "./policy.ts";
 import {
   accountWorkerUsage,
   recordWorkerUsageBestEffort,
@@ -47,6 +45,7 @@ import {
   buildWorkerPrompt,
   deadlinePrefix,
   extractCitedPaths,
+  hasReadOnlyShell,
   type OpenCodeParsed,
   parseBlockedResponse,
   parseClaudeJsonOutput,
@@ -103,6 +102,7 @@ export interface BriefExecutionInput {
   briefPath: string;
   inboxPath: string;
   briefText: string;
+  profile: string | undefined;
   runDir: string;
   outboxDir: string;
   role: string;
@@ -553,9 +553,11 @@ async function spawnAndCollectBrief(params: {
   const prompt = buildWorkerPrompt({
     mode,
     tools: input.tools,
+    readOnlyShell: hasReadOnlyShell(mode, account.vendor),
     timeoutMs,
     startedMs: spawnStart,
     briefText: input.briefText,
+    profile: input.profile,
   });
   const promptInArgv = prepared.argv.includes(WORKER_PROMPT_TOKEN);
   const argv = promptInArgv
@@ -819,6 +821,8 @@ async function runBriefLifecycle(
     effort: input.roleConfig.effort ?? null,
     title: `jig worker ${input.role} ${input.briefId}`,
     prompt: WORKER_PROMPT_TOKEN,
+    baseEnv: input.baseEnv ?? process.env,
+    withheld: withheldNames(input.machine),
   });
   const prepared = await prepareBriefLaunch(input, command.argv, execCwd);
   if (!prepared.ok) {
