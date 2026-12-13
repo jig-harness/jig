@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  axiomCheckSource,
   checkFormal,
   findProofPlaceholders,
   formatVectorsJson,
@@ -101,6 +102,27 @@ describe("tools/formal/check-formal", () => {
         join("Mod", "QuotedIdentifierComment.lean"),
         join("Mod", "RawStringQuote.lean"),
       ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("imports every module into the proof-dependency check", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-formal-axioms-test-"));
+    try {
+      writeFileSync(join(dir, "Root.lean"), "import Mod.A\n");
+      mkdirSync(join(dir, "Mod"), { recursive: true });
+      writeFileSync(
+        join(dir, "Mod", "A.lean"),
+        "theorem a : True := trivial\n",
+      );
+      writeFileSync(join(dir, "Mod", "OutsideRoot.lean"), "");
+      const source = axiomCheckSource(dir);
+      expect(source).toContain("import Mod.A\n");
+      expect(source).toContain("import Mod.OutsideRoot\n");
+      expect(source).toContain("import Root\n");
+      expect(source).toContain("collectAxioms");
+      expect(source).toContain("sorryAx");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

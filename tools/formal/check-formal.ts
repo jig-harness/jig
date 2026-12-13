@@ -11,11 +11,13 @@
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { cli } from "../../lib/cli.ts";
 import { couldNotCheck } from "../../lib/findings.ts";
@@ -412,6 +414,84 @@ export function formatVectorsJson(
 
 type EmitResult = { ok: true; json: string } | { ok: false; code: number };
 
+/** The Lean program the proof-dependency check compiles, once its imports
+    of every discovered module are prepended: a declaration that depends on
+    the `sorryAx` axiom is an unproved proof. `sorry`, `admit` and a direct
+    `sorryAx` all compile to that axiom, and a quoted identifier such as
+    `«sorryAx»` resolves to the same constant, so the check reads the
+    compiled dependencies rather than how the source spells it. */
+const AXIOM_CHECK = `import Lean.Elab.Command
+import Lean.Util.CollectAxioms
+
+open Lean
+
+run_cmd do
+  let env ← getEnv
+  let mut unproved : Array Name := #[]
+  for (name, _) in env.constants.toList do
+    let some moduleIdx := env.getModuleIdxFor? name | continue
+    let some moduleName := env.header.moduleNames[moduleIdx.toNat]? | continue
+    unless moduleName.toString.startsWith "JigFormal" do
+      continue
+    let axioms ← Lean.collectAxioms name
+    if axioms.contains \`sorryAx then
+      unproved := unproved.push name
+  unless unproved.isEmpty do
+    throwError m!"proof(s) depend on the sorryAx axiom: {unproved}"
+`;
+
+/** The dependency-check source: an import of every discovered module, so a
+    proof outside the root's import graph is checked too, then the check
+    itself. */
+export function axiomCheckSource(formalDir: string): string {
+  const imports = listLeanFiles(formalDir)
+    .map((file) => `import ${moduleNameOf(formalDir, file)}`)
+    .join("\n");
+  return `${imports}\n\n${AXIOM_CHECK}`;
+}
+
+/** Compile the dependency check and fail the gate when a proof under
+    `JigFormal` depends on `sorryAx`. */
+function checkProofDependencies(
+  lake: string,
+  formalDir: string,
+  env: Record<string, string | undefined>,
+): number {
+  const dir = mkdtempSync(join(tmpdir(), "jig-formal-axioms-"));
+  try {
+    const file = join(dir, "Axioms.lean");
+    writeFileSync(file, axiomCheckSource(formalDir));
+    const checked = spawnSync(lake, ["env", "lean", file], {
+      cwd: formalDir,
+      env,
+      encoding: "utf8",
+      timeout: BUILD_DEADLINE_MS,
+    });
+    if (checked.status === 0) return 0;
+    if (checked.stderr) process.stderr.write(checked.stderr);
+    if (checked.stdout) process.stdout.write(checked.stdout);
+    if (
+      (checked.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
+    ) {
+      return couldNotCheck(
+        RULE,
+        `the proof-dependency check exceeded ${BUILD_DEADLINE_MS / 60_000} minutes`,
+        env,
+      );
+    }
+    const output = `${checked.stdout ?? ""}${checked.stderr ?? ""}`;
+    if (output.includes(`the sorryAx axiom`)) {
+      console.error(
+        `${RULE}: proof(s) depend on the sorryAx axiom (sorry, admit or a quoted sorryAx)`,
+      );
+      return 1;
+    }
+    return couldNotCheck(RULE, "the proof-dependency check could not run", env);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Run both builds; `0` means every proof source compiled. */
 function runBuilds(
   lake: string,
@@ -567,6 +647,8 @@ export function checkFormal(
   const cleanEnv = withoutLeakyGitEnv(env);
   const failed = runBuilds(lake, formalDir, cleanEnv);
   if (failed !== 0) return failed;
+  const unproved = checkProofDependencies(lake, formalDir, cleanEnv);
+  if (unproved !== 0) return unproved;
   const emitted = emitVectors(absRoot, formalDir, cleanEnv);
   if (!emitted.ok) return emitted.code;
   return compareOrWriteVectors(
