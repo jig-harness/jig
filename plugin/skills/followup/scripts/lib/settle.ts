@@ -84,7 +84,7 @@ function reportUnreadReferenceChecks(run: RunFile, rows: ReportRow[]): void {
   const failures = run.archiveReferenceFailures ?? [];
   if (tracker === undefined || failures.length === 0) return;
   tracker.verdict = "unread";
-  tracker.evidence += ` Archive status unread for ${failures.map((f) => `${f.key}: ${f.reason}`).join("; ")}.`;
+  tracker.evidence += ` Archive status unread for ${failures.map((f) => `${f.key} (${f.code}): ${f.reason}`).join("; ")}.`;
   tracker.items = [
     ...new Set([...tracker.items, ...failures.map((f) => f.key)]),
   ];

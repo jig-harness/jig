@@ -305,6 +305,7 @@ export interface ReferencedItem {
 /** A contribution whose archive status could not be read. */
 export interface ArchiveReferenceFailure {
   key: string;
+  code: FailureClass;
   reason: string;
 }
 
@@ -314,62 +315,18 @@ export interface ArchiveReferenceCheck {
   failures: ArchiveReferenceFailure[];
 }
 
-/** A failed archive read together with the evidence collected before it. */
-export class ArchiveReferenceError extends OutboundError {
-  readonly check: ArchiveReferenceCheck;
-  constructor(
-    code: FailureClass,
-    reason: string,
-    check: ArchiveReferenceCheck,
-    source?: OutboundError,
-  ) {
-    super(
-      code,
-      reason,
-      source === undefined
-        ? {}
-        : {
-            until: source.until,
-            sent: source.sent,
-            retryAfterMs: source.retryAfterMs,
-            cause: source,
-            noCredential: source.noCredential,
-          },
-    );
-    this.check = check;
-  }
-}
-
-function archiveFailure(
-  key: string,
-  archived: readonly string[],
-  failures: readonly ArchiveReferenceFailure[],
-  reason: string,
-  source?: OutboundError,
-): never {
-  throw new ArchiveReferenceError(
-    source?.code ?? "not-found",
-    reason,
-    { archived: [...archived], failures: [...failures, { key, reason }] },
-    source,
-  );
-}
-
 async function archiveStatus(
   key: string,
-  archived: readonly string[],
-  failures: readonly ArchiveReferenceFailure[],
   lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
-): Promise<{ archivedAt?: string | null }> {
+): Promise<{ archivedAt?: string | null } | ArchiveReferenceFailure> {
   try {
     const issue = await lookup(key);
     if (issue === null)
-      archiveFailure(key, archived, failures, `Issue ${key} not found`);
+      return { key, code: "not-found", reason: `Issue ${key} not found` };
     return issue;
   } catch (error) {
-    if (error instanceof ArchiveReferenceError) throw error;
     if (error instanceof OutboundError)
-      archiveFailure(key, archived, failures, error.message, error);
+      return { key, code: error.code, reason: error.message };
     throw error;
   }
 }
@@ -413,7 +370,11 @@ export async function archivedReferences(
   if (referenceMarker(facts) !== null) {
     for (const link of facts.links ?? []) {
       if (link.kind !== "contributes") continue;
-      const issue = await archiveStatus(link.key, archived, failures, lookup);
+      const issue = await archiveStatus(link.key, lookup);
+      if ("code" in issue) {
+        failures.push(issue);
+        continue;
+      }
       if (issue.archivedAt) archived.push(link.key);
     }
   }
@@ -442,7 +403,7 @@ export function referencedItems(
           ? readOnly
             ? "archived and read-only, so no reference comment is posted"
             : link.reason
-          : `archive status unread: ${unread.reason}`,
+          : `archive status unread (${unread.code}): ${unread.reason}`,
       comment: post ? referenceComment(facts, link.key, link.namedBy) : null,
       marker: post ? referenceMarker(facts) : null,
     });

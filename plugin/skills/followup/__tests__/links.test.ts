@@ -6,7 +6,6 @@ import * as facts from "../scripts/lib/facts.ts";
 import * as itemStatus from "../scripts/lib/item-status.ts";
 import { recordVerdict, type RunFile } from "../scripts/lib/run.ts";
 import { settle } from "../scripts/lib/settle.ts";
-import type { OutboundError } from "../../../shared/outbound/failure.ts";
 import { factsOf } from "./helpers.ts";
 
 const BRANCH = "feature/ABC-123-add-export";
@@ -131,22 +130,33 @@ describe("only a closing link moves an item the merge names", () => {
     expect(settled.ok && settled.value.rows[0]?.items).toContain("ABC-123");
   });
 
-  test("only merged contributions are checked, and a missing issue preserves not-found", async () => {
+  test("checks every merged contribution and preserves each unread status", async () => {
     const merged = mergeFacts(
-      facts.itemOf(linear(), "Closes ABC-123. References ABC-124", BRANCH),
+      facts.itemOf(
+        linear(),
+        "Closes ABC-123. References ABC-124 and ABC-125",
+        BRANCH,
+      ),
     );
     const calls: string[] = [];
     const lookup = async (key: string) => {
       calls.push(key);
-      return null;
+      return key === "ABC-124" ? null : { archivedAt: "2026-01-15" };
     };
     await itemStatus.archivedReferences({ ...merged, mode: "preview" }, lookup);
     await expect(
       itemStatus.archivedReferences(merged, lookup),
-    ).rejects.toMatchObject({
-      code: "not-found",
-    } satisfies Partial<OutboundError>);
-    expect(calls).toEqual(["ABC-124"]);
+    ).resolves.toEqual({
+      archived: ["ABC-125"],
+      failures: [
+        {
+          key: "ABC-124",
+          code: "not-found",
+          reason: "Issue ABC-124 not found",
+        },
+      ],
+    });
+    expect(calls).toEqual(["ABC-124", "ABC-125"]);
   });
 
   test("the same branch with a closing keyword still plans the post-merge state", () => {

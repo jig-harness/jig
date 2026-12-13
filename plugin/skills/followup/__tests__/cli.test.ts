@@ -10,7 +10,7 @@ import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { planArms } from "../scripts/lib/arms.ts";
-import { runPath, startRun } from "../scripts/lib/run.ts";
+import { readRun, runPath, startRun } from "../scripts/lib/run.ts";
 import { factsOf, repository, runScript } from "./helpers.ts";
 
 /** A scratch repository with a started run of PR 7. */
@@ -172,7 +172,7 @@ console.log(JSON.stringify({ data: { issue: {
     });
   });
 
-  test("references preserves a missing Linear reference as exit 10", () => {
+  test("references records a missing Linear reference for settlement", () => {
     const root = repository({
       ".config/jig.yaml":
         "issue_tracker: { adapter: linear, team: ENG }\nfollowup:\n  off: [deferred-findings, out-of-tree, scaffolding, live-verification]\n",
@@ -208,8 +208,22 @@ console.log(JSON.stringify({ data: { issue: null } }));
       LINEAR_API_KEY: "",
       LINEAR_API_TOKEN: "",
     });
-    expectSpawnExit(refs, 10);
-    expect(refs.stderr).toContain("NOT-FOUND: Issue ENG-404 not found");
+    expectSpawnExit(refs, 0);
+    expect(JSON.parse(refs.stdout)).toMatchObject([
+      {
+        key: "ENG-404",
+        reason: expect.stringContaining("not-found"),
+        comment: null,
+      },
+    ]);
+    const run = readRun(root, 7);
+    expect(run.ok && run.value.archiveReferenceFailures).toEqual([
+      {
+        key: "ENG-404",
+        code: "not-found",
+        reason: "Issue ENG-404 not found",
+      },
+    ]);
   });
 
   test("record refuses empty evidence", () => {
