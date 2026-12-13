@@ -304,27 +304,37 @@ describe("a model-bound role's answer", () => {
   });
 });
 
+/** Runs the worker-delegation script with the arguments given. */
+function run(
+  args: string[],
+  env?: Record<string, string>,
+): Bun.SyncSubprocess<"pipe", "pipe"> {
+  const command = [process.execPath, SCRIPT, ...args];
+  return env
+    ? Bun.spawnSync(command, {
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, ...env },
+      })
+    : Bun.spawnSync(command, { stdout: "pipe", stderr: "pipe" });
+}
+
+/** Writes a manifest into a scratch directory and returns its path. */
+function manifestFile(briefs: object[]): string {
+  const dir = mkdtempSync(join(tmpdir(), "jig-worker-manifest-"));
+  scratch.push(dir);
+  const file = join(dir, "manifest.json");
+  writeFileSync(file, manifest(briefs));
+  return file;
+}
+
 describe("command line", () => {
   test("admit on a host with no worker roles falls back with the check's reason", () => {
     const home = mkdtempSync(join(tmpdir(), "jig-worker-delegation-"));
     scratch.push(home);
-    const result = Bun.spawnSync(
-      [
-        process.execPath,
-        SCRIPT,
-        "admit",
-        "--role",
-        "scout",
-        "--dir",
-        home,
-        "--model",
-        "standard",
-      ],
-      {
-        stdout: "pipe",
-        stderr: "pipe",
-        env: { ...process.env, HOME: home, JIG_HOME: home },
-      },
+    const result = run(
+      ["admit", "--role", "scout", "--dir", home, "--model", "standard"],
+      { HOME: home, JIG_HOME: home },
     );
     expectSpawnExit(result, 0);
     expect(JSON.parse(result.stdout.toString())).toMatchObject({
@@ -336,82 +346,54 @@ describe("command line", () => {
   });
 
   test("settle reads a manifest file", () => {
-    const dir = mkdtempSync(join(tmpdir(), "jig-worker-settle-"));
-    scratch.push(dir);
-    const file = join(dir, "manifest.json");
-    writeFileSync(
-      file,
-      manifest([{ brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" }]),
-    );
-    const result = Bun.spawnSync(
-      [
-        process.execPath,
-        SCRIPT,
-        "settle",
-        "--role",
-        "scout",
-        "--manifest",
-        file,
-        "--exit",
-        "0",
-        "--brief",
-        "a.md",
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
+    const result = run([
+      "settle",
+      "--role",
+      "scout",
+      "--manifest",
+      manifestFile([
+        { brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" },
+      ]),
+      "--exit",
+      "0",
+      "--brief",
+      "a.md",
+    ]);
     expectSpawnExit(result, 0);
     expect(JSON.parse(result.stdout.toString()).outcome).toBe("answers");
   });
 
   test("settle without a brief is a usage error", () => {
-    const dir = mkdtempSync(join(tmpdir(), "jig-worker-settle-"));
-    scratch.push(dir);
-    const file = join(dir, "manifest.json");
-    writeFileSync(file, manifest([]));
-    const result = Bun.spawnSync(
-      [
-        process.execPath,
-        SCRIPT,
+    expectSpawnExit(
+      run([
         "settle",
         "--role",
         "scout",
         "--manifest",
-        file,
+        manifestFile([]),
         "--exit",
         "0",
-      ],
-      { stdout: "pipe", stderr: "pipe" },
+      ]),
+      2,
     );
-    expectSpawnExit(result, 2);
   });
 
   test("settle without a role is a usage error", () => {
-    const dir = mkdtempSync(join(tmpdir(), "jig-worker-settle-"));
-    scratch.push(dir);
-    const file = join(dir, "manifest.json");
-    writeFileSync(file, manifest([]));
-    const result = Bun.spawnSync(
-      [
-        process.execPath,
-        SCRIPT,
+    expectSpawnExit(
+      run([
         "settle",
         "--manifest",
-        file,
+        manifestFile([]),
         "--exit",
         "0",
         "--brief",
         "a.md",
-      ],
-      { stdout: "pipe", stderr: "pipe" },
+      ]),
+      2,
     );
-    expectSpawnExit(result, 2);
   });
 
   test("an unknown subcommand is a usage error", () => {
-    const result = Bun.spawnSync([process.execPath, SCRIPT, "launch"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expectSpawnExit(result, 2);
+    expectSpawnExit(run(["launch"]), 2);
   });
 });
