@@ -1,0 +1,75 @@
+# Formal Verification Models (Lean 4)
+
+Machine-checked [Lean 4](https://lean-lang.org/) specifications for Jig's
+highest-stakes state machines and safety boundaries. The two delegated-merge
+models carry executable conformance vectors replayed against the TypeScript
+implementation; the three park-settlement models are design-level proofs of
+[design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line)
+with no runtime replay of their own.
+
+## Why these models live here
+
+Most of Jig's code is tested directly with Bun unit and integration suites.
+A small core of Jig's delivery line — delegated merge admission, crash-recovery
+interlocks, and multi-host settlement protocols — carries distributed or
+irreversible safety invariants whose corner cases are hard to exhaust with
+example tests alone.
+
+Each model here uses only Lean 4's standard library (`Init`, zero external
+packages), compiles in a few seconds, proves its safety invariants for all
+reachable traces and inputs without bounded-depth limits, and never ships in
+the `jig` plugin ([ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md)).
+
+## What is verified
+
+| Model | Targets | Key proved invariants |
+|---|---|---|
+| [DelegatedMerge/Policy.lean](JigFormal/DelegatedMerge/Policy.lean) | [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md), [merge-policy.ts](../plugin/dispatch/lib/merge-policy.ts), [merge-policy-checks.ts](../plugin/dispatch/lib/merge-policy-checks.ts) | Admission requires unpaused host, certified pinned head, same-repo default branch, zero unresolved threads, no hold or HITL labels, readable tracker/files, no protected or workflow paths, trusted required checks, reviewer check pass, and fail-closed ambiguous app-check ordering |
+| [DelegatedMerge/Journal.lean](JigFormal/DelegatedMerge/Journal.lean) | [merge-journal.ts](../plugin/dispatch/lib/merge-journal.ts), [merge-pause.ts](../plugin/dispatch/lib/merge-pause.ts), [tick-merge.ts](../plugin/dispatch/lib/tick-merge.ts) | No second arm while pending; sent or crashed targets are permanently fenced across restarts and operator stop-file removal; failed `merge.pause` writes keep the host blocked; attempts stay bounded at 3 in total (the first attempt plus two retries); `refused` and `mismatch` never coexist under the act lock; interlock releases only after an acknowledged stop |
+| [ParkSettlement/ExpiryFence.lean](JigFormal/ParkSettlement/ExpiryFence.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line) | Pending expiry activates only after the compatibility fence is on and in-flight legacy writers drain; at most one terminal outcome per occurrence; immutable atomic fence winner; occurrence-bound answer isolation; crash recovery preserves authoritative shared state |
+| [ParkSettlement/GrantRevocation.lean](JigFormal/ParkSettlement/GrantRevocation.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line) | Stale revision confirmations, superseded handshake generations, and retired authority instances are always rejected; expired laptop grants hide all rows (including offline); expired hub grants hide all hub-backed rows; every visible row satisfies live dual-authority scope and expiry |
+| [ParkSettlement/AuthorityEpoch.lean](JigFormal/ParkSettlement/AuthorityEpoch.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line), [design/dispatch-dashboard.md](../design/dispatch-dashboard.md#the-source-feed-from-a-host-to-a-dashboard) | An attestation recording an older epoch than the current one (`att.epoch ≤ s.currentEpoch`) is rejected after a handoff, and the replay check binds its host to that epoch's authority record; delayed replay of accepted settlements survives arbitrary later handoffs; accepted settlements are unique and never replaced; incomplete reads, scope invalidations, `history-pending`, and `history-exhausted` never settle an occurrence |
+
+## Protocol preconditions surfaced by the proofs
+
+Formalizing these models surfaced concrete constraints that prose alone hid:
+
+- **Single-writer act lock & mismatch fencing (`DelegatedMerge/Journal.lean`)**:
+  safety of `recordMergeRefusal` requires the act lock so a stale process
+  cannot race with `recoverMergeVerification`. Defense-in-depth in
+  [merge-journal.ts](../plugin/dispatch/lib/merge-journal.ts) also explicitly
+  fences `"mismatch"` alongside `"closed"`, `"merged"`, `"audited"`, and
+  `"exhausted"` in `previouslyAttempted`.
+- **Monotonic hub clock & rejecting future-dated observations (`ParkSettlement/AuthorityEpoch.lean`)**:
+  for delayed replay to remain valid after a handoff closes an epoch's
+  `endTime` and `maxCoverageRev`, the hub must reject reports whose `obsTime`
+  exceeds the hub's clock (or whose `coverageRev` exceeds the current coverage
+  revision) at acceptance time, and must never move its epoch-closing clock
+  backward across a handoff.
+- **Render-time expiry enforcement (`ParkSettlement/GrantRevocation.lean`)**:
+  enforcing `clock < expiry` at render/read time (not only on grant-change
+  callbacks) guarantees bounded revocation even when an offline client resumes
+  with an unreachable front.
+
+## Running locally
+
+Contributors without Lean 4 still run the full conformance suite against the
+committed vectors in under a second:
+
+```sh
+bun test ./tools/formal/
+```
+
+With [elan](https://lean-lang.org/install/) installed, compile all proofs and
+verify that [vectors/delegated-merge.json](vectors/delegated-merge.json) is
+fresh:
+
+```sh
+JIG_REQUIRE_LEAN=1 bun tools/formal/check-formal.ts --check
+```
+
+To regenerate the committed vectors after changing a Lean model:
+
+```sh
+bun tools/formal/check-formal.ts --write
+```

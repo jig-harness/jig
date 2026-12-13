@@ -1612,10 +1612,9 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
       (s.run ?? "").includes("terminal-states-consistency.ts"),
     ),
   ).toBe(false);
-  // The Protocol inventory check holds the exit contract in gate-set;
-  // the drive suite must not run a second standalone copy of that gate.
-  // The required status check `gates` must wait for the separate job too.
-  expect(jobs.gates?.needs).toEqual(["areas", "gate-set", "drive-pr-suite"]);
+  // Protocol exit-contract check stays in gate-set; `gates` waits for all separate jobs.
+  const required = ["areas", "gate-set", "drive-pr-suite", "formal-proofs"];
+  expect(jobs.gates?.needs).toEqual(required);
 });
 
 test("the workflow selects jobs by area names the change-area catalog defines", async () => {
