@@ -81,6 +81,7 @@ with the review.
 | [What a dispatched session leaves and where it runs](dispatched-sessions.md) | 51 |
 | [Outbound calls, one governed transport for every system Jig calls](outbound-calls.md) | 55 |
 | [The epic planner, every epic planned and its plan kept current](epic-planner.md) | 56 |
+| [Epic delivery, acceptance review and line-steering for one epic](epic-delivery.md) | 61 |
 | [A follow-up skill for every repository](followup.md) | Backlog: #305 |
 | [Overlap-aware admission, each item's footprint weighed against all work in flight](overlap-aware-admission.md) | 57 |
 | [Provider accounts and an agent-harness interface, a host's own model providers and a choice of agent program](provider-accounts.md) | 59 |
