@@ -8,6 +8,7 @@ import {
   parsePosixProcessTable,
   parseWindowsProcessTable,
   preciseLinuxIdentity,
+  preciseLinuxSubtree,
   processTable,
   type ProcessRow,
 } from "../process-table.ts";
@@ -256,3 +257,44 @@ test("a native probe excludes only its owned helper PID and retains a similarly 
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test.skipIf(process.platform !== "linux")(
+  "preciseLinuxSubtree reads /proc only for seed PIDs and their descendants",
+  () => {
+    const rows: ProcessRow[] = [
+      { pid: 1, ppid: 0, pgid: 1, start: "s1", stat: "S", args: "init" },
+      { pid: 10, ppid: 1, pgid: 10, start: "s10", stat: "S", args: "runner" },
+      { pid: 11, ppid: 10, pgid: 10, start: "s11", stat: "S", args: "child" },
+      { pid: 12, ppid: 11, pgid: 10, start: "s12", stat: "S", args: "grand" },
+      {
+        pid: 99,
+        ppid: 1,
+        pgid: 99,
+        start: "s99",
+        stat: "S",
+        args: "unrelated",
+      },
+    ];
+    const readPaths: string[] = [];
+    const enriched = preciseLinuxSubtree(rows, [10], (path) => {
+      readPaths.push(path);
+      const pid = Number(/^\/proc\/(\d+)\/stat$/.exec(path)?.[1]);
+      const row = rows.find((candidate) => candidate.pid === pid);
+      if (!row) throw new Error(`unexpected ${path}`);
+      return `${pid} (p) S ${row.ppid} ${row.pgid} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ${pid * 100} 0 0`;
+    });
+    expect(readPaths).toEqual([
+      "/proc/10/stat",
+      "/proc/11/stat",
+      "/proc/12/stat",
+    ]);
+    expect(enriched.find((row) => row.pid === 1)?.start).toBe("s1");
+    expect(enriched.find((row) => row.pid === 99)?.start).toBe("s99");
+    expect(enriched.find((row) => row.pid === 10)?.start).toBe(
+      "s10 [linux-start:1000]",
+    );
+    expect(enriched.find((row) => row.pid === 12)?.start).toBe(
+      "s12 [linux-start:1200]",
+    );
+  },
+);

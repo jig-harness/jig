@@ -195,6 +195,28 @@ function worldRepositories(
   }
 }
 
+/** Whether the directory partition currently holds a due mark. */
+function hasDueDirectoryMark(
+  sqlite: HubSqlite,
+  context: UnitContext,
+  dueAt: number,
+): Outcome<boolean> {
+  if (context.signal.aborted)
+    return failed("aborted", "directory due-mark check stopped");
+  try {
+    const found = sqlite.db.all<{ found: number }>(
+      sql`select 1 as found from world_targets where partition = ${DIRECTORY_PARTITION} and read_due_at <= ${dueAt} limit 1`,
+    );
+    return ok(found.length > 0);
+  } catch (thrown) {
+    if (sqliteUnavailable(sqlite.classify(thrown)))
+      return failed("unavailable", "cannot check directory due marks", thrown);
+    throw new Defect("checking directory due marks threw", {
+      cause: thrown,
+    });
+  }
+}
+
 /**
  * The jobs the worker runs. The process store discovers partitions for
  * trimming from the tables `PARTITIONED` names; a partition created after
@@ -218,8 +240,11 @@ export function jobHandlers(
   return new Map<string, JobHandler>([
     [
       MARKED_JOB,
-      markedHandler(ports, reader, (context) =>
-        worldRepositories(sqlite, context, ports.clock.now()),
+      markedHandler(
+        ports,
+        reader,
+        (context) => worldRepositories(sqlite, context, ports.clock.now()),
+        (context) => hasDueDirectoryMark(sqlite, context, ports.clock.now()),
       ),
     ],
     [ACTIVE_JOB, reconciliationHandler(ports, reader, world, true)],

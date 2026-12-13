@@ -220,32 +220,128 @@ function sortCwdErrors(
 }
 
 /**
- * Why the process whose `/proc/<pid>/status` read gave `status` may still be
- * in the tree; `null` when it ended, holds permitted capabilities its owner
- * lacks (a non-zero `CapPrm`), or runs in a nested PID namespace (more than
- * one pid on `NStgid:`, a container's). A process of the probe's own PID
- * namespace (one pid on `NStgid:`, or no such line) with no permitted
- * capabilities is the reason.
+ * Reads `/proc/self/status` and `/proc/<pid>/status` for every pid argument in
+ * one shell invocation without spawning `cat` or any child process inside the
+ * loop. Emits only `CapPrm:` and `NStgid:` lines per section with an explicit
+ * return code (`0` read, `1` vanished, `2` exists but unreadable).
+ * Run as `sh -c <probe> sh <pid>...`.
  */
-function deniedReason(pid: string, status: RunResult): string | null {
-  if (status.status !== 0)
-    return /No such (?:file or directory|process)/.test(status.stderr)
-      ? null
-      : `process ${pid}'s working directory and status cannot be read`;
-  const permitted = /^CapPrm:\s*([0-9a-f]+)$/m.exec(status.stdout)?.[1];
-  if (permitted !== undefined && /[1-9a-f]/.test(permitted)) return null;
-  const nested = /^NStgid:[ \t]*\d+(?:[ \t]+\d+)+[ \t]*$/m.test(status.stdout);
-  return nested ? null : `process ${pid}'s working directory cannot be read`;
+const STATUS_PROBE = `read_proc_status() {
+  f=$1
+  seen=0
+  if {
+    while IFS= read -r line || [ -n "$line" ]; do
+      seen=1
+      case "$line" in
+        CapPrm:*|NStgid:*) printf '%s\\n' "$line" ;;
+      esac
+    done
+  } 2>/dev/null < "$f"; then
+    [ "$seen" = 1 ] && return 0
+  fi
+  [ -e "$f" ] && return 2 || return 1
+}
+printf '==self==\\n'
+read_proc_status /proc/self/status
+printf '==rc:%s==\\n' "$?"
+for p do
+  printf '==pid:%s==\\n' "$p"
+  read_proc_status "/proc/$p/status"
+  printf '==rc:%s==\\n' "$?"
+done
+exit 0`;
+
+const STATUS_CHUNK = 256;
+
+interface ParsedStatusSection {
+  lines: string[];
+  rc: number | null;
 }
 
 /**
- * Whether `/proc` is the probe's own PID namespace's: the probe's own
- * `/proc/self/status` names one pid on `NStgid:`. With more, procfs belongs
- * to an ancestor namespace and a process's pid count says nothing about
- * where it runs relative to the probe.
+ * Why the process whose `/proc/<pid>/status` text was read may still be in the
+ * tree; `null` when it holds permitted capabilities its owner lacks (a non-zero
+ * `CapPrm`), or runs in a nested PID namespace (more than one pid on `NStgid:`,
+ * a container's). A process of the probe's own PID namespace with no permitted
+ * capabilities is the reason.
  */
-function ownProcfs(own: RunResult): boolean {
-  return own.status === 0 && /^NStgid:[ \t]*\d+[ \t]*$/m.test(own.stdout);
+function deniedReasonText(pid: string, text: string): string | null {
+  const permitted = /^CapPrm:\s*([0-9a-f]+)$/m.exec(text)?.[1];
+  if (permitted !== undefined && /[1-9a-f]/.test(permitted)) return null;
+  const nested = /^NStgid:[ \t]*\d+(?:[ \t]+\d+)+[ \t]*$/m.test(text);
+  return nested ? null : `process ${pid}'s working directory cannot be read`;
+}
+
+function parseStatusSections(stdout: string): Map<string, ParsedStatusSection> {
+  const sections = new Map<string, ParsedStatusSection>();
+  let current: ParsedStatusSection | null = null;
+  for (const line of stdout.split("\n")) {
+    if (line === "==self==") {
+      current = { lines: [], rc: null };
+      sections.set("self", current);
+      continue;
+    }
+    const pidMatch = /^==pid:(\d+)==$/.exec(line);
+    if (pidMatch !== null) {
+      current = { lines: [], rc: null };
+      sections.set(pidMatch[1] as string, current);
+      continue;
+    }
+    const rcMatch = /^==rc:(\d+)==$/.exec(line);
+    if (rcMatch !== null && current !== null) {
+      current.rc = Number(rcMatch[1]);
+      current = null;
+      continue;
+    }
+    if (current !== null) current.lines.push(line);
+  }
+  return sections;
+}
+
+function judgePidSection(
+  pid: string,
+  entry: ParsedStatusSection | undefined,
+): string | null {
+  if (entry === undefined || entry.rc === null)
+    return `process ${pid}'s working directory and status cannot be read`;
+  if (entry.rc === 1) return null;
+  if (entry.rc !== 0)
+    return `process ${pid}'s working directory and status cannot be read`;
+  return deniedReasonText(pid, entry.lines.join("\n"));
+}
+
+/**
+ * Parse one batched `STATUS_PROBE` run and return the first blocking reason,
+ * or `null` when `/proc` is the probe's own namespace and every listed pid
+ * either vanished, holds capabilities, or runs in a nested PID namespace.
+ */
+function judgeStatusBatch(
+  pids: readonly string[],
+  result: RunResult,
+): string | null {
+  if (result.status !== 0)
+    return "the /proc mounted here is not the probe's own PID namespace's";
+  const sections = parseStatusSections(result.stdout);
+  const own = sections.get("self");
+  if (
+    own === undefined ||
+    own.rc !== 0 ||
+    !/^NStgid:[ \t]*\d+[ \t]*$/m.test(own.lines.join("\n"))
+  )
+    return "the /proc mounted here is not the probe's own PID namespace's";
+  for (const pid of pids) {
+    const why = judgePidSection(pid, sections.get(pid));
+    if (why !== null) return why;
+  }
+  return null;
+}
+
+function statusChunks(unreadable: Set<string>): string[][] {
+  const pids = [...unreadable];
+  const chunks: string[][] = [];
+  for (let i = 0; i < pids.length; i += STATUS_CHUNK)
+    chunks.push(pids.slice(i, i + STATUS_CHUNK));
+  return chunks;
 }
 
 /** The probe's listing, or why it is no answer, with the pids its errors say it could not read. */
@@ -299,13 +395,20 @@ export function cwdHolders(
   const { pids, unread, partial } = parseCwdListing(probed.listing, top);
   if (partial.length > 0) return partialAnswer(partial[0] as string);
   const unreadable = new Set([...probed.denied, ...unread]);
-  if (unreadable.size > 0 && !ownProcfs(run(["cat", "/proc/self/status"])))
-    return {
-      unknown: "the /proc mounted here is not the probe's own PID namespace's",
-    };
-  for (const pid of unreadable) {
-    const why = deniedReason(pid, run(["cat", `/proc/${pid}/status`]));
-    if (why !== null) return { unknown: why };
+  if (unreadable.size > 0) {
+    for (const pid of unreadable) {
+      if (!/^\d+$/.test(pid))
+        return {
+          unknown: `process ${pid}'s working directory and status cannot be read`,
+        };
+    }
+    for (const chunk of statusChunks(unreadable)) {
+      const why = judgeStatusBatch(
+        chunk,
+        run(["sh", "-c", STATUS_PROBE, "sh", ...chunk], "/"),
+      );
+      if (why !== null) return { unknown: why };
+    }
   }
   return { pids };
 }
@@ -387,7 +490,7 @@ export type CwdScan =
   | { entries: CwdEntry[]; blocked: string | null; windows?: true }
   | { unknown: string };
 
-/** Why an unreadable process blocks the scan, if it does: the probe's own `/proc` first, then each process's status once. */
+/** Why an unreadable process blocks the scan, if it does: `/proc/self/status` and every denied pid read in batched shell probes. */
 async function judgeUnreadable(
   unreadable: Set<string>,
   read: (argv: string[], cwd: string | undefined) => Promise<RunResult | null>,
@@ -395,20 +498,18 @@ async function judgeUnreadable(
 ): Promise<{ blocked: string | null } | { unknown: string }> {
   const gone = "the process scan was stopped";
   if (unreadable.size === 0) return { blocked: null };
-  let why = stopped();
-  if (why !== null) return { unknown: why };
-  const own = await read(["cat", "/proc/self/status"], undefined);
-  if (own === null) return { unknown: gone };
-  if (!ownProcfs(own))
-    return {
-      blocked: "the /proc mounted here is not the probe's own PID namespace's",
-    };
   for (const pid of unreadable) {
-    why = stopped();
+    if (!/^\d+$/.test(pid))
+      return {
+        blocked: `process ${pid}'s working directory and status cannot be read`,
+      };
+  }
+  for (const chunk of statusChunks(unreadable)) {
+    const why = stopped();
     if (why !== null) return { unknown: why };
-    const status = await read(["cat", `/proc/${pid}/status`], undefined);
-    if (status === null) return { unknown: gone };
-    const blocked = deniedReason(pid, status);
+    const result = await read(["sh", "-c", STATUS_PROBE, "sh", ...chunk], "/");
+    if (result === null) return { unknown: gone };
+    const blocked = judgeStatusBatch(chunk, result);
     if (blocked !== null) return { blocked };
   }
   return { blocked: null };

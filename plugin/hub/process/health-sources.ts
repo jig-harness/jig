@@ -130,9 +130,21 @@ function readHosts(sqlite: HubSqlite): HostFeed[] {
 }
 
 function readSources(sqlite: HubSqlite): SourceFeed[] {
+  // Loose index scan over `webhook_deliveries_source_received (source, received_at)`
+  // so distinct webhook sources take O(log N) seeks instead of scanning 7 days of rows.
   return sqlite.db
     .all<{ source: string; at: number | null }>(
-      sql`select source, max(received_at) as at from webhook_deliveries group by source order by source`,
+      sql`with recursive sources(source) as (
+        select min(source) from webhook_deliveries
+        union all
+        select (select min(source) from webhook_deliveries where source > sources.source)
+        from sources
+        where sources.source is not null
+      )
+      select source,
+        (select max(received_at) from webhook_deliveries where source = sources.source) as at
+      from sources
+      where source is not null`,
     )
     .map(({ source, at }) => ({ source, lastAt: at }));
 }

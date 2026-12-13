@@ -38,6 +38,7 @@
  * process's creation time there, since that costs a PowerShell start; a pid
  * that answers keeps its lock, as it always has.
  */
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   linkSync,
@@ -49,15 +50,14 @@ import {
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { errnoCode, swallow } from "./errors.ts";
-import { isRecord } from "./guards.ts";
 import { fixtureObserver } from "./fixture-observer.ts";
+import { isRecord } from "./guards.ts";
 import { failed, ok, type Outcome } from "./outcome.ts";
 import {
   parsePosixProcessTable,
   parseWindowsProcessTable,
   type ProcessRow,
   processStartMs,
-  processTable,
 } from "./process-table.ts";
 import { currentMs, isoFromMs, isoOf, parseMs } from "./time.ts";
 
@@ -253,11 +253,12 @@ export async function captureIdentity(
   pid = process.pid,
   includeGroup = false,
 ): Promise<Outcome<ProcessIdentity, "unreadable" | "absent">> {
-  const rows = await processTable();
-  if (rows === null)
+  if (!Number.isSafeInteger(pid) || pid < 1)
+    return failed("absent", `no process has pid ${pid} now`);
+  const row = await processRowAsync(pid);
+  if (row === null)
     return failed("unreadable", "the process table cannot be read");
-  const row = rows.find((r) => r.pid === pid);
-  if (row === undefined)
+  if (row === "absent")
     return failed("absent", `no process has pid ${pid} now`);
   if (row.start === "")
     return failed("unreadable", `the start time of pid ${pid} cannot be read`);
@@ -331,6 +332,87 @@ function identityOf(row: ProcessRow, here: HostIdentity): ProcessIdentity {
 
 const PROBE_TIMEOUT_MS = 5000;
 
+function parseRowOutput(
+  pid: number,
+  code: number | null,
+  out: string,
+  err: string,
+  windows: boolean,
+): ProcessRow | "absent" | null {
+  if (noSuchProcess(code, out, err, windows)) return "absent";
+  if (code !== 0) return null;
+  const rows = (windows ? parseWindowsProcessTable : parsePosixProcessTable)(
+    out,
+  );
+  return rows === null ? null : (rows.find((r) => r.pid === pid) ?? "absent");
+}
+
+const MAX_ROW_BYTES = 1024 * 1024;
+
+/**
+ * One process's row, read alone without blocking the event loop: `"absent"`
+ * when the table answered and has no such process, `null` when it cannot be
+ * read.
+ */
+function processRowAsync(
+  pid: number,
+  timeoutMs = PROBE_TIMEOUT_MS,
+): Promise<ProcessRow | "absent" | null> {
+  if (!Number.isSafeInteger(pid) || pid < 1) return Promise.resolve("absent");
+  const windows = process.platform === "win32";
+  const argv = rowProbe(pid, windows);
+  return new Promise((resolve) => {
+    const child = fixtureObserver(() =>
+      spawn(argv[0] as string, argv.slice(1), {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, LC_ALL: "C" },
+        windowsHide: true,
+      }),
+    );
+    let output = "";
+    let stderrTail = "";
+    let done = false;
+    const finish = (row: ProcessRow | "absent" | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolve(row);
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch (error) {
+        swallow(error, "single-process probe already exited");
+      }
+      finish(null);
+    }, timeoutMs);
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      output += chunk;
+      if (Buffer.byteLength(output) > MAX_ROW_BYTES) {
+        try {
+          child.kill("SIGKILL");
+        } catch (error) {
+          swallow(error, "single-process probe already exited");
+        }
+        finish(null);
+      }
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString("utf8")).slice(-4096);
+    });
+    child.on("error", (error) => {
+      swallow(error, "no process table to read");
+      finish(null);
+    });
+    child.on("close", (code) => {
+      finish(parseRowOutput(pid, code, output, stderrTail, windows));
+    });
+  });
+}
+
 /**
  * One process's row, read alone: `"absent"` when the table answered and has
  * no such process, `null` when it cannot be read.
@@ -339,6 +421,7 @@ function processRow(
   pid: number,
   timeoutMs = PROBE_TIMEOUT_MS,
 ): ProcessRow | "absent" | null {
+  if (!Number.isSafeInteger(pid) || pid < 1) return "absent";
   const windows = process.platform === "win32";
   let result: ReturnType<typeof Bun.spawnSync>;
   try {
@@ -354,21 +437,13 @@ function processRow(
     swallow(error, "no process table to read");
     return null;
   }
-  const text = result.stdout?.toString() ?? "";
-  if (
-    noSuchProcess(
-      result.exitCode,
-      text,
-      result.stderr?.toString() ?? "",
-      windows,
-    )
-  )
-    return "absent";
-  if (result.exitCode !== 0) return null;
-  const rows = (windows ? parseWindowsProcessTable : parsePosixProcessTable)(
-    text,
+  return parseRowOutput(
+    pid,
+    result.exitCode,
+    result.stdout?.toString() ?? "",
+    result.stderr?.toString() ?? "",
+    windows,
   );
-  return rows === null ? null : (rows.find((r) => r.pid === pid) ?? "absent");
 }
 
 /** The command that reads one process's row: the same columns `processTable` reads. */
@@ -380,7 +455,7 @@ function rowProbe(pid: number, windows: boolean): string[] {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' | Select-Object ProcessId, ParentProcessId, @{Name='CreationDate';Expression={$_.CreationDate.ToUniversalTime().ToString('o')}}, CommandLine | ConvertTo-Json -Compress`,
+        `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' | Select-Object ProcessId, ParentProcessId, @{Name='CreationDate';Expression={if ($null -ne $_.CreationDate) {$_.CreationDate.ToUniversalTime().ToString('o')} else {$null}}}, CommandLine | ConvertTo-Json -Compress`,
       ]
     : ["ps", "-p", String(pid), "-o", "pid=,ppid=,pgid=,lstart=,stat=,args="];
 }
@@ -535,14 +610,36 @@ function compareStarts(a: string, b: string): "same" | "differ" | "shifted" {
     : "differ";
 }
 
-/** Judge a recorded identity, reading the process table when its host and boot are this one's. */
+/** Judge a recorded identity, probing that one process when its host and boot are this one's. */
 export async function isAlive(
   identity: ProcessIdentity,
   here: HostIdentity = thisHost(),
 ): Promise<Liveness> {
   const elsewhere = placed(identity, here);
   if (elsewhere !== null) return elsewhere;
-  return judge(identity, await processTable(), here);
+  const pid = identity.pid;
+  if (!Number.isSafeInteger(pid) || pid < 1)
+    return ok({ state: "dead", reason: `no process has pid ${pid} now` });
+  const key = encodeIdentity(identity);
+  if (!pidAnswers(pid)) {
+    confirmed.delete(key);
+    return ok({ state: "dead", reason: `no process has pid ${pid} now` });
+  }
+  if (identity.start === "")
+    return failed(
+      "unverifiable",
+      `pid ${pid} answers, but its start time was not recorded, so a reused pid cannot be told apart`,
+    );
+  const cached = checkConfirmed(key, pid);
+  if (cached !== null) return cached;
+  const row = await processRowAsync(pid);
+  if (row === null || (row === "absent" && pidAnswers(pid)))
+    return failed("unreadable", "the process table cannot be read");
+  const verdict = judgeRow(identity, row === "absent" ? null : row);
+  if (verdict.ok && verdict.value.state === "alive" && row !== "absent")
+    rememberConfirmed(key, row);
+  else confirmed.delete(key);
+  return verdict;
 }
 
 /**
@@ -569,8 +666,11 @@ function signalCheck(identity: ProcessIdentity): Liveness | null {
   const pid = identity.pid;
   if (!Number.isSafeInteger(pid) || pid < 1)
     return failed("unverifiable", `pid ${pid} cannot belong to a process`);
-  if (!pidAnswers(pid))
+  const key = encodeIdentity(identity);
+  if (!pidAnswers(pid)) {
+    confirmed.delete(key);
     return ok({ state: "dead", reason: `no process has pid ${pid} now` });
+  }
   if (identity.start === "")
     return failed(
       "unverifiable",
@@ -581,10 +681,7 @@ function signalCheck(identity: ProcessIdentity): Liveness | null {
       "unverifiable",
       `pid ${pid} answers; this check does not read a creation time on Windows, so a reused pid cannot be told apart`,
     );
-  const seen = confirmed.get(encodeIdentity(identity));
-  return seen !== undefined && currentMs() - seen < RECONFIRM_MS
-    ? ok({ state: "alive", reason: `pid ${pid} still runs` })
-    : null;
+  return checkConfirmed(key, pid);
 }
 
 /** Read the pid's start time and judge it, remembering a holder confirmed alive. */
@@ -603,20 +700,123 @@ function startCheck(identity: ProcessIdentity, deadline?: number): Liveness {
     return failed("unreadable", "the process table cannot be read");
   const verdict = judgeRow(identity, row === "absent" ? null : row);
   const key = encodeIdentity(identity);
-  if (verdict.ok && verdict.value.state === "alive")
-    confirmed.set(key, currentMs());
+  if (verdict.ok && verdict.value.state === "alive" && row !== "absent")
+    rememberConfirmed(key, row);
   else confirmed.delete(key);
   return verdict;
 }
 
+interface ConfirmedEntry {
+  at: number;
+  linuxTicks?: string;
+}
+
+interface LinuxProcStat {
+  state: string;
+  ppid: number;
+  pgid: number;
+  ticks: string;
+}
+
 /**
- * Holders whose start time `isAliveSync` read as theirs, and when. A
- * contender polling a held lock re-reads the start time at most this often;
- * between reads the signal check alone says the pid still answers, and a pid
- * is not handed to another process while its own still runs.
+ * Holders whose start time `isAlive` or `isAliveSync` read as theirs, and
+ * when. Bounded so long-lived daemons never retain exited holders; on Linux
+ * `/proc/<pid>/stat` verifies state and start ticks directly without re-forking
+ * `ps` and catches zombies immediately.
  */
-const confirmed = new Map<string, number>();
+const confirmed = new Map<string, ConfirmedEntry>();
 const RECONFIRM_MS = 10_000;
+const CONFIRMED_MAX = 256;
+
+function readLinuxProcStat(pid: number): LinuxProcStat | "absent" | null {
+  if (process.platform !== "linux") return null;
+  let stat: string;
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  } catch (error) {
+    const code = errnoCode(error);
+    if (code === "ENOENT" || code === "ESRCH") return "absent";
+    swallow(error, "proc stat unavailable; falling back to ps");
+    return null;
+  }
+  const close = stat.lastIndexOf(")");
+  if (close < 0) return null;
+  const fields = stat
+    .slice(close + 2)
+    .trim()
+    .split(/\s+/);
+  const [state, ppid, pgrp] = fields;
+  const ticks = fields[19];
+  if (!state || !ticks || !/^\d+$/.test(ticks)) return null;
+  return {
+    state,
+    ppid: Number(ppid),
+    pgid: Number(pgrp),
+    ticks,
+  };
+}
+
+function checkConfirmed(key: string, pid: number): Liveness | null {
+  const seen = confirmed.get(key);
+  if (seen === undefined) return null;
+  const now = currentMs();
+  if (seen.linuxTicks !== undefined) {
+    const stat = readLinuxProcStat(pid);
+    if (stat === "absent") {
+      confirmed.delete(key);
+      return ok({ state: "dead", reason: `no process has pid ${pid} now` });
+    }
+    if (stat !== null) {
+      if (stat.state === "Z") {
+        confirmed.delete(key);
+        return ok({ state: "dead", reason: `pid ${pid} has exited` });
+      }
+      if (stat.ticks === seen.linuxTicks) {
+        confirmed.delete(key);
+        confirmed.set(key, { at: now, linuxTicks: seen.linuxTicks });
+        return ok({ state: "alive", reason: `pid ${pid} still runs` });
+      }
+      confirmed.delete(key);
+      return null;
+    }
+  }
+  if (now - seen.at < RECONFIRM_MS) {
+    confirmed.delete(key);
+    confirmed.set(key, seen);
+    return ok({ state: "alive", reason: `pid ${pid} still runs` });
+  }
+  confirmed.delete(key);
+  return null;
+}
+
+function rememberConfirmed(key: string, row: ProcessRow): void {
+  const now = currentMs();
+  const stat = readLinuxProcStat(row.pid);
+  const linuxTicks =
+    stat !== null &&
+    stat !== "absent" &&
+    stat.state !== "Z" &&
+    stat.ppid === row.ppid &&
+    stat.pgid === row.pgid
+      ? stat.ticks
+      : undefined;
+  confirmed.delete(key);
+  if (confirmed.size >= CONFIRMED_MAX) {
+    for (const [oldKey, entry] of confirmed) {
+      if (entry.linuxTicks === undefined && now - entry.at >= RECONFIRM_MS)
+        confirmed.delete(oldKey);
+    }
+    while (confirmed.size >= CONFIRMED_MAX) {
+      const oldest = confirmed.keys().next().value;
+      if (oldest === undefined) break;
+      confirmed.delete(oldest);
+    }
+  }
+  confirmed.set(
+    key,
+    linuxTicks === undefined ? { at: now } : { at: now, linuxTicks },
+  );
+}
 
 /** Whether a signal check finds `pid`: one owned by another user still answers. */
 function pidAnswers(pid: number): boolean {

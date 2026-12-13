@@ -236,7 +236,8 @@ describe("a follow-up whose launch never ran after its marker was posted", () =>
     ]);
     await waitFor("the pass", () => claudeRuns(w).length === 1);
     const prompt = claudeRuns(w)[0]?.argv.at(-1) ?? "";
-    expect(prompt).toContain("/followup 9");
+    expect(prompt.startsWith("/followup\n")).toBe(true);
+    expect(prompt).toContain("Pull request: #9");
     expect(prompt).not.toContain("/jig:followup");
     expect(
       readRecord(record.id, dispatchState(w))?.noReplay ?? null,

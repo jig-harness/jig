@@ -34,9 +34,8 @@ describe("a pass's prompt", () => {
     it(`${name}: frames a stop for a person and records it with the result`, () => {
       const prompt = argv.at(-1) ?? "";
       expect(prompt).toContain('"schema":"parked-decision/v1"');
-      expect(prompt).toContain(
-        `dispatch result ${record.id} ${record.token} failed --decision <that file>`,
-      );
+      expect(prompt).toContain("<result-cmd> failed --decision <that file>");
+      expect(prompt).toContain(`dispatch result ${record.id} ${record.token}`);
       expect(prompt).toContain(
         'end your output with one line that starts "Question:"',
       );
@@ -60,7 +59,9 @@ describe("a pass's closing report", () => {
     it(`${name}: asks for the report as its last act, under its record's token`, () => {
       const prompt = argv.at(-1) ?? "";
       const lines = prompt.split("\n");
-      expect(lines.at(-1)).toStartWith("As your last act");
+      expect(lines.some((line) => line.startsWith("As your last act"))).toBe(
+        true,
+      );
       expect(prompt).toContain('"schema":"closing-report/v1"');
       expect(prompt).toContain(
         `dispatch report ${record.id} ${record.token} <that file>`,

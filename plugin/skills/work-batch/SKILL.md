@@ -94,7 +94,10 @@ Work the issue alone with [`/jig:do-item`](../do-item/SKILL.md) when:
 
 **Dispatched served batch.** A dispatcher launch may name a fixed set of
 items, their served tracker identity and each inherited item's ancestor
-epic. That set is the maximum scope; do not add siblings. Use the first named key as the anchor. Run the proposal
+epic. Such a launch's prompt names the skill without an argument: the launch
+details at its end carry the target item and the fixed key list, and that is
+the argument this pass works. That set is the maximum scope; do not add
+siblings. Use the first named key as the anchor. Run the proposal
 and its revalidation with every fixed key, in the launch's order, in
 `--fixed`, and with the launch's `--missing-priority` value (`hold` or `start`): the script
 reads only those items, and their existing served assignment does not

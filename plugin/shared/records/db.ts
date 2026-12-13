@@ -220,15 +220,52 @@ function refusal(
   );
 }
 
+interface DbStamp {
+  dv: number;
+  uv: number;
+  sv: number;
+}
+
+interface VerifiedStamp {
+  migrations: readonly Migration[];
+  equivalentHistories: readonly EquivalentMigrationHistory[] | undefined;
+  stamp: DbStamp;
+}
+
+function dbStamp(db: Database): DbStamp {
+  return db
+    .query(
+      `SELECT (SELECT data_version FROM pragma_data_version) AS dv,
+              (SELECT user_version FROM pragma_user_version) AS uv,
+              (SELECT schema_version FROM pragma_schema_version) AS sv`,
+    )
+    .get() as DbStamp;
+}
+
+function verifiedMatches(
+  verified: VerifiedStamp | undefined,
+  spec: DatabaseSpec,
+  stamp: DbStamp,
+): boolean {
+  return (
+    verified !== undefined &&
+    verified.migrations === spec.migrations &&
+    verified.equivalentHistories === spec.equivalentHistories &&
+    verified.stamp.dv === stamp.dv &&
+    verified.stamp.uv === stamp.uv &&
+    verified.stamp.sv === stamp.sv
+  );
+}
+
 /**
  * Bring the schema to this copy's version, or leave a newer one as it is,
  * and keep the meta row current, in one write transaction: the version is
  * read again under the write lock, since another process may have migrated
  * it first.
  */
-function migrate(db: Database, spec: DatabaseSpec): Outcome<null, OpenCode> {
+function migrate(db: Database, spec: DatabaseSpec): Outcome<DbStamp, OpenCode> {
   return db
-    .transaction((): Outcome<null, OpenCode> => {
+    .transaction((): Outcome<DbStamp, OpenCode> => {
       const refused = refusal(db, spec);
       if (refused !== null) return refused;
       const known = spec.migrations.length;
@@ -258,7 +295,7 @@ function migrate(db: Database, spec: DatabaseSpec): Outcome<null, OpenCode> {
           now,
           minimumReader(spec.migrations, now),
         ]);
-      return ok(null);
+      return ok(dbStamp(db));
     })
     .immediate();
 }
@@ -280,12 +317,14 @@ function inspectDatabase(
 ): {
   readonly refusal: Outcome<never, OpenCode> | null;
   readonly write: boolean;
+  readonly stamp: DbStamp;
 } {
   return db.transaction(() => {
     const refused = refusal(db, spec);
     return {
       refusal: refused,
       write: refused === null && needsWrite(db, spec),
+      stamp: dbStamp(db),
     };
   })();
 }
@@ -296,6 +335,8 @@ interface Open {
   ino: number;
   /** Opened read-only by `openReader`, so nothing migrates it. */
   readOnly?: boolean;
+  /** Schema/data stamp last verified clean for `spec`, skipping redundant re-hashing on cache hits. */
+  verified?: VerifiedStamp | undefined;
 }
 
 const connections = new Map<string, Open>();
@@ -311,19 +352,25 @@ function fileId(path: string): { dev: number; ino: number } | null {
   }
 }
 
-/** The connection this process already holds to `path`, while the file is still the one it opened. */
-function cached(path: string): Database | null {
+/** The open entry this process already holds to `path`, while the file is still the one it opened. */
+function cachedEntry(path: string): Open | null {
   const open = connections.get(path);
   if (open === undefined) return null;
   const now = fileId(path);
-  if (now !== null && now.dev === open.dev && now.ino === open.ino)
-    return open.db;
+  if (now !== null && now.dev === open.dev && now.ino === open.ino) return open;
   open.db.close();
   connections.delete(path);
   return null;
 }
 
-function connect(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+/** The connection this process already holds to `path`, while the file is still the one it opened. */
+function cached(path: string): Database | null {
+  return cachedEntry(path)?.db ?? null;
+}
+
+function connect(
+  spec: DatabaseSpec,
+): Outcome<{ db: Database; stamp: DbStamp }, OpenCode> {
   const fresh = !existsSync(spec.path);
   let db: Database;
   try {
@@ -346,13 +393,16 @@ function connect(spec: DatabaseSpec): Outcome<Database, OpenCode> {
     }
     db.run("PRAGMA journal_mode = WAL");
     db.run("PRAGMA foreign_keys = ON");
+    let stamp = inspected.stamp;
     if (inspected.write) {
       const migrated = migrate(db, spec);
       if (!migrated.ok) {
         db.close();
         return migrated;
       }
+      stamp = migrated.value;
     }
+    return ok({ db, stamp });
   } catch (error) {
     db.close();
     return failed(
@@ -361,26 +411,41 @@ function connect(spec: DatabaseSpec): Outcome<Database, OpenCode> {
       error,
     );
   }
-  return ok(db);
 }
 
-/** Re-check a held connection after another process or caller changed its schema. */
+/** Re-check a held connection only when its data, schema or user version changed since last verification. */
 function refreshConnection(
-  db: Database,
+  open: Open,
   spec: DatabaseSpec,
 ): Outcome<Database, OpenCode> {
   try {
     // Callers that need best-effort access (such as outbound accounting) must
     // apply their timeout before inspecting or migrating a cached connection.
-    db.run(`PRAGMA busy_timeout = ${spec.busyMs ?? BUSY_MS}`);
-    const inspected = inspectDatabase(db, spec);
-    if (inspected.refusal !== null) return inspected.refusal;
-    if (inspected.write) {
-      const migrated = migrate(db, spec);
-      if (!migrated.ok) return migrated;
+    open.db.run(`PRAGMA busy_timeout = ${spec.busyMs ?? BUSY_MS}`);
+    if (verifiedMatches(open.verified, spec, dbStamp(open.db)))
+      return ok(open.db);
+    const inspected = inspectDatabase(open.db, spec);
+    if (inspected.refusal !== null) {
+      open.verified = undefined;
+      return inspected.refusal;
     }
-    return ok(db);
+    let stamp = inspected.stamp;
+    if (inspected.write) {
+      const migrated = migrate(open.db, spec);
+      if (!migrated.ok) {
+        open.verified = undefined;
+        return migrated;
+      }
+      stamp = migrated.value;
+    }
+    open.verified = {
+      migrations: spec.migrations,
+      equivalentHistories: spec.equivalentHistories,
+      stamp,
+    };
+    return ok(open.db);
   } catch (error) {
+    open.verified = undefined;
     return failed(
       "unopenable",
       `${spec.path} cannot be opened: ${error instanceof Error ? error.message : String(error)}`,
@@ -402,13 +467,22 @@ export function openDatabase(spec: DatabaseSpec): Outcome<Database, OpenCode> {
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
   if (connections.get(spec.path)?.readOnly === true) closeDatabase(spec.path);
-  const reused = cached(spec.path);
+  const reused = cachedEntry(spec.path);
   if (reused !== null) return refreshConnection(reused, spec);
   const opened = connect(spec);
   if (!opened.ok) return opened;
   const id = fileId(spec.path);
-  if (id !== null) connections.set(spec.path, { db: opened.value, ...id });
-  return opened;
+  if (id !== null)
+    connections.set(spec.path, {
+      db: opened.value.db,
+      ...id,
+      verified: {
+        migrations: spec.migrations,
+        equivalentHistories: spec.equivalentHistories,
+        stamp: opened.value.stamp,
+      },
+    });
+  return ok(opened.value.db);
 }
 
 /** The columns a caller reads and writes, by table. */
@@ -536,20 +610,26 @@ function reusableReader(
 function reuseCachedReader(
   spec: DatabaseSpec,
 ): Outcome<Database, OpenCode> | null {
-  const held = connections.get(spec.path);
-  const reused = held === undefined ? null : cached(spec.path);
-  if (held === undefined || reused === null) return null;
+  const held = cachedEntry(spec.path);
+  if (held === null) return null;
   let kept: Outcome<Database, OpenCode> | null = null;
   let inspectable = true;
   try {
-    kept = reusableReader(reused, spec, held.readOnly === true);
+    if (
+      held.readOnly !== true &&
+      verifiedMatches(held.verified, spec, dbStamp(held.db))
+    ) {
+      held.db.run(`PRAGMA busy_timeout = ${spec.busyMs ?? BUSY_MS}`);
+      return ok(held.db);
+    }
+    kept = reusableReader(held.db, spec, held.readOnly === true);
   } catch (error) {
     swallow(error, "the cached connection could not be inspected");
     inspectable = false;
   }
   if (kept !== null) return kept;
   if (!inspectable || held.readOnly === true) {
-    reused.close();
+    held.db.close();
     connections.delete(spec.path);
   }
   return null;
@@ -597,7 +677,9 @@ export function openTransientDatabase(
 ): Outcome<Database, OpenCode> {
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
-  return snapshots.has(spec.path) ? transientSnapshot(spec) : connect(spec);
+  if (snapshots.has(spec.path)) return transientSnapshot(spec);
+  const opened = connect(spec);
+  return opened.ok ? ok(opened.value.db) : opened;
 }
 
 /** The caller's own read-only connection to a file read in place. */

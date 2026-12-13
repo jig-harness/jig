@@ -1,12 +1,22 @@
 /** Which launch records a death keeps and how a supervised one is read: the recovery of a follow-up whose result or exit the host could not write. */
-import type { LaunchRecord, LaunchState, ReadRecord } from "./launches.ts";
-import { UNCONFIRMED_CLEANUP } from "./launch-supervision.ts";
+import type { HostIdentity } from "../../shared/liveness.ts";
+import type { ProcessRow } from "../../shared/process-table.ts";
+import type {
+  LaunchClaim,
+  LaunchRecord,
+  LaunchState,
+  ReadRecord,
+} from "./launches.ts";
+import { processFacts, UNCONFIRMED_CLEANUP } from "./launch-supervision.ts";
 import {
   diedWithoutResult,
   isRerun,
   retryableStartup,
 } from "./session-startup.ts";
-import { unwrittenExitWitness } from "./unwritten-result.ts";
+import {
+  unwrittenExitWitness,
+  type UnwrittenIndex,
+} from "./unwritten-result.ts";
 import { idsOf, latestBy } from "./launch-keep.ts";
 import { type HostWitness, witnessDriveDeaths } from "./launch-drive-gone.ts";
 
@@ -62,6 +72,7 @@ export function witnessedState(
   state: LaunchState,
   record: LaunchRecord,
   root: string,
+  unwritten?: UnwrittenIndex,
 ): LaunchState {
   if (state.kind === "unknown" && pickupGone(state, record))
     return {
@@ -73,7 +84,7 @@ export function witnessedState(
     state.kind === "unknown" &&
     state.reason === UNCONFIRMED_CLEANUP &&
     state.liveProcess === undefined &&
-    unwrittenExitWitness(root, record.id, record.token)
+    unwrittenExitWitness(root, record.id, record.token, unwritten)
   )
     return {
       kind: "died",
@@ -81,6 +92,33 @@ export function witnessedState(
       process: state.process,
     };
   return state;
+}
+
+export const NO_PROCESS: LaunchClaim = {
+  hostId: "",
+  host: "",
+  bootId: "",
+  pid: 0,
+  start: "",
+  claimedAt: "",
+};
+
+/** The state of a launch that ended on its account's wall, which was never written: the account stays held until a person clears the record. */
+export function wallUnrecordedState(
+  claim: LaunchClaim | null | undefined,
+  rows: ProcessRow[] | null,
+  here: HostIdentity,
+): LaunchState {
+  return {
+    kind: "unknown",
+    reason: "it ended on its account's wall, which could not be recorded",
+    wallUnrecorded: true,
+    process: claim ?? NO_PROCESS,
+    // Only a judged process table proves the stage's processes gone.
+    ...(claim == null
+      ? { unjudged: true as const }
+      : processFacts(claim, rows, here)),
+  };
 }
 
 /** One record's state as `readLaunches` reads it: the witnesses of `witnessedState`, then this host's evidence that a drive launch ended (`launch-drive-gone.ts`). */

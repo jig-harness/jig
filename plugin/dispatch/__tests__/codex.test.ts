@@ -560,7 +560,7 @@ describe("jig dispatch --apply picks up an item on a Codex account", () => {
           "--dangerously-bypass-approvals-and-sandbox",
           ...HOOK_TRUST_WORDS,
           expect.stringMatching(
-            /^Use the jig:do-item skill: \/jig:do-item #12\nroute: rules\n/,
+            /^Use the jig:do-item skill: \/jig:do-item\nroute: rules\n[\s\S]*Target item: #12\b/,
           ),
         ],
         cwd: expect.any(String),

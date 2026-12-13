@@ -24,6 +24,7 @@ import {
   type HealthSources,
   NO_SOURCES,
   readHealthSources,
+  type SourceFailure,
 } from "./health-sources.ts";
 import {
   HUB_JOB_CADENCES,
@@ -61,6 +62,14 @@ export interface ObserverOptions {
   /** The port the local log goes through; the process adapter's on standard error when absent. */
   readonly base?: ObservabilityPort;
   readonly fetchImpl?: typeof fetch;
+  /** Optional off-main-thread reader used by the periodic 30s refresh timer. */
+  readonly readSourcesAsync?: (
+    kept: HealthSources,
+    now: number,
+  ) => Promise<{
+    readonly sources: HealthSources;
+    readonly failures: readonly SourceFailure[];
+  }>;
 }
 
 export interface HubObserver {
@@ -200,17 +209,10 @@ export function hubObserver(options: ObserverOptions): HubObserver {
   );
   tapped = port;
 
-  const refresh = () => {
-    const read = readHealthSources(
-      {
-        sqlite,
-        ledger: join(options.settings.database, "outbound.sqlite"),
-        baseline: observability.spendBaseline,
-        walks: WALKS,
-      },
-      sources,
-      clock.now(),
-    );
+  const applyRead = (read: {
+    readonly sources: HealthSources;
+    readonly failures: readonly SourceFailure[];
+  }) => {
     sources = read.sources;
     if (read.failures.length > 0)
       port.event(OBSERVE_UNIT, {
@@ -224,6 +226,40 @@ export function hubObserver(options: ObserverOptions): HubObserver {
       });
     countSources(port, sources, clock.now());
     record();
+  };
+
+  const refresh = () => {
+    const read = readHealthSources(
+      {
+        sqlite,
+        ledger: join(options.settings.database, "outbound.sqlite"),
+        baseline: observability.spendBaseline,
+        walks: WALKS,
+      },
+      sources,
+      clock.now(),
+    );
+    applyRead(read);
+  };
+
+  let stopped = false;
+  let refreshing = false;
+  const refreshPeriodic = () => {
+    const asyncReader = options.readSourcesAsync;
+    if (asyncReader === undefined) {
+      refresh();
+      return;
+    }
+    if (refreshing || stopped) return;
+    refreshing = true;
+    void asyncReader(sources, clock.now())
+      .then((read) => {
+        if (!stopped) applyRead(read);
+      })
+      .catch(rejected)
+      .finally(() => {
+        refreshing = false;
+      });
   };
 
   return {
@@ -244,14 +280,16 @@ export function hubObserver(options: ObserverOptions): HubObserver {
     refresh,
     sinks,
     start: () => {
+      stopped = false;
       refresh();
       sinks.start();
       sinks.check("start").catch(rejected);
       if (timer !== null) return;
-      timer = setInterval(refresh, REFRESH_MS);
+      timer = setInterval(refreshPeriodic, REFRESH_MS);
       timer.unref?.();
     },
     stop: () => {
+      stopped = true;
       if (timer !== null) clearInterval(timer);
       timer = null;
       sinks.stop();
