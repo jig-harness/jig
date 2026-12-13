@@ -33,6 +33,7 @@ import {
   provisionWorkspaceTrust,
 } from "../lib/provider-workspace-trust.ts";
 import { closeStateDb } from "../lib/state.ts";
+import { stageCommand } from "../run.ts";
 import { checkoutOn, type World, world } from "./fixtures.ts";
 import { earlierRecord } from "./launch-fixtures.ts";
 
@@ -134,6 +135,29 @@ describe("Claude Code provider workspace trust provisioning", () => {
     ).toBeUndefined();
   });
 
+  it("reports the selected Claude provider model for a headless stage", () => {
+    const w = world();
+    currentWorld = w;
+    const launch = earlierRecord(w, {
+      id: "20261212T090000Z-abcdef01",
+      account: "router",
+      action: "pickup",
+      headless: true,
+      provider: {
+        provider: "openrouter",
+        harness: "claude-code",
+        baseUrl: "https://openrouter.ai/api",
+        identity: IDENTITY,
+        model: "gateway/custom-model",
+        contextWindow: 200000,
+      },
+    });
+
+    const command = stageCommand(launch);
+    expect(command.model).toBe("gateway/custom-model");
+    expect(command.argv).toContain("gateway/custom-model");
+  });
+
   it("creates .claude.json trusting both primary repo and worktree paths on a fresh claimed profile", () => {
     const root = temp();
     const configDir = join(root, "profile");
@@ -161,7 +185,7 @@ describe("Claude Code provider workspace trust provisioning", () => {
     });
   });
 
-  it("leaves an existing profile unchanged when it needs a trust update", () => {
+  it("extends an existing profile when it needs a trust update", () => {
     const root = temp();
     const configDir = join(root, "profile");
     const repoPath = join(root, "repo");
@@ -192,11 +216,8 @@ describe("Claude Code provider workspace trust provisioning", () => {
       )}\n`,
     );
 
-    const before = readFileSync(join(configDir, ".claude.json"), "utf8");
     const provisioned = provisionClaudeWorkspaceTrust(configDir, [repoPath]);
-    expect(provisioned.ok).toBe(false);
-    if (!provisioned.ok)
-      expect(provisioned.failure.reason).toContain("will not replace");
+    expect(provisioned).toEqual({ ok: true, value: undefined });
 
     const data = JSON.parse(
       readFileSync(join(configDir, ".claude.json"), "utf8"),
@@ -212,11 +233,10 @@ describe("Claude Code provider workspace trust provisioning", () => {
       allowedTools: ["Read"],
     });
     expect(data.projects[resolve(repoPath)]).toEqual({
-      hasTrustDialogAccepted: false,
+      hasTrustDialogAccepted: true,
       allowedTools: ["Bash(bun test)"],
       lastSessionId: "sess-1",
     });
-    expect(readFileSync(join(configDir, ".claude.json"), "utf8")).toBe(before);
   });
 
   it("is idempotent and skips writing when every requested path is already trusted", () => {

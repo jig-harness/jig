@@ -145,29 +145,26 @@ function provisionPlanned(
   const plan = planClaudeTrust(root, trustPaths);
   if (!plan.ok) return plan;
   if (plan.value === null) return ok(undefined);
-  if (plan.value.expected !== null)
-    return fail(
-      `${CLAUDE_JSON_REL} in the claimed profile needs workspace trust entries but Jig will not replace an existing Claude Code profile; provision the paths before the profile is first used`,
-    );
   const written = writeProviderPinFiles(
     root,
     { [CLAUDE_JSON_REL]: plan.value.content },
     false,
-    { [CLAUDE_JSON_REL]: null },
+    { [CLAUDE_JSON_REL]: plan.value.expected },
   );
   if (written.ok) return ok(undefined);
   if (written.failure.code === "pin-write-conflict")
     return fail(
-      `${CLAUDE_JSON_REL} in the claimed profile was created while Jig provisioned workspace trust; the file was left as it is`,
+      `${CLAUDE_JSON_REL} in the claimed profile changed while Jig provisioned workspace trust; the file was left as it is`,
     );
   return fail(written.failure.reason, written.failure.cause);
 }
 
 /**
  * Provision workspace trust for `paths` in a claimed Claude Code provider
- * profile (`configDir`). Serialized per profile; it creates a missing profile
- * exclusively, skips writes when every path is trusted, and otherwise fails
- * closed rather than replacing a file Claude Code may write concurrently.
+ * profile (`configDir`). Serialized per profile, it creates a missing profile
+ * exclusively, skips writes when every path is trusted, and conditionally
+ * extends an existing profile. A concurrent update is never overwritten: its
+ * expected contents no longer match and the launch fails closed.
  */
 export function provisionClaudeWorkspaceTrust(
   configDir: string,

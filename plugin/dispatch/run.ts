@@ -320,9 +320,10 @@ export function stageCommand(
       : stage === "followup"
         ? followupPassArgv(record, words)
         : pickupPassArgv(record, words);
-  return harnessNamed(record.vendor)?.parseProviderModel !== undefined
-    ? effectivePassAt(argv, undefined, stage, record.provider?.provider)
-    : { argv };
+  // `effectivePassAt` also measures Claude and Codex command lines. That is
+  // needed for provider accounts with a context window: compare the model the
+  // command actually selected with the account pinned at admission.
+  return effectivePassAt(argv, undefined, stage, record.provider?.provider);
 }
 
 /** How the wrapper runs a record's stage: its own pass under its deadline, its last question kept; a drive with the end of its error output kept; anything else as it is. */
