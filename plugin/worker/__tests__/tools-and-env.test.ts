@@ -27,6 +27,7 @@ import {
   buildWorkerPrompt,
   extractCitedPaths,
   extractOpenCodeText,
+  hasReadOnlyShell,
   parseBlockedResponse,
   parseClaudeJsonOutput,
   parseOpenCodeOutput,
@@ -193,6 +194,9 @@ describe("per-harness command and policy builders", () => {
     expect(readOnlyBoundary("claude")).toBe("allowlist");
     expect(readOnlyBoundary("opencode")).toBe("allowlist");
     expect(readOnlyBoundary("no-such-harness")).toBe("allowlist");
+    expect(hasReadOnlyShell("ro", "codex")).toBe(true);
+    expect(hasReadOnlyShell("patch", "codex")).toBe(false);
+    expect(hasReadOnlyShell("ro", "claude")).toBe(false);
 
     // Without a sandbox the read-only allowlist stays: Claude Code is denied
     // its shell, OpenCode's policy denies its shell action.

@@ -111,6 +111,11 @@ export function readOnlyBoundary(vendor: string): "sandbox" | "allowlist" {
     : "allowlist";
 }
 
+/** Whether a worker in `mode` on `vendor` is given a shell inside the harness's read-only sandbox. */
+export function hasReadOnlyShell(mode: WorkerMode, vendor: string): boolean {
+  return mode === "ro" && readOnlyBoundary(vendor) === "sandbox";
+}
+
 /** Resolve effective `--mode` for `role` (refusing custom roles with no `--mode`). */
 export function resolveWorkerMode(
   role: string,
