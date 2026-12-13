@@ -12,7 +12,7 @@ import {
   ownRedrives,
   settledConflict,
 } from "./actions/drive-hold.ts";
-import { conflictHead, countsAgainst } from "./conflict-head.ts";
+import { redriveCounter } from "./conflict-head.ts";
 import { endedOnLimit } from "./forge-limit-redrive.ts";
 import type { ReadRecord } from "./launches.ts";
 import { redriveKind, redrivesAllowed } from "./redrive-config.ts";
@@ -28,13 +28,13 @@ function foreignRedrives(
   const read = claims.get(pr.number);
   const stale = pr.stale;
   if (read === undefined || !read.ok || stale === undefined) return 0;
-  const head = conflictHead(stale, pr.evidence.mergeable);
+  const counts = redriveCounter(stale, pr.evidence.mergeable);
   return winners(read.value).filter((c) => {
     const says = c.says.value;
     return (
       says.host !== host &&
       !(says.end?.state === "ended" && endedOnLimit(says.end.exit)) &&
-      countsAgainst(changesOf(says), says.conflictStop, stale, head)
+      counts(changesOf(says), says.conflictStop)
     );
   }).length;
 }

@@ -76,7 +76,7 @@ import {
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { settledWhy, settlesWithPerson } from "../redrive-settle.ts";
 import { redrivesAllowed } from "../redrive-config.ts";
-import { conflictHead, countsAgainst } from "../conflict-head.ts";
+import { redriveCounter } from "../conflict-head.ts";
 import type { DrivenPr } from "../types.ts";
 import { currentMs, isoFromMs, parseMs } from "../../../shared/time.ts";
 import {
@@ -338,15 +338,13 @@ function armed(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
 function redrivesOf(pr: DrivenPr, mine: ReadRecord[]): ReadRecord[] {
   const stale = pr.class === "stale" ? pr.stale : undefined;
   if (stale === undefined) return [];
-  const head = conflictHead(stale, pr.evidence.mergeable);
+  const counts = redriveCounter(stale, pr.evidence.mergeable);
   return mine.filter(
     (r) =>
       r.record.redrive != null &&
-      countsAgainst(
+      counts(
         redrivenChanges(r.record.redrive),
         r.record.redrive.conflictStop === true,
-        stale,
-        head,
       ),
   );
 }

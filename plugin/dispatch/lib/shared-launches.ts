@@ -71,7 +71,7 @@ import {
   spentWords,
 } from "./actions/drive-hold.ts";
 import { redrivesAllowed } from "./redrive-config.ts";
-import { conflictHead, countsAgainst } from "./conflict-head.ts";
+import { redriveCounter } from "./conflict-head.ts";
 import type { LaunchClaimer } from "./actions/launch.ts";
 import type { FollowupOutcome } from "./followup-outcomes.ts";
 import { retriedDeath, retryableFollowup } from "./session-startup.ts";
@@ -327,14 +327,9 @@ function armedOrRedriven(
   }
   const stale = pr.class === "stale" ? pr.stale : undefined;
   if (stale === undefined) return null;
-  const head = conflictHead(stale, pr.evidence.mergeable);
+  const counts = redriveCounter(stale, pr.evidence.mergeable);
   const made = theirs.filter((c) =>
-    countsAgainst(
-      changesOf(c.says.value),
-      c.says.value.conflictStop,
-      stale,
-      head,
-    ),
+    counts(changesOf(c.says.value), c.says.value.conflictStop),
   );
   const done = made.at(-1);
   return done === undefined || made.length < redrivesAllowed(stale)

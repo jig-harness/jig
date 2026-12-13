@@ -47,17 +47,16 @@ export function redroveAtHead(
 
 /**
  * Whether a re-drive that acted on `changes` (a conflict re-drive when
- * `conflictStop`) counts against the change `stale` shows now: the same
- * change, or, at a `head` that `conflictHead` names, any base.
+ * `conflictStop`) counts against the change `stale` shows now, its pull
+ * request read as `mergeable`: the same change, or, at the head
+ * `conflictHead` names, any base.
  */
-export function countsAgainst(
-  changes: readonly string[],
-  conflictStop: boolean,
+export function redriveCounter(
   stale: StaleCause,
-  head: string | null,
-): boolean {
-  return (
+  mergeable: unknown,
+): (changes: readonly string[], conflictStop: boolean) => boolean {
+  const head = conflictHead(stale, mergeable);
+  return (changes, conflictStop) =>
     changes.includes(stale.change) ||
-    (head !== null && redroveAtHead(changes, conflictStop, head))
-  );
+    (head !== null && redroveAtHead(changes, conflictStop, head));
 }
