@@ -43,6 +43,10 @@ export type TypeSpec =
       min?: number;
       max?: number;
       nonempty?: boolean;
+      /** list: entries must be distinct. */
+      distinct?: boolean;
+      /** `null` is a value the skill reads as not set. */
+      nullable?: boolean;
       fields?: Record<string, TypeSpec>;
       optional?: string[];
       /** enum: the allowed values. */
@@ -151,6 +155,8 @@ const SPEC_KEYS = new Set([
   "min",
   "max",
   "nonempty",
+  "distinct",
+  "nullable",
   "fields",
   "optional",
   "values",
@@ -178,7 +184,20 @@ function validNested(spec: Record<string, unknown>): boolean {
     spec.type === "list"
       ? spec.nonempty === undefined || typeof spec.nonempty === "boolean"
       : spec.nonempty === undefined;
-  return items && values && nonempty && validMappingFields(spec);
+  const distinct =
+    spec.type === "list"
+      ? spec.distinct === undefined || typeof spec.distinct === "boolean"
+      : spec.distinct === undefined;
+  const nullable =
+    spec.nullable === undefined || typeof spec.nullable === "boolean";
+  return (
+    items &&
+    values &&
+    nonempty &&
+    distinct &&
+    nullable &&
+    validMappingFields(spec)
+  );
 }
 
 /** Whether `spec` is a type name, or a list or map spec with typed entries. */
@@ -571,15 +590,15 @@ function enumProblem(value: unknown, field?: Field): string | null {
 
 /** What is wrong with a value of a nested type spec, or null. */
 function specProblem(value: unknown, spec: TypeSpec): string | null {
-  if (typeof spec !== "string" && "one_of" in spec)
+  if (typeof spec === "string") return typeProblem(value, spec);
+  if ("one_of" in spec)
     return spec.one_of.some(
       (alternative) => specProblem(value, alternative) === null,
     )
       ? null
       : `must be one of ${spec.one_of.map(specDescription).join(", ")}`;
-  return typeof spec === "string"
-    ? typeProblem(value, spec)
-    : typeProblem(value, spec.type, spec as Field);
+  if (value === null && spec.nullable === true) return null;
+  return typeProblem(value, spec.type, spec as Field);
 }
 
 function specDescription(spec: TypeSpec): string {

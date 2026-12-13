@@ -18,6 +18,7 @@ import type {
 import { spendOf } from "../dispatch/lib/provider-spend.ts";
 import { removeLaunchTranscripts } from "../dispatch/lib/provider-transcripts.ts";
 import { StageStream } from "../dispatch/lib/stream-redact.ts";
+import { resolvedModelFor } from "../dispatch/lib/worker-profiles.ts";
 import type { WorkerRoleConfig } from "../dispatch/lib/workers-config.ts";
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { harnessNamed } from "../shared/agent-harness/index.ts";
@@ -33,11 +34,7 @@ import { run } from "../shared/proc.ts";
 import { currentMs, isoFromMs } from "../shared/time.ts";
 import { prepareWorkerLaunch, redactWorkerText } from "./env.ts";
 import type { LeaseHandle } from "./leases.ts";
-import {
-  accountHarnessName,
-  accountProviderName,
-  resolvedModelFor,
-} from "./policy.ts";
+import { accountHarnessName, accountProviderName } from "./policy.ts";
 import {
   accountWorkerUsage,
   recordWorkerUsageBestEffort,
@@ -105,6 +102,7 @@ export interface BriefExecutionInput {
   briefPath: string;
   inboxPath: string;
   briefText: string;
+  profile: string | undefined;
   runDir: string;
   outboxDir: string;
   role: string;
@@ -559,6 +557,7 @@ async function spawnAndCollectBrief(params: {
     timeoutMs,
     startedMs: spawnStart,
     briefText: input.briefText,
+    profile: input.profile,
   });
   const promptInArgv = prepared.argv.includes(WORKER_PROMPT_TOKEN);
   const argv = promptInArgv

@@ -2484,17 +2484,18 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   prints redacted `manifest.json` to standard output, and appends one redacted
   JSON Lines record per brief to `~/.local/state/jig/workers/telemetry.jsonl`.
 
-Roles are routing keys only: `jig worker` attaches no role persona and no
-role-specific system prompt. The one-shot preamble states only the execution
-contract — mode limits, `file:line` citations, and a single
-`BLOCKED: <question>` line when the brief is too ambiguous to act on. One line
-after the brief states the timeout in force for that brief (`--timeout`, the
-role's `timeout` or `workers.default_timeout`, as resolved) as a duration and
-an end time in Coordinated Universal Time (UTC), as a backstop against a stuck
-worker rather than a budget to pace the work against, in the words every
-headless session Jig starts uses. It comes last because it carries the brief's
-start time: the preamble, and a brief several workers share, stay a common
-prefix a provider's prompt cache can reuse.
+Hosts can add [brief profiles](CONFIGURATION.md#host-workers) by role or
+model family. By default, workers must cite `file:line` for repository claims.
+When a profile applies, it sets the citation rules. The shared preamble
+states the mode limits and a single `BLOCKED: <question>` line when the brief
+is too ambiguous to act on. One line after the brief states the timeout in
+force for that brief (`--timeout`, the role's `timeout` or
+`workers.default_timeout`, as resolved) as a duration and an end time in
+Coordinated Universal Time (UTC), as a backstop against a stuck worker rather
+than a budget to pace the work against, in the words every headless session
+Jig starts uses. It comes last because it carries the brief's start time: the
+preamble, and a brief several workers share, stay a common prefix a
+provider's prompt cache can reuse.
 
 Built-in default modes by role: `scout` and `review` default to `ro`;
 `implement` defaults to `patch`; custom roles must pass `--mode` explicitly
