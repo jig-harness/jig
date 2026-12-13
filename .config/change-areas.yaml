@@ -132,7 +132,11 @@ areas:
     category: skill
     paths: ["plugin/dispatch/**"]
     workspace: []
-    impliedBy: [drive-pr, do-item, reflect, plugin-shared, shared-lib, toolchain]
+    # The dispatcher's steward runtime installs a copy of the steward skill's
+    # own script and checks its imports (plugin/dispatch/lib/steward-runtime.ts),
+    # a production reference the test walk cannot follow, so a change to the
+    # steward skill also runs the dispatcher's tests.
+    impliedBy: [drive-pr, do-item, reflect, steward, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area

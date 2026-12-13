@@ -33,5 +33,6 @@ Faster gate runs, quality ratchets, and test preloads.
   interval past, so the processes it starts later, even just before it
   exits, are captured by identity, the teardown reap still runs once for an
   unrecorded launch, and applying a Bun shell template no longer starts it.
-- `.config/change-areas.yaml`: narrower `ownTests` areas and pruned
-  `site-sources` entries.
+- `.config/change-areas.yaml`: narrower `ownTests` areas, pruned
+  `site-sources` entries, and an edge from the steward skill to the
+  dispatcher, whose steward runtime installs a copy of the steward script.

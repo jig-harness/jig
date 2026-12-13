@@ -390,6 +390,15 @@ test("on Jig's catalog a change runs the tests that depend on it outside its are
   expect(seedAreas).not.toContain("drive-pr");
 });
 
+test("on Jig's catalog a change to the steward script also runs the dispatcher suite that copies it", () => {
+  // Built in parts: a test that spelled the file's name would depend on it.
+  const script = `plugin/skills/${"steward"}/scripts/${"steward"}.ts`;
+  // The dispatcher's runtime installs a copy of this script and checks its
+  // imports, and that production reference is invisible to the test walk,
+  // so only the catalog's edge selects the dispatcher's tests.
+  expect(ciTestDirs([script], jig)).toContain("plugin/dispatch/");
+});
+
 test("on Jig's catalog an unmatched file, or code no own tests cover, runs every shard and every separate suite", () => {
   expect(
     testLegs("plugin/skills/explain/scripts/sheet.ts", "stray-file.xyz"),
