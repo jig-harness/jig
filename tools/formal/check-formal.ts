@@ -477,7 +477,7 @@ export function axiomCheckSource(formalDir: string): string {
 
 /** Compile the dependency check and fail the gate when a discovered
     module's proof depends on `sorryAx`. */
-function checkProofDependencies(
+export function checkProofDependencies(
   lake: string,
   formalDir: string,
   env: Record<string, string | undefined>,

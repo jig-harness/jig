@@ -1,14 +1,65 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   axiomCheckSource,
   checkFormal,
+  checkProofDependencies,
   findProofPlaceholders,
+  findLake,
   formatVectorsJson,
   stripLeanProse,
 } from "./check-formal.ts";
+
+const lake = findLake();
+
+/** A minimal Lake project built with `lake`, whose `Main` executable root
+    holds `theorem`, and whose library module `Lib.Deep` is clean: the
+    dependency check reads the compiled constants of both. Without `lake`
+    the check itself cannot run, so the tests over it skip. */
+function builtLeanProject(lakeBin: string, theorem: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "jig-formal-axioms-"));
+  try {
+    writeFileSync(
+      join(dir, "lakefile.toml"),
+      'name = "axiom-check"\nversion = "0.0.0"\nbuildDir = "build"\ndefaultTargets = ["vectors"]\n\n[[lean_lib]]\nname = "Lib"\n\n[[lean_exe]]\nname = "vectors"\nroot = "Main"\n',
+    );
+    copyFileSync(
+      join(import.meta.dir, "..", "..", "formal", "lean-toolchain"),
+      join(dir, "lean-toolchain"),
+    );
+    mkdirSync(join(dir, "Lib"), { recursive: true });
+    writeFileSync(
+      join(dir, "Lib", "Deep.lean"),
+      "theorem ok : True := trivial\n",
+    );
+    writeFileSync(
+      join(dir, "Main.lean"),
+      `import Lib.Deep\n\ndef main : IO Unit := IO.println "ok"\n\n${theorem}\n`,
+    );
+    const build = spawnSync(lakeBin, ["build"], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    if (build.status !== 0) {
+      throw new Error(
+        `lake build exited ${build.status}: ${build.stdout ?? ""}${build.stderr ?? ""}`,
+      );
+    }
+    return dir;
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
 
 describe("tools/formal/check-formal", () => {
   test("detects sorry and axiom placeholders in Lean files and ignores .lake", () => {
@@ -130,6 +181,35 @@ describe("tools/formal/check-formal", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test.skipIf(lake === null)(
+    "passes a clean proof in a module outside the library prefix",
+    () => {
+      if (lake === null) return;
+      const dir = builtLeanProject(lake, "theorem clean : True := trivial");
+      try {
+        expect(checkProofDependencies(lake, dir, process.env)).toBe(0);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test.skipIf(lake === null)(
+    "fails a `«sorryAx»` proof in a module outside the library prefix",
+    () => {
+      if (lake === null) return;
+      const dir = builtLeanProject(
+        lake,
+        "theorem bad : False := «sorryAx» False true",
+      );
+      try {
+        expect(checkProofDependencies(lake, dir, process.env)).toBe(1);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("blanks every construct to one separator so tokens cannot fuse", () => {
     expect(stripLeanProse("by/- comment -/sorry")).toBe("by sorry");
