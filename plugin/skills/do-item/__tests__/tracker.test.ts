@@ -329,6 +329,7 @@ describe("Linear adapter: issue pickup", () => {
     description: null,
     url: "https://tracker.example/ENG-1",
     updatedAt: "2026-10-01T00:00:00.000Z",
+    archivedAt: null,
     state: { name: "In Progress", type: "started" },
     labels: labels("epic"),
     priority: 2,

@@ -52,6 +52,7 @@ function issueNode(estimate?: number | null): Record<string, unknown> {
     title: "t",
     description: "",
     url: null,
+    archivedAt: null,
     priority: 2,
     ...(estimate === undefined ? {} : { estimate }),
     state: { name: "Todo", type: "unstarted" },
