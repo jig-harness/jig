@@ -126,36 +126,10 @@ environment assignments:
   60 seconds and reaps descendants; ambient tracing variables are not
   forwarded. A policy command that leaves unfinished descendants fails even
   when its direct process exits successfully.
-- One effective file list is stored outside both trees, separated by null
-  bytes. Git supplies null-byte-delimited output; no shell splits or unquotes it.
-  The helper deduplicates it and rejects line breaks because a configured
-  validation plan receives one path per line. Deleted paths remain in the
-  list for classification and catalog routing; content checks skip files
-  that no longer exist. Every later step reads this same list.
-- Beside it, setup writes the effective diff: the tracked paths against the
-  merge base, then each untracked file, and under `--files` each named
-  file, against nothing (so all its lines count as added). Every setting
-  that could change what the diff or the list shows is fixed on the command
-  line: no colour, external diff or textconv, no rename detection, paths
-  from the root with the `a/` and `b/` prefixes, submodules never ignored
-  and written as one-line commit moves, and attributes read from the merge
-  base (`--attr-source`), so neither the caller's configuration nor a clean
-  filter the change assigns in its own attributes file can hide an edit.
-  `--attr-source` needs git 2.41 or later: setup checks the version first
-  and stops, naming that requirement, on an older git. Each git call runs
-  alone and its exit status is checked; any failure discards the diff and
-  stops the review.
-- The effective diff is bounded: a lockfile, bundle or generated output is
-  left out of it, and a file whose patch would pass the byte cap is
-  represented by a stat line, both named in a `# ` footer after the last
-  patch; a footer that stops at a count names the file listing every
-  omitted path. The complete diff is written beside it, holding every
-  touched path's patch, and each brief names its path and requires the
-  lens to enumerate every omitted file, from the footer or that list, and
-  read its patch there before it concludes rather than reviewing the
-  change as if it had none.
-  Selecting lenses reads the complete diff, so a line trigger on a path the
-  bounded diff leaves out still runs its lens.
+- Setup writes one effective file list and, beside it, the effective diff,
+  both fixed on the command line and bounded; a lens reads the complete
+  diff for every file the bound leaves out, so read the
+  [effective diff](references/effective-diff.md) before consuming either.
 
 Set up once per review:
 

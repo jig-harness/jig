@@ -213,26 +213,10 @@ paginated:
   `unreadable`
   names why the alert could not be read; the severity is then `unknown`. Such a thread follows
   [Code-scanning threads](#code-scanning-threads) as well as this step.
-- `--resolved-summary` widens the stream with compact index records for
-  resolved threads (`path`, `line`, `outcome`, `trustedOutcome`, `markers`,
-  `humanParticipated`, `openingSummary`, `lastReplySummary`, `outcomeSummary`),
-  while keeping unresolved threads full; `--include-resolved` returns full
-  comment bodies for resolved threads as well. The index is a preview: open
-  the full thread whenever its first-line previews leave the outcome or the
-  construct uncertain.
-- `--raw-bodies` turns off the stripping of collapsible bot walkthroughs and
-  duplicated AI-agent prompt blocks that both the full and the resolved stream
-  apply to bot-authored comments by default. A block is stripped only when the
-  comment still states something outside it, and one holding a severity token,
-  a category, a suggestion or a fence is kept, so the default stream never
-  returns a bot comment emptied of its finding. Set it when a stripped body
-  cannot establish the finding or the prior decision the reader needs.
-  It is supported wherever the stream is: the reversal check in the
-  [triage rubric](references/triage-rubric.md) § Contradictory findings,
-  `drive-pr`'s human-thread check and `followup`'s deferral tracking.
-  Use either mode only for those checks — once a round finishes, the resolved
-  thread is the only surviving record of its outcome. Never on a counting
-  path: `await-round.ts` and `converge.ts` measure open work by line count.
+- `--resolved-summary` widens the stream with a compact index of resolved
+  threads, `--include-resolved` with their full bodies, and `--raw-bodies`
+  keeps a stripped bot comment whole; all three serve a finished round's
+  record, never a count ([thread stream](references/thread-stream.md)).
 
 Threads with `isOutdated == true` need a judgement call, not a reflex. The
 anchored line moved or vanished, which often — but not always — means the

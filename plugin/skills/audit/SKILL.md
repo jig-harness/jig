@@ -165,29 +165,18 @@ show branch protection and the other host settings as unchecked.
 
 ## 2. Surveys and stack
 
-Write the draft record first (step 3) and slice it by survey so each survey
-subagent reads only its own modules' criteria:
-
-```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" slice <scratch>/jig-audit.next.yaml --surveys <scratch>/surveys
-```
-
-Run the survey prompts in
+Write the draft record first (step 3) and slice it by survey so each
+subagent reads only its own modules' criteria and never writes the draft
+([survey workers](references/survey-workers.md)). Run the survey prompts in
 `${CLAUDE_SKILL_DIR}/references/survey-prompts/` as read-only surveys, each
 with `00-shared-preamble.md` prepended and given `<scratch>/fit.json` (the
 host facts step 1 read, so no survey queries the host again) and its own
-module-sliced draft (`<scratch>/surveys/survey-01.yaml` through
-`survey-04.yaml`, rather than the full draft).
-Each returns its synthesis and answers for its own modules' open criteria,
-in the format `record.ts`’s `fill` operation reads. A survey worker is
-read-only: it never writes its slice or the draft. When a worker must fill
-its slice itself, hand it a disposable copy outside the audit's draft and
-merge that copy back, so the slicing's saving is not lost to a full-draft
-edit. Run them in parallel subagents where the harness has them; otherwise
-one after another, with the same evidence rules. A repository of under about 300 tracked files needs no subagents:
-survey it yourself, prompt by prompt. Parallel surveys of a mature
-repository take a few hundred thousand tokens in all; say so before
-starting when the user may not expect it.
+module-sliced draft. Each returns its synthesis and answers for its own
+modules' open criteria, in the format `record.ts`’s `fill` operation reads.
+Run them in parallel subagents where the harness has them; otherwise one
+after another, with the same evidence rules. Under about 300 tracked files,
+survey it yourself, prompt by prompt. A mature repository's parallel
+surveys take a few hundred thousand tokens: say so before starting.
 
 For M12's merge-conflict evidence where work runs in parallel, run the
 sibling skill's read-only replay once from the target repository:
