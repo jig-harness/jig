@@ -156,6 +156,7 @@ export async function runBriefPool(params: {
   effectiveTimeoutMs: number;
   inboxPaths: readonly string[];
   briefTexts: readonly string[];
+  profiles: ReadonlyMap<string, string>;
   baseEnv: Record<string, string | undefined>;
 }): Promise<{
   entries: Array<PoolEntry | undefined>;
@@ -290,13 +291,15 @@ export async function runBriefPool(params: {
     const { lease } = claimed;
     const account =
       accountsByName.get(lease.record.account) ?? plan.primaryAccount;
+    const profile = params.profiles.get(account.name);
     try {
       const outcome = await executeBrief({
         runId: ctx.runId,
         briefId,
         briefPath,
         inboxPath,
-        briefText,
+        briefText:
+          profile === undefined ? briefText : `${profile}\n\n${briefText}`,
         runDir: ctx.runDir,
         outboxDir: ctx.outboxDir,
         role: ctx.role,

@@ -281,6 +281,34 @@ workers:
     expect(badRoleName.ok).toBe(false);
   });
 
+  test("rejects ambiguous model families, malformed profiles and unknown fields", () => {
+    const dir = makeTempDir();
+    const profile = `profile: ${dir}/second.md`;
+    for (const entry of [
+      `models: [other], unknown: true, ${profile}`,
+      `models: [shared], ${profile}`,
+      `models: [], ${profile}`,
+      `models: [bad model], ${profile}`,
+      "models: [other], profile: relative.md",
+      "models: [other]",
+    ]) {
+      const parsed = parseMachineConfigText(
+        `${baseAccountsYaml(dir)}
+workers:
+  model_families:
+    first: { models: [shared], profile: ${dir}/first.md }
+    second: { ${entry} }
+`,
+        "dispatch.yaml",
+      );
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok)
+        expect(parsed.failure.reason).toContain(
+          "workers.model_families.second",
+        );
+    }
+  });
+
   const localTest = process.platform === "win32" ? test.skip : test;
 
   localTest(
@@ -295,6 +323,8 @@ workers:
         `${baseAccountsYaml(dir)}
 workers:
   max_concurrency: 4
+  model_families:
+    old: { models: [old], profile: ${dir}/old.md }
   roles:
     scout:
       account: router-claude
@@ -305,10 +335,13 @@ workers:
         localFile,
         `workers:
   max_concurrency: 2
+  model_families:
+    small: { models: [small-a, small-b], profile: ${dir}/small.md }
   roles:
     scout:
       accounts: [sub-claude, router-claude]
       timeout: 90s
+      profile: ${dir}/scout.md
 `,
       );
       chmodSync(localFile, 0o600);
@@ -322,6 +355,14 @@ workers:
         "router-claude",
       ]);
       expect(loaded.value.workers?.roles.scout?.timeoutMs).toBe(90_000);
+
+      expect(loaded.value.workers?.roles.scout?.profile).toBe(
+        join(dir, "scout.md"),
+      );
+      expect(loaded.value.workers?.modelProfiles).toEqual({
+        "small-a": join(dir, "small.md"),
+        "small-b": join(dir, "small.md"),
+      });
 
       // Unknown key in dispatch.local.yaml under workers.roles.<role> is refused cleanly.
       writeFileSync(

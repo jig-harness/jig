@@ -23,7 +23,7 @@ import { load } from "../../shared/yaml.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { type Checked, invalid } from "./machine-values.ts";
 import { listedProviderModel } from "./provider-account.ts";
-import { WORKER_ROLE_KEYS } from "./workers-config.ts";
+import { WORKER_ROLE_KEYS, WORKERS_KEYS } from "./workers-config.ts";
 
 type Mapping = Record<string, unknown>;
 type Parse = (values: unknown) => Checked<MachineConfig>;
@@ -56,7 +56,7 @@ const SETTINGS: Record<string, readonly string[]> = {
     "validation",
     "disk_free_gb",
   ],
-  workers: ["max_concurrency", "default_timeout", "ttl", "roles"],
+  workers: WORKERS_KEYS,
 };
 
 type Overlay = { text: string; settings: Mapping };

@@ -167,7 +167,7 @@ export interface WorkerPromptInput {
 
 /**
  * Build the one-shot worker prompt preamble.
- * Roles are routing keys only: no persona and no role-specific system prompt.
+ * The caller includes any host guidance in briefText. The preamble is shared.
  * States the contract (one shot, mode limits, cite `file:line`, explicit
  * deadline in seconds and absolute UTC time, and the single `BLOCKED:` line).
  */

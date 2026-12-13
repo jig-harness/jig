@@ -17,6 +17,7 @@ import {
   invalid,
   list,
   only,
+  path,
   text,
 } from "./machine-values.ts";
 import { listedProviderModel } from "./provider-account.ts";
@@ -24,6 +25,8 @@ import { listedProviderModel } from "./provider-account.ts";
 export interface WorkerRoleConfig {
   /** Candidate account names from `accounts[]`, in preference order. */
   accounts: string[];
+  /** Absolute path to guidance that takes precedence over any model family. */
+  profile?: string;
   /** Optional model override; validated against every candidate account's allowlist when set. */
   model?: string;
   /** Optional reasoning effort token (for example `low`, `medium`, `high`). */
@@ -43,6 +46,8 @@ export interface WorkersSettings {
   ttlMs: number;
   /** Configured worker roles (`workers.roles.<role>`). */
   roles: Record<string, WorkerRoleConfig>;
+  /** Exact model identifiers mapped to their family’s profile path. */
+  modelProfiles?: Record<string, string>;
 }
 
 export const WORKERS_DEFAULTS = {
@@ -51,9 +56,16 @@ export const WORKERS_DEFAULTS = {
   ttlMs: 24 * 3_600_000,
 } as const;
 
-const WORKERS_KEYS = ["max_concurrency", "default_timeout", "ttl", "roles"];
+export const WORKERS_KEYS = [
+  "max_concurrency",
+  "default_timeout",
+  "ttl",
+  "roles",
+  "model_families",
+];
 
 export const WORKER_ROLE_KEYS = [
+  "profile",
   "account",
   "accounts",
   "model",
@@ -190,6 +202,27 @@ function roleEffort(
   return ok(value);
 }
 
+function rolePrompt(
+  value: Record<string, unknown>,
+  where: string,
+  candidates: readonly MachineAccount[],
+): Checked<Pick<WorkerRoleConfig, "profile" | "model" | "effort">> {
+  const profile =
+    value.profile === undefined
+      ? ok(undefined)
+      : path(value.profile, `${where}.profile`);
+  if (!profile.ok) return profile;
+  const model = roleModel(value.model, where, candidates);
+  if (!model.ok) return model;
+  const effort = roleEffort(value.effort, where);
+  if (!effort.ok) return effort;
+  return ok({
+    ...(profile.value === undefined ? {} : { profile: profile.value }),
+    ...(model.value === undefined ? {} : { model: model.value }),
+    ...(effort.value === undefined ? {} : { effort: effort.value }),
+  });
+}
+
 function parseRole(
   role: string,
   value: unknown,
@@ -205,10 +238,8 @@ function parseRole(
   if (!known.ok) return known;
   const candidates = roleAccounts(value, where, byName);
   if (!candidates.ok) return candidates;
-  const model = roleModel(value.model, where, candidates.value);
-  if (!model.ok) return model;
-  const effort = roleEffort(value.effort, where);
-  if (!effort.ok) return effort;
+  const prompt = rolePrompt(value, where, candidates.value);
+  if (!prompt.ok) return prompt;
   const timeoutMs = optionalRoleDuration(value.timeout, `${where}.timeout`);
   if (!timeoutMs.ok) return timeoutMs;
   const maxConcurrency = optionalRoleCap(
@@ -218,8 +249,7 @@ function parseRole(
   if (!maxConcurrency.ok) return maxConcurrency;
   return ok({
     accounts: candidates.value.map((account) => account.name),
-    ...(model.value === undefined ? {} : { model: model.value }),
-    ...(effort.value === undefined ? {} : { effort: effort.value }),
+    ...prompt.value,
     ...(timeoutMs.value === undefined ? {} : { timeoutMs: timeoutMs.value }),
     ...(maxConcurrency.value === undefined
       ? {}
@@ -244,6 +274,50 @@ function parseRolesMap(
     roles[role] = parsed.value;
   }
   return ok(roles);
+}
+
+function parseModelFamily(
+  entry: unknown,
+  where: string,
+): Checked<{ models: string[]; profile: string }> {
+  if (!isMapping(entry)) return invalid(`${where} must be a mapping`);
+  const known = only(entry, ["models", "profile"], where);
+  if (!known.ok) return known;
+  const profile = path(entry.profile, `${where}.profile`);
+  if (!profile.ok) return profile;
+  const models = list(entry.models, `${where}.models`);
+  if (!models.ok) return models;
+  if (!models.value.length)
+    return invalid(`${where}.models must list at least one model`);
+  const identifiers = each(models.value, (model) =>
+    typeof model === "string" && MODEL_TOKEN_PATTERN.test(model)
+      ? ok(model)
+      : invalid(`${where}.models must list valid model identifiers`),
+  );
+  if (!identifiers.ok) return identifiers;
+  return ok({ models: identifiers.value, profile: profile.value });
+}
+
+function parseModelFamilies(
+  raw: unknown,
+): Checked<Record<string, string> | undefined> {
+  if (raw === undefined) return ok(undefined);
+  if (!isMapping(raw))
+    return invalid("workers.model_families must be a mapping");
+  const profiles: Record<string, string> = Object.create(null);
+  for (const [family, entry] of Object.entries(raw)) {
+    const where = `workers.model_families.${family}`;
+    if (!ROLE_NAME.test(family))
+      return invalid(`${where}: invalid family name`);
+    const parsed = parseModelFamily(entry, where);
+    if (!parsed.ok) return parsed;
+    for (const model of parsed.value.models) {
+      if (Object.hasOwn(profiles, model))
+        return invalid(`${where}.models: model listed twice: ${model}`);
+      profiles[model] = parsed.value.profile;
+    }
+  }
+  return ok(profiles);
 }
 
 /** Parse and validate the machine file's optional `workers:` section against `accounts`. */
@@ -275,10 +349,13 @@ export function workersSettings(
   if (!ttlMs.ok) return ttlMs;
   const roles = parseRolesMap(value.roles, accounts);
   if (!roles.ok) return roles;
+  const profiles = parseModelFamilies(value.model_families);
+  if (!profiles.ok) return profiles;
   return ok({
     maxConcurrency: maxConcurrency.value,
     defaultTimeoutMs: defaultTimeoutMs.value,
     ttlMs: ttlMs.value,
     roles: roles.value,
+    ...(profiles.value === undefined ? {} : { modelProfiles: profiles.value }),
   });
 }

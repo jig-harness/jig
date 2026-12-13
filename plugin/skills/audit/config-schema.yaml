@@ -126,6 +126,18 @@ machine_fields:
     default: "24h"
     read_by: [dispatch]
     since: 0.411.0
+  workers.model_families:
+    type: map
+    values_type:
+      type: map
+      fields:
+        models:
+          type: list
+          items: string
+          nonempty: true
+        profile: path
+    read_by: [dispatch]
+    since: next
   workers.roles:
     type: map
     values_type:
@@ -137,10 +149,11 @@ machine_fields:
           items: string
           nonempty: true
         model: string
+        profile: path
         effort: string
         timeout: string
         max_concurrency: integer
-      optional: [account, accounts, model, effort, timeout, max_concurrency]
+      optional: [account, accounts, model, profile, effort, timeout, max_concurrency]
     read_by: [dispatch]
     since: 0.411.0
 strict:

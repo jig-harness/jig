@@ -14,8 +14,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { readMachineConfig } from "../dispatch/lib/machine-config.ts";
-import { WORKERS_DEFAULTS } from "../dispatch/lib/workers-config.ts";
+import {
+  type MachineConfig,
+  readMachineConfig,
+} from "../dispatch/lib/machine-config.ts";
+import {
+  WORKERS_DEFAULTS,
+  type WorkerRoleConfig,
+  type WorkersSettings,
+} from "../dispatch/lib/workers-config.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";
 import { openSecretScope } from "../shared/credentials.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
@@ -25,6 +32,7 @@ import {
   type AdmittedRolePlan,
   evaluateRoleAdmission,
   resolveRepoContext,
+  resolvedModelFor,
 } from "./policy.ts";
 import {
   makeUnspawnedBriefResult,
@@ -184,14 +192,79 @@ function validateTargetDirectory(
   return ok(dir);
 }
 
+function readProfile(file: string): Outcome<string, "usage"> {
+  try {
+    if (!statSync(file).isFile())
+      return failed("usage", `worker profile must be a regular file: ${file}`);
+    const guidance = new TextDecoder("utf-8", { fatal: true })
+      .decode(readFileSync(file))
+      .trimEnd();
+    return guidance
+      ? ok(guidance)
+      : failed("usage", `empty worker profile: ${file}`);
+  } catch (error) {
+    return failed(
+      "usage",
+      `cannot read worker profile ${file}: ${(error as Error).message}`,
+      error,
+    );
+  }
+}
+
+interface WorkerSettings {
+  machine: MachineConfig | null;
+  profiles: ReadonlyMap<string, string>;
+}
+
+/** Snapshot each selected profile before any brief starts, including fallback accounts. */
+function readWorkerSettings(
+  options: WorkerCheckOptions,
+): Outcome<WorkerSettings, "usage"> {
+  const loaded = readMachineConfig(options.machineFile);
+  if (!loaded.ok)
+    return failed("usage", `invalid dispatch.yaml: ${loaded.failure.reason}`);
+  const machine = loaded.value;
+  if (machine?.localProblem !== undefined)
+    return failed(
+      "usage",
+      `invalid dispatch.local.yaml: ${machine.localProblem}`,
+    );
+
+  const workers = machine?.workers;
+  const role = workers?.roles[options.role];
+  if (!machine || !workers || !role)
+    return ok({ machine, profiles: new Map() });
+  return loadProfiles(machine, role, workers.modelProfiles);
+}
+
+function loadProfiles(
+  machine: MachineConfig,
+  role: WorkerRoleConfig,
+  modelProfiles: WorkersSettings["modelProfiles"],
+): Outcome<WorkerSettings, "usage"> {
+  const profiles = new Map<string, string>();
+  const files = new Map<string, string>();
+  for (const account of machine.accounts) {
+    if (!role.accounts.includes(account.name)) continue;
+    const model = resolvedModelFor(role, account);
+    const file =
+      role.profile ?? (model === null ? undefined : modelProfiles?.[model]);
+    if (file === undefined) continue;
+    let guidance = files.get(file);
+    if (guidance === undefined) {
+      const profile = readProfile(file);
+      if (!profile.ok) return profile;
+      guidance = profile.value;
+      files.set(file, guidance);
+    }
+    profiles.set(account.name, guidance);
+  }
+  return ok({ machine, profiles });
+}
+
 function unconfiguredRoleReason(
   role: string,
-  machine: Awaited<ReturnType<typeof readMachineConfig>> extends Outcome<
-    infer T,
-    string
-  >
-    ? T
-    : never,
+  machine: MachineConfig | null,
 ): string {
   return machine === null
     ? `worker role '${role}' is not configured (no dispatch.yaml found)`
@@ -215,32 +288,23 @@ export async function checkWorkerCommand(options: WorkerCheckOptions): Promise<{
     };
   const dir = dirCheck.value;
 
-  const machine = readMachineConfig(options.machineFile);
-  if (!machine.ok) {
+  const settings = readWorkerSettings(options);
+  if (!settings.ok)
     return {
       exitCode: WORKER_EXITS.USAGE,
-      usageError: `invalid dispatch.yaml: ${machine.failure.reason}`,
+      usageError: settings.failure.reason,
     };
-  }
-  if (machine.value?.localProblem !== undefined) {
-    return {
-      exitCode: WORKER_EXITS.USAGE,
-      usageError: `invalid dispatch.local.yaml: ${machine.value.localProblem}`,
-    };
-  }
+  const { machine } = settings.value;
 
   // Check role presence before git resolution so unconfigured hosts answer `role-not-configured`.
-  if (
-    machine.value === null ||
-    machine.value.workers?.roles[options.role] === undefined
-  ) {
+  if (machine === null || machine.workers?.roles[options.role] === undefined) {
     return {
       exitCode: WORKER_EXITS.REFUSED,
       result: refusedCheckResult(
         options.role,
         null,
         "role-not-configured",
-        unconfiguredRoleReason(options.role, machine.value),
+        unconfiguredRoleReason(options.role, machine),
       ),
     };
   }
@@ -265,7 +329,7 @@ export async function checkWorkerCommand(options: WorkerCheckOptions): Promise<{
 
   const admission = await evaluateRoleAdmission({
     role: options.role,
-    machine: machine.value,
+    machine,
     repoContext: repoCtx.value,
     readOnly: true,
     ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
@@ -280,13 +344,12 @@ export async function checkWorkerCommand(options: WorkerCheckOptions): Promise<{
   };
 }
 
-interface ValidatedRunInputs {
+interface ValidatedRunInputs extends WorkerSettings {
   mode: WorkerMode;
   tools: string[] | null;
   cliTimeoutMs: number | undefined;
   briefPaths: string[];
   targetDir: string;
-  machine: Extract<ReturnType<typeof readMachineConfig>, { ok: true }>["value"];
 }
 
 function validateRunInputs(
@@ -316,14 +379,8 @@ function validateRunInputs(
   const dirCheck = validateTargetDirectory(options.dir);
   if (!dirCheck.ok) return dirCheck;
 
-  const machine = readMachineConfig(options.machineFile);
-  if (!machine.ok)
-    return failed("usage", `invalid dispatch.yaml: ${machine.failure.reason}`);
-  if (machine.value?.localProblem !== undefined)
-    return failed(
-      "usage",
-      `invalid dispatch.local.yaml: ${machine.value.localProblem}`,
-    );
+  const settings = readWorkerSettings(options);
+  if (!settings.ok) return settings;
 
   return ok({
     mode: modeOutcome.value,
@@ -331,7 +388,7 @@ function validateRunInputs(
     cliTimeoutMs,
     briefPaths: briefsOutcome.value,
     targetDir: dirCheck.value,
-    machine: machine.value,
+    ...settings.value,
   });
 }
 
@@ -849,6 +906,7 @@ export async function runWorkerCommand(
       ctx,
       plan,
       machineConfig: admitted.machine,
+      profiles: validated.value.profiles,
       tools,
       effectiveTimeoutMs: cliTimeoutMs ?? plan.timeoutMs,
       inboxPaths,

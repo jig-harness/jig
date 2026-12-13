@@ -2963,8 +2963,9 @@ The local file accepts these settings:
   as in the machine file.
 - `workers.max_concurrency`, `workers.default_timeout`, `workers.ttl`, and
   `workers.roles.<role>` fields (`account`, `accounts`, `model`, `effort`,
-  `timeout`, `max_concurrency`), validated against the machine file's `accounts`
+  `profile`, `timeout`, `max_concurrency`), validated against the machine file's `accounts`
   and provider model lists.
+- `workers.model_families` replaces the whole family map.
 
 Every other key is refused by name. Keep account identity, connection and
 billing settings in the machine file. These include `vendor`, `kind`,
@@ -3015,12 +3016,48 @@ Unknown keys anywhere under `workers` are refused.
 | `ttl` | `24h` | Positive duration (`s`, `m` or `h`, at most `24d`): time to live for completed run directories under `~/.local/state/jig/workers/<run-id>/` before automatic reaping (runs created with `--keep` or holding a live lease are preserved). |
 | `roles.<role>.account` / `accounts` | — | Required (mutually exclusive): one account name or a non-empty list of distinct account names from `accounts[]`, tried in preference order. |
 | `roles.<role>.model` | account default | Optional model identifier. For provider accounts that declare `models`, must appear in every candidate account's `models` list (and match the provider prefix for harnesses that require `<provider>/<model>`). |
+| `roles.<role>.profile` | none | Absolute path to a brief profile for this role. |
+| `model_families.<name>.models` | — | Required for each family. List the exact model identifiers that share guidance. Each identifier may appear only once across all lists. |
+| `model_families.<name>.profile` | — | Required for each family. Absolute path to its brief profile. |
 | `roles.<role>.effort` | harness default | Optional reasoning effort token (for example `low`, `medium`, `high`). |
 | `roles.<role>.timeout` | `default_timeout` | Optional per-role duration override. |
 | `roles.<role>.max_concurrency` | `max_concurrency` | Optional per-role positive whole-number cap. |
 
-Roles are routing keys only (mode defaults, candidate accounts, model, effort,
-timeout and slot cap) and attach no persona or role-specific system prompt.
+A [brief profile](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+is a plain text file with extra guidance, such as the
+headings to use for findings. Jig puts the guidance between the shared
+execution rules and the caller's brief. The worker receives the file's
+contents, so keep secrets out of it.
+
+```yaml
+workers:
+  model_families:
+    compact:
+      models: [small-a, small-b]
+      profile: /opt/jig/briefs/compact.md
+  roles:
+    scout:
+      account: router
+      model: small-a
+    review:
+      account: router
+      model: small-a
+      profile: /opt/jig/briefs/review.md
+```
+
+Here `scout` gets the compact guidance. **The role profile wins** when both
+match, so `review` gets only the review guidance. Jig matches the role's
+`model` if set, otherwise the selected account's configured provider model.
+If the harness chooses its own model, only a role profile can apply.
+Without a match the prompt stays unchanged.
+
+Family names start with a lowercase letter and can contain lowercase letters,
+digits, hyphens and underscores. Profile paths can start with `~/` for the
+host user's home directory. Both `jig worker check` and `jig worker run`
+check the profiles the requested role could use across its candidate accounts.
+If any is unreadable, empty or invalid UTF-8 text, the command refuses before
+launching a worker.
+
 Using `jig worker` is always optional and chosen by the parent session: it
 pays for self-contained briefs, parallel fan-outs and answers the parent will
 not need to re-verify, and does not pay when the task depends on the parent's
