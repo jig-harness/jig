@@ -459,6 +459,13 @@ export interface HarnessCommandInput {
    * (`codexRoShellEnv`). Defaults to this process's.
    */
   baseEnv?: Record<string, string | undefined>;
+  /**
+   * The names the machine withholds from the worker's environment
+   * (`withheldNames`), whatever the letter case. A core variable among them
+   * is not the shell's either: its value never reaches the command line,
+   * and its name stays out of the whitelist.
+   */
+  withheld?: readonly string[];
 }
 
 export interface HarnessCommandSpec {
@@ -584,7 +591,7 @@ const CODEX_CORE_VARIABLES: readonly string[] =
 
 /**
  * In `--mode ro` the worker's shell gets the core variables the worker
- * itself holds, and no other.
+ * itself holds and the launch does not withhold, and no other.
  *
  * `inherit="core"` alone does not keep the account configuration out: Codex
  * applies that configuration's own `shell_environment_policy.set` after the
@@ -594,13 +601,18 @@ const CODEX_CORE_VARIABLES: readonly string[] =
  * them (`HOME`, `PATH`) before it. Each kept name is therefore also set from
  * the worker's own environment on the command line, which Codex applies after
  * the account configuration and before the whitelist, so the shell gets the
- * worker's values. A core variable the worker does not hold is left out of the
- * whitelist, so a value the account configuration sets for it is refused.
+ * worker's values. A core variable the worker does not hold, or one the
+ * machine withholds as a credential-only name, is left out of both, so a value
+ * the account configuration sets for it is refused and a withheld value never
+ * reaches the command line.
  */
 function codexRoShellEnv(
   workerEnv: Record<string, string | undefined>,
+  withheld: readonly string[],
 ): string[] {
+  const hidden = new Set(withheld.map((name) => name.toUpperCase()));
   const kept = CODEX_CORE_VARIABLES.flatMap((name) => {
+    if (hidden.has(name.toUpperCase())) return [];
     const value = workerEnv[name];
     return value === undefined ? [] : [{ name, value }];
   });
@@ -628,10 +640,10 @@ function buildCodexCommand(input: HarnessCommandInput): HarnessCommandSpec {
     argv.push(
       "-c",
       "mcp_servers={}",
-      ...codexRoShellEnv(input.baseEnv ?? process.env).flatMap((setting) => [
-        "-c",
-        setting,
-      ]),
+      ...codexRoShellEnv(
+        input.baseEnv ?? process.env,
+        input.withheld ?? [],
+      ).flatMap((setting) => ["-c", setting]),
     );
   if (input.model !== null) argv.push("-m", input.model);
   if (input.effort !== null)

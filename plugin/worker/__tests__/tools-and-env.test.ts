@@ -199,6 +199,31 @@ describe("per-harness command and policy builders", () => {
     expect(spec.stdin).toBe("inspect foo");
   });
 
+  test("codex --mode ro leaves a withheld core name out of the shell policy", () => {
+    const spec = buildHarnessCommand({
+      vendor: "codex",
+      mode: "ro",
+      tools: null,
+      model: null,
+      effort: null,
+      title: "scout",
+      prompt: "inspect foo",
+      baseEnv: { HOME: "/home/scout", TMP: "/tmp/scout" },
+      withheld: ["tmp"],
+    });
+    // A name the machine withholds is not the shell's, whatever its letter
+    // case: its value never reaches the command line, and its name stays out
+    // of the whitelist too.
+    const includeOnly = spec.argv.find((arg) =>
+      arg.startsWith("shell_environment_policy.include_only="),
+    );
+    expect(includeOnly).toBe('shell_environment_policy.include_only=["HOME"]');
+    expect(spec.argv).toContain(
+      'shell_environment_policy.set.HOME="/home/scout"',
+    );
+    expect(spec.argv.join(" ")).not.toContain("/tmp/scout");
+  });
+
   test("codex write modes leave the shell environment policy alone", () => {
     const spec = buildHarnessCommand({
       vendor: "codex",

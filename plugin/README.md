@@ -2520,12 +2520,13 @@ Each harness declares whether it has such a sandbox (its `readOnlySandbox`
 capability), as it declares its other capabilities; the worker reads the
 declaration, and only a harness whose worker command starts in that sandbox
 is given the shell. On Codex the shell gets only the core variables the
-worker itself holds (`HOME`, `PATH`, and the user's and temporary
-directory's names), never the worker's own environment. Codex applies the
-account's own Codex configuration before its whitelist, so the whitelist is
-that same set and each of its names is set from the worker's environment
-after the configuration: a value the configuration adds there is replaced or
-refused, and no credential reaches the shell through the environment. Files
+worker itself holds and the machine does not withhold (`HOME`, `PATH`, and
+the user's and temporary directory's names), never the worker's own
+environment. Codex applies the account's own Codex configuration before its
+whitelist, so the whitelist is that same set and each of its names is set
+from the worker's environment after the configuration: a value the
+configuration adds there is replaced or refused, and no credential reaches
+the shell through the environment or the command line. Files
 the user can read stay readable to the shell, as they are to a `Read` tool,
 and the sandbox turns networking off. On every harness the clean-tree check still
 runs after the worker and fails a run that changed a tracked or non-ignored

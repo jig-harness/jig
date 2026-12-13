@@ -10,6 +10,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { providerLaunchOf } from "../dispatch/lib/accounts.ts";
+import { withheldNames } from "../dispatch/lib/credential-env.ts";
 import type {
   MachineAccount,
   MachineConfig,
@@ -798,6 +799,7 @@ async function runBriefLifecycle(
     title: `jig worker ${input.role} ${input.briefId}`,
     prompt: WORKER_PROMPT_TOKEN,
     baseEnv: input.baseEnv ?? process.env,
+    withheld: withheldNames(input.machine),
   });
   const prepared = await prepareWorkerLaunch({
     account: input.account,
