@@ -536,6 +536,89 @@ async function itemCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+function clearArchiveReferenceEvidence(dir: string, run: RunFile): void {
+  const {
+    archivedReferences: _archivedReferences,
+    archiveReferenceFailures: _archiveReferenceFailures,
+    ...clearedRun
+  } = run;
+  writeRun(dir, clearedRun);
+}
+
+async function readArchiveReferences(
+  run: RunFile,
+  archiveStatus: NonNullable<ReturnType<typeof openTracker>["archiveStatus"]>,
+  tracker: ReturnType<typeof openTracker>,
+): Promise<{
+  read: ArchiveReferenceCheck;
+  failure: ArchiveReferenceError | null;
+}> {
+  const signal = AbortSignal.timeout(REFERENCE_STATUS_TIMEOUT_MS);
+  try {
+    return {
+      read: await archivedReferences(run.facts, (key) =>
+        archiveStatus.call(tracker, key, signal),
+      ),
+      failure: null,
+    };
+  } catch (error) {
+    if (!(error instanceof ArchiveReferenceError)) throw error;
+    return { read: error.check, failure: error };
+  }
+}
+
+function saveArchiveReferenceRead(
+  dir: string,
+  run: RunFile,
+  read: ArchiveReferenceCheck,
+): void {
+  const current = must(readRun(dir, run.pr), 2);
+  if (
+    current.startedAt !== run.startedAt ||
+    current.facts.mergeSha !== run.facts.mergeSha
+  )
+    stop(
+      1,
+      "the follow-up restarted during the tracker read. Run references again.",
+    );
+  run.archivedReferences = read.archived;
+  run.archiveReferenceFailures = read.failures;
+  writeRun(dir, {
+    ...current,
+    archivedReferences: read.archived,
+    archiveReferenceFailures: read.failures,
+  });
+}
+
+/** Refresh current archive evidence and preserve partial results on failure. */
+async function refreshArchiveReferences(
+  dir: string,
+  run: RunFile,
+): Promise<ArchiveReferenceError | null> {
+  clearArchiveReferenceEvidence(dir, run);
+  const settings = await settingsFor(
+    dir,
+    run.facts.remote,
+    run.facts.integrationBranch,
+  );
+  const config = trackerConfigFrom(settings.values);
+  if (config.adapter !== "linear") return null;
+  const tracker = openTracker(config);
+  const archiveStatus = tracker.archiveStatus;
+  if (archiveStatus === undefined)
+    stop(
+      2,
+      "the Linear tracker does not provide the bounded archive-status read",
+    );
+  const { read, failure } = await readArchiveReferences(
+    run,
+    archiveStatus,
+    tracker,
+  );
+  saveArchiveReferenceRead(dir, run, read);
+  return failure;
+}
+
 async function referencesCommand(args: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
@@ -543,75 +626,24 @@ async function referencesCommand(args: string[]): Promise<number> {
     strict: true,
   });
   const { dir, run } = loadRun(values.pr);
-  if (
+  const needsArchiveRead =
     run.facts.mode === "post-merge" &&
-    run.facts.links?.some((l) => l.kind === "contributes")
-  ) {
-    // A prior read is evidence about an earlier tracker state. Clear it
-    // before rechecking so a failed refresh cannot be mistaken for current
-    // evidence by a later settle or report command.
-    const {
-      archivedReferences: _archivedReferences,
-      archiveReferenceFailures: _archiveReferenceFailures,
-      ...clearedRun
-    } = run;
-    writeRun(dir, clearedRun);
-    const settings = await settingsFor(
-      dir,
-      run.facts.remote,
-      run.facts.integrationBranch,
+    run.facts.links?.some((l) => l.kind === "contributes");
+  const readFailure = needsArchiveRead
+    ? await refreshArchiveReferences(dir, run)
+    : null;
+  if (readFailure !== null) {
+    const { code, line } = failureExit(readFailure);
+    console.log(
+      formatJson(
+        referencedItems(
+          run.facts,
+          run.archivedReferences,
+          run.archiveReferenceFailures,
+        ),
+      ),
     );
-    const config = trackerConfigFrom(settings.values);
-    if (config.adapter === "linear") {
-      const tracker = openTracker(config);
-      const archiveStatus = tracker.archiveStatus;
-      if (archiveStatus === undefined)
-        stop(
-          2,
-          "the Linear tracker does not provide the bounded archive-status read",
-        );
-      const signal = AbortSignal.timeout(REFERENCE_STATUS_TIMEOUT_MS);
-      let read: ArchiveReferenceCheck;
-      let readFailure: ArchiveReferenceError | null = null;
-      try {
-        read = await archivedReferences(run.facts, (key) =>
-          archiveStatus.call(tracker, key, signal),
-        );
-      } catch (error) {
-        if (!(error instanceof ArchiveReferenceError)) throw error;
-        read = error.check;
-        readFailure = error;
-      }
-      run.archivedReferences = read.archived;
-      run.archiveReferenceFailures = read.failures;
-      const current = must(readRun(dir, run.pr), 2);
-      if (
-        current.startedAt !== run.startedAt ||
-        current.facts.mergeSha !== run.facts.mergeSha
-      )
-        stop(
-          1,
-          "the follow-up restarted during the tracker read. Run references again.",
-        );
-      writeRun(dir, {
-        ...current,
-        archivedReferences: run.archivedReferences,
-        archiveReferenceFailures: run.archiveReferenceFailures,
-      });
-      if (readFailure !== null) {
-        const { code, line } = failureExit(readFailure);
-        console.log(
-          formatJson(
-            referencedItems(
-              run.facts,
-              run.archivedReferences,
-              run.archiveReferenceFailures,
-            ),
-          ),
-        );
-        failFrom(readFailure, code, `followup: ${line}`);
-      }
-    }
+    failFrom(readFailure, code, `followup: ${line}`);
   }
   console.log(
     formatJson(
