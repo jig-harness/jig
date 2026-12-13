@@ -46,12 +46,50 @@ describe("tools/formal/check-formal", () => {
         join(dir, "Mod", "GluedNestedComment.lean"),
         "theorem bad : False := by/- outer /- inner -/ still -/sorry\n",
       );
+      writeFileSync(
+        join(dir, "Mod", "CharLiteralBare.lean"),
+        "def q : Char := '\"'\ntheorem bad : False := by sorry\n",
+      );
+      writeFileSync(
+        join(dir, "Mod", "CharLiteralEscaped.lean"),
+        "def q : Char := '\\\"'\ntheorem bad : False := by sorry\n",
+      );
+      writeFileSync(
+        join(dir, "Mod", "InterpolatedSorry.lean"),
+        'def s : String := s!"{sorry}"\n',
+      );
+      writeFileSync(
+        join(dir, "Mod", "PrimedIdentifier.lean"),
+        "def ok' : Nat := 1\ntheorem bad : False := by sorry\n",
+      );
+      writeFileSync(
+        join(dir, "Mod", "PlainStringBraces.lean"),
+        'def s : String := "use {sorry} here"\n',
+      );
+      writeFileSync(
+        join(dir, "Mod", "QuotedIdentifierComment.lean"),
+        "def «a--b» : Nat := 1\ntheorem bad : False := by sorry\n",
+      );
+      writeFileSync(
+        join(dir, "Mod", "QuotedIdentifierName.lean"),
+        "def «sorry» : Nat := 1\n",
+      );
+      writeFileSync(
+        join(dir, "Mod", "RawStringQuote.lean"),
+        'def r : String := r"\\"\ntheorem bad : False := by sorry\n',
+      );
       expect(findProofPlaceholders(dir)).toEqual([
         join("Mod", "BadAxiom.lean"),
         join("Mod", "BadSorry.lean"),
+        join("Mod", "CharLiteralBare.lean"),
+        join("Mod", "CharLiteralEscaped.lean"),
         join("Mod", "GluedBlockComment.lean"),
         join("Mod", "GluedNestedComment.lean"),
         join("Mod", "InlineSorry.lean"),
+        join("Mod", "InterpolatedSorry.lean"),
+        join("Mod", "PrimedIdentifier.lean"),
+        join("Mod", "QuotedIdentifierComment.lean"),
+        join("Mod", "RawStringQuote.lean"),
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -65,6 +103,12 @@ describe("tools/formal/check-formal", () => {
     );
     expect(stripLeanProse("by-- comment\nsorry")).toBe("by sorry");
     expect(stripLeanProse('by"sorry"sorry')).toBe("by sorry");
+    expect(stripLeanProse("'\\\"'sorry")).toBe(" sorry");
+    expect(stripLeanProse("'\"'sorry")).toBe(" sorry");
+    expect(stripLeanProse("x«a--b»sorry")).toBe("x sorry");
+    expect(stripLeanProse('by r"\\"sorry')).toBe("by  sorry");
+    expect(stripLeanProse('by s!"{sorry}"')).toBe("by s! sorry ");
+    expect(stripLeanProse("ok' sorry")).toBe("ok' sorry");
   });
 
   test("formats emitted JSON deterministically with trailing newline", () => {

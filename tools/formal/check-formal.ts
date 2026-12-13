@@ -31,21 +31,35 @@ const EMIT_DEADLINE_MS = 2 * 60_000;
 const FORMAT_DEADLINE_MS = 60_000;
 const PLACEHOLDERS = new Set(["sorry", "axiom"]);
 const IDENTIFIER = /[\p{L}_][\p{L}\p{N}_']*/gu;
+const IDENTIFIER_START = /[\p{L}_]/u;
+const IDENTIFIER_PART = /[\p{L}\p{N}_'!?]/u;
+
+/** Lean spelling of an interpolated string's prefix: its braces hold code,
+    so what they contain is read rather than blanked. */
+const INTERPOLATORS = new Set(["s!", "m!", "f!"]);
+
+/** One span of Lean source: its text, and whether the placeholder scan
+    reads it as code. Every construct the scan must skip is its own span,
+    so it is never read as an identifier. */
+type LeanSpan = { text: string; code: boolean };
+
+/** What a blanked construct leaves behind. Lean treats a comment as
+    whitespace, so the blanked source keeps a separator too: without one the
+    tokens on either side fuse, and `by/- c -/sorry` reads as the single
+    identifier `bysorry` rather than the placeholder it names. */
+const PROSE_SEPARATOR = " ";
+
+/** The width in code units of the code point at `index`, so a surrogate
+    pair is not split into two spans. */
+function codePointWidth(source: string, index: number): number {
+  return (source.codePointAt(index) ?? 0) > 0xffff ? 2 : 1;
+}
 
 /** One line comment, ending before the newline: Lean's own line comments do
     not nest. */
 function skipLineComment(source: string, start: number): number {
   const end = source.indexOf("\n", start + 2);
   return end === -1 ? source.length : end + 1;
-}
-
-/** One string literal, ending past its closing quote or at end of input. */
-function skipStringLiteral(source: string, start: number): number {
-  for (let i = start + 1; i < source.length; i += 1) {
-    if (source[i] === "\\") i += 1;
-    else if (source[i] === '"') return i + 1;
-  }
-  return source.length;
 }
 
 /** One block comment; Lean's block comments nest, so count `/-` and `-/`. */
@@ -62,35 +76,261 @@ function skipBlockComment(source: string, start: number): number {
   return source.length;
 }
 
-/** What a removed construct leaves behind. Lean treats a comment as
-    whitespace, so the blanked source keeps a separator too: without one the
-    tokens on either side fuse, and `by/- c -/sorry` reads as the single
-    identifier `bysorry` rather than the placeholder it names. */
-const PROSE_SEPARATOR = " ";
+/** The index just past one comment starting at `start`, or null when none
+    starts there. */
+function skipComment(source: string, start: number): number | null {
+  const pair = source.slice(start, start + 2);
+  if (pair === "/-") return skipBlockComment(source, start);
+  if (pair === "--") return skipLineComment(source, start);
+  return null;
+}
 
-/** Lean source with every comment and string literal blanked to one
-    separator, so prose and a docstring's example never read as a placeholder
-    the proof still uses, and a placeholder glued to a comment still does.
-    Each construct is replaced at this one site, so a construct added later
-    cannot skip its separator. */
-export function stripLeanProse(source: string): string {
-  let out = "";
-  let i = 0;
-  while (i < source.length) {
-    const pair = source.slice(i, i + 2);
-    let end: number | null = null;
-    if (pair === "/-") end = skipBlockComment(source, i);
-    else if (pair === "--") end = skipLineComment(source, i);
-    else if (source[i] === '"') end = skipStringLiteral(source, i);
-    if (end === null) {
-      out += source[i];
-      i += 1;
-    } else {
-      out += PROSE_SEPARATOR;
-      i = end;
+/** The index just past one escape sequence, or past the backslash when
+    nothing follows it. Lean spells the numeric escapes `\xHH` and `\uHHHH`;
+    another escape is the backslash and the one code point after it. */
+function skipEscape(source: string, start: number): number {
+  const marker = source[start + 1];
+  const width = marker === "x" ? 2 : marker === "u" ? 4 : 0;
+  if (width > 0) {
+    const hex = source.slice(start + 2, start + 2 + width);
+    if (hex.length === width && /^[0-9a-fA-F]+$/.test(hex)) {
+      return start + 2 + width;
     }
   }
-  return out;
+  return start + 1 + codePointWidth(source, start + 1);
+}
+
+/** The index just past a character literal opening at `start`, or null when
+    the apostrophe does not open one. An apostrophe continues a Lean
+    identifier (`h'`), and one that never closes is code as Lean's own lexer
+    would reject the file: reading either as a literal would consume the code
+    that follows it, and the placeholder there with it. */
+function skipCharLiteral(source: string, start: number): number | null {
+  let i = start + 1;
+  if (i >= source.length || source[i] === "\n" || source[i] === "\r") {
+    return null;
+  }
+  i =
+    source[i] === "\\" ? skipEscape(source, i) : i + codePointWidth(source, i);
+  return source[i] === "'" ? i + 1 : null;
+}
+
+/** One quoted identifier, ending past its closing `»` or at the end of its
+    line when the file has none. Its contents may hold every quote
+    character, so reading them as code would open a string or a character
+    literal inside the name. */
+function skipQuotedIdentifier(source: string, start: number): number {
+  const end = source.indexOf("»", start + 1);
+  if (end !== -1) return end + 1;
+  const newline = source.indexOf("\n", start + 1);
+  return newline === -1 ? source.length : newline;
+}
+
+/** One raw string literal (`r"..."`, `r#"..."#`), whose opening `#` run its
+    closing quote repeats. It takes no escapes, so a quote after a backslash
+    still ends it: scanning it as an ordinary string would read past its end
+    and blank the code that follows. */
+function skipRawString(source: string, start: number): number {
+  let i = start + 1;
+  let hashes = 0;
+  while (source[i] === "#") {
+    hashes += 1;
+    i += 1;
+  }
+  const closing = `"${"#".repeat(hashes)}`;
+  const end = source.indexOf(closing, i + 1);
+  return end === -1 ? source.length : end + closing.length;
+}
+
+/** One string literal, ending past its closing quote or at end of input.
+    An interpolated string's `{...}` holds code, so it is scanned as code:
+    blanking it would hide the placeholder that code names. */
+function scanString(
+  source: string,
+  start: number,
+  spans: LeanSpan[],
+  interpolated: boolean,
+): number {
+  let i = start + 1;
+  let proseStart = start;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "\\") {
+      i = skipEscape(source, i);
+      continue;
+    }
+    if (char === '"') {
+      i += 1;
+      break;
+    }
+    if (interpolated && char === "{") {
+      spans.push({ text: source.slice(proseStart, i + 1), code: false });
+      i = scanCode(source, i + 1, spans, true);
+      if (i < source.length) i += 1;
+      proseStart = i - 1;
+      continue;
+    }
+    i += codePointWidth(source, i);
+  }
+  spans.push({ text: source.slice(proseStart, i), code: false });
+  return i;
+}
+
+/** One construct the scan reads: where it ends, and whether it is prose
+    the scan blanks rather than a code identifier it keeps reading. */
+type LeanConstruct = { end: number; prose: boolean };
+
+/** Push one prose span, first flushing the code run before it. */
+function emitProse(
+  source: string,
+  start: number,
+  end: number,
+  spans: LeanSpan[],
+  flush: (end: number) => void,
+): LeanConstruct {
+  flush(start);
+  spans.push({ text: source.slice(start, end), code: false });
+  return { end, prose: true };
+}
+
+/** One identifier, or null when the code point at `start` does not start
+    one; an `r` before `#`-quoted quotes is a raw string and an interpolator
+    prefix before quotes an interpolated string, so each is scanned with the
+    identifier that spells it. */
+function scanIdentifier(
+  source: string,
+  start: number,
+  spans: LeanSpan[],
+  flush: (end: number) => void,
+): LeanConstruct | null {
+  const first = source[start];
+  if (first === undefined || !IDENTIFIER_START.test(first)) return null;
+  let end = start + codePointWidth(source, start);
+  while (end < source.length) {
+    const next = source[end];
+    if (next === undefined || !IDENTIFIER_PART.test(next)) break;
+    end += codePointWidth(source, end);
+  }
+  const word = source.slice(start, end);
+  if (word === "r" && (source[end] === '"' || source[end] === "#")) {
+    return emitProse(source, start, skipRawString(source, start), spans, flush);
+  }
+  if (INTERPOLATORS.has(word) && source[end] === '"') {
+    flush(end);
+    return { end: scanString(source, end, spans, true), prose: true };
+  }
+  return { end, prose: false };
+}
+
+/** The construct opening at `start`, or null when the code point there
+    opens none. Every construct the placeholder scan must not read is one
+    alternative here, so adding one cannot leave the run's code path to
+    half-read it. */
+function scanConstruct(
+  source: string,
+  start: number,
+  spans: LeanSpan[],
+  flush: (end: number) => void,
+): LeanConstruct | null {
+  const comment = skipComment(source, start);
+  if (comment !== null) {
+    return emitProse(source, start, comment, spans, flush);
+  }
+  if (source[start] === '"') {
+    flush(start);
+    return { end: scanString(source, start, spans, false), prose: true };
+  }
+  if (source[start] === "'") {
+    const end = skipCharLiteral(source, start);
+    return end === null ? null : emitProse(source, start, end, spans, flush);
+  }
+  if (source[start] === "«") {
+    return emitProse(
+      source,
+      start,
+      skipQuotedIdentifier(source, start),
+      spans,
+      flush,
+    );
+  }
+  return scanIdentifier(source, start, spans, flush);
+}
+
+/** One interpolation delimiter: a `{` opens a nested block, and a `}` either
+    closes one or, at depth zero, the interpolation itself. Null when the
+    code point is neither. */
+function stepInterpolation(
+  source: string,
+  index: number,
+  braces: number,
+): { index: number; braces: number; closed: boolean } | null {
+  if (source[index] === "{") {
+    return { index: index + 1, braces: braces + 1, closed: false };
+  }
+  if (source[index] !== "}") return null;
+  if (braces > 0)
+    return { index: index + 1, braces: braces - 1, closed: false };
+  return { index, braces, closed: true };
+}
+
+/** One run of Lean code, appending its spans; every construct the
+    placeholder scan must not read is skipped whole, so the scan sees only
+    identifiers. With `insideInterpolation` set, the run ends before the `}`
+    that closes the interpolation, counting the braces a nested block opens,
+    and the caller consumes that `}`. */
+function scanCode(
+  source: string,
+  start: number,
+  spans: LeanSpan[],
+  insideInterpolation: boolean,
+): number {
+  let i = start;
+  let codeStart = start;
+  let braces = 0;
+  const flush = (end: number) => {
+    if (end > codeStart) {
+      spans.push({ text: source.slice(codeStart, end), code: true });
+    }
+  };
+  while (i < source.length) {
+    if (insideInterpolation) {
+      const step = stepInterpolation(source, i, braces);
+      if (step !== null) {
+        if (step.closed) {
+          flush(i);
+          return i;
+        }
+        braces = step.braces;
+        i = step.index;
+        continue;
+      }
+    }
+    const construct = scanConstruct(source, i, spans, flush);
+    if (construct !== null) {
+      i = construct.end;
+      if (construct.prose) codeStart = i;
+      continue;
+    }
+    i += codePointWidth(source, i);
+  }
+  flush(i);
+  return i;
+}
+
+/** Lean source with every construct the placeholder scan must not read
+    blanked to one separator: line and block comments, ordinary,
+    interpolated and raw string literals, character literals, and quoted
+    identifiers. Prose and a docstring's example never read as a placeholder
+    the proof still uses, a placeholder glued to a comment still does, and a
+    quote inside one construct never opens another. Every construct is
+    recognized by one lexer that skips it whole, so a construct Lean's own
+    lexer reads cannot be half-consumed into the code around it. */
+export function stripLeanProse(source: string): string {
+  const spans: LeanSpan[] = [];
+  scanCode(source, 0, spans, false);
+  return spans
+    .map((span) => (span.code ? span.text : PROSE_SEPARATOR))
+    .join("");
 }
 
 export function findLake(
