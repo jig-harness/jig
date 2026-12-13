@@ -3024,10 +3024,13 @@ timeout and slot cap) and attach no persona or role-specific system prompt.
 Using `jig worker` is always optional and chosen by the parent session: it
 pays for self-contained briefs, parallel fan-outs and answers the parent will
 not need to re-verify, and does not pay when the task depends on the parent's
-conversation context or would be re-checked anyway. Reserve `review` for one
-final check on a finished diff (not step-by-step review), and split parallel
-`implement` patch briefs by context (independent files or areas) rather than
-by job (tests vs code vs docs).
+conversation context or would be re-checked anyway. The review skill runs its
+read-only lens and design reviewers on the role `review`, and those of a
+high-risk review on `review-high-risk`, which keeps them in the session
+until a host configures it (a custom role, so the skill passes `--mode ro`).
+Reserve `review` for one final check on a finished diff (not step-by-step
+review), and split parallel `implement` patch briefs by context (independent
+files or areas) rather than by job (tests vs code vs docs).
 
 ### Provider accounts
 
