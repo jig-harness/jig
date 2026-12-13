@@ -231,19 +231,17 @@ export function providerLaunchOf(
   const p = account.provider;
   if (p === undefined) return undefined;
   const hosts = providerAllowedHosts(p);
-  const launch: ProviderLaunch = {
+  return {
     harness: p.harness,
     provider: p.provider,
     baseUrl: p.baseUrl,
     identity: account.identity,
+    ...(p.protocol === undefined ? {} : { protocol: p.protocol }),
+    ...(hosts.length === 0 ? {} : { allowedHosts: hosts }),
+    ...(p.model === undefined ? {} : { model: p.model }),
+    ...(p.contextWindow ? { contextWindow: p.contextWindow } : {}),
   };
-  if (p.protocol !== undefined) launch.protocol = p.protocol;
-  if (hosts.length > 0) launch.allowedHosts = hosts;
-  if (p.model !== undefined) launch.model = p.model;
-  if (p.contextWindow !== undefined) launch.contextWindow = p.contextWindow;
-  return launch;
 }
-
 /** Whether this host opted in to Codex's bypass, with the extra words a Codex pass gets, and why not when it did not. */
 export type CodexOptIn =
   | { on: true; passArgs?: readonly string[] }
