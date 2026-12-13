@@ -108,7 +108,11 @@ import {
   reportLost,
 } from "./lib/foreground-log.ts";
 import { readTimeoutEnv } from "./lib/proc.ts";
-import { processTable } from "../../../shared/process-table.ts";
+import {
+  preciseLinuxIdentity,
+  preciseLinuxSubtree,
+  processTable,
+} from "../../../shared/process-table.ts";
 import { markDisposable } from "../../../shared/disposable-mark.ts";
 import {
   beginProcessRegistration,
@@ -307,9 +311,10 @@ function commitRunnerAdmission(
 /** POSIX records the same opaque start value as cancellation. */
 async function launcherStartIdentity(): Promise<string | undefined> {
   if (process.platform === "win32") return undefined;
-  return (await processTable(undefined, PROCESS_TIME_ZONE, true))?.find(
+  const own = (await processTable(undefined, PROCESS_TIME_ZONE))?.find(
     (row) => row.pid === process.pid,
-  )?.start;
+  );
+  return own === undefined ? undefined : preciseLinuxIdentity(own).start;
 }
 
 async function launch(argv: string[]): Promise<number> {
@@ -435,11 +440,12 @@ async function bindRunner(): Promise<{
 } | null> {
   const deadline = currentMs() + CANCEL_BUDGET_MS;
   while (currentMs() < deadline) {
-    const rows = await processTable(
+    const rawRows = await processTable(
       Math.max(0.001, Math.min(5, (deadline - currentMs()) / 1000)),
       PROCESS_TIME_ZONE,
-      true,
     );
+    const rows =
+      rawRows === null ? null : preciseLinuxSubtree(rawRows, [process.pid]);
     const own = rows?.find(
       (row) =>
         row.pid === process.pid && row.start && !row.stat.startsWith("Z"),
@@ -549,8 +555,8 @@ async function run(
   };
   let lastRows: PsRow[] | null = bound.rows;
   let cancellationDeadline: number | undefined;
-  const snapshot = () =>
-    processTable(
+  const snapshot = async () => {
+    const rows = await processTable(
       cancellationDeadline === undefined
         ? 5
         : Math.max(
@@ -558,8 +564,14 @@ async function run(
             Math.min(5, (cancellationDeadline - currentMs()) / 1000),
           ),
       PROCESS_TIME_ZONE,
-      true,
     );
+    return rows === null
+      ? null
+      : preciseLinuxSubtree(rows, [
+          bound.root.pid,
+          ...tree.targets.map((target) => target.pid),
+        ]);
+  };
 
   let witnessing = false;
   // Tracking and signalling are separate duties. `track` only maintains

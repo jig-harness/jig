@@ -29,11 +29,11 @@
  * whose policy must come from one repository's file alone (an independent
  * review reading the base branch's snapshot).
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { errnoCode, JigError, swallow } from "./errors.ts";
 import { load } from "./yaml.ts";
-import { JigError } from "./errors.ts";
 
 /** The repository layer's file, relative to the repository root. */
 export const OVERLAY_RELPATH = ".config/jig.yaml";
@@ -472,20 +472,62 @@ function checkShape(value: unknown, source: string): void {
   walk(value, []);
 }
 
+const FILE_CACHE_MAX = 64;
+const LAYERED_CACHE_MAX = 32;
+
+const fileCache = new Map<
+  string,
+  { rawText: string; values: Record<string, unknown> }
+>();
+const textCache = new Map<string, Record<string, unknown>>();
+const layeredCache = new Map<
+  string,
+  {
+    user: Record<string, unknown> | null;
+    repository: Record<string, unknown> | null;
+    config: LayeredConfig;
+  }
+>();
+
+function cacheSet<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  map.delete(key);
+  if (map.size >= limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
 /**
  * One layer's file, parsed; `null` when it does not exist. An empty file is
  * an empty mapping. A file that cannot be parsed, that holds anything but
  * a mapping, or whose shape `checkShape` refuses is an error naming the file.
  */
 export function readConfigFile(path: string): Record<string, unknown> | null {
-  if (!existsSync(path)) return null;
+  let rawText: string;
+  try {
+    rawText = readFileSync(path, "utf8");
+  } catch (err) {
+    if (errnoCode(err) === "ENOENT") {
+      fileCache.delete(path);
+      return null;
+    }
+    throw parseError(path, err);
+  }
+  const hit = fileCache.get(path);
+  if (hit !== undefined && hit.rawText === rawText) {
+    cacheSet(fileCache, path, hit, FILE_CACHE_MAX);
+    return hit.values;
+  }
   let parsed: unknown;
   try {
-    parsed = load(readFileSync(path, "utf8"));
+    parsed = load(rawText);
   } catch (err) {
     throw parseError(path, err);
   }
-  return checkedConfig(parsed, path);
+  const values = checkedConfig(parsed, path);
+  cacheSet(fileCache, path, { rawText, values }, FILE_CACHE_MAX);
+  return values;
 }
 
 /** One layer's text, parsed as `readConfigFile` parses a file; `path` names it in errors. */
@@ -493,13 +535,21 @@ export function parseConfigText(
   text: string,
   path: string,
 ): Record<string, unknown> {
+  const key = `${path}\0${text}`;
+  const hit = textCache.get(key);
+  if (hit !== undefined) {
+    cacheSet(textCache, key, hit, LAYERED_CACHE_MAX);
+    return hit;
+  }
   let parsed: unknown;
   try {
     parsed = load(text);
   } catch (err) {
     throw parseError(path, err);
   }
-  return checkedConfig(parsed, path);
+  const values = checkedConfig(parsed, path);
+  cacheSet(textCache, key, values, LAYERED_CACHE_MAX);
+  return values;
 }
 
 function parseError(path: string, err: unknown): Error {
@@ -533,12 +583,17 @@ export function valueAt(
   return current;
 }
 
+let repositoryOnlyPaths: ReadonlyArray<readonly [string, string[]]> | undefined;
+
 export function refuseRepositoryOnly(
   values: Record<string, unknown>,
   path: string,
 ): void {
-  for (const field of REPOSITORY_ONLY_FIELDS)
-    if (valueAt(values, field) !== undefined)
+  repositoryOnlyPaths ??= REPOSITORY_ONLY_FIELDS.map(
+    (field) => [field, parseField(field)] as const,
+  );
+  for (const [field, segments] of repositoryOnlyPaths)
+    if (valueAt(values, segments) !== undefined)
       throw new Error(
         `${field} describes one repository, so ${path} cannot set it: set it in the repository's ${OVERLAY_RELPATH}`,
       );
@@ -724,18 +779,21 @@ export function mergeLayers(
  * repository's files from somewhere other than the working tree, such as the
  * git index.
  */
+function envLayerKey(env: Env): string {
+  const keys = Object.keys(env)
+    .filter((name) => name.startsWith(ENV_PREFIX) && env[name] !== undefined)
+    .sort((left, right) => left.localeCompare(right));
+  if (keys.length === 0) return "";
+  return keys.map((name) => `${name}=${env[name]}`).join("\0");
+}
+
 export function loadLayeredConfig(
   root: string,
   env: Env = process.env,
   repositoryText?: string | null,
 ): LayeredConfig {
-  const layers: ConfigLayer[] = [];
   const userPath = userConfigPath(env);
   const user = userLayerEnabled(env) ? readConfigFile(userPath) : null;
-  if (user !== null) {
-    refuseRepositoryOnly(user, userPath);
-    layers.push({ name: "user", source: userPath, values: user });
-  }
   const repositoryPath = repositoryConfigPath(root, env);
   const repository =
     repositoryText === undefined
@@ -743,6 +801,17 @@ export function loadLayeredConfig(
       : repositoryText === null
         ? null
         : parseConfigText(repositoryText, repositoryPath);
+  const cacheKey = `${user === null ? "" : userPath}\0${repositoryPath}\0${envLayerKey(env)}`;
+  const hit = layeredCache.get(cacheKey);
+  if (hit !== undefined && hit.user === user && hit.repository === repository) {
+    cacheSet(layeredCache, cacheKey, hit, LAYERED_CACHE_MAX);
+    return hit.config;
+  }
+  const layers: ConfigLayer[] = [];
+  if (user !== null) {
+    refuseRepositoryOnly(user, userPath);
+    layers.push({ name: "user", source: userPath, values: user });
+  }
   if (repository !== null) {
     refuseUserOnly(repository, repositoryPath, user, userPath);
     layers.push({
@@ -753,7 +822,7 @@ export function loadLayeredConfig(
   }
   const environment = environmentLayer(env);
   if (environment !== null) layers.push(environment);
-  return {
+  const config: LayeredConfig = {
     values: layers.reduce<Record<string, unknown>>(
       (merged, layer) => mergeLayers(merged, layer.values),
       {},
@@ -762,6 +831,13 @@ export function loadLayeredConfig(
     repositoryPath,
     hasRepository: repository !== null,
   };
+  cacheSet(
+    layeredCache,
+    cacheKey,
+    { user, repository, config },
+    LAYERED_CACHE_MAX,
+  );
+  return config;
 }
 
 /**
@@ -861,9 +937,11 @@ export function layersFingerprint(
 ): string {
   const stamp = (path: string): string => {
     try {
-      const st = statSync(path);
-      return `${path}\0${st.size}\0${st.mtimeMs}`;
-    } catch {
+      const st = statSync(path, { bigint: true });
+      return `${path}\0${st.dev}\0${st.ino}\0${st.size}\0${st.mtimeNs}\0${st.ctimeNs}`;
+    } catch (err) {
+      if (errnoCode(err) !== "ENOENT")
+        swallow(err, "config layer stat failed; treating as absent");
       return `${path}\0absent`;
     }
   };

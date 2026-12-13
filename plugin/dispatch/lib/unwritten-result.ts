@@ -32,9 +32,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
-import { swallow } from "../../shared/errors.ts";
+import { errnoCode, swallow } from "../../shared/errors.ts";
 import { currentIso } from "../../shared/time.ts";
 import { LAUNCH_RECORD_ID } from "../../shared/records/launch-claims.ts";
 
@@ -104,15 +104,52 @@ export function writeUnwritten(
   }
 }
 
+/** Pre-scanned `<root>/unwritten` filenames grouped by launch id. */
+export type UnwrittenIndex = ReadonlyMap<string, ReadonlySet<string>>;
+
+/**
+ * Scan `<root>/unwritten` once for a batch read: returns an empty map when the
+ * directory does not exist (or is not a directory), or `undefined` when another
+ * error prevents reading it so callers fall back to per-file checks.
+ */
+export function unwrittenIndex(root: string): UnwrittenIndex | undefined {
+  const dir = join(root, "unwritten");
+  try {
+    const names = readdirSync(dir);
+    const byId = new Map<string, Set<string>>();
+    for (const name of names) {
+      const id = name.split(".")[0] ?? "";
+      if (id === "") continue;
+      let files = byId.get(id);
+      if (files === undefined) {
+        files = new Set();
+        byId.set(id, files);
+      }
+      files.add(name);
+    }
+    return byId;
+  } catch (error) {
+    const code = errnoCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") return new Map();
+    swallow(error, "the unwritten evidence directory could not be listed");
+    return undefined;
+  }
+}
+
 /** The time in a valid evidence file under one of `paths`, optionally of `what`. */
 function evidenceAt(
   paths: readonly string[],
   id: string,
   hash: string,
   what?: UnwrittenWhat,
+  knownFiles?: ReadonlySet<string>,
 ): string | undefined {
   for (const path of paths) {
-    if (!existsSync(path)) continue;
+    if (knownFiles !== undefined) {
+      if (!knownFiles.has(basename(path))) continue;
+    } else if (!existsSync(path)) {
+      continue;
+    }
     try {
       const value: unknown = JSON.parse(readFileSync(path, "utf8"));
       if (
@@ -139,7 +176,13 @@ export function unwrittenOf(
   root: string,
   id: string,
   token: string,
+  index?: UnwrittenIndex,
 ): { unwritten?: string } {
+  let knownFiles: ReadonlySet<string> | undefined;
+  if (index !== undefined) {
+    knownFiles = index.get(id);
+    if (knownFiles === undefined) return {};
+  }
   const hash = digest(token);
   const at = evidenceAt(
     [
@@ -149,6 +192,8 @@ export function unwrittenOf(
     ],
     id,
     hash,
+    undefined,
+    knownFiles,
   );
   return at === undefined ? {} : { unwritten: at };
 }
@@ -163,7 +208,13 @@ export function unwrittenExitWitness(
   root: string,
   id: string,
   token: string,
+  index?: UnwrittenIndex,
 ): boolean {
+  let knownFiles: ReadonlySet<string> | undefined;
+  if (index !== undefined) {
+    knownFiles = index.get(id);
+    if (knownFiles === undefined) return false;
+  }
   const hash = digest(token);
   return (
     evidenceAt(
@@ -174,6 +225,7 @@ export function unwrittenExitWitness(
       id,
       hash,
       "exit",
+      knownFiles,
     ) !== undefined
   );
 }

@@ -46,7 +46,10 @@ import { APPLY_JOB, webhookRoutes } from "../core/webhooks.ts";
 import { scheduleWorldJobs } from "../core/world-scheduling.ts";
 import { runUnit, type UnitContext } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
+import { readHealthSources } from "./health-sources.ts";
+import { WALKS } from "./job-runs.ts";
 import { JOB_NAMES } from "./jobs.ts";
+import { NO_OBSERVABILITY } from "./settings-observability.ts";
 import type { BoundListener } from "./listeners.ts";
 import { dropReporter } from "./observability.ts";
 import { readJsonRecord } from "./health-record.ts";
@@ -209,7 +212,7 @@ async function armHubJobs(
   if (!world.ok) return world;
   if (names.includes(APPLY_JOB)) {
     const apply = await ports.scheduling.schedule(context, APPLY_JOB, {
-      everyMs: 10_000,
+      everyMs: 60_000,
     });
     if (!apply.ok) return apply;
   }
@@ -301,6 +304,10 @@ export async function startHub(
   const linearQueues = settings.webhookSources.linear?.queues ?? [];
   const outboundSetup = outboundSettings(settings, options.identity.uid);
   const hubVersionText = version.ok ? version.value.version : "unknown";
+  const ledgerPath = join(settings.database, "outbound.sqlite");
+  const spendBaseline = (settings.observability ?? NO_OBSERVABILITY)
+    .spendBaseline;
+  let workerRef: ReturnType<typeof wakingWorker>["runner"] | null = null;
   const observer = hubObserver({
     settings,
     sqlite,
@@ -309,8 +316,37 @@ export async function startHub(
     ...(options.observability === undefined
       ? {}
       : { base: options.observability }),
+    readSourcesAsync: async (kept, now) => {
+      const readOnWorker = workerRef?.readHealthSources;
+      if (readOnWorker !== undefined) {
+        const result = await readOnWorker({
+          ledger: ledgerPath,
+          baseline: spendBaseline,
+          walks: WALKS,
+          kept,
+          now,
+        });
+        if (result.ok) return result.value;
+      }
+      return readHealthSources(
+        {
+          sqlite,
+          ledger: ledgerPath,
+          baseline: spendBaseline,
+          walks: WALKS,
+        },
+        kept,
+        now,
+      );
+    },
   });
   const { observability } = observer;
+  let schedulingRef: ProcessScheduling | null = null;
+  const wakeUnit: UnitContext = {
+    unit: "hub:worker-wake",
+    signal: options.stop,
+    deadlineAt: Number.MAX_SAFE_INTEGER,
+  };
   const { changes, runner: worker } = wakingWorker(
     { clock: systemClock },
     file,
@@ -321,7 +357,13 @@ export async function startHub(
     },
     undefined,
     receiveTelemetry(observability),
+    (job, delayMs) => {
+      if (schedulingRef === null) return;
+      if (delayMs === undefined) void schedulingRef.runSoon(wakeUnit, job);
+      else void schedulingRef.wakeAfter?.(wakeUnit, job, delayMs);
+    },
   );
+  workerRef = worker;
   const runner = observer.observeRunner(worker);
   const storage = signalingStorage(createStorage(sqlite.db, sqlite), changes);
   const hostBase = { storage, clock: systemClock, observability, changes };
@@ -348,6 +390,7 @@ export async function startHub(
     runner,
     knownJobs: jobs.names,
   });
+  schedulingRef = scheduling;
   let markBound: (listeners: readonly BoundListener[]) => void = () => {
     // Replaced below, before `serve` can call it.
   };
