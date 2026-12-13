@@ -62,23 +62,32 @@ function skipBlockComment(source: string, start: number): number {
   return source.length;
 }
 
-/** Lean source with comments and string literals blanked, so prose and a
-    docstring's example never read as a placeholder the proof still uses. */
+/** What a removed construct leaves behind. Lean treats a comment as
+    whitespace, so the blanked source keeps a separator too: without one the
+    tokens on either side fuse, and `by/- c -/sorry` reads as the single
+    identifier `bysorry` rather than the placeholder it names. */
+const PROSE_SEPARATOR = " ";
+
+/** Lean source with every comment and string literal blanked to one
+    separator, so prose and a docstring's example never read as a placeholder
+    the proof still uses, and a placeholder glued to a comment still does.
+    Each construct is replaced at this one site, so a construct added later
+    cannot skip its separator. */
 export function stripLeanProse(source: string): string {
   let out = "";
   let i = 0;
   while (i < source.length) {
     const pair = source.slice(i, i + 2);
-    if (pair === "/-") {
-      i = skipBlockComment(source, i);
-    } else if (pair === "--") {
-      i = skipLineComment(source, i);
-      out += "\n";
-    } else if (source[i] === '"') {
-      i = skipStringLiteral(source, i);
-    } else {
+    let end: number | null = null;
+    if (pair === "/-") end = skipBlockComment(source, i);
+    else if (pair === "--") end = skipLineComment(source, i);
+    else if (source[i] === '"') end = skipStringLiteral(source, i);
+    if (end === null) {
       out += source[i];
       i += 1;
+    } else {
+      out += PROSE_SEPARATOR;
+      i = end;
     }
   }
   return out;
@@ -104,7 +113,7 @@ function listLeanFiles(dir: string): string[] {
       results.push(full);
     }
   }
-  return results.sort();
+  return results.sort((a, b) => a.localeCompare(b));
 }
 
 /** The Lake target a source file declares: its path, without the `.lean`. */

@@ -315,7 +315,12 @@ jobs:
           dir="$GITHUB_WORKSPACE/.context/lean4"
           if [ ! -d "$dir/lean-${version}-linux" ]; then
             mkdir -p "$dir"
-            curl -fsSL "https://releases.lean-lang.org/lean4/${tag}/lean-${version}-linux.tar.zst" -o "$dir/lean.tar.zst"
+            # Both the request and every redirect it follows must stay HTTPS:
+            # a redirect to plain HTTP would fetch an archive over a channel
+            # the digest check below cannot tell from the pinned one.
+            curl -fsSL --proto '=https' --proto-redir '=https' \
+              "https://releases.lean-lang.org/lean4/${tag}/lean-${version}-linux.tar.zst" \
+              -o "$dir/lean.tar.zst"
             printf '%s  %s\n' "$expected" "$dir/lean.tar.zst" | sha256sum -c -
             tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"
             rm "$dir/lean.tar.zst"

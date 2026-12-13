@@ -6,6 +6,7 @@ import {
   checkFormal,
   findProofPlaceholders,
   formatVectorsJson,
+  stripLeanProse,
 } from "./check-formal.ts";
 
 describe("tools/formal/check-formal", () => {
@@ -37,14 +38,33 @@ describe("tools/formal/check-formal", () => {
         join(dir, "Mod", "Prose.lean"),
         "/-- Never leave a `sorry` or an `axiom` behind. -/\n-- not sorry at all\ntheorem ok : True := trivial\n",
       );
+      writeFileSync(
+        join(dir, "Mod", "GluedBlockComment.lean"),
+        "theorem bad : False := by/- comment -/sorry\n",
+      );
+      writeFileSync(
+        join(dir, "Mod", "GluedNestedComment.lean"),
+        "theorem bad : False := by/- outer /- inner -/ still -/sorry\n",
+      );
       expect(findProofPlaceholders(dir)).toEqual([
         join("Mod", "BadAxiom.lean"),
         join("Mod", "BadSorry.lean"),
+        join("Mod", "GluedBlockComment.lean"),
+        join("Mod", "GluedNestedComment.lean"),
         join("Mod", "InlineSorry.lean"),
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("blanks every construct to one separator so tokens cannot fuse", () => {
+    expect(stripLeanProse("by/- comment -/sorry")).toBe("by sorry");
+    expect(stripLeanProse("by/- outer /- inner -/ still -/sorry")).toBe(
+      "by sorry",
+    );
+    expect(stripLeanProse("by-- comment\nsorry")).toBe("by sorry");
+    expect(stripLeanProse('by"sorry"sorry')).toBe("by sorry");
   });
 
   test("formats emitted JSON deterministically with trailing newline", () => {
