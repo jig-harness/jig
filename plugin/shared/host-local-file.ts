@@ -171,12 +171,11 @@ function readOpen(
   if (swapped !== null) return swapped;
   const tracked = hostLocalTrackingProblem(realPath, options.git);
   if (tracked !== null) return unsafe(tracked);
-  const links = linkProblem(path, uid, options.git);
-  if (links !== null) return unsafe(links);
   const after = identityProblem(realPath, opened);
   if (after !== null) return after;
-  const moved = resolvesElsewhere(path, realPath);
-  if (moved !== null) return unsafe(moved);
+  const links =
+    linkProblem(path, uid, options.git) ?? resolvesElsewhere(path, realPath);
+  if (links !== null) return unsafe(links);
   return readBounded(fd, path, realPath, limit, options.strict === true);
 }
 
@@ -269,49 +268,76 @@ function directoryChainProblem(
   }
 }
 
+/** Where a walk along a path stands: what is left of it and the resolved directory reached. */
+interface LinkWalk {
+  parts: string[];
+  at: string;
+  followed: number;
+}
+
+/** The non-empty components of a path. */
+function componentsOf(path: string): string[] {
+  return path.split(sep).filter((part) => part !== "");
+}
+
 /**
  * Why a symbolic link `path` passes through cannot be trusted, or `null`.
  * The path is walked as the kernel resolves it: each link is checked where
  * it lies (its owner, the directories above it, Git) and then followed.
  */
 function linkProblem(path: string, uid: number, git?: string): string | null {
-  const parts = resolve(path)
-    .split(sep)
-    .filter((part) => part !== "");
-  let at: string = sep;
-  let followed = 0;
-  while (parts.length > 0) {
-    const part = parts.shift() as string;
-    if (part === ".") continue;
-    if (part === "..") {
-      at = dirname(at);
-      continue;
-    }
-    const next = join(at, part);
-    let stats: Stats;
-    try {
-      stats = lstatSync(next);
-    } catch (error) {
-      return `${next}, on the way to ${path}, cannot be inspected: ${message(error)}`;
-    }
-    if (!stats.isSymbolicLink()) {
-      at = next;
-      continue;
-    }
-    followed += 1;
-    if (followed > MAX_LINKS)
-      return `${path} passes through more than ${MAX_LINKS} symbolic links`;
-    const problem = oneLinkProblem(next, at, stats, uid, git);
+  const walk: LinkWalk = {
+    parts: componentsOf(resolve(path)),
+    at: sep,
+    followed: 0,
+  };
+  while (walk.parts.length > 0) {
+    const problem = stepProblem(walk, path, uid, git);
     if (problem !== null) return problem;
-    let target: string;
-    try {
-      target = readlinkSync(next);
-    } catch (error) {
-      return `the symbolic link ${next} cannot be read: ${message(error)}`;
-    }
-    parts.unshift(...target.split(sep).filter((piece) => piece !== ""));
-    if (isAbsolute(target)) at = sep;
   }
+  return null;
+}
+
+/** Takes the walk's next component, following it when it is a link; why that link cannot be trusted, or `null`. */
+function stepProblem(
+  walk: LinkWalk,
+  path: string,
+  uid: number,
+  git?: string,
+): string | null {
+  const part = walk.parts.shift() as string;
+  if (part === ".") return null;
+  if (part === "..") {
+    walk.at = dirname(walk.at);
+    return null;
+  }
+  const next = join(walk.at, part);
+  let stats: Stats;
+  try {
+    stats = lstatSync(next);
+  } catch (error) {
+    return `${next}, on the way to ${path}, cannot be inspected: ${message(error)}`;
+  }
+  if (!stats.isSymbolicLink()) {
+    walk.at = next;
+    return null;
+  }
+  walk.followed += 1;
+  if (walk.followed > MAX_LINKS)
+    return `${path} passes through more than ${MAX_LINKS} symbolic links`;
+  return oneLinkProblem(next, walk.at, stats, uid, git) ?? follow(walk, next);
+}
+
+/** Puts the target of `link` at the front of the walk, or says why it cannot be read. */
+function follow(walk: LinkWalk, link: string): string | null {
+  let target: string;
+  try {
+    target = readlinkSync(link);
+  } catch (error) {
+    return `the symbolic link ${link} cannot be read: ${message(error)}`;
+  }
+  walk.parts.unshift(...componentsOf(target));
+  if (isAbsolute(target)) walk.at = sep;
   return null;
 }
 
