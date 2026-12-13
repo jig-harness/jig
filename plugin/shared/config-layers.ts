@@ -132,6 +132,7 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "dispatch.overlap.expedite",
   "dispatch.allowed_providers",
   "repository.base_branch",
+  "repository.icon",
   "issue_tracker.team",
   "issue_tracker.github.repository",
   "issue_tracker.github.project",

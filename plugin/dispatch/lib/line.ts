@@ -74,6 +74,8 @@ export interface RepoLineInput {
   sessions: SessionsReport;
   /** The repository's configured tracker; `null` when its configuration does not read. */
   tracker?: LineRepo["tracker"];
+  /** The repository's visual icon as a bounded base64 `data:` URI; absent when none is found. */
+  icon?: string;
   /** What links its open pull requests to its items; `null` when the tick could not tell. */
   links?: WorkLinks | null;
 }
@@ -576,6 +578,7 @@ function repoOf(
     path: report.path,
     stages: entry?.stages ?? [],
     ...repositoryStartPolicy(report.priorities),
+    ...(input?.icon === undefined ? {} : { icon: input.icon }),
     ...(input?.tracker === undefined ? {} : { tracker: input.tracker }),
     refused: report.refused,
     ...(report.refused === null || report.refusedStep === undefined

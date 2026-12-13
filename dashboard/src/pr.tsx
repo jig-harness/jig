@@ -13,6 +13,7 @@ import type { Clock } from "./view.ts";
 import type { LineSnapshot } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { reconcileNeeds } from "./pr-state.ts";
 import { repoHome, withDerivedLinks } from "./links.ts";
+import { RepoIconImage, repoIconOf } from "./repo-icon.tsx";
 import type { DashboardPr } from "../../plugin/dispatch/lib/dashboard-pr.ts";
 import { prNumber } from "./pr-state.ts";
 
@@ -87,19 +88,47 @@ export function ItemTitle({ title }: { title: string | null }) {
   return title === null ? null : <q className="sm itemTitle">{title}</q>;
 }
 
+/**
+ * Decorative repository icon: an explicit URI, or one resolved from
+ * `StandingSource`. A passed `icon` is final — `null` stays `null`, so a row
+ * whose entry has no icon does not borrow another host's — and the lookup is
+ * only the fallback for callers that know a repository by slug alone.
+ * `host`, where the caller knows it, narrows that lookup to the entries that
+ * host reported.
+ */
+export function RepoIcon({
+  repo,
+  icon,
+  host,
+  size = 16,
+}: {
+  repo: string | null | undefined;
+  icon?: string | null | undefined;
+  host?: string;
+  size?: number;
+}) {
+  const { line } = useContext(StandingSource);
+  const resolved = icon === undefined ? repoIconOf(line, repo, host) : icon;
+  return <RepoIconImage icon={resolved} size={size} />;
+}
+
 export function RepoLink({ repo, url }: { repo: string; url?: string | null }) {
   const base = repoHome(repo, url);
   return base ? (
     <a
-      className="m sm mut"
+      className="repoLink m sm mut"
       href={base}
       target="_blank"
       rel="noreferrer noopener"
     >
-      {repo}
+      <RepoIcon repo={repo} size={15} />
+      <span>{repo}</span>
     </a>
   ) : (
-    <span className="m sm mut">{repo}</span>
+    <span className="repoLink m sm mut">
+      <RepoIcon repo={repo} size={15} />
+      <span>{repo}</span>
+    </span>
   );
 }
 

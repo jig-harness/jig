@@ -284,3 +284,41 @@ criteria:
       - "reports after a remedy compare like windows to check whether its cause stopped recurring"
       - "the audit's own replay supplies current conflict evidence but does not establish that the repository already measures or acts on hotspots"
       - "expected-absent only where neither people nor agents work in parallel; an empty history or a clone with no live events does not establish this"
+
+  - id: repository-icon-present
+    level: lite
+    requires: convention
+    since: next
+    statement: >-
+      The repository carries a square visual icon at a conventional path (or
+      declares `repository.icon` in `.config/jig.yaml`) so multi-repository
+      workspaces, dashboards and exposed pages tell it apart at a glance.
+    observe:
+      - "a small (<= 64 KiB) square SVG or PNG icon exists at a conventional path (`favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`, `icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`, `public/logo.svg`, `logo.png`, or `public/logo.png`), or `.config/jig.yaml` declares `repository.icon` pointing to a valid SVG or PNG inside the repository"
+      - "recommended: pair a light/dark adaptive `favicon.svg` with a square PNG twin (`apple-touch-icon.png`) so both vector-first tools (browsers, Jig's dispatch dashboard and hub) and raster-scanning workspaces auto-detect it"
+      - "where copies also live in framework-specific directories, one file is the source of truth and the other copies are derived or drift-checked under M2"
+    probe:
+      any:
+        - files:
+            - "favicon.svg"
+            - "public/favicon.svg"
+            - "apple-touch-icon.png"
+            - "public/apple-touch-icon.png"
+            - "favicon.png"
+            - "public/favicon.png"
+            - "icon.svg"
+            - "public/icon.svg"
+            - "icon.png"
+            - "public/icon.png"
+            - "logo.svg"
+            - "public/logo.svg"
+            - "logo.png"
+            - "public/logo.png"
+        - grep:
+            files: [".config/jig.yaml"]
+            # The `repository.icon` override, in block style (quoted or bare
+            # key, indented under a top-level `repository:` section, blank
+            # lines allowed) or in one-line flow style. A loose `icon:`
+            # anywhere would both miss these forms and match unrelated
+            # nested `icon` keys.
+            pattern: "^repository:[ \\t]*(\\{[^\\n]*[\"']?icon[\"']?[ \\t]*:|\\r?\\n(?:(?:[ \\t]*\\n)|(?:[ \\t]+[^\\n]*\\n))*?[ \\t]+[\"']?icon[\"']?[ \\t]*:)"
