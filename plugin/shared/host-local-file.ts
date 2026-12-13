@@ -547,7 +547,12 @@ function runGit(
 
 /** Whether Git answered that `dir` lies in no repository. */
 function notARepository(run: SpawnSyncReturns<string>): boolean {
-  return run.status === 128 && /not a git repository/i.test(run.stderr ?? "");
+  return (
+    run.status === 128 &&
+    /not a git repository|gitfile does not point to a valid repository/i.test(
+      run.stderr ?? "",
+    )
+  );
 }
 
 /** Why Git's answer about `realPath` cannot be trusted. */
