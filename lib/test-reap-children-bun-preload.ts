@@ -7,11 +7,16 @@
 // the process alive, and after a test when the last capture is older than
 // that, so a suite of thousands of short tests does not read the process
 // table thousands of times, and a tree that lives longer than the interval is
-// captured while its parent links still exist. A tree orphaned within one
-// interval is never captured; in a `--parallel` worker, which leads its own
-// process group, the reap still finds it by that group. A capture also drops the
-// identities it shows gone, so the record holds what may still be running
-// rather than every process the suite ever started. A preload-scope
+// captured while its parent links still exist. The timer stops a capture
+// interval after a launch, except while a launcher this realm cannot observe
+// can still start a process: a shell a test applied, or a worker it created
+// and has not seen exit, so a tree the shell or worker starts later is
+// captured too, rather than only what the final scan finds under the test
+// process. A tree orphaned within one interval is never captured; in a
+// `--parallel` worker, which leads its own process group, the reap still
+// finds it by that group. A capture also drops the identities it shows gone,
+// so the record holds what may still be running rather than every process
+// the suite ever started. A preload-scope
 // `afterAll` runs once per test process (each `--parallel` worker loads the
 // preloads), including when tests failed. It does not run when the process
 // is killed by a signal (the same residual test-tmpdir-bun-preload.ts
@@ -44,6 +49,8 @@ interface SpawnActivityState {
   liveAsyncChildren: number;
   /** A shell template was applied, whose run this realm cannot observe. */
   shellApplied: boolean;
+  /** Workers this realm created and has not seen exit: their launches bypass it. */
+  liveWorkers: number;
   onActivity: () => void;
 }
 
@@ -65,6 +72,9 @@ function stopSamplerIfIdle(): void {
     // A shell's execution is unobservable here, so its sampler stays until
     // teardown rather than risk missing the descendants it starts.
     activity.shellApplied ||
+    // A live worker's launches are unobservable here, so its sampler runs
+    // until it exits rather than a capture interval after this realm's launch.
+    activity.liveWorkers > 0 ||
     currentMs() - lastLaunch < CAPTURE_INTERVAL_MS
   )
     return;
@@ -98,9 +108,11 @@ const activity: SpawnActivityState = globals[activityKey] ?? {
   hasSpawned: false,
   liveAsyncChildren: 0,
   shellApplied: false,
+  liveWorkers: 0,
   onActivity: ensureSampler,
 };
 activity.shellApplied ??= false;
+activity.liveWorkers ??= 0;
 activity.onActivity = ensureSampler;
 globals[activityKey] = activity;
 
@@ -109,6 +121,32 @@ function noteLaunch(): void {
   activity.hasSpawned = true;
   lastLaunch = currentMs();
   ensureSampler();
+}
+
+/**
+ * Count a worker as live until it exits, so polling outlasts the one
+ * interval a launch in this realm buys and still captures what the worker
+ * starts later. A worker whose exit cannot be observed stays counted, which
+ * keeps polling until teardown: an extra process-table read is the
+ * recoverable mistake, a missed leak is not.
+ */
+function noteWorkerLifetime(worker: object): void {
+  activity.liveWorkers++;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    activity.liveWorkers = Math.max(0, activity.liveWorkers - 1);
+    stopSamplerIfIdle();
+  };
+  const emitter = worker as {
+    once?: (event: string, listener: () => void) => unknown;
+    addEventListener?: (event: string, listener: () => void) => unknown;
+  };
+  if (typeof emitter.once === "function")
+    emitter.once.call(worker, "exit", release);
+  else if (typeof emitter.addEventListener === "function")
+    emitter.addEventListener.call(worker, "exit", release);
 }
 
 function trackAsyncPromise(promise: unknown): void {
@@ -160,10 +198,14 @@ function observeWorker(creator: unknown): unknown {
   return new Proxy(creator as new (...args: unknown[]) => object, {
     construct(target, args) {
       // A worker's own `Bun.spawn` cannot be observed from this realm, so a
-      // created worker starts polling: this realm's captures read the whole
-      // process tree, including what the worker starts.
-      if (!fixtureObserverActive()) noteLaunch();
-      return Reflect.construct(target, args, target);
+      // created worker starts polling before it runs, and is counted as live
+      // while it can still launch: this realm's captures read the whole
+      // process tree, including what the worker starts long afterwards.
+      const observed = !fixtureObserverActive();
+      if (observed) noteLaunch();
+      const worker = Reflect.construct(target, args, target) as object;
+      if (observed) noteWorkerLifetime(worker);
+      return worker;
     },
   });
 }
