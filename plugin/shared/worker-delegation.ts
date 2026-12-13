@@ -22,7 +22,7 @@
  * Usage:
  *   worker-delegation.ts admit --role <role> --dir <root> [--model <resolved>] [--briefs <n>]
  *                        ask `jig worker check` and print the admission
- *   worker-delegation.ts settle --manifest <file> --exit <code> [--brief <path>]...
+ *   worker-delegation.ts settle --manifest <file> --exit <code> --brief <path> [--brief <path>]...
  *                        print which answers to read and which briefs to run natively
  *
  * Exit codes: 0 printed, 2 usage.
@@ -320,6 +320,11 @@ function unreadRun(
       answers: [],
       native: [],
     };
+  if (manifest !== null && manifest.tree_clean !== true)
+    return nativeAll(
+      "the worker run's manifest does not say whether the tree it read stayed clean: run every brief the native way",
+      briefs,
+    );
   if (exit !== 0 && exit !== 1 && exit !== 4)
     return nativeAll(
       `jig worker run exited ${exit}: run every brief the native way`,
@@ -453,7 +458,7 @@ function parseFlags(args: string[], allowed: readonly string[]): Flags {
 
 const USAGE =
   "usage: worker-delegation.ts admit --role <role> --dir <root> [--model <resolved>] [--briefs <n>]\n" +
-  "       worker-delegation.ts settle --manifest <file> --exit <code> [--brief <path>]...";
+  "       worker-delegation.ts settle --manifest <file> --exit <code> --brief <path> [--brief <path>]...";
 
 function required(flags: Flags, flag: string): string {
   const value = flags.values.get(flag);
@@ -487,6 +492,8 @@ function settleCommand(args: string[]): number {
   const flags = parseFlags(args, ["--manifest", "--exit", "--brief"]);
   const path = required(flags, "--manifest");
   const exit = wholeNumber(required(flags, "--exit"), "--exit");
+  if (flags.briefs.length === 0)
+    fail(USAGE_EXIT, "settle needs at least one --brief");
   console.log(formatJson(settle(exit, manifestText(path), flags.briefs)));
   return 0;
 }

@@ -13,7 +13,8 @@ release: minor
 - `shared/worker-delegation.ts` decides whether a skill's read-only passes
   go to a worker role (`admit`, over `jig worker check`) and reads a
   finished `jig worker run` into the answers to read and the briefs to run
-  natively (`settle`).
+  natively (`settle`); a manifest that does not say the tree it read stayed
+  clean runs every brief natively, and `settle` needs the run's briefs.
 
 ### Fixed
 

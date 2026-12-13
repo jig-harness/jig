@@ -71,7 +71,9 @@ implement, open a pull request or arm a drive.
    Run it on the `scout` worker role where the host admits it
    ([scout-workers.md](scout-workers.md)), otherwise use the harness's
    subagent tool with the scout role, briefed with this item; when it is
-   unavailable, do it in this session. Write the paths, one per line, to
+   unavailable, do it in this session. The brief names the fetched base
+   commit and has the scout read that revision, so the checkout it runs in
+   cannot stand in for the base branch. Write the paths, one per line, to
    `.context/scratch/footprint-paths.txt` with the file-writing tool, then
    record them beside the findings without claiming the item:
 

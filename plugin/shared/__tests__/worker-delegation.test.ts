@@ -203,6 +203,27 @@ describe("settle when the run is not read brief by brief", () => {
     expect(settled.answers).toEqual([]);
   });
 
+  test("a manifest that does not say the tree stayed clean runs every brief natively", () => {
+    for (const text of [
+      JSON.stringify({
+        briefs: [{ brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" }],
+      }),
+      manifest(
+        [{ brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" }],
+        null,
+      ),
+      JSON.stringify({
+        tree_clean: "true",
+        briefs: [{ brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" }],
+      }),
+    ]) {
+      const settled = settle(0, text, ["a.md"]);
+      expect(settled.outcome).toBe("native");
+      expect(settled.answers).toEqual([]);
+      expect(settled.native.map((b) => b.brief_path)).toEqual(["a.md"]);
+    }
+  });
+
   test("a refused or broken run, or one with no manifest, runs every brief natively", () => {
     for (const [exit, text] of [
       [3, null],
@@ -236,7 +257,7 @@ describe("command line", () => {
       {
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, JIG_HOME: home },
+        env: { ...process.env, HOME: home, JIG_HOME: home },
       },
     );
     expectSpawnExit(result, 0);
@@ -257,11 +278,33 @@ describe("command line", () => {
       manifest([{ brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" }]),
     );
     const result = Bun.spawnSync(
-      [process.execPath, SCRIPT, "settle", "--manifest", file, "--exit", "0"],
+      [
+        process.execPath,
+        SCRIPT,
+        "settle",
+        "--manifest",
+        file,
+        "--exit",
+        "0",
+        "--brief",
+        "a.md",
+      ],
       { stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(result, 0);
     expect(JSON.parse(result.stdout.toString()).outcome).toBe("answers");
+  });
+
+  test("settle without a brief is a usage error", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-worker-settle-"));
+    scratch.push(dir);
+    const file = join(dir, "manifest.json");
+    writeFileSync(file, manifest([]));
+    const result = Bun.spawnSync(
+      [process.execPath, SCRIPT, "settle", "--manifest", file, "--exit", "0"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(result, 2);
   });
 
   test("an unknown subcommand is a usage error", () => {
