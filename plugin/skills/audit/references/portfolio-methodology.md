@@ -1,5 +1,13 @@
 # Portfolio audit methodology
 
+## Contents
+
+- [1. Freeze a comparable audit basis](#1-freeze-a-comparable-audit-basis)
+- [2. Complete each repository audit](#2-complete-each-repository-audit)
+- [3. Compare shared capabilities](#3-compare-shared-capabilities)
+- [4. Choose the right maintenance home](#4-choose-the-right-maintenance-home)
+- [5. Synthesize one portfolio conclusion](#5-synthesize-one-portfolio-conclusion)
+
 Auditing related repositories one at a time can miss the most expensive
 problems: a policy copied five times and maintained nowhere, a required check
 that only one repo actually requires, or a useful capability trapped inside

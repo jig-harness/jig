@@ -8,7 +8,7 @@ import {
 } from "./settings.ts";
 
 import type { DriveLock } from "./locks.ts";
-import { NO_BACKGROUND_TASKS } from "../pass-command.ts";
+import { NO_BACKGROUND_TASKS, withRepairPassPrompt } from "../pass-command.ts";
 
 import { refreshAccountIdentityBeforeSpawn } from "./identity.ts";
 
@@ -233,10 +233,18 @@ export async function runRepairPass(
   const pr = process.env.DRIVE_PR_TARGET ?? "";
   const round = await repairRound(pr);
   const env = withPassRound(passEnv({ task, detail, ...ci }), round);
+  // Route documented headless repair and backlog-verification passes directly
+  // to compact task prompts (or /jig:fix-ci / /jig:resolve-conflicts) instead
+  // of loading the review-round drive-pr skill solely to branch at section 0.
+  const repairAgent = withRepairPassPrompt(agent, {
+    task,
+    pr,
+    ...(ci.repairSkill === undefined ? {} : { repairSkill: ci.repairSkill }),
+  });
   // Reuse the Claude session argument handling without applying quota
   // accounting to repairs.
-  const prepared = prepareQuotaSpawn(agent, env);
-  reportPreparedQuotaSpawn(agent, prepared);
+  const prepared = prepareQuotaSpawn(repairAgent, env);
+  reportPreparedQuotaSpawn(repairAgent, prepared);
   // Re-checked HERE, after the identity refresh above, not only by the
   // caller before this function was invoked: that refresh is itself an await
   // a mailbox directive can land during, so the caller's own pre-dispatch
@@ -270,7 +278,7 @@ export async function runRepairPass(
   const passStartedAt = Temporal.Now.instant();
   const res = await span("pass", { kind: "repair" }, () =>
     runRoundPass(
-      prepared?.argv ?? agent,
+      prepared?.argv ?? repairAgent,
       { pr, round, session },
       {
         env: prepared?.env ?? env,

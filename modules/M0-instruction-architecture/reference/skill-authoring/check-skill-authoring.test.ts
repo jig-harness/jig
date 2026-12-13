@@ -199,6 +199,18 @@ describe("issue-density", () => {
     expect(counts(skills({ "SKILL.md": skillFile(body) }))).toEqual({});
   });
 
+  test("same-file heading anchors starting with digits are not issue ids", () => {
+    const body = [
+      "## Contents",
+      "",
+      "- [`00-intro.md`](#00-intromd)",
+      "- [`01-part.md`](#01-partmd)",
+      "- [`02-part.md`](#02-partmd)",
+      "- [`03-part.md`](#03-partmd)",
+    ].join("\n");
+    expect(counts(skills({ "SKILL.md": skillFile(`${body}\n`) }))).toEqual({});
+  });
+
   test("the id pattern and the density are options", () => {
     const root = skills({ "SKILL.md": skillFile(`${prose(20)}\nT1 T2 T3\n`) });
     expect(counts(root, "--ids", "\\bT\\d+\\b")).toEqual({

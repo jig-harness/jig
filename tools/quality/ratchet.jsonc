@@ -9,6 +9,10 @@
 // The skill-authoring counter holds each of the plugin's skill files to its
 // own count per rule (M0's skill-authoring check); its script is a support
 // path, so the base is measured with the head's version of it.
+// The skill-body-size counter holds the sum of lines above the 500-line
+// execution-core limit across SKILL.md files (plugin/skills and .claude/skills)
+// so decomposed skills cannot silently grow back; references/ stay outside it
+// because they are loaded on demand.
 // The legacy-time counter holds how often runnable code builds a Date or reads
 // the clock through one (ADR-0018). The browser's code (dashboard, website),
 // the design prototypes, the seeds and the tests stay outside it.
@@ -35,6 +39,12 @@
       "limit": 1000,
       "files": "\\.(ts|tsx|js|jsx|mjs|cjs|css|astro|html|sh)$",
       "exclude": "(^|/)(vendor|node_modules|dist|fixtures|seeds|_?generated)/|\\.generated\\.[^/]+$"
+    },
+    {
+      "name": "skill-body-size",
+      "format": "file-lines",
+      "limit": 500,
+      "files": "^(plugin|\\.claude)/skills/[^/]+/SKILL\\.md$"
     },
     {
       "name": "biome",

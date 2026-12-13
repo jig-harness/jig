@@ -17,7 +17,11 @@ common case, and the only one an interactive invocation ever sees — means an
 ordinary review round: ignore this section entirely and start at § 1.
 
 When set, the variable names the work the driver dispatched. Its companion
-`$DRIVE_PR_ROUND_TASK_DETAIL` carries the specifics.
+`$DRIVE_PR_ROUND_TASK_DETAIL` carries the specifics. Documented headless
+passes for these tasks are routed directly to compact task prompts (or to
+`/jig:fix-ci` / `/jig:resolve-conflicts` plus a pass footer) rather than
+loading `drive-pr/SKILL.md` up front, and consult this section only for edge
+cases or the `ci-diagnose` receipt contract.
 
 | `$DRIVE_PR_ROUND_TASK` | `…_DETAIL` | What this round is |
 |---|---|---|
