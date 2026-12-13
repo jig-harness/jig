@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useContext } from "react";
 import { Clock, GitBranch, UserRound } from "lucide-react";
 import type { FilterResults, Oldest } from "./facet-results.ts";
 import {
@@ -12,6 +12,8 @@ import {
 } from "./facets.ts";
 import { safeHref } from "./host-stamp.tsx";
 import { Glyph } from "./icon-word.tsx";
+import { RepoIcon, StandingSource } from "./pr.tsx";
+import { repoIconOf } from "./repo-icon.tsx";
 import {
   ACT_ICONS,
   GROUP_ICONS,
@@ -113,6 +115,7 @@ function FacetSelect({
 
 function FacetRow(props: RowProps) {
   const { facet, options, selected, setSelected } = props;
+  const { line } = useContext(StandingSource);
   return (
     <div className={`facetRow facet-${facet}`} data-facet={facet}>
       <fieldset className="facetDesktop">
@@ -126,6 +129,8 @@ function FacetRow(props: RowProps) {
             </span>
             {options.map(({ value, count }) => {
               const of = icon(facet, value);
+              const repoIcon =
+                facet === "repo" ? repoIconOf(line, value) : null;
               return (
                 <button
                   className="facetChip"
@@ -134,7 +139,11 @@ function FacetRow(props: RowProps) {
                   aria-pressed={selected.includes(value)}
                   onClick={() => setSelected(toggled(selected, value))}
                 >
-                  <Glyph of={of} size={16} />
+                  {repoIcon === null ? (
+                    <Glyph of={of} size={16} />
+                  ) : (
+                    <RepoIcon repo={value} icon={repoIcon} size={16} />
+                  )}
                   <span>{of.word}</span> <span className="m">{count}</span>
                 </button>
               );

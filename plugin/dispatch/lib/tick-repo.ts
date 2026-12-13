@@ -48,6 +48,7 @@ import {
   tagPrefixOf,
 } from "./release-needs.ts";
 import { readFailureOf } from "./read-failures.ts";
+import { resolveRepoIcon } from "../../shared/repo-icon.ts";
 import { keptRedBases, redBases } from "./red-base.ts";
 import { baseHeads } from "./sources/base-heads.ts";
 import { planObserved } from "./tick-plan.ts";
@@ -264,11 +265,13 @@ export async function observeOpenedTurn(
     }
   }
   // Observations belong to the tick even when a later phase fails.
+  const icon = resolveRepoIcon(opened.repo.path, opened.values);
   context.lineInputs.set(path, {
     ...lineInputOf(observation.drives, forge, tracked, sessions, {
       slug: opened.repo.slug,
       branchPattern: branchPattern(opened.values),
     }),
+    ...(icon === undefined ? {} : { icon }),
     finalParks,
   });
   return { turn, opened, observation };

@@ -71,6 +71,9 @@ export interface ActiveReservation {
   settled: boolean;
 }
 
+/** Placeholder replaced with the prompt immediately before the worker starts. */
+const WORKER_PROMPT_TOKEN = "__JIG_WORKER_PROMPT__";
+
 /**
  * Give back an unspawned spend reservation or settle a spawned-but-unsettled
  * reservation as `unknown` so an interrupted/crashed run never permanently
@@ -121,6 +124,8 @@ export interface BriefExecutionInput {
   activeWorktrees: Set<string>;
   activeReservations: Set<ActiveReservation>;
   removeWorktree: (worktreePath: string) => Promise<boolean>;
+  prepareLaunch?: typeof prepareWorkerLaunch;
+  createWorktree?: typeof createPatchWorktree;
 }
 
 export interface BriefExecutionOutcome {
@@ -516,7 +521,6 @@ async function spawnAndCollectBrief(params: {
     Awaited<ReturnType<typeof prepareWorkerLaunch>>,
     { ok: true }
   >["value"];
-  stdin: string | undefined;
   execCwd: string;
   worktree: EphemeralWorktree | null;
   reservation: ActiveReservation | null;
@@ -530,7 +534,6 @@ async function spawnAndCollectBrief(params: {
   const {
     input,
     prepared,
-    stdin,
     execCwd,
     worktree,
     reservation,
@@ -545,13 +548,24 @@ async function spawnAndCollectBrief(params: {
   const secrets = prepared.secrets;
 
   const stderrRedactor = new StageStream([...secrets]);
-  const fullArgv = [...deadlinePrefix(timeoutMs), ...prepared.argv];
   if (reservation !== null) reservation.spawned = true;
   const spawnStart = currentMs();
+  const prompt = buildWorkerPrompt({
+    mode,
+    tools: input.tools,
+    timeoutMs,
+    startedMs: spawnStart,
+    briefText: input.briefText,
+  });
+  const promptInArgv = prepared.argv.includes(WORKER_PROMPT_TOKEN);
+  const argv = promptInArgv
+    ? prepared.argv.map((arg) => (arg === WORKER_PROMPT_TOKEN ? prompt : arg))
+    : prepared.argv;
+  const fullArgv = [...deadlinePrefix(timeoutMs), ...argv];
   const ran = await run(fullArgv, {
     cwd: execCwd,
     env: prepared.env,
-    ...(stdin === undefined ? {} : { stdin }),
+    ...(promptInArgv ? {} : { stdin: prompt }),
     timeoutSec: timeoutMs / 1000,
     signal: abortSignal,
     reapGroup: true,
@@ -654,9 +668,10 @@ function makeAbortedOutcome(
   account: MachineAccount,
   outboxMd: string,
   wallStart: number,
+  secrets: readonly string[] = [],
 ): BriefExecutionOutcome {
   const error = "worker interrupted by parent signal";
-  writeOutboxMarkdown(outboxMd, `Worker timed out: ${error}`, []);
+  writeOutboxMarkdown(outboxMd, `Worker timed out: ${error}`, secrets);
   return {
     result: {
       ...baseResult,
@@ -665,7 +680,7 @@ function makeAbortedOutcome(
       error,
     },
     account,
-    secrets: [],
+    secrets,
     worktreeRemoved: true,
   };
 }
@@ -689,12 +704,11 @@ async function placeBriefCwd(
     };
   }
   const wtPath = join(input.runDir, "worktrees", input.briefId);
-  const created = await createPatchWorktree(
-    input.repoRoot,
-    input.targetDir,
-    wtPath,
-  );
+  const createWorktree = input.createWorktree ?? createPatchWorktree;
+  const created = await createWorktree(input.repoRoot, input.targetDir, wtPath);
   if (!created.ok) {
+    const cleaned = created.failure.code !== "worktree-cleanup-failed";
+    if (!cleaned) input.activeWorktrees.add(wtPath);
     writeOutboxMarkdown(
       outboxMd,
       `Worker failed: ${created.failure.reason}`,
@@ -710,13 +724,35 @@ async function placeBriefCwd(
         },
         account: input.account,
         secrets: [],
-        worktreeRemoved: true,
+        worktreeRemoved: cleaned,
       },
     };
   }
   state.worktree = created.value;
   input.activeWorktrees.add(created.value.path);
   return { cwd: created.value.cwd };
+}
+
+function prepareBriefLaunch(
+  input: BriefExecutionInput,
+  argv: string[],
+  cwd: string,
+) {
+  const fn = input.prepareLaunch ?? prepareWorkerLaunch;
+  return fn({
+    account: input.account,
+    machine: input.machine,
+    mode: input.mode,
+    tools: input.tools,
+    argv,
+    cwd,
+    repoRoot: input.repoRoot,
+    ...(input.dispatchRoot === undefined
+      ? {}
+      : { dispatchRoot: input.dispatchRoot }),
+    briefConfigDir: join(input.runDir, "harness-config", input.briefId),
+    ...(input.baseEnv === undefined ? {} : { baseEnv: input.baseEnv }),
+  });
 }
 
 async function runBriefLifecycle(
@@ -775,13 +811,6 @@ async function runBriefLifecycle(
     return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
   }
 
-  const prompt = buildWorkerPrompt({
-    mode: input.mode,
-    tools: input.tools,
-    timeoutMs: input.timeoutMs,
-    startedMs: currentMs(),
-    briefText: input.briefText,
-  });
   const command = buildHarnessCommand({
     vendor: input.account.vendor,
     mode: input.mode,
@@ -789,23 +818,12 @@ async function runBriefLifecycle(
     model: configuredModel,
     effort: input.roleConfig.effort ?? null,
     title: `jig worker ${input.role} ${input.briefId}`,
-    prompt,
+    prompt: WORKER_PROMPT_TOKEN,
   });
-  const prepared = await prepareWorkerLaunch({
-    account: input.account,
-    machine: input.machine,
-    mode: input.mode,
-    tools: input.tools,
-    argv: command.argv,
-    cwd: execCwd,
-    repoRoot: input.repoRoot,
-    ...(input.dispatchRoot === undefined
-      ? {}
-      : { dispatchRoot: input.dispatchRoot }),
-    briefConfigDir: join(input.runDir, "harness-config", input.briefId),
-    ...(input.baseEnv === undefined ? {} : { baseEnv: input.baseEnv }),
-  });
+  const prepared = await prepareBriefLaunch(input, command.argv, execCwd);
   if (!prepared.ok) {
+    if (input.abortSignal.aborted)
+      return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
     const code: RefusalCode =
       prepared.failure.code === "launch-failed"
         ? "provider-held"
@@ -820,16 +838,21 @@ async function runBriefLifecycle(
     );
   }
 
-  if (input.abortSignal.aborted) {
-    return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
-  }
-
   state.secrets = prepared.value.secrets;
   state.stopForwarder = prepared.value.stop;
+
+  if (input.abortSignal.aborted) {
+    return makeAbortedOutcome(
+      baseResult,
+      input.account,
+      outboxMd,
+      wallStart,
+      state.secrets,
+    );
+  }
   return spawnAndCollectBrief({
     input,
     prepared: prepared.value,
-    stdin: command.stdin,
     execCwd,
     worktree: state.worktree,
     reservation: state.reservation,
@@ -915,6 +938,6 @@ export async function executeBrief(
       account: input.account,
       secrets: state.secrets,
     }),
-    worktreeRemoved,
+    worktreeRemoved: worktreeRemoved && (outcome?.worktreeRemoved ?? true),
   };
 }

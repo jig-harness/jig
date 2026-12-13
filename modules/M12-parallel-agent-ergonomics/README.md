@@ -49,7 +49,10 @@ up front.
 > that **fails closed**, while free-text notes only advise; a repository
 > working in parallel **measures where its merges conflict**, and removes
 > each [conflict hotspot](../../GLOSSARY.md) at its cause or records why it
-> keeps it.
+> keeps it; and each repository carries a **visual icon** at a conventional
+> location (a square vector mark with a raster twin) so multi-repository
+> workspaces, dashboards and exposed pages tell repositories apart at a glance,
+> with any additional copies derived or drift-checked from that one source.
 
 Everything below is one tool-independent statement made mechanical; the
 per-ecosystem wiring lives in [mappings.md](mappings.md).
@@ -229,6 +232,24 @@ per-ecosystem wiring lives in [mappings.md](mappings.md).
     finding whose class is its cause, so a cause that recurs across files
     escalates to one tracker issue.
 
+11. **Repository visual icon** — when a person runs agents across several
+    repositories at once in a multi-repository workspace or watches them in a
+    shared dispatch dashboard, every repository under the same forge
+    organisation falls back to the organisation's avatar unless the
+    repository carries an icon of its own. Give each repository a small,
+    square, self-contained icon — a vector (ideally light/dark adaptive)
+    paired with a raster twin, at the repository root or wherever the
+    repository's exposed pages already keep their favicon — so browsers,
+    workspaces and dashboards tell it apart without per-tool setup. When a
+    repository also places copies in framework-specific directories (a docs
+    site, a dashboard build, an app bundle), keep one file as the source of
+    truth and derive or drift-check the other copies under
+    [M2](../M2-generated-artifact-freshness/README.md) rather than editing
+    duplicates by hand. Which paths each tool discovers, the size bound a
+    dashboard enforces and the non-standard-location overrides are
+    tool-specific: [mappings.md](mappings.md#repository-visual-icons) holds
+    them.
+
 The whole copyable model — all its rules in one place, ready to drop into a docs
 tree — is [`templates/WORKTREE-ERGONOMICS.md`](templates/WORKTREE-ERGONOMICS.md).
 The branch-discipline block is written to be **imported into an agent instruction
@@ -269,7 +290,9 @@ can tighten a repository declaration and cannot widen it.
   of its own, not as an edit to the changelog or the version; and the gate
   commands name a quiet invocation for agents (a reporter flag or a script),
   with the rule that no filter in a pipe stands between a gate and its exit
-  status.
+  status; and the repository carries a visual icon at a conventional path (or
+  declares `repository.icon`) so multi-repository tools and dashboards tell it
+  apart at a glance.
 - **Standard** — deterministic per-worktree port allocation is **scripted**
   (mechanical, not eyeballed); the cross-worktree heavy-run lock is **scripted
   with a CI bypass**, one run at a time or admitted by the machine's load; and worktree create/remove hooks are wired so the port slot
@@ -338,6 +361,11 @@ can tighten a repository declaration and cannot widen it.
     ([mappings.md](mappings.md#measuring-merge-conflicts)), retain its coverage
     statement, and record a remedy or a keep decision for every hotspot.
     Rerun it over comparable windows after a remedy lands.
+11. Add a square repository icon (`favicon.svg` and a PNG twin
+    `apple-touch-icon.png`) at the repository root or under `public/` (or set
+    `repository.icon` in `.config/jig.yaml` when the mark lives elsewhere).
+    When another directory needs a copy, derive or drift-check it under
+    [M2](../M2-generated-artifact-freshness/README.md).
 
 ## Status
 

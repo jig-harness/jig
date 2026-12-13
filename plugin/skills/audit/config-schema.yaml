@@ -14,6 +14,7 @@
 #               path:    relative to the repository root unless absolute
 #   values    enum: the allowed values, also in a nested type spec of an
 #             enum (a list's `items`); integer: words allowed besides a number
+#   one_of    nested type spec: alternatives, one of which must accept the value
 #   min       integer, number: the least allowed number
 #   max       integer, number: the greatest allowed number
 #   excluded  integer: whole numbers inside min..max that are refused
@@ -116,13 +117,13 @@ machine_fields:
     since: 0.411.0
   workers.default_timeout:
     type: string
-    pattern: "^\\d+[smh]$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     default: "240s"
     read_by: [dispatch]
     since: 0.411.0
   workers.ttl:
     type: string
-    pattern: "^\\d+[smh]$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     default: "24h"
     read_by: [dispatch]
     since: 0.411.0
@@ -138,7 +139,9 @@ machine_fields:
           nonempty: true
         model: string
         effort: string
-        timeout: string
+        timeout:
+          type: string
+          pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
         max_concurrency: integer
       optional: [account, accounts, model, effort, timeout, max_concurrency]
     read_by: [dispatch]
@@ -297,7 +300,7 @@ fields:
     since: 0.105.0
   dispatch.stalled_after:
     type: string
-    pattern: "^\\d+\\s*[smh]$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.114.0
@@ -321,7 +324,7 @@ fields:
     since: 0.373.0
   dispatch.red_base_window:
     type: string
-    pattern: "^\\d+\\s*[smh]$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.373.0
@@ -339,7 +342,7 @@ fields:
     since: 0.299.0
   dispatch.blocked_after:
     type: string
-    pattern: "^\\d+\\s*[smh]$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.114.0
@@ -366,7 +369,13 @@ fields:
   dispatch.overlap.patience:
     type: map
     keys: [urgent, high, medium, low, none]
-    values_type: any
+    values_type:
+      one_of:
+        - type: string
+          pattern: "^\\s*(?:0+\\s*[smhd]?|0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s))\\s*$"
+        - type: integer
+          min: 0
+          max: 0
     read_by: [dispatch]
     repository_only: true
     since: 0.283.0
@@ -402,13 +411,13 @@ fields:
     since: 0.283.0
   dispatch.overlap.quiet_after:
     type: string
-    pattern: "^\\s*0*(?:(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.283.0
   dispatch.overlap.bound_patience:
     type: string
-    pattern: "^\\s*0*(?:(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.283.0
@@ -422,25 +431,25 @@ fields:
     since: 0.349.0
   dispatch.pickup_within:
     type: string
-    pattern: "^\\s*0*(?:(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.117.0
   dispatch.pickup_deadline:
     type: string
-    pattern: "^\\s*0*(?:(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.182.0
   dispatch.followup_within:
     type: string
-    pattern: "^\\s*0*(?:(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.117.0
   dispatch.followup_stale_after:
     type: string
-    pattern: "^\\s*0*(?:(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.149.0
@@ -453,7 +462,7 @@ fields:
     since: 0.319.0
   dispatch.notices_linger:
     type: string
-    pattern: "^\\s*(?:0+\\s*[smh]|0*(?:(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s))\\s*$"
+    pattern: "^\\s*(?:0+\\s*[smhd]|0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s))\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.142.0
@@ -465,7 +474,7 @@ fields:
     since: 0.149.0
   dispatch.renotify_after:
     type: string
-    pattern: "^\\s*(?:0+\\s*[smh]|0*(?:(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s))\\s*$"
+    pattern: "^\\s*(?:0+\\s*[smhd]|0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s))\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.149.0
@@ -536,7 +545,7 @@ fields:
     since: 0.138.0
   dispatch.adopt.within:
     type: string
-    pattern: "^\\s*0*(?:(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
     read_by: [dispatch]
     repository_only: true
     since: 0.138.0
@@ -761,6 +770,19 @@ fields:
     default: origin
     read_by: [drive-pr, do-item, fix-ci, resolve-conflicts, work-batch, file-issue, reflect, gc, jig]
     since: 0.94.0
+
+  repository.icon:
+    type: path
+    exists: expected
+    # A repository-relative SVG or PNG file: no absolute path, no `~`, no
+    # `..` segment, an `.svg` or `.png` suffix — the contract the dispatcher's
+    # icon reader enforces, so the fit check reports a value the reader would
+    # silently ignore.
+    pattern: "^(?![~/])(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n]+\\.(?:svg|png)$"
+    file: true
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.413.0
 
   pull_requests.stacking:
     type: enum

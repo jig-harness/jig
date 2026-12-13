@@ -21,6 +21,8 @@ gc:
     - ../../orca/workspaces/jig
     - .claude/worktrees # Claude Code's isolated subagent worktrees, inside the clone
 dispatch:
+  # The factory identity: issues assigned to this login are pickups, and handing an issue to the factory assigns it here.
+  identity: liqweed
   allowed_providers: [anthropic, openai, melious, opencode-go, openscale]
   # `openscale` is the machine file's profile name (one protocol per name) and is
   # permitted only for accounts with zero data retention enabled in OpenScale's

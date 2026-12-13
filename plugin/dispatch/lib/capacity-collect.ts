@@ -10,9 +10,12 @@
  * leaves the machine. A quota reading is what a program already recorded
  * in its own session files here. A harness with no `telemetry`, or whose
  * sessions are not in files, leaves its account's tokens unread and says
- * so (`telemetryGap`), never zero by mistake.
+ * so (`telemetryGap`), never zero by mistake. It reads the `jig worker`
+ * telemetry file beside the dispatcher's state directory into the report's
+ * worker section (`capacity-workers.ts`).
  */
 import { realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type {
   CapacitySnapshot,
   StandingWall,
@@ -30,6 +33,11 @@ import {
   type ReviewRow,
 } from "./capacity-core.ts";
 import { listSessionFiles, readSessions } from "./capacity-sessions.ts";
+import {
+  readWorkerTelemetry,
+  summarizeWorkers,
+  workerTelemetryPath,
+} from "./capacity-workers.ts";
 import { readState, readTicks } from "./capacity-state.ts";
 import { type UnreadItem, UnreadLog } from "./capacity-unread.ts";
 import {
@@ -57,6 +65,8 @@ export interface CapacityOptions {
   reviewDatabases?: readonly string[];
   /** The dispatcher's state directory. */
   root?: string;
+  /** The `jig worker` state directory; by default `workers` beside the dispatcher's state directory. */
+  workersDir?: string;
   /** The machine file as read; read from its place when absent. */
   machine?: MachineConfig | null;
   nowMs?: number;
@@ -234,6 +244,14 @@ export function collectCapacity(
     usageOf(accounts, names, root, window, nowMs),
   );
   if (!usage.ok) return usage;
+  const workerFile = workerTelemetryPath(
+    options.workersDir ?? join(dirname(root), "workers"),
+  );
+  const workerRead = readWorkerTelemetry(workerFile, window, names, (cause) =>
+    unread.worker(workerFile, cause),
+  );
+  if (workerRead.file === "unreadable")
+    unread.worker(workerFile, workerRead.cause);
   const snapshot = buildCapacitySnapshot({
     window,
     nowMs,
@@ -256,5 +274,8 @@ export function collectCapacity(
     reviewSources: reviews.value.sources,
     unread: unread.counts,
   });
-  return validateSnapshot(snapshot);
+  const workers = summarizeWorkers(workerRead);
+  return validateSnapshot(
+    workers === undefined ? snapshot : { ...snapshot, workers },
+  );
 }

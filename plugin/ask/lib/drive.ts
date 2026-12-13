@@ -1,20 +1,9 @@
 import { readsBaseHead } from "../../dispatch/lib/sources/ledger-stop-evidence.ts";
 import { derivedNext } from "../../dispatch/lib/next-owner.ts";
 /**
- * The `drive` station of a pull request: who drives it, the state of its
- * drive, what that waits on and how its last launch ended, from the records
- * the drive and the dispatcher keep. The pull request and its comments are
- * read once, and the comments shared by the drive ledger, the launch claims,
- * the merge-ready announcements and the answers. The ledger's stop is placed
- * by the dispatcher's own classifier (`dispatch/lib/sources/ledgers.ts`),
- * with the exit named from the drive's terminal-state registry, so a drive's
- * state means here what it means to the tick.
- *
- * Here, this machine's launch records name the account, the session and
- * whether the process runs; elsewhere the forge's launch claims say which
- * host holds a launch and how the last one ended. A drive nobody dispatched
- * is read from its listing in a checkout, with the doctor's verdict and its
- * recovery command, printed and never run.
+ * The drive station shares a pull request's comments across the ledger,
+ * launch claims, merge-ready announcements and answers. It uses the same
+ * stop classifier as the dispatcher and reports local and remote launches.
  */
 import {
   DRIVE_EXIT,
@@ -85,6 +74,7 @@ import { busyHolderNeed } from "./line-needs.ts";
 import { personAct } from "./waiting.ts";
 import { lineParkOf, parkedWait } from "./park-wait.ts";
 import {
+  type ParkContext,
   parkReading,
   readParkAnswers,
   parkAnswerEntries,
@@ -96,6 +86,7 @@ import { keptAnswerEntries } from "./kept-answers.ts";
 import {
   type CommentFields,
   commentFields,
+  commentTrust,
   type PullDoc,
   readBranchHead,
   readComments,
@@ -132,7 +123,6 @@ import {
 import type { LogRow } from "../../dispatch/lib/log.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 
-/** What the drive's reads found. */
 interface DriveReads {
   keptAnswers: ThreadEntry[];
   parks: ParkAnswers | null;
@@ -677,11 +667,11 @@ function rawComment(c: CommentFields): Record<string, unknown> {
 
 /** The comments of the pull request, read once and shared by every record the answer reads from them. */
 async function commentsOf(
-  ctx: AskContext,
+  ctx: ParkContext,
   pr: number,
 ): Promise<{ raw: unknown[] | null; comments: CommentFields[] | null }> {
-  const { reading, address } = ctx;
-  const listed = await readComments(reading, address.repo, pr, ctx.login);
+  const { reading, address, login, trust } = ctx;
+  const listed = await readComments(reading, address.repo, pr, login, trust);
   for (const record of [
     "drive-ledger",
     "dispatch-launch-claim",
@@ -701,10 +691,7 @@ async function commentsOf(
   };
 }
 
-/**
- * What one reading of a drive found, beside its answer: for `jig send`,
- * which checks a request against the same records before it writes.
- */
+/** The answer and the records that `jig send` checks before writing. */
 export interface DriveReading {
   parks: ParkAnswers | null;
   answer: StationAnswer;
@@ -729,6 +716,18 @@ export interface DriveReading {
 /** The operator action for a spent initial arm. */
 export function armRecovery(hold: string, address: string): string {
   return `${hold}. After fixing the launch problem, run jig send ${address} rearm to request another attempt at this head`;
+}
+
+async function readHistory(
+  ctx: ParkContext,
+  ledger: Ledger | null,
+  reads: DriveReads,
+) {
+  const pr = reads.pull.number;
+  const raw = reads.rawComments;
+  if (ledger !== null)
+    reads.parks = await readParkAnswers(ctx, pr, ledger, raw);
+  reads.keptAnswers = await keptAnswerEntries(ctx, pr, ledger, raw);
 }
 
 /** The `drive` station's answer. */
@@ -758,7 +757,8 @@ export async function readDrive(
     };
   const { doc } = pull;
   const pr = doc.number;
-  const { raw, comments } = await commentsOf(ctx, pr);
+  const reader = { ...ctx, trust: commentTrust(ctx.reading, ctx.address.repo) };
+  const { raw, comments } = await commentsOf(reader, pr);
   const local = await dispatcherReads(
     ctx,
     (r) => isDrive(r.record) && r.record.pr === pr,
@@ -788,8 +788,8 @@ export async function readDrive(
   const claimAuthorityUnreadable = launchClaimUnverified(reads);
   const coordination = claimAuthorityUnreadable ? UNVERIFIED_CLAIM : ledger;
   const read = typeof coordination === "string" ? null : coordination;
-  if (read !== null) reads.parks = await readParkAnswers(ctx, pr, read, raw);
-  reads.keptAnswers = await keptAnswerEntries(ctx, pr, read, raw);
+  // Label commands need the lock and ledger. Leave time for worktree identity.
+  if (mode === "diagnose") await readHistory(reader, read, reads);
   const { state, detail } = pull.read
     ? stateOf(coordination, doc, reads.row)
     : {

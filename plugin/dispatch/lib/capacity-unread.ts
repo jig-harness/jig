@@ -10,7 +10,8 @@ import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
 export type UnreadKind = keyof CapacitySnapshot["unread"];
 
 export interface UnreadItem {
-  kind: UnreadKind;
+  /** `workerTelemetry` for the worker telemetry file or a line of it, which the report's worker section counts, not `unread`. */
+  kind: UnreadKind | "workerTelemetry";
   path: string;
   cause: string;
 }
@@ -30,6 +31,10 @@ export class UnreadLog {
   add(kind: UnreadKind, path: string, cause: string): void {
     this.counts[kind]++;
     this.onUnread({ kind, path, cause });
+  }
+  /** Hand on what the worker telemetry left out, without counting it here. */
+  worker(path: string, cause: string): void {
+    this.onUnread({ kind: "workerTelemetry", path, cause });
   }
 }
 

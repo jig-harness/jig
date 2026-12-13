@@ -4,7 +4,8 @@
  * and fake credential commands. Covers parallel `ro`/`patch`, `inplace`,
  * gitignored-safe `tree_clean`, worktree teardown on success/error/timeout,
  * process-group teardown, env stripping & redaction, `blocked` (exit 4),
- * telemetry schema, `pass_usage` best-effort write, and TTL auto-reaping.
+ * telemetry schema, `pass_usage` best-effort write, TTL auto-reaping, and the
+ * resolved per-brief timeout stated as the prompt's closing deadline line.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
@@ -23,6 +24,7 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { passUsageOf } from "../../dispatch/lib/pass-usage.ts";
 import { closeStateDb, stateDb } from "../../dispatch/lib/state.ts";
+import { pluginVersion } from "../../shared/plugin-version.ts";
 import { currentMs } from "../../shared/time.ts";
 import { KEEP_MARKER } from "../reaper.ts";
 import type {
@@ -177,7 +179,7 @@ printf '{"type":"text","sessionID":"ses_1234567890","part":{"text":"OpenCode che
 printf '{"type":"step_finish","sessionID":"ses_1234567890","part":{"cost":0.012,"tokens":{"input":80,"output":30,"reasoning":5,"cache":{"read":200,"write":10}}}}\\n'
 `;
 
-interface HarnessFixture {
+export interface HarnessFixture {
   dir: string;
   home: string;
   jigHome: string;
@@ -188,7 +190,7 @@ interface HarnessFixture {
   baseEnv: Record<string, string>;
 }
 
-function createFixture(
+export function createFixture(
   options: { jigYaml?: string; credScript?: string } = {},
 ): HarnessFixture {
   const dir = makeTempDir();
@@ -257,6 +259,9 @@ workers:
       account: sub-codex
     oc_scout:
       account: router-oc
+    timed_scout:
+      account: router-claude
+      timeout: 90s
 `,
   );
 
@@ -290,7 +295,7 @@ workers:
   return { dir, home, jigHome, binDir, logDir, repo, stateDir, baseEnv };
 }
 
-function runJig(
+export function runJig(
   fx: HarnessFixture,
   args: string[],
   envOverrides: Record<string, string> = {},
@@ -306,7 +311,7 @@ function runJig(
   );
 }
 
-function writeBrief(dir: string, name: string, text: string): string {
+export function writeBrief(dir: string, name: string, text: string): string {
   const path = join(dir, name);
   writeFileSync(path, text);
   return path;
@@ -466,7 +471,7 @@ describe("jig worker run end-to-end", () => {
     });
     expect(typeof telemetryLines[0]?.run_wall_ms).toBe("number");
 
-    // Verify best-effort pass_usage row was recorded into existing state.sqlite.
+    // Verify best-effort pass_usage row uses canonical HarnessName and plugin release.
     const usageRow = passUsageOf(
       `worker:${manifest.run_id}:${first.id}`,
       dispatchRoot,
@@ -474,7 +479,43 @@ describe("jig worker run end-to-end", () => {
     closeStateDb(dispatchRoot);
     expect(usageRow).not.toBeNull();
     expect(usageRow?.stage).toBe("worker:scout");
+    expect(usageRow?.harness).toBe("claude");
+    expect(usageRow?.release).toBe(pluginVersion());
+    expect(usageRow?.release).toMatch(/^\d+\.\d+\.\d+/);
     expect(usageRow?.costMicros).toBe(25_000);
+  });
+
+  test("accepts day-unit --timeout up to 24d, rejects 25d/0d, and avoids doubling leading 01- brief prefixes", () => {
+    const fx = createFixture();
+    const b = writeBrief(fx.dir, "01-smoke.md", "Inspect a.ts");
+    const run = runJig(fx, [
+      "worker",
+      "run",
+      "--role",
+      "scout",
+      "--timeout",
+      "24d",
+      "--brief",
+      b,
+    ]);
+    expectSpawnExit(run, 0, "ro with --timeout 24d and 01- brief");
+    const manifest = JSON.parse(run.stdout.toString()) as WorkerManifest;
+    expect(manifest.briefs[0]?.id).toBe("01-smoke");
+
+    for (const invalidTimeout of ["25d", "0d"]) {
+      const bad = runJig(fx, [
+        "worker",
+        "run",
+        "--role",
+        "scout",
+        "--timeout",
+        invalidTimeout,
+        "--brief",
+        b,
+      ]);
+      expectSpawnExit(bad, 2, `ro with invalid --timeout ${invalidTimeout}`);
+      expect(bad.stderr.toString()).toContain("at most 24d");
+    }
   });
 
   test("gitignored-safe tree_clean: ignores gitignored cache writes while catching real mutations", () => {

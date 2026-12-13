@@ -499,10 +499,10 @@ function listEntryFindings(
   if (
     typeof field.items === "object" &&
     "fields" in field.items &&
+    field.items.fields !== undefined &&
     isRecord(entry)
   ) {
-    const { fields } = field.items;
-    return Object.entries(fields).flatMap(([key, spec]) => {
+    return Object.entries(field.items.fields).flatMap(([key, spec]) => {
       const type = typeof spec === "string" ? spec : spec.type;
       const at = `${field.path}[${i}].${key}`;
       if (type === "command") return commandFindings(at, entry[key], root);
