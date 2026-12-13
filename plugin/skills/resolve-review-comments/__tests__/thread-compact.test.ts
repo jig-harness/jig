@@ -102,6 +102,16 @@ describe("stripBotBoilerplate", () => {
     expect(cleaned).toContain("one\n\n\ntwo");
   });
 
+  test("keeps a matching block that is the only place its finding is stated", () => {
+    const only =
+      "<details><summary>Walkthrough</summary>The migration deletes existing rows.</details>";
+    expect(stripBotBoilerplate(only, true)).toBe(only);
+    // A hidden marker outside the block is not content: the finding is still
+    // the block's own, so the comment stays.
+    const marked = `<!-- ai-review-inline -->\n${only}`;
+    expect(stripBotBoilerplate(marked, true)).toBe(marked);
+  });
+
   test("preserves human comments verbatim and keeps hidden HTML markers", () => {
     const humanBody =
       "Please keep this.\n<details><summary>🤖 Prompt for AI Agents</summary>verbatim</details>";

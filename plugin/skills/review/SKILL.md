@@ -144,6 +144,14 @@ environment assignments:
   and stops, naming that requirement, on an older git. Each git call runs
   alone and its exit status is checked; any failure discards the diff and
   stops the review.
+- The effective diff is bounded: a lockfile, bundle or generated output is
+  left out of it, and a file whose patch would pass the byte cap is
+  represented by a stat line, both named in a `# ` footer after the last
+  patch. The complete diff is written beside it, holding every touched
+  path's patch, and each brief names its path, so a lens reads the omitted
+  file's lines there rather than reviewing the change as if it had none.
+  Selecting lenses reads the complete diff, so a line trigger on a path the
+  bounded diff leaves out still runs its lens.
 
 Set up once per review:
 

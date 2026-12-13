@@ -290,6 +290,7 @@ describe("lensBrief prefix stability", () => {
       touched: ["/repo/src/a.ts"],
       instructions: ["/base/AGENTS.md"],
       diff: "diff --git a/src/a.ts b/src/a.ts\n+const x = 1;\n",
+      completeDiff: "/session/full.diff",
       earlier: "Tier 1: clean",
     };
     const a = lensBrief({

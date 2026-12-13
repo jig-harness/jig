@@ -222,7 +222,10 @@ paginated:
   construct uncertain.
 - `--raw-bodies` turns off the stripping of collapsible bot walkthroughs and
   duplicated AI-agent prompt blocks that both the full and the resolved stream
-  apply to bot-authored comments by default. Set it when a stripped body
+  apply to bot-authored comments by default. A block is stripped only when the
+  comment still states something outside it, and one holding a severity token,
+  a category, a suggestion or a fence is kept, so the default stream never
+  returns a bot comment emptied of its finding. Set it when a stripped body
   cannot establish the finding or the prior decision the reader needs.
   It is supported wherever the stream is: the reversal check in the
   [triage rubric](references/triage-rubric.md) § Contradictory findings,

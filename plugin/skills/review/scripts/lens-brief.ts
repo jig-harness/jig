@@ -20,6 +20,8 @@ export interface BriefInput {
   /** The instruction files of the base snapshot, by absolute path. */
   instructions: string[];
   diff: string;
+  /** The complete diff's path, holding the patch of every file `diff` omits. */
+  completeDiff: string;
   /** What the earlier tiers reported, or null when none were given. */
   earlier: string | null;
 }
@@ -99,6 +101,13 @@ The diff (\`a/\` is the base, \`b/\` the reviewed tree; no context lines):
 ${diffFence}diff
 ${input.diff.trimEnd()}
 ${diffFence}
+
+That diff is the bounded one. A file it leaves out is named by a \`# \` line
+after the last patch, as either excluded (a lockfile, bundle or generated
+output) or size-capped. The complete diff, with every touched file's patch,
+is ${input.completeDiff} (read only): read a file's patch from there before
+you report on it, and never treat a file the bounded diff leaves out as
+unchanged.
 
 ## The repository's instruction files
 

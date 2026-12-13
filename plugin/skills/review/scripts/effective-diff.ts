@@ -7,7 +7,10 @@
  * Lockfiles and generated/vendored artifacts can be excluded from the raw
  * patch body, and a deterministic byte cap prevents oversized diffs from
  * blowing up lens review briefs; omitted files are recorded in a `# ` stat
- * summary footer that `diffLines()` skips safely.
+ * summary footer that `diffLines()` skips safely. The exclusions and the cap
+ * narrow only that payload: the complete diff written beside it holds every
+ * touched path's patch, so a consumer that needs line evidence for an
+ * omitted path still has it.
  */
 import {
   appendFileSync,
@@ -586,6 +589,57 @@ function partitionExcluded(
   return { kept, excluded };
 }
 
+/** The tracked paths' patches, one git call per `PATHS_PER_CALL` paths. */
+async function trackedPatches(
+  git: Git,
+  base: string,
+  paths: readonly string[],
+): Promise<string[]> {
+  const chunks: string[] = [];
+  for (let i = 0; i < paths.length; i += PATHS_PER_CALL)
+    chunks.push(
+      (
+        await git(
+          trackedDiffArgs(base, paths.slice(i, i + PATHS_PER_CALL)),
+          [0],
+        )
+      ).stdout,
+    );
+  return chunks;
+}
+
+/** One added file's patch against nothing. */
+async function addedPatch(
+  git: Git,
+  base: string,
+  path: string,
+): Promise<string> {
+  const result = await git(addedFileArgs(base, path), [0, 1]);
+  if (result.code === 1 && !result.stdout.startsWith("diff --git "))
+    throw new EffectiveDiffError(`git could not compare ${path} with nothing`);
+  return result.stdout;
+}
+
+/**
+ * Append the excluded paths' patches to the complete diff. The bounded diff
+ * leaves them out, but the lens selector derives its line evidence from the
+ * complete one, and an excluded path is still in the effective file list: a
+ * lens triggered by changed lines in a lockfile or a generated output must
+ * see those lines, so the complete diff cannot be the bounded one.
+ */
+async function appendExcluded(
+  git: Git,
+  base: string,
+  fullDiffPath: string,
+  tracked: readonly string[],
+  added: readonly string[],
+): Promise<void> {
+  for (const chunk of await trackedPatches(git, base, tracked))
+    appendFileSync(fullDiffPath, chunk);
+  for (const path of added)
+    appendFileSync(fullDiffPath, await addedPatch(git, base, path));
+}
+
 export async function effectiveDiff(
   git: Git,
   base: string,
@@ -598,31 +652,21 @@ export async function effectiveDiff(
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_DIFF_BYTES;
   const tPart = partitionExcluded(tracked, patterns, generated);
   const aPart = partitionExcluded(added, patterns, generated);
-  if (options.fullDiffPath !== undefined)
-    writeFileSync(options.fullDiffPath, "");
+  const full = options.fullDiffPath;
+  if (full !== undefined) writeFileSync(full, "");
 
   const bounded = new BoundedDiff(maxBytes);
-  for (let i = 0; i < tPart.kept.length; i += PATHS_PER_CALL) {
-    const chunk = (
-      await git(
-        trackedDiffArgs(base, tPart.kept.slice(i, i + PATHS_PER_CALL)),
-        [0],
-      )
-    ).stdout;
-    if (options.fullDiffPath !== undefined)
-      appendFileSync(options.fullDiffPath, chunk);
+  for (const chunk of await trackedPatches(git, base, tPart.kept)) {
+    if (full !== undefined) appendFileSync(full, chunk);
     bounded.add(splitDiffSections(chunk));
   }
   for (const path of aPart.kept) {
-    const result = await git(addedFileArgs(base, path), [0, 1]);
-    if (result.code === 1 && !result.stdout.startsWith("diff --git "))
-      throw new EffectiveDiffError(
-        `git could not compare ${path} with nothing`,
-      );
-    if (options.fullDiffPath !== undefined)
-      appendFileSync(options.fullDiffPath, result.stdout);
-    bounded.add(splitDiffSections(result.stdout));
+    const patch = await addedPatch(git, base, path);
+    if (full !== undefined) appendFileSync(full, patch);
+    bounded.add(splitDiffSections(patch));
   }
+  if (full !== undefined)
+    await appendExcluded(git, base, full, tPart.excluded, aPart.excluded);
 
   const excluded =
     tPart.excluded.length > 0 || aPart.excluded.length > 0

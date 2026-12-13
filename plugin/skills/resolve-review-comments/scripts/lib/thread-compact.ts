@@ -5,6 +5,9 @@
  *    AI-agent prompt `<details>` blocks from bot-authored comments while
  *    preserving core finding prose, severity/category tokens, committable
  *    suggestions, hidden HTML markers, and all human-authored comments verbatim.
+ *    A matching heading alone does not make a block duplicated boilerplate:
+ *    a comment that states nothing outside its blocks keeps them, because the
+ *    block is then the only place its finding is written.
  * 2. `summarizeResolvedThread`: builds a compact resolved-thread index record
  *    (`--resolved-summary`) carrying thread identity, file anchor, resolution
  *    outcome, trust, markers, human participation, and one-line previews
@@ -169,6 +172,38 @@ function marksBoilerplate(block: DetailsBlock, span: string): boolean {
 }
 
 /**
+ * Whether anything a reader still has to see is stated outside the blocks.
+ * Hidden HTML markers do not count: a comment that keeps only markers outside
+ * its blocks is as empty for a triager as one that keeps nothing at all.
+ */
+function statesOutside(body: string, blocks: readonly DetailsBlock[]): boolean {
+  let rest = "";
+  let at = 0;
+  for (const block of blocks) {
+    rest += body.slice(at, block.start);
+    at = block.end;
+  }
+  rest += body.slice(at);
+  return rest.replace(HTML_MARKER, " ").trim() !== "";
+}
+
+/** The blocks a bot comment drops: walkthrough boilerplate, never its only content. */
+function boilerplateBlocks(
+  body: string,
+  blocks: readonly DetailsBlock[],
+): DetailsBlock[] {
+  const boilerplate = blocks.filter((block) =>
+    marksBoilerplate(block, body.slice(block.start, block.end)),
+  );
+  // A block whose heading matches is not yet duplicated boilerplate: when the
+  // comment states nothing outside it, that block is the one place its finding
+  // is written, so stripping it would hand a triager an empty body.
+  return boilerplate.length > 0 && statesOutside(body, boilerplate)
+    ? boilerplate
+    : [];
+}
+
+/**
  * Strip collapsible bot walkthrough and duplicated AI-agent prompt blocks from
  * a bot-authored comment body. Human comments are returned untouched, and the
  * blank lines around a removed block are collapsed there only.
@@ -182,6 +217,7 @@ interface StripState {
 function stripBlock(
   body: string,
   block: DetailsBlock,
+  drop: boolean,
   state: StripState,
 ): void {
   let text = body.slice(state.at, block.start);
@@ -192,7 +228,7 @@ function stripBlock(
   state.out += text;
   const span = body.slice(block.start, block.end);
   state.at = block.end;
-  if (!marksBoilerplate(block, span)) {
+  if (!drop) {
     state.out += span;
     return;
   }
@@ -211,9 +247,11 @@ function stripBlock(
 export function stripBotBoilerplate(body: string, isBot: boolean): string {
   if (!isBot || body === "") return body;
   const blocks = detailsBlocks(body);
-  if (blocks.length === 0) return body;
+  const dropped = boilerplateBlocks(body, blocks);
+  if (dropped.length === 0) return body;
   const state: StripState = { out: "", at: 0, dropLeadingNewlines: false };
-  for (const block of blocks) stripBlock(body, block, state);
+  for (const block of blocks)
+    stripBlock(body, block, dropped.includes(block), state);
   return (state.out + body.slice(state.at)).trim();
 }
 

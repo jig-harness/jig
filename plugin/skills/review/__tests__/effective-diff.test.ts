@@ -173,6 +173,17 @@ test("excludes lockfiles and generated artifacts with a stat summary while keepi
     "export const ok = 1;",
   );
   expect(parsed.has("bun.lock")).toBe(false);
+  // The complete diff beside it holds the excluded path too: the lens selector
+  // reads its line evidence from there, so a lens triggered by a changed line
+  // in a lockfile still runs.
+  const complete = diffLines(
+    readFileSync(state.fullDiff, "utf8"),
+    new Set(files),
+  );
+  expect(complete.get("bun.lock")?.added).toHaveLength(120);
+  expect(complete.get("kept.ts")?.added.map((l) => l.text)).toContain(
+    "export const ok = 1;",
+  );
 });
 
 test("boundEffectiveDiff applies deterministic size cap at file boundaries and preserves parseable diff", () => {

@@ -826,6 +826,7 @@ function writeBrief(state: Session, args: string[]): void {
       .filter((path) => existsSync(path) && realInside(state.root, path)),
     instructions: instructionFiles(state.baseTree, list),
     diff: readFileSync(state.diff, "utf8"),
+    completeDiff: state.fullDiff,
     earlier: args[1] === undefined ? null : readFileSync(args[1], "utf8"),
   });
   const path = join(dirname(state.files), `brief-${lens.id}.md`);
