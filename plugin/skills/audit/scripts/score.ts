@@ -40,6 +40,7 @@
  *
  * Exit codes: 0 done; 1 --check found a fault; 2 usage or an unreadable input.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import {
   beyondTarget,
   examinedTargets,
@@ -122,6 +123,8 @@ const SWITCHES: Record<string, (args: Args) => void> = {
   "--json": (a) => {
     a.json = true;
   },
+  // `formatJson` reads the flag from argv; this only accepts it.
+  "--pretty": () => void 0,
   "--check": (a) => {
     a.mode = "check";
   },
@@ -773,9 +776,7 @@ export function main(argv = process.argv.slice(2)): number {
   const root = consumerRoot();
   if (args.mode === "draft") return writeDraft(args, modules, root);
   const rows = evaluate(modules, root);
-  console.log(
-    args.json ? JSON.stringify(rows, null, 2) : checklist(modules, rows),
-  );
+  console.log(args.json ? formatJson(rows) : checklist(modules, rows));
   return 0;
 }
 

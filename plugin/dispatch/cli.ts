@@ -23,6 +23,7 @@
  * the ticks it saw something for; `jig dispatch check`
  * checks the configuration a tick reads from a repository, for its CI.
  */
+import { formatJson } from "../shared/json-out.ts";
 import { basename, dirname } from "node:path";
 import { consumerRoot } from "../shared/consumer.ts";
 import { ExitError } from "../shared/cli.ts";
@@ -139,7 +140,7 @@ export function showReceipts(id: string | undefined): number {
   );
   const receipt = path === undefined ? null : readReceipt(path);
   if (receipt === null) throw new ExitError(USAGE_EXIT, `No receipt ${id}`);
-  console.log(JSON.stringify(receipt, null, 2));
+  console.log(formatJson(receipt));
   return 0;
 }
 
@@ -470,7 +471,7 @@ async function commandMain(
   }
   console.log(
     args.json
-      ? JSON.stringify(result.receipt, null, 2)
+      ? formatJson(result.receipt)
       : formatReceipt(result.receipt, result.path),
   );
   return result.receipt.exitStatus;

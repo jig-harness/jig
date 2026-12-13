@@ -31,6 +31,7 @@
  * the stored snapshot is unreadable (it is never replaced: it holds what git
  * forgot about the paths already staged).
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail, runMain } from "../../../shared/cli.ts";
@@ -688,7 +689,7 @@ async function main(): Promise<number> {
     console.log(summary(snapshot, Object.keys(paths), file, note));
     return 0;
   }
-  console.log(JSON.stringify(snapshot, null, 2));
+  console.log(formatJson(snapshot));
   if (snapshot.warning) console.error(`WARNING: ${snapshot.warning}`);
   return 0;
 }

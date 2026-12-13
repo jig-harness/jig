@@ -18,6 +18,7 @@
  *
  * Exit codes: `drives.ts`'s own for a listing it ran; 2 usage; 4 declined.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { join } from "node:path";
 import { fail, runMain } from "./lib/cli.ts";
 import { readLock, recheckPendingPass } from "./lib/lock-listing.ts";
@@ -91,7 +92,7 @@ function printUnavailable(
   stateDir: string | null,
 ): number {
   if ("empty" in result) {
-    console.log(JSON.stringify({ stateDir, rows: [] }, null, 2));
+    console.log(formatJson({ stateDir, rows: [] }));
     return 0;
   }
   console.error(`drives-read-only.ts: ${result.decline}`);

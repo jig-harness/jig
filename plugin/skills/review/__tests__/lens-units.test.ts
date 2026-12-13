@@ -290,6 +290,7 @@ describe("lensBrief prefix stability", () => {
       touched: ["/repo/src/a.ts"],
       instructions: ["/base/AGENTS.md"],
       diff: "diff --git a/src/a.ts b/src/a.ts\n+const x = 1;\n",
+      completeDiff: "/session/full.diff",
       earlier: "Tier 1: clean",
     };
     const a = lensBrief({
@@ -317,6 +318,10 @@ describe("lensBrief prefix stability", () => {
     expect(a.slice(0, splitA)).toContain(
       "## Findings the earlier tiers reported",
     );
+    // The brief names the complete diff and sends the lens to it before it
+    // concludes, so a file the bounded diff leaves out is still reviewed.
+    expect(a.slice(0, splitA)).toContain("is /session/full.diff (read only)");
+    expect(a.slice(0, splitA)).toContain("before you conclude");
     expect(a.slice(splitA)).toContain("## The lens: lens-a@1");
     expect(b.slice(splitB)).toContain("## The lens: lens-b@1");
   });

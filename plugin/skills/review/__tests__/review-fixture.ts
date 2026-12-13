@@ -98,6 +98,7 @@ export interface SetupState {
   session: string;
   files: string;
   diff: string;
+  fullDiff: string;
   baseTree: string;
 }
 

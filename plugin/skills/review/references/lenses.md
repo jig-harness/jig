@@ -54,7 +54,12 @@ The last argument is a file holding Tier 1's and Tier 2's findings, so the
 lens does not report what a gate already did; leave it out under
 `--tier=3`, when there are none. The helper prints the path of the brief: the
 lens file, the effective diff, the touched files by absolute path, the
-base snapshot's instruction files, and the shape findings come back in.
+base snapshot's instruction files, and the shape findings come back in. The
+brief's diff is the bounded one; it names the complete diff beside it, which
+holds the patch of each file the bounded diff leaves out as excluded or
+size-capped, and requires the lens to enumerate every such file — from the
+footer, or the list the footer names when it stops at a count — and read
+each one's patch there before it concludes.
 
 ## 3. Run each lens with fresh context
 

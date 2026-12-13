@@ -4,6 +4,7 @@
  * an earlier proposal after rechecking the closure prerequisites.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { consumerRoot, remoteName } from "../../../shared/consumer.ts";
 import { git, type RunResult } from "../../../shared/proc.ts";
 import { baseBranch } from "../../drive-pr/scripts/lib/overlay.ts";
@@ -151,7 +152,7 @@ async function propose(context: Context): Promise<number> {
       await assessEpic(epic, children, scopes.get(key), readEntry, vocabulary),
     );
   }
-  console.log(JSON.stringify(createProposal(rows), null, 2));
+  console.log(formatJson(createProposal(rows)));
   return 0;
 }
 
@@ -234,7 +235,7 @@ async function accept(
     await apply();
     closed.push(epic);
   }
-  console.log(JSON.stringify({ closed, alreadyClosed }, null, 2));
+  console.log(formatJson({ closed, alreadyClosed }));
   return 0;
 }
 

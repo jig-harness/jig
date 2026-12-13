@@ -314,13 +314,29 @@ round's decision.
    history. Read it explicitly, before triaging:
 
    ```bash
-   bun "<skill-dir>/scripts/list-unresolved-threads.ts" [PR] --include-resolved --verify-authors
+   bun "<skill-dir>/scripts/list-unresolved-threads.ts" [PR] --resolved-summary --verify-authors
    ```
 
-   Each line carries `isResolved` plus the thread's comment bodies, so the
-   prior `**accepted**` reply and the construct it was about are both
-   greppable — **unless `commentsTruncated` is `true`**, which is the same
-   100-comment cap the unresolved path already fails closed on. A truncated
+   Start with `--resolved-summary --verify-authors` so resolved threads arrive
+   as compact index records (`path`, `line`, `outcome`, `trustedOutcome`,
+   `outcomeUnverified`, `outcomeAuthorRepositoryWriter`,
+   `confirmedHumanStarted`, `humanParticipated`, `openingSummary`,
+   `lastReplySummary`, `outcomeSummary`, `commentsTruncated`,
+   `markersTruncated`, `fullReadRequired`, `fullReadReasons`) without
+   dumping full multi-round bodies. The index
+   carries **previews, not evidence**: the first meaningful line of the
+   opening body, the first meaningful line of the last reply, and the leading
+   lines of the outcome reply within 200 characters — so the key a deferral
+   filed is in `outcomeSummary` even below its outcome token, unless the
+   preview was cut. A construct named on a later line of the opening body or
+   of the last reply is not in them however few comments the thread has. A
+   record carrying `fullReadRequired` is **inconclusive** whatever its
+   previews show: a page of replies, a person's reply, the rest of the
+   decision reply or a later reply that may supersede it is missing from them
+   ([thread stream](thread-stream.md#--resolved-summary) names each of its
+   `fullReadReasons`). Re-run with
+   `--include-resolved --raw-bodies --verify-authors` for such a record, and
+   whenever the previews leave the outcome or the construct uncertain. A truncated
    thread's *latest* outcome is exactly the one omitted, so a grep over the
    visible prefix is not evidence of absence: treat the reversal check as
    **inconclusive**, not negative, and send the new finding to the arbiter
@@ -328,8 +344,9 @@ round's decision.
    a partial history is how a contradictory fix gets applied over an accepted
    one.
    Scope the check to the file/construct the new finding touches — not the
-   whole PR — and never pass `--include-resolved` on a counting path
-   (`await-round.ts` / `converge.ts` measure open work by line count).
+   whole PR — and never pass `--include-resolved` or `--resolved-summary` on a
+   counting path (`await-round.ts` / `converge.ts` measure open work by line
+   count).
 
    **Take the last trusted outcome on the thread, not any of them.** This
    skill requires a *new* token whenever an outcome changes, so a thread can

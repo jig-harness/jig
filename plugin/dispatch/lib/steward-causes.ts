@@ -32,7 +32,7 @@ import {
   openCodeDiagnosticPath,
   readOpenCodeDiagnostic,
 } from "./opencode-diagnostic.ts";
-import { durableSummary } from "./pass-output.ts";
+import { durableSummary, durableSummaryCut } from "./pass-output.ts";
 import {
   type BacklogMember,
   claimStewardRecord,
@@ -76,7 +76,7 @@ export interface UnreportedRun {
     | { untrusted: true; diagnostic: OpenCodeDiagnostic }
     | { untrusted: true; unavailable: string };
   /** The end of its output the wrapper kept, redacted; `null` when it kept none. */
-  output: { untrusted: true; tail: string } | null;
+  output: { untrusted: true; tail: string; truncated: boolean } | null;
 }
 
 /** Whether a run is one the steward is asked about: it ended with no report, and the host examined it for a transcript copy. */
@@ -124,7 +124,9 @@ function exitOf(r: ReadRecord): UnreportedRun["exit"] {
 function outputOf(r: ReadRecord): UnreportedRun["output"] {
   const context = r.state.kind === "ended" ? (r.state.exit.context ?? "") : "";
   const tail = durableSummary(context);
-  return tail.trim() === "" ? null : { untrusted: true, tail };
+  return tail.trim() === ""
+    ? null
+    : { untrusted: true, tail, truncated: durableSummaryCut(context) };
 }
 
 /** The excerpt, marked cut when the copy itself left lines out. */
