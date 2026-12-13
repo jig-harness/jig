@@ -1,5 +1,16 @@
 # Bundle templates
 
+## Contents
+
+- [Choosing full vs. creative](#choosing-full-vs-creative)
+- [`00-design-system-brief.md` (full brief only)](#00-design-system-briefmd-full-brief-only)
+- [`01-component-inventory.md`](#01-component-inventorymd)
+- [`02-tokens-and-colors.md`](#02-tokens-and-colorsmd)
+- [`03-target-<flow>.md` (full brief only: entity facts, never structure or layout)](#03-target-flowmd-full-brief-only-entity-facts-never-structure-or-layout)
+- [`04-target-requirements.md` (the creative ask)](#04-target-requirementsmd-the-creative-ask)
+- [`05-success-criteria.md`](#05-success-criteriamd)
+- [`reference-specs/` and `logo.svg`](#reference-specs-and-logosvg)
+
 Copy-paste scaffolds for the `uploads/` bundle. Replace every `<…>` and `[…]`
 placeholder. Keep everything Markdown: the upload interface rejects
 `.yaml`/`.yml`/`.json`/spreadsheets.
