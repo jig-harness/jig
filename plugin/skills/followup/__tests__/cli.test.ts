@@ -172,6 +172,46 @@ console.log(JSON.stringify({ data: { issue: {
     });
   });
 
+  test("references preserves a missing Linear reference as exit 10", () => {
+    const root = repository({
+      ".config/jig.yaml":
+        "issue_tracker: { adapter: linear, team: ENG }\nfollowup:\n  off: [deferred-findings, out-of-tree, scaffolding, live-verification]\n",
+    });
+    startRun(
+      root,
+      factsOf({
+        item: null,
+        items: [],
+        links: [
+          {
+            key: "ENG-404",
+            kind: "contributes",
+            namedBy: ["description"],
+            closedBy: [],
+            reason: "referenced",
+          },
+        ],
+      }),
+      { apply: ["tracker"], skipped: [] },
+    );
+    writeFakeProgram(
+      join(root, "linear"),
+      `#!/usr/bin/env bun
+console.log(JSON.stringify({ data: { issue: null } }));
+`,
+    );
+    const refs = runScript(root, ["references"], {
+      HOME: root,
+      USERPROFILE: root,
+      JIG_HOME: join(root, ".jig"),
+      PATH: `${root}${delimiter}${process.env.PATH ?? ""}`,
+      LINEAR_API_KEY: "",
+      LINEAR_API_TOKEN: "",
+    });
+    expectSpawnExit(refs, 10);
+    expect(refs.stderr).toContain("NOT-FOUND: Issue ENG-404 not found");
+  });
+
   test("record refuses empty evidence", () => {
     const root = started();
     const run = runScript(root, [

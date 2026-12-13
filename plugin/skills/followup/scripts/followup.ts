@@ -140,6 +140,7 @@ import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
 import { renderSettled, settle } from "./lib/settle.ts";
 import {
+  ArchiveReferenceError,
   archivedReferences,
   issueOf,
   referencedItems,
@@ -147,7 +148,7 @@ import {
 } from "./lib/item-status.ts";
 import { parsePostMerge } from "../../do-item/scripts/lib/post-merge.ts";
 import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
-import { EXIT_OF_CLASS, failureExit } from "../../do-item/scripts/tracker.ts";
+import { failureExit } from "../../do-item/scripts/tracker.ts";
 import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
 
 import {
@@ -572,14 +573,23 @@ async function referencesCommand(args: string[]): Promise<number> {
       const read = await archivedReferences(run.facts, (key) =>
         archiveStatus.call(tracker, key, signal),
       ).catch((error: unknown) => {
+        if (error instanceof ArchiveReferenceError) {
+          const current = must(readRun(dir, run.pr), 2);
+          if (
+            current.startedAt === run.startedAt &&
+            current.facts.mergeSha === run.facts.mergeSha
+          )
+            writeRun(dir, {
+              ...current,
+              archivedReferences: error.check.archived,
+              archiveReferenceFailures: error.check.failures,
+            });
+        }
         const { code, line } = failureExit(error);
-        return failFrom(error, code, `followup: ${line}`);
+        failFrom(error, code, `followup: ${line}`);
       });
-      run.archivedReferences = must(read, EXIT_OF_CLASS["not-found"]).archived;
-      run.archiveReferenceFailures = must(
-        read,
-        EXIT_OF_CLASS["not-found"],
-      ).failures;
+      run.archivedReferences = read.archived;
+      run.archiveReferenceFailures = read.failures;
       const current = must(readRun(dir, run.pr), 2);
       if (
         current.startedAt !== run.startedAt ||

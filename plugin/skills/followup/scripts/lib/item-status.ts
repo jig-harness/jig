@@ -19,6 +19,10 @@
 import { parseMs } from "../../../../shared/time.ts";
 import { isMapping } from "../../../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
+import {
+  type FailureClass,
+  OutboundError,
+} from "../../../../shared/outbound/failure.ts";
 import type { PostMergeState } from "../../../do-item/scripts/lib/post-merge.ts";
 import type { Facts } from "./facts.ts";
 import type { ItemLink, LinkKind } from "./links.ts";
@@ -217,8 +221,9 @@ export function issueOf(
     );
   const { archivedAt } = value;
   if (archivedAt === null) return ok({ key, labels });
-  if (archivedAt === undefined)
-    return failed("not-an-issue", `${source}: ${key}.archivedAt is missing`);
+  // Archive status is a Linear capability. Other tracker adapters omit it
+  // from get_issue.ts, so its absence means unsupported rather than archived.
+  if (archivedAt === undefined) return ok({ key, labels });
   if (typeof archivedAt !== "string" || !Number.isFinite(parseMs(archivedAt)))
     return failed(
       "not-an-issue",
@@ -309,6 +314,66 @@ export interface ArchiveReferenceCheck {
   failures: ArchiveReferenceFailure[];
 }
 
+/** A failed archive read together with the evidence collected before it. */
+export class ArchiveReferenceError extends OutboundError {
+  readonly check: ArchiveReferenceCheck;
+  constructor(
+    code: FailureClass,
+    reason: string,
+    check: ArchiveReferenceCheck,
+    source?: OutboundError,
+  ) {
+    super(
+      code,
+      reason,
+      source === undefined
+        ? {}
+        : {
+            until: source.until,
+            sent: source.sent,
+            retryAfterMs: source.retryAfterMs,
+            cause: source,
+            noCredential: source.noCredential,
+          },
+    );
+    this.check = check;
+  }
+}
+
+function archiveFailure(
+  key: string,
+  archived: readonly string[],
+  failures: readonly ArchiveReferenceFailure[],
+  reason: string,
+  source?: OutboundError,
+): never {
+  throw new ArchiveReferenceError(
+    source?.code ?? "not-found",
+    reason,
+    { archived: [...archived], failures: [...failures, { key, reason }] },
+    source,
+  );
+}
+
+async function archiveStatus(
+  key: string,
+  archived: readonly string[],
+  failures: readonly ArchiveReferenceFailure[],
+  lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
+): Promise<{ archivedAt?: string | null }> {
+  try {
+    const issue = await lookup(key);
+    if (issue === null)
+      archiveFailure(key, archived, failures, `Issue ${key} not found`);
+    return issue;
+  } catch (error) {
+    if (error instanceof ArchiveReferenceError) throw error;
+    if (error instanceof OutboundError)
+      archiveFailure(key, archived, failures, error.message, error);
+    throw error;
+  }
+}
+
 /** The hidden line that marks the comment on `facts`' merge. */
 function referenceMarker(facts: Facts): string | null {
   if (facts.mode !== "post-merge" || facts.mergeSha === null) return null;
@@ -342,31 +407,17 @@ function referenceComment(
 export async function archivedReferences(
   facts: Facts,
   lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
-): Promise<Outcome<ArchiveReferenceCheck, never>> {
+): Promise<ArchiveReferenceCheck> {
   const archived: string[] = [];
   const failures: ArchiveReferenceFailure[] = [];
   if (referenceMarker(facts) !== null) {
     for (const link of facts.links ?? []) {
       if (link.kind !== "contributes") continue;
-      try {
-        const issue = await lookup(link.key);
-        if (issue === null) {
-          failures.push({
-            key: link.key,
-            reason: `Issue ${link.key} not found`,
-          });
-          continue;
-        }
-        if (issue.archivedAt) archived.push(link.key);
-      } catch (error) {
-        failures.push({
-          key: link.key,
-          reason: error instanceof Error ? error.message : String(error),
-        });
-      }
+      const issue = await archiveStatus(link.key, archived, failures, lookup);
+      if (issue.archivedAt) archived.push(link.key);
     }
   }
-  return ok({ archived, failures });
+  return { archived, failures };
 }
 
 /** What the follow-up reports and posts for each item the merge names without closing. */

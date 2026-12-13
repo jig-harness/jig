@@ -377,8 +377,12 @@ describe("followup.ts item", () => {
   });
 });
 
-test("rejects malformed archive times before skipping a closing write", () => {
-  for (const archivedAt of [undefined, true, "unknown", ""]) {
+test("accepts adapters without archive status and rejects malformed archive times", () => {
+  expect(issueOf({ identifier: "ENG-12", labels: [] }, "item.json")).toEqual({
+    ok: true,
+    value: { key: "ENG-12", labels: [] },
+  });
+  for (const archivedAt of [true, "unknown", ""]) {
     const read = issueOf(
       { identifier: "ENG-12", labels: [], archivedAt },
       "item.json",

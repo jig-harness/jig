@@ -6,6 +6,7 @@ import * as facts from "../scripts/lib/facts.ts";
 import * as itemStatus from "../scripts/lib/item-status.ts";
 import { recordVerdict, type RunFile } from "../scripts/lib/run.ts";
 import { settle } from "../scripts/lib/settle.ts";
+import type { OutboundError } from "../../../shared/outbound/failure.ts";
 import { factsOf } from "./helpers.ts";
 
 const BRANCH = "feature/ABC-123-add-export";
@@ -91,15 +92,11 @@ describe("only a closing link moves an item the merge names", () => {
         archivedAt: key === "ABC-123" ? "2026-01-15T00:00:00Z" : null,
       }),
     );
-    expect(archived).toEqual({
-      ok: true,
-      value: { archived: ["ABC-123"], failures: [] },
-    });
-    if (!archived.ok) return;
+    expect(archived).toEqual({ archived: ["ABC-123"], failures: [] });
     const refs = itemStatus.referencedItems(
       merged,
-      archived.value.archived,
-      archived.value.failures,
+      archived.archived,
+      archived.failures,
     );
     expect(refs[0]).toMatchObject({
       key: "ABC-123",
@@ -116,7 +113,7 @@ describe("only a closing link moves an item the merge names", () => {
         arms: { apply: ["tracker"], skipped: [] },
         verdicts: {},
         marker: 1,
-        archivedReferences: archived.value.archived,
+        archivedReferences: archived.archived,
       },
       "tracker",
       "owed",
@@ -134,7 +131,7 @@ describe("only a closing link moves an item the merge names", () => {
     expect(settled.ok && settled.value.rows[0]?.items).toContain("ABC-123");
   });
 
-  test("only merged contributions are checked, and a missing issue is retained as failed evidence", async () => {
+  test("only merged contributions are checked, and a missing issue preserves not-found", async () => {
     const merged = mergeFacts(
       facts.itemOf(linear(), "Closes ABC-123. References ABC-124", BRANCH),
     );
@@ -144,15 +141,12 @@ describe("only a closing link moves an item the merge names", () => {
       return null;
     };
     await itemStatus.archivedReferences({ ...merged, mode: "preview" }, lookup);
-    const missing = await itemStatus.archivedReferences(merged, lookup);
+    await expect(
+      itemStatus.archivedReferences(merged, lookup),
+    ).rejects.toMatchObject({
+      code: "not-found",
+    } satisfies Partial<OutboundError>);
     expect(calls).toEqual(["ABC-124"]);
-    expect(missing).toEqual({
-      ok: true,
-      value: {
-        archived: [],
-        failures: [{ key: "ABC-124", reason: "Issue ABC-124 not found" }],
-      },
-    });
   });
 
   test("the same branch with a closing keyword still plans the post-merge state", () => {
