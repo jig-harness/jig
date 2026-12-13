@@ -554,7 +554,16 @@ async function referencesCommand(args: string[]): Promise<number> {
         return stop(code, line);
       });
       run.archivedReferences = must(read, EXIT_OF_CLASS["not-found"]);
-      writeRun(dir, run);
+      const current = must(readRun(dir, run.pr), 2);
+      if (
+        current.startedAt !== run.startedAt ||
+        current.facts.mergeSha !== run.facts.mergeSha
+      )
+        stop(
+          1,
+          "the follow-up restarted during the tracker read. Run references again.",
+        );
+      writeRun(dir, { ...current, archivedReferences: run.archivedReferences });
     }
   }
   console.log(

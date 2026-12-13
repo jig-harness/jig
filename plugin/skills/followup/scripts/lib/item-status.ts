@@ -177,6 +177,7 @@ export function leftOpen(plans: Partial<Record<string, ItemPlan>>): LeftOpen[] {
 export interface IssueRead {
   key: string;
   labels: string[];
+  archived?: boolean;
 }
 
 /** The key and labels of `value`, `get_issue.ts`'s JSON for one found item. */
@@ -198,7 +199,7 @@ export function issueOf(
       "not-an-issue",
       `${source}: ${key} carries no readable label list, so whether it is the steps' home cannot be told`,
     );
-  return ok({ key, labels });
+  return ok({ key, labels, ...(value.archivedAt ? { archived: true } : {}) });
 }
 
 /**
@@ -210,7 +211,10 @@ export function withItemPlans(
   issues: readonly IssueRead[],
   manualOpsLabel: string,
   policy: ItemInput["policy"],
-): Outcome<{ run: RunFile; plans: ItemPlan[] }, "items-mismatch"> {
+): Outcome<
+  { run: RunFile; plans: ItemPlan[] },
+  "items-mismatch" | "archived-checklist"
+> {
   const wanted = run.facts.items.map((i) => i.key);
   if (wanted.length === 0)
     return failed(
@@ -234,6 +238,14 @@ export function withItemPlans(
         .filter((t) => t !== "")
         .join("; ") +
         `; pass the issue file of every item the merge closes (${wanted.join(", ")}), each once`,
+    );
+  const blocked = issues.find(
+    (i) => i.archived && carries(i.labels, manualOpsLabel),
+  );
+  if (blocked)
+    return failed(
+      "archived-checklist",
+      `${blocked.key} is archived and cannot receive its operator checklist. Record the tracker arm as unread so a person can choose where to track the steps.`,
     );
   const plans = planItems(
     issues.map((i) => ({

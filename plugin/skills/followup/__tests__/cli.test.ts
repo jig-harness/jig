@@ -6,10 +6,11 @@
  */
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { planArms } from "../scripts/lib/arms.ts";
-import { startRun } from "../scripts/lib/run.ts";
+import { runPath, startRun } from "../scripts/lib/run.ts";
 import { factsOf, repository, runScript } from "./helpers.ts";
 
 /** A scratch repository with a started run of PR 7. */
@@ -24,6 +25,98 @@ function started(config = "", mode: "post-merge" | "preview" = "post-merge") {
 }
 
 describe("followup.ts", () => {
+  test("an archived manual-operations item cannot hold the merge checklist even in ops_pending", () => {
+    const root = started();
+    const file = join(root, "issue.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        found: true,
+        identifier: "ENG-12",
+        labels: ["manual-ops"],
+        state: { name: "ops_pending" },
+        archivedAt: "2026-01-15T00:00:00Z",
+      }),
+    );
+    const item = runScript(root, ["item", file]);
+    expectSpawnExit(item, 2);
+    expect(item.stderr).toMatch(/ENG-12.*archived.*checklist/);
+  });
+
+  test("references preserves intervening verdicts and settles an archived Linear contribution", () => {
+    const root = repository({
+      ".config/jig.yaml":
+        "issue_tracker: { adapter: linear, team: ENG }\nfollowup:\n  off: [deferred-findings, out-of-tree, scaffolding, live-verification]\n",
+    });
+    startRun(
+      root,
+      factsOf({
+        item: null,
+        items: [],
+        links: [
+          {
+            key: "ENG-12",
+            kind: "contributes",
+            namedBy: ["description"],
+            closedBy: [],
+            reason: "referenced",
+          },
+        ],
+      }),
+      { apply: ["tracker", "next-step"], skipped: [] },
+    );
+    // Another arm records its verdict while the tracker read is in flight.
+    writeFakeProgram(
+      join(root, "linear"),
+      `#!/usr/bin/env bun
+const file = ${JSON.stringify(runPath(root, 7))};
+const run = await Bun.file(file).json();
+run.verdicts["next-step"] = { verdict: "not-owed", evidence: "No further steps", items: [], at: run.startedAt };
+await Bun.write(file, JSON.stringify(run));
+const page = { pageInfo: { hasNextPage: false }, nodes: [] };
+console.log(JSON.stringify({ data: { issue: {
+  id: "uuid-12", identifier: "ENG-12", title: "Test", priority: 2,
+  state: { name: "Done", type: "completed" }, children: page, labels: page,
+  archivedAt: "2026-01-15T00:00:00Z",
+} } }));
+`,
+    );
+    const refs = runScript(root, ["references"], {
+      HOME: root,
+      USERPROFILE: root,
+      JIG_HOME: join(root, ".jig"),
+      PATH: `${root}${delimiter}${process.env.PATH ?? ""}`,
+      LINEAR_API_KEY: "",
+      LINEAR_API_TOKEN: "",
+    });
+    expectSpawnExit(refs, 0);
+    expect(JSON.parse(refs.stdout)).toMatchObject([
+      { key: "ENG-12", comment: null, marker: null },
+    ]);
+    expectSpawnExit(
+      runScript(root, [
+        "record",
+        "tracker",
+        "owed",
+        "--evidence",
+        "Checked references",
+      ]),
+      0,
+    );
+    const settled = runScript(root, ["settle", "--json"]);
+    expectSpawnExit(settled, 0);
+    expect(JSON.parse(settled.stdout)).toMatchObject({
+      ending: "done",
+      rows: expect.arrayContaining([
+        expect.objectContaining({
+          arm: "tracker",
+          items: ["ENG-12"],
+          evidence: expect.stringContaining("ENG-12 is archived"),
+        }),
+      ]),
+    });
+  });
+
   test("record refuses empty evidence", () => {
     const root = started();
     const run = runScript(root, [
