@@ -404,6 +404,43 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.415.0] - 2026-12-13
+
+### Added
+
+- Provider accounts in `dispatch.yaml` (and host-local overrides in `dispatch.local.yaml`) now accept `accounts[].context_window` on harnesses that declare a context-window override (`claude-code`) to pass a gateway or custom model's real token window to dispatched passes via `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (plus `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` when `accounts[].model` carries a `[1m]` suffix with a declared window under 1,000,000), while stripping ambient host values from launches ([configuration reference](plugin/CONFIGURATION.md#provider-accounts)). **Consumer action:** advised at machine. Set `context_window` on Claude Code provider accounts whose gateway model ID is unrecognized by Claude Code so auto-compaction matches the model's real window.
+
+### Fixed
+
+- Dispatched `claude-code` provider launches now provision workspace trust (`projects["<path>"].hasTrustDialogAccepted: true`) in a fresh claimed profile's `.claude.json` for both the primary repository checkout and the launch workspace before starting a stage, so headless passes honour tracked `.claude/settings.json` permissions without an interactive trust prompt. Existing profiles are never replaced, because Claude Code can update them without participating in Jig's lock. **Consumer action:** advised at machine. Provision every required path before first use of a provider profile.
+- Headless subscription launches again leave model selection to their harness. Jig measures and verifies the selected model only where a provider launch needs that enforcement, including accounts that declare `context_window`.
+- A drive with a declared Claude Code context window now refuses a CI-repair routing override that would select a different model.
+
+## [0.414.1] - 2026-12-13
+
+### Fixed
+
+- When `jig worker` writes a `pass_usage` row, it uses the canonical harness name (`claude`, `codex` or `opencode`) and installed plugin release; historical Claude worker rows are read under the canonical harness name too, keeping dispatcher usage and capacity aggregations aligned across stages.
+- `jig worker` now stops a started redirect-guard forwarder and preserves resolved secrets for redaction when a parent signal arrives during launch preparation, and reports an uncleaned partial worktree when `git worktree add` fails in `patch` mode so `tree_clean` fails closed.
+- `jig worker` avoids doubling a leading one- or two-digit numeric prefix when deriving brief IDs (for example `01-smoke.md` becomes `01-smoke` instead of `01-01-smoke`).
+- Dispatcher and worker duration settings (including `workers.ttl` and `jig worker run --timeout`) now accept day units (`d`, up to `24d`) in addition to `s`, `m` and `h`.
+- The audit configuration check now accepts all zero-valued `dispatch.overlap.patience` forms the dispatcher accepts, including numeric and unitless zero.
+
+## [0.414.0] - 2026-12-13
+
+### Added
+
+- `jig dispatch capacity` and `/jig:capacity` report what `jig worker`
+  briefs spent over the window: a `workers` section in the
+  `capacity-snapshot/v1` report, read from the worker telemetry file, with
+  each role's and each account, provider and model's briefs, outcomes
+  (ok, blocked, failed, timeout, refused), tokens and cost. It stands beside
+  the stages and accounts and is never added to them; a count no brief
+  reported is `null`, never zero. A host with no worker briefs in the window
+  gets the report it got before, and the simulator page shows the section
+  only when the report has one. A reader of an earlier release refuses a
+  report that carries the section, so render it with this release or later.
+
 ## [0.413.0] - 2026-12-13
 
 Repositories now carry a visual icon that the dispatch dashboard and hub auto-detect and display beside repository names wherever one is available: cards, repository rows, repository filter chips and enrolled hub hosts. A repository without a usable icon shows none, and the chips fall back to a branch glyph on small screens or beyond the desktop chip limit. An icon is read only within the repository's own root, decided on the open file itself, so a host whose platform exposes no view of that file reads no icon rather than trusting a path a swapped link can redirect.
@@ -14930,7 +14967,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.413.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.415.0...HEAD
+[0.415.0]: https://github.com/jig-harness/jig/compare/v0.414.1...v0.415.0
+[0.414.1]: https://github.com/jig-harness/jig/compare/v0.414.0...v0.414.1
+[0.414.0]: https://github.com/jig-harness/jig/compare/v0.413.0...v0.414.0
 [0.413.0]: https://github.com/jig-harness/jig/compare/v0.412.1...v0.413.0
 [0.412.1]: https://github.com/jig-harness/jig/compare/v0.412.0...v0.412.1
 [0.412.0]: https://github.com/jig-harness/jig/compare/v0.411.0...v0.412.0

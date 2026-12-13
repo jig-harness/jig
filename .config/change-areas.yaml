@@ -805,13 +805,15 @@ areas:
     category: tooling
     paths: ["formal/**", "tools/formal/**"]
     workspace: []
-    impliedBy: [dispatch, toolchain]
+    impliedBy: [dispatch, drive-pr, toolchain]
     deployTier: none
     validation:
       profile: area
       ownTests: "bun run test ./tools/formal/"
     generated:
-      - outputs: ["formal/vectors/delegated-merge.json"]
+      - outputs:
+          - "formal/vectors/delegated-merge.json"
+          - "formal/vectors/drive-pr-lease.json"
         source: ["formal/**", "tools/formal/check-formal.ts"]
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
@@ -1179,6 +1181,8 @@ areas:
       - "modules/CLAUDE.md"
       - "plugin/AGENTS.md"
       - "plugin/CLAUDE.md"
+      - "formal/AGENTS.md"
+      - "formal/CLAUDE.md"
     workspace: []
     impliedBy: []
     deployTier: none

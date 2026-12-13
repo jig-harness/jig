@@ -222,6 +222,8 @@ export interface ProviderAccount {
   spendCap: { daily: string; perRun: string | null; timezone: string } | null;
   /** The account's default model, where configured. */
   model?: string;
+  /** The model's context window in tokens, where configured (`accounts[].context_window`). */
+  contextWindow?: number;
   /** The models it may run; `null` for any model the harness accepts. */
   models: ProviderModel[] | null;
 }
@@ -298,6 +300,7 @@ const PROVIDER_KEYS = [
   "billing",
   "spend_cap",
   "model",
+  "context_window",
   "models",
   "config_dir",
   "max_per_account",
@@ -757,6 +760,33 @@ function defaultModel(
   return ok(value);
 }
 
+function contextWindow(
+  value: unknown,
+  where: string,
+  harness: Harness,
+): Checked<number | undefined> {
+  if (value === undefined || value === null) return ok(undefined);
+  const field = `${where}.context_window`;
+  if (
+    harnessNamed(HARNESS_VENDOR[harness])?.environment
+      .contextWindowVariables === undefined
+  ) {
+    const supported = (Object.keys(HARNESS_VENDOR) as Harness[])
+      .filter(
+        (name) =>
+          harnessNamed(HARNESS_VENDOR[name])?.environment
+            .contextWindowVariables !== undefined,
+      )
+      .join(", ");
+    return invalid(
+      `${field} is only supported on harnesses with a context-window override (${supported})`,
+    );
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
+    return invalid(`${field} must be a positive whole number of tokens`);
+  return ok(value);
+}
+
 function models(
   value: unknown,
   where: string,
@@ -828,6 +858,14 @@ function providerFields(
     provider.value,
   );
   if (!chosen.ok) return chosen;
+  const windowTokens = contextWindow(
+    value.context_window,
+    where,
+    program.value,
+  );
+  if (!windowTokens.ok) return windowTokens;
+  if (windowTokens.value !== undefined && chosen.value === undefined)
+    return invalid(`${where}.context_window requires ${where}.model`);
   const allowed = models(value.models, where);
   if (!allowed.ok) return allowed;
   return ok({
@@ -838,6 +876,9 @@ function providerFields(
     billing: billed.value,
     spendCap: cap.value,
     ...(chosen.value === undefined ? {} : { model: chosen.value }),
+    ...(windowTokens.value === undefined
+      ? {}
+      : { contextWindow: windowTokens.value }),
     models: allowed.value,
   });
 }

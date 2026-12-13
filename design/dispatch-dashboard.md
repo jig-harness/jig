@@ -935,7 +935,11 @@ own machine only.
   acceptance time and epoch fence, all bound to the exact repository, occurrence
   and settlement facts; the hub checks the applicable authority record and
   persists that exact accepted settlement and fence in the same transaction,
-  serialized with handoff. An epoch mismatch rejects the report without
+  serialized with handoff. Acceptance rejects a report whose observation time
+  is ahead of the hub's monotonic acceptance clock or whose coverage revision
+  exceeds the current coverage revision, and handoff never moves an epoch's
+  closing clock backward, so delayed replay of every accepted settlement stays
+  valid across later handoffs. An epoch mismatch rejects the report without
   replacing an existing accepted settlement; the fold verifies both bindings
   against the authority record before it settles anything. With no hub, the local source authority
   records and verifies the same evidence; the hub fence applies only to

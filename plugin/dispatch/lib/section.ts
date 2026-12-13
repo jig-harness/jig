@@ -208,13 +208,13 @@ function wait(
   return duration(value, `dispatch.${field}`);
 }
 
-/** A duration that may also be zero (`0s`, `0m`, `0h`): `notices_linger`, `renotify_after`. */
+/** A duration that may also be zero (`0s`, `0m`, `0h`, `0d`): `notices_linger`, `renotify_after`. */
 function orZero(
   value: unknown,
   field: string,
   fallback: number,
 ): Checked<number> {
-  if (typeof value === "string" && /^0+\s*[smh]$/.test(value.trim()))
+  if (typeof value === "string" && /^0+\s*[smhd]$/.test(value.trim()))
     return ok(0);
   return wait(value, field, fallback);
 }

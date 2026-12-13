@@ -59,7 +59,10 @@ Run every command from the root of a repository (the page goes under its
 3. Summarise for the user in a few lines: the findings, the stage that
    spends most, the coupling ratios (re-arms and follow-ups per pickup),
    the account with the highest safety-ceiling or wall share, and what the
-   simulator says the current mix sustains. Name what is unknown (an
+   simulator says the current mix sustains. When the report has a
+   `workers` section, add what `jig worker` briefs spent by role and model
+   and their failure, timeout and blocked shares, as spend beside the
+   stages, never added to them. Name what is unknown (an
    account whose tokens were unread, plans with no weekly tokens) rather
    than guessing.
 

@@ -94,6 +94,9 @@ export type HostEnvironment = Record<string, string | undefined>;
 /** How a claimed provider profile registers Jig's installed plugin. */
 export type ProviderPluginMode = "claude-plugin";
 
+/** How a claimed provider profile records workspace trust before a pass starts. */
+export type WorkspaceTrustMode = "claude-json";
+
 /** What a launch carries and removes for this harness. */
 export interface HarnessEnvironment {
   /** The variable naming the account's configuration directory. */
@@ -146,6 +149,21 @@ export interface HarnessEnvironment {
    * Absent for harnesses that use `skillsDirectory` or need none.
    */
   providerPlugin?: ProviderPluginMode;
+  /**
+   * How a claimed provider profile records workspace trust so headless passes
+   * load the repository's tracked settings without an interactive prompt.
+   * Absent for harnesses that need no on-disk workspace trust entry.
+   */
+  workspaceTrust?: WorkspaceTrustMode;
+  /**
+   * Environment variables that declare a gateway or custom model's real
+   * context window in tokens for a provider launch (`accounts[].context_window`).
+   * Absent for harnesses that take no context-window variable.
+   */
+  contextWindowVariables?(
+    contextWindow: number,
+    model?: string,
+  ): Record<string, string>;
   /**
    * Files of the host a provider account's launch copies beneath
    * `configDir` before it starts: each path relative to `configDir`, to the
