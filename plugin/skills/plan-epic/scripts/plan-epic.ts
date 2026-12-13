@@ -394,7 +394,10 @@ function decisionCommand(inv: Invocation): number {
     throw new UsageError(
       "no row needs approval, so there is no decision to park",
     );
-  const text = formatJson(decision);
+  const text =
+    inv.values.out === undefined
+      ? formatJson(decision)
+      : JSON.stringify(decision, null, 2);
   if (inv.values.out === undefined) inv.out(text);
   else {
     writeFileSync(inv.values.out, `${text}\n`);

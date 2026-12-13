@@ -13,7 +13,7 @@ import { formatJson, isPrettyJson } from "../../../shared/json-out.ts";
 import {
   compactSummaryReport,
   separateProbeArgs,
-} from "./lib/summary-compact.ts";
+} from "../../../shared/summary-compact.ts";
 import { resolveLogin } from "./lib/state/ledger-forge.ts";
 /**
  * Enumerate the review findings that exist ONLY in the reviewer's summary

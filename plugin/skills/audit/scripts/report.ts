@@ -103,6 +103,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--profile",
     "--conditions",
     "--other-repository",
+    "--pretty",
   ],
   render: [
     "--record",
@@ -113,12 +114,13 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--history",
     "--out",
     "--other-repository",
+    "--pretty",
   ],
   extract: [],
 };
 
 /** The flags that take no value. */
-const SWITCHES = new Set(["--other-repository"]);
+const SWITCHES = new Set(["--other-repository", "--pretty"]);
 
 /** The flag that may be given more than once, one record each time. */
 const REPEATABLE = "--history";

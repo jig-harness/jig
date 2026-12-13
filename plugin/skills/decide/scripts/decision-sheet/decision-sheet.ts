@@ -169,7 +169,10 @@ function unknownCommand(command: string | undefined): never {
 }
 
 function main(argv: string[]): number {
-  const [command, ...args] = argv;
+  // `formatJson` reads `--pretty` from argv; this only accepts it beside
+  // the command's own flags.
+  const [command, ...rest] = argv;
+  const args = rest.filter((arg) => arg !== "--pretty");
   checkFlags(command, args);
   switch (command) {
     case "park":
@@ -237,30 +240,26 @@ function main(argv: string[]): number {
       writeFileSync(files.comment, renderComment(source));
       const size = Buffer.byteLength(html);
       console.log(
-        JSON.stringify(
-          {
-            id: source.id,
-            status: decisionStatus(source),
-            template,
-            trigger: triggerForSource(source),
-            freshness,
-            files,
-            // What `tracker.ts attach` reads: this sheet replaces the
-            // issue's older one once the issue lists it.
-            attachment: {
-              path: files.sheet,
-              filename: sheetFilename(source),
-              contentType: "text/html",
-              size,
-              title: sheetAttachmentTitle(source.id),
-              subtitle: `${decisionStatus(source)} · facts verified ${source.verifiedAt.date} @ ${source.verifiedAt.commit}`,
-              replace: true,
-              replaceTitlePrefix: SHEET_ATTACHMENT_TITLE_PREFIX,
-            },
+        formatJson({
+          id: source.id,
+          status: decisionStatus(source),
+          template,
+          trigger: triggerForSource(source),
+          freshness,
+          files,
+          // What `tracker.ts attach` reads: this sheet replaces the
+          // issue's older one once the issue lists it.
+          attachment: {
+            path: files.sheet,
+            filename: sheetFilename(source),
+            contentType: "text/html",
+            size,
+            title: sheetAttachmentTitle(source.id),
+            subtitle: `${decisionStatus(source)} · facts verified ${source.verifiedAt.date} @ ${source.verifiedAt.commit}`,
+            replace: true,
+            replaceTitlePrefix: SHEET_ATTACHMENT_TITLE_PREFIX,
           },
-          null,
-          2,
-        ),
+        }),
       );
       return 0;
     }
@@ -280,7 +279,7 @@ function main(argv: string[]): number {
           `--facets takes stakeholder names (${STAKEHOLDER_FACETS.join(", ")}); not: ${unknown.join(", ")}`,
         );
       console.log(
-        JSON.stringify(
+        formatJson(
           sheetTrigger({
             stakeholderFacets: facets,
             optionCounts: numbers(flag(args, "--options"), "--options"),
@@ -294,7 +293,7 @@ function main(argv: string[]): number {
       const source = parseSource(
         extractSource(readFileSync(positional(args, "<sheet.html>"), "utf8")),
       );
-      console.log(JSON.stringify(source, null, 2));
+      console.log(formatJson(source));
       return 0;
     }
     case "template": {

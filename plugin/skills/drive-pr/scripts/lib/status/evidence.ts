@@ -28,7 +28,7 @@ import {
 import { type CheckRun, parsePages } from "./commit-observations.ts";
 export type { CheckRun } from "./commit-observations.ts";
 import { hubCopy } from "./hub-copy.ts";
-import { parseSummaryReportLite } from "../summary-compact.ts";
+import { parseSummaryReportLite } from "../../../../../shared/summary-compact.ts";
 import { ghCall, run, tsArgv } from "../proc.ts";
 import {
   type FailedRun,

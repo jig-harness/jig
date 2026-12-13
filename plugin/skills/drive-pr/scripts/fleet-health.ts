@@ -955,7 +955,9 @@ async function main(): Promise<number> {
   }
   const { report, epicComments, unknownEpics } = result;
 
-  const text = args.json ? `${formatJson(report)}\n` : renderReport(report);
+  const text = args.json
+    ? `${args.out === null ? formatJson(report) : JSON.stringify(report, null, 2)}\n`
+    : renderReport(report);
   if (args.out === null) process.stdout.write(text);
   else {
     mkdirSync(dirname(args.out), { recursive: true });

@@ -5,7 +5,12 @@
  * so sliced drafts remain directly compatible with `record.ts fill` and
  * `record.ts merge`.
  */
-import { parseRecord } from "./record.ts";
+import { declinedEntryLines, parseRecord } from "./record.ts";
+
+/** A draft whose layout the slicer cannot take: refused, never returned whole. */
+class SliceError extends Error {
+  override name = "SliceError";
+}
 
 export interface SurveySliceSpec {
   id: string;
@@ -43,6 +48,10 @@ export const SURVEY_SLICES: readonly SurveySliceSpec[] = [
 ];
 
 const MODULE_COMMENT = /^\s+#\s+(M\d+)\b/;
+/** The `criteria:` section's key, tolerating quotes and a trailing comment. */
+const CRITERIA_SECTION = /^\s*["']?criteria["']?\s*:(?:\s*#.*)?\s*$/;
+const CRITERIA_ANY = /^\s*["']?criteria["']?\s*:/;
+const DECLINED_ANY = /^\s*["']?declined["']?\s*:/;
 const CRITERION_KEY = /^ +["']?(M\d+)\/[a-z0-9-]+["']?\s*:/;
 const TOP_LEVEL_KEY = /^[A-Za-z_][\w-]*:/;
 
@@ -87,11 +96,19 @@ export function sliceDraftText(
   file: string,
 ): string {
   // Validate the source draft first so malformed inputs fail loudly.
-  parseRecord(source, file);
+  const record = parseRecord(source, file);
   const allowed = new Set(moduleIds);
   const lines = source.split("\n");
-  const criteriaAt = lines.findIndex((line) => /^criteria:\s*$/.test(line));
-  if (criteriaAt < 0) return source;
+  const criteriaAt = lines.findIndex((line) => CRITERIA_SECTION.test(line));
+  if (criteriaAt < 0) {
+    // A criteria mapping the line slicer cannot see is refused, never
+    // returned whole: that would hand a worker criteria it does not own.
+    if (record.criteria.size > 0 || lines.some((l) => CRITERIA_ANY.test(l)))
+      throw new SliceError(
+        `${file}: unsupported draft layout: criteria is not a block mapping`,
+      );
+    return source;
+  }
 
   const { kept, nextIndex } = sliceCriteriaSection(
     lines,
@@ -100,15 +117,37 @@ export function sliceDraftText(
   );
   const out = [...lines.slice(0, criteriaAt + 1), ...kept];
   let rest = nextIndex;
-  if (/^declined:/.test(lines[rest] ?? "")) {
-    out.push("declined: []");
+  if (DECLINED_ANY.test(lines[rest] ?? "")) {
+    // A decline the slice does not cover is dropped; one whose refs all
+    // belong to the kept modules is carried over, so the slice never
+    // resets the team's decisions for every module.
+    const keptDeclined = record.declined.filter((entry) =>
+      entry.refs.every((ref) => {
+        const module = /^(M\d+)\//.exec(ref)?.[1];
+        return module === undefined || allowed.has(module);
+      }),
+    );
+    out.push(
+      ...(keptDeclined.length === 0
+        ? ["declined: []"]
+        : ["declined:", ...keptDeclined.flatMap((e) => declinedEntryLines(e))]),
+    );
     rest = skipDeclinedSection(lines, rest);
   }
   out.push(...lines.slice(rest));
 
   const sliced = `${out.join("\n").trimEnd()}\n`;
-  // Verify the sliced draft parses cleanly as a partial audit record.
-  parseRecord(sliced, file);
+  // Verify the sliced draft parses cleanly as a partial audit record and
+  // that the criteria it emits are exactly the selected modules': a layout
+  // the slicer missed must fail rather than hand a worker a foreign criterion.
+  const reparsed = parseRecord(sliced, file);
+  for (const key of reparsed.criteria.keys()) {
+    const module = /^(M\d+)\//.exec(key)?.[1];
+    if (module === undefined || !allowed.has(module))
+      throw new SliceError(
+        `${file}: unsupported draft layout: slicing kept ${key}, which ${moduleIds.join(",")} does not own`,
+      );
+  }
   return sliced;
 }
 

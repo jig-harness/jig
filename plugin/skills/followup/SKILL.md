@@ -256,10 +256,14 @@ bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-thre
 bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/summary-findings.ts" <PR> --json
 ```
 
-`--resolved-summary` returns each resolved thread's `outcome`, `markers`, and
-one-line `lastReplySummary` without dumping full multi-round comment history
-(re-run with `--include-resolved` only if a `deferred` thread's follow-up issue
-key is not in `lastReplySummary` or `commentsTruncated` is `true`).
+`--resolved-summary` returns each resolved thread's `outcome`, `trustedOutcome`,
+`markers` and the decision reply's own one-line `outcomeSummary`, without
+dumping full multi-round comment history. A `lastReplySummary` is the last
+reply, which may be an unrelated later comment; take a deferral's issue key
+from `outcomeSummary`, the reply that carries the trusted outcome. Re-run with
+`--include-resolved` when that preview does not name the key, when
+`markersTruncated` is `true`, or when `commentsTruncated` is `true`, and never
+treat a key in a different reply as the deferral's.
 
 A finding in the reviewer's summary has no thread: its answer is a comment
 on the pull request carrying a `drive-pr-addressed` marker; read the

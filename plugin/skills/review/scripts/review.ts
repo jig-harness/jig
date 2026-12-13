@@ -54,6 +54,8 @@ interface Session {
   baseTree: string;
   files: string;
   diff: string;
+  /** The complete diff, uncapped, for lens selection's line evidence. */
+  fullDiff: string;
   bunfig: string;
 }
 function inside(root: string, path: string): boolean {
@@ -234,6 +236,10 @@ function readState(file: string): Session {
     baseTree: field(value, "baseTree", isString),
     files: field(value, "files", isString),
     diff: field(value, "diff", isString),
+    fullDiff:
+      value.fullDiff === undefined
+        ? field(value, "diff", isString)
+        : field(value, "fullDiff", isString),
     bunfig: field(value, "bunfig", isString),
   };
 }
@@ -291,6 +297,8 @@ interface SessionFiles {
   baseTree: string;
   files: string;
   diff: string;
+  fullDiff: string;
+  omitted: string;
   emptyConfig: string;
 }
 const SETUP_USAGE =
@@ -343,6 +351,8 @@ function createSessionFiles(root: string): SessionFiles {
     baseTree: join(directory, "base"),
     files: join(directory, "effective-files.nul"),
     diff: join(directory, "effective.diff"),
+    fullDiff: join(directory, "full.diff"),
+    omitted: join(directory, "effective-omitted.txt"),
     emptyConfig: join(directory, "empty-bunfig.toml"),
   };
   writeFileSync(files.emptyConfig, "");
@@ -489,7 +499,10 @@ function baseGeneratedOutputs(baseTree: string, root: string): string[] {
       : undefined;
     if (typeof catalogRel !== "string") return [];
     const catalogPath = resolve(baseTree, catalogRel);
-    if (!inside(baseTree, catalogPath) || !existsSync(catalogPath)) return [];
+    // A catalog link may resolve outside the base snapshot, so containment is
+    // checked after every link is followed, as the base-policy resolver does.
+    if (!inside(baseTree, catalogPath) || !realInside(baseTree, catalogPath))
+      return [];
     const doc = readCatalogFile(catalogPath);
     const areas = isRecord(doc) && isRecord(doc.areas) ? doc.areas : {};
     return Object.values(areas).flatMap(areaGeneratedOutputs);
@@ -512,7 +525,7 @@ async function collectChange(
   remote: string,
   base: string,
   explicit: string[] | undefined,
-  baseTree: string,
+  files: SessionFiles,
 ): Promise<EffectiveChange> {
   const mergeBase = (
     await git(root, "merge-base", `${remote}/${base}`, "HEAD")
@@ -523,21 +536,25 @@ async function collectChange(
     const list = distinctSorted(explicit);
     return {
       list,
+      // `--files` asks for those files' evidence: an explicit read is never
+      // capped, since the caller named it.
       diff: await effectiveDiff(gitIn(root), mergeBase, [], list, {
         exclude: [],
+        maxBytes: Number.POSITIVE_INFINITY,
+        fullDiffPath: files.fullDiff,
+        omittedListPath: files.omitted,
       }),
     };
   }
   const { tracked, untracked } = await changedPaths(gitIn(root), mergeBase);
   for (const path of [...tracked, ...untracked]) validatePath(root, path);
-  const exclude = [
-    ...DEFAULT_EXCLUDED_DIFF_PATTERNS,
-    ...baseGeneratedOutputs(baseTree, root),
-  ];
   return {
     list: distinctSorted([...tracked, ...untracked]),
     diff: await effectiveDiff(gitIn(root), mergeBase, tracked, untracked, {
-      exclude,
+      exclude: DEFAULT_EXCLUDED_DIFF_PATTERNS,
+      generated: baseGeneratedOutputs(files.baseTree, root),
+      fullDiffPath: files.fullDiff,
+      omittedListPath: files.omitted,
     }),
   };
 }
@@ -558,6 +575,7 @@ function saveSession(
     baseTree: files.baseTree,
     files: files.files,
     diff: files.diff,
+    fullDiff: files.fullDiff,
     bunfig: existsSync(join(files.baseTree, "bunfig.toml"))
       ? join(files.baseTree, "bunfig.toml")
       : files.emptyConfig,
@@ -597,7 +615,7 @@ async function setup(args: string[]): Promise<void> {
       remote,
       base,
       files,
-      await collectChange(root, remote, base, options.files, files.baseTree),
+      await collectChange(root, remote, base, options.files, files),
     );
   } catch (error) {
     if (attached)
@@ -768,7 +786,7 @@ async function selectLenses(state: Session, args: string[]): Promise<void> {
     throw new ReviewError("lenses accepts only --lens=<id>");
   const json = await policy(state, join(import.meta.dir, "select-lenses.ts"), [
     state.files,
-    state.diff,
+    state.fullDiff,
     "--json",
     ...args,
   ]);

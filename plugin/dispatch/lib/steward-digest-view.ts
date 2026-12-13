@@ -20,6 +20,11 @@ function byteLength(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
+/** The bytes a value takes on stdout, its newline included. */
+function stdoutBytes(value: unknown): number {
+  return byteLength(value) + 1;
+}
+
 function truncateText(
   text: string,
   maxChars: number,
@@ -48,6 +53,8 @@ function activeTargetSet(digest: StewardDigest): Set<string> {
       m.record ? [m.target, m.record] : [m.target],
     ),
     ...digest.needs.map((n) => n.target),
+    ...(digest.framed ?? []).map((f) => f.target),
+    ...(digest.unreported ?? []).map((u) => u.target),
     ...digest.drives.map((d) => `PR #${d.number}`),
     ...digest.passes.flatMap((p) => [p.target, p.record]),
     ...(digest.releases ?? []).map((r) => r.target),
@@ -58,10 +65,14 @@ function activeTargetSet(digest: StewardDigest): Set<string> {
   return new Set(ids);
 }
 
-function excerptPreview(excerpt: UnreportedRun["excerpt"]): string {
-  if ("unavailable" in excerpt) return excerpt.unavailable;
+function excerptPreview(excerpt: UnreportedRun["excerpt"]): {
+  text: string;
+  truncated: boolean;
+} {
+  if ("unavailable" in excerpt)
+    return { text: excerpt.unavailable, truncated: false };
   const payload = "diagnostic" in excerpt ? excerpt.diagnostic : excerpt;
-  return truncateText(JSON.stringify(payload), PREVIEW_EXCERPT_CHARS).text;
+  return truncateText(JSON.stringify(payload), PREVIEW_EXCERPT_CHARS);
 }
 
 function summarizeUnreported(
@@ -69,6 +80,7 @@ function summarizeUnreported(
   includePreview: boolean,
 ): Record<string, unknown> {
   const excerptBytes = byteLength(run.excerpt);
+  const preview = excerptPreview(run.excerpt);
   const excerptSummary =
     "unavailable" in run.excerpt
       ? run.excerpt
@@ -76,10 +88,12 @@ function summarizeUnreported(
           untrusted: true,
           kind: "diagnostic" in run.excerpt ? "diagnostic" : "transcript",
           ...("cut" in run.excerpt ? { cut: run.excerpt.cut } : {}),
+          // The wrapper's size is its own fact; whether the preview shows it
+          // all is the preview's.
           bytes: excerptBytes,
-          truncated: excerptBytes > PREVIEW_EXCERPT_CHARS,
+          truncated: preview.truncated,
           inspect: run.record,
-          ...(includePreview ? { preview: excerptPreview(run.excerpt) } : {}),
+          ...(includePreview ? { preview: preview.text } : { hidden: true }),
         };
   const outputSummary = summarizeRunOutput(run, includePreview);
   return {
@@ -102,12 +116,13 @@ function summarizeRunOutput(
   if (run.output === null) return null;
   const outBytes = Buffer.byteLength(run.output.tail, "utf8");
   const clipped = truncateText(run.output.tail, PREVIEW_TAIL_CHARS);
+  const truncated = clipped.truncated || run.output.truncated;
   return {
     untrusted: true,
     bytes: outBytes,
-    truncated: clipped.truncated,
-    ...(includePreview ? { preview: clipped.text } : {}),
-    ...(clipped.truncated ? { inspect: run.record } : {}),
+    truncated,
+    ...(includePreview ? { preview: clipped.text } : { hidden: true }),
+    ...(truncated || !includePreview ? { inspect: run.record } : {}),
   };
 }
 
@@ -119,17 +134,18 @@ function summarizeLastPass(
   const out = target.lastPass.output;
   const tailBytes = Buffer.byteLength(out.tail, "utf8");
   const clipped = truncateText(out.tail, PREVIEW_TAIL_CHARS);
+  const truncated = clipped.truncated || out.truncated === true;
   return {
     record: target.lastPass.record,
     output: {
       untrusted: true,
-      ...(includePreview ? { tail: clipped.text } : {}),
+      ...(includePreview ? { tail: clipped.text } : { hidden: true }),
       bytes: tailBytes,
-      truncated: clipped.truncated || out.truncated === true,
+      truncated,
       ...(out.unavailable !== undefined
         ? { unavailable: out.unavailable }
         : {}),
-      ...(clipped.truncated ? { inspect: target.target } : {}),
+      ...(truncated || !includePreview ? { inspect: target.target } : {}),
     },
   };
 }
@@ -304,8 +320,10 @@ function trimArrayToFit(
   const list = view[key];
   if (!Array.isArray(list) || list.length === 0) return;
   let kept = list.length;
-  while (kept > 0 && byteLength(view) > maxBytes) {
-    kept = Math.floor(kept / 2);
+  // One entry stays, so a current item's identifier survives the trim; the
+  // omitted ones stay inspectable by the collection's own name.
+  while (kept > 1 && stdoutBytes(view) > maxBytes) {
+    kept = Math.max(1, Math.floor(kept / 2));
     view[key] = list.slice(0, kept);
     view[omittedKey] = list.length - kept;
   }
@@ -347,6 +365,11 @@ const TRIM_ORDER: readonly [string, string][] = [
   ["framed", "framedOmitted"],
   ["passes", "passesOmitted"],
   ["unreported", "unreportedOmitted"],
+  // Core work is trimmed last, never first.
+  ["backlog", "backlogOmitted"],
+  ["needs", "needsOmitted"],
+  ["releases", "releasesOmitted"],
+  ["refused", "refusedOmitted"],
 ];
 
 /**
@@ -359,16 +382,16 @@ export function summarizeStewardDigest(
   digest: StewardDigest,
   maxBytes = STEWARD_DIGEST_DEFAULT_MAX_BYTES,
 ): Record<string, unknown> {
-  const fullBytes = byteLength(digest);
+  const fullBytes = stdoutBytes(digest);
   let view: Record<string, unknown> = {
     version: digest.version,
     repo: digest.repo,
   };
   for (const stage of STAGES) {
     view = buildView(digest, stage);
-    if (byteLength(view) <= maxBytes) break;
+    if (stdoutBytes(view) <= maxBytes) break;
   }
-  if (byteLength(view) > maxBytes) {
+  if (stdoutBytes(view) > maxBytes) {
     if ("history" in view) {
       const total = digest.history?.length ?? 0;
       view.history = { total, omitted: total, inspect: "history" };
@@ -376,19 +399,24 @@ export function summarizeStewardDigest(
     for (const [key, omittedKey] of TRIM_ORDER)
       trimArrayToFit(view, key, omittedKey, maxBytes);
   }
-  const summaryBytes = byteLength(view);
+  const summaryBytes = stdoutBytes(view);
+  const bounded = summaryBytes <= maxBytes;
   if (summaryBytes < fullBytes) {
     const withMeta = {
       ...view,
       _digest: {
-        bounded: true,
+        // Whether the payload actually fits, newline included: a bounded
+        // payload that does not is reported rather than claimed.
+        bounded,
         fullBytes,
         summaryBytes,
         maxBytes,
-        inspect: "steward.ts inspect <launch-id> <token> <id>",
+        inspect: "steward.ts inspect <launch-id> <token> <collection-or-id>",
       },
     };
-    if (byteLength(withMeta) <= maxBytes) return withMeta;
+    // Attached even when it does not fit: a payload over its budget says so
+    // rather than hiding the trim that made it nearly fit.
+    return withMeta;
   }
   return view;
 }
@@ -437,9 +465,26 @@ function digestMatchPairs(
   ];
 }
 
+/** The digest collections a bounded view may have trimmed, by their own names. */
+const COLLECTION_KEYS = [
+  "backlog",
+  "needs",
+  "drives",
+  "framed",
+  "queue",
+  "passes",
+  "failures",
+  "unreported",
+  "targets",
+  "releases",
+  "refused",
+  "load",
+] as const;
+
 /**
- * Pull full, untruncated details for one target, launch record id, or
- * `"history"` from the stored digest. Returns `null` when nothing matches.
+ * Pull full, untruncated details for one target, launch record id, history
+ * or omitted collection from the stored digest. Returns `null` when nothing
+ * matches.
  */
 export function inspectStewardDigest(
   digest: StewardDigest,
@@ -451,6 +496,15 @@ export function inspectStewardDigest(
       repo: digest.repo,
       query,
       history: digest.history ?? [],
+    };
+  }
+  if ((COLLECTION_KEYS as readonly string[]).includes(query)) {
+    const key = query as (typeof COLLECTION_KEYS)[number];
+    return {
+      version: digest.version,
+      repo: digest.repo,
+      query,
+      [key]: digest[key] ?? [],
     };
   }
   const matched = Object.fromEntries(

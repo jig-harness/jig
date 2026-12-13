@@ -74,7 +74,7 @@ function largeDigest(): StewardDigest {
       } as unknown as NonNullable<
         StewardDigest["unreported"]
       >[number]["excerpt"],
-      output: { untrusted: true as const, tail: bigTail },
+      output: { untrusted: true as const, tail: bigTail, truncated: false },
     })),
     targets: [
       {

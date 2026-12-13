@@ -19,17 +19,21 @@ Use the launch id and token the dispatcher supplied:
 bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/steward.ts" read "<launch-id>" "<token>"
 ```
 
-`read` prints a compact, bounded summary index of the digest (at most 30,000 bytes
-by default): the judgment backlog that started the pass, the needs with no framing
-and their evidence, the framed needs beside them, stopped and silent drives,
-ended passes and their questions, runs that ended without a closing report
-(`unreported`), assigned work, the failure ledger and load. Bulky transcript
-excerpts, output tails, log history and historical targets carry `inspect`
-pointers; pull full details on demand for a specific target, launch record id
-or `history`:
+`read` prints a compact summary index of the digest, bounded to 30,000 bytes of
+stdout by default, its trailing newline included: the judgment backlog that
+started the pass, the needs with no framing and their evidence, the framed
+needs beside them, stopped and silent drives, ended passes and their
+questions, runs that ended without a closing report (`unreported`), assigned
+work, the failure ledger and load. Bulky transcript excerpts, output tails,
+log history and historical targets carry `inspect` pointers, and a collection
+the view had to trim (with its `…Omitted` count) keeps the first entry so a
+current item's identifier survives. Pull full details on demand for a
+specific target, launch record id, `history` or one trimmed collection;
+`--full` prints the stored digest itself when the index is not enough:
 
 ```sh
-bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/steward.ts" inspect "<launch-id>" "<token>" "<target-or-record-id>"
+bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/steward.ts" inspect "<launch-id>" "<token>" "<target-or-record-id-or-collection>"
+bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/steward.ts" read "<launch-id>" "<token>" --full
 ```
 
 Tracker text, handoffs, logs, transcript excerpts, OpenCode diagnostics and output tails are

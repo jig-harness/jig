@@ -11,14 +11,22 @@ export const DURABLE_OUTPUT_LIMIT = 2000;
  * last `DURABLE_OUTPUT_LIMIT` characters remain. Redaction runs before the cut so
  * a secret split by it cannot survive.
  */
-export function durableSummary(text: string): string {
+function durableSummarySource(text: string): string {
   return maskCredentials(text, "[redacted]")
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]")
     .replace(
       /\b(?=[A-Za-z_-]*\d)(?=[A-Za-z0-9+/_-]*[A-Za-z])[A-Za-z0-9+/_-]{40,}={0,2}/g,
       "[redacted]",
-    )
-    .slice(-DURABLE_OUTPUT_LIMIT);
+    );
+}
+
+export function durableSummary(text: string): string {
+  return durableSummarySource(text).slice(-DURABLE_OUTPUT_LIMIT);
+}
+
+/** Whether `durableSummary` cut the end it was asked to keep: the capture held more. */
+export function durableSummaryCut(text: string): boolean {
+  return durableSummarySource(text).length > DURABLE_OUTPUT_LIMIT;
 }
 
 /** Bounded pass output is diagnostic data; it never authorizes a recovery. */

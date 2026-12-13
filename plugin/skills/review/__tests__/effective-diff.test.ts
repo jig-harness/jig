@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -221,4 +221,94 @@ test("boundEffectiveDiff applies deterministic size cap at file boundaries and p
   expect(
     isExcludedDiffPath("src/index.ts", DEFAULT_EXCLUDED_DIFF_PATTERNS),
   ).toBe(false);
+});
+
+test("the cap counts UTF-8 bytes, so a multibyte patch cannot slip under it", () => {
+  const small = [
+    "diff --git a/small.ts b/small.ts",
+    "--- a/small.ts",
+    "+++ b/small.ts",
+    "@@ -0,0 +1,1 @@",
+    "+const a = 1;",
+    "",
+  ].join("\n");
+  // Fewer characters than the remaining budget, more bytes: Git's patch is
+  // measured in bytes, as the operator advertises.
+  const multibyte = [
+    "diff --git a/wide.ts b/wide.ts",
+    "--- a/wide.ts",
+    "+++ b/wide.ts",
+    "@@ -0,0 +1,1 @@",
+    `+${"漢".repeat(40)}`,
+    "",
+  ].join("\n");
+  const smallBytes = Buffer.byteLength(small, "utf8");
+  const remaining = 167;
+  const cap = smallBytes + remaining;
+  // Its characters fit the budget; its bytes do not. A character count would
+  // have kept it.
+  expect(multibyte.length).toBeLessThan(remaining);
+  expect(Buffer.byteLength(multibyte, "utf8")).toBeGreaterThan(remaining);
+
+  const bounded = boundEffectiveDiff(`${small}${multibyte}`, [], cap);
+  expect(bounded).toContain("+++ b/small.ts\n");
+  expect(bounded).not.toContain("+++ b/wide.ts\n");
+  expect(bounded).toContain(`omitted: exceeds ${cap}-byte diff cap`);
+  const parsed = diffLines(bounded, new Set(["small.ts", "wide.ts"]));
+  expect(parsed.has("wide.ts")).toBe(false);
+});
+
+test("a base catalog's generated output is excluded by exact identity, not by its basename", () => {
+  const root = fixture();
+  git(root, "checkout", "main");
+  mkdirSync(join(root, "docs"));
+  mkdirSync(join(root, "src"));
+  writeFileSync(
+    join(root, ".config/jig.yaml"),
+    [
+      "repository:",
+      "  base_branch: main",
+      "drive:",
+      "  change_areas_catalog: .config/change-areas.yaml",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(root, ".config/change-areas.yaml"),
+    [
+      "version: 1",
+      "areas:",
+      "  docs:",
+      '    title: "Docs"',
+      "    category: docs",
+      '    paths: ["docs/**"]',
+      "    workspace: []",
+      "    impliedBy: []",
+      "    deployTier: none",
+      "    generated:",
+      '      - outputs: ["docs/generated.json"]',
+      '        source: ["docs/source.md"]',
+      '        command: "true"',
+      '        check: "true"',
+    ].join("\n"),
+  );
+  writeFileSync(join(root, "docs/generated.json"), "base\n");
+  writeFileSync(join(root, "src/generated.json"), "base\n");
+  git(root, "add", ".");
+  git(
+    root,
+    "commit",
+    "-m",
+    "a base catalog that declares one generated output",
+  );
+  git(root, "checkout", "-B", "change", "main");
+
+  writeFileSync(join(root, "docs/generated.json"), "changed\n");
+  writeFileSync(join(root, "src/generated.json"), "changed\n");
+  const { files, diff } = read(setup(root));
+  expect(files).toContain("docs/generated.json");
+  expect(diff).toContain("+++ b/src/generated.json\n");
+  expect(diff).not.toContain("+++ b/docs/generated.json\n");
+  expect(diff).toContain(
+    "# - docs/generated.json (excluded: lockfile/generated, +1/-1)",
+  );
 });

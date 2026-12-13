@@ -167,7 +167,7 @@ import {
   type LabelledRecord,
   severityOfRecord,
 } from "./lib/record-labels.ts";
-import { rebuildSummaryUnaddressed } from "./lib/summary-compact.ts";
+import { rebuildSummaryUnaddressed } from "../../../shared/summary-compact.ts";
 import { MARKER_SAFE_FINGERPRINT } from "./summary-findings.ts";
 import { currentMs } from "../../../shared/time.ts";
 

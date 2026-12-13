@@ -111,6 +111,8 @@ const FLAGS: Record<string, (o: Draft, next: string | undefined) => number> = {
     o.json = true;
     return 0;
   },
+  // `formatJson` reads the flag from argv; this only accepts it.
+  "--pretty": () => 0,
   "--include-vendored": (o) => {
     o.includeVendored = true;
     return 0;

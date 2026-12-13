@@ -304,17 +304,17 @@ round's decision.
    ```
 
    Start with `--resolved-summary --verify-authors` so resolved threads arrive
-   as compact index records (`path`, `line`, `outcome`,
-   `outcomeAuthorRepositoryWriter`, `confirmedHumanStarted`, `humanParticipated`,
-   `openingSummary`, `lastReplySummary`, `commentsTruncated`) without dumping
-   full multi-round bodies. Re-run with `--include-resolved --verify-authors`
-   only when a resolved thread on the same file/construct needs full prose to
-   confirm whether a fix would reverse an earlier decision.
-   Each line carries `isResolved` plus the outcome and preview (or full bodies
-   under `--include-resolved`), so the
-   prior `**accepted**` reply and the construct it was about are both
-   greppable — **unless `commentsTruncated` is `true`**, which is the same
-   100-comment cap the unresolved path already fails closed on. A truncated
+   as compact index records (`path`, `line`, `outcome`, `trustedOutcome`,
+   `outcomeAuthorRepositoryWriter`, `confirmedHumanStarted`,
+   `humanParticipated`, `openingSummary`, `lastReplySummary`,
+   `outcomeSummary`, `commentsTruncated`, `markersTruncated`) without dumping
+   full multi-round bodies. The index carries **previews, not evidence**: the
+   first meaningful line of the opening body, of the last reply and of the
+   outcome reply. A decision in a middle reply, or a construct named on a
+   later line, is not in them however few comments the thread has. Re-run with
+   `--include-resolved --raw-bodies --verify-authors` whenever those previews
+   leave the outcome or the construct uncertain, or when `markersTruncated` or
+   `commentsTruncated` is `true`. A truncated
    thread's *latest* outcome is exactly the one omitted, so a grep over the
    visible prefix is not evidence of absence: treat the reversal check as
    **inconclusive**, not negative, and send the new finding to the arbiter

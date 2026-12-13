@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeWorkingArtifact } from "../../../../tools/plugin/artifact.ts";
 import { record } from "../../../dispatch/__tests__/line-fixtures.ts";
+import { STEWARD_DIGEST_DEFAULT_MAX_BYTES } from "../../../dispatch/lib/steward-digest-view.ts";
 import { spawnSync } from "../../../shared/guarded-git-spawn.ts";
 
 test("the copied skill reads its digest, refuses a wrong token and submits once", () => {
@@ -64,7 +65,11 @@ test("the copied skill reads its digest, refuses a wrong token and submits once"
             turns: [{ role: "assistant", text: "z".repeat(45_000) }],
             toolErrors: [],
           },
-          output: { untrusted: true, tail: "tail\n".repeat(400) },
+          output: {
+            untrusted: true,
+            tail: "tail\n".repeat(400),
+            truncated: false,
+          },
         },
       ],
     };
@@ -102,7 +107,10 @@ test("the copied skill reads its digest, refuses a wrong token and submits once"
     const read = run([cli, "read", launch.id, launch.token]);
     expectSpawnExit(read, 0);
     expect(read.stdout.trim()).not.toContain("\n");
-    expect(Buffer.byteLength(read.stdout, "utf8")).toBeLessThanOrEqual(30_000);
+    // The budget covers stdout itself, its trailing newline included.
+    expect(Buffer.byteLength(read.stdout, "utf8")).toBeLessThanOrEqual(
+      STEWARD_DIGEST_DEFAULT_MAX_BYTES,
+    );
     expect(JSON.parse(read.stdout)).toMatchObject({
       repo: launch.repo,
       version: 1,
@@ -115,6 +123,61 @@ test("the copied skill reads its digest, refuses a wrong token and submits once"
     expect(inspectedJson.unreported[0]?.excerpt.turns[0]?.text.length).toBe(
       45_000,
     );
+    // Retained core work can exceed the budget on its own; the payload says
+    // so rather than claiming a bound it did not reach.
+    const launch2 = {
+      ...record({ action: "steward", pr: null, token: "launch-secret-2" })
+        .record,
+      id: "20261103T153000Z-bbbbbbbb",
+    };
+    writeFileSync(
+      seed,
+      [
+        `import {writeRecord} from ${JSON.stringify(join(plugin, "dispatch/lib/launches.ts"))};`,
+        `import {keepStewardRun} from ${JSON.stringify(join(plugin, "dispatch/lib/steward.ts"))};`,
+        `writeRecord(${JSON.stringify(launch2)});`,
+        `keepStewardRun(${JSON.stringify(launch2.id)}, ${JSON.stringify({
+          version: 1,
+          repo: launch2.repo,
+          drives: [],
+          needs: [],
+          passes: [],
+          failures: [],
+          load: null,
+          queue: Array.from({ length: 60 }, (_, i) => ({
+            identifier: `ISSUE-${i}`,
+            title: "queued work",
+            priority: 2,
+            type: "task",
+            size: null,
+            assignee: null,
+            createdAt: "2026-10-12T00:00:00.000Z",
+            labels: [],
+          })),
+          backlog: [
+            {
+              kind: "cause",
+              target: "#7",
+              facts: "retained evidence ".repeat(2000),
+            },
+          ],
+        })}, Date.now());`,
+      ].join("\n"),
+    );
+    expectSpawnExit(run([seed]), 0);
+    const over = run([cli, "read", launch2.id, launch2.token]);
+    expectSpawnExit(over, 0);
+    const overJson = JSON.parse(over.stdout) as {
+      backlog: unknown[];
+      queue: unknown[];
+      queueOmitted: number;
+      _digest: { bounded: boolean; inspect: string };
+    };
+    expect(overJson.queue).toHaveLength(1);
+    expect(overJson.queueOmitted).toBeGreaterThan(0);
+    expect(overJson.backlog).toHaveLength(1);
+    expect(overJson._digest.bounded).toBe(false);
+
     const missing = run([cli, "inspect", launch.id, launch.token, "missing"]);
     expectSpawnExit(missing, 2);
     const proposals = join(consumer, "records.json");

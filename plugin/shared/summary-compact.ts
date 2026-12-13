@@ -9,21 +9,38 @@
  *   deduplicated fingerprint-list form and the legacy object-list form while
  *   failing closed on any unknown or malformed entry.
  */
-import { swallow } from "../../../../shared/errors.ts";
-import type { BacklogEntry } from "./backlog.ts";
-import type { SummaryReport } from "../summary-findings.ts";
+import { swallow } from "./errors.ts";
 
-export type CompactIgnoredBacklogEntry = Omit<BacklogEntry, "comment">;
+/** One finding as the compact report carries it. */
+export interface CompactableFinding {
+  fingerprint: string;
+  path: string;
+  addressed: boolean;
+}
+
+export interface CompactableSummaryReport {
+  pr: number;
+  stickyCommentId: number | null;
+  declaredUnanchored: number;
+  total: number;
+  findings: readonly CompactableFinding[];
+  unaddressed: readonly CompactableFinding[];
+  ignoredBacklog: ReadonlyArray<object & { comment?: unknown }>;
+  notBlockingBacklog: readonly string[];
+}
+
+/** One ignored backlog entry as the compact report carries it: an object. */
+export type CompactIgnoredBacklogEntry = object;
 
 export interface CompactSummaryReport {
   pr: number;
   stickyCommentId: number | null;
   declaredUnanchored: number;
   total: number;
-  findings: SummaryReport["findings"];
+  findings: readonly CompactableFinding[];
   unaddressed: string[];
   ignoredBacklog: CompactIgnoredBacklogEntry[];
-  notBlockingBacklog: string[];
+  notBlockingBacklog: readonly string[];
 }
 
 export function separateProbeArgs(rawArgv: string[]) {
@@ -43,7 +60,7 @@ export function separateProbeArgs(rawArgv: string[]) {
 }
 
 export function compactSummaryReport(
-  report: SummaryReport,
+  report: CompactableSummaryReport,
 ): CompactSummaryReport {
   return {
     pr: report.pr,
@@ -110,31 +127,64 @@ export interface ParsedSummaryLite {
   unaddressed: Array<{ fingerprint: string; path: string }>;
 }
 
+interface IndexedFinding {
+  fingerprint: string;
+  path: string;
+  addressed: boolean;
+}
+
+/**
+ * The report's findings by fingerprint, or `null` when the list is unreadable
+ * or carries the same fingerprint twice: a duplicate key makes every later
+ * reference ambiguous, so nothing is resolved against it.
+ */
 function findingPathIndex(
   findings: unknown,
-): Map<string, { fingerprint: string; path: string }> {
-  const byFp = new Map<string, { fingerprint: string; path: string }>();
-  if (!Array.isArray(findings)) return byFp;
+): Map<string, IndexedFinding> | null {
+  // A legacy report may carry no findings list; a compact one always does.
+  if (findings === undefined) return new Map();
+  if (!Array.isArray(findings)) return null;
+  const byFp = new Map<string, IndexedFinding>();
   for (const f of findings) {
-    const rec = f as { fingerprint?: unknown; path?: unknown } | null;
-    if (typeof rec?.fingerprint === "string" && typeof rec?.path === "string")
-      byFp.set(rec.fingerprint, {
-        fingerprint: rec.fingerprint,
-        path: rec.path,
-      });
+    const rec = f as {
+      fingerprint?: unknown;
+      path?: unknown;
+      addressed?: unknown;
+    } | null;
+    if (typeof rec?.fingerprint !== "string" || typeof rec?.path !== "string")
+      return null;
+    if (byFp.has(rec.fingerprint)) return null;
+    byFp.set(rec.fingerprint, {
+      fingerprint: rec.fingerprint,
+      path: rec.path,
+      addressed: rec.addressed === true,
+    });
   }
   return byFp;
 }
 
+/**
+ * One unaddressed reference. A bare fingerprint must name a finding the
+ * report holds and one still unaddressed; the legacy object form is accepted
+ * but held to the same state when the report carries its fingerprint.
+ */
 function parseUnaddressedItem(
   entry: unknown,
-  byFp: ReadonlyMap<string, { fingerprint: string; path: string }>,
+  byFp: ReadonlyMap<string, IndexedFinding>,
 ): { fingerprint: string; path: string } | null {
-  if (typeof entry === "string") return byFp.get(entry) ?? null;
+  if (typeof entry === "string") {
+    const found = byFp.get(entry);
+    return found === undefined || found.addressed
+      ? null
+      : { fingerprint: found.fingerprint, path: found.path };
+  }
   const rec = entry as { fingerprint?: unknown; path?: unknown } | null;
-  return typeof rec?.fingerprint === "string" && typeof rec?.path === "string"
-    ? { fingerprint: rec.fingerprint, path: rec.path }
-    : null;
+  if (typeof rec?.fingerprint !== "string" || typeof rec?.path !== "string")
+    return null;
+  const found = byFp.get(rec.fingerprint);
+  if (found !== undefined && (found.addressed || found.path !== rec.path))
+    return null;
+  return { fingerprint: rec.fingerprint, path: rec.path };
 }
 
 export function parseSummaryReportLite(raw: string): ParsedSummaryLite | null {
@@ -147,10 +197,13 @@ export function parseSummaryReportLite(raw: string): ParsedSummaryLite | null {
     if (typeof parsed.total !== "number" || !Array.isArray(parsed.unaddressed))
       return null;
     const byFp = findingPathIndex(parsed.findings);
+    if (byFp === null) return null;
     const unaddressed: Array<{ fingerprint: string; path: string }> = [];
+    const seen = new Set<string>();
     for (const entry of parsed.unaddressed) {
       const item = parseUnaddressedItem(entry, byFp);
-      if (item === null) return null;
+      if (item === null || seen.has(item.fingerprint)) return null;
+      seen.add(item.fingerprint);
       unaddressed.push(item);
     }
     return { total: parsed.total, unaddressed };

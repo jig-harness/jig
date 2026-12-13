@@ -72,8 +72,16 @@
  * unreadable record, report or feedback file, or a record edit that would not
  * check.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
 import { parseArgs as parseOptions } from "node:util";
 import { consumerRoot } from "../../../shared/consumer.ts";
 import { formatJson, isPrettyJson } from "../../../shared/json-out.ts";
@@ -538,18 +546,44 @@ function applyFeedbackCommand(inv: Invocation): number {
   return 0;
 }
 
+/** Whether two existing paths are the same file, after every link is followed. */
+function sameFile(a: string, b: string): boolean {
+  const left = existsSync(a) ? realpathSync(a) : resolve(a);
+  const right = existsSync(b) ? realpathSync(b) : resolve(b);
+  return left === right;
+}
+
 function sliceSurveysCommand(
   inv: Invocation,
   draftPath: string,
   dir: string,
 ): number {
   mkdirSync(dir, { recursive: true });
-  const written = sliceDraftForSurveys(
+  const slices = sliceDraftForSurveys(
     readFileSync(draftPath, "utf8"),
     draftPath,
-  ).map((s) => {
+  );
+  for (const s of slices) {
+    if (sameFile(join(dir, s.file), draftPath))
+      return inv.usage(
+        `${join(dir, s.file)} is the draft itself; refusing to overwrite it`,
+      );
+  }
+  // Write every slice before any published name changes, so a failure part
+  // way through leaves the directory as it was.
+  const staged = slices.map((s) => {
     const path = join(dir, s.file);
-    writeFileSync(path, s.text);
+    const temporary = `${path}.tmp-${process.pid}`;
+    writeFileSync(temporary, s.text);
+    return { slice: s, path, temporary };
+  });
+  try {
+    for (const { path, temporary } of staged) renameSync(temporary, path);
+  } catch (error) {
+    for (const { temporary } of staged) rmSync(temporary, { force: true });
+    throw error;
+  }
+  const written = staged.map(({ slice: s, path }) => {
     return {
       id: s.id,
       path,
@@ -602,6 +636,12 @@ function sliceCommand(inv: Invocation): number {
   if ((inv.sliceModules === undefined) === (inv.surveys === undefined))
     return inv.usage(
       "slice requires either --modules M0,... or --surveys <dir>",
+    );
+  if (inv.surveys !== undefined && inv.into !== undefined)
+    return inv.usage("slice --surveys writes into its directory, not --into");
+  if (inv.sliceModules !== undefined && (inv.json || inv.pretty))
+    return inv.usage(
+      "slice --modules writes the draft itself, not JSON; --json and --pretty do not apply",
     );
   return inv.surveys !== undefined
     ? sliceSurveysCommand(inv, draftPath, inv.surveys)

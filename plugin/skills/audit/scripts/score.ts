@@ -123,6 +123,8 @@ const SWITCHES: Record<string, (args: Args) => void> = {
   "--json": (a) => {
     a.json = true;
   },
+  // `formatJson` reads the flag from argv; this only accepts it.
+  "--pretty": () => void 0,
   "--check": (a) => {
     a.mode = "check";
   },

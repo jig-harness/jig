@@ -355,7 +355,8 @@ export async function printDerived(
   const facts = await readIssueArg(process.argv.slice(2), script);
   if (facts === 2) return 2;
   try {
-    console.log(formatJson(await derive(facts)));
+    // The verdict is this command's output, not a log: write it to stdout.
+    process.stdout.write(`${formatJson(await derive(facts))}\n`);
     return 0;
   } catch (e) {
     console.error(`ERROR: ${e instanceof Error ? e.message : String(e)}`);

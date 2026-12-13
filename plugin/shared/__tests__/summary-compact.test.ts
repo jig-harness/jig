@@ -3,8 +3,8 @@ import {
   compactSummaryReport,
   parseSummaryReportLite,
   rebuildSummaryUnaddressed,
-} from "../scripts/lib/summary-compact.ts";
-import type { SummaryReport } from "../scripts/summary-findings.ts";
+} from "../summary-compact.ts";
+import type { SummaryReport } from "../../skills/drive-pr/scripts/summary-findings.ts";
 
 function sampleReport(): SummaryReport {
   const f1 = {
@@ -92,6 +92,44 @@ describe("summary-compact", () => {
     expect(
       parseSummaryReportLite(
         JSON.stringify({ ...compact, unaddressed: ["fp-missing"] }),
+      ),
+    ).toBeNull();
+
+    // A reference to a finding the report says is addressed is inconsistent.
+    expect(
+      parseSummaryReportLite(
+        JSON.stringify({ ...compact, unaddressed: ["fp-bbb222"] }),
+      ),
+    ).toBeNull();
+
+    // A duplicate reference would count the same work twice.
+    expect(
+      parseSummaryReportLite(
+        JSON.stringify({
+          ...compact,
+          unaddressed: ["fp-aaa111", "fp-aaa111"],
+        }),
+      ),
+    ).toBeNull();
+
+    // A duplicate finding key makes every later reference ambiguous.
+    const raw = sampleReport();
+    expect(
+      parseSummaryReportLite(
+        JSON.stringify({
+          ...compact,
+          findings: [raw.findings[0], raw.findings[0]],
+        }),
+      ),
+    ).toBeNull();
+
+    // A legacy object whose path disagrees with its finding is inconsistent.
+    expect(
+      parseSummaryReportLite(
+        JSON.stringify({
+          ...compact,
+          unaddressed: [{ fingerprint: "fp-aaa111", path: "src/other.ts" }],
+        }),
       ),
     ).toBeNull();
   });

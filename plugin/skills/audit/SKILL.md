@@ -179,10 +179,12 @@ host facts step 1 read, so no survey queries the host again) and its own
 module-sliced draft (`<scratch>/surveys/survey-01.yaml` through
 `survey-04.yaml`, rather than the full draft).
 Each returns its synthesis and answers for its own modules' open criteria,
-in the format `record.ts`’s `fill` operation reads (or fills its slice for
-`record.ts`’s `merge` operation). Run them in parallel subagents where
-the harness has them; otherwise one after another, with the same evidence
-rules. A repository of under about 300 tracked files needs no subagents:
+in the format `record.ts`’s `fill` operation reads. A survey worker is
+read-only: it never writes its slice or the draft. When a worker must fill
+its slice itself, hand it a disposable copy outside the audit's draft and
+merge that copy back, so the slicing's saving is not lost to a full-draft
+edit. Run them in parallel subagents where the harness has them; otherwise
+one after another, with the same evidence rules. A repository of under about 300 tracked files needs no subagents:
 survey it yourself, prompt by prompt. Parallel surveys of a mature
 repository take a few hundred thousand tokens in all; say so before
 starting when the user may not expect it.

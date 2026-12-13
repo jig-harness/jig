@@ -9,8 +9,14 @@
  * blowing up lens review briefs; omitted files are recorded in a `# ` stat
  * summary footer that `diffLines()` skips safely.
  */
-import { lstatSync, realpathSync } from "node:fs";
+import {
+  appendFileSync,
+  lstatSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { unquote } from "./diff-lines.ts";
 
 /** One git call's outcome. */
 export interface GitResult {
@@ -59,15 +65,25 @@ export const DEFAULT_EXCLUDED_DIFF_PATTERNS: readonly string[] = [
   "**/*.min.js",
   "**/*.min.css",
   "**/*.min.mjs",
-  "**/dashboard-page/index.html",
   "**/vendor/**/*.mjs",
 ];
+
+/** The most footer lines one effective diff carries, however many files it omits. */
+const MAX_FOOTER_LINES = 40;
+/** The most bytes one effective diff's footer takes. */
+const MAX_FOOTER_BYTES = 8_000;
 
 export interface EffectiveDiffOptions {
   /** Glob or filename patterns excluded from raw patch text. Defaults to `DEFAULT_EXCLUDED_DIFF_PATTERNS`. */
   exclude?: readonly string[];
+  /** Repository-relative paths the base catalog declares generated, excluded by exact identity. */
+  generated?: readonly string[];
   /** Deterministic byte cap on raw patch text (`Infinity` disables). Defaults to `DEFAULT_MAX_DIFF_BYTES`. */
   maxBytes?: number;
+  /** Where the complete, uncapped diff is streamed for lens selection. */
+  fullDiffPath?: string;
+  /** Where the complete list of omitted files is written. */
+  omittedListPath?: string;
 }
 
 /** What is wrong with the git `git --version` printed, or null when it is new enough. */
@@ -259,6 +275,19 @@ export function isExcludedDiffPath(
   return false;
 }
 
+/**
+ * Whether `path` is one the base catalog declares generated. Catalog outputs
+ * are literal repository-relative paths, so they are compared exactly and a
+ * backslash in a Git path is a character of that path, not a separator.
+ */
+export function isGeneratedDiffPath(
+  path: string,
+  generated: readonly string[],
+): boolean {
+  for (const output of generated) if (output === path) return true;
+  return false;
+}
+
 interface OmittedStat {
   path: string;
   reason: "excluded" | "size-cap";
@@ -333,16 +362,72 @@ async function excludedStats(
   return results;
 }
 
+/** The path one `---`/`+++` line names, unquoted, without its `a/` or `b/` prefix. */
+function sectionLinePath(line: string, prefix: string): string | null {
+  const name = line.replace(/\t$/, "");
+  if (name === "/dev/null") return null;
+  try {
+    const path = name.startsWith('"') ? unquote(name) : name;
+    return path.startsWith(prefix) ? path.slice(prefix.length) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The index of the quote that closes an opening one, escapes honoured. */
+function closingQuote(text: string, start: number): number {
+  for (let at = start + 1; at < text.length; at++) {
+    if (text[at] === "\\") {
+      at++;
+      continue;
+    }
+    if (text[at] === '"') return at;
+  }
+  return text.length - 1;
+}
+
+/** The first two paths a `diff --git` header holds, quoted or not. */
+function headerTokens(rest: string): string[] {
+  const paths: string[] = [];
+  let at = 0;
+  while (at < rest.length && paths.length < 2) {
+    if (rest[at] === '"') {
+      const end = closingQuote(rest, at);
+      paths.push(rest.slice(at, end + 1));
+      at = end + 1;
+    } else {
+      const end = rest.indexOf(" ", at);
+      const stop = end < 0 ? rest.length : end;
+      paths.push(rest.slice(at, stop));
+      at = stop;
+    }
+    while (rest[at] === " ") at++;
+  }
+  return paths;
+}
+
+/** The new path a `diff --git` header names, whether either side is quoted. */
+function headerPath(line: string): string | null {
+  const second = headerTokens(line.slice("diff --git ".length))[1];
+  return second === undefined ? null : sectionLinePath(second, "b/");
+}
+
 /** Split a unified diff into whole per-file sections starting with `diff --git `. */
-function splitDiffSections(
+export function splitDiffSections(
   diff: string,
 ): Array<{ path: string; text: string }> {
   if (!diff) return [];
   const parts = diff.split(/(?=^diff --git )/m).filter(Boolean);
   return parts.map((text) => {
-    const plus = /^\+\+\+ b\/(.+)$/m.exec(text)?.[1]?.replace(/\t$/, "");
-    const minus = /^--- a\/(.+)$/m.exec(text)?.[1]?.replace(/\t$/, "");
-    const header = /^diff --git a\/(.+?) b\/(.+)$/m.exec(text)?.[2];
+    const plusLine = /^\+\+\+ (.*)$/m.exec(text)?.[1];
+    const minusLine = /^--- (.*)$/m.exec(text)?.[1];
+    const plus =
+      plusLine === undefined ? null : sectionLinePath(plusLine, "b/");
+    const minus =
+      minusLine === undefined ? null : sectionLinePath(minusLine, "a/");
+    const headerLine = /^diff --git (.*)$/m.exec(text)?.[1];
+    const header =
+      headerLine === undefined ? null : headerPath(`diff --git ${headerLine}`);
     return { path: plus ?? minus ?? header ?? "(unknown)", text };
   });
 }
@@ -363,62 +448,116 @@ function sectionLineCounts(text: string): { added: number; removed: number } {
   return { added, removed };
 }
 
+/** A path as one physical line: anything but printable ASCII becomes a JSON literal. */
+function statPath(path: string): string {
+  return /^[\x20-\x7e]+$/.test(path) ? path : JSON.stringify(path);
+}
+
 function formatStat(stat: OmittedStat, maxBytes: number): string {
   const counts =
     stat.added === null && stat.removed === null
       ? "binary/stat unavailable"
       : `+${stat.added ?? 0}/-${stat.removed ?? 0}`;
   if (stat.reason === "excluded") {
-    return `# - ${stat.path} (excluded: lockfile/generated, ${counts})`;
+    return `# - ${statPath(stat.path)} (excluded: lockfile/generated, ${counts})`;
   }
   const size = stat.bytes === undefined ? "" : `, ${stat.bytes} bytes`;
-  return `# - ${stat.path} (omitted: exceeds ${maxBytes}-byte diff cap, ${counts}${size})`;
+  return `# - ${statPath(stat.path)} (omitted: exceeds ${maxBytes}-byte diff cap, ${counts}${size})`;
 }
 
 /**
- * Apply the deterministic byte cap at file boundaries and append a `# ` stat
- * summary for any excluded or capped files. Every emitted patch stays a valid
- * unified diff for `diffLines()`.
+ * The bounded construction of one effective diff: sections are added as they
+ * arrive, each file boundary is measured against the cap, and the footer is
+ * bounded too. The complete omitted list goes to a separate file, so a change
+ * with thousands of omitted paths cannot grow the payload without bound.
+ */
+class BoundedDiff {
+  private readonly kept: string[] = [];
+  private readonly capped: OmittedStat[] = [];
+  private keptBytes = 0;
+  private readonly maxBytes: number;
+
+  constructor(maxBytes: number) {
+    this.maxBytes = maxBytes;
+  }
+
+  add(sections: readonly { path: string; text: string }[]): void {
+    for (const section of sections) {
+      const bytes = Buffer.byteLength(section.text, "utf8");
+      if (
+        Number.isFinite(this.maxBytes) &&
+        this.keptBytes + bytes > this.maxBytes
+      ) {
+        const counts = sectionLineCounts(section.text);
+        this.capped.push({
+          path: section.path,
+          reason: "size-cap",
+          added: counts.added,
+          removed: counts.removed,
+          bytes,
+        });
+        continue;
+      }
+      this.kept.push(section.text);
+      this.keptBytes += bytes;
+    }
+  }
+
+  finish(excluded: readonly OmittedStat[], omittedListPath?: string): string {
+    const allOmitted = [...excluded, ...this.capped].sort(
+      (a, b) => Number(a.path > b.path) - Number(a.path < b.path),
+    );
+    const body = this.kept.join("");
+    if (omittedListPath !== undefined)
+      writeFileSync(
+        omittedListPath,
+        allOmitted.length === 0
+          ? ""
+          : `${allOmitted.map((s) => statPath(s.path)).join("\n")}\n`,
+      );
+    if (allOmitted.length === 0) return body;
+
+    const header = `# Effective diff summary: omitted ${allOmitted.length} file(s) (${excluded.length} excluded, ${this.capped.length} size-capped)`;
+    const lines = [header];
+    let footerBytes = Buffer.byteLength(`${header}\n`, "utf8");
+    let included = 0;
+    for (const stat of allOmitted) {
+      const line = formatStat(stat, this.maxBytes);
+      const bytes = Buffer.byteLength(`${line}\n`, "utf8");
+      if (
+        included >= MAX_FOOTER_LINES ||
+        footerBytes + bytes > MAX_FOOTER_BYTES
+      )
+        break;
+      lines.push(line);
+      footerBytes += bytes;
+      included++;
+    }
+    const remaining = allOmitted.length - included;
+    if (remaining > 0) {
+      const pointer =
+        omittedListPath === undefined ? "" : ` (full list: ${omittedListPath})`;
+      lines.push(`# ... ${remaining} more omitted file(s)${pointer}`);
+    }
+    const prefix = body && !body.endsWith("\n") ? "\n" : "";
+    return `${body}${prefix}${lines.join("\n")}\n`;
+  }
+}
+
+/**
+ * Apply the deterministic byte cap at file boundaries and append a bounded
+ * `# ` stat summary for any excluded or capped files. Every emitted patch
+ * stays a valid unified diff for `diffLines()`.
  */
 export function boundEffectiveDiff(
   rawDiff: string,
   excluded: readonly OmittedStat[],
   maxBytes: number,
+  omittedListPath?: string,
 ): string {
-  const sections = splitDiffSections(rawDiff);
-  const kept: string[] = [];
-  const capped: OmittedStat[] = [];
-  let keptBytes = 0;
-
-  for (const section of sections) {
-    const bytes = Buffer.byteLength(section.text, "utf8");
-    if (Number.isFinite(maxBytes) && keptBytes + bytes > maxBytes) {
-      const counts = sectionLineCounts(section.text);
-      capped.push({
-        path: section.path,
-        reason: "size-cap",
-        added: counts.added,
-        removed: counts.removed,
-        bytes,
-      });
-      continue;
-    }
-    kept.push(section.text);
-    keptBytes += bytes;
-  }
-
-  const allOmitted = [...excluded, ...capped].sort(
-    (a, b) => Number(a.path > b.path) - Number(a.path < b.path),
-  );
-  const body = kept.join("");
-  if (allOmitted.length === 0) return body;
-
-  const summaryLines = [
-    `# Effective diff summary: omitted ${allOmitted.length} file(s) (${excluded.length} excluded, ${capped.length} size-capped)`,
-    ...allOmitted.map((s) => formatStat(s, maxBytes)),
-  ];
-  const prefix = body && !body.endsWith("\n") ? "\n" : "";
-  return `${body}${prefix}${summaryLines.join("\n")}\n`;
+  const bounded = new BoundedDiff(maxBytes);
+  bounded.add(splitDiffSections(rawDiff));
+  return bounded.finish(excluded, omittedListPath);
 }
 
 /**
@@ -435,11 +574,13 @@ export function boundEffectiveDiff(
 function partitionExcluded(
   paths: readonly string[],
   patterns: readonly string[],
+  generated: readonly string[],
 ): { kept: string[]; excluded: string[] } {
   const kept: string[] = [];
   const excluded: string[] = [];
   for (const path of paths) {
-    if (isExcludedDiffPath(path, patterns)) excluded.push(path);
+    if (isGeneratedDiffPath(path, generated)) excluded.push(path);
+    else if (isExcludedDiffPath(path, patterns)) excluded.push(path);
     else kept.push(path);
   }
   return { kept, excluded };
@@ -453,30 +594,39 @@ export async function effectiveDiff(
   options: EffectiveDiffOptions = {},
 ): Promise<string> {
   const patterns = options.exclude ?? DEFAULT_EXCLUDED_DIFF_PATTERNS;
+  const generated = options.generated ?? [];
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_DIFF_BYTES;
-  const tPart = partitionExcluded(tracked, patterns);
-  const aPart = partitionExcluded(added, patterns);
+  const tPart = partitionExcluded(tracked, patterns, generated);
+  const aPart = partitionExcluded(added, patterns, generated);
+  if (options.fullDiffPath !== undefined)
+    writeFileSync(options.fullDiffPath, "");
 
-  let diff = "";
-  for (let i = 0; i < tPart.kept.length; i += PATHS_PER_CALL)
-    diff += (
+  const bounded = new BoundedDiff(maxBytes);
+  for (let i = 0; i < tPart.kept.length; i += PATHS_PER_CALL) {
+    const chunk = (
       await git(
         trackedDiffArgs(base, tPart.kept.slice(i, i + PATHS_PER_CALL)),
         [0],
       )
     ).stdout;
+    if (options.fullDiffPath !== undefined)
+      appendFileSync(options.fullDiffPath, chunk);
+    bounded.add(splitDiffSections(chunk));
+  }
   for (const path of aPart.kept) {
     const result = await git(addedFileArgs(base, path), [0, 1]);
     if (result.code === 1 && !result.stdout.startsWith("diff --git "))
       throw new EffectiveDiffError(
         `git could not compare ${path} with nothing`,
       );
-    diff += result.stdout;
+    if (options.fullDiffPath !== undefined)
+      appendFileSync(options.fullDiffPath, result.stdout);
+    bounded.add(splitDiffSections(result.stdout));
   }
 
   const excluded =
     tPart.excluded.length > 0 || aPart.excluded.length > 0
       ? await excludedStats(git, base, tPart.excluded, aPart.excluded)
       : [];
-  return boundEffectiveDiff(diff, excluded, maxBytes);
+  return bounded.finish(excluded, options.omittedListPath);
 }

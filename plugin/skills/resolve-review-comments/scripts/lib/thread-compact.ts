@@ -11,37 +11,210 @@
  *    instead of full multi-round comment bodies.
  */
 
-const BOILERPLATE_SUMMARY =
-  /prompt\s+for\s+ai\s+agents|analysis\s+chain|scripts\s+executed|learnings\s+used|code\s+graph\s+analysis|additional\s+context\s+used|recent\s+review\s+details|finishing\s+touches|walkthrough|sequence\s+diagram|\btips\b|thank\s+you\s+for\s+using/i;
+/**
+ * A walkthrough label the whole heading consists of, with at most a leading
+ * emoji and trailing punctuation. Anchored, because a substring match would
+ * also strip a substantive heading such as "Failure walkthrough".
+ */
+const BOILERPLATE_LABELS = [
+  "prompt\\s+for\\s+ai\\s+agents",
+  "analysis\\s+chain",
+  "scripts\\s+executed",
+  "learnings\\s+used",
+  "code\\s+graph\\s+analysis",
+  "additional\\s+context\\s+used",
+  "recent\\s+review\\s+details",
+  "finishing\\s+touches",
+  "walkthrough",
+  "sequence\\s+diagram",
+  "tips",
+  "thank\\s+you\\s+for\\s+using",
+];
+const BOILERPLATE_SUMMARY = new RegExp(
+  `^(?:[^\\p{L}\\p{N}]+\\s*)?(?:${BOILERPLATE_LABELS.join("|")})\\s*[.!]?$`,
+  "iu",
+);
+/** What a block must keep when it is the only place a finding is stated. */
+const FINDING_EVIDENCE =
+  /\*\*(?:blocker|high|medium|low)\*\*|🏷️\s*category:|```(?!suggestion\b)/m;
 
 const ACTIONABLE_BLOCK = /```suggestion\b|committable\s+suggestion/i;
-const DETAILS_BLOCK =
-  /<details\b[^>]*>\s*<summary\b[^>]*>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/gi;
 const HTML_MARKER = /<!--[\s\S]*?-->/g;
+const DETAILS_TAG = /<(\/)?details\b[^>]*>/gi;
+const SUMMARY_ELEMENT = /<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
+/** A fence opener or closer: a run of three or more backticks or tildes. */
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
 const OUTCOME_OPENER =
   /^\*\*(accepted|rejected|wont-fix|deferred|moot)\*\*\s*(?:—|--|-|:)/;
 
 const OPENING_PREVIEW_CHARS = 160;
 const REPLY_PREVIEW_CHARS = 200;
 
+interface DetailsBlock {
+  start: number;
+  end: number;
+  innerStart: number;
+  innerEnd: number;
+}
+
+/** Character ranges inside fenced code blocks, where HTML is literal. */
+function fencedRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let openedAt = -1;
+  let marker = "";
+  let minimum = 0;
+  let offset = 0;
+  for (const line of text.split("\n")) {
+    const end = offset + line.length;
+    const fence = FENCE_LINE.exec(line)?.[1];
+    if (fence !== undefined) {
+      if (openedAt < 0) {
+        openedAt = offset;
+        marker = fence[0] ?? "`";
+        minimum = fence.length;
+      } else if (fence[0] === marker && fence.length >= minimum) {
+        ranges.push([openedAt, end]);
+        openedAt = -1;
+      }
+    }
+    offset = end + 1;
+  }
+  if (openedAt >= 0) ranges.push([openedAt, text.length]);
+  return ranges;
+}
+
+interface DetailsBlock {
+  start: number;
+  end: number;
+  innerStart: number;
+  innerEnd: number;
+}
+
+interface DetailsTag {
+  at: number;
+  end: number;
+  closing: boolean;
+}
+
+function inFence(ranges: ReadonlyArray<[number, number]>, at: number): boolean {
+  return ranges.some(([start, end]) => at >= start && at < end);
+}
+
+/** The next `<details>` or `</details>` tag outside a fenced code block. */
+function nextDetailsTag(
+  text: string,
+  fences: ReadonlyArray<[number, number]>,
+  from: number,
+): DetailsTag | null {
+  DETAILS_TAG.lastIndex = from;
+  for (let match = DETAILS_TAG.exec(text); match !== null; ) {
+    if (!inFence(fences, match.index))
+      return {
+        at: match.index,
+        end: match.index + match[0].length,
+        closing: match[1] !== undefined,
+      };
+    match = DETAILS_TAG.exec(text);
+  }
+  return null;
+}
+
+/**
+ * The balanced `<details>` sections outside code fences. A section that is not
+ * closed is left to its own text rather than treated as a block, and a section
+ * nested in another is part of its parent. Literal `<details>` examples in a
+ * fence are not sections at all.
+ */
+function detailsBlocks(text: string): DetailsBlock[] {
+  const fences = fencedRanges(text);
+  const stack: DetailsBlock[] = [];
+  const blocks: DetailsBlock[] = [];
+  for (
+    let tag = nextDetailsTag(text, fences, 0);
+    tag !== null;
+    tag = nextDetailsTag(text, fences, tag.end)
+  ) {
+    if (!tag.closing) {
+      stack.push({
+        start: tag.at,
+        end: tag.end,
+        innerStart: tag.end,
+        innerEnd: tag.end,
+      });
+      continue;
+    }
+    const block = stack.pop();
+    if (block === undefined) continue;
+    block.innerEnd = tag.at;
+    block.end = tag.end;
+    if (stack.length === 0) blocks.push(block);
+  }
+  return blocks;
+}
+
+/** Whether a block is bot boilerplate: a walkthrough heading with nothing actionable. */
+function marksBoilerplate(block: DetailsBlock, span: string): boolean {
+  const summary = SUMMARY_ELEMENT.exec(
+    span.slice(0, block.innerEnd - block.start),
+  );
+  const summaryBody = summary?.[1] ?? "";
+  const heading = summaryBody.replace(/<[^>]+>/g, " ").trim();
+  return (
+    heading !== "" &&
+    BOILERPLATE_SUMMARY.test(heading) &&
+    !ACTIONABLE_BLOCK.test(summaryBody) &&
+    !ACTIONABLE_BLOCK.test(span) &&
+    !FINDING_EVIDENCE.test(span)
+  );
+}
+
 /**
  * Strip collapsible bot walkthrough and duplicated AI-agent prompt blocks from
- * a bot-authored comment body. Human comments are returned untouched.
+ * a bot-authored comment body. Human comments are returned untouched, and the
+ * blank lines around a removed block are collapsed there only.
+ */
+interface StripState {
+  out: string;
+  at: number;
+  dropLeadingNewlines: boolean;
+}
+
+function stripBlock(
+  body: string,
+  block: DetailsBlock,
+  state: StripState,
+): void {
+  let text = body.slice(state.at, block.start);
+  if (state.dropLeadingNewlines) {
+    text = text.replace(/^[ \t]*\r?\n/, "");
+    state.dropLeadingNewlines = false;
+  }
+  state.out += text;
+  const span = body.slice(block.start, block.end);
+  state.at = block.end;
+  if (!marksBoilerplate(block, span)) {
+    state.out += span;
+    return;
+  }
+  state.out = state.out.replace(/[ \t]*\r?\n+$/, "");
+  const markers = span.match(HTML_MARKER) ?? [];
+  if (markers.length > 0) {
+    state.out += `${state.out === "" ? "" : "\n\n"}${markers.join("\n")}`;
+  } else state.dropLeadingNewlines = true;
+}
+
+/**
+ * Strip collapsible bot walkthrough and duplicated AI-agent prompt blocks from
+ * a bot-authored comment body. Human comments are returned untouched, and the
+ * blank lines around a removed block are collapsed there only.
  */
 export function stripBotBoilerplate(body: string, isBot: boolean): string {
   if (!isBot || body === "") return body;
-  const cleaned = body.replace(
-    DETAILS_BLOCK,
-    (full, summary: string, inner: string) => {
-      const heading = summary.replace(/<[^>]+>/g, " ").trim();
-      if (!BOILERPLATE_SUMMARY.test(heading)) return full;
-      if (ACTIONABLE_BLOCK.test(summary) || ACTIONABLE_BLOCK.test(inner))
-        return full;
-      const markers = full.match(HTML_MARKER);
-      return markers ? markers.join("\n") : "";
-    },
-  );
-  return cleaned.replace(/\n{3,}/g, "\n\n").trim();
+  const blocks = detailsBlocks(body);
+  if (blocks.length === 0) return body;
+  const state: StripState = { out: "", at: 0, dropLeadingNewlines: false };
+  for (const block of blocks) stripBlock(body, block, state);
+  return (state.out + body.slice(state.at)).trim();
 }
 
 export interface SummarizableComment {
@@ -65,6 +238,7 @@ export interface ResolvedThreadSummaryInput {
   isOutdated: boolean;
   url: string | null;
   commentsTruncated: boolean;
+  codeScanning?: unknown;
   comments: readonly SummarizableComment[];
   redactBody: (body: string | null | undefined) => string | null;
 }
@@ -82,45 +256,79 @@ function firstMeaningfulLine(text: string, maxChars: number): string {
   return `${joined.slice(0, Math.max(0, maxChars - 1))}…`;
 }
 
+const MARKER_MAX_CHARS = 200;
+
+/**
+ * The hidden markers one comment carries, and whether any marker was too long
+ * to keep. A marker that names a decision is only attributable to the comment
+ * that carries it, so callers ask one comment rather than every comment.
+ */
 function extractMarkers(
-  comments: readonly SummarizableComment[],
+  comment: SummarizableComment | undefined,
   redacted: boolean,
   redactBody: (body: string | null | undefined) => string | null,
-): string[] {
-  const seen = new Set<string>();
-  for (const c of comments) {
-    const raw = redacted ? redactBody(c.body) : (c.body ?? "");
-    if (!raw) continue;
-    for (const match of raw.matchAll(HTML_MARKER)) {
-      const marker = match[0].trim();
-      if (marker !== "" && marker.length <= 200) seen.add(marker);
+): { markers: string[]; truncated: boolean } {
+  const raw = redacted ? redactBody(comment?.body) : (comment?.body ?? "");
+  const markers: string[] = [];
+  let truncated = false;
+  if (!raw) return { markers, truncated };
+  for (const match of raw.matchAll(HTML_MARKER)) {
+    const marker = match[0].trim();
+    if (marker === "") continue;
+    if (marker.length > MARKER_MAX_CHARS) {
+      truncated = true;
+      continue;
     }
+    if (!markers.includes(marker)) markers.push(marker);
   }
-  return [...seen];
+  return { markers, truncated };
 }
 
+/**
+ * The outcome a thread's replies carry. `outcome` is the latest reply's token
+ * whatever its author, while `trustedOutcome` is the last token a verified
+ * repository writer posted — the one the triage rubric reads. A reply whose
+ * verification could not be read keeps `null` rather than claiming a negative.
+ */
 function latestOutcomeInfo(
   comments: readonly SummarizableComment[],
   confirmedHumanStarted: boolean,
 ) {
   let outcome: string | null = null;
   let outcomeAuthor: string | null = null;
-  let outcomeAuthorRepositoryWriter: boolean | null = false;
+  let outcomeAuthorRepositoryWriter: boolean | null = null;
+  let trustedOutcome: string | null = null;
+  let trustedOutcomeAuthor: string | null = null;
+  let outcomeIndex: number | null = null;
+  let trustedOutcomeIndex: number | null = null;
   let humanParticipated = confirmedHumanStarted;
 
-  for (const c of comments) {
+  comments.forEach((c, index) => {
     if (c.author?.__typename === "User") humanParticipated = true;
     const match = OUTCOME_OPENER.exec((c.body ?? "").trimStart());
-    if (!match?.[1]) continue;
+    if (!match?.[1]) return;
+    const writer = c.authorRepositoryWriter ?? null;
     outcome = match[1];
     outcomeAuthor = c.author?.login ?? null;
-    outcomeAuthorRepositoryWriter = c.authorRepositoryWriter ?? false;
-  }
+    outcomeAuthorRepositoryWriter = writer;
+    outcomeIndex = index;
+    if (writer === true) {
+      trustedOutcome = match[1];
+      trustedOutcomeAuthor = c.author?.login ?? null;
+      trustedOutcomeIndex = index;
+    }
+  });
   return {
-    outcome,
-    outcomeAuthor,
-    outcomeAuthorRepositoryWriter,
-    humanParticipated,
+    fields: {
+      outcome,
+      outcomeAuthor,
+      outcomeAuthorRepositoryWriter,
+      trustedOutcome,
+      trustedOutcomeAuthor,
+      humanParticipated,
+    },
+    outcomeIndex,
+    trustedOutcomeIndex,
   };
 }
 
@@ -144,7 +352,10 @@ function commentBodyText(
 export function summarizeResolvedThread(
   input: ResolvedThreadSummaryInput,
 ): Record<string, unknown> {
-  const info = latestOutcomeInfo(input.comments, input.confirmedHumanStarted);
+  const { fields, outcomeIndex, trustedOutcomeIndex } = latestOutcomeInfo(
+    input.comments,
+    input.confirmedHumanStarted,
+  );
   const openingBody = commentBodyText(
     input.comments[0],
     input.redacted,
@@ -162,13 +373,30 @@ export function summarizeResolvedThread(
           commentBodyText(lastReply, input.redacted, false, input.redactBody),
           REPLY_PREVIEW_CHARS,
         );
+  // The markers and the preview a decision rests on come from the reply that
+  // carries it, never from whichever reply happens to come last.
+  const selectedIndex = trustedOutcomeIndex ?? outcomeIndex;
+  const selected =
+    selectedIndex === null ? undefined : input.comments[selectedIndex];
+  const { markers, truncated } = extractMarkers(
+    selected,
+    input.redacted,
+    input.redactBody,
+  );
+  const outcomeSummary =
+    selected === undefined
+      ? null
+      : firstMeaningfulLine(
+          commentBodyText(selected, input.redacted, false, input.redactBody),
+          REPLY_PREVIEW_CHARS,
+        );
 
   return {
     threadId: input.threadId,
     redacted: input.redacted || undefined,
     confirmedHumanStarted: input.confirmedHumanStarted,
     startedByBot: input.startedByBot,
-    ...info,
+    ...fields,
     path: input.path,
     line: input.line,
     startLine: input.startLine,
@@ -180,9 +408,14 @@ export function summarizeResolvedThread(
     commentsTruncated: input.commentsTruncated,
     commentCount: input.comments.length,
     resolvedSummary: true,
-    markers: extractMarkers(input.comments, input.redacted, input.redactBody),
+    markers,
+    ...(truncated ? { markersTruncated: true } : {}),
+    ...(input.codeScanning === undefined
+      ? {}
+      : { codeScanning: input.codeScanning }),
     openingSummary: firstMeaningfulLine(openingBody, OPENING_PREVIEW_CHARS),
     lastReplySummary,
+    outcomeSummary,
   };
 }
 
@@ -200,7 +433,7 @@ export function formatThreadComment(
   return {
     author: c.author?.login ?? null,
     authorAssociation: c.authorAssociation ?? null,
-    authorRepositoryWriter: c.authorRepositoryWriter ?? false,
+    authorRepositoryWriter: c.authorRepositoryWriter ?? null,
     body: historyOnly ? redactBody(cleaned) : cleaned,
     url: historyOnly ? null : (c.url ?? null),
   };

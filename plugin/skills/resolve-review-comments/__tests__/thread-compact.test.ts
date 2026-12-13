@@ -48,6 +48,60 @@ describe("stripBotBoilerplate", () => {
     expect(cleaned.length).toBeLessThan(body.length);
   });
 
+  test("leaves a literal details example in a fence alone and still strips the bot block after it", () => {
+    const body = [
+      "**Finding.**",
+      "",
+      "```markdown",
+      "<details><summary>Example</summary>",
+      "kept example",
+      "</details>",
+      "```",
+      "",
+      "<details>",
+      "<summary>🤖 Prompt for AI Agents</summary>",
+      "duplicated prompt",
+      "</details>",
+    ].join("\n");
+    const cleaned = stripBotBoilerplate(body, true);
+    expect(cleaned).toContain("<details><summary>Example</summary>");
+    expect(cleaned).toContain("kept example");
+    expect(cleaned).not.toContain("duplicated prompt");
+  });
+
+  test("keeps a substantive heading that only contains a walkthrough word", () => {
+    const body = [
+      "**Finding.**",
+      "<details><summary>Failure walkthrough</summary>the failure evidence</details>",
+      "<details><summary>Finishing touches required</summary>still to do</details>",
+      "<details><summary>🧩 Analysis chain</summary>**high** only failure evidence</details>",
+    ].join("\n");
+    const cleaned = stripBotBoilerplate(body, true);
+    expect(cleaned).toContain("Failure walkthrough");
+    expect(cleaned).toContain("the failure evidence");
+    expect(cleaned).toContain("Finishing touches required");
+    expect(cleaned).toContain("**high** only failure evidence");
+  });
+
+  test("collapses blank lines only where a block was removed", () => {
+    const body = [
+      "**Finding.**",
+      "",
+      "<details><summary>Walkthrough</summary>boilerplate</details>",
+      "",
+      "```suggestion",
+      "one",
+      "",
+      "",
+      "two",
+      "```",
+    ].join("\n");
+    const cleaned = stripBotBoilerplate(body, true);
+    expect(cleaned).not.toContain("boilerplate");
+    // The suggestion's own blank run is the reviewer's text, not ours.
+    expect(cleaned).toContain("one\n\n\ntwo");
+  });
+
   test("preserves human comments verbatim and keeps hidden HTML markers", () => {
     const humanBody =
       "Please keep this.\n<details><summary>🤖 Prompt for AI Agents</summary>verbatim</details>";
@@ -114,10 +168,79 @@ describe("summarizeResolvedThread", () => {
     expect(summary.markers).toEqual(["<!-- drive-pr-deferred: #4099 -->"]);
     expect(summary.lastReplySummary).toContain("#4099");
     expect(summary.lastReplySummary).not.toContain("#discussion_r987654");
+    expect(summary.outcomeSummary).toContain("#4099");
+    expect(summary.trustedOutcome).toBe("deferred");
     expect(summary.comments).toBeUndefined();
     expect(Buffer.byteLength(JSON.stringify(summary), "utf8")).toBeLessThan(
       Buffer.byteLength(longBotBody, "utf8"),
     );
+  });
+});
+
+describe("summarizeResolvedThread outcomes", () => {
+  const base = {
+    threadId: "PRRT_x",
+    redacted: true,
+    confirmedHumanStarted: false,
+    startedByBot: true,
+    path: "src/foo.ts",
+    line: 1,
+    startLine: null,
+    diffSide: "RIGHT",
+    startDiffSide: null,
+    isOutdated: false,
+    url: null,
+    commentsTruncated: false,
+    codeScanning: { number: 7, state: "open", tool: "SonarCloud" },
+    redactBody: (b: string | null | undefined) => b ?? null,
+  };
+
+  test("keeps the last trusted outcome separately from an unverified later reply", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        {
+          author: { login: "bot[bot]", __typename: "Bot" },
+          body: "**Bug.**",
+        },
+        {
+          author: { login: "alice", __typename: "User" },
+          authorRepositoryWriter: true,
+          body: "**accepted** — fixed in this round.\n<!-- drive-pr-accepted: abc -->",
+        },
+        {
+          author: { login: "dave", __typename: "User" },
+          authorRepositoryWriter: null,
+          body: "**moot** — looks gone.\n<!-- drive-pr-moot: def -->",
+        },
+      ],
+    });
+    expect(summary.outcome).toBe("moot");
+    expect(summary.outcomeAuthorRepositoryWriter).toBeNull();
+    expect(summary.trustedOutcome).toBe("accepted");
+    expect(summary.trustedOutcomeAuthor).toBe("alice");
+    expect(summary.markers).toEqual(["<!-- drive-pr-accepted: abc -->"]);
+    expect(summary.outcomeSummary).toContain("accepted");
+    expect(summary.codeScanning).toEqual({
+      number: 7,
+      state: "open",
+      tool: "SonarCloud",
+    });
+  });
+
+  test("advertises a marker too long to keep instead of dropping it silently", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        {
+          author: { login: "alice", __typename: "User" },
+          authorRepositoryWriter: true,
+          body: `**deferred** — filed.\n<!-- ${"x".repeat(220)} -->`,
+        },
+      ],
+    });
+    expect(summary.markersTruncated).toBe(true);
+    expect(summary.markers).toEqual([]);
   });
 });
 

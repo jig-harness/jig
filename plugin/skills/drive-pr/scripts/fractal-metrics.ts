@@ -818,7 +818,7 @@ async function main(): Promise<number> {
     readRecordedEscapeBaseline(root),
   ).trim();
   const text = args.json
-    ? `${formatJson(scoreboard)}\n`
+    ? `${args.out === null ? formatJson(scoreboard) : JSON.stringify(scoreboard, null, 2)}\n`
     : renderScoreboard(scoreboard);
   if (args.out === null) process.stdout.write(text);
   else {

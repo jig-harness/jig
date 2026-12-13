@@ -504,7 +504,8 @@ function emit(args: Args, ctx: ResolutionContext, options: CliOptions): void {
     toJson(
       ctx,
       args.noValidation ? null : options.validation,
-      args.pretty === true || (!args.output && isPrettyJson([])),
+      // A file keeps its indentation; stdout is compact unless asked.
+      args.output !== undefined || args.pretty === true || isPrettyJson([]),
     );
   const checklist = () => toPostDeployChecklist(ctx) || NO_ACTIONS;
   if (args.format === "gha")
