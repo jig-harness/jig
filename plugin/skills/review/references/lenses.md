@@ -57,7 +57,9 @@ lens file, the effective diff, the touched files by absolute path, the
 base snapshot's instruction files, and the shape findings come back in. The
 brief's diff is the bounded one; it names the complete diff beside it, which
 holds the patch of each file the bounded diff leaves out as excluded or
-size-capped, for the lens to read before it reports on that file.
+size-capped, and requires the lens to enumerate every such file — from the
+footer, or the list the footer names when it stops at a count — and read
+each one's patch there before it concludes.
 
 ## 3. Run each lens with fresh context
 

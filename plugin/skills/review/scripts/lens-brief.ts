@@ -83,7 +83,8 @@ link in it.
 2. Read the repository's instruction files listed below; they name its own
    conventions.
 3. Read the diff, then the touched files around each changed line as you
-   need them.
+   need them; a file the bounded diff leaves out is read from the complete
+   diff before you conclude.
 4. Report every finding this change introduces or exposes, including the
    ones you are unsure of, with your confidence. Report nothing the lens's
    "Not a finding" section excludes.
@@ -104,10 +105,11 @@ ${diffFence}
 
 That diff is the bounded one. A file it leaves out is named by a \`# \` line
 after the last patch, as either excluded (a lockfile, bundle or generated
-output) or size-capped. The complete diff, with every touched file's patch,
-is ${input.completeDiff} (read only): read a file's patch from there before
-you report on it, and never treat a file the bounded diff leaves out as
-unchanged.
+output) or size-capped; where the footer stops at a count, it names the file
+holding every omitted path. The complete diff, with every touched file's
+patch, is ${input.completeDiff} (read only): before you conclude, enumerate
+every omitted file from the footer or that list, read each one's patch
+there, and never treat such a file as unchanged.
 
 ## The repository's instruction files
 

@@ -147,9 +147,12 @@ environment assignments:
 - The effective diff is bounded: a lockfile, bundle or generated output is
   left out of it, and a file whose patch would pass the byte cap is
   represented by a stat line, both named in a `# ` footer after the last
-  patch. The complete diff is written beside it, holding every touched
-  path's patch, and each brief names its path, so a lens reads the omitted
-  file's lines there rather than reviewing the change as if it had none.
+  patch; a footer that stops at a count names the file listing every
+  omitted path. The complete diff is written beside it, holding every
+  touched path's patch, and each brief names its path and requires the
+  lens to enumerate every omitted file, from the footer or that list, and
+  read its patch there before it concludes rather than reviewing the
+  change as if it had none.
   Selecting lenses reads the complete diff, so a line trigger on a path the
   bounded diff leaves out still runs its lens.
 
