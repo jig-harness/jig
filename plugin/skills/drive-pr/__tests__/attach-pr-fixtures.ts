@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { byPlatform } from "../../../../lib/test-helpers/windows-skip.ts";
 import { worktreePathKey } from "../scripts/lib/state/actor.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
@@ -141,9 +142,10 @@ function attachBin(): { bin: string; realGit: string } {
   if (!realGit) throw new Error("git is required for attach fixtures");
   const bin = mkdtempSync(join(tmpdir(), "attach-pr-bin-"));
   writeFakeProgram(join(bin, "gh"), FAKE_GH);
-  const gitWrapper =
-    process.platform === "win32"
-      ? `#!/usr/bin/env bun
+  const gitWrapper = byPlatform(
+    "Windows runs the git fixture wrapper through Bun",
+    {
+      windows: `#!/usr/bin/env bun
 const args = process.argv.slice(2);
 const child = Bun.spawnSync([${JSON.stringify(realGit)}, ...args], {stdout: "pipe", stderr: "pipe"});
 let output = child.stdout.toString();
@@ -153,8 +155,8 @@ if (args.includes("get-url") && child.exitCode === 0) {
 process.stdout.write(output);
 process.stderr.write(child.stderr);
 process.exit(child.exitCode);
-`
-      : `#!/bin/sh
+`,
+      posix: `#!/bin/sh
 for a in "$@"; do
   if [ "$a" = "get-url" ]; then
     out=$(${JSON.stringify(realGit)} "$@") || exit $?
@@ -169,7 +171,9 @@ for a in "$@"; do
   fi
 done
 exec ${JSON.stringify(realGit)} "$@"
-`;
+`,
+    },
+  );
   writeFakeProgram(join(bin, "git"), gitWrapper);
   sharedAttachBin = { bin, realGit };
   return sharedAttachBin;
