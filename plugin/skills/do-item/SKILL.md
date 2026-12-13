@@ -326,7 +326,7 @@ pre-flight.
      lines skips Tiers 1–3 only (never skips `reviewSkills` or the
      unconditional runbook pass). Otherwise run Tiers 1–3 plus review lenses
      (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../review/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/../review/scripts/review.ts" setup --remote "<remote>" --base "<base branch>"`),
-     looping on `CRITICAL`/`REJECT` until approved. Full gate, verdict format,
+     looping on `CRITICAL`/`REJECT` until approved; commit each approved review-loop fix before rerunning the gate or pushing. Full gate, verdict format,
      and pre-push hook failure protocol:
      [references/review-and-arm.md § Pre-PR code review gate](references/review-and-arm.md#pre-pr-code-review-gate).
    - Run `commit-prefix.ts` if `pull_requests.commit_prefix` is set, push the
