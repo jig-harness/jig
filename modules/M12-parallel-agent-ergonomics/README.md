@@ -233,26 +233,22 @@ per-ecosystem wiring lives in [mappings.md](mappings.md).
     escalates to one tracker issue.
 
 11. **Repository visual icon** — when a person runs agents across several
-    repositories at once in a multi-repository workspace (Orca, Conductor and
-    other agentic development environments) or watches them in a shared
-    dispatch dashboard or hub, every repository under the same forge
-    organisation falls back to the organisation's avatar unless the repository
-    carries an icon of its own. Give each repository a small, square,
-    self-contained icon (≤ 64 KiB) at a conventional top-level path —
-    `favicon.svg` (ideally light/dark adaptive via
-    `@media (prefers-color-scheme: dark)`) paired with a square PNG twin
-    (`apple-touch-icon.png`, 180×180 or 192×192) at the repository root or
-    under `public/`. That single pair works for web apps and non-web
-    repositories alike, feeds `<link rel="icon">` favicons for any page the
-    tool exposes, is auto-detected by multi-repository workspaces and by Jig's
-    dispatch dashboard and hub (`repository.icon` in `.config/jig.yaml`
-    overrides the path only when the icon lives elsewhere). When a repository
-    also places copies in framework-specific directories (a docs site, a
-    dashboard build, an app bundle), keep one file as the source of truth and
-    derive or drift-check the other copies under
+    repositories at once in a multi-repository workspace or watches them in a
+    shared dispatch dashboard, every repository under the same forge
+    organisation falls back to the organisation's avatar unless the
+    repository carries an icon of its own. Give each repository a small,
+    square, self-contained icon — a vector (ideally light/dark adaptive)
+    paired with a raster twin, at the repository root or wherever the
+    repository's exposed pages already keep their favicon — so browsers,
+    workspaces and dashboards tell it apart without per-tool setup. When a
+    repository also places copies in framework-specific directories (a docs
+    site, a dashboard build, an app bundle), keep one file as the source of
+    truth and derive or drift-check the other copies under
     [M2](../M2-generated-artifact-freshness/README.md) rather than editing
-    duplicates by hand. The path order and tool coverage are in
-    [mappings.md](mappings.md#repository-visual-icons).
+    duplicates by hand. Which paths each tool discovers, the size bound a
+    dashboard enforces and the non-standard-location overrides are
+    tool-specific: [mappings.md](mappings.md#repository-visual-icons) holds
+    them.
 
 The whole copyable model — all its rules in one place, ready to drop into a docs
 tree — is [`templates/WORKTREE-ERGONOMICS.md`](templates/WORKTREE-ERGONOMICS.md).

@@ -9,11 +9,20 @@
  * light/dark adaptive) and falling back to PNG.
  *
  * Every read is contained within the repository root (resolved after following
- * links), capped at 64 KiB, and checked to be valid SVG markup or PNG bytes so
- * an unconfigured or broken path never breaks a tick and can never exfiltrate
- * files outside the repository.
+ * links, then read through one descriptor the containment checks still
+ * describe), capped at 64 KiB, and checked to be valid SVG markup or PNG
+ * bytes so an unconfigured or broken path never breaks a tick and can never
+ * exfiltrate files outside the repository.
  */
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+} from "node:fs";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isMapping } from "./config-layers.ts";
 import { attempt } from "./outcome.ts";
@@ -45,18 +54,45 @@ const PNG_MAGIC = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
 ]);
 
+/**
+ * The first chunk a PNG datastream must hold after its signature: the
+ * `IHDR` header chunk, as its length (13) and type name. A file that stops
+ * at the signature has no header and no pixels.
+ */
+const PNG_IHDR_HEAD = new Uint8Array([
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+]);
+
 function isPng(bytes: Uint8Array): boolean {
-  if (bytes.length < PNG_MAGIC.length) return false;
+  if (bytes.length < PNG_MAGIC.length + PNG_IHDR_HEAD.length) return false;
   for (let i = 0; i < PNG_MAGIC.length; i += 1) {
     if (bytes[i] !== PNG_MAGIC[i]) return false;
+  }
+  for (let i = 0; i < PNG_IHDR_HEAD.length; i += 1) {
+    if (bytes[PNG_MAGIC.length + i] !== PNG_IHDR_HEAD[i]) return false;
   }
   return true;
 }
 
+/**
+ * Whether the decoded text is an SVG document: its root element is an
+ * `<svg>` (after any XML prolog, doctype or leading comments) and it closes
+ * that root. Text that merely mentions the tags (an HTML page holding an
+ * inline SVG, a comment) is not an icon.
+ */
 function isSvg(bytes: Uint8Array): boolean {
   if (bytes.includes(0)) return false;
-  const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes).trim();
-  return /<svg[\s>]/i.test(text) && /<\/svg\s*>/i.test(text);
+  const text = new TextDecoder("utf-8", { fatal: false })
+    .decode(bytes)
+    .trim()
+    // Leading prologs, doctypes and comments may precede the root element.
+    .replace(/^<\?xml[\s\S]*?\?>\s*/i, "")
+    .replace(/^<!DOCTYPE[\s\S]*?>\s*/i, "")
+    .replace(/^(?:<!--[\s\S]*?-->\s*)+/i, "");
+  return (
+    /^<svg[\s>]/i.test(text) &&
+    (/<\/svg\s*>$/i.test(text) || /\/\s*>$/i.test(text))
+  );
 }
 
 function realPath(target: string): string | null {
@@ -91,6 +127,72 @@ function resolveContainedFile(
     : null;
 }
 
+/**
+ * Open the icon without following a link that took the final component's
+ * place since the containment above resolved `fileReal`, or `null`.
+ */
+function openContained(fileReal: string): number | null {
+  const attempted = attempt("open", "cannot open icon", () =>
+    openSync(fileReal, constants.O_RDONLY | constants.O_NOFOLLOW),
+  );
+  return attempted.ok ? attempted.value : null;
+}
+
+/**
+ * Whether the descriptor's own stats are still the regular file at
+ * `fileReal` (same identity, within the size bound).
+ */
+function stillOneRegularFile(
+  fileReal: string,
+  opened: ReturnType<typeof fstatSync>,
+): boolean {
+  if (!opened.isFile() || opened.size <= 0) return false;
+  if (opened.size > MAX_REPO_ICON_BYTES) return false;
+  const stillThere = attempt("stat", "cannot stat icon", () =>
+    lstatSync(fileReal),
+  );
+  return (
+    stillThere.ok &&
+    stillThere.value.isFile() &&
+    stillThere.value.dev === opened.dev &&
+    stillThere.value.ino === opened.ino
+  );
+}
+
+/**
+ * Read through the descriptor, stopping one byte past the bound so a file
+ * that grows mid-read is refused rather than fully allocated.
+ */
+function readBounded(fd: number): Uint8Array | null {
+  const buffer = Buffer.alloc(MAX_REPO_ICON_BYTES + 1);
+  let filled = 0;
+  for (;;) {
+    const read = readSync(fd, buffer, filled, buffer.length - filled, null);
+    if (read === 0) break;
+    filled += read;
+    if (filled >= buffer.length) return null;
+  }
+  return filled === 0 ? null : buffer.subarray(0, filled);
+}
+
+/**
+ * Read the icon file through one descriptor, so the checks describe the file
+ * that is actually read rather than a path that could change underneath.
+ */
+function readContainedBytes(fileReal: string): Uint8Array | null {
+  const fd = openContained(fileReal);
+  if (fd === null) return null;
+  try {
+    return stillOneRegularFile(fileReal, fstatSync(fd))
+      ? readBounded(fd)
+      : null;
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function iconMime(ext: ".svg" | ".png", bytes: Uint8Array): string | null {
   if (bytes.length === 0 || bytes.length > MAX_REPO_ICON_BYTES) return null;
   if (ext === ".svg") return isSvg(bytes) ? "image/svg+xml" : null;
@@ -107,21 +209,17 @@ export function readRepoIconFile(
   candidate: string,
 ): string | null {
   if (candidate.trim() === "" || isAbsolute(candidate)) return null;
+  // A parent segment makes the path opaque to the reader and the audit's
+  // fit check; refuse it rather than resolve it, even when it stays inside.
+  if (candidate.split(/[\\/]/).includes("..")) return null;
   const ext = extname(candidate).toLowerCase();
   if (ext !== ".svg" && ext !== ".png") return null;
 
   const fileReal = resolveContainedFile(repoRoot, candidate);
   if (fileReal === null) return null;
 
-  const read = attempt("read", "cannot read icon", () =>
-    readFileSync(fileReal),
-  );
-  if (!read.ok) return null;
-  const bytes = new Uint8Array(
-    read.value.buffer,
-    read.value.byteOffset,
-    read.value.byteLength,
-  );
+  const bytes = readContainedBytes(fileReal);
+  if (bytes === null) return null;
   const mime = iconMime(ext, bytes);
   if (mime === null) return null;
 
@@ -129,12 +227,21 @@ export function readRepoIconFile(
   return isRepoIconDataUrl(uri) ? uri : null;
 }
 
-/** Extract `repository.icon` when configured as a non-empty string. */
+/**
+ * Extract `repository.icon` from configuration values.
+ *
+ * `undefined` — no `repository.icon` is declared, so the conventional paths
+ * are scanned. `null` — an icon is declared but malformed (a blank string or
+ * a non-string value), so the repository shows no icon rather than silently
+ * falling back to a conventional file. A string — the declared path.
+ */
 export function configuredRepoIconPath(
   values: Record<string, unknown> | undefined,
-): string | null {
-  if (!values || !isMapping(values.repository)) return null;
+): string | null | undefined {
+  if (!values || !isMapping(values.repository)) return undefined;
   const raw = values.repository.icon;
+  // Null reads as not set, the way every configuration field does.
+  if (raw === undefined || raw === null) return undefined;
   return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null;
 }
 
@@ -142,16 +249,18 @@ export function configuredRepoIconPath(
  * Resolve the repository's icon as a `data:` address, or `undefined` when no
  * valid icon is configured or detected.
  *
- * When `repository.icon` is set in `.config/jig.yaml`, only that path is used
- * (an invalid explicit path returns `undefined` rather than silently showing a
- * different file). When unset, `STANDARD_REPO_ICON_PATHS` are tried in order.
+ * When `repository.icon` is declared in `.config/jig.yaml`, only that path is
+ * used: an invalid explicit path — or a malformed declaration — returns
+ * `undefined` rather than silently showing a different file. When it is not
+ * declared, `STANDARD_REPO_ICON_PATHS` are tried in order.
  */
 export function resolveRepoIcon(
   repoRoot: string,
   values?: Record<string, unknown>,
 ): string | undefined {
   const configured = configuredRepoIconPath(values);
-  if (configured !== null) {
+  if (configured === null) return undefined;
+  if (configured !== undefined) {
     return readRepoIconFile(repoRoot, configured) ?? undefined;
   }
   for (const rel of STANDARD_REPO_ICON_PATHS) {

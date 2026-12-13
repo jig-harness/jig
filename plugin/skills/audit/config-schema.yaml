@@ -730,6 +730,12 @@ fields:
   repository.icon:
     type: path
     exists: expected
+    # A repository-relative SVG or PNG file: no absolute path, no `~`, no
+    # `..` segment, an `.svg` or `.png` suffix — the contract the dispatcher's
+    # icon reader enforces, so the fit check reports a value the reader would
+    # silently ignore.
+    pattern: "^(?![~/])(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n]+\\.(?:svg|png)$"
+    file: true
     repository_only: true
     read_by: [dispatch]
     since: next

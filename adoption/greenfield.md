@@ -63,11 +63,15 @@ at their target maturity from the start.
 3. **Wire the learning loop early** (even Lite): a place to file misses and the
    habit of turning them into checks ([M8](../modules/M8-learning-loop/)) costs
    almost nothing on day one and compounds forever. Give the repository a
-   square visual icon (`favicon.svg` and `apple-touch-icon.png` at the root or
-   under `public/`, or `repository.icon` in `.config/jig.yaml`) so
-   multi-repository workspaces, browser favicons and Jig's dispatch dashboard
-   and hub distinguish it at a glance ([M12](../modules/M12-parallel-agent-ergonomics/README.md)).
-   If you run several agents on one machine, adopt
+   square visual icon (`favicon.svg` and a square PNG twin at the root or
+   under `public/`) so multi-repository workspaces, browser favicons and
+   Jig's dispatch dashboard and hub distinguish it at a glance
+   ([M12](../modules/M12-parallel-agent-ergonomics/README.md)). The
+   conventional paths are what travel: each tool discovers its own list of
+   them, and where a tool looks elsewhere it takes its own configuration —
+   of Jig's tools, the dispatcher and hub also read a `repository.icon`
+   override in `.config/jig.yaml` when the mark lives at a non-standard
+   path. If you run several agents on one machine, adopt
    [M12](../modules/M12-parallel-agent-ergonomics/)'s port allocator and
    heavy-run mutex before the collisions start.
 

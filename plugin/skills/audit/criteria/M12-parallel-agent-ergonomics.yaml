@@ -316,4 +316,9 @@ criteria:
             - "public/logo.png"
         - grep:
             files: [".config/jig.yaml"]
-            pattern: "^\\s*icon\\s*:"
+            # The `repository.icon` override, in block style (quoted or bare
+            # key, indented under a top-level `repository:` section, blank
+            # lines allowed) or in one-line flow style. A loose `icon:`
+            # anywhere would both miss these forms and match unrelated
+            # nested `icon` keys.
+            pattern: "^repository:[ \\t]*(\\{[^\\n]*[\"']?icon[\"']?[ \\t]*:|\\r?\\n(?:(?:[ \\t]*\\n)|(?:[ \\t]+[^\\n]*\\n))*?[ \\t]+[\"']?icon[\"']?[ \\t]*:)"

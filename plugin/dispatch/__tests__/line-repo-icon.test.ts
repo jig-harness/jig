@@ -1,7 +1,8 @@
 /**
  * Repository icons flow from a tick's read (`LineRepo.icon`) into the state
- * database, survive unread merges, and pass through the hub's snapshot fold
- * while rejecting unsafe icon URIs at both boundaries.
+ * database, survive unread merges, and pass through the hub's snapshot fold;
+ * an unsafe icon value is stripped at both read boundaries, keeping the rest
+ * of the entry and the line.
  */
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -55,7 +56,14 @@ describe("LineRepo.icon", () => {
         repos: [{ ...line.repos[0], icon: "https://example.com/icon.png" }],
       };
       writeLine(bad as unknown as typeof line, "{}", root);
-      expect(readLine(root).ok).toBe(false);
+      // An invalid icon is stripped at the read boundary, the way the hub's
+      // fold strips one: the rest of the line still reads.
+      const stripped = readLine(root);
+      expect(stripped.ok).toBe(true);
+      if (stripped.ok) {
+        expect(stripped.value?.repos[0]?.icon).toBeUndefined();
+        expect(stripped.value?.repos[0]?.path).toBe(line.repos[0]?.path);
+      }
     } finally {
       closeStateDb(root);
       rmSync(root, { recursive: true, force: true });

@@ -407,8 +407,10 @@ that one source ([M2](../M2-generated-artifact-freshness/README.md)).
 Recommended layout:
 
 - **Non-web repositories and monorepos:** `favicon.svg` (light/dark adaptive
-  SVG) and `apple-touch-icon.png` (180×180 or 192×192 PNG, opaque background)
-  at the repository root.
+  SVG) and a square PNG twin (180×180 or 192×192, opaque background) at the
+  repository root. `apple-touch-icon.png` is the twin web contexts expect; a
+  `favicon.png` copy of the same image additionally covers raster-only
+  scanners whose candidate list omits `apple-touch-icon.png`.
 - **Single-app web repositories:** `public/favicon.svg` and
   `public/apple-touch-icon.png`, which web frameworks serve at `/favicon.svg`
   and `/apple-touch-icon.png` directly.
@@ -419,6 +421,6 @@ Recommended layout:
 | Consumer | How it discovers the icon | Notes |
 |----------|---------------------------|-------|
 | Jig dispatch dashboard and hub | Auto-detects the first valid SVG or PNG (≤ 64 KiB) across `favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`, `icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`, `public/logo.svg`, `logo.png`, `public/logo.png`; `repository.icon` overrides | Embedded in `LineRepo.icon` as a base64 `data:` address and rendered beside the repository name on cards, repository lists, filter chips and enrolled hub hosts |
-| Conductor | Scans `public/apple-touch-icon.png`, `apple-touch-icon.png`, `public/favicon.svg`, `favicon.svg`, `public/favicon.png`, `public/icon.png`, `public/logo.png` in order | Keeping both `favicon.svg` and `apple-touch-icon.png` covers Conductor and SVG-first consumers together |
-| Orca and other multi-repo workspaces | Scans conventional root/public/assets icon and favicon files; falls back to the forge owner's avatar when none matches | Providing a PNG twin beside `favicon.svg` avoids falling back to the shared organisation avatar in tools that scan raster icons only |
+| Conductor | Scans `public/apple-touch-icon.png`, `apple-touch-icon.png`, `public/favicon.svg`, `favicon.svg`, `public/favicon.png`, `public/icon.png`, `public/logo.png` first, in that order | The list is the first candidates, not the whole order: the current full order, including root `favicon.png` and `assets/icon.png`, is in [Conductor's FAQ](https://www.conductor.build/docs/faq#where-does-conductor-get-the-repo-icon). Keeping both `favicon.svg` and `apple-touch-icon.png` covers Conductor and SVG-first consumers together |
+| Orca and other multi-repo workspaces | Scans conventional root/public/assets icon and favicon files; falls back to the forge owner's avatar when none matches | Check the workspace's own candidate list: raster-only versions of Orca's scanner look for `favicon.png` and other names and skip `apple-touch-icon.png`, so a `favicon.png` twin (or the workspace's manual repository setup) avoids falling back to the shared organisation avatar |
 | Exposed web pages and docs sites | `<link rel="icon" type="image/svg+xml" href="/favicon.svg">` and `<link rel="apple-touch-icon" href="/apple-touch-icon.png">` | Reuse the same source file; when the site reads from a subfolder (such as `website/public/`), check the root twin against it as an M2 derived file |

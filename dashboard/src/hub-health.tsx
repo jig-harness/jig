@@ -167,7 +167,7 @@ function HostRow({ host, clock }: { host: LineHost; clock: Clock }) {
             <span key={repo} className="hubHostRepo">
               {index === 0 ? null : ", "}
               <span className="repoName">
-                <RepoIcon repo={repo} size={14} />
+                <RepoIcon repo={repo} host={host.host} size={14} />
                 <span>{repo}</span>
               </span>
             </span>

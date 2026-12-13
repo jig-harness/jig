@@ -58,11 +58,17 @@ describe("isRepoIconDataUrl", () => {
     expect(isRepoIconDataUrl("javascript:alert(1)")).toBe(false);
     expect(isRepoIconDataUrl("data:text/html;base64,PHNjcmlwdD4=")).toBe(false);
     expect(isRepoIconDataUrl("data:image/svg+xml,<svg/>")).toBe(false);
-    expect(
-      isRepoIconDataUrl(
-        `data:image/png;base64,${"A".repeat(Math.ceil((MAX_REPO_ICON_BYTES + 1) / 3) * 4 + 4)}`,
-      ),
-    ).toBe(false);
+  });
+
+  test("accepts a payload at the byte cap and rejects one byte over", () => {
+    // 65536 decoded bytes: 3 * 21845 bytes unpadded plus one padded byte.
+    const atCap = `${"A".repeat(87_382)}==`;
+    // 65537 decoded bytes: 3 * 21845 bytes unpadded plus two padded bytes.
+    const overCap = `${"A".repeat(87_383)}=`;
+    expect(atCap.length % 4).toBe(0);
+    expect(overCap.length % 4).toBe(0);
+    expect(isRepoIconDataUrl(`data:image/png;base64,${atCap}`)).toBe(true);
+    expect(isRepoIconDataUrl(`data:image/png;base64,${overCap}`)).toBe(false);
   });
 });
 
@@ -106,6 +112,29 @@ describe("resolveRepoIcon", () => {
     ).toBeUndefined();
   });
 
+  test("treats a blank or wrong-typed override as declared, not absent", () => {
+    const repo = tempRepo();
+    writeFileSync(join(repo, "favicon.svg"), VALID_SVG);
+
+    // Absent: the conventional paths are scanned.
+    expect(configuredRepoIconPath({})).toBeUndefined();
+    expect(configuredRepoIconPath({ repository: {} })).toBeUndefined();
+    // Null reads as not set, the way every configuration field does.
+    expect(
+      configuredRepoIconPath({ repository: { icon: null } }),
+    ).toBeUndefined();
+    expect(resolveRepoIcon(repo, { repository: {} })).toStartWith(
+      "data:image/svg+xml;base64,",
+    );
+    // Declared but malformed: no icon, and no silent conventional fallback.
+    expect(configuredRepoIconPath({ repository: { icon: "  " } })).toBeNull();
+    expect(configuredRepoIconPath({ repository: { icon: 3 } })).toBeNull();
+    expect(
+      resolveRepoIcon(repo, { repository: { icon: "  " } }),
+    ).toBeUndefined();
+    expect(resolveRepoIcon(repo, { repository: { icon: 3 } })).toBeUndefined();
+  });
+
   test("rejects traversal, absolute paths, and symlinks escaping the repository", () => {
     const repo = tempRepo();
     const outside = tempRepo();
@@ -115,6 +144,9 @@ describe("resolveRepoIcon", () => {
 
     expect(readRepoIconFile(repo, secret)).toBeNull();
     expect(readRepoIconFile(repo, "../outside.svg")).toBeNull();
+    // A parent segment is refused even when it stays inside the repository.
+    writeFileSync(join(repo, "mark.svg"), VALID_SVG);
+    expect(readRepoIconFile(repo, "brand/../mark.svg")).toBeNull();
     expect(resolveRepoIcon(repo)).toBeUndefined();
   });
 
@@ -129,5 +161,42 @@ describe("resolveRepoIcon", () => {
     const oversized = `<svg>${"a".repeat(MAX_REPO_ICON_BYTES + 100)}</svg>`;
     writeFileSync(join(repo, "icon.svg"), oversized);
     expect(readRepoIconFile(repo, "icon.svg")).toBeNull();
+  });
+
+  test("a PNG with only its signature is not an image, so later candidates win", () => {
+    const repo = tempRepo();
+    // Truncated ahead of the valid lower-priority icon: the scan moves on.
+    writeFileSync(
+      join(repo, "apple-touch-icon.png"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    );
+    writeFileSync(join(repo, "favicon.png"), VALID_PNG);
+    expect(resolveRepoIcon(repo)).toStartWith("data:image/png;base64,");
+    expect(readRepoIconFile(repo, "apple-touch-icon.png")).toBeNull();
+  });
+
+  test("accepts a self-closing SVG root and rejects text that only mentions SVG", () => {
+    const repo = tempRepo();
+    writeFileSync(
+      join(repo, "favicon.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"/>',
+    );
+    expect(readRepoIconFile(repo, "favicon.svg")).toStartWith(
+      "data:image/svg+xml;base64,",
+    );
+
+    writeFileSync(
+      join(repo, "favicon.svg"),
+      "<html><!-- <svg></svg> --><body>x</body></html>",
+    );
+    expect(readRepoIconFile(repo, "favicon.svg")).toBeNull();
+
+    writeFileSync(
+      join(repo, "favicon.svg"),
+      '<!-- made by hand -->\n<svg xmlns="http://www.w3.org/2000/svg"/>',
+    );
+    expect(readRepoIconFile(repo, "favicon.svg")).toStartWith(
+      "data:image/svg+xml;base64,",
+    );
   });
 });

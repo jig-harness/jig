@@ -88,18 +88,28 @@ export function ItemTitle({ title }: { title: string | null }) {
   return title === null ? null : <q className="sm itemTitle">{title}</q>;
 }
 
-/** Decorative repository icon resolved from `StandingSource`, or an explicit URI. */
+/**
+ * Decorative repository icon: an explicit URI, or one resolved from
+ * `StandingSource`. A passed `icon` is final — `null` stays `null`, so a row
+ * whose entry has no icon does not borrow another host's — and the lookup is
+ * only the fallback for callers that know a repository by slug alone.
+ * `host`, where the caller knows it, narrows that lookup to the entries that
+ * host reported.
+ */
 export function RepoIcon({
   repo,
   icon,
+  host,
   size = 16,
 }: {
   repo: string | null | undefined;
   icon?: string | null | undefined;
+  host?: string;
   size?: number;
 }) {
   const { line } = useContext(StandingSource);
-  return <RepoIconImage icon={icon ?? repoIconOf(line, repo)} size={size} />;
+  const resolved = icon === undefined ? repoIconOf(line, repo, host) : icon;
+  return <RepoIconImage icon={resolved} size={size} />;
 }
 
 export function RepoLink({ repo, url }: { repo: string; url?: string | null }) {

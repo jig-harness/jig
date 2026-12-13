@@ -19,11 +19,13 @@ the migration writes. The rest of the hygiene before a first audit:
   actually run in this checkout;
 - the checkout on the integration branch and up to date with the remote, so
   the audit does not score a stale tree;
-- a square repository icon (`favicon.svg` and `apple-touch-icon.png` at the
-  root or under `public/`, or `repository.icon` in `.config/jig.yaml` if the
-  mark already lives elsewhere), so multi-repository workspaces, exposed
-  favicons and Jig's dispatch dashboard and hub tell the repository apart from
-  siblings under the same organisation
+- a square repository icon (`favicon.svg` and a square PNG twin at the root
+  or under `public/`), so multi-repository workspaces, exposed favicons and
+  Jig's dispatch dashboard and hub tell the repository apart from siblings
+  under the same organisation; each tool discovers its own conventional
+  paths, and where a tool looks elsewhere it takes its own configuration —
+  of Jig's tools, the dispatcher and hub also read a `repository.icon`
+  override in `.config/jig.yaml` when the mark already lives elsewhere
   ([M12](../modules/M12-parallel-agent-ergonomics/README.md)).
 
 ## The ladder

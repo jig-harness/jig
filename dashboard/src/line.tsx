@@ -95,7 +95,11 @@ export function RepoRows({
         return (
           <div key={`${host ?? ""}:${r.path}`} style={{ display: "contents" }}>
             <dt className="m">
-              <RepoIcon repo={r.slug ?? r.lastSlug} icon={r.icon} size={15} />
+              <RepoIcon
+                repo={r.slug ?? r.lastSlug}
+                icon={r.icon ?? null}
+                size={15}
+              />
               {row.slug}
               {host === null ? null : (
                 <>
