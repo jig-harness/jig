@@ -109,8 +109,8 @@ function providerRecordOf(
   };
 }
 
-/** The primary checkout Git associates with `path`, including from a linked worktree. */
-async function primaryCheckout(
+/** The absolute Git common directory of `path`, the identity every worktree of one repository shares. */
+async function gitCommonDir(
   path: string,
 ): Promise<Outcome<string, "workspace">> {
   const common = await git(
@@ -120,9 +120,17 @@ async function primaryCheckout(
   if (common.code !== 0 || common.timedOut)
     return failed(
       "workspace",
-      `the primary checkout for ${path} could not be read from Git`,
+      `the Git common directory for ${path} could not be read`,
     );
-  return ok(dirname(common.stdout.trim()));
+  return ok(realPath(resolve(common.stdout.trim())));
+}
+
+/** The primary checkout Git associates with `path`, including from a linked worktree. */
+async function primaryCheckout(
+  path: string,
+): Promise<Outcome<string, "workspace">> {
+  const common = await gitCommonDir(path);
+  return common.ok ? ok(dirname(common.value)) : common;
 }
 
 /**
@@ -137,9 +145,11 @@ async function launchTrustPaths(
   workspace: string | undefined,
 ): Promise<readonly string[]> {
   if (workspace === undefined) return [primary];
-  const owner = await primaryCheckout(workspace);
-  if (owner.ok && realPath(resolve(owner.value)) === realPath(resolve(primary)))
-    return [primary];
+  const [own, shared] = await Promise.all([
+    gitCommonDir(workspace),
+    gitCommonDir(primary),
+  ]);
+  if (own.ok && shared.ok && own.value === shared.value) return [primary];
   return [primary, workspace];
 }
 

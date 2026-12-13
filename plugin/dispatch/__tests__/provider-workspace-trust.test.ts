@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { dump } from "../../shared/yaml.ts";
@@ -574,6 +574,37 @@ describe("Claude Code provider workspace trust provisioning", () => {
       const claudeJson = seedProfile(configDir, existing);
 
       const id = "20261213T100500Z-abcdef16";
+      recordProviderLaunch(w, id, configDir, separate);
+      const ran = await runWrapper(w, id);
+      expectSpawnExit(ran, 2);
+      expect(ran.stderr).toContain("will not replace");
+      expect(readFileSync(claudeJson, "utf8")).toBe(existing);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not treat a checkout with a separate Git directory beside the primary's as its linked worktree",
+    async () => {
+      const w = world();
+      currentWorld = w;
+      const configDir = join(w.root, "config-router");
+      const separate = join(w.root, "separate-gitdir-checkout");
+      mkdirSync(separate, { recursive: true });
+      // Both common directories live directly under one parent, which is what
+      // a parent-of-common-dir comparison would wrongly call one checkout.
+      const gitDir = join(dirname(join(w.repo, ".git")), "other.git");
+      expectSpawnExit(
+        Bun.spawnSync(
+          ["git", "init", "-q", `--separate-git-dir=${gitDir}`, separate],
+          { env: w.env, stdout: "pipe", stderr: "pipe" },
+        ),
+        0,
+      );
+      writeProviderMachine(w, configDir, 200000);
+      const existing = claudeJsonTrusting({ [w.repo]: true });
+      const claudeJson = seedProfile(configDir, existing);
+
+      const id = "20261213T100600Z-abcdef17";
       recordProviderLaunch(w, id, configDir, separate);
       const ran = await runWrapper(w, id);
       expectSpawnExit(ran, 2);
