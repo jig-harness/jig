@@ -198,25 +198,31 @@ the line, but nothing verifies the finished epic against its designed scope or
 steers one epic from planning to closure. [design/epic-delivery.md](epic-delivery.md)
 has the design and build order. Wave 1 ships the acceptance stage:
 write-permission-checked and `editedAt`-safe verdict reads with a deterministic
-child watermark (`epic-acceptance-meta`), `/jig:accept-epic` and
-verdict-backed closure in `epic-sweep.ts --close-accepted`, tightening
-`reconcile_parent_status.ts` and `/jig:do-item` Step 5a so child counts alone
-or `ACCEPT-WITH-FOLLOWUPS` never close an epic and `ACCEPT` closures route
-through `epic-sweep.ts --close-accepted`, and teaching `jig dispatch` (owner
-host) to detect finished-but-open and tail-only epics across all open/parked
-states, launch `epic-accept` under `ADR-0021` bounds and a shared tracker claim
-with exit settlement and crash lease expiry, and surface framed needs for
-human-confirmed closure or `REJECT` gap approval (plus `jig send ... accept`
-for explicit re-runs). Wave 2 adds bounded read-only `jig ask --epic <KEY>`,
-extracts `plugin/shared/notebook.ts`, widens `/jig:operator`'s standing grant
-with mutually exclusive epic ownership, and ships line-steering `/jig:do-epic`
-with clean local degradation when no dispatcher runs. Opt-in deterministic
-`epic-close` waits on item 40 credential isolation.
+child watermark (`epic-acceptance-meta`), where an invalid newest verdict
+blocks reliance on every older one; `/jig:accept-epic`; verdict-backed
+`epic-sweep.ts --settle-followups` (tail extraction for
+`ACCEPT-WITH-FOLLOWUPS`, never closing) and `--close-accepted` (closing only a
+clean `ACCEPT`); tightening `reconcile_parent_status.ts` and `/jig:do-item`
+Step 5a so child counts alone or `ACCEPT-WITH-FOLLOWUPS` never close an epic
+and `ACCEPT` closures route through `epic-sweep.ts --close-accepted`; and
+teaching `jig dispatch` (owner host) to detect finished-but-open and tail-only
+epics across all open/parked states, launch `epic-accept` under `ADR-0021`
+bounds and a shared tracker claim with exit settlement, crash lease expiry and
+request consumption recorded in the claim before launch, and surface framed
+needs for human-confirmed closure, follow-up settlement or `REJECT` gap
+approval (plus `jig send ... accept` for explicit re-runs). Wave 2 adds
+bounded read-only `jig ask --epic <KEY>`, extracts `plugin/shared/notebook.ts`,
+widens `/jig:operator`'s standing grant with mutually exclusive epic
+ownership, and ships line-steering `/jig:do-epic` with clean local degradation
+when no dispatcher runs. Opt-in deterministic `epic-close` waits on item 40
+credential isolation.
 
 Done when a finished-but-open or tail-only epic on an owner dispatch host
-triggers one `/jig:accept-epic` pass per watermark, `ACCEPT` and
-`ACCEPT-WITH-FOLLOWUPS` surface framed human close needs (closing cleanly via
-`epic-sweep.ts --close-accepted`), `REJECT` blocks closure and proposes gap
+triggers one `/jig:accept-epic` pass per watermark, a clean `ACCEPT` surfaces
+a framed human close need (closing via `epic-sweep.ts --close-accepted`),
+`ACCEPT-WITH-FOLLOWUPS` surfaces a framed need to settle its tails and
+status-page cleanup and closes only on a fresh clean `ACCEPT`, an invalid
+newest verdict blocks closure, `REJECT` blocks closure and proposes gap
 sub-issues without looping until the watermark moves or a person runs
 `jig send ... accept`, `jig ask --epic <KEY>` joins bounded tracker state with
 `LineSnapshot` (and degrades cleanly without one), and `/jig:do-epic` steers a
