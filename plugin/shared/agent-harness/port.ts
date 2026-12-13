@@ -295,6 +295,12 @@ export interface SourcedUsage {
   usage: HarnessUsage;
   /** One count per transcript, in order; together they are the usage's whole. */
   shares: number[];
+  /**
+   * The model the pass's own session transcripts (the leading `sessionCount`
+   * sources) reported, excluding subagents; `null` when those transcripts name
+   * no model.
+   */
+  sessionModel?: string | null;
 }
 
 /**
@@ -308,7 +314,7 @@ export interface TokenBuckets {
   output: number;
 }
 
-/** A Claude Code subagent's transcript beside its session's, with the role the program recorded for it; `null` when none was. */
+/** A subagent's transcript beside its session's, with the normalized role the program recorded for it; `null` when none was. */
 export interface SubagentTranscript {
   path: string;
   role: string | null;
@@ -482,9 +488,10 @@ export interface AgentHarness {
   ): SubagentTranscript[] | null;
   /** The tokens, model and cost a pass reported. */
   usage(output: string): Outcome<HarnessUsage, NotSupplied>;
-  /** Several transcripts' usage read as one whole, with each one's share, for a harness that must tell them apart. */
+  /** Several transcripts' usage read as one whole, with each one's share, for a harness that must tell them apart. `sessionCount` marks how many leading sources are the pass's own sessions (before subagents). */
   usageBySource?(
     sources: readonly string[],
+    sessionCount?: number,
   ): Outcome<SourcedUsage, NotSupplied>;
   /** An exit and its output as one of the closed failure classes. */
   classifyStop(

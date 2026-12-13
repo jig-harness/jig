@@ -196,7 +196,7 @@
       "dispatch-pass-usage",
       "dispatch/lib/pass-usage.ts",
       "pass_usage",
-      "What one dispatched pass used, written once by its wrapper as the launch ends, on a subscription account and a provider account alike: its tokens by kind (uncached, cache-written and cache-read input, and output), its subagents' share of those tokens (counted in them, never on top) and that share by role, its stage, account, harness, model, billing, cost (none for a subscription), duration and how it ended. Usage that was not read is kept as unavailable, never as zero."
+      "What one dispatched pass used, written once by its wrapper as the launch ends, on a subscription account and a provider account alike: its tokens by kind (uncached, cache-written and cache-read input, and output), its subagents' share of those tokens on every harness that exposes subagent transcripts (counted in them, never on top) and that share by bounded printable role key, its stage, account, harness, plugin release, optional skill variant, assigned route (agent, complexity tier, model and effort), the model the pass's own session actually ran on (read from its transcript, never filled in from the route), pickup delegation and delegated role, billing, cost (none for a subscription), duration and how it ended. Usage that was not read is kept as unavailable, never as zero, and a harness with no subagent transcripts keeps empty subagent counts."
     ],
     [
       "dispatch-account-credential",

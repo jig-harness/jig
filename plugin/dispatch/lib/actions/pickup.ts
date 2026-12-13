@@ -342,7 +342,9 @@ async function pickupLaunchRoute(
   account: Parameters<typeof pickupRoute>[3],
   batchConfig: Record<string, unknown> | undefined,
 ): Promise<
-  | (PickupRoute & { recordFields: Pick<LaunchRecord, "batchStageRoute"> })
+  | (PickupRoute & {
+      recordFields: Pick<LaunchRecord, "batchStageRoute" | "routeAgent">;
+    })
   | string
 > {
   const before = outOfTime(state);
@@ -357,6 +359,7 @@ async function pickupLaunchRoute(
   if (stage.value !== null) {
     return (
       outOfTime(state) ?? {
+        agent: null,
         model: stage.value,
         effort: null,
         detail: `work_batch configured model: ${stage.value}`,
@@ -370,7 +373,9 @@ async function pickupLaunchRoute(
     Math.ceil(state.machine.runtimeTimeoutMs / 1000),
     account,
   );
-  return outOfTime(state) ?? { ...itemRoute, recordFields: {} };
+  const recordFields =
+    itemRoute.agent === null ? {} : { routeAgent: itemRoute.agent };
+  return outOfTime(state) ?? { ...itemRoute, recordFields };
 }
 
 /** The tier a pickup, or its batch, is admitted under, from its fresh reads. */
