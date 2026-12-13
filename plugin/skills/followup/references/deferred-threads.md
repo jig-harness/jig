@@ -8,24 +8,35 @@ directory holding this skill's `SKILL.md`.
 ## The preview
 
 `--resolved-summary` returns each resolved thread's `outcome`,
-`trustedOutcome`, `markers` and the decision reply's own one-line
-`outcomeSummary`, without dumping full multi-round comment history. A
-`lastReplySummary` is the last reply, which may be an unrelated later
-comment. Pass `--verify-authors`: without it no author is verified, so
-`trustedOutcome` is `null` and `outcomeSummary` falls back to the latest
-reply by anyone.
+`trustedOutcome`, `markers` and the decision reply's own `outcomeSummary`
+— its leading lines within 200 characters — without dumping full
+multi-round comment history. A `lastReplySummary` is the last reply, which
+may be an unrelated later comment. Pass `--verify-authors`: without it no
+author is verified, so `trustedOutcome` is `null` and `outcomeSummary`
+falls back to the latest reply by anyone.
 
 ## Where the issue key comes from
 
 Take a deferral's issue key from `outcomeSummary`, the reply that carries
 the trusted outcome, and never treat a key in a different reply as the
-deferral's. An `outcomeSummary` with no `trustedOutcome` is inconclusive:
-re-run with `--verify-authors`, or read the pull request's comments for the
-reply a verified writer posted, before using it.
+deferral's. Inside that preview, the key the reply *filed* is the
+deferral's (`Filed ENG-11 for this finding.`); a key it only depends on
+(`depends on ENG-10`) is not, and a reply that names neither leaves the
+key to the full thread. An `outcomeSummary` with no `trustedOutcome` is
+inconclusive: re-run with `--verify-authors`, or read the pull request's
+comments for the reply a verified writer posted, before using it.
+
+An `outcomeUnverified` record is inconclusive too: a later reply whose
+author permission could not be read may have superseded the trusted
+outcome, so read the pull request's comments for that reply before acting
+on the older one.
 
 Re-run the stream with `--include-resolved` when the preview does not name
-the key, when `markersTruncated` is `true`, or when `commentsTruncated`
-is `true`; that mode returns the resolved threads' full comment bodies.
+the key, or when `markersTruncated` is `true`; that mode returns the
+resolved threads' full comment bodies. It does not complete a thread whose
+`commentsTruncated` is `true`: the listing reads one page of replies, so a
+deferral posted after that page stays out of the stream either way, and
+its key has to come from the thread on the pull request.
 
 ## A finding in the reviewer's summary
 

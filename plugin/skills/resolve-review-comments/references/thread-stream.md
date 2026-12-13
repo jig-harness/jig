@@ -8,17 +8,23 @@ holding this skill's `SKILL.md`.
 ## `--resolved-summary`
 
 Widens the stream with compact index records for resolved threads (`path`,
-`line`, `outcome`, `trustedOutcome`, `markers`, `humanParticipated`,
-`openingSummary`, `lastReplySummary`, `outcomeSummary`), while keeping
-unresolved threads full. The index is a preview: open the full thread
-whenever its first-line previews leave the outcome or the construct
-uncertain.
+`line`, `outcome`, `trustedOutcome`, `outcomeUnverified`, `markers`,
+`humanParticipated`, `openingSummary`, `lastReplySummary`,
+`outcomeSummary`), while keeping unresolved threads full. The index is a
+preview: open the full thread whenever its previews leave the outcome or
+the construct uncertain. `outcomeSummary` is the outcome reply's leading
+lines within 200 characters, so the key a deferral filed is in it even
+when that key sits on a later line than the outcome token;
+`outcomeUnverified` marks a record whose trusted outcome a later reply,
+with an author permission that could not be read, may have superseded.
 
 ## `--include-resolved`
 
 Returns full comment bodies for resolved threads as well, each line
-carrying `isResolved`. Use it when the preview above leaves the outcome
-uncertain.
+carrying `isResolved`, and each thread's `commentsTruncated`. Use it when
+the preview above leaves the outcome uncertain. It does not complete a
+thread whose `commentsTruncated` is `true`: read that thread on the pull
+request.
 
 ## `--raw-bodies`
 

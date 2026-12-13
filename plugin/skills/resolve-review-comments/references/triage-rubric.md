@@ -319,13 +319,19 @@ round's decision.
 
    Start with `--resolved-summary --verify-authors` so resolved threads arrive
    as compact index records (`path`, `line`, `outcome`, `trustedOutcome`,
-   `outcomeAuthorRepositoryWriter`, `confirmedHumanStarted`,
-   `humanParticipated`, `openingSummary`, `lastReplySummary`,
-   `outcomeSummary`, `commentsTruncated`, `markersTruncated`) without dumping
-   full multi-round bodies. The index carries **previews, not evidence**: the
-   first meaningful line of the opening body, of the last reply and of the
-   outcome reply. A decision in a middle reply, or a construct named on a
-   later line, is not in them however few comments the thread has. Re-run with
+   `outcomeUnverified`, `outcomeAuthorRepositoryWriter`,
+   `confirmedHumanStarted`, `humanParticipated`, `openingSummary`,
+   `lastReplySummary`, `outcomeSummary`, `commentsTruncated`,
+   `markersTruncated`) without dumping full multi-round bodies. The index
+   carries **previews, not evidence**: the first meaningful line of the
+   opening body, the first meaningful line of the last reply, and the leading
+   lines of the outcome reply within 200 characters — so the key a deferral
+   filed is in `outcomeSummary` even below its outcome token. A decision in a
+   middle reply, or a construct named on a later line of the opening body or
+   of the last reply, is not in them however few comments the thread has. An
+   `outcomeUnverified` record is **inconclusive**: a later reply whose author
+   permission could not be read may have superseded its trusted outcome, so
+   open the full thread for it. Re-run with
    `--include-resolved --raw-bodies --verify-authors` whenever those previews
    leave the outcome or the construct uncertain, or when `markersTruncated` or
    `commentsTruncated` is `true`. A truncated

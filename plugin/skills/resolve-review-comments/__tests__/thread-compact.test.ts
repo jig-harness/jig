@@ -231,11 +231,59 @@ describe("summarizeResolvedThread outcomes", () => {
     expect(summary.trustedOutcomeAuthor).toBe("alice");
     expect(summary.markers).toEqual(["<!-- drive-pr-accepted: abc -->"]);
     expect(summary.outcomeSummary).toContain("accepted");
+    // The later reply's author permission could not be read, so the trusted
+    // outcome is not the thread's current decision on its own.
+    expect(summary.outcomeUnverified).toBe(true);
     expect(summary.codeScanning).toEqual({
       number: 7,
       state: "open",
       tool: "SonarCloud",
     });
+  });
+
+  test("accepts the outcome grammar the posting script accepts", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        {
+          author: { login: "alice", __typename: "User" },
+          authorRepositoryWriter: true,
+          body: "**deferred** filed ENG-11",
+        },
+      ],
+    });
+    expect(summary.outcome).toBe("deferred");
+    expect(summary.trustedOutcome).toBe("deferred");
+    expect(summary.outcomeSummary).toContain("ENG-11");
+  });
+
+  test("previews the line a deferral was filed on, not just the first", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        {
+          author: { login: "alice", __typename: "User" },
+          authorRepositoryWriter: true,
+          body: "**deferred** — depends on ENG-10.\nFiled ENG-11 for this finding.",
+        },
+      ],
+    });
+    expect(summary.outcomeSummary).toContain("ENG-11");
+  });
+
+  test("still reports no outcome for a bare token", () => {
+    const summary = summarizeResolvedThread({
+      ...base,
+      comments: [
+        {
+          author: { login: "alice", __typename: "User" },
+          authorRepositoryWriter: true,
+          body: "**accepted**",
+        },
+      ],
+    });
+    expect(summary.outcome).toBeNull();
+    expect(summary.outcomeSummary).toBeNull();
   });
 
   test("advertises a marker too long to keep instead of dropping it silently", () => {

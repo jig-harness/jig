@@ -10,7 +10,7 @@
  *    block is then the only place its finding is written.
  * 2. `summarizeResolvedThread`: builds a compact resolved-thread index record
  *    (`--resolved-summary`) carrying thread identity, file anchor, resolution
- *    outcome, trust, markers, human participation, and one-line previews
+ *    outcome, trust, markers, human participation, and bounded previews
  *    instead of full multi-round comment bodies.
  */
 
@@ -47,8 +47,17 @@ const DETAILS_TAG = /<(\/)?details\b[^>]*>/gi;
 const SUMMARY_ELEMENT = /<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
 /** A fence opener or closer: a run of three or more backticks or tildes. */
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
+/**
+ * The outcome-reply grammar `reply-to-thread.ts`'s `validateOutcomeBody`
+ * accepts: the token, then ASCII spaces or tabs, then a reason carrying at
+ * least one letter or digit. A narrower copy here — one that also demanded a
+ * dash or colon after the token — reported no outcome at all for a reply the
+ * posting script accepts, such as `**deferred** filed ENG-11`.
+ */
 const OUTCOME_OPENER =
-  /^\*\*(accepted|rejected|wont-fix|deferred|moot)\*\*\s*(?:—|--|-|:)/;
+  /^\*\*(accepted|rejected|wont-fix|deferred|moot)\*\*[ \t]+(.+)$/;
+/** The letter or digit `validateOutcomeBody` requires in the reason. */
+const REASON_CONTENT = /[A-Za-z0-9]/;
 
 const OPENING_PREVIEW_CHARS = 160;
 const REPLY_PREVIEW_CHARS = 200;
@@ -281,15 +290,32 @@ export interface ResolvedThreadSummaryInput {
   redactBody: (body: string | null | undefined) => string | null;
 }
 
-function firstMeaningfulLine(text: string, maxChars: number): string {
-  const withoutMarkers = text.replace(HTML_MARKER, " ");
-  const lines = withoutMarkers
+/** A text's meaningful lines, markers dropped and each line trimmed. */
+function meaningfulLines(text: string): string[] {
+  return text
+    .replace(HTML_MARKER, " ")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(
       (line) => line !== "" && !/^<[/]?(?:details|summary)\b/i.test(line),
     );
-  const joined = (lines[0] ?? "").replace(/\s+/g, " ").trim();
+}
+
+function firstMeaningfulLine(text: string, maxChars: number): string {
+  const joined = (meaningfulLines(text)[0] ?? "").replace(/\s+/g, " ").trim();
+  if (joined.length <= maxChars) return joined;
+  return `${joined.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+/**
+ * A decision reply's bounded preview: its leading meaningful lines joined
+ * within `maxChars`. Not the first line alone — a deferral's filed issue key
+ * sits on a later line than its outcome token (`**deferred** — depends on
+ * ENG-10.` then `Filed ENG-11 for this finding.`), so a first-line-only
+ * preview names the dependency's key instead of the one it was filed under.
+ */
+function previewLines(text: string, maxChars: number): string {
+  const joined = meaningfulLines(text).join(" ").replace(/\s+/g, " ").trim();
   if (joined.length <= maxChars) return joined;
   return `${joined.slice(0, Math.max(0, maxChars - 1))}…`;
 }
@@ -328,6 +354,21 @@ function extractMarkers(
  * repository writer posted — the one the triage rubric reads. A reply whose
  * verification could not be read keeps `null` rather than claiming a negative.
  */
+/**
+ * The outcome token a reply opens with, read the way `reply-to-thread.ts`
+ * validates a posted reply: its first line, a terminal `\r` dropped as a line
+ * terminator, then the shared grammar.
+ */
+function outcomeToken(body: string | null | undefined): string | null {
+  const firstLine = ((body ?? "").trimStart().split("\n", 1)[0] ?? "").replace(
+    /\r$/,
+    "",
+  );
+  const match = OUTCOME_OPENER.exec(firstLine);
+  if (match?.[1] === undefined) return null;
+  return REASON_CONTENT.test(match[2] ?? "") ? match[1] : null;
+}
+
 function latestOutcomeInfo(
   comments: readonly SummarizableComment[],
   confirmedHumanStarted: boolean,
@@ -343,15 +384,15 @@ function latestOutcomeInfo(
 
   comments.forEach((c, index) => {
     if (c.author?.__typename === "User") humanParticipated = true;
-    const match = OUTCOME_OPENER.exec((c.body ?? "").trimStart());
-    if (!match?.[1]) return;
+    const token = outcomeToken(c.body);
+    if (token === null) return;
     const writer = c.authorRepositoryWriter ?? null;
-    outcome = match[1];
+    outcome = token;
     outcomeAuthor = c.author?.login ?? null;
     outcomeAuthorRepositoryWriter = writer;
     outcomeIndex = index;
     if (writer === true) {
-      trustedOutcome = match[1];
+      trustedOutcome = token;
       trustedOutcomeAuthor = c.author?.login ?? null;
       trustedOutcomeIndex = index;
     }
@@ -424,7 +465,7 @@ export function summarizeResolvedThread(
   const outcomeSummary =
     selected === undefined
       ? null
-      : firstMeaningfulLine(
+      : previewLines(
           commentBodyText(selected, input.redacted, false, input.redactBody),
           REPLY_PREVIEW_CHARS,
         );
@@ -435,6 +476,15 @@ export function summarizeResolvedThread(
     confirmedHumanStarted: input.confirmedHumanStarted,
     startedByBot: input.startedByBot,
     ...fields,
+    // A later reply whose author permission could not be read (`null`, never
+    // `false`) may have superseded the trusted outcome: say so, rather than
+    // letting the older outcome read as the thread's current decision.
+    ...(fields.trustedOutcome !== null &&
+    fields.outcome !== null &&
+    fields.outcome !== fields.trustedOutcome &&
+    fields.outcomeAuthorRepositoryWriter === null
+      ? { outcomeUnverified: true }
+      : {}),
     path: input.path,
     line: input.line,
     startLine: input.startLine,
