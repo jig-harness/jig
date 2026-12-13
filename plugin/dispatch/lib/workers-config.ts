@@ -7,7 +7,7 @@ import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { MODEL_TOKEN_PATTERN } from "../../skills/do-item/scripts/lib/routing-fields.ts";
-import { duration } from "./duration.ts";
+import { duration, optionalDuration } from "./duration.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import {
   type Checked,
@@ -64,16 +64,6 @@ export const WORKER_ROLE_KEYS = [
 
 const ROLE_NAME = /^[a-z][a-z0-9_-]*$/;
 const EFFORT_TOKEN = /^[a-z][a-z0-9_-]*$/i;
-
-function optionalDurationMs(
-  value: unknown,
-  where: string,
-  fallback: number,
-): Checked<number> {
-  return value === undefined || value === null
-    ? ok(fallback)
-    : duration(value, where);
-}
 
 function optionalRoleDuration(
   value: unknown,
@@ -271,13 +261,13 @@ export function workersSettings(
     WORKERS_DEFAULTS.maxConcurrency,
   );
   if (!maxConcurrency.ok) return maxConcurrency;
-  const defaultTimeoutMs = optionalDurationMs(
+  const defaultTimeoutMs = optionalDuration(
     value.default_timeout,
     "workers.default_timeout",
     WORKERS_DEFAULTS.defaultTimeoutMs,
   );
   if (!defaultTimeoutMs.ok) return defaultTimeoutMs;
-  const ttlMs = optionalDurationMs(
+  const ttlMs = optionalDuration(
     value.ttl,
     "workers.ttl",
     WORKERS_DEFAULTS.ttlMs,

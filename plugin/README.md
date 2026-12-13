@@ -2509,8 +2509,13 @@ Slot caps enforce `workers.max_concurrency`, optional per-role
 against live dispatcher launches (reading `state.sqlite` read-only when
 present) and liveness-backed slot leases under
 `~/.local/state/jig/workers/leases/` so crashed workers never leak slots.
-Workers spawn detached in their own process group with a Portable Operating
-System Interface (POSIX) `timeout` backstop; on `--timeout` expiry or parent
+Workers spawn detached in their own process group. Where the Portable
+Operating System Interface (POSIX) `timeout` utility is on `PATH`, it wraps
+each worker as a backstop that ends it even when the `jig` process itself is
+killed with `SIGKILL`; macOS does not ship `timeout` (it comes with GNU
+coreutils), and on Windows or a host without it only the `jig` process's own
+timers and signal handlers end the worker, so a `SIGKILL` of `jig` there can
+leave it running until it finishes. On `--timeout` expiry or parent
 `SIGINT`/`SIGTERM`, the entire process group is terminated (`SIGTERM` then
 `SIGKILL`), any partial output is preserved in `outbox/<id>.md` with
 `status: timeout`, and leases, spend reservations and temporary worktrees are
