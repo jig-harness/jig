@@ -3879,7 +3879,7 @@ dispatch:
   allowed_providers: [anthropic, openai]
   overlap:
     max_per_file: 4
-    patience: { urgent: 0, high: 30m, medium: 2h, low: 6h, none: 6h }
+    patience: { urgent: 0s, high: 30m, medium: 2h, low: 6h, none: 6h }
     file_rate: 0.5
     area_rate: 0.2
     unknown_cost: 0.5
