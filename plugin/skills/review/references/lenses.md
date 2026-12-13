@@ -68,9 +68,11 @@ when the selected harness cannot accept the resolved model. Use the first of
 these the host and the harness offer:
 
 1. **A `jig worker`.** When the host admits the worker role for this
-   review's risk, every brief runs at once on it, as
+   review's risk, and the role's own model is the resolved one (or none was
+   resolved), every brief runs at once on it, as
    [worker.md](worker.md) says; a brief it does not answer falls back to
-   the next way below.
+   the next way below. The run has no model override, so a resolved model
+   its role does not use keeps the briefs on the ways below.
 2. **Subagents.** One subagent per lens, all started at once, each told to
    read its brief and follow it. Claude Code's Agent tool is one.
 3. **The harness's agent command, run non-interactively.** One run per

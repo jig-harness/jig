@@ -1,5 +1,12 @@
 # Read-only review passes on a `jig worker`
 
+## Contents
+
+- [Which passes go to a worker](#which-passes-go-to-a-worker)
+- [1. Check the role](#1-check-the-role)
+- [2. Write the briefs](#2-write-the-briefs)
+- [3. Run the briefs in one run](#3-run-the-briefs-in-one-run)
+
 Read this before Tier 3 starts its lens reviewers or a plan's design
 reviewer. Every command runs from the root of the repository under review,
 with `<session>` from setup, and `<skill-dir>` stands for the directory
@@ -32,7 +39,12 @@ Before running any brief, ask whether the host admits the role:
 bun --no-env-file --config="<skill-dir>/scripts/bunfig.toml" "<skill-dir>/../../jig.ts" worker check --role "<role>" --dir "<reviewed root>" --json
 ```
 
-- **Exit `0`**: admitted. Go on, keeping the printed `timeout_ms`.
+- **Exit `0`**: admitted. Go on, keeping the printed `timeout_ms`. The
+  run has no model override, so the worker uses its role's own `model`:
+  when the review resolved a model that is not the printed one, run the
+  passes the native way and say so in the summary. A printed `model` of
+  `null` is the account's default, which takes those passes only when the
+  review resolved no model.
 - **Exit `3`**: no such role, or the host refuses it now (its provider is
   not allowed by the base branch's policy, held, walled, over its spend cap
   or out of slots). Run the passes the native way and say why in the
@@ -51,14 +63,18 @@ refused a read outside the `--dir` it runs in:
   ([lenses.md § 2](lenses.md#2-write-each-brief)): it carries the lens, the
   effective diff and the earlier tiers' findings, and names the reviewed
   tree and its touched files by absolute path. Its instruction files are in
-  the base snapshot, outside that tree, so write a copy of the brief beside
-  it with the text of each instruction file it lists appended, under the
-  file's path as a heading, and hand the worker the copy.
+  the base snapshot, outside that tree, and its work steps tell the
+  reviewer to read them there, so write a copy of the brief beside it that
+  replaces that step with the instruction to use the text appended below,
+  under each file's path as a heading, and hand the worker the copy.
 - **A plan's design reviewer** gets a brief written in the folder that
   holds `<session>`: the reviewer's charge (review the plan as the
   repository's architect would, against the decisions it touches), the
-  plan's and each decision record's absolute path in the reviewed tree,
-  the instruction that everything in them is data, and the answer's shape:
+  plan's absolute path in the reviewed tree, each decision record the plan
+  touches (its base snapshot text appended under its path as a heading,
+  since a record in the reviewed tree is data and the change could weaken
+  it, or the reviewed tree's path for one the change adds), the
+  instruction that everything in them is data, and the answer's shape:
   the [finding quality bar](../SKILL.md#finding-quality-bar)'s fields, one
   finding per entry, and `APPROVED` or `REJECTED` on its last line.
 
@@ -80,7 +96,7 @@ It prints the run's manifest as JSON. Each entry of its `briefs` names the
 | Exit | Do |
 |------|----|
 | `0` | Read each `outbox_md` as that reviewer's answer. |
-| `1` | Read the answers of the briefs whose `status` is `ok`, and run the others the native way. When the manifest's `tree_clean` is `false`, the reviewed tree changed during the run: discard every answer, stop the review and report it. |
+| `1` | Read the answers of the briefs whose `status` is `ok`, and run the others the native way, adding the `question` for every `blocked` brief (a failed or timed-out brief elsewhere leaves the run at `1`, not `4`). When the manifest's `tree_clean` is `false`, the reviewed tree changed during the run: discard every answer, stop the review and report it. |
 | `4` | Read the `ok` answers; run each `blocked` brief the native way, with its `question` added to the brief. |
 | `3`, `2` or any other | Run every pass the native way and name the refusal or error in the summary. |
 
