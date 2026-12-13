@@ -168,19 +168,9 @@ async function pages(
   );
 }
 
-/** A pull request's or an issue's comments, earliest first, as the forge's objects. */
-export async function readComments(
-  reading: Reading,
-  repo: string,
-  number: number,
-  self: string | null = null,
-): Promise<Outcome<unknown[], "absent" | "unreadable">> {
-  const comments = await pages(
-    reading,
-    `repos/${repo}/issues/${number}/comments`,
-  );
-  if (!comments.ok) return comments;
-  const trusted = repositoryAuthorTrust(repo, {
+/** Share permission evidence across the conversation and review threads of one drive read. */
+export function commentTrust(reading: Reading, repo: string) {
+  return repositoryAuthorTrust(repo, {
     timeoutSec: reading.sourceSec(),
     readPermission: async (target, login, options) => {
       const read = await get(
@@ -200,6 +190,21 @@ export async function readComments(
       return typeof permission === "string" ? permission : null;
     },
   });
+}
+
+/** A pull request's or an issue's comments, earliest first, as the forge's objects. */
+export async function readComments(
+  reading: Reading,
+  repo: string,
+  number: number,
+  self: string | null = null,
+  trusted = commentTrust(reading, repo),
+): Promise<Outcome<unknown[], "absent" | "unreadable">> {
+  const comments = await pages(
+    reading,
+    `repos/${repo}/issues/${number}/comments`,
+  );
+  if (!comments.ok) return comments;
   return ok(
     await verifyGitHubComments(
       comments.value,

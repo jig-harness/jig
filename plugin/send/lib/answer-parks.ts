@@ -52,6 +52,9 @@ export const ANSWER_READER = TICK.reader(NEXT_TICK);
 export const READABLE_NOTICE =
   "the answer is a comment on the pull request, readable by whoever can read the pull request";
 
+const COMMENT_WORKAROUND =
+  "You can post a pull request comment with one line per key, `answer <key>: choose <option> [<digest>]`, optionally followed by `note <key>: <text>` on its own line.";
+
 /** The pull request's parked items and their answers, or why an answer cannot be checked against them. */
 export async function readParks(
   ctx: AskContext,
@@ -62,7 +65,7 @@ export async function readParks(
   if (!opened.ok) return opened;
   if (d.comments === null)
     return refused(
-      `the comments of pull request ${pr} did not read, so its parked questions and their answers are not known`,
+      `the comments of pull request ${pr} did not read, so its parked questions and their answers are not known. ${COMMENT_WORKAROUND}`,
     );
   if (d.ledger === null)
     return refused(
@@ -74,7 +77,7 @@ export async function readParks(
     );
   if (d.parks === null || "unreadable" in d.parks || d.parks.unread.length > 0)
     return refused(
-      `not every place an answer to pull request ${pr}'s parked questions could be was read; no answer is sent`,
+      `not every place an answer to pull request ${pr}'s parked questions could be was read. No answer is sent. ${COMMENT_WORKAROUND}`,
     );
   return ok({ pr, doc: opened.value, ledger: d.ledger, found: d.parks });
 }

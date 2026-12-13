@@ -119,3 +119,6 @@ GSD
 CHAPTERS
 STATIONS
 PRIORITIES
+
+# an ordinary abbreviation for a vendor document, not a term of art
+FAQ

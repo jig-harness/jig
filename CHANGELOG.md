@@ -404,6 +404,47 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.414.0] - 2026-12-13
+
+### Added
+
+- `jig dispatch capacity` and `/jig:capacity` report what `jig worker`
+  briefs spent over the window: a `workers` section in the
+  `capacity-snapshot/v1` report, read from the worker telemetry file, with
+  each role's and each account, provider and model's briefs, outcomes
+  (ok, blocked, failed, timeout, refused), tokens and cost. It stands beside
+  the stages and accounts and is never added to them; a count no brief
+  reported is `null`, never zero. A host with no worker briefs in the window
+  gets the report it got before, and the simulator page shows the section
+  only when the report has one. A reader of an earlier release refuses a
+  report that carries the section, so render it with this release or later.
+
+## [0.413.0] - 2026-12-13
+
+Repositories now carry a visual icon that the dispatch dashboard and hub auto-detect and display beside repository names wherever one is available: cards, repository rows, repository filter chips and enrolled hub hosts. A repository without a usable icon shows none, and the chips fall back to a branch glyph on small screens or beyond the desktop chip limit. An icon is read only within the repository's own root, decided on the open file itself, so a host whose platform exposes no view of that file reads no icon rather than trusting a path a swapped link can redirect.
+
+### Added
+
+- Auto-detection of a repository's visual icon (`favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, and standard `favicon`/`icon`/`logo` SVG or PNG paths, ≤ 64 KiB) with an optional `repository.icon` override in `.config/jig.yaml` ([CONFIGURATION.md](plugin/CONFIGURATION.md#repository)); a declared but invalid override shows no icon rather than silently falling back to a conventional one.
+- Per-repository visual icons across the dispatch dashboard and hub: the dispatcher attaches the validated base64 `data:` address to `LineRepo.icon`, replicates it through the hub's snapshot fold, and renders it beside repository names on cards, repository lists, repository filter chips and enrolled hub hosts.
+- Repository visual icon practice in [M12 — Parallel-agent ergonomics](modules/M12-parallel-agent-ergonomics/README.md) (with tool mappings in [M12 mappings](modules/M12-parallel-agent-ergonomics/mappings.md#repository-visual-icons)), adoption guidance in [greenfield](adoption/greenfield.md) and [brownfield](adoption/brownfield.md), and the `M12/repository-icon-present` audit criterion.
+- Use `jig send` with `answer --all --choose` and `--note` to give one ruling on parked questions that share a decision.
+
+### Changed
+
+- `jig worker run` now states each brief's timeout the way every headless
+  session Jig starts states its deadline: one line after the brief gives the
+  timeout in force for that brief (`--timeout`, the role's `timeout` or
+  `workers.default_timeout`, as resolved) as an accurate duration and end
+  time in UTC, and says it is a backstop against a stuck worker, not a budget
+  to pace the work against. The line moved from the preamble to the end of the
+  prompt, so the preamble and a brief several workers share stay a prefix the
+  provider's prompt cache can reuse. **Consumer action:** none.
+
+### Fixed
+
+- Read parked review threads in batches so large drives can be answered within the existing deadline. `jig send rearm` skips answer history when checking the worktree.
+
 ## [0.412.1] - 2026-12-13
 
 ### Fixed
@@ -14904,7 +14945,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.412.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.414.0...HEAD
+[0.414.0]: https://github.com/jig-harness/jig/compare/v0.413.0...v0.414.0
+[0.413.0]: https://github.com/jig-harness/jig/compare/v0.412.1...v0.413.0
 [0.412.1]: https://github.com/jig-harness/jig/compare/v0.412.0...v0.412.1
 [0.412.0]: https://github.com/jig-harness/jig/compare/v0.411.0...v0.412.0
 [0.411.0]: https://github.com/jig-harness/jig/compare/v0.410.2...v0.411.0
