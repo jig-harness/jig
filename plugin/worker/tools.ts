@@ -13,7 +13,7 @@ import { swallow } from "../shared/errors.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import type { PassUsage } from "../shared/outbound/provider-cost.ts";
 import {
-  deadlineLine,
+  deadlineLineMs,
   type DeadlineSubject,
 } from "../shared/session-deadline.ts";
 import { defaultModeForRole, type WorkerMode } from "./types.ts";
@@ -199,15 +199,17 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
       : input.mode === "patch"
         ? `Mode: isolated patch (--mode patch). Edit files inside this worktree; your diff will be exported as a patch.${input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : ""}`
         : `Mode: direct edit (--mode inplace). Edit files directly in this working directory.${input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : ""}`;
-  const deadline = deadlineLine(
-    input.timeoutMs / 1000,
+  const deadline = deadlineLineMs(
+    input.timeoutMs,
     input.startedMs,
     WORKER_DEADLINE,
   );
   return [
     "This is a one-shot run: nobody will answer a follow-up.",
     modeRule,
-    "The deadline this run is held to is stated after the brief.",
+    ...(deadline === null
+      ? []
+      : ["The deadline this run is held to is stated after the brief."]),
     "Cite file:line paths for claims about the repository.",
     'If the brief is too ambiguous to act on, reply with a single line starting with "BLOCKED: " followed by the question whose answer you need, and nothing else.',
     "",

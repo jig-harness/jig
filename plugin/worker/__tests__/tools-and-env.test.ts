@@ -284,7 +284,22 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
       briefText: "Edit a.ts",
     });
     expect(prompt).not.toContain("runs under a deadline");
+    expect(prompt).not.toContain("deadline this run is held to");
     expect(prompt.trimEnd().endsWith(WORKER_BRIEF_END)).toBe(true);
+  });
+
+  test("states a fractional timeout and its exact millisecond end", () => {
+    const startedMs = 1_770_000_000_000;
+    const prompt = buildWorkerPrompt({
+      mode: "ro",
+      tools: null,
+      timeoutMs: 400,
+      startedMs,
+      briefText: "Inspect a.ts",
+    });
+    expect(prompt).toContain(
+      `deadline of 400 milliseconds (0.4 seconds), until ${isoFromMs(startedMs + 400)} (UTC)`,
+    );
   });
 
   test("detects BLOCKED responses and ignores normal answers", () => {
