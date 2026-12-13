@@ -404,6 +404,49 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.411.0] - 2026-12-13
+
+### Added
+
+- `jig worker run` and `jig worker check`: vendor-neutral command-line interface for optional, isolated, one-shot subagent execution across configured host accounts (`workers:` in `dispatch.yaml` and `dispatch.local.yaml`), supporting read-only (`ro`), isolated worktree (`patch`) and single-brief direct (`inplace`) modes, default-branch `dispatch.allowed_providers` enforcement, secret-stripped environments and redaction, process-group timeout teardown, slot coordination with the dispatcher, automatic time-to-live run reaping and JSON Lines telemetry. **Consumer action:** none.
+
+## [0.410.2] - 2026-12-13
+
+Decompose `do-item` into an operative core with indexed references, route headless `drive-pr` repair and backlog-verification passes directly to compact task prompts, and add tables of contents to all long skill references.
+
+### Changed
+
+- Slimmed [`do-item`](plugin/skills/do-item/SKILL.md) from 2,330 lines (148 kilobytes) to a 425-line (22-kilobyte) execution core, moving detailed tables, rare branches, epic reconciliation, and dispatched-pass rules into indexed `references/` pages, and sharpened [`drive-pr`](plugin/skills/drive-pr/SKILL.md)'s pointers to `resolve-review-comments` so passes open only the section a finding needs. **Consumer action:** none.
+- Added task-specific driver-pass prompts while retaining drive-pr task admission and repair safety checks. **Consumer action:** none.
+- Added tables of contents to long skill references that lacked them, clearing the `reference-toc` findings. **Consumer action:** none.
+
+### Fixed
+
+- Ignored same-file Markdown heading anchors (`](#...)`) when counting `issue-density` in [`check-skill-authoring.ts`](modules/M0-instruction-architecture/reference/skill-authoring/check-skill-authoring.ts) so tables of contents with numbered headings do not trigger false issue-ID findings. **Consumer action:** none.
+
+## [0.410.1] - 2026-12-13
+
+Reduced per-round subprocess overhead and repeated Git and GitHub CLI polling in the `drive-pr` skill and shared GitHub transport.
+
+### Changed
+
+- `drive-pr` now executes internal `drive-state.ts` reads and mutations and sibling helper invocations (`drive-status.ts` round gates, `reconcile-replied-threads.ts`, `list-unresolved-threads.ts`, `summary-findings.ts`, `mark-ready.ts`, `loop-metrics.ts`, `resolve-thread.ts`, and `unresolve-thread.ts`) in-process instead of spawning nested Bun processes, preserving per-call deadlines, stream isolation, lease fencing, and forge rate-limit accounting. A state lock wait observes the in-process deadline, so a timed-out mutation stops instead of acquiring the lock and writing after its caller has moved on; a mutation already inside the lock abandons before its durable write once that deadline has passed.
+- Shared conditional GitHub polling memoizes repository scope resolution per working directory against live Git config content and explicit `owner/repo` paths, and `WaitingEvaluationCache` and `FinalCiWait` pass explicit repository names so repeated status polls avoid redundant `git` subprocesses.
+- Read-only `gh api` calls through Jig's governed GitHub runner now use a direct HTTP transport backed by a cached token from `gh auth token` (or environment credentials) when enabled, falling back cleanly to the `gh` CLI for mutations, unsupported flags, test doubles, or when `JIG_GITHUB_TRANSPORT=gh` is set. It classifies those ineligible calls before any origin read, so they reach the CLI without waiting on Git; it resolves `{owner}`/`{repo}` from the invocation's current Git context with an asynchronous read bounded by the call's deadline, gives the CLI fallback only the budget that remains, accepts the `JIG_GITHUB_API_URL` override only for a loopback test server, refuses redirects so one admitted call sends exactly one HTTP request, and bounds token acquisition and the request by one deadline; every request stays one governed request, so a 401 is reported rather than retried inside the first one's budget and ledger row.
+
+## [0.410.0] - 2026-12-13
+
+### Added
+
+- Dispatched pass usage rows (`pass_usage` in the dispatch state database, described in [RECORDS.md](plugin/RECORDS.md)) now record the plugin release (`release`), an optional skill variant identifier (`skill_variant`), the assigned [route](GLOSSARY.md) (`route_agent`, `route_tier`, `route_model`, `route_effort`), and for pickups whether implementation ran in a subagent (`delegation` and `delegated_role`, reported via the closing report's optional `delegation` field or recorded as `unknown` when unreported). Existing state databases migrate additively, keeping earlier rows unchanged. **Consumer action:** none.
+- Codex pass usage now discovers child subagent rollouts linked by `session_meta`, counts their tokens once in the pass totals and `subagent_tokens`, and splits them by recorded role in `subagent_roles`. Harnesses that expose no subagent transcripts keep empty subagent counts rather than zero. **Consumer action:** none.
+
+### Fixed
+
+- Dispatched pass usage now records the model the pass's own session transcript actually ran on in `pass_usage.model`, keeping it empty when the session transcript names no model instead of filling it in from the assigned route or from a subagent's transcript.
+- Dispatched pass usage now leaves every route field empty unless routing actually derived a route, and still records a pickup usage row as delegation `unknown` when its closing report remains unreadable after the bounded settlement retries.
+- Subagent role names containing spaces, characters outside `[\w.:@/-]`, control characters, or more than 100 characters are now normalized to bounded, printable, deterministic role keys instead of being grouped under `unknown`. Only subagents with no recorded role, unreadable metadata, or a role literally named `unknown` are counted under `unknown`.
+
 ## [0.409.6] - 2026-12-13
 
 ### Changed
@@ -14849,7 +14892,11 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.6...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.411.0...HEAD
+[0.411.0]: https://github.com/jig-harness/jig/compare/v0.410.2...v0.411.0
+[0.410.2]: https://github.com/jig-harness/jig/compare/v0.410.1...v0.410.2
+[0.410.1]: https://github.com/jig-harness/jig/compare/v0.410.0...v0.410.1
+[0.410.0]: https://github.com/jig-harness/jig/compare/v0.409.6...v0.410.0
 [0.409.6]: https://github.com/jig-harness/jig/compare/v0.409.5...v0.409.6
 [0.409.5]: https://github.com/jig-harness/jig/compare/v0.409.4...v0.409.5
 [0.409.4]: https://github.com/jig-harness/jig/compare/v0.409.3...v0.409.4

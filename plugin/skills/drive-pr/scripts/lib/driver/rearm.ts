@@ -39,7 +39,7 @@ import type { ProbeStop } from "../status/probe-stop.ts";
 import type { StallReasons, StopFinish } from "../state/events.ts";
 import { fail, shellQuote } from "./../cli.ts";
 
-import { helperTimeoutSeconds, run, tsArgv } from "./../proc.ts";
+import { helperTimeoutSeconds } from "./../proc.ts";
 
 import {
   accountHash,
@@ -75,7 +75,8 @@ import { pinsEmptyPassArgs } from "./../pass-args.ts";
 import { passPrompt } from "./../pass-command.ts";
 import { defaultHarness } from "../../../../../shared/agent-harness/index.ts";
 
-import { driveState, driveTs } from "./paths.ts";
+import { driveTs } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { QUOTA_PARKED_EXIT } from "./settings.ts";
 
@@ -141,7 +142,7 @@ export async function readDriveState(
   pr: string,
   report = false,
 ): Promise<DriveState | null> {
-  const res = await run(tsArgv(driveState, ["get", pr]), {
+  const res = await runDriveState(["get", pr], {
     stderr: "pipe",
     timeoutSec: helperTimeoutSeconds(),
   });
@@ -438,8 +439,8 @@ export async function admitAnsweredParks(
   // The consumed verdicts on stdin become each human-answer receipt;
   // resolved review threads are checked separately and leave no handoff.
   const parkedAt = new Map(state.parked.map((p) => [p.key, p.at ?? ""]));
-  const res = await run(
-    tsArgv(driveState, [
+  const res = await runDriveState(
+    [
       "unpark",
       pr,
       "--every",
@@ -450,7 +451,7 @@ export async function admitAnsweredParks(
         "--parked-at",
         parkedAt.get(v.key) ?? "",
       ]),
-    ]),
+    ],
     {
       stdin: JSON.stringify([
         ...found.verdicts.map(consumedOf),
@@ -592,7 +593,7 @@ export async function recordDriveEvent(
   finish: StopFinish | null = null,
   reasons: StallReasons | null = null,
 ): Promise<boolean> {
-  const res = await run(tsArgv(driveState, ["record-event", pr]), {
+  const res = await runDriveState(["record-event", pr], {
     stdin: JSON.stringify({
       kind,
       cause,

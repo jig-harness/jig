@@ -4,6 +4,7 @@
  * refused.
  */
 import { resolve } from "node:path";
+import { printCliErr, writeCliStdout } from "../cli.ts";
 import { runInlineProbe } from "../proc.ts";
 import { definedFields } from "../../../../../shared/defined-fields.ts";
 import { type ForgeLimit, limitLine, reportLimit } from "../forge-limit.ts";
@@ -58,7 +59,7 @@ export function limitedAtStart(
     `cannot read PR #${pr}'s repository: ${limitLine(limit)}; nothing more is sent before the reset`,
   );
   if (json)
-    process.stdout.write(
+    writeCliStdout(
       `${JSON.stringify({
         state: report.state,
         exit: code,
@@ -68,8 +69,8 @@ export function limitedAtStart(
       })}\n`,
     );
   else {
-    process.stdout.write(`${report.state}\n`);
-    console.error(`drive-status.ts: ${report.reason}`);
+    writeCliStdout(`${report.state}\n`);
+    printCliErr(`drive-status.ts: ${report.reason}`);
   }
   return code;
 }

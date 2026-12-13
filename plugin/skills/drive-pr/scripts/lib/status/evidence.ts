@@ -29,7 +29,11 @@ import { type CheckRun, parsePages } from "./commit-observations.ts";
 export type { CheckRun } from "./commit-observations.ts";
 import { hubCopy } from "./hub-copy.ts";
 import { parseSummaryReportLite } from "../../../../../shared/summary-compact.ts";
-import { ghCall, run, tsArgv } from "../proc.ts";
+import { ghCall } from "../proc.ts";
+import {
+  runListUnresolvedThreads,
+  runSummaryFindings,
+} from "../rrc-scripts.ts";
 import {
   type FailedRun,
   failedRunsOf,
@@ -886,7 +890,8 @@ export async function unresolvedThreads(
     "--verify-authors",
     ...(botsOnly ? ["--bots-only"] : []),
   ];
-  const r = await run(tsArgv(listScript, args), {
+  const r = await runListUnresolvedThreads(args, {
+    scriptPath: listScript,
     timeoutSec,
     stderr: "ignore",
   });
@@ -936,9 +941,10 @@ export async function summaryFindings(
   pr: string,
   timeoutSec: number,
 ): Promise<SummaryReportLite | null> {
-  const r = await run(
-    tsArgv(summaryScript, [pr, "--json", "--configured-reviewer-only"]),
+  const r = await runSummaryFindings(
+    [pr, "--json", "--configured-reviewer-only"],
     {
+      scriptPath: summaryScript,
       timeoutSec,
       stderr: "ignore",
     },

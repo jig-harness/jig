@@ -1,5 +1,12 @@
 # Shared preamble (prepend to every survey prompt)
 
+## Contents
+
+- [Preamble text](#preamble-text)
+- [Calibration rules](#calibration-rules)
+
+## Preamble text
+
 > You are surveying a target repository's delivery practices. Your job is to
 > DESCRIBE the target's state with evidence — the gap analysis against the
 > Jig practices template happens later, in synthesis, not in your
@@ -43,7 +50,9 @@
 > local hook while there is no CI is `advisory`). The
 > evidence is one line with file paths, and never begins with `probe: `.
 
-Calibration rules (learned from audit runs):
+## Calibration rules
+
+Rules learned from audit runs:
 
 - **A practice covering most of its scope scores its weakest part.** A
   criterion about every job (every package, every derived file) scores the

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { printCliErr, printCliOut } from "./lib/cli.ts";
 import { MARKER_SAFE_FINGERPRINT } from "./lib/summary-answer.ts";
 export { MARKER_SAFE_FINGERPRINT } from "./lib/summary-answer.ts";
 import { summaryAnswerBlocks } from "../../../shared/summary-answer-blocks.ts";
@@ -1187,7 +1188,7 @@ function printAddressProbe(
   const requested = [...primary, ...durable];
   for (const fp of requested) {
     if (!MARKER_SAFE_FINGERPRINT.test(fp)) {
-      console.error(
+      printCliErr(
         `summary-findings: --check-addressed fingerprint '${fp}' is not MARKER_SAFE_FINGERPRINT-shaped`,
       );
       return 1;
@@ -1199,7 +1200,7 @@ function printAddressProbe(
     for (const fp of findExactMarkers(sources, new Set(durable), undefined))
       found.add(fp);
   }
-  console.log(
+  printCliOut(
     JSON.stringify({
       pr,
       unaddressed: requested.filter((fp) => !found.has(fp)),
@@ -1209,14 +1210,14 @@ function printAddressProbe(
   return 0;
 }
 
-async function main(): Promise<number> {
+export async function executeSummaryFindings(
+  inputArgv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
   const pretty = isPrettyJson();
-  const rawArgv = process.argv
-    .slice(2)
-    .filter(
-      (a) => !["--json", "--pretty", "--configured-reviewer-only"].includes(a),
-    );
-  const configuredReviewerOnly = process.argv.includes(
+  const rawArgv = inputArgv.filter(
+    (a) => !["--json", "--pretty", "--configured-reviewer-only"].includes(a),
+  );
+  const configuredReviewerOnly = inputArgv.includes(
     "--configured-reviewer-only",
   );
 
@@ -1239,14 +1240,14 @@ async function main(): Promise<number> {
     durableFingerprintsArg !== undefined &&
     (!checkFingerprintsArg || !markerShaArg)
   ) {
-    console.error(
+    printCliErr(
       "summary-findings: --check-durable-addressed needs --check-addressed and --marker-sha",
     );
     return 1;
   }
   const prNumber = await resolvePrNumber(argv);
   if (prNumber === undefined) {
-    console.error("summary-findings: could not resolve a PR number");
+    printCliErr("summary-findings: could not resolve a PR number");
     return 1;
   }
 
@@ -1255,7 +1256,7 @@ async function main(): Promise<number> {
   // convergence that does not depend on them. `--check-addressed` matches
   // answer markers, which it still has to read.
   if (readsNoComments(configuredReviewerOnly, checkFingerprintsArg)) {
-    console.log(
+    printCliOut(
       formatJson(compactSummaryReport(emptyReport(prNumber)), pretty),
     );
     return 0;
@@ -1304,19 +1305,19 @@ async function main(): Promise<number> {
     issueComments,
   );
   if (report === null) {
-    console.error(
+    printCliErr(
       `summary-findings: cannot read ${reviewerApp()}[bot]'s reviews of #${prNumber}`,
     );
     return 1;
   }
-  console.log(formatJson(compactSummaryReport(report), pretty));
+  printCliOut(formatJson(compactSummaryReport(report), pretty));
   return 0;
 }
 
 // Run only as a script: the tests import this module for its helpers.
 if (import.meta.main) {
   try {
-    process.exit(await main());
+    process.exit(await executeSummaryFindings());
   } catch (e) {
     console.error(
       `summary-findings: ${e instanceof Error ? e.message : String(e)}`,

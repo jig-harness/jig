@@ -1,5 +1,15 @@
 # Batch policy: the constraints, and what each protects
 
+## Contents
+
+- [Solo-only flags: the one constraint no setting loosens](#solo-only-flags-the-one-constraint-no-setting-loosens)
+- [Fail-closed reads](#fail-closed-reads)
+- [Batch size](#batch-size)
+- [The verdict on the largest size](#the-verdict-on-the-largest-size)
+- [Ranking](#ranking)
+- [Area coherence](#area-coherence)
+- [State and ownership](#state-and-ownership)
+
 Every constraint below has a default, a way to change it, and a reason. The
 reasons are the part worth reading: a constraint whose reason is lost gets
 tuned away the first time it is inconvenient. Every field named here is in

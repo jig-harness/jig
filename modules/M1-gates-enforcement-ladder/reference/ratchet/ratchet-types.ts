@@ -7,6 +7,8 @@ export interface FileLinesCounter {
   /** Repository-relative file paths to include and optionally exclude. */
   files: string;
   exclude?: string;
+  /** Compare each file independently rather than allowing offsetting changes. */
+  per?: "file";
 }
 
 /**

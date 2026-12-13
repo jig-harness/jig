@@ -23,10 +23,11 @@ const COMMAND_MODULES = [
   "plugin/ask/command.ts",
   "plugin/send/command.ts",
   "plugin/budget/command.ts",
+  "plugin/worker/command.ts",
 ] as const;
 
 const FORBIDDEN_IN_PARSERS = [
-  /^plugin\/(gc|dispatch|hub|ask|send|budget)\/(component|cli)\.ts$/,
+  /^plugin\/(gc|dispatch|hub|ask|send|budget|worker)\/(component|cli)\.ts$/,
   /\/tick\.ts$/,
   /\/dashboard\.ts$/,
   /\/harness\.ts$/,
@@ -112,12 +113,12 @@ test("jig --help loads only pure command definitions and zero component implemen
   expect(loaded).toContain("plugin/runtime/verb-commands.ts");
   expect(
     loaded.filter((file) =>
-      /^plugin\/(gc|dispatch|hub|ask|send|budget)\/(component|cli)\.ts$/.test(
+      /^plugin\/(gc|dispatch|hub|ask|send|budget|worker)\/(component|cli)\.ts$/.test(
         file,
       ),
     ),
   ).toEqual([]);
-  expect(loaded.length).toBeLessThanOrEqual(21);
+  expect(loaded.length).toBeLessThanOrEqual(22);
 });
 
 test("jig budget --help loads only budget's parser, never sibling commands or implementations", () => {
@@ -150,7 +151,7 @@ test("withheld jig upgrade --scheduled loads no components, harness, or upgrade 
   expect(loaded).not.toContain("plugin/runtime/upgrade.ts");
   expect(
     loaded.filter((file) =>
-      /^plugin\/(gc|dispatch|hub|ask|send|budget)\//.test(file),
+      /^plugin\/(gc|dispatch|hub|ask|send|budget|worker)\//.test(file),
     ),
   ).toEqual([]);
 });

@@ -21,6 +21,24 @@ export interface ForgeLimit {
 
 let seen: ForgeLimit | null = null;
 
+const isolatedSeen = new AsyncLocalStorage<{ seen: ForgeLimit | null }>();
+
+/** Run `work` with an isolated per-invocation forge-limit record (mirrors a child process). */
+export function withIsolatedForgeLimit<T>(work: () => Promise<T>): Promise<T> {
+  return isolatedSeen.run({ seen: null }, work);
+}
+
+function getSeen(): ForgeLimit | null {
+  const box = isolatedSeen.getStore();
+  return box === undefined ? seen : box.seen;
+}
+
+function setSeen(value: ForgeLimit | null): void {
+  const box = isolatedSeen.getStore();
+  if (box === undefined) seen = value;
+  else box.seen = value;
+}
+
 const fenced = new AsyncLocalStorage<{ limit: ForgeLimit | null }>();
 
 /** Run a sequence of forge calls that must stop as soon as any of them meets the limit. */
@@ -40,23 +58,25 @@ export function fencedForgeLimit(): ForgeLimit | null {
 /** Record what a forge call answered: `failure` as its run classified it, `null` for a success. */
 export function noteForgeAnswer(failure: OutboundFailure | null): void {
   if (failure === null) {
-    seen = null;
+    setSeen(null);
     return;
   }
   if (failure.code !== "rate-limited" || failure.until === undefined) return;
   const fence = fenced.getStore();
   if (fence !== undefined && fence.limit === null)
     fence.limit = { until: failure.until, reason: failure.reason };
-  if (seen === null || failure.until >= seen.until)
-    seen = { until: failure.until, reason: failure.reason };
+  const current = getSeen();
+  if (current === null || failure.until >= current.until)
+    setSeen({ until: failure.until, reason: failure.reason });
 }
 
 /** The spent limit this process last met, while its reset is still ahead of `now`; `null` otherwise. */
 export function forgeLimitHeld(now: number = currentMs()): ForgeLimit | null {
-  return seen !== null && seen.until > now ? seen : null;
+  const current = getSeen();
+  return current !== null && current.until > now ? current : null;
 }
 
 /** Forget what was met. For a test that runs several cases in one process. */
 export function clearForgeLimit(): void {
-  seen = null;
+  setSeen(null);
 }

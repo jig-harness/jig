@@ -74,10 +74,10 @@ import {
   run,
   tsArgv,
 } from "./lib/proc.ts";
+import { runDriveState } from "./lib/state/client.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const driveStatus = join(here, "drive-status.ts");
-const driveState = join(here, "drive-state.ts");
 const ciHold = join(here, "ci-hold.ts");
 
 interface Liveness {
@@ -458,7 +458,7 @@ async function main(): Promise<number> {
   // A green aggregate can still be the skipped-success residue from a held
   // synchronize run. Require both the global pointer written only by
   // set-verified and ci-hold's transition/freshness proof for this exact head.
-  const verified = await run(tsArgv(driveState, ["verified", pr]), {
+  const verified = await runDriveState(["verified", pr], {
     stderr: "ignore",
     timeoutSec: helperTimeoutSec,
   });

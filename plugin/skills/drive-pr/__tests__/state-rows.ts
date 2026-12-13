@@ -23,6 +23,11 @@ import {
   writeTreeLease,
 } from "../scripts/lib/state/lease.ts";
 import { type LockRow, readLockRow } from "../scripts/lib/state/lock.ts";
+import {
+  type DriveState,
+  freshState,
+  isUsableState,
+} from "../scripts/lib/state/schema.ts";
 import { readStateRow, writeStateRow } from "../scripts/lib/state/store.ts";
 
 /** Write a PR's state: an object as the store writes it, a string as it is. */
@@ -90,6 +95,75 @@ export function editState(
   const state = readState(stateDir, pr);
   if (state === null) throw new Error(`PR #${pr} has no state to edit`);
   writeState(stateDir, pr, edit(state));
+}
+
+const PURE_READ_COMMANDS = new Set([
+  "get",
+  "ready-marked",
+  "verified",
+  "held",
+  "held-keys",
+  "parked-keys",
+  "rounds",
+]);
+
+/**
+ * Answer pure, read-only two-argument `drive-state.ts` queries directly from
+ * `stateDir`'s SQLite database with zero subprocess spawns. Returns `null` for
+ * mutating commands, flag variants, or unreadable/corrupt rows so callers fall
+ * back to the CLI binary.
+ */
+export function readStateCommandInProcess(
+  stateDir: string,
+  args: readonly string[],
+): string | null {
+  if (args.length !== 2) return null;
+  const [cmd, pr] = args;
+  if (cmd === undefined || pr === undefined) return null;
+  if (!PURE_READ_COMMANDS.has(cmd) || !/^[0-9]+$/.test(pr)) return null;
+  const prNum = Number(pr);
+  let state: DriveState;
+  try {
+    const raw = stateText(stateDir, pr);
+    if (raw === null) {
+      state = freshState(prNum);
+    } else {
+      const parsed: unknown = JSON.parse(raw);
+      if (!isUsableState(parsed, prNum)) return null;
+      state = parsed;
+    }
+  } catch {
+    return null;
+  }
+  switch (cmd) {
+    case "get":
+      return `${JSON.stringify(state, null, 2)}\n`;
+    case "ready-marked":
+      return `${state.readyMarkedRound}\n`;
+    case "verified":
+      return `${state.verifiedSha}\n`;
+    case "held":
+      return `${JSON.stringify(state.held)}\n`;
+    case "held-keys":
+      return state.held.length === 0
+        ? ""
+        : `${state.held.map((h) => h.key).join("\n")}\n`;
+    case "parked-keys":
+      return state.parked.length === 0
+        ? ""
+        : `${state.parked.map((p) => p.key).join("\n")}\n`;
+    case "rounds": {
+      const drive = driveDb(stateDir);
+      const row = drive.db
+        .query(
+          "SELECT MAX(round) AS round FROM review_rounds WHERE clone = ? AND pr = ?",
+        )
+        .get(drive.clone, pr) as { round: number | null } | null;
+      return `${Math.max(state.rounds, row?.round ?? 0)}\n`;
+    }
+    default:
+      return null;
+  }
 }
 
 /** A lease with every field set: a live session of this process, unless `over` says otherwise. */

@@ -56,11 +56,15 @@
  */
 
 import { formatJson } from "../../../shared/json-out.ts";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { remoteName } from "../../../shared/consumer.ts";
 import { swallow } from "../../../shared/errors.ts";
-import { fail, isDigits, runMain } from "./lib/cli.ts";
+import {
+  fail,
+  isDigits,
+  printCliErr,
+  runMain,
+  writeCliStdout,
+} from "./lib/cli.ts";
 import {
   type EscapeBaseline,
   readRecordedEscapeBaseline,
@@ -74,22 +78,14 @@ import {
   renderSeverityOutageWarnings,
 } from "./lib/metrics.ts";
 import type { DurableAutonomy } from "./lib/metrics-autonomy.ts";
-import {
-  git,
-  helperTimeoutSeconds,
-  resolvePr,
-  run,
-  tsArgv,
-} from "./lib/proc.ts";
+import { git, helperTimeoutSeconds, resolvePr } from "./lib/proc.ts";
+import { runDriveState } from "./lib/state/client.ts";
 import { prComments } from "./lib/driver/rearm.ts";
 import { reversalInConversation } from "./lib/provisional.ts";
 import { readLedgerSnapshot, resolveLogin } from "./lib/state/ledger-forge.ts";
 import type { Ledger } from "./lib/state/ledger.ts";
 import { isUsableState } from "./lib/state/schema.ts";
 import { type PrSample, resolveRepo, samplePr } from "./lib/sample.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const driveState = join(here, "drive-state.ts");
 
 /**
  * Is `oid` an ancestor of `base` in this clone's LOCAL history?
@@ -196,7 +192,7 @@ async function resolveSiblingCommitOids(
  * would defeat the whole point of deriving them from the PR.
  */
 async function durableRounds(pr: string): Promise<number | null> {
-  const r = await run(tsArgv(driveState, ["rounds", pr]), {
+  const r = await runDriveState(["rounds", pr], {
     stderr: "ignore",
   });
   if (r.code !== 0) return null;
@@ -226,7 +222,7 @@ function autonomyOf(s: {
 async function localAutonomy(
   pr: string,
 ): Promise<{ rec: DurableAutonomy; generation: number } | null | "unread"> {
-  const r = await run(tsArgv(driveState, ["get", pr]), {
+  const r = await runDriveState(["get", pr], {
     stderr: "pipe",
     timeoutSec: helperTimeoutSeconds(),
   });
@@ -276,7 +272,7 @@ export async function durableAutonomy(
     );
   if (!unread && !localUnread)
     return local === null ? null : withConversationReversals(pr, local.rec);
-  console.error(
+  printCliErr(
     `loop-metrics: #${pr}'s ${localUnread ? "local drive state" : "drive ledger"} could not be established, so decisions recorded only there are not counted and the reversal share is withheld.`,
   );
   return withConversationReversals(pr, {
@@ -322,7 +318,7 @@ async function withConversationReversals(
   if (open.length === 0) return rec;
   const conversation = await prComments(pr);
   if (conversation === null) {
-    console.error(
+    printCliErr(
       `loop-metrics: #${pr}'s conversation could not be read, so a reversal of its provisional rulings since the drive stopped is not counted and the reversal share is withheld.`,
     );
     return { ...rec, uncheckedRulings: open.length };
@@ -390,7 +386,7 @@ const defaultDeps: ReportDeps = {
     resolveSiblingCommitOids(sample, remoteName()),
   resolveEscapeBaseline,
   write: (s: string) => {
-    process.stdout.write(s);
+    writeCliStdout(s);
   },
 };
 
@@ -440,11 +436,13 @@ export async function runSeverityWarnings(
   if (warnings !== "") deps.write(`${warnings}\n`);
 }
 
-async function main(): Promise<number> {
+export async function executeLoopMetrics(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
   let pr = "";
   let json = false;
   let severityWarnings = false;
-  for (const a of process.argv.slice(2)) {
+  for (const a of argv) {
     if (a === "--json") json = true;
     else if (a === "--severity-warnings") severityWarnings = true;
     else if (a.startsWith("--")) fail(2, `unknown flag: ${a}`);
@@ -472,4 +470,4 @@ async function main(): Promise<number> {
 // copy — importing this module for that must not also execute `main()` as a
 // side effect (which would parse `process.argv`, resolve a PR and hit the
 // network). Same pattern as `defect-escape.ts`/`round-plan.ts`/`self-inflicted.ts`.
-if (import.meta.main) runMain("loop-metrics", main);
+if (import.meta.main) runMain("loop-metrics", () => executeLoopMetrics());

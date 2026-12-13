@@ -5,8 +5,6 @@ import {
   gitCallTimeoutSeconds,
   git,
   unconcludedGitOpMarker,
-  run,
-  tsArgv,
   finalVerifyTimeoutSeconds,
 } from "./../proc.ts";
 
@@ -24,7 +22,7 @@ import { childFailureKind } from "./failure-kind.ts";
 
 import { loopEconomy, certifyFinalWorktree } from "./reports.ts";
 
-import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { reviewerLabel } from "./../overlay.ts";
 
@@ -208,8 +206,8 @@ export async function finishConvergence(
   reviewedHead: string,
   economy: string,
 ): Promise<number | "continue"> {
-  const verified = await run(
-    tsArgv(driveState, ["set-verified", context.pr, "--sha", reviewedHead]),
+  const verified = await runDriveState(
+    ["set-verified", context.pr, "--sha", reviewedHead],
     { timeoutSec: finalVerifyTimeoutSeconds() },
   );
   logChildStderr(verified);

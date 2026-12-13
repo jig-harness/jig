@@ -1,6 +1,7 @@
 import { seedAcceptedLadder } from "./ladder-verdict-fixture.ts";
 import { createThreadWorktree } from "./thread-worktree-fixture.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
+import { readStateCommandInProcess } from "./state-rows.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 /** Integration tests for reply disposition and crash recovery against a fake forge. */
 
@@ -311,6 +312,8 @@ export function postedBody(fixtureDir: string, n: number): string {
 }
 
 export function heldKeys(stateDir: string): string {
+  const fast = readStateCommandInProcess(stateDir, ["held-keys", "999"]);
+  if (fast !== null) return fast.trim();
   return Bun.spawnSync([process.execPath, DRIVE_STATE, "held-keys", "999"], {
     cwd: scratchWorktree,
     env: { ...scrubbedGitEnv(), DRIVE_PR_STATE_DIR: stateDir },
@@ -320,6 +323,8 @@ export function heldKeys(stateDir: string): string {
 }
 
 export function held(stateDir: string): Array<Record<string, unknown>> {
+  const fast = readStateCommandInProcess(stateDir, ["held", "999"]);
+  if (fast !== null) return JSON.parse(fast);
   const out = Bun.spawnSync([process.execPath, DRIVE_STATE, "held", "999"], {
     cwd: scratchWorktree,
     env: { ...scrubbedGitEnv(), DRIVE_PR_STATE_DIR: stateDir },

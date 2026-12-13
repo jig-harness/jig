@@ -12,11 +12,14 @@ reported explicitly and machine-readably, and none of them decided by an agent
 remembering to double-check.
 
 Triage semantics are **not** redefined here: outcomes, the rubric, the
-arbiter and the deferral protocol are canonical in
-[`resolve-review-comments`](../resolve-review-comments/SKILL.md) and its
-[triage rubric](../resolve-review-comments/references/triage-rubric.md) and
-[deferral protocol](../resolve-review-comments/references/deferral-protocol.md).
-Open them at the step that needs them. This skill adds the *loop*. It
+arbiter and the deferral protocol are canonical in sibling references — open
+only the document and section a finding needs, never all three up front:
+[`resolve-review-comments`](../resolve-review-comments/SKILL.md) for
+single-round reply mechanics, its
+[triage rubric](../resolve-review-comments/references/triage-rubric.md) when
+evaluating or contesting a finding, and its
+[deferral protocol](../resolve-review-comments/references/deferral-protocol.md)
+only when deferring a finding. This skill adds the *loop*. It
 implements [M7 — PR lifecycle & review](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/README.md).
 
 This file is the operative loop. Each step's full text, its rationale and
