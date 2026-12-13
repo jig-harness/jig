@@ -10,7 +10,10 @@
  * resolved from configuration and, for a drive's passes, after the
  * wall-clock cap's cut. The line goes after the skill invocation in the
  * session's first user message, so the cached system and tool prefix stays
- * the same from one launch to the next.
+ * the same from one launch to the next. A `jig worker` brief states the
+ * timeout its runner enforces the same way, after the brief's body
+ * (`DeadlineSubject` words it for a worker), so the preamble and a brief
+ * shared by several workers stay a common prefix.
  */
 import { currentMs, isoFromMs } from "./time.ts";
 
@@ -33,13 +36,31 @@ function durationWords(whole: number): string {
 }
 
 /**
+ * Who the line speaks to and what it advises: the noun for the thing that is
+ * stopped (`session`, `worker`) and the clause after "not a budget to pace
+ * the work against:" that says how to plan around the deadline.
+ */
+export interface DeadlineSubject {
+  noun: string;
+  advice: string;
+}
+
+/** A headless session's subject: the dispatcher's passes and a drive's. */
+export const SESSION_DEADLINE: DeadlineSubject = {
+  noun: "session",
+  advice:
+    "work as the task needs, and plan long steps (a full validation, a push) so they finish before it",
+};
+
+/**
  * The prompt line for a session that starts now under a deadline of
- * `deadlineSec` seconds; `null` for a session with no deadline (`0`, or no
+ * `deadlineSec` seconds, worded for `subject`; `null` for a session with no deadline (`0`, or no
  * positive whole value), which carries no line.
  */
 export function deadlineLine(
   deadlineSec: number | null | undefined,
   nowMs: number = currentMs(),
+  subject: DeadlineSubject = SESSION_DEADLINE,
 ): string | null {
   if (typeof deadlineSec !== "number" || !Number.isFinite(deadlineSec))
     return null;
@@ -48,5 +69,5 @@ export function deadlineLine(
   const end = isoFromMs(nowMs + seconds * 1000);
   const words = durationWords(seconds);
   const exact = seconds < 60 ? "" : ` (${seconds} seconds)`;
-  return `This session runs under a deadline of ${words}${exact}, until ${end} (UTC), after which it is stopped. The deadline is a backstop against a stuck session, not a budget to pace the work against: work as the task needs, and plan long steps (a full validation, a push) so they finish before it.`;
+  return `This ${subject.noun} runs under a deadline of ${words}${exact}, until ${end} (UTC), after which it is stopped. The deadline is a backstop against a stuck ${subject.noun}, not a budget to pace the work against: ${subject.advice}.`;
 }

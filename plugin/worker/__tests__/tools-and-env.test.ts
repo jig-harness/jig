@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openSecretScope, rememberSecret } from "../../shared/credentials.ts";
 import { lockIdentity } from "../../shared/liveness.ts";
-import { currentIso, currentMs } from "../../shared/time.ts";
+import { currentIso, currentMs, isoFromMs } from "../../shared/time.ts";
 import { redactWorkerText, stripSecretNamedVariables } from "../env.ts";
 import { leasesDir } from "../leases.ts";
 import { KEEP_MARKER, reapExpiredRuns } from "../reaper.ts";
@@ -25,6 +25,7 @@ import {
   buildHarnessCommand,
   buildOpenCodePolicy,
   buildWorkerPrompt,
+  WORKER_BRIEF_END,
   extractCitedPaths,
   extractOpenCodeText,
   parseBlockedResponse,
@@ -224,7 +225,7 @@ describe("per-harness command and policy builders", () => {
 });
 
 describe("prompt framing, blocked parsing, cited paths, and output parsers", () => {
-  test("preamble states contract and deadline without a role persona", () => {
+  test("preamble states the contract without a role persona; the deadline closes the prompt", () => {
     const startedMs = 1_770_000_000_000;
     const prompt = buildWorkerPrompt({
       mode: "ro",
@@ -234,11 +235,56 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
       briefText: "Where is foo defined?",
     });
     expect(prompt).toContain("one-shot");
-    expect(prompt).toContain("Deadline: 180s");
-    expect(prompt).toContain("ends at ");
     expect(prompt).toContain("Cite file:line");
     expect(prompt).toContain("BLOCKED:");
     expect(prompt).toContain("Where is foo defined?");
+    expect(prompt).toContain(
+      `This worker runs under a deadline of 3 minutes (180 seconds), until ${isoFromMs(startedMs + 180_000)} (UTC), after which it is stopped. The deadline is a backstop against a stuck worker, not a budget to pace the work against:`,
+    );
+    expect(prompt.trimEnd().split("\n").at(-1)).toStartWith(
+      "This worker runs under a deadline of",
+    );
+  });
+
+  test("the deadline line follows the brief, so the preamble and brief stay a shared prefix", () => {
+    const brief = "Review the diff in plugin/worker.";
+    const early = buildWorkerPrompt({
+      mode: "ro",
+      tools: null,
+      timeoutMs: 240_000,
+      startedMs: 1_770_000_000_000,
+      briefText: brief,
+    });
+    const later = buildWorkerPrompt({
+      mode: "ro",
+      tools: null,
+      timeoutMs: 90_000,
+      startedMs: 1_770_000_003_000,
+      briefText: brief,
+    });
+    const prefixOf = (prompt: string): string =>
+      prompt.slice(
+        0,
+        prompt.indexOf(WORKER_BRIEF_END) + WORKER_BRIEF_END.length,
+      );
+    expect(prefixOf(early)).toBe(prefixOf(later));
+    expect(prefixOf(early)).toContain(brief);
+    expect(prefixOf(early)).not.toContain("runs under a deadline");
+    expect(early.indexOf("runs under a deadline")).toBeGreaterThan(
+      early.indexOf(brief),
+    );
+  });
+
+  test("a brief without a positive timeout carries no deadline line", () => {
+    const prompt = buildWorkerPrompt({
+      mode: "patch",
+      tools: null,
+      timeoutMs: 0,
+      startedMs: 1_770_000_000_000,
+      briefText: "Edit a.ts",
+    });
+    expect(prompt).not.toContain("runs under a deadline");
+    expect(prompt.trimEnd().endsWith(WORKER_BRIEF_END)).toBe(true);
   });
 
   test("detects BLOCKED responses and ignores normal answers", () => {

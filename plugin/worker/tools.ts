@@ -1,6 +1,6 @@
 /**
  * Execution modes, `--tools` validation, one-shot prompt framing (with no role
- * persona, explicit deadline, file:line citation request, and single-line
+ * persona, the backstop deadline line, file:line citation request, and single-line
  * `BLOCKED:` contract), cited-path extraction, Claude/OpenCode output parsers,
  * POSIX `timeout` prefixing, and per-harness command & policy builders.
  */
@@ -11,7 +11,10 @@ import { isMapping } from "../shared/config-layers.ts";
 import { swallow } from "../shared/errors.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import type { PassUsage } from "../shared/outbound/provider-cost.ts";
-import { isoFromMs } from "../shared/time.ts";
+import {
+  deadlineLine,
+  type DeadlineSubject,
+} from "../shared/session-deadline.ts";
 import { defaultModeForRole, type WorkerMode } from "./types.ts";
 
 /** Canonical read-only tool allowlist for `--mode ro`. */
@@ -165,31 +168,54 @@ export interface WorkerPromptInput {
   briefText: string;
 }
 
+/** The deadline line's words for a worker brief. */
+const WORKER_DEADLINE: DeadlineSubject = {
+  noun: "worker",
+  advice:
+    "work as the brief needs, and send what you have before it rather than be cut off mid-step",
+};
+
+/** The line that closes the brief, before the deadline line. */
+export const WORKER_BRIEF_END = "--- END OF BRIEF ---";
+
 /**
- * Build the one-shot worker prompt preamble.
+ * Build the one-shot worker prompt.
  * Roles are routing keys only: no persona and no role-specific system prompt.
- * States the contract (one shot, mode limits, cite `file:line`, explicit
- * deadline in seconds and absolute UTC time, and the single `BLOCKED:` line).
+ * The preamble states the contract (one shot, mode limits, cite `file:line`,
+ * the single `BLOCKED:` line) and stays the same for every brief of a run;
+ * the brief's body follows it. The deadline line
+ * (`shared/session-deadline.ts`) comes last: it carries the brief's start
+ * time, so anywhere earlier it would end the prefix several workers of one
+ * brief, or one run's preamble, share in a provider's prompt cache. It states
+ * the timeout the runner enforces on this brief (`--timeout`, the role's
+ * `timeout` or `workers.default_timeout`, as resolved), as a duration and an
+ * end time in UTC, as a backstop rather than a budget.
  */
 export function buildWorkerPrompt(input: WorkerPromptInput): string {
-  const timeoutSec = Math.max(1, Math.round(input.timeoutMs / 1000));
-  const endIso = isoFromMs(input.startedMs + input.timeoutMs);
   const modeRule =
     input.mode === "ro"
       ? `Mode: read-only (--mode ro). Do not edit files or run commands. Allowed tools: ${(input.tools ?? RO_TOOLS).join(", ")}.`
       : input.mode === "patch"
         ? `Mode: isolated patch (--mode patch). Edit files inside this worktree; your diff will be exported as a patch.${input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : ""}`
         : `Mode: direct edit (--mode inplace). Edit files directly in this working directory.${input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : ""}`;
+  const deadline = deadlineLine(
+    input.timeoutMs / 1000,
+    input.startedMs,
+    WORKER_DEADLINE,
+  );
   return [
     "This is a one-shot run: nobody will answer a follow-up.",
     modeRule,
-    `Deadline: ${timeoutSec}s (ends at ${endIso}). Send what you have before the deadline instead of being cut off.`,
+    "The deadline this run is held to is stated after the brief.",
     "Cite file:line paths for claims about the repository.",
     'If the brief is too ambiguous to act on, reply with a single line starting with "BLOCKED: " followed by the question whose answer you need, and nothing else.',
     "",
     "--- BRIEF ---",
     "",
     input.briefText.trimEnd(),
+    "",
+    WORKER_BRIEF_END,
+    ...(deadline === null ? [] : ["", deadline]),
     "",
   ].join("\n");
 }
