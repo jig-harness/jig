@@ -185,7 +185,10 @@ matching `commentTimes` in
   dispatcher treats the epic as having no verdict, so a fresh acceptance
   pass posts a newer verdict that supersedes the invalid one. Only a comment
   whose author is verified to lack write permission carries no authority
-  and is skipped, so a reader without write access cannot stall an epic.
+  and is skipped, so a reader without write access cannot stall an epic. A
+  transient permission-lookup failure instead remains `invalid` and defers
+  closure: the dispatcher gives the acceptance pass its bounded retry, then
+  raises `epic-acceptance-needed` rather than retrying indefinitely.
 
 ### The acceptance stage: `/jig:accept-epic`
 
@@ -345,9 +348,10 @@ steps, each re-checked from fresh reads:
    bound to the scope-input digest, epic, verdict comment URL, extracted-tail
    list, and operator-step list. It then extracts those bound tails (person
    checks to the standing `issue_tracker.person_checks` list, ordinary tails
-   to backlog issues linked to the epic) and records the bound operator steps
-   idempotently, the way the existing `--accept` sweep does. It never closes
-   the epic.
+   to backlog issues linked to the epic by a `related` relation, never as
+   children) and records the bound operator steps idempotently, the way the
+   existing `--accept` sweep does. Extraction removes the settled tail from
+   the child census, changing `childWatermark`; it never closes the epic.
 3. **Run a fresh acceptance pass.** Extracting tails changes
    `childWatermark`, so the dispatcher re-runs `/jig:accept-epic` on its own;
    when only status-page cleanup remained (no tails to settle), the person
@@ -417,8 +421,9 @@ closure invariant consistently for epics:
     `verdict === "invalid"` (waived or not, since the invalid comment may hide
     a `REJECT`), or `verdict === "REJECT"`, it returns
     `"acceptance_required"` with
-    `parentState: null` and a reason directing the caller to `/jig:accept-epic`
-    (or citing the rejecting verdict).
+    `parentState: null` and a reason directing the caller to `/jig:accept-epic`:
+    it cites the rejecting verdict when present, otherwise the invalid newest
+    verdict that prevents an older verdict from being trusted.
 - Route `/jig:do-item` Step 5a (`plugin/skills/do-item/SKILL.md` and
   `plugin/skills/do-item/references/epics-and-subissues.md`) so `ACCEPT`
   closures go through `epic-sweep.ts --close-accepted` (matching
@@ -851,4 +856,5 @@ tests, documentation, and the audit where applicable.
 Reviewed on 2026-12-13 by a reviewer with fresh context (an adversarial
 red-team subagent that did not write the design), against this design, its
 plan item and its roadmap entry on top of commit `aff1b6cfc` (`PASS`),
-before any step is built.
+before any step is built. This attestation covers that revision only;
+subsequent design amendments are reviewed through their pull request.
