@@ -18,15 +18,18 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 
-const SKILL = readFileSync(resolve(import.meta.dir, "../SKILL.md"), "utf8");
+const PROTOCOL = readFileSync(
+  resolve(import.meta.dir, "../references/review-and-arm.md"),
+  "utf8",
+);
 const LOCK = resolve(import.meta.dir, "../../../shared/resource-lock.ts");
 /** The lock run as a command: its `main` over `-- true`. */
 const RUN = `const { main } = await import(${JSON.stringify(LOCK)}); process.exitCode = await main(["--", "true"]);`;
 
 /** The refusal the protocol quotes, with its placeholders. */
 function quotedRefusal(): string {
-  const protocol = SKILL.slice(
-    SKILL.indexOf("**Pre-push hook failure protocol:**"),
+  const protocol = PROTOCOL.slice(
+    PROTOCOL.indexOf("## Pre-push hook failure protocol"),
   );
   const quoted = /`(ERROR: could not acquire lock [^`]+)`/.exec(protocol)?.[1];
   if (quoted === undefined)
@@ -52,9 +55,9 @@ function asPattern(quoted: string): RegExp {
 }
 
 it("names the lock wrapper's exit for a lock-wait timeout", () => {
-  const protocol = SKILL.slice(
-    SKILL.indexOf("**Pre-push hook failure protocol:**"),
-    SKILL.indexOf("When the hook ran and failed"),
+  const protocol = PROTOCOL.slice(
+    PROTOCOL.indexOf("## Pre-push hook failure protocol"),
+    PROTOCOL.indexOf("When the hook ran and failed"),
   );
   expect(protocol).toContain("`with-resource-lock` exits `3`");
 });

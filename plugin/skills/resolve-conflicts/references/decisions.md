@@ -1,5 +1,15 @@
 # Resolution decisions: worked examples
 
+## Contents
+
+- [`combined`: both changes still apply](#combined-both-changes-still-apply)
+- [`ours` or `theirs`: one side already contains the other](#ours-or-theirs-one-side-already-contains-the-other)
+- [`rewritten`: neither side works verbatim](#rewritten-neither-side-works-verbatim)
+- [`regenerated`: a derived file](#regenerated-a-derived-file)
+- [`deleted`: the deletion wins](#deleted-the-deletion-wins)
+- [`escalate`: a product decision](#escalate-a-product-decision)
+- [Acknowledging a dropped line under `combined`](#acknowledging-a-dropped-line-under-combined)
+
 One example per decision in [SKILL.md § Step 4](../SKILL.md#step-4-record-each-decision).
 The code is invented for illustration. In every example the branch
 `feature` merges `main` in, so `ours` is `feature` and `theirs` is `main`.
