@@ -887,9 +887,19 @@ describe("cancellation reaches a deadlined child", () => {
       await pause(50);
     }
   }
+  // Readiness is a usable capture, not merely a pid file: a publish can be seen
+  // mid-write, and one process-table read can be uncertain.
+  const capturePublished = (file: string) =>
+    until(() =>
+      existsSync(file)
+        ? captureProcessTree(Number(readFileSync(file, "utf8")))
+        : null,
+    );
   const nativeChild = (live: string, completed: string, finish: string) => `
-    const {writeFileSync,existsSync} = require('node:fs');
-    writeFileSync(${JSON.stringify(live)}, String(process.pid));
+    const {writeFileSync,renameSync,existsSync} = require('node:fs');
+    // Publish the pid atomically: a reader that sees the file sees the whole pid.
+    writeFileSync(${JSON.stringify(live)} + '.tmp', String(process.pid));
+    renameSync(${JSON.stringify(live)} + '.tmp', ${JSON.stringify(live)});
     setInterval(() => { if (existsSync(${JSON.stringify(finish)})) {
       writeFileSync(${JSON.stringify(completed)}, ''); process.exit(0);
     } }, 25);
@@ -959,10 +969,7 @@ describe("cancellation reaches a deadlined child", () => {
       child.on("close", (exitCode, signal) => resolve({ exitCode, signal })),
     );
     try {
-      await until(() => existsSync(live));
-      const pid = Number(readFileSync(live, "utf8"));
-      // One process-table read can be uncertain; a later one settles it.
-      const targets = await until(() => captureProcessTree(pid));
+      const targets = await capturePublished(live);
       cancel(child, request, mode);
       const exit = await ended;
       writeFileSync(finish, "finish");
@@ -1034,22 +1041,15 @@ describe("cancellation reaches a deadlined child", () => {
       stdio: "ignore",
     });
     try {
-      await until(() => existsSync(liveA));
-      const targetsA = await captureProcessTree(
-        Number(readFileSync(liveA, "utf8")),
-      );
-      expect(targetsA).not.toBeNull();
+      const targetsA = await capturePublished(liveA);
       cancel(child, request, mode);
       await until(() => existsSync(phase2) && existsSync(liveB));
-      const targetsB = await captureProcessTree(
-        Number(readFileSync(liveB, "utf8")),
-      );
-      expect(targetsB).not.toBeNull();
+      const targetsB = await capturePublished(liveB);
       cancel(child, request, mode);
       await until(
         async () =>
-          (await identityTargetsGone(targetsA ?? [])) &&
-          (await identityTargetsGone(targetsB ?? [])),
+          (await identityTargetsGone(targetsA)) &&
+          (await identityTargetsGone(targetsB)),
       );
       expect(existsSync(completedA)).toBe(false);
       expect(existsSync(completedB)).toBe(false);
