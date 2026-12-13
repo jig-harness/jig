@@ -45,6 +45,7 @@ import {
 import {
   buildHarnessCommand,
   buildWorkerPrompt,
+  readOnlyBoundary,
   deadlinePrefix,
   extractCitedPaths,
   type OpenCodeParsed,
@@ -778,6 +779,9 @@ async function runBriefLifecycle(
   const prompt = buildWorkerPrompt({
     mode: input.mode,
     tools: input.tools,
+    readOnlyShell:
+      input.mode === "ro" &&
+      readOnlyBoundary(input.account.vendor) === "sandbox",
     timeoutMs: input.timeoutMs,
     startedMs: currentMs(),
     briefText: input.briefText,

@@ -165,7 +165,15 @@ id="codex-$$"
 cat > "$FAKE_LOG/$id.stdin"
 for a in "$@"; do printf '[%s]\\n' "$a"; done > "$FAKE_LOG/$id.argv"
 env > "$FAKE_LOG/$id.env"
-printf 'Codex scout saw a.ts:1\\n'
+case "$FAKE_MODE" in
+  mutate-tracked)
+    echo "export const a = 999;" > a.ts
+    printf 'edited a.ts:1\\n'
+    ;;
+  *)
+    printf 'Codex scout saw a.ts:1\\n'
+    ;;
+esac
 `;
 
 const FAKE_OPENCODE = `#!/bin/sh
@@ -806,7 +814,17 @@ describe("jig worker run end-to-end", () => {
     );
     const codexArgv = readFileSync(join(fx.logDir, codexArgvFile), "utf8");
     expect(codexArgv).toContain("[--sandbox]\n[read-only]");
+    expect(codexArgv).toContain(
+      '[-c]\n[shell_environment_policy.inherit="core"]',
+    );
     expect(codexArgv).not.toContain("dangerously-bypass");
+    // Codex declares a read-only sandbox, so its read-only worker has a shell.
+    const codexPrompt = readFileSync(
+      join(fx.logDir, codexArgvFile.replace(/\.argv$/, ".stdin")),
+      "utf8",
+    );
+    expect(codexPrompt).toContain("git log, git blame and rg");
+    expect(codexPrompt).not.toContain("Allowed tools:");
 
     const ocRes = runJig(fx, [
       "worker",
@@ -844,6 +862,47 @@ describe("jig worker run end-to-end", () => {
       resource: "shell:*",
       effect: "deny",
     });
+  });
+
+  test("a read-only run that changes the tree fails with tree_clean: false on the sandbox and the allowlist path", () => {
+    const fx = createFixture();
+    const b = writeBrief(fx.dir, "b.md", "Inspect a.ts");
+
+    // Sandbox path: Codex runs in its read-only sandbox with a shell.
+    const sandboxRun = runJig(
+      fx,
+      ["worker", "run", "--role", "codex_scout", "--mode", "ro", "--brief", b],
+      { FAKE_MODE: "mutate-tracked" },
+    );
+    expectSpawnExit(sandboxRun, 1, "codex ro tracked mutation");
+    const sandboxManifest = JSON.parse(
+      sandboxRun.stdout.toString(),
+    ) as WorkerManifest;
+    expect(sandboxManifest.tree_clean).toBe(false);
+    expect(sandboxManifest.briefs[0]?.status).toBe("failed");
+    gitSync(fx.repo, "checkout", "--", "a.ts");
+
+    // Allowlist path: Claude Code keeps its read-only tool list.
+    const allowlistRun = runJig(
+      fx,
+      ["worker", "run", "--role", "scout", "--brief", b],
+      { FAKE_MODE: "mutate-tracked" },
+    );
+    expectSpawnExit(allowlistRun, 1, "claude ro tracked mutation");
+    const allowlistManifest = JSON.parse(
+      allowlistRun.stdout.toString(),
+    ) as WorkerManifest;
+    expect(allowlistManifest.tree_clean).toBe(false);
+    expect(allowlistManifest.briefs[0]?.status).toBe("failed");
+    const claudePrompt = must(
+      readdirSync(fx.logDir).find(
+        (f) => !f.startsWith("codex-") && f.endsWith(".stdin"),
+      ),
+      "claude prompt file",
+    );
+    expect(readFileSync(join(fx.logDir, claudePrompt), "utf8")).toContain(
+      "Do not edit files or run commands. Allowed tools: Read, Grep, Glob.",
+    );
   });
 
   test("parent SIGTERM tears down detached worker process group and removes ephemeral patch worktrees", async () => {

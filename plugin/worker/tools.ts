@@ -6,6 +6,7 @@
  */
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { codex } from "../shared/agent-harness/codex.ts";
+import { harnessNamed } from "../shared/agent-harness/index.ts";
 import { opencode } from "../shared/agent-harness/opencode.ts";
 import { isMapping } from "../shared/config-layers.ts";
 import { swallow } from "../shared/errors.ts";
@@ -97,6 +98,19 @@ const TOOL_TOKEN = /^[A-Za-z][A-Za-z0-9_.:/*()-]*$/;
 const MAX_CITED_PATHS = 200;
 const KILL_GRACE_SEC = 5;
 
+/**
+ * What keeps a `--mode ro` worker read-only on `vendor`: the harness's own
+ * read-only sandbox, in which the worker is given a shell whose writes the
+ * sandbox refuses, where the harness declares one (`readOnlySandbox`);
+ * otherwise the read-only tool allowlist. The clean-tree check runs after
+ * the worker on both paths.
+ */
+export function readOnlyBoundary(vendor: string): "sandbox" | "allowlist" {
+  return harnessNamed(vendor)?.capabilities.readOnlySandbox === true
+    ? "sandbox"
+    : "allowlist";
+}
+
 /** Resolve effective `--mode` for `role` (refusing custom roles with no `--mode`). */
 export function resolveWorkerMode(
   role: string,
@@ -160,6 +174,8 @@ export function resolveWorkerTools(
 export interface WorkerPromptInput {
   mode: WorkerMode;
   tools: readonly string[] | null;
+  /** In `--mode ro`, whether the harness's read-only sandbox gives the worker a shell (`readOnlyBoundary`). */
+  readOnlyShell: boolean;
   timeoutMs: number;
   startedMs: number;
   briefText: string;
@@ -176,7 +192,9 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
   const endIso = isoFromMs(input.startedMs + input.timeoutMs);
   const modeRule =
     input.mode === "ro"
-      ? `Mode: read-only (--mode ro). Do not edit files or run commands. Allowed tools: ${(input.tools ?? RO_TOOLS).join(", ")}.`
+      ? input.readOnlyShell
+        ? "Mode: read-only (--mode ro). Do not edit files. You may run read-only shell commands, such as git log, git blame and rg; a read-only sandbox refuses every write."
+        : `Mode: read-only (--mode ro). Do not edit files or run commands. Allowed tools: ${(input.tools ?? RO_TOOLS).join(", ")}.`
       : input.mode === "patch"
         ? `Mode: isolated patch (--mode patch). Edit files inside this worktree; your diff will be exported as a patch.${input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : ""}`
         : `Mode: direct edit (--mode inplace). Edit files directly in this working directory.${input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : ""}`;
@@ -471,8 +489,16 @@ function buildClaudeCommand(input: HarnessCommandInput): HarnessCommandSpec {
   return { argv, stdin: input.prompt };
 }
 
+/**
+ * In `--mode ro` the worker's shell inherits only Codex's core variables
+ * (`HOME`, `PATH`, the user's and temporary directory's names), never the
+ * process's own environment, which can carry a provider credential.
+ */
+const CODEX_RO_SHELL_ENV = 'shell_environment_policy.inherit="core"';
+
 function buildCodexCommand(input: HarnessCommandInput): HarnessCommandSpec {
-  // Never pass `--dangerously-bypass-approvals-and-sandbox` in `--mode ro`.
+  // Never pass `--dangerously-bypass-approvals-and-sandbox` in `--mode ro`:
+  // the read-only sandbox is what lets the worker have a shell there.
   // Also disable ambient MCP servers in `--mode ro` so subscription config cannot mutate state.
   const argv = [
     codex.program,
@@ -480,7 +506,8 @@ function buildCodexCommand(input: HarnessCommandInput): HarnessCommandSpec {
     "--sandbox",
     input.mode === "ro" ? "read-only" : "workspace-write",
   ];
-  if (input.mode === "ro") argv.push("-c", "mcp_servers={}");
+  if (input.mode === "ro")
+    argv.push("-c", "mcp_servers={}", "-c", CODEX_RO_SHELL_ENV);
   if (input.model !== null) argv.push("-m", input.model);
   if (input.effort !== null)
     argv.push("-c", `model_reasoning_effort="${input.effort}"`);

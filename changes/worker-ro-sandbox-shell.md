@@ -1,0 +1,21 @@
+---
+release: minor
+---
+
+### Changed
+
+- `jig worker --mode ro` on a harness with its own read-only sandbox now
+  gives the worker a shell, so a scout can answer history questions with
+  `git log`, `git blame` and `rg`. Codex is that harness today: its worker
+  runs in `--sandbox read-only` and is told it may run read commands. Claude
+  Code and OpenCode keep the read-only tool list (`Read`, `Grep`, `Glob`).
+  The clean-tree check still fails any read-only run that changed the tree.
+  A harness declares the sandbox through its new `readOnlySandbox`
+  capability.
+
+### Fixed
+
+- A read-only Codex worker's shell no longer inherits the worker's
+  environment, which could carry a provider credential: it gets only
+  Codex's core variables (`HOME`, `PATH`, the user's and temporary
+  directory's names).

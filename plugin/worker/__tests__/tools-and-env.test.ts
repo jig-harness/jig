@@ -30,6 +30,7 @@ import {
   parseBlockedResponse,
   parseClaudeJsonOutput,
   parseOpenCodeOutput,
+  readOnlyBoundary,
   resolveWorkerMode,
   resolveWorkerTools,
 } from "../tools.ts";
@@ -151,19 +152,80 @@ describe("per-harness command and policy builders", () => {
       title: "scout",
       prompt: "inspect foo",
     });
-    expect(spec.argv.slice(0, 6)).toEqual([
+    expect(spec.argv.slice(0, 8)).toEqual([
       "codex",
       "exec",
       "--sandbox",
       "read-only",
       "-c",
       "mcp_servers={}",
+      "-c",
+      'shell_environment_policy.inherit="core"',
     ]);
     expect(spec.argv).not.toContain(
       "--dangerously-bypass-approvals-and-sandbox",
     );
     expect(spec.argv.at(-1)).toBe("-");
     expect(spec.stdin).toBe("inspect foo");
+  });
+
+  test("codex write modes leave the shell environment policy alone", () => {
+    const spec = buildHarnessCommand({
+      vendor: "codex",
+      mode: "patch",
+      tools: null,
+      model: null,
+      effort: null,
+      title: "implement",
+      prompt: "edit foo",
+    });
+    expect(spec.argv.slice(0, 4)).toEqual([
+      "codex",
+      "exec",
+      "--sandbox",
+      "workspace-write",
+    ]);
+    expect(spec.argv.join(" ")).not.toContain("shell_environment_policy");
+  });
+
+  test("a read-only worker gets a shell only where the harness declares a read-only sandbox", () => {
+    expect(readOnlyBoundary("codex")).toBe("sandbox");
+    expect(readOnlyBoundary("claude")).toBe("allowlist");
+    expect(readOnlyBoundary("opencode")).toBe("allowlist");
+    expect(readOnlyBoundary("no-such-harness")).toBe("allowlist");
+
+    // Without a sandbox the read-only allowlist stays: Claude Code is denied
+    // its shell, OpenCode's policy denies its shell action.
+    const claude = buildHarnessCommand({
+      vendor: "claude",
+      mode: "ro",
+      tools: ["Read", "Grep", "Glob"],
+      model: null,
+      effort: null,
+      title: "scout",
+      prompt: "inspect foo",
+    });
+    expect(claude.argv[claude.argv.indexOf("--tools") + 1]).toBe(
+      "Read,Grep,Glob",
+    );
+    expect(
+      claude.argv[claude.argv.indexOf("--disallowedTools") + 1] ?? "",
+    ).toContain("Bash");
+    const opencodePolicy = JSON.parse(
+      buildOpenCodePolicy({
+        provider: "openrouter",
+        baseUrl: null,
+        mode: "ro",
+        tools: ["Read", "Grep", "Glob"],
+      }).globalPolicyJson,
+    ) as {
+      policies: Array<{ action: string; resource: string; effect: string }>;
+    };
+    expect(opencodePolicy.policies).toContainEqual({
+      action: "tool.use",
+      resource: "shell:*",
+      effect: "deny",
+    });
   });
 
   test("opencode --mode ro emits earliest-wins global policies and last-wins read-only permissions", () => {
@@ -229,6 +291,7 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
     const prompt = buildWorkerPrompt({
       mode: "ro",
       tools: ["Read", "Grep", "Glob"],
+      readOnlyShell: false,
       timeoutMs: 180_000,
       startedMs,
       briefText: "Where is foo defined?",
@@ -239,6 +302,24 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
     expect(prompt).toContain("Cite file:line");
     expect(prompt).toContain("BLOCKED:");
     expect(prompt).toContain("Where is foo defined?");
+    expect(prompt).toContain(
+      "Do not edit files or run commands. Allowed tools: Read, Grep, Glob.",
+    );
+  });
+
+  test("a read-only worker inside a read-only sandbox is told it may run read commands", () => {
+    const prompt = buildWorkerPrompt({
+      mode: "ro",
+      tools: ["Read", "Grep", "Glob"],
+      readOnlyShell: true,
+      timeoutMs: 180_000,
+      startedMs: 1_770_000_000_000,
+      briefText: "When did foo change?",
+    });
+    expect(prompt).toContain("Do not edit files.");
+    expect(prompt).toContain("git log, git blame and rg");
+    expect(prompt).not.toContain("run commands");
+    expect(prompt).not.toContain("Allowed tools:");
   });
 
   test("detects BLOCKED responses and ignores normal answers", () => {
