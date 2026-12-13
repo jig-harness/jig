@@ -46,7 +46,7 @@ export interface DeadlineSubject {
 }
 
 /** A headless session's subject: the dispatcher's passes and a drive's. */
-export const SESSION_DEADLINE: DeadlineSubject = {
+const SESSION_DEADLINE: DeadlineSubject = {
   noun: "session",
   advice:
     "work as the task needs, and plan long steps (a full validation, a push) so they finish before it",
