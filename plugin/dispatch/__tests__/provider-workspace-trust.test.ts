@@ -185,7 +185,7 @@ describe("Claude Code provider workspace trust provisioning", () => {
     });
   });
 
-  it("extends an existing profile when it needs a trust update", () => {
+  it("refuses to replace an existing profile when it needs a trust update", () => {
     const root = temp();
     const configDir = join(root, "profile");
     const repoPath = join(root, "repo");
@@ -193,50 +193,34 @@ describe("Claude Code provider workspace trust provisioning", () => {
     mkdirSync(repoPath, { recursive: true });
 
     expect(claimAccountDirectory(configDir)).toBe(true);
-    writeFileSync(
-      join(configDir, ".claude.json"),
-      `${JSON.stringify(
-        {
-          firstStartTime: "2026-12-01T00:00:00.000Z",
-          machineID: "machine-1",
-          projects: {
-            [otherPath]: {
-              hasTrustDialogAccepted: false,
-              allowedTools: ["Read"],
-            },
-            [resolve(repoPath)]: {
-              hasTrustDialogAccepted: false,
-              allowedTools: ["Bash(bun test)"],
-              lastSessionId: "sess-1",
-            },
+    const existing = `${JSON.stringify(
+      {
+        firstStartTime: "2026-12-01T00:00:00.000Z",
+        machineID: "machine-1",
+        projects: {
+          [otherPath]: {
+            hasTrustDialogAccepted: false,
+            allowedTools: ["Read"],
+          },
+          [resolve(repoPath)]: {
+            hasTrustDialogAccepted: false,
+            allowedTools: ["Bash(bun test)"],
+            lastSessionId: "sess-1",
           },
         },
-        null,
-        2,
-      )}\n`,
-    );
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(join(configDir, ".claude.json"), existing);
 
     const provisioned = provisionClaudeWorkspaceTrust(configDir, [repoPath]);
-    expect(provisioned).toEqual({ ok: true, value: undefined });
-
-    const data = JSON.parse(
-      readFileSync(join(configDir, ".claude.json"), "utf8"),
-    ) as {
-      firstStartTime: string;
-      machineID: string;
-      projects: Record<string, Record<string, unknown>>;
-    };
-    expect(data.firstStartTime).toBe("2026-12-01T00:00:00.000Z");
-    expect(data.machineID).toBe("machine-1");
-    expect(data.projects[otherPath]).toEqual({
-      hasTrustDialogAccepted: false,
-      allowedTools: ["Read"],
-    });
-    expect(data.projects[resolve(repoPath)]).toEqual({
-      hasTrustDialogAccepted: true,
-      allowedTools: ["Bash(bun test)"],
-      lastSessionId: "sess-1",
-    });
+    expect(provisioned.ok).toBe(false);
+    if (provisioned.ok) throw new Error("expected workspace trust refusal");
+    expect(provisioned.failure.reason).toContain("will not replace");
+    expect(readFileSync(join(configDir, ".claude.json"), "utf8")).toBe(
+      existing,
+    );
   });
 
   it("is idempotent and skips writing when every requested path is already trusted", () => {
