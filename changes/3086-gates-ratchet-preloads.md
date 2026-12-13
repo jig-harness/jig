@@ -29,9 +29,9 @@ Faster gate runs, quality ratchets, and test preloads.
   read as flags, and a sharded run refuses the shared in-place update, on the
   command line as well as from the environment.
 - Test preloads: a worker that spawns no child skips process-table polling,
-  a created worker thread keeps polling until it exits, so the processes it
-  starts later are captured by identity, the teardown reap still runs once
-  for an unrecorded launch, and applying a Bun shell template no longer
-  starts it.
+  a created worker thread keeps polling until it exits and one capture
+  interval past, so the processes it starts later, even just before it
+  exits, are captured by identity, the teardown reap still runs once for an
+  unrecorded launch, and applying a Bun shell template no longer starts it.
 - `.config/change-areas.yaml`: narrower `ownTests` areas and pruned
   `site-sources` entries.

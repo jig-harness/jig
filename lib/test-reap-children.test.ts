@@ -695,6 +695,99 @@ test("a worker starts a launcher that orphans its grandchild", async () => {
   90_000,
 );
 
+// A worker that launches a longer-lived launcher and lets its own loop end at
+// once, after its initial capture interval but before the next sample: the
+// sampler stops a capture interval after the worker exits right after that
+// launch, so the drain the exit buys is the only capture that names the
+// launcher. The launcher starts a grandchild and exits later, adopting it out
+// of the test process's tree, so only the launcher's captured identity finds
+// it. The preload runs in the test's main thread alone, so the worker's own
+// globals are what the test realm cannot observe.
+orphanTest(
+  "a worker that exits at once after launching is captured across its exit",
+  async () => {
+    await withProbe(
+      (identityFile, dir, ownedFile) => {
+        const workerFile = join(dir, "worker.js");
+        const launcherPidFile = join(dir, "launcher.pid");
+        const grandchildPidFile = join(dir, "grandchild.pid");
+        const launcher =
+          `const fs = require('node:fs');` +
+          `fs.writeFileSync(${JSON.stringify(launcherPidFile)}, String(process.pid));` +
+          `const g = Bun.spawn([process.execPath, '-e', ${JSON.stringify(idle)}], { stdout: 'ignore', stderr: 'ignore' });` +
+          `fs.writeFileSync(${JSON.stringify(grandchildPidFile)}, String(g.pid));` +
+          `setTimeout(() => process.exit(0), 8000);`;
+        const worker = `setTimeout(() => { const c = Bun.spawn([process.execPath, '-e', ${JSON.stringify(launcher)}], { stdout: 'ignore', stderr: 'ignore' }); c.unref(); }, 3000);`;
+        return `import { test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { Worker } from "node:worker_threads";
+import { processTable } from ${JSON.stringify(tableModule)};
+writeFileSync(${JSON.stringify(workerFile)}, ${JSON.stringify(worker)});
+test("a worker exits at once after launching a launcher", async () => {
+  const worker = new Worker(${JSON.stringify(workerFile)});
+  const deadline = Date.now() + 40_000;
+  const pidIn = (file) =>
+    existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+  const identityOf = async (pid) => {
+    const row = (await processTable())?.find(
+      (r) => r.pid === pid && r.start !== "",
+    );
+    return row ? { pid: row.pid, start: row.start } : null;
+  };
+  let launcher = 0;
+  let grandchild = 0;
+  while (!grandchild && Date.now() < deadline) {
+    launcher = pidIn(${JSON.stringify(launcherPidFile)});
+    grandchild = pidIn(${JSON.stringify(grandchildPidFile)});
+    if (!grandchild) await Bun.sleep(50);
+  }
+  if (!grandchild) throw new Error("the worker's launcher never started its grandchild");
+  let owned = [];
+  while (owned.length < 2 && Date.now() < deadline) {
+    owned = [await identityOf(launcher), await identityOf(grandchild)].filter(Boolean);
+    if (owned.length < 2) await Bun.sleep(50);
+  }
+  writeFileSync(${JSON.stringify(ownedFile)}, JSON.stringify(owned));
+  if (owned.length < 2) throw new Error("the fixtures' identities could not be read");
+  // The launcher exits a few capture intervals after the worker did, which
+  // adopts the grandchild out of the test process's tree; only then does
+  // the test return, so the teardown scan is the only reader left. The
+  // exited launcher stays a zombie under the test process, since nothing
+  // reaps the handle its exited worker thread held.
+  while (Date.now() < deadline) {
+    const rows = await processTable();
+    const row = rows?.find((r) => r.pid === launcher);
+    if (!row || row.stat.startsWith("Z")) break;
+    await Bun.sleep(100);
+  }
+  await worker.terminate();
+  const target = owned.find((fixture) => fixture.pid === grandchild);
+  if (!target) throw new Error("the grandchild's identity could not be read");
+  writeFileSync(${JSON.stringify(identityFile)}, JSON.stringify(target));
+}, 60_000);
+`;
+      },
+      async (stderr, identity) => {
+        // The exited launcher is a zombie the teardown scan still signals;
+        // the grandchild is the process only its captured identity finds.
+        expect(stderr).toMatch(
+          new RegExp(
+            `killed \\d+ process\\(es\\) a test left running \\(pid [^)]*\\b${identity.pid}\\b`,
+          ),
+        );
+        const deadline = Date.now() + 15_000;
+        let gone = await identityTargetsGone([identity]);
+        while (!gone && Date.now() < deadline) {
+          await Bun.sleep(50);
+          gone = await identityTargetsGone([identity]);
+        }
+        expect(gone).toBe(true);
+      },
+    );
+  },
+  90_000,
+);
+
 // A tree that outlives the capture interval inside one test, whose leader the
 // test kills before returning: only a capture taken while the test ran still
 // names the grandchild init adopted. The probe kills the leader once the

@@ -9,8 +9,9 @@
 // table thousands of times, and a tree that lives longer than the interval is
 // captured while its parent links still exist. The timer stops a capture
 // interval after a launch, except while a launcher this realm cannot observe
-// can still start a process: a shell a test applied, or a worker it created
-// and has not seen exit, so a tree the shell or worker starts later is
+// can still start a process: a shell a test applied, or a worker it created,
+// which holds the sampler until it exits and one interval past, so a tree the
+// shell or worker starts later, even in the worker's last interval, is
 // captured too, rather than only what the final scan finds under the test
 // process. A tree orphaned within one interval is never captured; in a
 // `--parallel` worker, which leads its own process group, the reap still
@@ -42,6 +43,8 @@ let sampler: ReturnType<typeof setInterval> | null = null;
 let captureCalls = 0;
 let reapCalls = 0;
 let lastLaunch = 0;
+/** When a created worker last exited: the sampler drains one interval past it. */
+let lastWorkerExit = 0;
 
 interface SpawnActivityState {
   installed: boolean;
@@ -75,6 +78,10 @@ function stopSamplerIfIdle(): void {
     // A live worker's launches are unobservable here, so its sampler runs
     // until it exits rather than a capture interval after this realm's launch.
     activity.liveWorkers > 0 ||
+    // A worker's last launches are unobservable here too, so the sampler
+    // drains one capture interval past its exit and names what it started in
+    // that interval before it left the tree.
+    currentMs() - lastWorkerExit < CAPTURE_INTERVAL_MS ||
     currentMs() - lastLaunch < CAPTURE_INTERVAL_MS
   )
     return;
@@ -137,6 +144,10 @@ function noteWorkerLifetime(worker: object): void {
     if (released) return;
     released = true;
     activity.liveWorkers = Math.max(0, activity.liveWorkers - 1);
+    // The worker's launches in its final interval bypass this realm, so the
+    // sampler keeps running one interval past its exit: a capture still names
+    // the process it started there before that process leaves the tree.
+    lastWorkerExit = currentMs();
     stopSamplerIfIdle();
   };
   const emitter = worker as {
