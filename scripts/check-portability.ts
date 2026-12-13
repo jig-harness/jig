@@ -87,6 +87,7 @@ export const PORTABLE_SHARED: readonly string[] = [
   "plugin/shared/outbound/operations.ts",
   "plugin/shared/outbound/paging.ts",
   "plugin/shared/outbound/retry.ts",
+  "plugin/shared/repo-icon-url.ts",
 ];
 
 /** Packages a portable module may import: each one checked to run on every platform first. */

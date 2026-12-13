@@ -11,6 +11,7 @@
  */
 import { ACTS } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import { isMapping } from "../../shared/config-layers.ts";
+import { isRepoIconDataUrl } from "../../shared/repo-icon-url.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import { isSpan, isTime, isZone } from "../../shared/time-guards.ts";
@@ -105,6 +106,7 @@ const ENTRY_FIELDS = {
     readyOmitted: (v) =>
       v === undefined || (Number.isSafeInteger(v) && Number(v) >= 0),
     boardUnread: (v) => v === undefined || v === null || isString(v),
+    icon: (v) => v === undefined || isRepoIconDataUrl(v),
     path: isString,
     stages: Array.isArray,
     failedReads: Array.isArray,

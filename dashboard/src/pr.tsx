@@ -13,6 +13,7 @@ import type { Clock } from "./view.ts";
 import type { LineSnapshot } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { reconcileNeeds } from "./pr-state.ts";
 import { repoHome, withDerivedLinks } from "./links.ts";
+import { RepoIconImage, repoIconOf } from "./repo-icon.tsx";
 import type { DashboardPr } from "../../plugin/dispatch/lib/dashboard-pr.ts";
 import { prNumber } from "./pr-state.ts";
 
@@ -87,19 +88,37 @@ export function ItemTitle({ title }: { title: string | null }) {
   return title === null ? null : <q className="sm itemTitle">{title}</q>;
 }
 
+/** Decorative repository icon resolved from `StandingSource`, or an explicit URI. */
+export function RepoIcon({
+  repo,
+  icon,
+  size = 16,
+}: {
+  repo: string | null | undefined;
+  icon?: string | null | undefined;
+  size?: number;
+}) {
+  const { line } = useContext(StandingSource);
+  return <RepoIconImage icon={icon ?? repoIconOf(line, repo)} size={size} />;
+}
+
 export function RepoLink({ repo, url }: { repo: string; url?: string | null }) {
   const base = repoHome(repo, url);
   return base ? (
     <a
-      className="m sm mut"
+      className="repoLink m sm mut"
       href={base}
       target="_blank"
       rel="noreferrer noopener"
     >
-      {repo}
+      <RepoIcon repo={repo} size={15} />
+      <span>{repo}</span>
     </a>
   ) : (
-    <span className="m sm mut">{repo}</span>
+    <span className="repoLink m sm mut">
+      <RepoIcon repo={repo} size={15} />
+      <span>{repo}</span>
+    </span>
   );
 }
 

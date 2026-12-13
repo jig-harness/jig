@@ -395,3 +395,30 @@ supported so far. It applies on a machine whose `gc.orca.command` names Orca;
 the runtime's agent registry stands in for the opener's lock, an agent that has
 not finished or an unreadable registry keeps the worktree, and the removal goes
 through Orca. See [the Orca binding](../../plugin/gc/README.md#worktrees-orca-manages).
+
+## Repository visual icons
+
+The invariant: every repository carries a small, square, self-contained visual
+icon (≤ 64 KiB) at a conventional path so multi-repository workspaces,
+dashboards and browser tabs tell repositories apart without per-tool setup, and
+any extra copies in framework directories stay derived or drift-checked from
+that one source ([M2](../M2-generated-artifact-freshness/README.md)).
+
+Recommended layout:
+
+- **Non-web repositories and monorepos:** `favicon.svg` (light/dark adaptive
+  SVG) and `apple-touch-icon.png` (180×180 or 192×192 PNG, opaque background)
+  at the repository root.
+- **Single-app web repositories:** `public/favicon.svg` and
+  `public/apple-touch-icon.png`, which web frameworks serve at `/favicon.svg`
+  and `/apple-touch-icon.png` directly.
+- **Non-standard icon location:** set `repository.icon` in `.config/jig.yaml`
+  to the repository-relative SVG or PNG path; Jig's dispatcher and hub use it
+  without moving existing assets.
+
+| Consumer | How it discovers the icon | Notes |
+|----------|---------------------------|-------|
+| Jig dispatch dashboard and hub | Auto-detects the first valid SVG or PNG (≤ 64 KiB) across `favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`, `icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`, `public/logo.svg`, `logo.png`, `public/logo.png`; `repository.icon` overrides | Embedded in `LineRepo.icon` as a base64 `data:` address and rendered beside the repository name on cards, repository lists, filter chips and enrolled hub hosts |
+| Conductor | Scans `public/apple-touch-icon.png`, `apple-touch-icon.png`, `public/favicon.svg`, `favicon.svg`, `public/favicon.png`, `public/icon.png`, `public/logo.png` in order | Keeping both `favicon.svg` and `apple-touch-icon.png` covers Conductor and SVG-first consumers together |
+| Orca and other multi-repo workspaces | Scans conventional root/public/assets icon and favicon files; falls back to the forge owner's avatar when none matches | Providing a PNG twin beside `favicon.svg` avoids falling back to the shared organisation avatar in tools that scan raster icons only |
+| Exposed web pages and docs sites | `<link rel="icon" type="image/svg+xml" href="/favicon.svg">` and `<link rel="apple-touch-icon" href="/apple-touch-icon.png">` | Reuse the same source file; when the site reads from a subfolder (such as `website/public/`), check the root twin against it as an M2 derived file |

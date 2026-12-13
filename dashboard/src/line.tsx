@@ -2,7 +2,7 @@ import { FollowupBadge } from "./followups.tsx";
 import { runningFollowup } from "./followup-view.ts";
 import { hostLabel, HostStamp } from "./host-stamp.tsx";
 import { HubHealthPanel } from "./hub-health.tsx";
-import { ItemTitle } from "./pr.tsx";
+import { ItemTitle, RepoIcon } from "./pr.tsx";
 import { LinkedDetail, WorkLead } from "./work.tsx";
 /**
  * What is running: accounts and sessions as one surface. Each account is a row
@@ -95,6 +95,7 @@ export function RepoRows({
         return (
           <div key={`${host ?? ""}:${r.path}`} style={{ display: "contents" }}>
             <dt className="m">
+              <RepoIcon repo={r.slug ?? r.lastSlug} icon={r.icon} size={15} />
               {row.slug}
               {host === null ? null : (
                 <>

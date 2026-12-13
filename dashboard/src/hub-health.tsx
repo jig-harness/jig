@@ -16,6 +16,7 @@ import type {
   LineSnapshot,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { ago } from "./format.ts";
+import { RepoIcon } from "./pr.tsx";
 import { GutterFold } from "./gutter.tsx";
 import type { Clock } from "./view.ts";
 
@@ -162,7 +163,15 @@ function HostRow({ host, clock }: { host: LineHost; clock: Clock }) {
       </div>
       {host.repositories.length === 0 ? null : (
         <div className="sm mut hubHostRepos">
-          {host.repositories.join(", ")}
+          {host.repositories.map((repo, index) => (
+            <span key={repo} className="hubHostRepo">
+              {index === 0 ? null : ", "}
+              <span className="repoName">
+                <RepoIcon repo={repo} size={14} />
+                <span>{repo}</span>
+              </span>
+            </span>
+          ))}
         </div>
       )}
     </li>

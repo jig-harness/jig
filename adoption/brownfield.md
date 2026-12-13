@@ -18,7 +18,13 @@ the migration writes. The rest of the hygiene before a first audit:
 - the dependencies installed, so the git hooks the repository configures
   actually run in this checkout;
 - the checkout on the integration branch and up to date with the remote, so
-  the audit does not score a stale tree.
+  the audit does not score a stale tree;
+- a square repository icon (`favicon.svg` and `apple-touch-icon.png` at the
+  root or under `public/`, or `repository.icon` in `.config/jig.yaml` if the
+  mark already lives elsewhere), so multi-repository workspaces, exposed
+  favicons and Jig's dispatch dashboard and hub tell the repository apart from
+  siblings under the same organisation
+  ([M12](../modules/M12-parallel-agent-ergonomics/README.md)).
 
 ## The ladder
 
