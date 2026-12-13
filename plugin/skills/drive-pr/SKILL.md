@@ -316,7 +316,9 @@ Answer forms, unparking and rulings: [§ 4 in full](references/round-triage.md#4
 
 Finish a tree the round inherits first. Sync before resolving the plan, then
 run every check it emits. Conflict repair merges the base even on a clean
-tree if the fetch succeeds and the base has advanced.
+tree if the fetch succeeds and the base has advanced, as `resolve-conflicts`
+Step 1 makes that merge: its pre-merge changelog conversion first where the
+repository opted in, then its merge base.
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/scripts/base-sync.ts" [PR] --json
