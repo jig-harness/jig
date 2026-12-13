@@ -3,8 +3,8 @@ import {
   ExitError,
   fail,
   printCliErr,
-  sleep,
   testDelaySeconds,
+  testStall,
   writeCliStdout,
 } from "../cli.ts";
 import type { Args } from "./args.ts";
@@ -184,7 +184,7 @@ export async function claimHeldCommand(
     );
     const signal = process.env.DRIVE_PR_CLAIM_HELD_TEST_SIGNAL;
     if (signal) writeFileSync(signal, "");
-    if (delaySec > 0) await sleep(delaySec);
+    await testStall(delaySec);
 
     const { state } = store.read();
     const item = state.held.find((h) => h.key === a.key);
@@ -291,7 +291,7 @@ async function releaseHeldAll(
       "DRIVE_PR_RELEASE_ALL_TEST_DELAY",
       "release-held --all",
     );
-    if (preClearStall > 0) await sleep(preClearStall);
+    await testStall(preClearStall);
     const next: DriveState = {
       ...withProgress(state, "held-drained", Temporal.Now.instant()),
       held: [],
@@ -302,7 +302,7 @@ async function releaseHeldAll(
       "DRIVE_PR_RELEASE_ALL_CLEANUP_TEST_DELAY",
       "release-held --all",
     );
-    if (preCleanupStall > 0) await sleep(preCleanupStall);
+    await testStall(preCleanupStall);
     for (const k of heldKeys) removeClaim(claimRefFor(store.stateDir, pr, k));
     return 0;
   });

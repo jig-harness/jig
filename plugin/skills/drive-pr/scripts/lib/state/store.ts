@@ -24,11 +24,12 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
+  cliScopeSignal,
   ExitError,
   fail,
   printCliErr,
-  sleep,
   testDelaySeconds,
+  testStall,
 } from "../cli.ts";
 import { git, gitCallTimeoutSeconds, gitIdentityEnv } from "../proc.ts";
 import { worktreeKey } from "./actor.ts";
@@ -372,6 +373,15 @@ function refuseUnusable(
   throw new ExitError(3);
 }
 
+/**
+ * Refuse a durable state mutation once the enclosing in-process CLI scope has
+ * expired. A timed-out caller must never have a write land behind it, even
+ * when the entry had already passed the stall and the admission fence.
+ */
+function refuseExpiredScope(): void {
+  if (cliScopeSignal()?.aborted === true) throw new ExitError(124);
+}
+
 export async function openStore(pr: string): Promise<StateStore> {
   const prNum = Number.parseInt(pr, 10);
   const stateDir = await resolveStateDir();
@@ -409,10 +419,12 @@ export async function openStore(pr: string): Promise<StateStore> {
   }
 
   function write(next: DriveState): void {
+    refuseExpiredScope();
     writeStateRow(stateDir, pr, `${JSON.stringify(next, null, 2)}\n`);
   }
 
   function remove(): void {
+    refuseExpiredScope();
     removeStateRow(stateDir, pr);
   }
 
@@ -437,7 +449,7 @@ export async function openStore(pr: string): Promise<StateStore> {
     const delaySec = testDelaySeconds("DRIVE_PR_UPDATE_TEST_DELAY", "update");
     const signal = process.env.DRIVE_PR_UPDATE_TEST_SIGNAL;
     if (signal) writeFileSync(signal, "");
-    if (delaySec > 0) await sleep(delaySec);
+    await testStall(delaySec);
   }
 
   let fence: (() => void | Promise<void>) | null = null;

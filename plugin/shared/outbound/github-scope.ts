@@ -41,6 +41,19 @@ type Env = Record<string, string | undefined>;
 const ORIGIN_DEADLINE_MS = 2_000;
 
 /**
+ * The `git` executable this run would invoke, resolved before spawning so no
+ * spawn depends on a later PATH lookup (Sonar S4036), or `null` when Git is
+ * not on the run's `PATH`. Resolved per call because an in-process invocation
+ * carries its own environment.
+ */
+function gitExecutable(env: Env): string | null {
+  const path = env.PATH ?? env.Path;
+  return path === undefined
+    ? Bun.which("git")
+    : Bun.which("git", { PATH: path });
+}
+
+/**
  * Flags of the common subcommands whose value is free text, never a flag.
  * A short alias that is valued in one subcommand and a switch in another
  * (`-a`, `-m`, `-p`, `-r`) is left out: skipping its next word would hide a
@@ -185,11 +198,13 @@ function gitConfig(
   env: Env = process.env,
 ): string | null {
   try {
+    const git = gitExecutable(env);
+    if (git === null) return null;
     // Scrubbed of the variables that point git at another repository, so
     // the answer is about the directory asked about. The base environment is
     // the caller's, so an in-process invocation's `HOME`/`XDG_CONFIG_HOME`
     // select the config files this read sees.
-    const read = spawnSync("git", ["-C", dir, "config", ...args], {
+    const read = spawnSync(git, ["-C", dir, "config", ...args], {
       env: gitIdentityEnv(env),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -224,12 +239,14 @@ function gitConfigAsync(
       : Math.min(ORIGIN_DEADLINE_MS, opts.deadlineAt - currentMs());
   if (remainingMs <= 0 || opts.signal?.aborted === true)
     return Promise.resolve(null);
+  const git = gitExecutable(env);
+  if (git === null) return Promise.resolve(null);
   return new Promise<string | null>((resolve) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn("git", ["-C", dir, "config", ...args], {
+      child = spawn(git, ["-C", dir, "config", ...args], {
         env: gitIdentityEnv(env),
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,

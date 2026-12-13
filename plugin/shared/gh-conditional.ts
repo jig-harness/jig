@@ -243,18 +243,26 @@ function readUserGitConfig(path: string): string | null {
   return readBoundedFile(path, MAX_GIT_CONFIG_BYTES);
 }
 
-function userGitConfigs(env: Record<string, string | undefined>): {
-  global: { path: string; text: string };
-  xdg: { path: string; text: string };
-} | null {
+/** A user's global and XDG Git config paths: "" where the environment names no home. */
+function userGitConfigPaths(env: Record<string, string | undefined>): {
+  global: string;
+  xdg: string;
+} {
   const home = env.HOME || homedir();
-  const globalPath = home ? join(home, ".gitconfig") : "";
-  const xdgPath =
+  const xdg =
     env.XDG_CONFIG_HOME !== undefined && env.XDG_CONFIG_HOME !== ""
       ? join(env.XDG_CONFIG_HOME, "git", "config")
       : home
         ? join(home, ".config", "git", "config")
         : "";
+  return { global: home ? join(home, ".gitconfig") : "", xdg };
+}
+
+function userGitConfigs(env: Record<string, string | undefined>): {
+  global: { path: string; text: string };
+  xdg: { path: string; text: string };
+} | null {
+  const { global: globalPath, xdg: xdgPath } = userGitConfigPaths(env);
   const global = globalPath === "" ? "" : readUserGitConfig(globalPath);
   const xdg = xdgPath === "" ? "" : readUserGitConfig(xdgPath);
   if (global === null || xdg === null) return null;
@@ -302,22 +310,40 @@ function configSections(text: string): ConfigSection[] {
   return sections;
 }
 
+/**
+ * The `path` values of a config section whose line `valueAt` reads, or null
+ * when one names a path that cannot be resolved; an empty list means the
+ * section holds no such line.
+ */
+function sectionPaths(
+  section: ConfigSection,
+  dir: string,
+  home: string,
+  valueAt: (line: string) => string | null,
+): string[] | null {
+  const paths: string[] = [];
+  for (const line of section.lines) {
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    const value = valueAt(line);
+    if (value === null) continue;
+    const resolved = resolveIncludePath(value, dir, home);
+    if (resolved === null) return null;
+    paths.push(resolved);
+  }
+  return paths;
+}
+
 /** The `path` values of an `[include]`/`[includeIf …]` section, or null when it names none. */
 function includeSectionPaths(
   section: ConfigSection,
   dir: string,
   home: string,
 ): string[] | null {
-  const paths: string[] = [];
-  for (const line of section.lines) {
-    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+  const paths = sectionPaths(section, dir, home, (line) => {
     const pair = /^path\s*=\s*(.+)$/i.exec(line);
-    if (pair === null) continue;
-    const resolved = resolveIncludePath(pair[1] ?? "", dir, home);
-    if (resolved === null) return null;
-    paths.push(resolved);
-  }
-  return paths.length === 0 ? null : paths;
+    return pair === null ? null : (pair[1] ?? "");
+  });
+  return paths === null || paths.length === 0 ? null : paths;
 }
 
 /** The top-level `include.path`/`includeIf.<cond>.path` values of a config text. */
@@ -326,16 +352,10 @@ function inlineIncludePaths(
   dir: string,
   home: string,
 ): string[] | null {
-  const paths: string[] = [];
-  for (const line of section.lines) {
-    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+  return sectionPaths(section, dir, home, (line) => {
     const match = /^include(?:if\.[^.=\s]+)?\.path\s*=\s*(.+)$/i.exec(line);
-    if (match === null) continue;
-    const resolved = resolveIncludePath(match[1] ?? "", dir, home);
-    if (resolved === null) return null;
-    paths.push(resolved);
-  }
-  return paths;
+    return match === null ? null : (match[1] ?? "");
+  });
 }
 
 /**

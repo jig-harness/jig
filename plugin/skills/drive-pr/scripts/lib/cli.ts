@@ -11,7 +11,13 @@ import { fstatSync, statSync } from "node:fs";
 // ones, so a failure thrown by shared code (`proc.ts`'s refusals) exits with
 // its own code here too, and `JIG_LOG=debug` reports every failure's stack
 // and causes the same way.
-import { fail, isDigits } from "../../../../shared/cli.ts";
+import {
+  cliScopeSignal,
+  ExitError,
+  fail,
+  isDigits,
+  sleep,
+} from "../../../../shared/cli.ts";
 
 export {
   cliScopeSignal,
@@ -115,6 +121,20 @@ export function testDelaySeconds(envVar: string, label: string): number {
     );
   }
   return seconds;
+}
+
+/**
+ * Wait a test seam's validated delay, cancelled by the enclosing in-process
+ * CLI scope: a stalled command that outlives its caller's deadline must not
+ * resume and run the mutation the stall was holding open. Exported together
+ * with `testDelaySeconds` so every seam has one cooperative wait instead of a
+ * bare `sleep` the scope cannot stop.
+ */
+export async function testStall(seconds: number): Promise<void> {
+  if (seconds <= 0) return;
+  const signal = cliScopeSignal();
+  await sleep(seconds, signal);
+  if (signal?.aborted === true) throw new ExitError(124);
 }
 
 /**

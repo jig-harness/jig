@@ -2,8 +2,8 @@ import { writeFileSync } from "node:fs";
 import {
   fail,
   printCliErr,
-  sleep,
   testDelaySeconds,
+  testStall,
   writeCliStdout,
 } from "../cli.ts";
 import { ghCallTimeoutSeconds, KILL_ESCALATE_MS } from "../proc.ts";
@@ -38,7 +38,7 @@ export async function claimReadyMarkCommand(
   );
   const claimSignal = process.env.DRIVE_PR_CLAIM_READY_TEST_SIGNAL;
   if (claimSignal) writeFileSync(claimSignal, "");
-  if (claimStall > 0) await sleep(claimStall);
+  await testStall(claimStall);
   const path = readyClaimRef(store.stateDir, pr);
   const tok = newClaimToken();
   if (!claimCreate(path, tok)) {

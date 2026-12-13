@@ -111,6 +111,15 @@ export interface InProcessCliResult {
   stderrTail: string;
 }
 
+function mergeRunSignal(
+  caller: AbortSignal | undefined,
+): AbortSignal | undefined {
+  const scope = cliIoStorage.getStore()?.signal;
+  if (caller === undefined) return scope;
+  if (scope === undefined || scope === caller) return caller;
+  return AbortSignal.any([caller, scope]);
+}
+
 function resolveRunScope<
   O extends {
     timeoutSec?: number;
@@ -122,29 +131,12 @@ function resolveRunScope<
 ): { expired: true; result: InProcessCliResult } | { expired: false; opts: O } {
   const effective = effectiveCliTimeoutSec(rawOpts.timeoutSec);
   if (effective === 0) {
-    return {
-      expired: true,
-      result: {
-        code: 124,
-        stdout: "",
-        stderr: "",
-        timedOut: true,
-        bufferExceeded: false,
-        spawnFailed: false,
-        stderrTail: "",
-      },
-    };
+    return { expired: true, result: expiredCliResult() };
   }
   const effectiveEnv = effectiveCliEnv(rawOpts.env);
   // Either the caller's own cancellation or the enclosing CLI scope's
   // deadline must stop the work: one does not replace the other.
-  const scopeSignal = cliIoStorage.getStore()?.signal;
-  const signal =
-    rawOpts.signal === undefined
-      ? scopeSignal
-      : scopeSignal === undefined || scopeSignal === rawOpts.signal
-        ? rawOpts.signal
-        : AbortSignal.any([rawOpts.signal, scopeSignal]);
+  const signal = mergeRunSignal(rawOpts.signal);
   if (
     effective === rawOpts.timeoutSec &&
     effectiveEnv === rawOpts.env &&

@@ -727,6 +727,40 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
     }
   });
 
+  it("reaches the CLI without a Git probe when the direct path cannot serve the call", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gh-direct-ineligible-"));
+    const bin = join(root, "bin");
+    mkdirSync(bin, { recursive: true });
+    // A call the parser refuses (a mutation) must not wait on this probe.
+    writeFakeProgram(join(bin, "git"), "#!/usr/bin/env bash\nsleep 5\n");
+    let cliCalled = false;
+    const wrapped = withDirectGhFetch<Run, Opts>(async () => {
+      cliCalled = true;
+      return { code: 0, stdout: "cli", stderr: "", timedOut: false };
+    }, fetch);
+    const started = performance.now();
+    try {
+      const result = await wrapped(
+        ["api", "--method", "POST", "user/repos", "-f", "name=widgets"],
+        {
+          env: {
+            JIG_GITHUB_TRANSPORT: "fetch",
+            JIG_GITHUB_API_URL: "http://127.0.0.1:4444",
+            PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          },
+          cwd: root,
+          timeoutSec: 10,
+        },
+      );
+      expect(result.stdout).toBe("cli");
+      expect(cliCalled).toBe(true);
+      // No origin read ran: the slow Git would have held this for two seconds.
+      expect(performance.now() - started).toBeLessThan(1_000);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("detects test mode, explicit transport flags, and fake gh binaries cleanly", () => {
     const dir = mkdtempSync(join(tmpdir(), "gh-direct-detect-"));
     try {

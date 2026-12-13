@@ -3,8 +3,8 @@ import {
   fail,
   isGitSha,
   printCliErr,
-  sleep,
   testDelaySeconds,
+  testStall,
   writeCliStdout,
 } from "../cli.ts";
 import { resolveActor } from "./actor.ts";
@@ -176,7 +176,7 @@ export async function progressCommand(
     );
   }
   const delaySec = testDelaySeconds("DRIVE_PR_PROGRESS_TEST_DELAY", "progress");
-  if (delaySec > 0) await sleep(delaySec);
+  await testStall(delaySec);
   await store.update((s) =>
     withProgress(s, a.phaseArg, Temporal.Now.instant()),
   );

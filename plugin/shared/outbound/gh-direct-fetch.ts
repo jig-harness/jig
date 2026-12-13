@@ -246,6 +246,62 @@ function probeAuthToken<T extends GhRun, O>(
     });
 }
 
+interface AuthScope {
+  host: string;
+  scope: string | null;
+  cacheKey: string;
+}
+
+/** The host, login scope and cache key a stored-token probe reads for this call. */
+function authScope(
+  args: readonly string[],
+  env: Env,
+  opts: DirectFetchOptions,
+  origin: string | null | undefined,
+): AuthScope {
+  const host = githubHost(env);
+  const scope = ghRunScope(args, env, opts.cwd, origin);
+  const cacheKey = [
+    findGhOnPath(env) ?? "",
+    host,
+    scope ?? "",
+    ghConfigDir(env),
+    hostsStatSignature(env),
+  ].join("\0");
+  return { host, scope, cacheKey };
+}
+
+/** The in-flight token probe for `cacheKey`, starting one under this call's remaining budget. */
+function startTokenProbe<T extends GhRun, O>(
+  cacheKey: string,
+  host: string,
+  scope: string | null,
+  env: Env,
+  cliRun: (argv: string[], options: O) => Promise<T>,
+  rawOpts: O,
+  deadlineAt: number,
+): Promise<string | null> {
+  const existing = tokenInFlight.get(cacheKey);
+  if (existing !== undefined) return existing;
+  // The probe is part of this call's budget: it may not spend the whole
+  // deadline and leave a later stage to start afresh.
+  const probeBudget = Math.max(1, remainingSec(deadlineAt));
+  const pending = probeAuthToken(
+    cacheKey,
+    host,
+    scope,
+    env,
+    probeBudget,
+    cliRun,
+    {
+      ...(rawOpts as Record<string, unknown>),
+      timeoutSec: probeBudget,
+    } as O,
+  );
+  tokenInFlight.set(cacheKey, pending);
+  return pending;
+}
+
 async function resolveAuthToken<T extends GhRun, O>(
   args: readonly string[],
   env: Env,
@@ -258,15 +314,7 @@ async function resolveAuthToken<T extends GhRun, O>(
   const envToken = githubToken(env);
   if (envToken !== null) return { token: envToken, fromEnv: true };
 
-  const host = githubHost(env);
-  const scope = ghRunScope(args, env, opts.cwd, origin);
-  const cacheKey = [
-    findGhOnPath(env) ?? "",
-    host,
-    scope ?? "",
-    ghConfigDir(env),
-    hostsStatSignature(env),
-  ].join("\0");
+  const { host, scope, cacheKey } = authScope(args, env, opts, origin);
   const cached = tokenCache.get(cacheKey);
   if (cached !== undefined && currentMs() < cached.expiresAt) {
     return cached.token === null
@@ -274,17 +322,15 @@ async function resolveAuthToken<T extends GhRun, O>(
       : { token: cached.token, fromEnv: false, cacheKey };
   }
   if (remainingSec(deadlineAt) <= 0) return null;
-  let pending = tokenInFlight.get(cacheKey);
-  if (pending === undefined) {
-    // The probe is part of this call's budget: it may not spend the whole
-    // deadline and leave a later stage to start afresh.
-    const probeBudget = Math.max(1, remainingSec(deadlineAt));
-    pending = probeAuthToken(cacheKey, host, scope, env, probeBudget, cliRun, {
-      ...(rawOpts as Record<string, unknown>),
-      timeoutSec: probeBudget,
-    } as O);
-    tokenInFlight.set(cacheKey, pending);
-  }
+  const pending = startTokenProbe(
+    cacheKey,
+    host,
+    scope,
+    env,
+    cliRun,
+    rawOpts,
+    deadlineAt,
+  );
   const token = await withinDeadline(pending, deadlineAt, null);
   return token === null ? null : { token, fromEnv: false, cacheKey };
 }
@@ -709,6 +755,36 @@ function hasRepoPlaceholder(args: readonly string[]): boolean {
   return args.some((arg) => arg.includes("{owner}") || arg.includes("{repo}"));
 }
 
+/** Whether a placeholder in the call needs the origin read from this invocation's Git context. */
+function originNeededForPlaceholder(
+  args: readonly string[],
+  env: Env,
+): boolean {
+  return repoOfName(env.GH_REPO) === null && hasRepoPlaceholder(args);
+}
+
+/** Whether an unqualified command needs the repository from this invocation's Git context for its login scope. */
+function originNeedsScope(args: readonly string[], env: Env): boolean {
+  return (
+    githubToken(env) === null &&
+    repoOfName(env.GH_REPO) === null &&
+    repoFlag(args) === null &&
+    apiRepo(args) === null
+  );
+}
+
+/** The CLI fallback, with only the budget the direct path has not already spent. */
+function cliFallback<T extends GhRun, O extends { timeoutSec?: number }>(
+  cliRun: (argv: string[], opts: O) => Promise<T>,
+  argv: string[],
+  opts: O,
+  deadlineAt: number,
+): Promise<T> {
+  const left = remainingSec(deadlineAt);
+  if (left <= 0) return Promise.resolve(timeoutRunResult<T>());
+  return cliRun(argv, { ...opts, timeoutSec: left } as O);
+}
+
 /**
  * The repository `{owner}`/`{repo}` expands from, or the one the stored login
  * is scoped to, when only a local Git read can say. Resolved once, before
@@ -725,14 +801,9 @@ async function resolveOrigin(
   opts: DirectFetchOptions,
   deadlineAt: number,
 ): Promise<string | null | undefined> {
-  const named = repoOfName(env.GH_REPO);
-  const needsPlaceholder = named === null && hasRepoPlaceholder(args);
-  const needsScope =
-    githubToken(env) === null &&
-    named === null &&
-    repoFlag(args) === null &&
-    apiRepo(args) === null;
-  if (!needsPlaceholder && !needsScope) return undefined;
+  if (!originNeededForPlaceholder(args, env) && !originNeedsScope(args, env)) {
+    return undefined;
+  }
   if (remainingSec(deadlineAt) <= 0) return null;
   try {
     return await originRepoFresh(opts.cwd ?? process.cwd(), env, {
@@ -771,16 +842,23 @@ export function withDirectGhFetch<
     const deadlineAt =
       currentMs() + Math.max(1, directOpts.timeoutSec ?? 30) * 1000;
 
-    const origin = await resolveOrigin(argv, env, directOpts, deadlineAt);
-    const parsed = parseDirectApiCall(argv, env, {
-      ...directOpts,
-      ...(origin === undefined ? {} : { repoSlug: origin }),
-    });
-    if (parsed === null) {
-      const left = remainingSec(deadlineAt);
-      if (left <= 0) return timeoutRunResult<T>();
-      return cliRun(argv, { ...opts, timeoutSec: left } as O);
+    // Classify the call before any local Git read: a mutating or unsupported
+    // invocation must reach the CLI without the origin probe, whose Git read
+    // could spend the whole deadline and turn a plain fall-through into a
+    // timeout. Only an eligible call whose `{owner}`/`{repo}` placeholder
+    // needs this invocation's Git context has to read it first.
+    let parsed = parseDirectApiCall(argv, env, directOpts);
+    if (parsed === null && !originNeededForPlaceholder(argv, env)) {
+      return cliFallback(cliRun, argv, opts, deadlineAt);
     }
+    const origin = await resolveOrigin(argv, env, directOpts, deadlineAt);
+    if (origin !== undefined) {
+      parsed = parseDirectApiCall(argv, env, {
+        ...directOpts,
+        repoSlug: origin,
+      });
+    }
+    if (parsed === null) return cliFallback(cliRun, argv, opts, deadlineAt);
     if (parsed.kind === "invalid-url") {
       return makeRunResult<T>({
         code: 1,
@@ -800,13 +878,9 @@ export function withDirectGhFetch<
       deadlineAt,
       origin,
     );
-    if (auth === null) {
-      // The token probe spent part of this call's budget; the fallback gets
-      // only what is left, and starts nothing once it is gone.
-      const left = remainingSec(deadlineAt);
-      if (left <= 0) return timeoutRunResult<T>();
-      return cliRun(argv, { ...opts, timeoutSec: left } as O);
-    }
+    // The token probe spent part of this call's budget; the fallback gets
+    // only what is left, and starts nothing once it is gone.
+    if (auth === null) return cliFallback(cliRun, argv, opts, deadlineAt);
 
     return executeDirectRequest(
       parsed,
