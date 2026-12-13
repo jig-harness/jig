@@ -106,6 +106,7 @@ Contents: [set up from an agent session](#set-up-from-an-agent-session) ·
 [machine resource collection](#machine-resource-collection) ·
 [the dispatcher](#the-dispatcher) ·
 [asking a station where it stands](#asking-a-station-where-it-stands) ·
+[running isolated workers](#running-isolated-workers) ·
 [requirements](#requirements) ·
 [install](#install-the-plugin) · [use](#use-a-skill) ·
 [configure a repository](#configure-a-repository) ·
@@ -129,7 +130,9 @@ machine rather than in a session. Its components are
 install, remove, report on and run each of them; `jig upgrade` and
 `jig doctor` keep the plugin itself current and check it,
 [`jig ask`](#asking-a-station-where-it-stands) says where a piece of work
-stands, and [`jig send`](#telling-a-station-what-to-do) tells it what to do.
+stands, [`jig send`](#telling-a-station-what-to-do) tells it what to do, and
+[`jig worker`](#running-isolated-workers) runs optional, isolated one-shot
+subagent briefs on configured host worker accounts.
 `jig hub` belongs to the hub, an optional control plane many hosts'
 dispatchers can share; it has no commands yet and prints its help.
 The first install runs
@@ -2420,6 +2423,119 @@ when it refused or the write failed, and `2` on a usage error: a malformed
 address, an unknown station or verb, a verb the station does not take (the
 error lists the verbs it takes), or an answer's text that is not one line
 within its limit.
+
+## Running isolated workers
+
+A parent agent session can optionally hand one or more self-contained, one-shot
+briefs to another configured host account through `jig worker`, running each
+brief in an isolated harness session with a transient filesystem inbox and
+outbox outside the repository checkout. Callers name a role (`--role`), never a
+vendor or account; the host's [machine file](CONFIGURATION.md#host-workers)
+binds each role to its candidate accounts, model, effort, timeout and slot cap.
+
+**Using a worker is always the parent session's choice.** No skill requires
+`jig worker`.
+
+- **When it pays:** a self-contained brief, a parallel fan-out across several
+  independent briefs, or a lookup whose answer the parent can trust without
+  re-reading the same files afterward.
+- **When it does not pay:** work that depends heavily on the parent's current
+  conversation context, or work whose output the parent will re-read and
+  re-verify anyway (repeating the lookup erases the savings).
+- **`review` is one final check on a finished diff**, never a step-by-step
+  reviewer on intermediate edits.
+- **Parallel `implement` in `patch` mode splits work by context** (independent
+  files or areas), not by job (for example tests vs code vs docs over the same
+  files).
+
+```text
+jig worker check --role <role> [--dir <path>] [--json]
+jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
+                 [--dir <path>] [--tools <list>] [--keep] [--tag <label>] \
+                 --brief <file> [--brief <file>...]
+```
+
+- **`jig worker check`** is a lightweight, read-only preflight probe. It
+  checks whether `<role>` is configured in `$JIG_HOME/dispatch.yaml`, admitted
+  by the default-branch `dispatch.allowed_providers` of the repository `--dir`
+  points to, free of holds, active walls and spend-cap blocks, and within slot
+  caps — without resolving credentials, creating worker leases or databases,
+  or spawning any worker. Reading the machine configuration may refresh its
+  local last-valid snapshot. It exits `0` when admitted, `3` when unconfigured or refused, and
+  `2` on usage or configuration errors.
+- **`jig worker run`** stages each brief under
+  `~/.local/state/jig/workers/<run-id>/inbox/<id>.md`, executes briefs in
+  parallel up to the effective concurrency bound, writes redacted Markdown
+  answers (`outbox/<id>.md`) and structured receipts (`outbox/<id>.json`),
+  prints redacted `manifest.json` to standard output, and appends one redacted
+  JSON Lines record per brief to `~/.local/state/jig/workers/telemetry.jsonl`.
+
+Roles are routing keys only: `jig worker` attaches no role persona and no
+role-specific system prompt. The one-shot preamble states only the execution
+contract — mode limits, `file:line` citations, the brief's timeout in seconds
+and absolute Coordinated Universal Time (UTC) deadline (so the worker returns
+what it has instead of being cut off), and a single `BLOCKED: <question>` line
+when the brief is too ambiguous to act on.
+
+Built-in default modes by role: `scout` and `review` default to `ro`;
+`implement` defaults to `patch`; custom roles must pass `--mode` explicitly
+(otherwise refused with exit `2`).
+
+| Mode | Parallel briefs | Execution & isolation | Clean-tree check (`tree_clean`) |
+| --- | --- | --- | --- |
+| `ro` | Yes (against `--dir`) | Read-only tools only (`Read`, `Grep`, `Glob`); per-harness enforcement (Claude Code positive allowlist `--tools` + `--allowedTools` + `--disallowedTools` + `--setting-sources ""` + `--strict-mcp-config` + `--no-session-persistence`; Codex `--sandbox read-only` with [Model Context Protocol (MCP)](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#mcp-model-context-protocol) servers disabled; OpenCode isolated read-only global policies and inline permissions). `--tools` may only narrow the read-only set; any mutating tool exits `2`. | Fingerprints `HEAD`, `git status --porcelain=v1 -z --untracked-files=all --ignored=no --ignore-submodules=none`, `git diff --binary HEAD`, staged diffs, and non-ignored untracked file contents before and after (ignoring gitignored caches). Any delta sets `tree_clean: false` and exits `1`. |
+| `patch` | Yes (isolated detached worktrees) | Each brief runs in its own temporary detached git worktree under the run state directory outside the repository, with write tools enabled (optionally narrowed by `--tools`). Exports a binary-safe unified diff against the worktree's base commit (including new non-ignored files via `git add -N` and any commits made inside the worktree) to `outbox/<id>.patch` and records `touched_files`. Every temporary worktree is removed unconditionally on normal exit, error, timeout or parent signal. | `true` only when the parent checkout has zero fingerprint delta and every temporary worktree was cleanly removed; otherwise `false` (exit `1`). |
+| `inplace` | No (refuses >1 `--brief` with exit `2`) | Runs one worker directly in `--dir` with write tools enabled (optionally narrowed by `--tools`). | `null` (direct edits to `--dir` are expected). |
+
+Before resolving credentials or spawning any worker, `jig worker` reads
+`dispatch.allowed_providers` from the default-branch remote-tracking ref
+(`origin/HEAD`, a single unambiguous remote `HEAD` when no `origin` remote is
+configured, else an unambiguous `origin/main` or `origin/master`) of the
+repository `--dir` points to — never from the checked-out working tree,
+current branch, `JIG_OVERLAY` or user configuration layer. Unresolvable
+default branches, malformed files or disallowed providers fail closed with exit
+`3`. Worker environments reuse Jig's provider isolation stack (stripping
+session markers, routing-namespace variables, other providers' keys and
+`credential_env`), additionally strip secret-shaped environment names
+(`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_API_KEY`, `*_KEY`, a standalone
+`AUTH` token, `*_CREDENTIAL`, askpass helpers and bearer/cookie variables) so parent
+connector secrets never reach a worker, bound credential lookups at 30 seconds,
+run per-launch redirect-guard forwarders on guarded routes, and redact resolved
+credentials (including JSON-escaped forms) from streamed output, outbox files,
+manifests and telemetry.
+
+Slot caps enforce `workers.max_concurrency`, optional per-role
+`max_concurrency`, and each candidate account's `max_per_account`, coordinated
+against live dispatcher launches (reading `state.sqlite` read-only when
+present) and liveness-backed slot leases under
+`~/.local/state/jig/workers/leases/` so crashed workers never leak slots.
+Workers spawn detached in their own process group. Where the Portable
+Operating System Interface (POSIX) `timeout` utility is on `PATH`, it wraps
+each worker as a backstop that ends it even when the `jig` process itself is
+killed with `SIGKILL`. macOS does not ship `timeout` by default,
+and on Windows or any host without it only the `jig` process's own
+timers and signal handlers end the worker, so a `SIGKILL` of `jig` there can
+leave it running until it finishes. On `--timeout` expiry or parent
+`SIGINT`/`SIGTERM`, the entire process group is terminated (`SIGTERM` then
+`SIGKILL`), any partial output is preserved in `outbox/<id>.md` with
+`status: timeout`, and leases, spend reservations and temporary worktrees are
+cleaned up. Completed run directories older than `workers.ttl` (the
+time-to-live setting, default `24h`) are automatically reaped on invocation
+unless created with `--keep` or still referenced by a live lease.
+
+Telemetry rows in `~/.local/state/jig/workers/telemetry.jsonl` record counters
+and metadata only (never prompt text, code or credentials), including
+`run_wall_ms`, `parent_cache_ttl_exceeded`, `parent_session`, `rework_tag`
+(from `--tag`), `cited_paths` parsed from each answer, and token/cost fields
+using `null` whenever unavailable (never a false zero).
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Every brief completed with `status: ok` (and `tree_clean: true` in `ro`/`patch`). |
+| `1` | One or more briefs ended `failed` or `timeout`, or `tree_clean` was `false` (manifest and surviving outbox files are still written). |
+| `2` | Command-line usage error, invalid flag combination (for example multiple `--brief` with `inplace`, mutating tool in `--tools` under `ro`, missing `--mode` on a custom role), or invalid `dispatch.yaml`. |
+| `3` | Pre-spawn policy or admission refusal (`role-not-configured`, `provider-not-allowed`, `policy-unreadable`, `provider-held`, `spend-cap-exceeded`, `wall-active`, `capacity-exhausted`). |
+| `4` | Zero failures, timeouts or dirty-tree violations, and one or more briefs returned `status: blocked` with a question in `outbox/<id>.md` and `outbox/<id>.json`. |
 
 ## Set up from an agent session
 
