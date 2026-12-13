@@ -1037,11 +1037,11 @@ kill could not be witnessed never reads `15`: that driver keeps its locks and
 leaves its ledger running, so it is a silent drive (below). Exit `1` names a
 crash, a failed pass or an unreadable state, not a next step, and stays a
 person's, with one exception: while the pull request also conflicts with its
-base, the stop is re-driven once per pair of the pull request's head and its
+base, the stop is re-driven for the pair of the pull request's head and its
 base branch's head, the change a stop on a conflict is keyed on, so the
-drive's conflict-resolve round runs; either stop's re-drive at that pair
-counts, and a person is told once one leaves the drive stopped at the same
-pair. While the forge still computes whether it conflicts, the stop is
+drive's conflict-resolve round runs; while the pull request still conflicts,
+either stop's re-drive at that head counts, whatever its base, and a person
+is told once the re-drives allowed are spent. While the forge still computes whether it conflicts, the stop is
 unplaced for that tick.
 
 A needs-a-person stop whose pull request also conflicts with its base says so
@@ -3307,9 +3307,9 @@ One pull request each, in this order; each is usable on its own.
    change, it holds the re-drive while required checks run and refreshes
    the verified head and merge-ready claim once they pass. A change to
    the pull request's contribution or an unreadable proof re-arms it on
-   an admitted account. A conflict re-arms it once per pair of heads, as
-   for a drive that stopped `9`. A conflict that remains at that pair
-   goes to a person. Mergeability that the forge is still computing
+   an admitted account. A conflict re-arms it for its pair of heads, as
+   for a drive that stopped `9`. A conflict that remains at that head,
+   whatever its base, goes to a person once the re-drives allowed are spent. Mergeability that the forge is still computing
    leaves the pull request unplaced.
 8. **Admit Codex accounts.** The drive skill documents the Codex pass
    command beside Claude Code's, with the pass model read per vendor from

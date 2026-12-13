@@ -431,8 +431,9 @@ conflict-resolve round, or reviews the new head in its ordinary rounds. A
 converged drive's change is its pull request's head while it does not
 conflict. A drive that stopped on a conflict (exit `9`), or converged and now
 conflicts, is re-driven for the pair of its pull request's head and its base
-branch's head, and a person is told only when that re-drive leaves it stopped
-`9`. While the pull request still conflicts, its re-drives are counted at its
+branch's head, and a person is told once the re-drives allowed are spent (at
+once when none is allowed), a re-drive that leaves it stopped `9` spending the
+last. While the pull request still conflicts, its re-drives are counted at its
 head across every base, so a base that moves is no new attempt; a head that
 moves, or a base that clears the conflict, is. A drive
 parked on a question for a person whose pull request conflicts with its base
@@ -460,8 +461,8 @@ goes to a person as a systematic read failure, with the pages read. A pass
 deadline that recurred past the drive's restarts (exit `15`)
 is re-driven once per head commit too, one that left work in its tree only in
 that tree, and a failure (exit `1`) while the
-pull request conflicts with its base once per pair of its head and its base
-branch's head, so its conflict-resolve round runs. These re-drives, the
+pull request conflicts with its base once at its head, however its base
+moves while it still conflicts, so its conflict-resolve round runs. These re-drives, the
 takeover of a silent driver no launch started that this host shows gone
 and the run again of a follow-up that died draw on the pull request's recovery budget, with the
 re-arms of stops with no recorded cause: 3 in a rolling hour, after which a

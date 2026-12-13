@@ -19,8 +19,8 @@
  *   preflight hold or a failed identity check), or one that stays closed
  *   until a person clears it (`repair-routing.ts`);
  * - the repository allows no conflict re-drive (`dispatch.redrive.conflict`,
- *   capped by the host's `redrive_max`), or this host already spent that
- *   allowance at the pull request's head, so the stop would go to a person;
+ *   capped by the host's `redrive_max`), or this host and the others already spent that
+ *   allowance at the pull request's head (a claim that cannot be read keeps the phase), so the stop would go to a person;
  * - the drive runs without its ledger (`DRIVE_PR_LEDGER=off`): the tick reads
  *   a drive's stop from its ledger, so a stop with none is never re-driven.
  */
@@ -32,6 +32,7 @@ import { DEFAULT_REDRIVES } from "../redrive-config.ts";
 import { redroveAtHead } from "../conflict-head.ts";
 import { hasNonEscalatingSeat } from "../repair-routing.ts";
 import type { Action } from "../types.ts";
+import { foreignRedrivesAt } from "../redrive-allowance.ts";
 import { redriveOf } from "./admission.ts";
 import { spentNoRedrive } from "./drive-hold.ts";
 import { allowListOf } from "./provider-check.ts";
@@ -78,7 +79,7 @@ function conflictRedrivesAt(
 
 /** Whether a conflict stop of this pull request could still be re-driven automatically. */
 function conflictRedriveLeft(
-  state: Pick<ApplyState, "records" | "conflictRedrives">,
+  state: Pick<ApplyState, "records" | "conflictRedrives" | "conflictClaims">,
   repo: string,
   action: Pick<Action, "target">,
   head: string,
@@ -88,7 +89,14 @@ function conflictRedriveLeft(
   const pr = Number(action.target.replace("PR #", ""));
   // A target that names no pull request cannot be counted: the drive keeps its conflict phase.
   if (!Number.isSafeInteger(pr)) return false;
-  return conflictRedrivesAt(state.records, repo, pr, head) < allowed;
+  const shared = state.conflictClaims?.get(repo);
+  // Another host's claims that did not read leave its re-drives uncounted: the drive keeps its conflict phase.
+  const theirs =
+    shared === undefined
+      ? 0
+      : foreignRedrivesAt(shared.claims.get(pr), shared.host, head);
+  if (theirs === null) return false;
+  return conflictRedrivesAt(state.records, repo, pr, head) + theirs < allowed;
 }
 
 /** The record field that skips the drive's conflict resolution, or none. */
@@ -101,6 +109,7 @@ export function conflictHandoff(
     | "allowedProviders"
     | "records"
     | "conflictRedrives"
+    | "conflictClaims"
   >,
   repo: string,
   action: Pick<Action, "redrive" | "takeover" | "target">,

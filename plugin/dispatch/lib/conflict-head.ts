@@ -17,7 +17,7 @@
  */
 import type { StaleCause } from "./types.ts";
 
-const PAIR = /^head (\S+), base \S+$/;
+const PAIR = /^head (\S+), (?:base \S+|parked on a conflict)$/;
 
 /** The start every pair change at `head` shares, whatever its base. */
 function headPrefix(head: string): string {
@@ -26,7 +26,7 @@ function headPrefix(head: string): string {
 
 /**
  * The head a stop's re-drives are counted at across every base: a stop on a
- * conflict, keyed on a pair, whose pull request the forge still reports
+ * conflict, keyed on a pair or on a park at a head, whose pull request the forge still reports
  * conflicting; `null` for any other stop, which counts at its change alone.
  */
 export function conflictHead(
@@ -44,7 +44,12 @@ export function redroveAtHead(
   head: string,
 ): boolean {
   const prefix = headPrefix(head);
-  return conflictStop && changes.some((c) => c.startsWith(prefix));
+  return (
+    conflictStop &&
+    changes.some(
+      (c) => c.startsWith(prefix) || c === `head ${head}, parked on a conflict`,
+    )
+  );
 }
 
 /**

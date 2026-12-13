@@ -212,6 +212,8 @@ export async function actObserved(
     repo.slug,
     redriveAllowanceOf(section, context.options.machine).conflict,
   );
+  apply.conflictClaims ??= new Map();
+  apply.conflictClaims.set(repo.slug, { claims, host: ctx.host });
   // A steward resume can launch a pickup before the ordinary pickup stage, so
   // it meets the same unreadable-serialization boundary; its other records
   // (follow-ups, needs, facets, causes, re-arms) do not launch pickups.

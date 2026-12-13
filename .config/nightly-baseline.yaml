@@ -121,7 +121,6 @@ groups:
         - "a parked drive whose pull request conflicts with its base > stays parked while the forge reports it mergeable or is still computing"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > re-drives a converged conflict once at its head, then tells a person however its base moves"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > launches nothing more when only the base moves while it still conflicts, and makes a new attempt when the head moves"
-        - "jig dispatch --apply re-drives a drive that stopped on a conflict > makes a new attempt when a base that moved clears the conflict"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > reads another exit of a re-drive as the table says for that exit"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > tells a person once when its own re-drive stops 9 at the same change, and launches nothing more"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > tells a person when its re-drive ended without a stop of its own, the ledger still stopped 9"

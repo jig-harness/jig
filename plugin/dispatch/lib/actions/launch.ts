@@ -30,6 +30,7 @@ import {
   keepsTakeoverAccount,
   waitsForRearmSlot,
 } from "./admission.ts";
+import type { DriveClaims } from "../shared-launches.ts";
 import type { HostDrivers } from "../host-drivers.ts";
 import {
   isInteractive,
@@ -147,6 +148,8 @@ export interface ApplyState {
   allowedProviders?: Map<string, string[] | null>;
   /** Each repository's conflict re-drives per change as this host caps them (`redrive-config.ts`), by slug; a slug it lacks allows the default one. */
   conflictRedrives?: Map<string, number>;
+  /** Each repository's other hosts' launch claims and this host's name, by slug, which the conflict handoff counts beside this host's records; a slug it lacks has none to count. */
+  conflictClaims?: Map<string, { claims: DriveClaims; host: string }>;
   /** How the tick gives up its act lock around a slow runtime call (`act-yield.ts`); absent: every call runs under it. */
   actYield?: ActYield;
   /** The launch admitted on an account whose record is not yet written, which a reservation holds while its workspace opens. */
