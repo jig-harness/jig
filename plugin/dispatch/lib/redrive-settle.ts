@@ -7,6 +7,7 @@
  * launch records settle them in `actions/drive-hold.ts`, another host's
  * launch claims in `shared-launches.ts`, both in these words.
  */
+import { conflictHead } from "./conflict-head.ts";
 import { conflictNote } from "./sources/ledger-probe.ts";
 import type { DrivenPr, StaleCause } from "./types.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
@@ -26,10 +27,13 @@ export function settlesWithPerson(stale: StaleCause | undefined): boolean {
 
 /** Why a ledger re-driven once at its change is now a person's: what stopped it, `by` the re-drive and how that ended, and until when. */
 export function settledWhy(pr: DrivenPr, by: string): string {
+  // A conflict still standing counts at its head across every base (`conflict-head.ts`).
   const until =
-    pr.stale?.conflictStop === true
-      ? "its head or its base moves"
-      : "its head moves";
+    conflictHead(pr.stale, pr.evidence.mergeable) !== null
+      ? "its head moves or it no longer conflicts with its base"
+      : pr.stale?.conflictStop === true
+        ? "its head or its base moves"
+        : "its head moves";
   const kind = pr.stale?.mechanicalStop;
   const readFailure = kind === "check-runs" || kind === "probe-read";
   const detail =

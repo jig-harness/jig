@@ -76,6 +76,7 @@ import {
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { settledWhy, settlesWithPerson } from "../redrive-settle.ts";
 import { redrivesAllowed } from "../redrive-config.ts";
+import { conflictHead, countsAgainst } from "../conflict-head.ts";
 import type { DrivenPr } from "../types.ts";
 import { currentMs, isoFromMs, parseMs } from "../../../shared/time.ts";
 import {
@@ -333,14 +334,20 @@ function armed(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
   };
 }
 
-/** This machine's launches that re-drove a stale ledger for the change it shows now, oldest first. */
+/** This machine's launches that re-drove a stale ledger for the change it shows now, oldest first; a conflict still standing counts at its head across every base (`conflict-head.ts`). */
 function redrivesOf(pr: DrivenPr, mine: ReadRecord[]): ReadRecord[] {
   const stale = pr.class === "stale" ? pr.stale : undefined;
   if (stale === undefined) return [];
+  const head = conflictHead(stale, pr.evidence.mergeable);
   return mine.filter(
     (r) =>
       r.record.redrive != null &&
-      redrivenChanges(r.record.redrive).includes(stale.change),
+      countsAgainst(
+        redrivenChanges(r.record.redrive),
+        r.record.redrive.conflictStop === true,
+        stale,
+        head,
+      ),
   );
 }
 

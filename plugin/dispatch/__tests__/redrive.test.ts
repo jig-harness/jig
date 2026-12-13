@@ -140,7 +140,7 @@ describe("jig dispatch --apply re-drives a stale converged pull request", () => 
     expect(terminalCreates(w)).toEqual([]);
   });
 
-  it.each(["head", "conflict-head", "conflict-base"])(
+  it.each(["head", "conflict-head"])(
     "re-drives after a second-driver refusal when %s moves",
     async (change) => {
       const mergeable = change === "head" ? "MERGEABLE" : "CONFLICTING";
@@ -149,17 +149,32 @@ describe("jig dispatch --apply re-drives a stale converged pull request", () => 
       await redrive(w);
       expect(launches(await tick(w))).toEqual([]);
 
-      if (change === "conflict-base") w.setBaseHead("d".repeat(40));
-      else
-        w.setPrs("open", [
-          openPr(7, HEAD, { headRefOid: "e".repeat(40), mergeable }),
-        ]);
+      w.setPrs("open", [
+        openPr(7, HEAD, { headRefOid: "e".repeat(40), mergeable }),
+      ]);
 
       await redrive(w);
       expect(launches(await tick(w))).toEqual([]);
     },
     90_000,
   );
+
+  it("launches no re-drive of a conflict whose re-drive was refused when only its base moves", async () => {
+    const w = fixture({ headRefOid: MOVED, mergeable: "CONFLICTING" });
+    writeFileSync(join(w.dir, "drive-exit"), "11");
+    const record = await redrive(w);
+    expect(launches(await tick(w))).toEqual([]);
+
+    w.setBaseHead("d".repeat(40));
+    const moved = await tick(w);
+    expect(launches(moved)).toEqual([]);
+    expect(moved.repos[0]?.quiet).toContainEqual({
+      target: "PR #7",
+      class: "refused",
+      why: `launch record ${record} ended 11, drive.ts's refusal, on these same ledger facts; it is not launched again until they change`,
+    });
+    expect(terminalCreates(w)).toHaveLength(1);
+  }, 90_000);
 
   it("reports, never relaunches, a re-drive drive.ts refused on the same facts", async () => {
     const w = fixture({ mergeable: "CONFLICTING" });

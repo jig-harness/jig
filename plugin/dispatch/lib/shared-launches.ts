@@ -71,6 +71,7 @@ import {
   spentWords,
 } from "./actions/drive-hold.ts";
 import { redrivesAllowed } from "./redrive-config.ts";
+import { conflictHead, countsAgainst } from "./conflict-head.ts";
 import type { LaunchClaimer } from "./actions/launch.ts";
 import type { FollowupOutcome } from "./followup-outcomes.ts";
 import { retriedDeath, retryableFollowup } from "./session-startup.ts";
@@ -324,16 +325,24 @@ function armedOrRedriven(
           why: `${claimWords(armed)} armed it at this head; it is not armed again until its head moves`,
         };
   }
-  const change = pr.class === "stale" ? pr.stale?.change : undefined;
-  if (change === undefined || pr.stale === undefined) return null;
-  const made = theirs.filter((c) => changesOf(c.says.value).includes(change));
+  const stale = pr.class === "stale" ? pr.stale : undefined;
+  if (stale === undefined) return null;
+  const head = conflictHead(stale, pr.evidence.mergeable);
+  const made = theirs.filter((c) =>
+    countsAgainst(
+      changesOf(c.says.value),
+      c.says.value.conflictStop,
+      stale,
+      head,
+    ),
+  );
   const done = made.at(-1);
-  return done === undefined || made.length < redrivesAllowed(pr.stale)
+  return done === undefined || made.length < redrivesAllowed(stale)
     ? null
     : {
         kind: "redriven",
         claim: done,
-        why: `stale (${pr.stale.cause}), and ${claimWords(done)} already re-drove it for this change${spentWords(made.length)}; it is not launched again until its head or its mergeability changes`,
+        why: `stale (${stale.cause}), and ${claimWords(done)} already re-drove it for this change${spentWords(made.length)}; it is not launched again until its head or its mergeability changes`,
       };
 }
 

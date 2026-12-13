@@ -12,27 +12,29 @@ import {
   ownRedrives,
   settledConflict,
 } from "./actions/drive-hold.ts";
+import { conflictHead, countsAgainst } from "./conflict-head.ts";
 import { endedOnLimit } from "./forge-limit-redrive.ts";
 import type { ReadRecord } from "./launches.ts";
 import { redriveKind, redrivesAllowed } from "./redrive-config.ts";
 import { type DriveClaims, foreignHold } from "./shared-launches.ts";
 import type { DrivenPr } from "./types.ts";
 
-/** How many times another host re-drove a stale ledger for the change it shows now; a launch the forge's limit stopped spent none. */
+/** How many times another host re-drove a stale ledger for the change it shows now (a conflict still standing at its head, across every base); a launch the forge's limit stopped spent none. */
 function foreignRedrives(
   pr: DrivenPr,
   claims: DriveClaims,
   host: string,
 ): number {
   const read = claims.get(pr.number);
-  const change = pr.stale?.change;
-  if (read === undefined || !read.ok || change === undefined) return 0;
+  const stale = pr.stale;
+  if (read === undefined || !read.ok || stale === undefined) return 0;
+  const head = conflictHead(stale, pr.evidence.mergeable);
   return winners(read.value).filter((c) => {
     const says = c.says.value;
     return (
       says.host !== host &&
       !(says.end?.state === "ended" && endedOnLimit(says.end.exit)) &&
-      changesOf(says).includes(change)
+      countsAgainst(changesOf(says), says.conflictStop, stale, head)
     );
   }).length;
 }

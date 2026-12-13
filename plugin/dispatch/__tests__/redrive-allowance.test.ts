@@ -22,6 +22,8 @@ import {
 import { dispatchSection } from "../lib/section.ts";
 import { classifyLedger, type PrFacts } from "../lib/sources/ledgers.ts";
 import { settleOwnDrives } from "../lib/tick-shared.ts";
+import { conflictHandoff } from "../lib/actions/drive-escalation.ts";
+import { mixed, rearm, state } from "./account-fixtures.ts";
 import type { DrivenPr } from "../lib/types.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
@@ -167,7 +169,7 @@ function redrove(pr: DrivenPr, exit: number, n: number): ReadRecord {
 }
 
 /** Another host's ended re-drive claim on PR #7 for `change`. */
-function claim(change: string): SharedClaim {
+function claim(change: string, conflictStop = false): SharedClaim {
   const at = new Date(NOW - 60_000).toISOString();
   return {
     id: 1,
@@ -188,7 +190,7 @@ function claim(change: string): SharedClaim {
         owner: true,
         facts: "generation 1",
         change,
-        conflictStop: false,
+        conflictStop,
         end: { state: "ended", at, exit: null, outcome: null },
         legacy: false,
       },
@@ -274,6 +276,87 @@ describe("the re-drives allowed per change", () => {
     expect(
       withRedrives([deadline], allow({ stalled: 0, conflict: 0, ci: 0 })),
     ).toEqual([deadline]);
+  });
+});
+
+describe("a stop on a conflict that still stands, counted at its head across every base", () => {
+  const OLD_BASE = "e".repeat(40);
+  const conflicting = (base: string, mergeable = "CONFLICTING") =>
+    drive(9, { head: HEAD, mergeable, base: { oid: base } });
+  // This host re-drove it once at its head, when its base branch stood at OLD_BASE.
+  const earlier = () => [redrove(conflicting(OLD_BASE), 9, 1)];
+
+  it("is a person's once the allowance is spent at its head, however its base moved since", () => {
+    const pr = conflicting(BASE);
+    expect(pr.stale?.change).toBe(`head ${HEAD}, base ${BASE}`);
+    const spent = settled(pr, earlier(), allow({}));
+    expect(spent?.class).toBe("needs-person");
+    expect(spent?.why).toContain(
+      "only a person settles it until its head moves or it no longer conflicts with its base",
+    );
+    // A larger allowance still re-drives it at the new base.
+    expect(settled(pr, earlier(), allow({ conflict: 2 }))?.class).toBe("stale");
+  });
+
+  it("counts another host's re-drive at its head and an earlier base, and both hosts' together", () => {
+    const pr = conflicting(BASE);
+    const theirs = claim(`head ${HEAD}, base ${OLD_BASE}`, true);
+    expect(settled(pr, [], allow({}), [theirs])?.class).toBe("needs-person");
+    const twice = allow({ conflict: 2 });
+    expect(settled(pr, [], twice, [theirs])?.class).toBe("stale");
+    expect(settled(pr, earlier(), twice, [theirs])?.class).toBe("needs-person");
+  });
+
+  it("is re-driven again when its head moves", () => {
+    const moved = drive(9, {
+      head: "b".repeat(40),
+      mergeable: "CONFLICTING",
+      base: { oid: BASE },
+    });
+    expect(settled(moved, earlier(), allow({}))?.class).toBe("stale");
+  });
+
+  it("is re-driven again once the forge no longer reports it conflicting at the new base", () => {
+    const cleared = conflicting(BASE, "MERGEABLE");
+    expect(cleared.class).toBe("stale");
+    expect(settled(cleared, earlier(), allow({}))?.class).toBe("stale");
+    // At the pair it was re-driven at, it is still a person's.
+    const same = conflicting(OLD_BASE, "MERGEABLE");
+    expect(settled(same, earlier(), allow({}))?.class).toBe("needs-person");
+  });
+
+  it("launches a person's rearm request, the allowance spent", () => {
+    const pr = conflicting(BASE);
+    const asked: DrivenPr = {
+      ...pr,
+      evidence: { ...pr.evidence, rearm: true, rearmRequestId: 41 },
+    };
+    expect(settled(asked, earlier(), allow({}))?.class).toBe("stale");
+  });
+
+  it("agrees with the conflict handoff: the allowance it spends at a head is the one the handoff counts", () => {
+    const tick = (conflict: number) => ({
+      ...state(mixed(), earlier()),
+      conflictRedrives: new Map([[SLUG, conflict]]),
+    });
+    const handoff = (conflict: number) =>
+      conflictHandoff(
+        tick(conflict),
+        SLUG,
+        rearm(),
+        tick(conflict).table.find((t) => t.account.name === "slow") ??
+          tick(conflict).table[0]!,
+        { head: HEAD, env: {} },
+      );
+    const pr = conflicting(BASE);
+    // Spent: the handoff keeps the drive's own conflict phase, and its stop would go to a person.
+    expect(handoff(1)).toEqual({});
+    expect(settled(pr, earlier(), allow({ conflict: 1 }))?.class).toBe(
+      "needs-person",
+    );
+    // Not spent: the handoff stops the drive for a re-drive, which the tick launches.
+    expect(handoff(2)).toEqual({ escalateConflicts: true });
+    expect(settled(pr, earlier(), allow({ conflict: 2 }))?.class).toBe("stale");
   });
 });
 

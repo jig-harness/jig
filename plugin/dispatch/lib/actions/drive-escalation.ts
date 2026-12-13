@@ -29,6 +29,7 @@ import type { Slots } from "../accounts.ts";
 import { isDrive } from "../launch-kind.ts";
 import { type ReadRecord, redrivenChanges } from "../launches.ts";
 import { DEFAULT_REDRIVES } from "../redrive-config.ts";
+import { redroveAtHead } from "../conflict-head.ts";
 import { hasNonEscalatingSeat } from "../repair-routing.ts";
 import type { Action } from "../types.ts";
 import { redriveOf } from "./admission.ts";
@@ -58,15 +59,18 @@ function conflictRedrivesAt(
   pr: number,
   head: string,
 ): number {
-  const prefix = `head ${head}, base `;
   return records.filter((r) => {
     const redrive = r.record.redrive;
     return (
       isDrive(r.record) &&
       r.record.repo === repo &&
       r.record.pr === pr &&
-      redrive?.conflictStop === true &&
-      redrivenChanges(redrive).some((c) => c.startsWith(prefix)) &&
+      redrive != null &&
+      redroveAtHead(
+        redrivenChanges(redrive),
+        redrive.conflictStop === true,
+        head,
+      ) &&
       !spentNoRedrive(r)
     );
   }).length;

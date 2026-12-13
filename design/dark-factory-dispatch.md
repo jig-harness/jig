@@ -954,12 +954,16 @@ a base head that does not read, leaves it unplaced for that tick.
 
 A person is told only once this machine's re-drive of that change leaves the
 ledger stopped `9`, whether the re-drive stopped so itself or ended without
-writing a stop of its own (a refusal at its attach, a crash), since nothing
-else drives the pull request until its head or its base moves. Any other exit
-it stops on reads as that exit's row says. A stuck conflict therefore costs one
-launch per base move, and the base moving is what makes it a new attempt, so
-there is no loop: a re-drive that changes nothing leaves the change as it was,
-and a change is never re-driven twice. A converged drive's re-drive is keyed on
+writing a stop of its own (a refusal at its attach, a crash). While the forge
+still reports the pull request conflicting, its re-drives are counted at its
+head across every base (`conflict-head.ts`), here, in another host's claims and
+in the conflict handoff alike: on a busy base branch every merge moves the
+base, and a conflict a re-drive could not settle would otherwise be re-driven
+after each one. So nothing else drives it until its head moves, the forge no
+longer reports it conflicting (a base that moved past the conflict), or a
+person's rearm request asks for one more drive. Any other exit it stops on
+reads as that exit's row says. A stuck conflict therefore costs the re-drives
+the repository allows at its head and no more. A converged drive's re-drive is keyed on
 its head and whether it conflicts, so one that stops `9` gets one more attempt
 under this key: at most one launch more. The serialized areas' holds and a
 person's `hold` label keep a re-drive off as they keep any re-arm, and a person's
