@@ -171,6 +171,16 @@ function writeClaudeSession(
   }
 }
 
+function writeClaudeSessionWithSubagent(
+  configDir: string,
+  sessionModel: string | null,
+  subagent: NonNullable<
+    NonNullable<Parameters<typeof writeClaudeSession>[1]>["subagents"]
+  >[number],
+): void {
+  writeClaudeSession(configDir, { sessionModel, subagents: [subagent] });
+}
+
 function writeCodexRollout(
   configDir: string,
   dayOffset: number,
@@ -189,6 +199,40 @@ function writeCodexRollout(
   );
   writeFileSync(file, `${records.map((r) => JSON.stringify(r)).join("\n")}\n`);
   return file;
+}
+
+function parentRolloutRecords(
+  baseMs: number,
+  inputTokens: number,
+  cachedInputTokens: number,
+  outputTokens: number,
+): object[] {
+  return [
+    {
+      timestamp: isoFromMs(baseMs),
+      type: "session_meta",
+      payload: { id: CODEX_PARENT, cwd: "/work/tree" },
+    },
+    {
+      timestamp: isoFromMs(baseMs + 1000),
+      type: "turn_context",
+      payload: { model: "gpt-6.2-parent" },
+    },
+    {
+      timestamp: isoFromMs(baseMs + 2000),
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: {
+            input_tokens: inputTokens,
+            cached_input_tokens: cachedInputTokens,
+            output_tokens: outputTokens,
+          },
+        },
+      },
+    },
+  ];
 }
 
 describe("plugin release and skill variant on pass_usage", () => {
@@ -222,18 +266,13 @@ describe("plugin release and skill variant on pass_usage", () => {
 describe("assigned route vs ran-on session model", () => {
   it("records assigned route fields beside the pass's own session model, ignoring subagent models", () => {
     const configDir = temp("pass-telemetry-route-");
-    writeClaudeSession(configDir, {
-      sessionModel: "claude-sonnet-4-6",
-      subagents: [
-        {
-          id: "impl",
-          role: "Backend Agent",
-          model: "claude-opus-4-6",
-          // Larger output than the main session so a naive whole-launch mainModel would pick the subagent's model.
-          input: 100_000,
-          output: 50_000,
-        },
-      ],
+    writeClaudeSessionWithSubagent(configDir, "claude-sonnet-4-6", {
+      id: "impl",
+      role: "Backend Agent",
+      model: "claude-opus-4-6",
+      // Larger output than the main session so a naive whole-launch mainModel would pick the subagent's model.
+      input: 100_000,
+      output: 50_000,
     });
     const root = temp("pass-telemetry-state-");
     const record = baseLaunch({
@@ -260,17 +299,12 @@ describe("assigned route vs ran-on session model", () => {
 
   it("keeps the ran-on model null when the session transcript names no model, never copying the route or ran.model", () => {
     const configDir = temp("pass-telemetry-nomodel-");
-    writeClaudeSession(configDir, {
-      sessionModel: null,
-      subagents: [
-        {
-          id: "sub1",
-          role: "reviewer",
-          model: "claude-haiku-4-5",
-          input: 500,
-          output: 100,
-        },
-      ],
+    writeClaudeSessionWithSubagent(configDir, null, {
+      id: "sub1",
+      role: "reviewer",
+      model: "claude-haiku-4-5",
+      input: 500,
+      output: 100,
     });
     const root = temp("pass-telemetry-state-");
     const record = baseLaunch({
@@ -458,32 +492,7 @@ describe("Codex subagent spend by role", () => {
       configDir,
       0,
       CODEX_PARENT,
-      [
-        {
-          timestamp: isoFromMs(baseMs),
-          type: "session_meta",
-          payload: { id: CODEX_PARENT, cwd: "/work/tree" },
-        },
-        {
-          timestamp: isoFromMs(baseMs + 1000),
-          type: "turn_context",
-          payload: { model: "gpt-6.2-parent" },
-        },
-        {
-          timestamp: isoFromMs(baseMs + 2000),
-          type: "event_msg",
-          payload: {
-            type: "token_count",
-            info: {
-              total_token_usage: {
-                input_tokens: 1000,
-                cached_input_tokens: 400,
-                output_tokens: 200,
-              },
-            },
-          },
-        },
-      ],
+      parentRolloutRecords(baseMs, 1000, 400, 200),
       baseMs,
     );
 
@@ -679,32 +688,7 @@ describe("Codex subagent spend by role", () => {
       configDir,
       0,
       CODEX_PARENT,
-      [
-        {
-          timestamp: isoFromMs(baseMs),
-          type: "session_meta",
-          payload: { id: CODEX_PARENT, cwd: "/work/tree" },
-        },
-        {
-          timestamp: isoFromMs(baseMs + 1000),
-          type: "turn_context",
-          payload: { model: "gpt-6.2-parent" },
-        },
-        {
-          timestamp: isoFromMs(baseMs + 2000),
-          type: "event_msg",
-          payload: {
-            type: "token_count",
-            info: {
-              total_token_usage: {
-                input_tokens: 100,
-                cached_input_tokens: 0,
-                output_tokens: 10,
-              },
-            },
-          },
-        },
-      ],
+      parentRolloutRecords(baseMs, 100, 0, 10),
       baseMs,
     );
 
