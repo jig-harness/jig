@@ -72,10 +72,11 @@
  * unreadable record, report or feedback file, or a record edit that would not
  * check.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs as parseOptions } from "node:util";
 import { consumerRoot } from "../../../shared/consumer.ts";
+import { formatJson, isPrettyJson } from "../../../shared/json-out.ts";
 import {
   gaps,
   loadProfiles,
@@ -124,15 +125,18 @@ import {
 } from "./lib/record.ts";
 import { hasCommit, isDate, run, today } from "./lib/repo.ts";
 import { loadSchema } from "./lib/schema.ts";
+import { sliceDraftForSurveys, sliceDraftText } from "./lib/slice.ts";
 
 const USAGE = `usage:
   record.ts check [<record>]
-  record.ts compare <prior> <current> [--json] [--date YYYY-MM-DD]
+  record.ts compare <prior> <current> [--json] [--pretty] [--date YYYY-MM-DD]
   record.ts summary [<record>] [--profile <id> [--conditions M12,M3]]
   record.ts portfolio <name>=<record> ...
   record.ts fill <draft> <answers> [--into <file>]
   record.ts merge <draft> <partial>... [--into <file>]
-  record.ts apply-feedback <feedback-file|-> --report <source.json> [<record>] [--dry-run] [--json] [--date YYYY-MM-DD]`;
+  record.ts slice <draft> --modules M0,M4 [--into <file>]
+  record.ts slice <draft> --surveys <dir> [--json] [--pretty]
+  record.ts apply-feedback <feedback-file|-> --report <source.json> [<record>] [--dry-run] [--json] [--pretty] [--date YYYY-MM-DD]`;
 
 function read(path: string): AuditRecord {
   return parseRecord(readFileSync(path, "utf8"), path);
@@ -196,6 +200,7 @@ function checkVerdict(
 interface Invocation {
   positional: string[];
   json: boolean;
+  pretty: boolean;
   dryRun: boolean;
   date: string;
   /** The report source `--report` names. */
@@ -203,7 +208,11 @@ interface Invocation {
   /** The profile `--profile` names, and the conditions `--conditions` lists. */
   profile: string | undefined;
   conditions: string[] | undefined;
-  /** Where `--into` writes a filled draft. */
+  /** Module list for `slice --modules`. */
+  sliceModules: string[] | undefined;
+  /** Directory for `slice --surveys`. */
+  surveys: string | undefined;
+  /** Where `--into` writes a filled or sliced draft. */
   into: string | undefined;
   modules: Module[];
   profiles: Profiles;
@@ -248,9 +257,7 @@ function compareCommand(inv: Invocation): number {
   }
   const result = compare(prior, current, inv.modules, loadSchema(), inv.date);
   console.log(
-    inv.json
-      ? JSON.stringify(result, null, 2)
-      : renderComparison(result, prior),
+    inv.json ? formatJson(result, inv.pretty) : renderComparison(result, prior),
   );
   return 0;
 }
@@ -525,10 +532,80 @@ function applyFeedbackCommand(inv: Invocation): number {
   }
   console.log(
     inv.json
-      ? JSON.stringify(plan, null, 2)
+      ? formatJson(plan, inv.pretty)
       : renderPlan(plan, { record: recordPath, dryRun: inv.dryRun }),
   );
   return 0;
+}
+
+function sliceSurveysCommand(
+  inv: Invocation,
+  draftPath: string,
+  dir: string,
+): number {
+  mkdirSync(dir, { recursive: true });
+  const written = sliceDraftForSurveys(
+    readFileSync(draftPath, "utf8"),
+    draftPath,
+  ).map((s) => {
+    const path = join(dir, s.file);
+    writeFileSync(path, s.text);
+    return {
+      id: s.id,
+      path,
+      prompt: s.prompt,
+      modules: s.modules,
+      criteria: s.criteria,
+      unscored: s.unscored,
+      bytes: s.bytes,
+    };
+  });
+  if (inv.json)
+    console.log(formatJson({ draft: draftPath, slices: written }, inv.pretty));
+  else
+    for (const s of written)
+      console.log(
+        `${s.id}: ${s.path} (${s.modules.join(",")}; ${s.criteria} criteria, ${s.unscored} unscored, ${s.bytes} bytes)`,
+      );
+  return 0;
+}
+
+function sliceModulesCommand(
+  inv: Invocation,
+  draftPath: string,
+  modules: readonly string[],
+): number {
+  if (modules.length === 0)
+    return inv.usage("--modules must name at least one module (e.g. M0,M4)");
+  const known = new Set(inv.modules.map((m) => m.module));
+  const unknown = modules.filter((m) => !known.has(m));
+  if (unknown.length > 0)
+    return inv.usage(`unknown module(s): ${unknown.join(", ")}`);
+  const text = sliceDraftText(
+    readFileSync(draftPath, "utf8"),
+    modules,
+    draftPath,
+  );
+  if (inv.into !== undefined) {
+    writeFileSync(inv.into, text);
+    console.log(
+      `sliced ${modules.join(",")} into ${inv.into} (${Buffer.byteLength(text, "utf8")} bytes)`,
+    );
+  } else process.stdout.write(text);
+  return 0;
+}
+
+function sliceCommand(inv: Invocation): number {
+  if (inv.positional.length !== 1)
+    return inv.usage("slice takes one draft record");
+  const draftPath = inv.positional[0] as string;
+  if ((inv.sliceModules === undefined) === (inv.surveys === undefined))
+    return inv.usage(
+      "slice requires either --modules M0,... or --surveys <dir>",
+    );
+  return inv.surveys !== undefined
+    ? sliceSurveysCommand(inv, draftPath, inv.surveys)
+    : sliceModulesCommand(inv, draftPath, inv.sliceModules ?? []);
 }
 
 const COMMANDS = new Map<string, (inv: Invocation) => number>([
@@ -539,15 +616,19 @@ const COMMANDS = new Map<string, (inv: Invocation) => number>([
   ["apply-feedback", applyFeedbackCommand],
   ["fill", fillCommand],
   ["merge", mergeCommand],
+  ["slice", sliceCommand],
 ]);
 
 const OPTIONS = {
   json: { type: "boolean" },
+  pretty: { type: "boolean" },
   "dry-run": { type: "boolean" },
   date: { type: "string" },
   report: { type: "string" },
   profile: { type: "string" },
   conditions: { type: "string" },
+  modules: { type: "string" },
+  surveys: { type: "string" },
   into: { type: "string" },
 } as const;
 
@@ -564,6 +645,7 @@ function readOptions(rest: string[]) {
   if (repeated) throw new Error(`${repeated} given twice`);
   return {
     json: values.json === true,
+    pretty: values.pretty === true || isPrettyJson([]),
     dryRun: values["dry-run"] === true,
     date: values.date,
     report: values.report,
@@ -572,6 +654,11 @@ function readOptions(rest: string[]) {
       ?.split(",")
       .map((m) => m.trim())
       .filter(Boolean),
+    sliceModules: values.modules
+      ?.split(",")
+      .map((m) => m.trim())
+      .filter(Boolean),
+    surveys: values.surveys,
     into: values.into,
     positional: positionals,
   };

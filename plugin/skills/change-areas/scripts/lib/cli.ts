@@ -13,6 +13,7 @@
  */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { isPrettyJson } from "../../../../shared/json-out.ts";
 import { Defect } from "../../../../shared/errors.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import {
@@ -128,6 +129,8 @@ interface Args {
   outputGha?: string;
   /** With `--format json`: no validation plan (`validation: null`). */
   noValidation?: boolean;
+  /** With `--format json`: indent JSON output. */
+  pretty?: boolean;
   areaPaths?: string;
   catalog?: string;
   help?: boolean;
@@ -195,6 +198,9 @@ const SWITCHES: Record<string, (args: Args) => void> = {
   },
   "--no-validation": (a) => {
     a.noValidation = true;
+  },
+  "--pretty": (a) => {
+    a.pretty = true;
   },
   "-h": (a) => {
     a.help = true;
@@ -281,6 +287,7 @@ const HELP = [
   "  --output <path>        Write to a file (default: stdout; gha appends to $GITHUB_OUTPUT when set)",
   "  --output-gha [path]    With json: also append the GitHub outputs to <path> (default: $GITHUB_OUTPUT)",
   "  --no-validation        With json: plan no validation (validation: null), for a catalog read only to classify or route reviews",
+  "  --pretty               With json: indent JSON output (default: compact)",
   "  --area-paths <area>    Print one area's paths, one per line",
   "  --catalog <path>       The catalog (default: drive.change_areas_catalog in the Jig configuration)",
 ].join("\n");
@@ -493,7 +500,12 @@ function eventOf(args: Args): GitEvent | undefined {
 /** Print the projection `--format` asks for. */
 function emit(args: Args, ctx: ResolutionContext, options: CliOptions): void {
   const gha = () => toGhaOutputs(ctx, options.ghaOutputs?.(ctx) ?? []);
-  const json = () => toJson(ctx, args.noValidation ? null : options.validation);
+  const json = () =>
+    toJson(
+      ctx,
+      args.noValidation ? null : options.validation,
+      args.pretty === true || (!args.output && isPrettyJson([])),
+    );
   const checklist = () => toPostDeployChecklist(ctx) || NO_ACTIONS;
   if (args.format === "gha")
     write(gha(), args.output ?? process.env.GITHUB_OUTPUT, true);

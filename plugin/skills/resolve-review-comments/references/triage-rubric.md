@@ -300,10 +300,18 @@ round's decision.
    history. Read it explicitly, before triaging:
 
    ```bash
-   bun "<skill-dir>/scripts/list-unresolved-threads.ts" [PR] --include-resolved --verify-authors
+   bun "<skill-dir>/scripts/list-unresolved-threads.ts" [PR] --resolved-summary --verify-authors
    ```
 
-   Each line carries `isResolved` plus the thread's comment bodies, so the
+   Start with `--resolved-summary --verify-authors` so resolved threads arrive
+   as compact index records (`path`, `line`, `outcome`,
+   `outcomeAuthorRepositoryWriter`, `confirmedHumanStarted`, `humanParticipated`,
+   `openingSummary`, `lastReplySummary`, `commentsTruncated`) without dumping
+   full multi-round bodies. Re-run with `--include-resolved --verify-authors`
+   only when a resolved thread on the same file/construct needs full prose to
+   confirm whether a fix would reverse an earlier decision.
+   Each line carries `isResolved` plus the outcome and preview (or full bodies
+   under `--include-resolved`), so the
    prior `**accepted**` reply and the construct it was about are both
    greppable — **unless `commentsTruncated` is `true`**, which is the same
    100-comment cap the unresolved path already fails closed on. A truncated
@@ -314,8 +322,9 @@ round's decision.
    a partial history is how a contradictory fix gets applied over an accepted
    one.
    Scope the check to the file/construct the new finding touches — not the
-   whole PR — and never pass `--include-resolved` on a counting path
-   (`await-round.ts` / `converge.ts` measure open work by line count).
+   whole PR — and never pass `--include-resolved` or `--resolved-summary` on a
+   counting path (`await-round.ts` / `converge.ts` measure open work by line
+   count).
 
    **Take the last trusted outcome on the thread, not any of them.** This
    skill requires a *new* token whenever an outcome changes, so a thread can

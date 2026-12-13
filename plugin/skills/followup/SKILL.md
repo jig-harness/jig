@@ -252,9 +252,14 @@ deferred thread resolves as soon as its reply posts, so include the
 resolved ones:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR> --include-resolved
+bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR> --resolved-summary
 bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/summary-findings.ts" <PR> --json
 ```
+
+`--resolved-summary` returns each resolved thread's `outcome`, `markers`, and
+one-line `lastReplySummary` without dumping full multi-round comment history
+(re-run with `--include-resolved` only if a `deferred` thread's follow-up issue
+key is not in `lastReplySummary` or `commentsTruncated` is `true`).
 
 A finding in the reviewer's summary has no thread: its answer is a comment
 on the pull request carrying a `drive-pr-addressed` marker; read the

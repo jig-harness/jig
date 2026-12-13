@@ -115,9 +115,11 @@ late-round minimal-diff rule on the fixes that do proceed. `--round` is read
 from `current-round.ts`, which reads this drive's own durable count, so the
 ladder arms on the PR's real depth rather than this pass's.
 
-**A person's thread binds the round.** Before fixing a bot's finding, read
-the threads on its file in which a person spoke, open or resolved (the
-`--include-resolved` stream of `list-unresolved-threads.ts`). A fix that
+**A person's thread binds the round.** Before fixing a bot's finding, check
+the threads on its file in which a person spoke, open or resolved (start with
+the `--resolved-summary` index of `list-unresolved-threads.ts` and read full
+bodies with `--include-resolved` only when a person's resolved thread sits on
+that file). A fix that
 would undo, narrow or contradict what the person asked for or settled is
 never an ordinary accept ([triage rubric § Guardrails](../../resolve-review-comments/references/triage-rubric.md#guardrails)):
 give the finding and the person's thread to the review arbiter, record its

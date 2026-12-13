@@ -15,6 +15,7 @@
  * cannot be made (a failed git call or classify command, a refused
  * configuration), 2 on a command line it cannot act on.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import {
   existsSync,
   lstatSync,
@@ -262,7 +263,7 @@ async function explain(o: Options, ctx: Ctx): Promise<number> {
     );
   process.stdout.write(
     o.json
-      ? `${JSON.stringify(explainJson(file, o.includeVendored, ctx.runners.unreadable), null, 2)}\n`
+      ? `${formatJson(explainJson(file, o.includeVendored, ctx.runners.unreadable))}\n`
       : explainText(file, o.includeVendored, ctx.runners.unreadable),
   );
   return 0;
@@ -330,7 +331,7 @@ async function run(o: Options): Promise<number> {
     process.stderr.write(`Scanning ${fmt(ctx.paths.length)} tracked files…\n`);
   const data = await reportData(o, ctx);
   if (o.mode === "json") {
-    process.stdout.write(`${JSON.stringify(jsonReport(data), null, 2)}\n`);
+    process.stdout.write(`${formatJson(jsonReport(data))}\n`);
     return 0;
   }
   if (o.mode === "html") return writeHtml(o, ctx, data);

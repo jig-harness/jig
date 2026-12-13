@@ -1,0 +1,149 @@
+/**
+ * Module-scoped slicing of an audit draft YAML so each parallel survey
+ * subagent receives only the criteria of its assigned modules, preserving the
+ * `# snapshot:` header, metadata, probe decisions, ceilings and prior comments
+ * so sliced drafts remain directly compatible with `record.ts fill` and
+ * `record.ts merge`.
+ */
+import { parseRecord } from "./record.ts";
+
+export interface SurveySliceSpec {
+  id: string;
+  file: string;
+  prompt: string;
+  modules: readonly string[];
+}
+
+/** The 4 canonical survey prompts and the modules each owns (`references/survey-prompts/`). */
+export const SURVEY_SLICES: readonly SurveySliceSpec[] = [
+  {
+    id: "01",
+    file: "survey-01.yaml",
+    prompt: "01-agent-scaffolding.md",
+    modules: ["M0"],
+  },
+  {
+    id: "02",
+    file: "survey-02.yaml",
+    prompt: "02-docs-governance.md",
+    modules: ["M4", "M5", "M6"],
+  },
+  {
+    id: "03",
+    file: "survey-03.yaml",
+    prompt: "03-automation-enforcement.md",
+    modules: ["M1", "M2", "M3", "M10", "M12", "M13", "M14", "M15", "M16"],
+  },
+  {
+    id: "04",
+    file: "survey-04.yaml",
+    prompt: "04-review-learning-loop.md",
+    modules: ["M7", "M8", "M9", "M11"],
+  },
+];
+
+const MODULE_COMMENT = /^\s+#\s+(M\d+)\b/;
+const CRITERION_KEY = /^ +["']?(M\d+)\/[a-z0-9-]+["']?\s*:/;
+const TOP_LEVEL_KEY = /^[A-Za-z_][\w-]*:/;
+
+function lineModuleId(line: string): string | null {
+  return (
+    MODULE_COMMENT.exec(line)?.[1] ?? CRITERION_KEY.exec(line)?.[1] ?? null
+  );
+}
+
+function sliceCriteriaSection(
+  lines: readonly string[],
+  start: number,
+  allowed: ReadonlySet<string>,
+): { kept: string[]; nextIndex: number } {
+  const kept: string[] = [];
+  let keepCurrent = false;
+  let i = start;
+  for (; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    if (TOP_LEVEL_KEY.test(line)) break;
+    const mod = lineModuleId(line);
+    if (mod !== null) keepCurrent = allowed.has(mod);
+    if (keepCurrent) kept.push(line);
+  }
+  return { kept, nextIndex: i };
+}
+
+function skipDeclinedSection(lines: readonly string[], start: number): number {
+  let i = start + 1;
+  while (i < lines.length && !TOP_LEVEL_KEY.test(lines[i] ?? "")) i++;
+  return i;
+}
+
+/**
+ * Slice a draft YAML string to keep only criteria belonging to `moduleIds`.
+ * Preserves top-level comments (`# snapshot:`), metadata, and per-criterion
+ * comments/ceilings so the slice parses as a valid partial draft for `merge`.
+ */
+export function sliceDraftText(
+  source: string,
+  moduleIds: readonly string[],
+  file: string,
+): string {
+  // Validate the source draft first so malformed inputs fail loudly.
+  parseRecord(source, file);
+  const allowed = new Set(moduleIds);
+  const lines = source.split("\n");
+  const criteriaAt = lines.findIndex((line) => /^criteria:\s*$/.test(line));
+  if (criteriaAt < 0) return source;
+
+  const { kept, nextIndex } = sliceCriteriaSection(
+    lines,
+    criteriaAt + 1,
+    allowed,
+  );
+  const out = [...lines.slice(0, criteriaAt + 1), ...kept];
+  let rest = nextIndex;
+  if (/^declined:/.test(lines[rest] ?? "")) {
+    out.push("declined: []");
+    rest = skipDeclinedSection(lines, rest);
+  }
+  out.push(...lines.slice(rest));
+
+  const sliced = `${out.join("\n").trimEnd()}\n`;
+  // Verify the sliced draft parses cleanly as a partial audit record.
+  parseRecord(sliced, file);
+  return sliced;
+}
+
+export interface SlicedSurvey {
+  id: string;
+  file: string;
+  prompt: string;
+  modules: readonly string[];
+  criteria: number;
+  unscored: number;
+  bytes: number;
+  text: string;
+}
+
+/** Slice `source` into one partial draft per canonical survey prompt. */
+export function sliceDraftForSurveys(
+  source: string,
+  file: string,
+): SlicedSurvey[] {
+  return SURVEY_SLICES.map((spec) => {
+    const text = sliceDraftText(source, spec.modules, file);
+    const parsed = parseRecord(text, `${file}:${spec.id}`);
+    let unscored = 0;
+    for (const entry of parsed.criteria.values()) {
+      if (entry.score === null) unscored++;
+    }
+    return {
+      id: spec.id,
+      file: spec.file,
+      prompt: spec.prompt,
+      modules: spec.modules,
+      criteria: parsed.criteria.size,
+      unscored,
+      bytes: Buffer.byteLength(text, "utf8"),
+      text,
+    };
+  });
+}

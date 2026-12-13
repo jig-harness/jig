@@ -264,6 +264,15 @@ function probeDriveRoot(): DriveRootProbe {
  * probe it once ahead of a remaining-budget computation the probe itself
  * should not be charged against.
  */
+function fingerprintOfSummaryEntry(entry: unknown): string | null {
+  if (typeof entry === "string") return entry;
+  const fp =
+    entry && typeof entry === "object"
+      ? (entry as { fingerprint?: unknown }).fingerprint
+      : undefined;
+  return typeof fp === "string" ? fp : null;
+}
+
 async function summaryOnlyFindings(
   pr: string,
   head: string,
@@ -300,9 +309,10 @@ async function summaryOnlyFindings(
     if (typeof parsed.total !== "number" || !Array.isArray(parsed.unaddressed))
       return { kind: "error" };
     const fps: string[] = [];
-    for (const f of parsed.unaddressed as Array<{ fingerprint?: unknown }>) {
-      if (typeof f?.fingerprint !== "string") return { kind: "error" };
-      fps.push(f.fingerprint);
+    for (const f of parsed.unaddressed as unknown[]) {
+      const fp = fingerprintOfSummaryEntry(f);
+      if (fp === null) return { kind: "error" };
+      fps.push(fp);
     }
     return { kind: "ok", unaddressed: fps };
   } catch {

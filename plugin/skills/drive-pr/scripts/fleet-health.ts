@@ -36,6 +36,7 @@
  *      report is still printed, with the gap named.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -954,9 +955,7 @@ async function main(): Promise<number> {
   }
   const { report, epicComments, unknownEpics } = result;
 
-  const text = args.json
-    ? `${JSON.stringify(report, null, 2)}\n`
-    : renderReport(report);
+  const text = args.json ? `${formatJson(report)}\n` : renderReport(report);
   if (args.out === null) process.stdout.write(text);
   else {
     mkdirSync(dirname(args.out), { recursive: true });

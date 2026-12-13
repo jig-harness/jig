@@ -50,6 +50,7 @@
  * that failed, or one cut at its bound): nothing was written, and a file at
  * `--out` stays as it was.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { fail, runMain } from "../../../shared/cli.ts";
 import {
   consumerRoot,
@@ -595,10 +596,10 @@ async function main(): Promise<number> {
     );
     console.log(
       options.json
-        ? JSON.stringify(proposal, null, 2)
+        ? formatJson(proposal)
         : renderProposal(proposal, range.label),
     );
-  } else if (options.json) console.log(JSON.stringify(report, null, 2));
+  } else if (options.json) console.log(formatJson(report));
   else console.log(renderReport(report, options.limit));
   return 0;
 }

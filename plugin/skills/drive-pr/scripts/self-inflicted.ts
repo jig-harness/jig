@@ -167,6 +167,7 @@ import {
   type LabelledRecord,
   severityOfRecord,
 } from "./lib/record-labels.ts";
+import { rebuildSummaryUnaddressed } from "./lib/summary-compact.ts";
 import { MARKER_SAFE_FINGERPRINT } from "./summary-findings.ts";
 import { currentMs } from "../../../shared/time.ts";
 
@@ -909,49 +910,20 @@ async function runSummaryReport(
     }
     byFingerprint.set(fp, f);
   }
-  const rawUnaddressed = (report as { unaddressed?: unknown }).unaddressed;
-  let unaddressed: unknown = rawUnaddressed;
-  // ABSENT is fine — a caller may hand us a report shape that carries no
-  // `unaddressed` at all. PRESENT BUT NOT AN ARRAY is a malformed document,
-  // and passing it through would emit an `unaddressed` carrying no
-  // `selfInflicted` while every other shape violation here exits 1 — making
-  // this function's own fail-closed promise false.
-  if (rawUnaddressed !== undefined && !Array.isArray(rawUnaddressed)) {
-    console.error(
-      "self-inflicted: --summary-report stdin has a non-array `unaddressed`",
-    );
+  const rebuilt = rebuildSummaryUnaddressed(
+    (report as { unaddressed?: unknown }).unaddressed,
+    byFingerprint,
+  );
+  if (!rebuilt.ok) {
+    console.error(rebuilt.error);
     return 1;
   }
-  if (Array.isArray(rawUnaddressed)) {
-    const rebuilt: unknown[] = [];
-    for (const u of rawUnaddressed) {
-      const fp =
-        typeof u === "object" && u !== null
-          ? (u as { fingerprint?: unknown }).fingerprint
-          : undefined;
-      // A non-string fingerprint is malformed on its own terms and must never
-      // be looked up at all — otherwise it could silently borrow whatever
-      // finding happens to sit under a coincidental Map key (e.g. two
-      // findings that both lack a fingerprint, above).
-      if (typeof fp !== "string") {
-        console.error(
-          `self-inflicted: --summary-report unaddressed entry has no usable fingerprint (${JSON.stringify(fp)})`,
-        );
-        return 1;
-      }
-      const match = byFingerprint.get(fp);
-      if (match === undefined) {
-        console.error(
-          `self-inflicted: --summary-report unaddressed entry ${fp} is not in findings`,
-        );
-        return 1;
-      }
-      rebuilt.push(match);
-    }
-    unaddressed = rebuilt;
-  }
   console.log(
-    JSON.stringify({ ...(report as object), findings: labelled, unaddressed }),
+    JSON.stringify({
+      ...(report as object),
+      findings: labelled,
+      unaddressed: rebuilt.value,
+    }),
   );
   return 0;
 }

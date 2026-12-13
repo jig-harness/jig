@@ -14,8 +14,9 @@
 > You are given two files. `fit.json` holds the facts the audit already read
 > from the repository host and the checkout (integration branch, branch
 > protection, required checks, contributors, deploy signals): use them and do
-> not query the host again for them. The draft record lists every criterion
-> with its pass bar; a criterion it already scores (a probe decided it, or the
+> not query the host again for them. Your survey's draft slice (from
+> `record.ts`’s `slice` operation, or the full draft) lists each criterion of your
+> modules with its pass bar; a criterion it already scores (a probe decided it, or the
 > audit left it `not-examined` beyond the profile's target) needs no answer
 > from you. An unscored criterion commented `# probe capped: …; at most
 > advisory` lacks what a higher rung needs (usually CI): score what you

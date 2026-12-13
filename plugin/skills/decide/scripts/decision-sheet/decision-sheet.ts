@@ -16,6 +16,7 @@
  * freshness check failed, a cited file changed since `verifiedAt.commit`, or a
  * cited path does not exist at that commit (nothing written).
  */
+import { formatJson } from "../../../../shared/json-out.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sheetAttachmentTitle } from "./attachments.ts";
@@ -157,7 +158,7 @@ function parkCommand(args: string[]): number {
     console.error(result.failure.reason);
     return 1;
   }
-  console.log(JSON.stringify(result.value, null, 2));
+  console.log(formatJson(result.value));
   return 0;
 }
 

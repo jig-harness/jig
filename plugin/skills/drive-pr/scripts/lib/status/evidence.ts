@@ -28,6 +28,7 @@ import {
 import { type CheckRun, parsePages } from "./commit-observations.ts";
 export type { CheckRun } from "./commit-observations.ts";
 import { hubCopy } from "./hub-copy.ts";
+import { parseSummaryReportLite } from "../summary-compact.ts";
 import { ghCall, run, tsArgv } from "../proc.ts";
 import {
   type FailedRun,
@@ -943,22 +944,7 @@ export async function summaryFindings(
     },
   );
   if (r.code !== 0) return null;
-  try {
-    const parsed = JSON.parse(r.stdout) as SummaryReportLite;
-    if (typeof parsed.total !== "number" || !Array.isArray(parsed.unaddressed))
-      return null;
-    if (
-      parsed.unaddressed.some(
-        (f) =>
-          typeof (f as { fingerprint?: unknown }).fingerprint !== "string" ||
-          typeof (f as { path?: unknown }).path !== "string",
-      )
-    )
-      return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  return parseSummaryReportLite(r.stdout);
 }
 
 /**

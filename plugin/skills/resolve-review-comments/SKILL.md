@@ -213,12 +213,14 @@ paginated:
   `unreadable`
   names why the alert could not be read; the severity is then `unknown`. Such a thread follows
   [Code-scanning threads](#code-scanning-threads) as well as this step.
-- `--include-resolved` widens the stream to resolved threads as well, each line
-  carrying `isResolved`. Use it only for the reversal check in the
-  [triage rubric](references/triage-rubric.md) § Contradictory findings — once
-  a round finishes, the resolved thread is the only surviving record of its
-  outcome. Never on a counting path: `await-round.ts` and `converge.ts` measure
-  open work by line count.
+- `--resolved-summary` widens the stream with compact index records for
+  resolved threads (`path`, `line`, `outcome`, `markers`, `humanParticipated`,
+  one-line previews), while keeping unresolved threads full; `--include-resolved`
+  returns full comment bodies for resolved threads as well. Use them only for
+  the reversal check in the [triage rubric](references/triage-rubric.md) §
+  Contradictory findings — once a round finishes, the resolved thread is the
+  only surviving record of its outcome. Never on a counting path:
+  `await-round.ts` and `converge.ts` measure open work by line count.
 
 Threads with `isOutdated == true` need a judgement call, not a reflex. The
 anchored line moved or vanished, which often — but not always — means the

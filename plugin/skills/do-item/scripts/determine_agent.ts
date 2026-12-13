@@ -49,6 +49,7 @@
  * (drive-pr's `change-areas-catalog.ts`).
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
@@ -567,7 +568,7 @@ async function main(): Promise<number> {
       }
     }
 
-    console.log(JSON.stringify(result, null, 2));
+    console.log(formatJson(result));
     return 0;
   } catch (e) {
     console.error(`ERROR: ${e instanceof Error ? e.message : String(e)}`);

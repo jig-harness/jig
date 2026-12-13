@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { formatJson } from "../../../shared/json-out.ts";
 import { definedFields } from "../../../shared/defined-fields.ts";
 /**
  * verification-fit.ts — record a verdict on whether the round's demanded
@@ -409,7 +410,7 @@ const target = logPath();
 mkdirSync(dirname(target), { recursive: true });
 appendFileSync(target, `${JSON.stringify(record)}\n`);
 
-console.log(JSON.stringify(record, null, 2));
+console.log(formatJson(record));
 console.error(
   `verification-fit: recorded '${verdict}' for PR #${pr} → ${target}`,
 );

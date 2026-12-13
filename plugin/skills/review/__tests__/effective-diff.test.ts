@@ -4,6 +4,12 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { diffLines } from "../scripts/diff-lines.ts";
+import {
+  boundEffectiveDiff,
+  DEFAULT_EXCLUDED_DIFF_PATTERNS,
+  isExcludedDiffPath,
+} from "../scripts/effective-diff.ts";
 import {
   cleanupFixtures,
   fixture,
@@ -143,4 +149,76 @@ test("setup stops on a git older than 2.41 and names the requirement", () => {
   expect(result.stderr).toContain("git 2.41 or later");
   expect(result.stderr).toContain("2.40");
   expect(result.stdout).toBe("");
+});
+
+test("excludes lockfiles and generated artifacts with a stat summary while keeping them in effective-files", () => {
+  const root = fixture();
+  writeFileSync(join(root, "bun.lock"), "lock line\n".repeat(120));
+  writeFileSync(join(root, "kept.ts"), "base\nexport const ok = 1;\n");
+  const state = setup(root);
+  const { files, diff } = read(state);
+  expect(files).toContain("bun.lock");
+  expect(files).toContain("kept.ts");
+  expect(diff).toContain("+++ b/kept.ts\n");
+  expect(diff).not.toContain("+++ b/bun.lock\n");
+  expect(diff).toContain(
+    "# Effective diff summary: omitted 1 file(s) (1 excluded, 0 size-capped)",
+  );
+  expect(diff).toContain(
+    "# - bun.lock (excluded: lockfile/generated, +120/-0)",
+  );
+  // diffLines() still parses the kept patches cleanly alongside the summary footer.
+  const parsed = diffLines(diff, new Set(files));
+  expect(parsed.get("kept.ts")?.added.map((l) => l.text)).toContain(
+    "export const ok = 1;",
+  );
+  expect(parsed.has("bun.lock")).toBe(false);
+});
+
+test("boundEffectiveDiff applies deterministic size cap at file boundaries and preserves parseable diff", () => {
+  const smallPatch = [
+    "diff --git a/small.ts b/small.ts",
+    "--- a/small.ts",
+    "+++ b/small.ts",
+    "@@ -0,0 +1,1 @@",
+    "+const a = 1;",
+    "",
+  ].join("\n");
+  const hugePatch = [
+    "diff --git a/huge.ts b/huge.ts",
+    "--- a/huge.ts",
+    "+++ b/huge.ts",
+    "@@ -0,0 +1,100 @@",
+    ...Array.from(
+      { length: 100 },
+      (_, i) => `+export const v${i} = "${"x".repeat(40)}";`,
+    ),
+    "",
+  ].join("\n");
+
+  const bounded = boundEffectiveDiff(`${smallPatch}${hugePatch}`, [], 400);
+  expect(bounded).toContain("+++ b/small.ts\n");
+  expect(bounded).not.toContain("+++ b/huge.ts\n");
+  expect(bounded).toContain(
+    "# Effective diff summary: omitted 1 file(s) (0 excluded, 1 size-capped)",
+  );
+  expect(bounded).toContain(
+    "# - huge.ts (omitted: exceeds 400-byte diff cap, +100/-0",
+  );
+
+  const parsed = diffLines(bounded, new Set(["small.ts", "huge.ts"]));
+  expect(parsed.get("small.ts")?.added).toHaveLength(1);
+  expect(parsed.has("huge.ts")).toBe(false);
+  expect(
+    isExcludedDiffPath("website/bun.lock", DEFAULT_EXCLUDED_DIFF_PATTERNS),
+  ).toBe(true);
+  expect(
+    isExcludedDiffPath(
+      "plugin/shared/vendor/js-yaml.mjs",
+      DEFAULT_EXCLUDED_DIFF_PATTERNS,
+    ),
+  ).toBe(true);
+  expect(
+    isExcludedDiffPath("src/index.ts", DEFAULT_EXCLUDED_DIFF_PATTERNS),
+  ).toBe(false);
 });

@@ -57,6 +57,7 @@ import { homedir, platform, release } from "node:os";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fail, failFrom, runMain } from "../../../shared/cli.ts";
+import { formatJson } from "../../../shared/json-out.ts";
 import { isMapping } from "../../../shared/config-layers.ts";
 import {
   consumerRoot,
@@ -612,10 +613,9 @@ function runDraft(argv: string[]): number {
       }),
     },
   );
-  const json = `${JSON.stringify(result, null, 2)}\n`;
-  if (args.out) writeFileSync(args.out, json);
+  if (args.out) writeFileSync(args.out, `${JSON.stringify(result, null, 2)}\n`);
   else {
-    process.stdout.write(json);
+    process.stdout.write(`${formatJson(result)}\n`);
     return 0;
   }
   for (const r of result.replaced) process.stderr.write(`replaced ${r}\n`);

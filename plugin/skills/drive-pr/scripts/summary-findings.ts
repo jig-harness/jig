@@ -9,6 +9,11 @@ import {
   verifyGitHubComments,
   type VerifiedAuthor,
 } from "../../../shared/trusted-authors.ts";
+import { formatJson, isPrettyJson } from "../../../shared/json-out.ts";
+import {
+  compactSummaryReport,
+  separateProbeArgs,
+} from "./lib/summary-compact.ts";
 import { resolveLogin } from "./lib/state/ledger-forge.ts";
 /**
  * Enumerate the review findings that exist ONLY in the reviewer's summary
@@ -1168,25 +1173,6 @@ export async function summaryReport(
   }
 }
 
-function separateProbeArgs(rawArgv: string[]) {
-  // Strip flag values before scanning for the PR number: a numeric
-  // fingerprint or SHA prefix is also a valid value for those flags.
-  const stripIdx = new Set<number>();
-  const flagValue = (flag: string): string | undefined => {
-    const index = rawArgv.indexOf(flag);
-    if (index === -1) return undefined;
-    stripIdx.add(index);
-    stripIdx.add(index + 1);
-    return rawArgv[index + 1];
-  };
-  const checkFingerprintsArg = flagValue("--check-addressed");
-  const durableFingerprintsArg = flagValue("--check-durable-addressed");
-  const markerShaArg = flagValue("--marker-sha");
-  const argv = rawArgv.filter((_, i) => !stripIdx.has(i));
-
-  return { argv, checkFingerprintsArg, durableFingerprintsArg, markerShaArg };
-}
-
 function printAddressProbe(
   pr: number,
   issueComments: IssueComment[],
@@ -1224,9 +1210,12 @@ function printAddressProbe(
 }
 
 async function main(): Promise<number> {
+  const pretty = isPrettyJson();
   const rawArgv = process.argv
     .slice(2)
-    .filter((a) => a !== "--json" && a !== "--configured-reviewer-only");
+    .filter(
+      (a) => !["--json", "--pretty", "--configured-reviewer-only"].includes(a),
+    );
   const configuredReviewerOnly = process.argv.includes(
     "--configured-reviewer-only",
   );
@@ -1266,7 +1255,9 @@ async function main(): Promise<number> {
   // convergence that does not depend on them. `--check-addressed` matches
   // answer markers, which it still has to read.
   if (readsNoComments(configuredReviewerOnly, checkFingerprintsArg)) {
-    console.log(JSON.stringify(emptyReport(prNumber)));
+    console.log(
+      formatJson(compactSummaryReport(emptyReport(prNumber)), pretty),
+    );
     return 0;
   }
 
@@ -1318,7 +1309,7 @@ async function main(): Promise<number> {
     );
     return 1;
   }
-  console.log(JSON.stringify(report));
+  console.log(formatJson(compactSummaryReport(report), pretty));
   return 0;
 }
 

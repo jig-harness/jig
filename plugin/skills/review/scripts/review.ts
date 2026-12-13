@@ -25,11 +25,14 @@ import {
   isRecord,
   isString,
 } from "../../../shared/guards.ts";
+import { swallow } from "../../../shared/errors.ts";
 import { layeredConfig } from "../../../shared/consumer.ts";
 import { run, type RunOptions, type RunResult } from "../../../shared/proc.ts";
 import { withoutTracePropagation } from "../../../shared/trace.ts";
+import { readCatalogFile } from "../../change-areas/scripts/lib/catalog.ts";
 import {
   changedPaths,
+  DEFAULT_EXCLUDED_DIFF_PATTERNS,
   effectiveDiff,
   type Git,
   gitVersionProblem,
@@ -461,6 +464,44 @@ interface EffectiveChange {
 function distinctSorted(paths: readonly string[]): string[] {
   return [...new Set(paths)].sort(byCodeUnit);
 }
+function areaGeneratedOutputs(area: unknown): string[] {
+  if (!isRecord(area) || !Array.isArray(area.generated)) return [];
+  return area.generated.flatMap((gen) =>
+    isRecord(gen) && Array.isArray(gen.outputs)
+      ? gen.outputs.filter(
+          (out): out is string => typeof out === "string" && out !== "",
+        )
+      : [],
+  );
+}
+
+/** Generated outputs declared by the base snapshot's change-area catalog, if any. */
+function baseGeneratedOutputs(baseTree: string, root: string): string[] {
+  try {
+    const config = layeredConfig(baseTree, {
+      ...checkedHostEnvironment(root),
+      JIG_CONSUMER_ROOT: baseTree,
+      JIG_OVERLAY: join(baseTree, ".config/jig.yaml"),
+      JIG_USER_LAYER: "off",
+    }).values;
+    const catalogRel = isRecord(config.drive)
+      ? config.drive.change_areas_catalog
+      : undefined;
+    if (typeof catalogRel !== "string") return [];
+    const catalogPath = resolve(baseTree, catalogRel);
+    if (!inside(baseTree, catalogPath) || !existsSync(catalogPath)) return [];
+    const doc = readCatalogFile(catalogPath);
+    const areas = isRecord(doc) && isRecord(doc.areas) ? doc.areas : {};
+    return Object.values(areas).flatMap(areaGeneratedOutputs);
+  } catch (error) {
+    swallow(
+      error,
+      "optional base catalog generated outputs could not be read; using default diff exclusions only",
+    );
+    return [];
+  }
+}
+
 /**
  * The effective file list and diff. Explicit files are each compared with
  * nothing, so every line counts as added; otherwise every change since the
@@ -471,6 +512,7 @@ async function collectChange(
   remote: string,
   base: string,
   explicit: string[] | undefined,
+  baseTree: string,
 ): Promise<EffectiveChange> {
   const mergeBase = (
     await git(root, "merge-base", `${remote}/${base}`, "HEAD")
@@ -481,14 +523,22 @@ async function collectChange(
     const list = distinctSorted(explicit);
     return {
       list,
-      diff: await effectiveDiff(gitIn(root), mergeBase, [], list),
+      diff: await effectiveDiff(gitIn(root), mergeBase, [], list, {
+        exclude: [],
+      }),
     };
   }
   const { tracked, untracked } = await changedPaths(gitIn(root), mergeBase);
   for (const path of [...tracked, ...untracked]) validatePath(root, path);
+  const exclude = [
+    ...DEFAULT_EXCLUDED_DIFF_PATTERNS,
+    ...baseGeneratedOutputs(baseTree, root),
+  ];
   return {
     list: distinctSorted([...tracked, ...untracked]),
-    diff: await effectiveDiff(gitIn(root), mergeBase, tracked, untracked),
+    diff: await effectiveDiff(gitIn(root), mergeBase, tracked, untracked, {
+      exclude,
+    }),
   };
 }
 function saveSession(
@@ -547,7 +597,7 @@ async function setup(args: string[]): Promise<void> {
       remote,
       base,
       files,
-      await collectChange(root, remote, base, options.files),
+      await collectChange(root, remote, base, options.files, files.baseTree),
     );
   } catch (error) {
     if (attached)

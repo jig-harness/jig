@@ -50,6 +50,7 @@
  * Exit codes: 0 done; 1 the source was refused (nothing written); 2 usage,
  * or an input that cannot be read.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -402,7 +403,7 @@ function render(args: Args): number {
   };
   writeFileSync(files.sheet, renderReportHtml(input));
   writeFileSync(files.markdown, renderReportMarkdown(input));
-  console.log(JSON.stringify(files, null, 2));
+  console.log(formatJson(files));
   return 0;
 }
 
@@ -411,7 +412,7 @@ function extract(args: Args): number {
   const data = parseEmbedded(
     extractEmbedded(html, DATA_BLOCK_ID, "audit data").value,
   );
-  console.log(JSON.stringify(data, null, 2));
+  console.log(formatJson(data));
   return 0;
 }
 

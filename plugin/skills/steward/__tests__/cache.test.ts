@@ -49,6 +49,24 @@ test("the copied skill reads its digest, refuses a wrong token and submits once"
       passes: [],
       failures: [],
       load: null,
+      unreported: [
+        {
+          record: "run-99",
+          action: "pickup",
+          target: "#99",
+          endedAt: "2026-10-12T00:00:00.000Z",
+          exit: { code: 1, signal: null },
+          result: null,
+          transcript: null,
+          excerpt: {
+            untrusted: true,
+            cut: false,
+            turns: [{ role: "assistant", text: "z".repeat(45_000) }],
+            toolErrors: [],
+          },
+          output: { untrusted: true, tail: "tail\n".repeat(400) },
+        },
+      ],
     };
     const seed = join(scratch, "seed.ts");
     writeFileSync(
@@ -83,10 +101,22 @@ test("the copied skill reads its digest, refuses a wrong token and submits once"
     expect(wrong.stderr).toContain("token");
     const read = run([cli, "read", launch.id, launch.token]);
     expectSpawnExit(read, 0);
+    expect(read.stdout.trim()).not.toContain("\n");
+    expect(Buffer.byteLength(read.stdout, "utf8")).toBeLessThanOrEqual(30_000);
     expect(JSON.parse(read.stdout)).toMatchObject({
       repo: launch.repo,
       version: 1,
     });
+    const inspected = run([cli, "inspect", launch.id, launch.token, "run-99"]);
+    expectSpawnExit(inspected, 0);
+    const inspectedJson = JSON.parse(inspected.stdout) as {
+      unreported: Array<{ excerpt: { turns: Array<{ text: string }> } }>;
+    };
+    expect(inspectedJson.unreported[0]?.excerpt.turns[0]?.text.length).toBe(
+      45_000,
+    );
+    const missing = run([cli, "inspect", launch.id, launch.token, "missing"]);
+    expectSpawnExit(missing, 2);
     const proposals = join(consumer, "records.json");
     writeFileSync(proposals, "[]");
     expectSpawnExit(

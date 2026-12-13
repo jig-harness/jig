@@ -196,6 +196,7 @@
  * every one of them.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { isFixDependentOutcome, isOutcome } from "./lib/outcome.ts";
 import { summaryAnswerProblem } from "./lib/summary-answer.ts";
 import { writeFileSync } from "node:fs";
@@ -2667,13 +2668,11 @@ async function main(): Promise<number> {
           // re-derive the actor to tell "someone else is driving" from "I am".
           self: l.actor === self,
         }));
-        process.stdout.write(`${JSON.stringify(live, null, 2)}\n`);
+        process.stdout.write(`${formatJson(live)}\n`);
         return 0;
       }
       const l = readLease(leaseRef(store.stateDir, pr, await resolveActor()));
-      process.stdout.write(
-        l === null ? "\n" : `${JSON.stringify(l, null, 2)}\n`,
-      );
+      process.stdout.write(l === null ? "\n" : `${formatJson(l)}\n`);
       return 0;
     }
 

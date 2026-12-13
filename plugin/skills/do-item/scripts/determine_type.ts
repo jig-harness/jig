@@ -31,6 +31,7 @@
  * configuration the loading rules refuse.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { readFileSync } from "node:fs";
 import {
   consumerRoot,
@@ -354,7 +355,7 @@ export async function printDerived(
   const facts = await readIssueArg(process.argv.slice(2), script);
   if (facts === 2) return 2;
   try {
-    console.log(JSON.stringify(await derive(facts), null, 2));
+    console.log(formatJson(await derive(facts)));
     return 0;
   } catch (e) {
     console.error(`ERROR: ${e instanceof Error ? e.message : String(e)}`);
