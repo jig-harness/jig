@@ -198,6 +198,7 @@ const capabilities: HarnessCapabilities = {
   usage: true,
   classifyStop: false,
   telemetry: true,
+  readOnlySandbox: false,
 };
 
 /** Claude Code's transcript of the session under the account's directory, in any project. */

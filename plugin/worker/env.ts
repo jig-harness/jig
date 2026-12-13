@@ -53,7 +53,7 @@ import {
 import { redactExact, rememberSecret } from "../shared/credentials.ts";
 import { swallow } from "../shared/errors.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
-import { buildOpenCodePolicy } from "./tools.ts";
+import { openCodePolicyFor } from "./tools.ts";
 import type { RefusalCode, WorkerMode } from "./types.ts";
 
 /** Hard ceiling for worker credential lookups (30s) so a stalled store never hangs a fan-out. */
@@ -294,13 +294,13 @@ function applyHarnessWorkerEnv(
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
     return null;
   }
-  if (input.account.vendor !== opencode.name) return null;
-  const policy = buildOpenCodePolicy({
+  const policy = openCodePolicyFor(input.account.vendor, {
     provider: launch.provider,
     baseUrl: endpointOverride ?? launch.baseUrl,
     mode: input.mode,
     tools: input.tools,
   });
+  if (policy === null) return null;
   const policyErr = writeIsolatedOpenCodeConfig(
     input.briefConfigDir,
     input.account,

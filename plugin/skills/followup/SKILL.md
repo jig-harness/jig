@@ -1,6 +1,6 @@
 ---
 name: followup
-description: "After a pull request merges, settle what it still owes, each arm with evidence: tracker item and epic, deferred findings, out-of-tree steps, release, scaffolding, live checks, next step; preview an open one. Not for driving one (use drive-pr)."
+description: "After a PR merges, settle owed arms with evidence (tracker, epic, deferrals, out-of-tree steps, release, scaffolding, live checks, next step), or preview an open PR. Not for driving a PR (drive-pr)."
 argument-hint: "<PR number>"
 allowed-tools: "Read Grep Glob Edit Write Bash AskUserQuestion"
 ---

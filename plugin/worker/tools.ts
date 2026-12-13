@@ -7,6 +7,7 @@
  */
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { codex } from "../shared/agent-harness/codex.ts";
+import { harnessNamed } from "../shared/agent-harness/index.ts";
 import { opencode } from "../shared/agent-harness/opencode.ts";
 import { isMapping } from "../shared/config-layers.ts";
 import { swallow } from "../shared/errors.ts";
@@ -101,6 +102,29 @@ const TOOL_TOKEN = /^[A-Za-z][A-Za-z0-9_.:/*()-]*$/;
 const MAX_CITED_PATHS = 200;
 const KILL_GRACE_SEC = 5;
 
+/**
+ * What keeps a `--mode ro` worker read-only on `vendor`: the harness's own
+ * read-only sandbox, in which the worker is given a shell whose writes the
+ * sandbox refuses, where the harness declares one (`readOnlySandbox`); otherwise
+ * the read-only tool allowlist. The clean-tree check runs after the worker on
+ * both paths.
+ *
+ * Only the harness whose command `buildHarnessCommand` runs in such a sandbox
+ * counts: a declaration from any other harness would promise its worker a shell
+ * that command never starts, so it keeps the allowlist instead.
+ */
+export function readOnlyBoundary(vendor: string): "sandbox" | "allowlist" {
+  return harnessNamed(vendor) === codex &&
+    codex.capabilities.readOnlySandbox === true
+    ? "sandbox"
+    : "allowlist";
+}
+
+/** Whether a worker in `mode` on `vendor` is given a shell inside the harness's read-only sandbox. */
+export function hasReadOnlyShell(mode: WorkerMode, vendor: string): boolean {
+  return mode === "ro" && readOnlyBoundary(vendor) === "sandbox";
+}
+
 /** Resolve effective `--mode` for `role` (refusing custom roles with no `--mode`). */
 export function resolveWorkerMode(
   role: string,
@@ -164,6 +188,8 @@ export function resolveWorkerTools(
 export interface WorkerPromptInput {
   mode: WorkerMode;
   tools: readonly string[] | null;
+  /** In `--mode ro`, whether the harness's read-only sandbox gives the worker a shell (`readOnlyBoundary`). */
+  readOnlyShell: boolean;
   timeoutMs: number;
   startedMs: number;
   briefText: string;
@@ -195,7 +221,9 @@ export const WORKER_BRIEF_END = "--- END OF BRIEF ---";
 export function buildWorkerPrompt(input: WorkerPromptInput): string {
   const modeRule =
     input.mode === "ro"
-      ? `Mode: read-only (--mode ro). Do not edit files or run commands. Allowed tools: ${(input.tools ?? RO_TOOLS).join(", ")}.`
+      ? input.readOnlyShell
+        ? "Mode: read-only (--mode ro). Do not edit files. You may run read-only shell commands, such as git log, git blame and rg; a read-only sandbox refuses every write."
+        : `Mode: read-only (--mode ro). Do not edit files or run commands. Allowed tools: ${(input.tools ?? RO_TOOLS).join(", ")}.`
       : input.mode === "patch"
         ? `Mode: isolated patch (--mode patch). Edit files inside this worktree; your diff will be exported as a patch.${input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : ""}`
         : `Mode: direct edit (--mode inplace). Edit files directly in this working directory.${input.tools !== null ? ` Allowed tools: ${input.tools.join(", ")}.` : ""}`;
@@ -425,6 +453,19 @@ export interface HarnessCommandInput {
   effort: string | null;
   title: string;
   prompt: string;
+  /**
+   * The worker's own environment, before the child's preparation. In
+   * `--mode ro` on Codex its core variables are the shell's, and only those
+   * (`codexRoShellEnv`). Defaults to this process's.
+   */
+  baseEnv?: Record<string, string | undefined>;
+  /**
+   * The names the machine withholds from the worker's environment
+   * (`withheldNames`), whatever the letter case. A core variable among them
+   * is not the shell's either: its value never reaches the command line,
+   * and its name stays out of the whitelist.
+   */
+  withheld?: readonly string[];
 }
 
 export interface HarnessCommandSpec {
@@ -500,8 +541,94 @@ function buildClaudeCommand(input: HarnessCommandInput): HarnessCommandSpec {
   return { argv, stdin: input.prompt };
 }
 
+/**
+ * Codex's core variables, the ones `shell_environment_policy.inherit="core"`
+ * keeps on this platform: `HOME`, `PATH`, the user's and temporary
+ * directory's names, and the shell's locale, plus on Windows the variables
+ * its sandbox keeps.
+ */
+const CODEX_CORE_VARIABLES: readonly string[] =
+  process.platform === "win32"
+    ? [
+        "ALLUSERSPROFILE",
+        "APPDATA",
+        "COMMONPROGRAMFILES",
+        "COMMONPROGRAMFILES(X86)",
+        "COMPUTERNAME",
+        "COMSPEC",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "NUMBER_OF_PROCESSORS",
+        "OS",
+        "PATH",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PUBLIC",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "USERDOMAIN",
+        "USERNAME",
+        "USERPROFILE",
+        "WINDIR",
+      ]
+    : [
+        "HOME",
+        "LANG",
+        "LOGNAME",
+        "PATH",
+        "SHELL",
+        "USER",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+      ];
+
+/**
+ * In `--mode ro` the worker's shell gets the core variables the worker
+ * itself holds and the launch does not withhold, and no other.
+ *
+ * `inherit="core"` alone does not keep the account configuration out: Codex
+ * applies that configuration's own `shell_environment_policy.set` after the
+ * inherited set, so a value a host sets there would reach the shell.
+ * `include_only` is a whitelist over everything the policy would pass, but it
+ * keeps only the names it lists, and the account configuration can set one of
+ * them (`HOME`, `PATH`) before it. Each kept name is therefore also set from
+ * the worker's own environment on the command line, which Codex applies after
+ * the account configuration and before the whitelist, so the shell gets the
+ * worker's values. A core variable the worker does not hold, or one the
+ * machine withholds as a credential-only name, is left out of both, so a value
+ * the account configuration sets for it is refused and a withheld value never
+ * reaches the command line.
+ */
+function codexRoShellEnv(
+  workerEnv: Record<string, string | undefined>,
+  withheld: readonly string[],
+): string[] {
+  const hidden = new Set(withheld.map((name) => name.toUpperCase()));
+  const kept = CODEX_CORE_VARIABLES.flatMap((name) => {
+    if (hidden.has(name.toUpperCase())) return [];
+    const value = workerEnv[name];
+    return value === undefined ? [] : [{ name, value }];
+  });
+  return [
+    'shell_environment_policy.inherit="core"',
+    `shell_environment_policy.include_only=[${kept.map(({ name }) => JSON.stringify(name)).join(", ")}]`,
+    ...kept.map(
+      ({ name, value }) =>
+        `shell_environment_policy.set.${name}=${JSON.stringify(value)}`,
+    ),
+  ];
+}
+
 function buildCodexCommand(input: HarnessCommandInput): HarnessCommandSpec {
-  // Never pass `--dangerously-bypass-approvals-and-sandbox` in `--mode ro`.
+  // Never pass `--dangerously-bypass-approvals-and-sandbox` in `--mode ro`:
+  // the read-only sandbox is what lets the worker have a shell there.
   // Also disable ambient MCP servers in `--mode ro` so subscription config cannot mutate state.
   const argv = [
     codex.program,
@@ -509,7 +636,15 @@ function buildCodexCommand(input: HarnessCommandInput): HarnessCommandSpec {
     "--sandbox",
     input.mode === "ro" ? "read-only" : "workspace-write",
   ];
-  if (input.mode === "ro") argv.push("-c", "mcp_servers={}");
+  if (input.mode === "ro")
+    argv.push(
+      "-c",
+      "mcp_servers={}",
+      ...codexRoShellEnv(
+        input.baseEnv ?? process.env,
+        input.withheld ?? [],
+      ).flatMap((setting) => ["-c", setting]),
+    );
   if (input.model !== null) argv.push("-m", input.model);
   if (input.effort !== null)
     argv.push("-c", `model_reasoning_effort="${input.effort}"`);
@@ -539,6 +674,20 @@ function buildOpenCodeCommand(input: HarnessCommandInput): HarnessCommandSpec {
 }
 
 /**
+ * The harness whose worker command a launch on `vendor` starts: Claude
+ * Code's or Codex's own, and OpenCode's for every other name, which is the
+ * fallback `buildHarnessCommand` runs for a harness Jig builds no command
+ * for.
+ */
+function workerCommandHarness(
+  vendor: string,
+): typeof claudeCode | typeof codex | typeof opencode {
+  if (vendor === claudeCode.name) return claudeCode;
+  if (vendor === codex.name) return codex;
+  return opencode;
+}
+
+/**
  * Build the harness CLI argv (and optional stdin payload) enforcing `--mode`
  * and `--tools` restrictions. Designed as a per-harness adapter boundary so
  * harness-specific capabilities can extend cleanly without callers naming vendors.
@@ -546,8 +695,9 @@ function buildOpenCodeCommand(input: HarnessCommandInput): HarnessCommandSpec {
 export function buildHarnessCommand(
   input: HarnessCommandInput,
 ): HarnessCommandSpec {
-  if (input.vendor === claudeCode.name) return buildClaudeCommand(input);
-  if (input.vendor === codex.name) return buildCodexCommand(input);
+  const harness = workerCommandHarness(input.vendor);
+  if (harness === claudeCode) return buildClaudeCommand(input);
+  if (harness === codex) return buildCodexCommand(input);
   return buildOpenCodeCommand(input);
 }
 
@@ -674,4 +824,25 @@ export function buildOpenCodePolicy(input: {
     globalPolicyJson: `${JSON.stringify(globalDoc, null, 2)}\n`,
     inlineConfigJson: JSON.stringify(inlineDoc),
   };
+}
+
+/**
+ * The OpenCode policy a worker launch on `vendor` gets, or `null` where the
+ * command it starts is not OpenCode's: Claude Code and Codex keep their
+ * worker to `--mode` on their own command line, where OpenCode's carries it
+ * only in this policy. A harness Jig builds no command for starts OpenCode's
+ * command (`workerCommandHarness`), so its worker gets this policy too.
+ */
+export function openCodePolicyFor(
+  vendor: string,
+  input: {
+    provider: string;
+    baseUrl: string | null;
+    mode: WorkerMode;
+    tools: readonly string[] | null;
+  },
+): { globalPolicyJson: string; inlineConfigJson: string } | null {
+  return workerCommandHarness(vendor) === opencode
+    ? buildOpenCodePolicy(input)
+    : null;
 }

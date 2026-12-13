@@ -17,8 +17,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseMachineConfigText } from "../../dispatch/lib/machine-config.ts";
+import { registerHarness } from "../../shared/agent-harness/index.ts";
+import { opencode } from "../../shared/agent-harness/opencode.ts";
 import { openSecretScope, rememberSecret } from "../../shared/credentials.ts";
 import { lockIdentity } from "../../shared/liveness.ts";
+import { fakeHarness } from "../../shared/__tests__/fake-harness.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import { currentIso, currentMs, isoFromMs } from "../../shared/time.ts";
 import { redactWorkerText, stripSecretNamedVariables } from "../env.ts";
@@ -33,9 +36,12 @@ import {
   WORKER_BRIEF_END,
   extractCitedPaths,
   extractOpenCodeText,
+  hasReadOnlyShell,
+  openCodePolicyFor,
   parseBlockedResponse,
   parseClaudeJsonOutput,
   parseOpenCodeOutput,
+  readOnlyBoundary,
   resolveWorkerMode,
   resolveWorkerTools,
 } from "../tools.ts";
@@ -157,20 +163,203 @@ describe("per-harness command and policy builders", () => {
       effort: "low",
       title: "scout",
       prompt: "inspect foo",
+      baseEnv: {
+        HOME: "/home/scout",
+        PATH: "/usr/local/bin:/usr/bin",
+        LOGNAME: "scout",
+        OPENAI_API_KEY: "worker-secret",
+      },
     });
-    expect(spec.argv.slice(0, 6)).toEqual([
+    expect(spec.argv.slice(0, 8)).toEqual([
       "codex",
       "exec",
       "--sandbox",
       "read-only",
       "-c",
       "mcp_servers={}",
+      "-c",
+      'shell_environment_policy.inherit="core"',
     ]);
     expect(spec.argv).not.toContain(
       "--dangerously-bypass-approvals-and-sandbox",
     );
+    // Codex applies the account configuration's `shell_environment_policy.set`
+    // before the whitelist, so the read-only command also sets each kept name
+    // from the worker's environment, after the account configuration. A name
+    // the worker does not hold is left out of the whitelist.
+    const includeOnly = spec.argv.find((arg) =>
+      arg.startsWith("shell_environment_policy.include_only="),
+    );
+    expect(includeOnly).toBe(
+      'shell_environment_policy.include_only=["HOME", "LOGNAME", "PATH"]',
+    );
+    expect(spec.argv).toContain(
+      'shell_environment_policy.set.HOME="/home/scout"',
+    );
+    expect(spec.argv).toContain(
+      'shell_environment_policy.set.PATH="/usr/local/bin:/usr/bin"',
+    );
+    expect(spec.argv).toContain('shell_environment_policy.set.LOGNAME="scout"');
+    // Only the worker's core names are kept: the credential it holds never
+    // reaches the shell.
+    expect(spec.argv.join(" ")).not.toContain("OPENAI_API_KEY");
     expect(spec.argv.at(-1)).toBe("-");
     expect(spec.stdin).toBe("inspect foo");
+  });
+
+  test("codex --mode ro leaves a withheld core name out of the shell policy", () => {
+    const spec = buildHarnessCommand({
+      vendor: "codex",
+      mode: "ro",
+      tools: null,
+      model: null,
+      effort: null,
+      title: "scout",
+      prompt: "inspect foo",
+      baseEnv: { HOME: "/home/scout", TMP: "/tmp/scout" },
+      withheld: ["tmp"],
+    });
+    // A name the machine withholds is not the shell's, whatever its letter
+    // case: its value never reaches the command line, and its name stays out
+    // of the whitelist too.
+    const includeOnly = spec.argv.find((arg) =>
+      arg.startsWith("shell_environment_policy.include_only="),
+    );
+    expect(includeOnly).toBe('shell_environment_policy.include_only=["HOME"]');
+    expect(spec.argv).toContain(
+      'shell_environment_policy.set.HOME="/home/scout"',
+    );
+    expect(spec.argv.join(" ")).not.toContain("/tmp/scout");
+  });
+
+  test("codex write modes leave the shell environment policy alone", () => {
+    const spec = buildHarnessCommand({
+      vendor: "codex",
+      mode: "patch",
+      tools: null,
+      model: null,
+      effort: null,
+      title: "implement",
+      prompt: "edit foo",
+    });
+    expect(spec.argv.slice(0, 4)).toEqual([
+      "codex",
+      "exec",
+      "--sandbox",
+      "workspace-write",
+    ]);
+    expect(spec.argv.join(" ")).not.toContain("shell_environment_policy");
+  });
+
+  test("a read-only worker gets a shell only where the harness declares a read-only sandbox", () => {
+    expect(readOnlyBoundary("codex")).toBe("sandbox");
+    expect(readOnlyBoundary("claude")).toBe("allowlist");
+    expect(readOnlyBoundary("opencode")).toBe("allowlist");
+    expect(readOnlyBoundary("no-such-harness")).toBe("allowlist");
+    expect(hasReadOnlyShell("ro", "codex")).toBe(true);
+    expect(hasReadOnlyShell("patch", "codex")).toBe(false);
+    expect(hasReadOnlyShell("ro", "claude")).toBe(false);
+
+    // A registered harness that declares the sandbox does not get the shell:
+    // `buildHarnessCommand` starts OpenCode for it, not its own sandbox.
+    const remove = registerHarness({
+      ...fakeHarness,
+      capabilities: { ...fakeHarness.capabilities, readOnlySandbox: true },
+    });
+    try {
+      expect(readOnlyBoundary(fakeHarness.name)).toBe("allowlist");
+      expect(hasReadOnlyShell("ro", fakeHarness.name)).toBe(false);
+    } finally {
+      remove();
+    }
+
+    // Without a sandbox the read-only allowlist stays: Claude Code is denied
+    // its shell, OpenCode's policy denies its shell action.
+    const claude = buildHarnessCommand({
+      vendor: "claude",
+      mode: "ro",
+      tools: ["Read", "Grep", "Glob"],
+      model: null,
+      effort: null,
+      title: "scout",
+      prompt: "inspect foo",
+    });
+    expect(claude.argv[claude.argv.indexOf("--tools") + 1]).toBe(
+      "Read,Grep,Glob",
+    );
+    expect(
+      claude.argv[claude.argv.indexOf("--disallowedTools") + 1] ?? "",
+    ).toContain("Bash");
+    const opencodePolicy = JSON.parse(
+      buildOpenCodePolicy({
+        provider: "openrouter",
+        baseUrl: null,
+        mode: "ro",
+        tools: ["Read", "Grep", "Glob"],
+      }).globalPolicyJson,
+    ) as {
+      policies: Array<{ action: string; resource: string; effect: string }>;
+    };
+    expect(opencodePolicy.policies).toContainEqual({
+      action: "tool.use",
+      resource: "shell:*",
+      effect: "deny",
+    });
+  });
+
+  test("a harness whose worker command Jig does not build gets OpenCode's read-only policy", () => {
+    const remove = registerHarness(fakeHarness);
+    try {
+      const spec = buildHarnessCommand({
+        vendor: fakeHarness.name,
+        mode: "ro",
+        tools: null,
+        model: null,
+        effort: null,
+        title: "scout",
+        prompt: "inspect foo",
+      });
+      // The fallback runs OpenCode's command, so OpenCode's policy is what
+      // keeps that worker to `--mode ro`: the launch applies it for this
+      // harness as it does for OpenCode itself.
+      expect(spec.argv[0]).toBe(opencode.program);
+      const policy = openCodePolicyFor(fakeHarness.name, {
+        provider: "openrouter",
+        baseUrl: null,
+        mode: "ro",
+        tools: null,
+      });
+      if (policy === null) throw new Error("expected an OpenCode policy");
+      const globalDoc = JSON.parse(policy.globalPolicyJson) as {
+        policies: Array<{ action: string; resource: string; effect: string }>;
+      };
+      expect(globalDoc.policies).toContainEqual({
+        action: "tool.use",
+        resource: "shell:*",
+        effect: "deny",
+      });
+      expect(globalDoc.policies).toContainEqual({
+        action: "tool.use",
+        resource: "edit:*",
+        effect: "deny",
+      });
+    } finally {
+      remove();
+    }
+  });
+
+  test("a harness whose own worker command keeps the mode gets no OpenCode policy", () => {
+    const input = {
+      provider: "openrouter",
+      baseUrl: null,
+      mode: "ro" as const,
+      tools: null,
+    };
+    // Claude Code and Codex keep the worker to `--mode` on their own command
+    // line, where OpenCode's command carries it only in this policy.
+    expect(openCodePolicyFor("claude", input)).toBeNull();
+    expect(openCodePolicyFor("codex", input)).toBeNull();
+    expect(openCodePolicyFor("opencode", input)).not.toBeNull();
   });
 
   test("opencode --mode ro emits earliest-wins global policies and last-wins read-only permissions", () => {
@@ -236,6 +425,7 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
     const prompt = buildWorkerPrompt({
       mode: "ro",
       tools: ["Read", "Grep", "Glob"],
+      readOnlyShell: false,
       timeoutMs: 180_000,
       startedMs,
       briefText: "Where is foo defined?",
@@ -245,6 +435,9 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
     expect(prompt).toContain("BLOCKED:");
     expect(prompt).toContain("Where is foo defined?");
     expect(prompt).toContain(
+      "Do not edit files or run commands. Allowed tools: Read, Grep, Glob.",
+    );
+    expect(prompt).toContain(
       `This worker runs under a deadline of 3 minutes (180 seconds), until ${isoFromMs(startedMs + 180_000)} (UTC), after which it is stopped. The deadline is a backstop against a stuck worker, not a budget to pace the work against:`,
     );
     expect(prompt.trimEnd().split("\n").at(-1)).toStartWith(
@@ -252,11 +445,27 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
     );
   });
 
+  test("a read-only worker inside a read-only sandbox is told it may run read commands", () => {
+    const prompt = buildWorkerPrompt({
+      mode: "ro",
+      tools: ["Read", "Grep", "Glob"],
+      readOnlyShell: true,
+      timeoutMs: 180_000,
+      startedMs: 1_770_000_000_000,
+      briefText: "When did foo change?",
+    });
+    expect(prompt).toContain("Do not edit files.");
+    expect(prompt).toContain("git log, git blame and rg");
+    expect(prompt).not.toContain("run commands");
+    expect(prompt).not.toContain("Allowed tools:");
+  });
+
   test("the deadline line follows the brief, so the preamble and brief stay a shared prefix", () => {
     const brief = "Review the diff in plugin/worker.";
     const early = buildWorkerPrompt({
       mode: "ro",
       tools: null,
+      readOnlyShell: false,
       timeoutMs: 240_000,
       startedMs: 1_770_000_000_000,
       briefText: brief,
@@ -264,6 +473,7 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
     const later = buildWorkerPrompt({
       mode: "ro",
       tools: null,
+      readOnlyShell: false,
       timeoutMs: 90_000,
       startedMs: 1_770_000_003_000,
       briefText: brief,
@@ -285,6 +495,7 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
     const prompt = buildWorkerPrompt({
       mode: "patch",
       tools: null,
+      readOnlyShell: false,
       timeoutMs: 0,
       startedMs: 1_770_000_000_000,
       briefText: "Edit a.ts",
@@ -299,6 +510,7 @@ describe("prompt framing, blocked parsing, cited paths, and output parsers", () 
     const prompt = buildWorkerPrompt({
       mode: "ro",
       tools: null,
+      readOnlyShell: false,
       timeoutMs: 400,
       startedMs,
       briefText: "Inspect a.ts",

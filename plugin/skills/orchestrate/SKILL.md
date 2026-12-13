@@ -1,6 +1,7 @@
 ---
 name: orchestrate
 description: "A large, loosely bounded topic with no single work item: recorded decisions, a reviewed plan and started issues. Not for one work item (do-item), one decision (decide), explaining a system (explain) or commanding stations (operator)."
+disable-model-invocation: true
 argument-hint: "<topic>"
 allowed-tools: "Read Grep Glob Task AskUserQuestion Bash(bun *)"
 ---

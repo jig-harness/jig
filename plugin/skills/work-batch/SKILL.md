@@ -1,6 +1,6 @@
 ---
 name: work-batch
-description: "Batch several small, independent tracker issues from one area into one pull request with one commit each, driven once; holds back sensitivity-flagged issues. After the merge, closes out every issue in the batch."
+description: "Batch small, independent same-area issues into one PR (one commit each) and close them after merge. Not for urgent, large, or sensitivity-flagged issues (use do-item)."
 argument-hint: "<area | path | issue-key> [--budget N] [--limit N] | after-merge <PR>"
 allowed-tools: "Read Grep Glob Edit Write Task Bash(bun *) Bash(git *) Bash(gh *) AskUserQuestion"
 ---

@@ -608,6 +608,7 @@ const capabilities: HarnessCapabilities = {
   usage: true,
   classifyStop: true,
   telemetry: true,
+  readOnlySandbox: false,
 };
 
 /** Where a model option goes: after `run` or `mini`, else after the program. */
