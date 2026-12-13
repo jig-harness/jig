@@ -3037,12 +3037,14 @@ so keep secrets out of it.
 The profile is the host's own file. Jig reads it failing closed, as it
 reads the host's other host-local declarations
 ([ADR-0028](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)):
-it refuses a path that is not a regular file, a file Git tracks in a
-working tree, and a file, or a directory above it up to the filesystem
+it refuses a path that is not a regular file, a file Git tracks in any
+working tree it lies in (a nested one's or an outer one's), and a file, or a directory above it up to the filesystem
 root, that anyone but the reader's user or `root` owns or that its group
 or everyone may write. Each symbolic link on the way to the file is held
 to the same rules, and Git must not track it either, so a link in a
-checkout cannot point the profile at another of your files. It opens the
+checkout cannot point the profile at another of your files. A missing
+profile counts as absent only once every link on the way to it passes those
+rules. It opens the
 file once and every byte comes from
 that open file, whose device and inode it compares with the resolved
 path's before and after the Git check. On Windows a present profile is
@@ -3831,8 +3833,10 @@ file's own objectives the first tick it governs.
 is resolved to its real file, and the reader refuses:
 
 - a dangling symbolic link, which is never read as a missing file;
+- a path through a symbolic link Git tracks, another user owns, or that lies
+  in a directory someone else may write, whether the file is there or not;
 - anything that is not a regular file;
-- a file Git tracks in a working tree;
+- a file Git tracks in any working tree it lies in, a nested or an outer one;
 - a file, or a directory above it up to the filesystem root, that someone
   other than the reader's user or `root` owns, or that its group or everyone
   may write (a sticky directory such as `/tmp` included).

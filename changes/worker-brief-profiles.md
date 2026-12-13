@@ -20,4 +20,6 @@ release: minor
 - Host-local files (brief profiles, `priorities.local.yaml` and the other
   files a host keeps beside its machine file) are refused when the path
   passes through a symbolic link that Git tracks, that another user owns, or
-  that sits in a directory someone else may write.
+  that sits in a directory someone else may write, and a missing file under
+  such a link is no longer read as absent. A file Git tracks is refused when
+  any enclosing working tree tracks it, not only the nearest.

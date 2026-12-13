@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { readHostLocalFile } from "../../shared/host-local-file.ts";
 import {
   type MachineConfig,
   parseMachineConfigText,
@@ -183,6 +184,52 @@ localTest(
       expect(viaShared.failure.reason).toContain("writable by its group");
   },
 );
+
+localTest(
+  "refuses a link an outer checkout tracks inside a nested repository",
+  () => {
+    const dir = makeHomeDir();
+    const safe = join(dir, "safe");
+    mkdirSync(safe, { recursive: true });
+    chmodSync(safe, 0o700);
+    const secret = writeProfile(safe, "secret.md", "private\n");
+
+    const outer = join(dir, "outer");
+    const nested = join(outer, "nested");
+    mkdirSync(nested, { recursive: true });
+    chmodSync(outer, 0o700);
+    chmodSync(nested, 0o700);
+    gitIn(outer, "init", "-q");
+    const link = join(nested, "profile.md");
+    symlinkSync(secret, link);
+    gitIn(outer, "add", "nested/profile.md");
+    gitIn(nested, "init", "-q");
+    const read = readBriefProfile(link);
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.failure.reason).toContain("tracked by Git");
+  },
+);
+
+localTest("refuses a missing profile beneath a link a checkout tracks", () => {
+  const dir = makeHomeDir();
+  const elsewhere = join(dir, "elsewhere");
+  mkdirSync(elsewhere, { recursive: true });
+  chmodSync(elsewhere, 0o700);
+  const repo = join(dir, "checkout");
+  mkdirSync(repo, { recursive: true });
+  chmodSync(repo, 0o700);
+  gitIn(repo, "init", "-q");
+  symlinkSync(elsewhere, join(repo, "briefs"));
+  gitIn(repo, "add", "briefs");
+  const read = readHostLocalFile(join(repo, "briefs", "missing.md"));
+  expect(read.ok).toBe(false);
+  if (!read.ok) expect(read.failure.reason).toContain("tracked by Git");
+
+  const own = join(dir, "own");
+  symlinkSync(elsewhere, own);
+  const absent = readHostLocalFile(join(own, "missing.md"));
+  expect(absent).toEqual({ ok: true, value: null });
+});
 
 localTest("refuses an empty, oversized, NUL-bearing or invalid profile", () => {
   const dir = makeHomeDir();

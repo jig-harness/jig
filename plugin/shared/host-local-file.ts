@@ -4,14 +4,16 @@
  * a file a person keeps beside the machine file, never committed and never
  * sent anywhere, such as `$JIG_HOME/priorities.local.yaml`.
  *
- * A path with nothing at it is absent. Any other path is resolved to its real
- * target, so a dangling symbolic link is refused rather than read as absent.
+ * A path with nothing at it is absent, once every symbolic link on the way to
+ * its missing component passes the link rules below; a dangling symbolic link
+ * is refused rather than read as absent. Any other path is resolved to its
+ * real target.
  * The target is opened once and every byte comes from that open file, which
  * must be a regular file. The reader then refuses a file, its directory or
  * any ancestor directory up to the filesystem root that anyone but its owner
  * may write, or that someone other than the reader's user or `root` owns (a
  * sticky directory such as `/tmp` is no exception), and a target Git tracks
- * in a working tree. Every symbolic link the path passes through is held to
+ * in any working tree it lies in, a nested one's or an outer one's. Every symbolic link the path passes through is held to
  * the same rules: another user's link, a link in a directory anyone but its
  * owner may write, and a link Git tracks are refused, so a checkout cannot
  * point the path at another of the reader's files. The open file's device
@@ -22,7 +24,7 @@
  * Windows keeps ownership in access-control lists, which this reader does
  * not read yet, so a present file is refused there.
  */
-import { spawnSync } from "node:child_process";
+import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import {
   closeSync,
   constants,
@@ -35,7 +37,7 @@ import {
   type Stats,
   statSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { failed, ok, type Outcome } from "./outcome.ts";
 
 /** The largest file the reader reads: a declaration file is a few kilobytes. */
@@ -81,12 +83,7 @@ export function readHostLocalFile(
   } catch (error) {
     if (code(error) !== "ENOENT")
       return unreadable(`${path} cannot be read: ${message(error)}`);
-    const dangling = danglingAbove(path);
-    return dangling === null
-      ? ok(null)
-      : unsafe(
-          `${dangling}, a directory above ${path}, is a symbolic link whose target does not resolve`,
-        );
+    return absentOutcome(path, options);
   }
   if ((options.platform ?? process.platform) === "win32")
     return unsafe(
@@ -116,6 +113,27 @@ export function readHostLocalFile(
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * A missing `path`: absent, unless a directory link above it does not
+ * resolve or cannot be trusted. Each link on the way to the missing
+ * component is held to the rules a present file's links are, so a repointed
+ * directory link is never read as "nothing there".
+ */
+function absentOutcome(
+  path: string,
+  options: HostFileOptions,
+): Outcome<null, HostFileCode> {
+  const dangling = danglingAbove(path);
+  if (dangling !== null)
+    return unsafe(
+      `${dangling}, a directory above ${path}, is a symbolic link whose target does not resolve`,
+    );
+  if ((options.platform ?? process.platform) === "win32") return ok(null);
+  const uid = options.uid ?? process.getuid?.() ?? -1;
+  const links = linkProblem(path, uid, options.git, true);
+  return links === null ? ok(null) : unsafe(links);
 }
 
 /**
@@ -273,6 +291,8 @@ interface LinkWalk {
   parts: string[];
   at: string;
   followed: number;
+  /** The path may end in a missing component: the walk stops there. */
+  absentEnds: boolean;
 }
 
 /** The non-empty components of a path. */
@@ -285,11 +305,17 @@ function componentsOf(path: string): string[] {
  * The path is walked as the kernel resolves it: each link is checked where
  * it lies (its owner, the directories above it, Git) and then followed.
  */
-function linkProblem(path: string, uid: number, git?: string): string | null {
+function linkProblem(
+  path: string,
+  uid: number,
+  git?: string,
+  absentEnds = false,
+): string | null {
   const walk: LinkWalk = {
     parts: componentsOf(resolve(path)),
     at: sep,
     followed: 0,
+    absentEnds,
   };
   while (walk.parts.length > 0) {
     const problem = stepProblem(walk, path, uid, git);
@@ -316,6 +342,10 @@ function stepProblem(
   try {
     stats = lstatSync(next);
   } catch (error) {
+    if (walk.absentEnds && code(error) === "ENOENT") {
+      walk.parts = [];
+      return null;
+    }
     return `${next}, on the way to ${path}, cannot be inspected: ${message(error)}`;
   }
   if (!stats.isSymbolicLink()) {
@@ -381,41 +411,92 @@ function statProblem(
   return null;
 }
 
-/** Why Git tracks the file or cannot say, or `null` when it does not track it. */
+/**
+ * Why Git tracks the file or cannot say, or `null` when it does not track it.
+ * Every working tree the path lies in is asked, from the nearest outwards: an
+ * outer repository can track a path inside a nested one, and a checkout of
+ * the outer one rewrites it.
+ */
 export function hostLocalTrackingProblem(
   realPath: string,
   git?: string,
 ): string | null {
+  const program = git ?? Bun.which("git", { PATH: "/usr/bin:/bin" });
+  if (program === null)
+    return "Git could not be found in the system command directories";
+  const env = gitEnvironment();
+  let dir = dirname(realPath);
+  for (;;) {
+    const answer = askWorkingTree(program, env, dir, realPath);
+    if (!("above" in answer)) return answer.problem;
+    dir = answer.above;
+  }
+}
+
+/** One working tree's answer: why it refuses, or the directory above its root to ask next. */
+type TreeAnswer = { problem: string | null } | { above: string };
+
+/** Asks the working tree `dir` lies in whether it tracks `realPath`. */
+function askWorkingTree(
+  program: string,
+  env: Record<string, string>,
+  dir: string,
+  realPath: string,
+): TreeAnswer {
+  const listed = runGit(program, env, dir, [
+    "ls-files",
+    "--error-unmatch",
+    "--",
+    relative(dir, realPath),
+  ]);
+  if (listed.error === undefined && listed.status === 0)
+    return {
+      problem: `${realPath} is tracked by Git; a host's own declarations are never committed`,
+    };
+  if (notARepository(listed)) return { problem: null };
+  if (listed.error !== undefined || listed.status !== 1)
+    return { problem: gitUnsure(realPath, listed) };
+  const top = runGit(program, env, dir, ["rev-parse", "--show-toplevel"]);
+  if (top.error !== undefined || top.status !== 0)
+    return { problem: gitUnsure(realPath, top) };
+  const root = top.stdout.trim();
+  const above = dirname(root);
+  return root === "" || above === root ? { problem: null } : { above };
+}
+
+/** The environment Git runs in: none of the caller's Git variables, which could point it at another repository, and messages in English. */
+function gitEnvironment(): Record<string, string> {
   const env: Record<string, string> = {};
-  // A Git variable in the environment could point the check at another
-  // repository; the locale is pinned so Git's messages read in English.
   for (const [k, v] of Object.entries(process.env))
     if (v !== undefined && !k.startsWith("GIT_") && k !== "LANGUAGE")
       env[k] = v;
   env.LC_ALL = "C";
-  const program = git ?? Bun.which("git", { PATH: "/usr/bin:/bin" });
-  if (program === null)
-    return "Git could not be found in the system command directories";
-  const run = spawnSync(
-    program,
-    [
-      "--literal-pathspecs",
-      "-C",
-      dirname(realPath),
-      "ls-files",
-      "--error-unmatch",
-      "--",
-      basename(realPath),
-    ],
-    { encoding: "utf8", env, timeout: GIT_TIMEOUT_MS },
-  );
+  return env;
+}
+
+function runGit(
+  program: string,
+  env: Record<string, string>,
+  dir: string,
+  args: string[],
+): SpawnSyncReturns<string> {
+  return spawnSync(program, ["--literal-pathspecs", "-C", dir, ...args], {
+    encoding: "utf8",
+    env,
+    timeout: GIT_TIMEOUT_MS,
+  });
+}
+
+/** Whether Git answered that `dir` lies in no repository. */
+function notARepository(run: SpawnSyncReturns<string>): boolean {
+  return run.status === 128 && /not a git repository/i.test(run.stderr ?? "");
+}
+
+/** Why Git's answer about `realPath` cannot be trusted. */
+function gitUnsure(realPath: string, run: SpawnSyncReturns<string>): string {
   if (run.error !== undefined)
     return `Git could not be run to check that ${realPath} is not committed: ${run.error.message}`;
-  if (run.status === 0)
-    return `${realPath} is tracked by Git; a host's own declarations are never committed`;
-  if (run.status === 1) return null;
   const stderr = (run.stderr ?? "").trim();
-  if (run.status === 128 && /not a git repository/i.test(stderr)) return null;
   const status =
     run.status === null ? `signal ${run.signal}` : `exit ${run.status}`;
   return `Git could not say whether ${realPath} is committed (${status})${stderr === "" ? "" : `: ${stderr.split("\n")[0]}`}`;
