@@ -487,7 +487,7 @@ function askWorkingTree(
     return {
       problem: `${realPath} is tracked by Git; a host's own declarations are never committed`,
     };
-  if (notARepository(listed)) return { problem: null };
+  if (notARepository(listed)) return pastNoRepository(dir, realPath);
   if (listed.error !== undefined || listed.status !== 1)
     return { problem: gitUnsure(realPath, listed) };
   const top = runGit(program, env, dir, ["rev-parse", "--show-toplevel"]);
@@ -496,6 +496,32 @@ function askWorkingTree(
   const root = top.stdout.trim();
   const above = dirname(root);
   return root === "" || above === root ? { problem: null } : { above };
+}
+
+/**
+ * Where to ask next when Git finds no repository at `dir`. A `.git` entry Git
+ * could not open (a nested repository whose link to its Git directory is
+ * broken, or one beyond a filesystem boundary Git stops at) does not end the
+ * search: a working tree around it can still track the path.
+ */
+function pastNoRepository(dir: string, realPath: string): TreeAnswer {
+  for (let at = dir; ; ) {
+    const marker = join(at, ".git");
+    try {
+      lstatSync(marker);
+      if (at !== dir) return { above: at };
+      const above = dirname(at);
+      return above === at ? { problem: null } : { above };
+    } catch (error) {
+      if (code(error) !== "ENOENT")
+        return {
+          problem: `${marker} cannot be inspected, so Git cannot say whether ${realPath} is committed`,
+        };
+    }
+    const up = dirname(at);
+    if (up === at) return { problem: null };
+    at = up;
+  }
 }
 
 /** The environment Git runs in: none of the caller's Git variables, which could point it at another repository, and messages in English. */

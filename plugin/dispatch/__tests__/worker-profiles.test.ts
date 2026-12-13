@@ -210,6 +210,25 @@ localTest(
   },
 );
 
+localTest(
+  "refuses a profile an outer checkout tracks beneath a broken nested repository",
+  () => {
+    const dir = makeHomeDir();
+    const outer = join(dir, "outer");
+    const nested = join(outer, "nested");
+    mkdirSync(nested, { recursive: true });
+    chmodSync(outer, 0o700);
+    chmodSync(nested, 0o700);
+    gitIn(outer, "init", "-q");
+    const profile = writeProfile(nested, "profile.md", "guidance\n");
+    gitIn(outer, "add", "nested/profile.md");
+    writeFileSync(join(nested, ".git"), "gitdir: /nonexistent\n");
+    const read = readBriefProfile(profile);
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.failure.reason).toContain("tracked by Git");
+  },
+);
+
 localTest("refuses a missing profile beneath a link a checkout tracks", () => {
   const dir = makeHomeDir();
   const elsewhere = join(dir, "elsewhere");
