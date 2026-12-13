@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.409.5] - 2026-12-13
+
+### Changed
+
+- Lazy-loaded `plugin/jig.ts` subcommand parsers and component implementations (including `dispatch run` bypassing Optique and withheld `upgrade --scheduled` ticks skipping component/harness imports), cutting single-command and `--help` startup latency by 6–10× and peak memory usage by 40–70%. **Consumer action:** none.
+- Updated `plugin/runtime/launcher.ts`, `plugin/runtime/released-copy.ts`, and `plugin/runtime/doctor.ts` to read Claude Code (`installed_plugins.json`, `known_marketplaces.json`) metadata and Codex marketplace metadata locally before falling back to `<tool> plugin list --json` / `marketplace list --json`. Codex still uses `codex plugin list --json` to identify its active plugin version because its local configuration does not record that selection. Release-integrity and checkout-boundary checks remain in place. **Consumer action:** none.
+
 ## [0.409.4] - 2026-12-12
 
 ### Changed
@@ -14833,7 +14840,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.4...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.5...HEAD
+[0.409.5]: https://github.com/jig-harness/jig/compare/v0.409.4...v0.409.5
 [0.409.4]: https://github.com/jig-harness/jig/compare/v0.409.3...v0.409.4
 [0.409.3]: https://github.com/jig-harness/jig/compare/v0.409.2...v0.409.3
 [0.409.2]: https://github.com/jig-harness/jig/compare/v0.409.1...v0.409.2
