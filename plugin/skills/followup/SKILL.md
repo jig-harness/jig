@@ -166,13 +166,11 @@ lists each such item, with the comment to post on it:
 bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" references
 ```
 
-- Each item of kind `contributes` keeps its state. A `comment` and `marker`
-  of `null` (a preview of an open pull request) mean nothing is posted yet.
-  Otherwise read its comments
-  (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" <KEY>`);
+- Each `contributes` item keeps its state. After a merge, `references` checks each Linear issue for an archive time.
+  An archived issue is read-only: skip it, record its reason as evidence, and preserve failed reads or comments as errors.
+  Otherwise read its comments (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" <KEY>`);
   when none holds its `marker` line, an earlier run has not commented, so
-  write its `comment`, which names the pull request and its merge commit
-  and ends with that marker, to a file and post it with
+  write its `comment`, which names the pull request and its merge commit and ends with that marker, to a file and post it with
   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment <KEY> --body-file <file>`.
   On GitHub Issues a `#123` may name a pull request: when `get_issue.ts`
   does not find it as an issue, post nothing on it. Report the item as
@@ -200,7 +198,7 @@ reconciliation.
    ```
 
    Each step a person still owes for the merge is tracked in exactly one
-   open item, and the plan says which. An item carrying the
+   open item, and the plan says which. A writable item carrying the
    manual-operations label (`issue_tracker.labels.manual_ops`) is the home
    of the owed steps: it parks in `ops_pending`, and the out-of-tree arm
    files no item of its own for them (`fileSteps: false`). Otherwise each
@@ -214,7 +212,9 @@ reconciliation.
    name every item the merge closes once, or a configuration it cannot read.
    An item `get_issue.ts` cannot find or read cannot be planned: record the
    tracker arm `unread`, naming it, which ends the run failed for a person.
-3. **Status**: move each item to its plan's `state` with
+   An archived manual-operations item cannot receive its checklist: record the tracker arm `unread` and let `settle` fail for a person.
+   For every archived closing link, record an outstanding required move as `unread`, skip writes, and continue checking its epic.
+3. **Status**: move each writable item to its plan's `state` with
    `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition <KEY> <state> --post-merge`,
    which refuses a move to done the setting forbids; report a refusal and
    leave the item where it is. Never reopen an item the merge closed to
@@ -223,7 +223,7 @@ reconciliation.
    hold the item in `in_review` instead, as `do-item`'s `manual-ops` rule
    says. An item that
    is itself an epic is closed only by the epic rule below.
-4. **Closing comment**: the merge commit; for an item left open, the steps
+4. **Closing comment** (writable items only): the merge commit; for an item left open, the steps
    it waits on as unchecked boxes and the plan's `closing`, which names who
    closes it; for one that ends done, each owed step's own item, so post it
    once the out-of-tree arm has filed them. Write it to a file and post it:

@@ -62,6 +62,34 @@ function sourceOf(run: RunFile, arm: string): ReportRow["source"] {
   return repoArmOf(run.arms, arm) === undefined ? "core" : "repository";
 }
 
+function reportArchivedChecklists(run: RunFile, rows: ReportRow[]): void {
+  const tracker = rows.find((row) => row.arm === "tracker");
+  if (
+    tracker &&
+    tracker.verdict !== "skipped" &&
+    run.facts.mode === "post-merge"
+  ) {
+    for (const plan of Object.values(run.items ?? {})) {
+      if (!plan?.archivedChecklist) continue;
+      tracker.verdict = "unread";
+      tracker.evidence += ` ${plan.key} is archived and cannot receive its operator checklist.`;
+      if (!tracker.items.includes(plan.key))
+        tracker.items = [...tracker.items, plan.key];
+    }
+  }
+}
+
+function reportUnreadReferenceChecks(run: RunFile, rows: ReportRow[]): void {
+  const tracker = rows.find((row) => row.arm === "tracker");
+  const failures = run.archiveReferenceFailures ?? [];
+  if (tracker === undefined || failures.length === 0) return;
+  tracker.verdict = "unread";
+  tracker.evidence += ` Archive status unread for ${failures.map((f) => `${f.key} (${f.code}): ${f.reason}`).join("; ")}.`;
+  tracker.items = [
+    ...new Set([...tracker.items, ...failures.map((f) => f.key)]),
+  ];
+}
+
 /** The run's report and ending; refused, naming the arms, while an arm has no verdict. */
 export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
   const missing = run.arms.apply.filter((a) => run.verdicts[a] === undefined);
@@ -77,7 +105,13 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
       `not settled: the tracker arm has no item plan for ${unplanned.join(", ")}; run item with the issue file of every item the merge closes, in one call, before the run ends`,
     );
   const rows = reportRows(run);
-  const referenced = referencedItems(run.facts);
+  reportArchivedChecklists(run, rows);
+  reportUnreadReferenceChecks(run, rows);
+  const referenced = referencedItems(
+    run.facts,
+    run.archivedReferences,
+    run.archiveReferenceFailures,
+  );
   const { ending, because } = endingOf(
     run.facts.mode,
     rows,

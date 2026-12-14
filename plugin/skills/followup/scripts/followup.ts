@@ -29,8 +29,8 @@
  *   home. It takes `get_issue.ts`'s JSON for every item the merge closes.
  * - `references` prints the items the merge names without closing them
  *   (JSON): each one it contributes to, with the comment naming the merge
- *   the tracker arm posts on it, and each whose link is ambiguous, which
- *   is left for a person. None is moved.
+ *   or the reason an archived Linear issue gets no comment, and each
+ *   whose link is ambiguous, left for a person. None is moved.
  * - `record` writes one arm's verdict with its evidence; empty evidence is
  *   refused.
  * - `check` runs a repository arm's check command, as the integration
@@ -60,13 +60,14 @@
  * `guard` otherwise exits as `jig dispatch marker check` did: 1 the forge
  * could not be read, 2 the marker is missing or not trusted, 3 an earlier
  * marker holds the follow-up. `deploy-run` exits 1 when the forge could not
- * be read and 5 when it refused for its rate limit.
+ * be read and 5 when it refused for its rate limit. `references` preserves
+ * tracker failure exits, including 10 for a missing Linear reference.
  */
 import { formatJson } from "../../../shared/json-out.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { fail, isDigits, runMain } from "../../../shared/cli.ts";
+import { fail, failFrom, isDigits, runMain } from "../../../shared/cli.ts";
 import {
   consumerRoot,
   layeredConfig,
@@ -138,8 +139,20 @@ import {
 import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
 import { renderSettled, settle } from "./lib/settle.ts";
-import { issueOf, referencedItems, withItemPlans } from "./lib/item-status.ts";
+import {
+  type ArchiveReferenceError,
+  type ArchiveReferenceCheck,
+  issueOf,
+  referencedItems,
+  withItemPlans,
+} from "./lib/item-status.ts";
+import {
+  clearArchiveReferenceEvidence,
+  readArchiveReferences,
+} from "./lib/archive-reference-read.ts";
 import { parsePostMerge } from "../../do-item/scripts/lib/post-merge.ts";
+import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
+import { failureExit } from "../../do-item/scripts/tracker.ts";
 import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
 
 import {
@@ -164,9 +177,8 @@ const USAGE = [
 
 /** How long a local git call may take. */
 const GIT_TIMEOUT_SEC = 60;
-/** How long a fetch may take. */
 const FETCH_TIMEOUT_SEC = 300;
-/** How long the change-area resolver may take. */
+const REFERENCE_STATUS_TIMEOUT_MS = 60_000;
 const AREAS_TIMEOUT_SEC = 120;
 /** How long `status.ts` may take: it asks the forge about the release run and the tags. */
 const STATUS_TIMEOUT_SEC = 300;
@@ -524,14 +536,101 @@ async function itemCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+function saveArchiveReferenceRead(
+  dir: string,
+  run: RunFile,
+  read: ArchiveReferenceCheck,
+): void {
+  const current = must(readRun(dir, run.pr), 2);
+  if (
+    current.startedAt !== run.startedAt ||
+    current.facts.mergeSha !== run.facts.mergeSha
+  )
+    stop(
+      1,
+      "the follow-up restarted during the tracker read. Run references again.",
+    );
+  run.archivedReferences = read.archived;
+  run.archiveReferenceFailures = read.failures;
+  writeRun(dir, {
+    ...current,
+    archivedReferences: read.archived,
+    archiveReferenceFailures: read.failures,
+  });
+}
+
+async function refreshArchiveReferences(
+  dir: string,
+  run: RunFile,
+): Promise<ArchiveReferenceError | null> {
+  clearArchiveReferenceEvidence(dir, run);
+  const settings = await settingsFor(
+    dir,
+    run.facts.remote,
+    run.facts.integrationBranch,
+  );
+  if (
+    run.facts.configOrigin === "integration branch" &&
+    settings.origin !== "integration branch"
+  )
+    stop(
+      1,
+      `the configuration at ${settings.ref} cannot be read, so the archive-reference check does not use working-tree settings`,
+    );
+  const config = trackerConfigFrom(settings.values);
+  if (config.adapter !== "linear") return null;
+  const tracker = openTracker(config);
+  const archiveStatus = tracker.archiveStatus;
+  if (archiveStatus === undefined)
+    stop(
+      2,
+      "the Linear tracker does not provide the bounded archive-status read",
+    );
+  const { read, failure } = await readArchiveReferences(
+    run,
+    archiveStatus,
+    tracker,
+    REFERENCE_STATUS_TIMEOUT_MS,
+  );
+  saveArchiveReferenceRead(dir, run, read);
+  return failure;
+}
+
 async function referencesCommand(args: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
     options: { pr: { type: "string" } },
     strict: true,
   });
-  const { run } = loadRun(values.pr);
-  console.log(formatJson(referencedItems(run.facts)));
+  const { dir, run } = loadRun(values.pr);
+  const needsArchiveRead =
+    run.facts.mode === "post-merge" &&
+    run.facts.links?.some((l) => l.kind === "contributes");
+  const readFailure = needsArchiveRead
+    ? await refreshArchiveReferences(dir, run)
+    : null;
+  if (readFailure !== null) {
+    const { code, line } = failureExit(readFailure);
+    console.log(
+      formatJson(
+        referencedItems(
+          run.facts,
+          run.archivedReferences,
+          run.archiveReferenceFailures,
+        ),
+      ),
+    );
+    failFrom(readFailure, code, `followup: ${line}`);
+  }
+  console.log(
+    formatJson(
+      referencedItems(
+        run.facts,
+        run.archivedReferences,
+        run.archiveReferenceFailures,
+      ),
+    ),
+  );
   return 0;
 }
 

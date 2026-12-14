@@ -2,27 +2,28 @@
  * Where a merged item ends, and where the steps a person still owes for the
  * merge are tracked: one open item per owed step, never two.
  *
- * Two shapes, decided by the item's own labels:
- *
- * - **The item is the steps' home** (it carries the manual-operations label,
- *   `issue_tracker.labels.manual_ops`): its operator checklist is where the
- *   owed steps live, so it parks in `ops_pending` whatever the repository's
- *   `do_item.post_merge_state`, the out-of-tree arm files no item of its own
- *   for those steps, and the closing comment names who closes it.
- * - **Otherwise** each unchecked out-of-tree step is filed as an item of its
- *   own by the out-of-tree arm, so no step keeps the merged item open: it
- *   moves to the repository's post-merge state (`done` by default, which an
- *   item the closing keyword already closed stays in, never reopened).
+ * A writable item carrying the manual-operations label hosts the steps
+ * on its operator checklist and parks in `ops_pending`. An archived one
+ * still needs its checklist and a person to resolve it, so it cannot host
+ * the steps. Without a writable host the out-of-tree arm files an item for
+ * each unchecked step. Other merged items follow the repository's
+ * post-merge state (`done` by default).
  *
  * An item that ends short of `done` is left open, and the follow-up's
  * report lists it with its state, what it waits on and who closes it.
  *
  * Only an item the merge closes is planned (`links.ts`): one it only
- * references keeps its state and gets a comment naming the merge, and one
+ * references keeps its state and, if writable, gets a comment. An item
  * whose link is ambiguous is left for a person.
  */
+import { parseMs } from "../../../../shared/time.ts";
 import { isMapping } from "../../../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
+import {
+  type FailureClass,
+  failureOf,
+  OutboundError,
+} from "../../../../shared/outbound/failure.ts";
 import type { PostMergeState } from "../../../do-item/scripts/lib/post-merge.ts";
 import type { Facts } from "./facts.ts";
 import type { ItemLink, LinkKind } from "./links.ts";
@@ -45,6 +46,8 @@ export interface ItemPlan {
   /** Whether the item stays open after the follow-up. */
   open: boolean;
   stepsHome: StepsHome;
+  /** A read-only operator checklist needs a person even if the state matches. */
+  archivedChecklist?: true;
   /** Whether the out-of-tree arm files the unchecked steps as items of their own. */
   fileSteps: boolean;
   /** The unchecked steps the item waits on while it stays open as their home. */
@@ -57,6 +60,7 @@ export interface ItemPlan {
 /** What `planItem` reads. */
 export interface ItemInput {
   key: string;
+  archived?: boolean;
   /** The item's label names. */
   labels: readonly string[];
   /** The repository's manual-operations label. */
@@ -86,24 +90,39 @@ function closingOf(
     : `${who} closes this item once its completion is verified.`;
 }
 
+function checklistPlan(input: ItemInput, unchecked: string[]): ItemPlan {
+  const state: PostMergeState = "ops_pending";
+  if (input.archived)
+    return {
+      key: input.key,
+      state,
+      open: true,
+      archivedChecklist: true,
+      stepsHome: unchecked.length > 0 ? "own-items" : "none",
+      fileSteps: unchecked.length > 0,
+      waitsOn: ["a person to resolve its read-only operator checklist"],
+      closing: closingOf(state, input.policy.closer, true),
+      reason: `${input.key} is archived and cannot receive its operator checklist. Record the tracker arm as unread.`,
+    };
+  return {
+    key: input.key,
+    state,
+    open: true,
+    stepsHome: "item",
+    fileSteps: false,
+    waitsOn: unchecked.length > 0 ? unchecked : ["its operator checklist"],
+    closing: closingOf(state, input.policy.closer, true),
+    reason: `${input.key} carries ${input.manualOpsLabel}: it is the home of the steps a person owes, so it parks in ops_pending and the out-of-tree arm files no item of its own for them`,
+  };
+}
+
 /** Where `input`'s item ends after its merge, and where its owed steps are tracked. */
 export function planItem(input: ItemInput): ItemPlan {
   const unchecked = input.outOfTree.steps
     .filter((s) => !s.done)
     .map((s) => s.text);
-  if (carries(input.labels, input.manualOpsLabel)) {
-    const state: PostMergeState = "ops_pending";
-    return {
-      key: input.key,
-      state,
-      open: true,
-      stepsHome: "item",
-      fileSteps: false,
-      waitsOn: unchecked.length > 0 ? unchecked : ["its operator checklist"],
-      closing: closingOf(state, input.policy.closer, true),
-      reason: `${input.key} carries ${input.manualOpsLabel}: it is the home of the steps a person owes, so it parks in ops_pending and the out-of-tree arm files no item of its own for them`,
-    };
-  }
+  if (carries(input.labels, input.manualOpsLabel))
+    return checklistPlan(input, unchecked);
   const state = input.policy.state;
   const owed = unchecked.length > 0;
   return {
@@ -144,7 +163,9 @@ export function planItems(inputs: readonly ItemInput[]): ItemPlan[] {
       ...p,
       stepsHome: "none",
       fileSteps: false,
-      reason: `the owed steps live in ${home.key}, which carries the manual-operations label: ${p.key} moves to ${p.state}`,
+      reason: p.archivedChecklist
+        ? `${p.reason} The owed steps live in ${home.key}.`
+        : `the owed steps live in ${home.key}, which carries the manual-operations label: ${p.key} moves to ${p.state}`,
     };
   });
 }
@@ -177,6 +198,7 @@ export function leftOpen(plans: Partial<Record<string, ItemPlan>>): LeftOpen[] {
 export interface IssueRead {
   key: string;
   labels: string[];
+  archived?: boolean;
 }
 
 /** The key and labels of `value`, `get_issue.ts`'s JSON for one found item. */
@@ -198,7 +220,17 @@ export function issueOf(
       "not-an-issue",
       `${source}: ${key} carries no readable label list, so whether it is the steps' home cannot be told`,
     );
-  return ok({ key, labels });
+  const { archivedAt } = value;
+  if (archivedAt === null) return ok({ key, labels });
+  // Archive status is a Linear capability. Other tracker adapters omit it
+  // from get_issue.ts, so its absence means unsupported rather than archived.
+  if (archivedAt === undefined) return ok({ key, labels });
+  if (typeof archivedAt !== "string" || !Number.isFinite(parseMs(archivedAt)))
+    return failed(
+      "not-an-issue",
+      `${source}: ${key}.archivedAt is not a timestamp`,
+    );
+  return ok({ key, labels, archived: true });
 }
 
 /**
@@ -237,8 +269,7 @@ export function withItemPlans(
     );
   const plans = planItems(
     issues.map((i) => ({
-      key: i.key,
-      labels: i.labels,
+      ...i,
       manualOpsLabel,
       outOfTree: run.facts.outOfTree,
       policy,
@@ -259,7 +290,7 @@ export interface ReferencedItem {
   reason: string;
   /**
    * The comment the tracker arm posts on it, naming the merge, for an item
-   * the merge contributes to; `null` for an ambiguous one, which is left
+   * the merge contributes to; `null` when archived, for an ambiguous one left
    * for a person, and before the merge (an open pull request has no merge
    * commit to name, so SKILL.md's tracker step posts nothing for it).
    */
@@ -270,6 +301,77 @@ export interface ReferencedItem {
    * earlier run, so it is not posted again. `null` with `comment`.
    */
   marker: string | null;
+}
+
+/** A contribution whose archive status could not be read. */
+export interface ArchiveReferenceFailure {
+  key: string;
+  code: FailureClass;
+  reason: string;
+}
+
+/** The complete outcome of checking reference comment targets. */
+export interface ArchiveReferenceCheck {
+  archived: string[];
+  failures: ArchiveReferenceFailure[];
+}
+
+/** A completed scan whose individual failures still make the command fail. */
+export class ArchiveReferenceError extends OutboundError {
+  readonly check: ArchiveReferenceCheck;
+  constructor(
+    code: FailureClass,
+    reason: string,
+    check: ArchiveReferenceCheck,
+    source?: unknown,
+  ) {
+    const sourceFailure = source === undefined ? undefined : failureOf(source);
+    super(
+      code,
+      reason,
+      sourceFailure === undefined
+        ? {}
+        : {
+            cause: source,
+            ...(sourceFailure.until === undefined
+              ? {}
+              : { until: sourceFailure.until }),
+            ...(sourceFailure.sent === undefined
+              ? {}
+              : { sent: sourceFailure.sent }),
+            ...(sourceFailure.retryAfterMs === undefined
+              ? {}
+              : { retryAfterMs: sourceFailure.retryAfterMs }),
+            ...(sourceFailure.noCredential === undefined
+              ? {}
+              : { noCredential: sourceFailure.noCredential }),
+          },
+    );
+    this.check = check;
+  }
+}
+
+async function archiveStatus(
+  key: string,
+  lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
+): Promise<
+  | { issue: { archivedAt?: string | null } }
+  | { failure: ArchiveReferenceFailure; source?: unknown }
+> {
+  try {
+    const issue = await lookup(key);
+    if (issue === null)
+      return {
+        failure: { key, code: "not-found", reason: `Issue ${key} not found` },
+      };
+    return { issue };
+  } catch (error) {
+    const failure = failureOf(error);
+    return {
+      failure: { key, code: failure.code, reason: failure.reason },
+      source: error,
+    };
+  }
 }
 
 /** The hidden line that marks the comment on `facts`' merge. */
@@ -301,23 +403,65 @@ function referenceComment(
   ].join("\n");
 }
 
-/** The items the merge names without closing them (it contributes to them, or which it closes cannot be told), each with what the follow-up reports and posts. */
-export function referencedItems(facts: Facts): ReferencedItem[] {
-  return (facts.links ?? []).flatMap((link) =>
-    link.kind === "closes"
-      ? []
-      : [
-          {
-            key: link.key,
-            kind: link.kind,
-            namedBy: link.namedBy,
-            reason: link.reason,
-            comment:
-              link.kind === "contributes"
-                ? referenceComment(facts, link.key, link.namedBy)
-                : null,
-            marker: link.kind === "contributes" ? referenceMarker(facts) : null,
-          },
-        ],
-  );
+/** Check only Linear items that would receive a reference comment. */
+export async function archivedReferences(
+  facts: Facts,
+  lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
+): Promise<ArchiveReferenceCheck> {
+  const archived: string[] = [];
+  const failures: ArchiveReferenceFailure[] = [];
+  let firstFailure: {
+    failure: ArchiveReferenceFailure;
+    source?: unknown;
+  } | null = null;
+  if (referenceMarker(facts) !== null) {
+    for (const link of facts.links ?? []) {
+      if (link.kind !== "contributes") continue;
+      const issue = await archiveStatus(link.key, lookup);
+      if ("failure" in issue) {
+        failures.push(issue.failure);
+        firstFailure ??= issue;
+        continue;
+      }
+      if (issue.issue.archivedAt) archived.push(link.key);
+    }
+  }
+  if (firstFailure !== null)
+    throw new ArchiveReferenceError(
+      firstFailure.failure.code,
+      firstFailure.failure.reason,
+      { archived, failures },
+      firstFailure.source,
+    );
+  return { archived, failures };
+}
+
+/** What the follow-up reports and posts for each item the merge names without closing. */
+export function referencedItems(
+  facts: Facts,
+  archived: readonly string[] = [],
+  failures: readonly ArchiveReferenceFailure[] = [],
+): ReferencedItem[] {
+  const items: ReferencedItem[] = [];
+  for (const link of facts.links ?? []) {
+    if (link.kind === "closes") continue;
+    const unread = failures.find((failure) => failure.key === link.key);
+    const readOnly = link.kind === "contributes" && archived.includes(link.key);
+    const post =
+      link.kind === "contributes" && !readOnly && unread === undefined;
+    items.push({
+      key: link.key,
+      kind: link.kind,
+      namedBy: link.namedBy,
+      reason:
+        unread === undefined
+          ? readOnly
+            ? "archived and read-only, so no reference comment is posted"
+            : link.reason
+          : `archive status unread (${unread.code}): ${unread.reason}`,
+      comment: post ? referenceComment(facts, link.key, link.namedBy) : null,
+      marker: post ? referenceMarker(facts) : null,
+    });
+  }
+  return items;
 }

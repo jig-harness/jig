@@ -80,6 +80,7 @@ export {
 } from "./linear-transport.ts";
 import { LinearApiError, type LinearTransport } from "./linear-transport.ts";
 export { LinearApiError, type LinearTransport };
+import { ARCHIVE_STATUS_QUERY, issueOrNull } from "./linear-issue-read.ts";
 import { isoFromMs, parseMs } from "../../../../../shared/time.ts";
 // ── Shape helpers ──────────────────────────────────────────────────────────
 
@@ -96,15 +97,13 @@ export const pageAll = pager({
 
 // ── Issue pickup ───────────────────────────────────────────────────────────
 
-// Keep the issue/children and ledger requests below 3,000 returned objects:
-// 25 issues with at most 100 labels each, plus their scalar parent records.
 const NESTED = 25;
 const LABELS = "labels(first: 100) { pageInfo { hasNextPage } nodes { name } }";
 
 const issueQuery = (extra: string) => `
 query TrackerIssue($id: String!) {
   issue(id: $id) {
-    id identifier title description url updatedAt priority${extra}
+    id identifier title description url updatedAt archivedAt priority${extra}
     state { name type }
     ${LABELS}
     parent { identifier title }
@@ -129,7 +128,6 @@ function summaryOf(v: unknown, where: string): IssueSummary {
   };
 }
 
-/** Parse one `issue` node of `issueQuery`. */
 export function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
   const n = record(v, "issue");
   const where = `issue ${typeof n.identifier === "string" ? n.identifier : "?"}`;
@@ -153,6 +151,7 @@ export function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
     description: optStr(n.description, `${where}.description`) ?? "",
     url: optStr(n.url, `${where}.url`),
     ...(typeof n.updatedAt === "string" ? { updatedAt: n.updatedAt } : {}),
+    archivedAt: optTimestamp(n.archivedAt, `${where}.archivedAt`),
     state: stateOf(n.state, `${where}.state`),
     labels: labelNames(n.labels, where),
     priority: priorityOf(n.priority, where),
@@ -227,7 +226,6 @@ const FACT_FIELDS = `
   ${parentFragment(PARENT_DEPTH + 1)}
 `;
 
-/** Parse one issue node into an `IssueFact`; fails the read on anything unreadable. */
 export function parseIssueFact(raw: unknown): IssueFact {
   if (!isRecord(raw) || typeof raw.identifier !== "string")
     throw new ShapeError("issue node: missing identifier");
@@ -368,7 +366,6 @@ query TrackerLedgerResources($label: String!, $project: String!, $withProject: B
   }
 }`;
 
-/** Parse one ledger node; a truncated label page is recorded, not fatal. */
 export function parseLedgerNode(raw: unknown): LedgerIssue {
   const n = record(raw, "ledger issue");
   const where = `ledger issue ${typeof n.identifier === "string" ? n.identifier : "?"}`;
@@ -410,7 +407,6 @@ export function parseLedgerNode(raw: unknown): LedgerIssue {
   };
 }
 
-/** What an epic belongs to: its project, its assignee and its labels. */
 function parseEpicPlacement(
   raw: Record<string, unknown>,
   where: string,
@@ -434,7 +430,6 @@ function parseEpicPlacement(
   };
 }
 
-/** One child of a started epic: its state and its last update. */
 function parseChildActivity(
   c: unknown,
   epic: string,
@@ -540,12 +535,10 @@ query TrackerSearch($filter: IssueFilter!, $includeArchived: Boolean!, $after: S
   }
 }`;
 
-/** A label as Linear lists it, with its id. */
 interface LinearLabel extends TrackerLabel {
   id: string;
 }
 
-/** Parse one label node; a group's own label is marked by `isGroup`. */
 function parseLabel(
   raw: unknown,
   where: string,
@@ -589,7 +582,6 @@ function onlyMatch(
   return record(matches[0], what);
 }
 
-/** The fields of a patch Linear takes as they are. */
 function plainFields(patch: IssuePatch): Record<string, unknown> {
   const input: Record<string, unknown> = {};
   for (const f of ["title", "description", "priority"] as const)
@@ -612,7 +604,6 @@ export interface LinearTrackerOptions {
   files?: LinearFiles; // default: Linear's file store with the environment's key
 }
 
-/** The Linear implementation of the tracker port. */
 export function linearTracker(opts: LinearTrackerOptions): Tracker {
   const { team, states } = opts;
   const transport: LinearTransport = (query, variables, signal) =>
@@ -732,16 +723,12 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     ),
 
     async getIssue(key) {
-      let data: unknown;
-      try {
-        data = await transport(issueQuery(estimates.fields), { id: key });
-      } catch (err) {
-        if (err instanceof LinearApiError && err.notFound) return null;
-        throw err;
-      }
-      const raw = record(data, "data").issue;
-      if (raw === null) return null;
-      const issue = record(raw, `issue ${key}`);
+      const issue = await issueOrNull(
+        transport,
+        issueQuery(estimates.fields),
+        key,
+      );
+      if (issue === null) return null;
       const children = record(issue.children, `issue ${key}.children`);
       if (!complete(children)) {
         // Re-read the connection through the pager, which checks duplicate
@@ -762,6 +749,19 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
         });
       }
       return parseIssue(issue);
+    },
+
+    async archiveStatus(key, signal) {
+      const issue = await issueOrNull(
+        transport,
+        ARCHIVE_STATUS_QUERY,
+        key,
+        signal,
+      );
+      if (issue === null) return null;
+      return {
+        archivedAt: optTimestamp(issue.archivedAt, `issue ${key}.archivedAt`),
+      };
     },
 
     async listComments(key, signal) {
