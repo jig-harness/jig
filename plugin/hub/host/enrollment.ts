@@ -256,7 +256,7 @@ function saveEnrollment(
 }
 
 /** What this host is asking to use, as named by its configured checkouts and queues. */
-export function hubScope(machine: MachineConfig): {
+function hubScope(machine: MachineConfig): {
   repositories: string[];
   queues: string[];
 } {

@@ -42,7 +42,7 @@ function validCredential(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 }
 
-export function withEnrollmentLock<T>(
+function withEnrollmentLock<T>(
   work: () => Outcome<T, "unreadable" | "invalid">,
   path = credentialsFile(),
 ): Outcome<T, "unreadable" | "invalid"> {
