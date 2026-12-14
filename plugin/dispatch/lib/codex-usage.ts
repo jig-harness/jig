@@ -68,7 +68,8 @@ export function subscriptionLineUsage(
 
   const reading = harness.readQuotaWindows(account.configDir);
   if (!reading.ok) {
-    if (!shared && account.reserve === undefined) return null;
+    // A read that failed says the account's windows are unknown; only a
+    // harness with no quota-window source at all is unmetered.
     return {
       readAt: null,
       windows: [],

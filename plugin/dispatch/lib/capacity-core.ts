@@ -81,6 +81,8 @@ export interface LaunchFacts {
   endedMs: number | null;
   /** Its sessions' ids, lower case. */
   sessions: string[];
+  /** The pass wrapper's recorded token total, available for the dashboard when it has no transcript usage. */
+  passUsage?: { model: string; tokens: TokenAnatomy; complete: boolean };
 }
 
 /** One receipt's account weights. */
@@ -141,7 +143,7 @@ function days(window: CapacityWindow): number {
   return (window.untilMs - window.sinceMs) / DAY_MS;
 }
 
-function inWindow(ms: number, window: CapacityWindow): boolean {
+export function inWindow(ms: number, window: CapacityWindow): boolean {
   return ms >= window.sinceMs && ms < window.untilMs;
 }
 
@@ -453,6 +455,31 @@ function stageOf(
   };
 }
 
+function addRecordedUsage(
+  sum: StageSum,
+  launches: readonly LaunchFacts[],
+  read: ReadonlySet<LaunchFacts>,
+  readSessions: ReadonlySet<string>,
+): number {
+  let incomplete = 0;
+  for (const launch of launches) {
+    if (read.has(launch)) continue;
+    const usage = launch.passUsage;
+    // Resumed launches can share a transcript. Its attributed usage and a
+    // pass total with no per-request detail may cover the same tokens.
+    if (
+      usage === undefined ||
+      launch.sessions.some((id) => readSessions.has(id))
+    ) {
+      incomplete++;
+      continue;
+    }
+    addToModel(sum.byModel, usage.model, usage.tokens);
+    if (!usage.complete) incomplete++;
+  }
+  return incomplete;
+}
+
 /** Each dispatch stage's anatomy: a session goes to the launch that names it, else to `interactive`. */
 function dispatchStages(
   facts: CapacityFacts,
@@ -462,8 +489,10 @@ function dispatchStages(
     DISPATCH_STAGES.map((s) => [s, new StageSum()]),
   );
   const read = new Set<LaunchFacts>();
+  const readSessions = new Set<string>();
   for (const s of sessions) {
     if (s.telemetry.requests === 0) continue;
+    readSessions.add(s.session);
     if (s.launch !== undefined) read.add(s.launch);
     sums
       .get(s.launch?.action ?? "interactive")
@@ -473,11 +502,12 @@ function dispatchStages(
     const launches = facts.launches.filter(
       (l) => l.action === stage && inWindow(l.createdMs, facts.window),
     );
+    const sum = sums.get(stage) as StageSum;
     return stageOf(
       { stage },
-      sums.get(stage) as StageSum,
+      sum,
       stage === "interactive" ? null : launches.length,
-      launches.filter((l) => !read.has(l)).length,
+      addRecordedUsage(sum, launches, read, readSessions),
     );
   });
 }

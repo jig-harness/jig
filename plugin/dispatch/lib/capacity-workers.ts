@@ -19,7 +19,7 @@
  * in the window, so it is counted as left out whatever the window.
  */
 import { statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { modelLabel } from "../../shared/agent-harness/token-anatomy.ts";
 import { modelTier } from "../../shared/capacity/model-tier.ts";
 import {
@@ -39,6 +39,11 @@ import { attempt } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
 import type { CapacityWindow } from "./capacity-core.ts";
 import { forEachLine } from "./capacity-sessions.ts";
+
+/** The workers' state directory beside a dispatcher state directory (`workerStateRoot` in `worker/types.ts`). */
+export function workersDirectory(root: string): string {
+  return join(dirname(root), "workers");
+}
 
 /** The worker telemetry file in the workers' state directory (`workerStateRoot` in `worker/types.ts`). */
 export function workerTelemetryPath(dir: string): string {

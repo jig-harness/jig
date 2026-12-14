@@ -67,10 +67,13 @@ import {
 import { hostTimeZone } from "./host-time.ts";
 import { keepFollowupNeeds } from "./line-followup-kept.ts";
 import { keepTrackerPart } from "./line-keyless.ts";
+import { withWorkerSlots } from "./line-worker-slots.ts";
 import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
 import { raisedProbes } from "./probe-intervals.ts";
+import { accountHarness } from "./machine-accounts.ts";
 import type { MachineAccount, MachineConfig } from "./machine-config.ts";
+import { lineSpendCap } from "./provider-spend.ts";
 import { lineUsage } from "./usage-windows.ts";
 import { swallow } from "../../shared/errors.ts";
 import type { SessionsReport } from "./runtime/port.ts";
@@ -192,20 +195,22 @@ function storedFor(slug: string): RepoStored {
 }
 
 export function accountsOf(
-  machine: Pick<MachineConfig, "accounts" | "wallBackoffMs">,
+  machine: Pick<MachineConfig, "accounts" | "wallBackoffMs" | "workers">,
   records: ReadRecord[],
   nowMs: number,
   codexOptIn: CodexOptIn,
   weights?: import("./local-weights.ts").AccountWeights,
   drivers: readonly HostDriver[] = [],
   root?: string,
+  workerRoot?: string,
 ): LineAccount[] {
   const refused = notAdmitted(
     machine.accounts,
     passTimeoutSeconds(),
     codexOptIn,
   );
-  return slotTable(
+  const roles = Object.entries(machine.workers?.roles ?? {});
+  const accounts = slotTable(
     machine.accounts,
     records,
     nowMs,
@@ -213,31 +218,40 @@ export function accountsOf(
     weights,
     drivers,
     machine.wallBackoffMs,
-  ).map((slots) => ({
-    name: slots.account.name,
-    weight: weightReport(
-      slots,
-      refused.find((r) => r.account === slots.account.name)?.reason ?? null,
-    ),
-    vendor: slots.account.vendor,
-    cap: slots.account.maxPerAccount,
-    held: slots.held,
-    ...narrowing(slots.account),
-    ...(slots.account.outsideConsumers === undefined
-      ? {}
-      : { outsideConsumers: [...slots.account.outsideConsumers] }),
-    ...(slots.account.reserve === undefined
-      ? {}
-      : { reserve: { ...slots.account.reserve } }),
-    wall:
-      slots.wall === null
-        ? null
-        : { resetAt: slots.wall.resetAt, source: slots.wall.source },
-    wallUnrecorded: slots.wallUnrecorded,
-    notAdmitted:
-      refused.find((r) => r.account === slots.account.name)?.reason ?? null,
-    ...usagePart(slots.account, nowMs, root),
-  }));
+  ).map((slots): LineAccount => {
+    const account = slots.account;
+    const { name, provider, outsideConsumers, reserve } = account;
+    const harness = accountHarness(account);
+    const refusal = refused.find((r) => r.account === name)?.reason ?? null;
+    return {
+      name,
+      vendor: account.vendor,
+      ...(provider === undefined ? {} : { provider: provider.provider }),
+      billing: provider?.billing ?? "subscription",
+      ...(harness === undefined ? {} : { harness }),
+      ...(provider?.model === undefined ? {} : { model: provider.model }),
+      ...(slots.spend == null ? {} : { spendCap: lineSpendCap(slots.spend) }),
+      workerRoles: roles
+        .filter(([, role]) => role.accounts.includes(name))
+        .map(([role]) => role),
+      weight: weightReport(slots, refusal),
+      cap: account.maxPerAccount,
+      held: slots.held,
+      ...narrowing(account),
+      ...(outsideConsumers === undefined
+        ? {}
+        : { outsideConsumers: [...outsideConsumers] }),
+      ...(reserve === undefined ? {} : { reserve: { ...reserve } }),
+      wall:
+        slots.wall === null
+          ? null
+          : { resetAt: slots.wall.resetAt, source: slots.wall.source },
+      wallUnrecorded: slots.wallUnrecorded,
+      notAdmitted: refusal,
+      ...usagePart(account, nowMs, root),
+    };
+  });
+  return withWorkerSlots(accounts, workerRoot);
 }
 
 /** An account's usage windows as last read, for a plan whose windows are read; nothing otherwise. */

@@ -1673,8 +1673,8 @@ lookup, occupied listen address or missing configuration is diagnosed by
 `--status` and the log locations it prints. These checks distinguish host
 logout and reboot verification from the automated process and scheduler tests.
 
-The page reads two things, every minute and when it comes back into focus, and
-writes nothing to the host:
+The page refreshes the line and its history every minute and when it comes
+back into focus. These reads write nothing to the host.
 
 - **What the newest tick found**, one question to a view, each tab with its
   count: **Merge**, the converged pull requests in Ready to merge's lanes
@@ -1683,7 +1683,10 @@ writes nothing to the host:
   and stalled pickups waiting on a person, with the question and the
   recommendation in place, what any stale or disputed answer that keeps a
   decision waiting chose, and the whole decision one tap away; **Running**,
-  each account's slots and the sessions in them, with their evidence; and
+  each account's slots and the sessions in them, with their evidence;
+  **Capacity**, the models and worker roles each account serves, its quota
+  and spending limits, and how dispatcher sessions and workers share
+  its slots; and
   **Queue**, what comes next and why. The page opens on Merge while merge now
   holds a pull request, else on Needs you, and while it holds one every other
   view says so at its top until dismissed, which lasts until a pull request
@@ -1702,6 +1705,19 @@ writes nothing to the host:
   read. Every card and log row shows its item's title beside its key and
   links the key: to the link the tracker gave, or, for a row that kept none,
   to one worked out from another item link of the same repository's tracker.
+- **Capacity** shows how much quota remains. Where the window length is
+  known, the clock mark shows what would remain at a steady pace. A bar
+  short of the mark means use is ahead of pace. The reserve marks what
+  the dispatcher leaves for other users. An account without a meter still
+  shows its slots. Daily spending includes outstanding reservations.
+  On the dispatch host, each line refresh reads live worker slots.
+  Opening this view also reads the last seven days of usage by
+  dispatch stage and worker role. When no session usage can be attributed
+  to a launch, its recorded pass totals supply the model and tokens where
+  available. “At least” means only part of the usage or cost is known.
+  Compare the readings separately because
+  session records and worker reports can overlap. A dashboard serving a
+  database snapshot or a hub feed has no access to this local usage report.
 - **How the recent ticks ran**, at the top of the History view: one row per
   tick, the newest first, with its length, its phases as a bar, the slowest
   single phase and its repository, the forge's rate budget it read, and a
