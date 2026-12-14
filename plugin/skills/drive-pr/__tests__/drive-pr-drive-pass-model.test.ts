@@ -2,13 +2,15 @@
  * drive-pr suite: the model `drive.ts` runs each pass on — `sonnet` with no
  * setting, `drive.pass_model` or `--pass-model` (a routing tier resolved
  * through the tier-to-model table) when set — named in the driver log and
- * carried by the command a dry run says it would run. A provider account's
- * pinned `--model` outranks a consumer's `routing.subagents.ci_repair` alias,
- * with or without a declared context window.
+ * carried by the command a dry run says it would run. On a harness that
+ * cannot name a model on a provider, a provider account's pinned `--model`
+ * outranks a consumer's `routing.subagents.ci_repair` alias, with or without
+ * a declared context window.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -32,43 +34,80 @@ const ROUND_READY = {
 };
 const CLAUDE_PASS = ["claude", "-p", "/jig:drive-pr --bots-only 999"];
 
-describe("the CI repair pass model", () => {
-  // This suite runs inside a drive pass as often as not, and a provider
-  // account's launch exports its identity into everything beneath it. These
-  // probes model subscription accounts unless they set the identity
-  // themselves; the context-window variable comes from the account too.
-  const ACCOUNT_ENV = [
-    "JIG_PROVIDER_IDENTITY",
-    "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
-  ] as const;
-  let ambient: Map<string, string | undefined>;
-  beforeEach(() => {
-    ambient = new Map(ACCOUNT_ENV.map((k) => [k, process.env[k]] as const));
-    for (const key of ACCOUNT_ENV) delete process.env[key];
-  });
-  afterEach(() => {
-    for (const [key, value] of ambient) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
+/** The CI-repair role a consumer sets for Claude Code, against a pinned model. */
+const ROLE = {
+  routing: { subagents: { ci_repair: { "claude-code": "standard" } } },
+};
 
+/** The pass-model module a probe child imports by absolute path, so it runs the reviewed tree's code. */
+const PASS_MODEL = join(
+  import.meta.dir,
+  "..",
+  "scripts",
+  "lib",
+  "pass-model.ts",
+);
+
+/** This process's environment without a provider account's launch variables. */
+function subscriptionEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env))
+    if (
+      value !== undefined &&
+      key !== "JIG_PROVIDER_IDENTITY" &&
+      key !== "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
+    )
+      env[key] = value;
+  return env;
+}
+
+/**
+ * The JSON a child probe prints. The child holds `env` on top of a
+ * subscription account's environment: this suite runs inside a drive pass as
+ * often as not, and a provider account exports its identity (and declared
+ * context window) into everything beneath it, so a probe redirects those
+ * variables in a child it spawns, never in this process (M14 rule 9).
+ */
+function probeChild(
+  env: Record<string, string>,
+  body: string,
+): Record<string, unknown> {
+  const script = `import { ciRepairPassModel } from ${JSON.stringify(PASS_MODEL)};\n${body}`;
+  const result = Bun.spawnSync([process.execPath, "-e", script], {
+    env: { ...subscriptionEnv(), ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(result, 0);
+  return JSON.parse(String(result.stdout)) as Record<string, unknown>;
+}
+
+describe("the CI repair pass model", () => {
   it("uses the role's tier on the drive stage and keeps other command arguments", () => {
     const argv = ["claude", "--model", "opus", ...CLAUDE_PASS.slice(1)];
-    const overlay = () => ({
+    const overlay = {
       routing: {
         subagents: { ci_repair: { "claude-code": "standard" } },
         stages: { rearm: { models: { "claude-code": { standard: "opus" } } } },
       },
+    };
+    const out = probeChild(
+      {},
+      `
+        const argv = ${JSON.stringify(argv)};
+        const overlay = () => (${JSON.stringify(overlay)});
+        process.stdout.write(JSON.stringify({
+          noRole: ciRepairPassModel(argv, () => ({}), "rearm"),
+          pickup: ciRepairPassModel(argv, overlay, "pickup"),
+          rearm: ciRepairPassModel(argv, overlay, "rearm"),
+        }));
+      `,
+    );
+    expect(out).toEqual({
+      noRole: argv,
+      pickup: ["claude", "--model", "sonnet", ...CLAUDE_PASS.slice(1)],
+      rearm: argv,
     });
-    expect(ciRepairPassModel(argv, () => ({}), "rearm")).toEqual(argv);
-    expect(ciRepairPassModel(argv, overlay, "pickup")).toEqual([
-      "claude",
-      "--model",
-      "sonnet",
-      ...CLAUDE_PASS.slice(1),
-    ]);
-    expect(ciRepairPassModel(argv, overlay, "rearm")).toEqual(argv);
   });
 
   it("refuses a role on another provider than the admitted account", () => {
@@ -88,75 +127,82 @@ describe("the CI repair pass model", () => {
   });
 
   it("does not replace a pass model while its context window is declared", () => {
-    const before = process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
-    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = "200000";
-    try {
-      expect(() =>
-        ciRepairPassModel(
-          ["claude", "--model", "gateway/model", ...CLAUDE_PASS.slice(1)],
-          () => ({
-            routing: {
-              subagents: { ci_repair: { "claude-code": "standard" } },
-            },
-          }),
-          "rearm",
-        ),
-      ).toThrow(
-        "cannot replace the model of a pass with a declared context window",
-      );
-    } finally {
-      if (before === undefined)
-        delete process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
-      else process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = before;
-    }
+    const argv = [
+      "claude",
+      "--model",
+      "gateway/model",
+      ...CLAUDE_PASS.slice(1),
+    ];
+    const out = probeChild(
+      { CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000" },
+      `
+        const argv = ${JSON.stringify(argv)};
+        const overlay = () => (${JSON.stringify(ROLE)});
+        let message = null;
+        try {
+          ciRepairPassModel(argv, overlay, "rearm");
+        } catch (error) {
+          message = String(error instanceof Error ? error.message : error);
+        }
+        process.stdout.write(JSON.stringify({ message }));
+      `,
+    );
+    expect(String(out.message)).toContain(
+      "cannot replace the model of a pass with a declared context window",
+    );
   });
 
   it("keeps a provider account's pinned model instead of the role's alias", () => {
-    // A dispatched drive on an Anthropic-compatible provider account: its
-    // launch exports the account's identity, and the dispatcher pinned the
-    // account's model into the pass command. A consumer's subscription
-    // `ci_repair` alias must not replace it, with or without the declared
-    // context window, and the pass must not be refused for having one.
-    process.env.JIG_PROVIDER_IDENTITY = "provider:example:0123456789ab";
-    const argv = [
+    // A dispatched drive on an Anthropic-compatible provider account: the
+    // launch exports the account's identity and the declared context window
+    // into the pass's environment, and the dispatcher pinned the account's
+    // model into the pass command. A consumer's subscription `ci_repair`
+    // alias must not replace it, with or without that window, and the pass
+    // must not be refused for having one.
+    const pinned = [
       "claude",
       "--model",
       "deepseek/deepseek-v4.1-flash",
       ...CLAUDE_PASS.slice(1),
     ];
-    const overlay = () => ({
-      routing: {
-        subagents: { ci_repair: { "claude-code": "standard" } },
+    const out = probeChild(
+      {
+        JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
       },
-    });
-    expect(ciRepairPassModel(argv, overlay, "rearm")).toEqual(argv);
-    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = "200000";
-    expect(ciRepairPassModel(argv, overlay, "rearm")).toEqual(argv);
+      `
+        const argv = ${JSON.stringify(pinned)};
+        const overlay = () => (${JSON.stringify(ROLE)});
+        const declared = ciRepairPassModel(argv, overlay, "rearm");
+        delete process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
+        const plain = ciRepairPassModel(argv, overlay, "rearm");
+        process.stdout.write(JSON.stringify({ declared, plain }));
+      `,
+    );
+    expect(out).toEqual({ declared: pinned, plain: pinned });
   });
 
   it("keeps the model the dispatcher pins across the review and CI-repair passes", () => {
     // `driveCommand()` builds the pass command for a provider account: the
     // dispatcher's `withHarnessModel` pins `record.provider.model`, without
     // passing `--pass-model`, so the driver's `passModelOverride` is false.
-    process.env.JIG_PROVIDER_IDENTITY = "provider:example:0123456789ab";
+    const provider = "example";
     const dispatched = [
       "claude",
       "--model",
       "gateway/pinned-model",
       ...CLAUDE_PASS.slice(1),
     ];
-    const overlay = () => ({
-      routing: {
-        subagents: { ci_repair: { "claude-code": "standard" } },
-      },
-    });
+    const overlay = () => ROLE;
     expect(
-      effectivePassAt(dispatched, undefined, "rearm", undefined, overlay),
+      effectivePassAt(dispatched, undefined, "rearm", provider, overlay),
     ).toMatchObject({
       argv: dispatched,
       model: "gateway/pinned-model",
     });
-    expect(ciRepairPassModel(dispatched, overlay, "rearm")).toEqual(dispatched);
+    expect(ciRepairPassModel(dispatched, overlay, "rearm", provider)).toEqual(
+      dispatched,
+    );
   });
 });
 

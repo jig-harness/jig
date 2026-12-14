@@ -14,8 +14,9 @@
  *   3. `drive.pass_model`, else `sonnet`, added after `claude`.
  *
  * A CI-repair pass follows the same decision, except that a pass running on
- * a provider account keeps an own `--model` as written (`ciRepairPassModel`):
- * the dispatcher pinned the account's model there, and a consumer's
+ * a provider account whose harness cannot name a model on that provider
+ * keeps an own `--model` as written (`ciRepairPassModel`): the dispatcher
+ * pinned the account's model there, and a consumer's
  * `routing.subagents.ci_repair` alias is subscription-oriented. A harness
  * that names a model on a provider still validates the role's model against
  * the account's provider and may replace the pin.
