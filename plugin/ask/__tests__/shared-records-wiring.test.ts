@@ -89,7 +89,7 @@ describe("jig ask records.shared factory wiring", () => {
     expect(commentCalls).toHaveLength(2);
   });
 
-  it("refuses unknown sharedMedium cleanly in askDrive and askFollowup without throwing", async () => {
+  it("refuses a medium the machine file does not resolve cleanly in askDrive and askFollowup without throwing", async () => {
     const w = askWorld();
     current = w;
     w.api("user", { login: "drive-bot" });
@@ -120,7 +120,13 @@ const mk = (station) => ({
   checkout: null,
   dispatches: false,
   labelPrefix: null,
-  sharedMedium: "unknown-medium",
+  sharedMedium: {
+    ok: false,
+    failure: {
+      code: "unreadable",
+      reason: "records.shared must be one of forge: unknown-medium",
+    },
+  },
 });
 const driveCtx = mk("drive");
 const followupCtx = mk("followup");

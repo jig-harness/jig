@@ -20,7 +20,7 @@ import {
 import { lineHiddenCards, lineShadowMerges } from "./lib/line-needs.ts";
 import { ExitError } from "../shared/cli.ts";
 import { layeredConfig } from "../shared/consumer.ts";
-import { attempt } from "../shared/outcome.ts";
+import { attempt, failed, ok } from "../shared/outcome.ts";
 import { dispatchSection } from "../dispatch/lib/section.ts";
 import {
   type Address,
@@ -161,10 +161,9 @@ export function contextFor(
     checkout,
     dispatches: choices.known.some((k) => k.slug === address.repo),
     labelPrefix: labelPrefixAt(checkout),
-    sharedMedium:
-      machine.ok && machine.value !== null
-        ? machine.value.sharedRecords
-        : "forge",
+    sharedMedium: machine.ok
+      ? ok(machine.value?.sharedRecords ?? "forge")
+      : failed("unreadable", machine.failure.reason),
   };
 }
 

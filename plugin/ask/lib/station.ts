@@ -41,8 +41,8 @@ export interface AskContext {
   dispatches: boolean;
   /** The dispatch labels' prefix (`dispatch.labels.prefix`); `null` when no checkout's configuration here says. */
   labelPrefix: string | null;
-  /** The configured `records.shared` medium from the machine file; defaults to `"forge"`. */
-  sharedMedium?: SharedMedium;
+  /** The configured `records.shared` medium from the machine file; its failure, which names why, when the file does not read. */
+  sharedMedium: Outcome<SharedMedium, "unreadable">;
 }
 
 /** What a station's reader answers. */
@@ -279,8 +279,9 @@ export async function labelThread(
 /**
  * Read shared claims for `stage` on pull request `pr` through the
  * `records.shared` factory, reusing an already-fetched comment listing on the
- * forge medium. Notes a non-read source entry when the configured medium is
- * refused; when `noteRecord` is given, notes the listing outcome as well.
+ * forge medium. Notes a non-read source entry when the machine file or the
+ * configured medium is refused, so no claims are read from a guessed
+ * medium; when `noteRecord` is given, notes the listing outcome as well.
  */
 export async function readSharedClaims(
   ctx: AskContext,
@@ -291,7 +292,12 @@ export async function readSharedClaims(
 ): Promise<{ claims: SharedClaim[]; read: boolean }> {
   const record =
     stage === "drive" ? "dispatch-launch-claim" : "dispatch-followup";
-  const opened = openSharedRecords(ctx.sharedMedium, {
+  const medium = ctx.sharedMedium;
+  if (!medium.ok) {
+    ctx.reading.note({ record, read: false, detail: medium.failure.reason });
+    return { claims: [], read: false };
+  }
+  const opened = openSharedRecords(medium.value, {
     login: ctx.login,
     readComments: async () => {
       const res = await readComments();

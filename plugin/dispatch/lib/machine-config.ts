@@ -89,6 +89,11 @@ import { isMapping, jigHome } from "../../shared/config-layers.ts";
 import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
+import {
+  isSharedMedium,
+  SHARED_MEDIA,
+  type SharedMedium,
+} from "../../shared/records/shared.ts";
 import { load } from "../../shared/yaml.ts";
 import {
   type DashboardActs,
@@ -219,14 +224,6 @@ export interface MachineRepository {
    */
   owner: boolean;
 }
-
-import {
-  isSharedMedium,
-  SHARED_MEDIA,
-  type SharedMedium,
-} from "../../shared/records/shared.ts";
-
-export type { SharedMedium };
 
 export interface MachineHub {
   url: string;

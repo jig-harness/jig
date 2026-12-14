@@ -395,12 +395,12 @@ The launch claim and the follow-up marker are the dispatcher's
 [shared records](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
 what a host dispatching a repository publishes for another host dispatching
 it to read, through one interface (`shared/records/shared.ts`, opened by
-`shared/records/shared-factory.ts` from the machine file's `records.shared`
-setting, on the forge through `shared/records/shared-forge.ts`). Through it a host claims a launch,
-re-checks its claim before an act, writes the launch's end onto its own
-claim, lists the claims and their ends for a pull request, and releases a
-claim; each returns a failure as a value. A host's launch records stay on
-its machine as the cache and the log; its claims say on the forge which
+`shared/records/shared-factory.ts` from the medium `records.shared` names,
+on the forge through `shared/records/shared-forge.ts`). Through it a host
+claims a launch, re-checks its claim before an act, writes the launch's
+end onto its own claim, lists the claims and their ends for a pull request,
+and releases a claim; each returns a failure as a value. A host's launch
+records stay on its machine as the cache and the log; its claims say on the
 host holds a launch and how it ended. The host a claim names is a digest of
 its dispatcher database's instance id, so a public comment names no machine.
 The end is written onto the claim's own comment by the host that made it:

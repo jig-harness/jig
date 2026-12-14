@@ -234,9 +234,11 @@ async function startTick(
   // The deadline counts from here, so the startup read below spends it too.
   const startedMs = currentMs();
   const now =
-    options.now instanceof Date
-      ? Temporal.Instant.from(options.now.toISOString())
-      : (options.now ?? Temporal.Now.instant());
+    options.now === undefined
+      ? Temporal.Now.instant()
+      : options.now instanceof Date
+        ? Temporal.Instant.from(options.now.toISOString())
+        : options.now;
   const machine = options.machine ?? null;
   // The tick's own calls, to the trackers and the forge, keep to their share of each credential's budget.
   setDispatcherShare(machine?.outboundShare ?? DEFAULT_DISPATCHER_SHARE);

@@ -62,6 +62,7 @@ import {
   type ClaimCode,
   current,
   type ForgeSharedStage,
+  isPickupTarget,
   isPullTarget,
   type LaunchDraft,
   type LaunchEnd,
@@ -105,6 +106,14 @@ const targetOf = (t: PullSharedTarget): ClaimTarget => ({
   number: t.pr,
 });
 const named = (t: SharedTarget) => sharedTargetName(t);
+
+/** Why a pickup claim cannot be made on `t`, which names a pull request instead. */
+const pickupMismatch = (t: SharedTarget) =>
+  `pickup claims require a pickup target, got ${named(t)}`;
+
+/** Why a pull-request stage's claim cannot be made on `t`, which names a pickup work key instead. */
+const pullMismatch = (stage: ForgeSharedStage, t: SharedTarget) =>
+  `${stage} claims require a pull-request target, got ${named(t)}`;
 
 const PICKUP_CHECK_REASON =
   "pickup claims use the tracker fence on the forge medium";
@@ -356,7 +365,11 @@ function budgetOf(stdout: string): Outcome<SharedBudget, "unreadable"> {
   });
 }
 
-/** A `listRepository` that reads each pull request's claims through `list`, one after another. */
+/**
+ * A `listRepository` that reads each pull request's claims through `list`,
+ * one after another. A pickup claim is keyed by its tracker item, never by a
+ * pull request, so the pickup stage has no entry for any of `prs`.
+ */
 function listEach(
   list: SharedRecords["list"],
 ): SharedRecords["listRepository"] {
@@ -380,12 +393,12 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     target: SharedTarget,
     stage: SharedStage,
   ): Promise<Outcome<SharedClaim[], "unreadable">> {
-    if (stage === "pickup") return ok([]);
+    if (stage === "pickup")
+      return isPickupTarget(target)
+        ? ok([])
+        : failed("unreadable", pickupMismatch(target));
     if (!isPullTarget(target))
-      return failed(
-        "unreadable",
-        `${stage} claims require a pull-request target, got ${named(target)}`,
-      );
+      return failed("unreadable", pullMismatch(stage, target));
     if (opts.readComments !== undefined) {
       const listing = await opts.readComments(target);
       note("list", named(target), listing.ok);
@@ -482,18 +495,18 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     stage: SharedStage,
     own: number,
   ): Promise<Outcome<CheckAnswer, "unreadable">> {
-    if (stage === "pickup")
+    if (stage === "pickup") {
+      if (!isPickupTarget(target))
+        return failed("unreadable", pickupMismatch(target));
       return ok({
         verdict: "holds",
         own: null,
         winner: null,
         reason: PICKUP_CHECK_REASON,
       });
+    }
     if (!isPullTarget(target))
-      return failed(
-        "unreadable",
-        `${stage} claims require a pull-request target, got ${named(target)}`,
-      );
+      return failed("unreadable", pullMismatch(stage, target));
     const attempt = await ownAttempt(target, stage, own);
     if (!attempt.ok) return attempt;
     const seen = await checkClaim(
@@ -539,12 +552,12 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     ended: LaunchEnd,
     host?: string,
   ): Promise<Outcome<void, "unreadable" | "not-own" | "not-written">> {
-    if (stage === "pickup") return ok(undefined);
+    if (stage === "pickup")
+      return isPickupTarget(target)
+        ? ok(undefined)
+        : failed("not-own", pickupMismatch(target));
     if (!isPullTarget(target))
-      return failed(
-        "not-own",
-        `${stage} claims require a pull-request target, got ${named(target)}`,
-      );
+      return failed("not-own", pullMismatch(stage, target));
     const listing = await listClaims(
       targetOf(target),
       kindOf(stage),
@@ -583,12 +596,11 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     listRepository: listEach(list),
     async claim(target, draft, rule = {}) {
       if (draft.stage === "pickup")
-        return ok({ kind: "holds", id: 0, attempt: 1 });
+        return isPickupTarget(target)
+          ? ok({ kind: "holds", id: 0, attempt: 1 })
+          : failed("not-posted", pickupMismatch(target));
       if (!isPullTarget(target))
-        return failed(
-          "not-posted",
-          `${draft.stage} claims require a pull-request target, got ${named(target)}`,
-        );
+        return failed("not-posted", pullMismatch(draft.stage, target));
       if (draft.stage === "drive") return claimDrive(target, draft, rule);
       return post(target, draft, 1, rule);
     },

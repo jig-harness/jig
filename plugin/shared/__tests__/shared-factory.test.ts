@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   fakeForge,
@@ -144,16 +144,17 @@ describe("records.shared factory (Seam 1)", () => {
     ]);
   });
 
-  it("keeps forgeShared and sharedClaimsFrom out of dispatch and ask production code", () => {
-    const callers = [
-      ...walkTs(join(PLUGIN, "dispatch")),
-      ...walkTs(join(PLUGIN, "ask")),
-    ];
+  it("keeps forgeShared and sharedClaimsFrom out of every caller outside shared/records", () => {
+    const records = join(PLUGIN, "shared", "records");
+    const callers = walkTs(PLUGIN).filter(
+      (file) => !file.startsWith(`${records}${sep}`),
+    );
     const directImports: string[] = [];
     for (const file of callers) {
       const text = readFileSync(file, "utf8");
       if (
-        /from\s+["'][^"']*shared-forge\.ts["']/.test(text) ||
+        /\bfrom\s+["'][^"']*shared-forge\.ts["']/.test(text) ||
+        /\bimport\s*\(\s*["'][^"']*shared-forge\.ts["']/.test(text) ||
         /\bforgeShared\s*\(/.test(text) ||
         /\bsharedClaimsFrom\s*\(/.test(text)
       ) {
@@ -204,14 +205,14 @@ const draft = {
   writer: ${JSON.stringify(WRITER)},
 };
 const listed = await shared.list(target, "pickup");
-const repoListed = await shared.listRepository("acme/web", [1, 2], "pickup");
+const repoList = await shared.listRepository("acme/web", [1, 2], "pickup");
 const claimed = await shared.claim(target, draft);
 const checked = await shared.check(target, "pickup", claimed.ok && claimed.value.kind === "holds" ? claimed.value.id : 0);
 const ended = await shared.end(target, "pickup", 0, { state: "ended", at: "2026-12-14T09:05:00.000Z", exit: 0, outcome: null });
 const released = await shared.release(target, 0);
 console.log(JSON.stringify({
   listed,
-  repoListedSize: repoListed.size,
+  repoListedSize: repoList.size,
   claimed,
   checked,
   ended,
@@ -233,6 +234,8 @@ console.log(JSON.stringify({
       expectSpawnExit({ exitCode, stdout, stderr }, 0);
       const out = JSON.parse(stdout.trim().split("\n").at(-1) ?? "null");
       expect(out.listed).toEqual({ ok: true, value: [] });
+      // A pickup claim is keyed by its item, so no pull request carries one.
+      expect(out.repoListedSize).toBe(0);
       expect(out.claimed).toEqual({
         ok: true,
         value: { kind: "holds", id: 0, attempt: 1 },
@@ -245,7 +248,7 @@ console.log(JSON.stringify({
       // Zero calls to fake gh at all — zero reads and zero writes.
       expect(forge.calls()).toEqual([]);
     } finally {
-      // FakeForge lives under scoped test tmpdir; no explicit close needed.
+      forge.close();
     }
   });
 
@@ -296,5 +299,40 @@ console.log(JSON.stringify({
     // A pickup draft on a pickup target succeeds cleanly with no side effects.
     const okPickup = await shared.claim(pickupTarget, pickupDraft);
     expect(okPickup.ok).toBe(true);
+  });
+
+  it("refuses pull-request targets on the pickup stage as Outcome failures", async () => {
+    const opened = openSharedRecords("forge", { login: "drive-bot" });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    const shared = opened.value;
+    const pullTarget: SharedTarget = { repo: "acme/web", pr: 42 };
+    const pickupDraft: LaunchDraft = {
+      stage: "pickup",
+      item: "ENG-42",
+      run: "tick",
+      action: "pickup",
+      record: "20261105T090000Z-aaaaaaaa",
+      host: "sha256:aaaaaaaaaaaaaaaa",
+      owner: true,
+      writer: WRITER,
+    };
+
+    const listed = await shared.list(pullTarget, "pickup");
+    expect(listed.ok).toBe(false);
+
+    const claimed = await shared.claim(pullTarget, pickupDraft);
+    expect(claimed.ok).toBe(false);
+
+    const checked = await shared.check(pullTarget, "pickup", 1);
+    expect(checked.ok).toBe(false);
+
+    const ended = await shared.end(pullTarget, "pickup", 1, {
+      state: "ended",
+      at: "2026-12-14T09:05:00.000Z",
+      exit: 0,
+      outcome: null,
+    });
+    expect(ended.ok).toBe(false);
   });
 });
