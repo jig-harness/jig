@@ -533,6 +533,7 @@ export function enrollmentOperations() {
               epoch: row.ownerEpoch,
               credentialHash: row.credentialHash,
               watchHash: row.watchHash,
+              expiresAt: row.expiresAt,
             };
           },
         });

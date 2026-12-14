@@ -32,6 +32,7 @@ import { ownerPresence } from "./owner-presence.ts";
 interface ReleaseArguments {
   readonly repository: string;
   readonly undo: boolean;
+  readonly retry?: boolean | undefined;
   readonly settings?: string | undefined;
   readonly to?: string | undefined;
 }
@@ -104,16 +105,16 @@ async function adminUnit<T>(
   );
 }
 
-async function release(
+/** Records a release and returns its proof only after its drain completes. */
+export async function releaseOwner(
   admin: Admin,
   repository: string,
-  to: string | undefined,
-): Promise<Outcome<void>> {
+  { retry, to }: Pick<ReleaseArguments, "retry" | "to">,
+  draining: (duration: number) => void,
+): Promise<Outcome<string | null>> {
   const result = await adminUnit(admin, "release", async (context) => {
-    if (to !== undefined) {
-      const eligible = await recipient(admin, context, repository, to);
-      if (!eligible.ok) return eligible;
-    }
+    const target = await releaseTarget(admin, context, repository, to, retry);
+    if (!target.ok) return target;
     const live = ownerPresence(dirname(admin.database));
     // With no live serving process, count a full lease and drain from this observation.
     const duration = live === "online" ? DRAIN_MS : QUARANTINE_MS;
@@ -123,30 +124,45 @@ async function release(
       repository,
       admin.clock.now(),
       duration,
-      to,
+      { designatedHost: to, proofExpiresAt: target.value?.expiresAt, retry },
     );
-    return recorded.ok ? ok({ record: recorded.value, duration }) : recorded;
+    if (!recorded.ok) return recorded;
+    const now = admin.clock.now();
+    const remaining = (recorded.value.disabledUntil ?? now) - now;
+    if (remaining > QUARANTINE_MS) return releaseClockFailure();
+    return ok({
+      record: recorded.value,
+      duration: Math.max(duration, remaining),
+    });
   });
   if (!result.ok) return result;
   const { duration, record } = result.value;
-  console.log(
-    `Owner disabled for ${repository}. Waiting ${duration / 1_000} seconds for the drain.`,
-  );
+  draining(duration);
   await admin.clock.sleep(duration);
-  const finished = await adminUnit(
-    admin,
-    "release-confirm",
-    async (context) => {
-      const confirmed = await confirmRelease(admin, context, record);
-      if (!confirmed.ok) return confirmed;
-      return releaseProof(admin, context, record);
-    },
+  return adminUnit(admin, "release-confirm", async (context) => {
+    const confirmed = await confirmRelease(admin, context, record);
+    if (!confirmed.ok) return confirmed;
+    return releaseProof(admin, context, record);
+  });
+}
+
+function releaseClockFailure() {
+  return failed(
+    "release-clock",
+    "the hub clock is behind the recorded owner drain deadline",
   );
-  if (!finished.ok) return finished;
-  console.log(`Owner release complete for ${repository}.`);
-  if (finished.value !== null)
-    console.log(`owner_release_proof: ${finished.value}`);
-  return ok(undefined);
+}
+
+function releaseTarget(
+  admin: Admin,
+  context: UnitContext,
+  repository: string,
+  to: string | undefined,
+  retry: boolean | undefined,
+) {
+  return to === undefined || retry === true
+    ? Promise.resolve(ok(null))
+    : recipient(admin, context, repository, to);
 }
 
 async function confirmRelease(
@@ -154,13 +170,22 @@ async function confirmRelease(
   context: UnitContext,
   record: OwnerDisable,
 ): Promise<Outcome<void>> {
-  const { repository, generation, disabledUntil, designatedHost } = record;
+  const {
+    repository,
+    generation,
+    disabledUntil,
+    designatedHost,
+    proofExpiresAt,
+  } = record;
+  if (disabledUntil !== null && admin.clock.now() < disabledUntil)
+    return releaseClockFailure();
   const current = await currentOwnerDisable(admin, context, repository);
   if (!current.ok) return current;
   if (
     current.value?.generation !== generation ||
     current.value.disabledUntil !== disabledUntil ||
-    current.value.designatedHost !== designatedHost
+    current.value.designatedHost !== designatedHost ||
+    current.value.proofExpiresAt !== proofExpiresAt
   )
     return failed(
       "release-superseded",
@@ -168,13 +193,16 @@ async function confirmRelease(
     );
   const outside = await admin.disableRecords.read(context);
   if (!outside.ok) return outside;
-  return outside.value.some(
-    (entry) =>
-      entry.repository === repository &&
-      entry.generation === generation &&
-      entry.disabledUntil === disabledUntil &&
-      entry.designatedHost === designatedHost,
-  )
+  const entry = outside.value.find((row) => row.repository === repository);
+  if (entry?.undoStarted)
+    return failed(
+      "release-superseded",
+      "an undo began before the release completed",
+    );
+  return entry?.generation === generation &&
+    entry.disabledUntil === disabledUntil &&
+    entry.designatedHost === designatedHost &&
+    entry.proofExpiresAt === proofExpiresAt
     ? ok(undefined)
     : failed(
         "owner-record-unavailable",
@@ -206,9 +234,8 @@ async function recipient(
 async function releaseProof(
   admin: Admin,
   context: UnitContext,
-  { repository, generation, designatedHost }: OwnerDisable,
+  { repository, generation, designatedHost, proofExpiresAt }: OwnerDisable,
 ): Promise<Outcome<string | null>> {
-  if (designatedHost === undefined) return ok(null);
   const undo = await admin.storage.run(
     context,
     DIRECTORY_PARTITION,
@@ -221,8 +248,22 @@ async function releaseProof(
       "release-superseded",
       "an undo began before the release proof was issued",
     );
+  if (designatedHost === undefined) return ok(null);
+  if (
+    proofExpiresAt === undefined ||
+    admin.clock.now() + DRAIN_MS >= proofExpiresAt
+  )
+    return failed(
+      "release-expired",
+      "this release's proof cutoff has passed or is too close; undo it before starting a new release",
+    );
   const target = await recipient(admin, context, repository, designatedHost);
   if (!target.ok) return target;
+  if (target.value.expiresAt < proofExpiresAt)
+    return failed(
+      "release-expired",
+      "the designated host's current credentials expire before this release's fixed proof cutoff",
+    );
   const identity = await loadIdentity(admin.storage, context);
   if (!identity.ok) return identity;
   return ok(
@@ -232,6 +273,7 @@ async function releaseProof(
       generation,
       host: designatedHost,
       fingerprint: identity.value.fingerprint,
+      expiresAt: proofExpiresAt,
     }),
   );
 }
@@ -299,6 +341,11 @@ async function runReleaseOwner(args: ReleaseArguments): Promise<Outcome<void>> {
       "invalid-host",
       "--to requires a host id from jig hub status and cannot be combined with --undo",
     );
+  if (args.retry && args.undo)
+    return failed(
+      "invalid-operation",
+      "--retry cannot be combined with --undo",
+    );
   const opened = openHubAdmin(args.settings);
   if (!opened.ok) return opened;
   const { database, settings, sqlite } = opened.value;
@@ -310,9 +357,17 @@ async function runReleaseOwner(args: ReleaseArguments): Promise<Outcome<void>> {
     disableRecords: disableRecordFile(ownerDisablePath(settings.path)),
   };
   try {
-    return await (args.undo
-      ? undo(admin, repository)
-      : release(admin, repository, args.to));
+    if (args.undo) return await undo(admin, repository);
+    const finished = await releaseOwner(admin, repository, args, (duration) => {
+      console.log(
+        `Owner disabled for ${repository}. Waiting ${duration / 1_000} seconds for the drain.`,
+      );
+    });
+    if (!finished.ok) return finished;
+    console.log(`Owner release complete for ${repository}.`);
+    if (finished.value !== null)
+      console.log(`owner_release_proof: ${finished.value}`);
+    return ok(undefined);
   } finally {
     sqlite.close();
   }

@@ -4,6 +4,7 @@ export const OWNER_EPOCH = /^[0-9a-f]{32}$/;
 export interface OwnerReleaseProof {
   readonly repository: string;
   readonly generation: number;
+  readonly expiresAt: number;
   readonly host: string;
   readonly machineId: string;
   readonly fingerprint: string;

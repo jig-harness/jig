@@ -28,7 +28,7 @@ import type { UnitContext } from "./unit.ts";
 /** Generation-versioned owner state kept outside the hub's backup and restore. */
 export interface DisableRecordPort {
   read(context: UnitContext): Promise<Outcome<readonly OwnerDisable[]>>;
-  /** Durably records a generation greater than the current one for the repository. */
+  /** Durably records a new generation or fences release retries when undo starts. */
   write(context: UnitContext, record: OwnerDisable): Promise<Outcome<void>>;
 }
 

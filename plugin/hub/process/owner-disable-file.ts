@@ -15,6 +15,7 @@ import { errnoCode } from "../../shared/errors.ts";
 import { tryFileLockSync } from "../../shared/file-lock.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { asObject, HOST_ID, repoSlug } from "../core/host-wire.ts";
+import { canReplaceOwnerDisable } from "../core/owner-disables.ts";
 import type { OwnerDisable } from "../core/owner-operations.ts";
 import type { DisableRecordPort } from "../core/ports.ts";
 import { CONTAINER_SETTINGS } from "./settings.ts";
@@ -66,31 +67,52 @@ function decode(raw: unknown): OwnerDisable[] | null {
   return [...records.values()];
 }
 
+function nonnegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function decodeDisable(value: unknown): OwnerDisable | null {
   const record = asObject(value);
   if (record === null) return null;
-  const { repository, generation, disabledUntil, designatedHost } = record;
+  const {
+    repository,
+    generation,
+    disabledUntil,
+    designatedHost,
+    proofExpiresAt,
+    undoStarted,
+  } = record;
   if (
     typeof repository !== "string" ||
     repoSlug(repository) !== repository ||
-    typeof generation !== "number" ||
-    !Number.isSafeInteger(generation) ||
-    generation < 1 ||
-    (disabledUntil !== null &&
-      (typeof disabledUntil !== "number" ||
-        !Number.isSafeInteger(disabledUntil) ||
-        disabledUntil < 0))
+    !nonnegativeInteger(generation) ||
+    generation === 0 ||
+    (disabledUntil !== null && !nonnegativeInteger(disabledUntil)) ||
+    (undoStarted !== undefined &&
+      (undoStarted !== true || disabledUntil === null))
   )
     return null;
+  const fence = undoStarted === true ? { undoStarted: true as const } : {};
   if (designatedHost === undefined)
-    return { repository, generation, disabledUntil };
+    return proofExpiresAt === undefined
+      ? { repository, generation, disabledUntil, ...fence }
+      : null;
   if (
     disabledUntil === null ||
     typeof designatedHost !== "string" ||
-    !HOST_ID.test(designatedHost)
+    !HOST_ID.test(designatedHost) ||
+    !nonnegativeInteger(proofExpiresAt) ||
+    proofExpiresAt <= disabledUntil
   )
     return null;
-  return { repository, generation, disabledUntil, designatedHost };
+  return {
+    repository,
+    generation,
+    disabledUntil,
+    designatedHost,
+    proofExpiresAt,
+    ...fence,
+  };
 }
 
 function read(path: string): Outcome<OwnerDisable[]> {
@@ -190,13 +212,10 @@ export function disableRecordFile(path: string): DisableRecordPort {
               const previous = current.value.find(
                 (row) => row.repository === record.repository,
               );
-              if (
-                previous !== undefined &&
-                previous.generation >= record.generation
-              )
+              if (!canReplaceOwnerDisable(previous, record))
                 return failed(
                   "refused",
-                  "an owner disable generation must strictly increase",
+                  "the owner disable record did not advance",
                 );
               return replace(path, [
                 ...current.value.filter(

@@ -13,6 +13,23 @@ export type OwnerPorts = Pick<
   "storage" | "disableRecords" | "observability"
 >;
 
+/** An undo can fence the current release without superseding its generation. */
+export function canReplaceOwnerDisable(
+  previous: OwnerDisable | undefined,
+  next: OwnerDisable,
+): boolean {
+  if (previous === undefined || next.generation > previous.generation)
+    return true;
+  return (
+    next.generation === previous.generation &&
+    next.undoStarted === true &&
+    previous.undoStarted !== true &&
+    next.disabledUntil === previous.disabledUntil &&
+    next.designatedHost === previous.designatedHost &&
+    next.proofExpiresAt === previous.proofExpiresAt
+  );
+}
+
 /** Copies a higher external generation into its repository partition. */
 export async function syncOwnerDisable(
   ports: OwnerPorts,
@@ -49,7 +66,8 @@ export async function syncOwnerDisable(
   if (
     initial.value.generation === external.generation &&
     (initial.value.disabledUntil !== external.disabledUntil ||
-      initial.value.designatedHost !== external.designatedHost)
+      initial.value.designatedHost !== external.designatedHost ||
+      initial.value.proofExpiresAt !== external.proofExpiresAt)
   )
     return failed(
       "unavailable",

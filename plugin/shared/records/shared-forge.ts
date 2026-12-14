@@ -562,7 +562,7 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     ended: LaunchEnd,
     host?: string,
     admission?: Parameters<SharedRecords["end"]>[5],
-  ): Promise<Outcome<void, "unreadable" | "not-own" | "not-written">> {
+  ): ReturnType<SharedRecords["end"]> {
     if (stage === "pickup")
       return isPickupTarget(target)
         ? ok(undefined)

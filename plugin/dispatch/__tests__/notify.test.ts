@@ -153,7 +153,7 @@ describe("jig dispatch --apply notifies a person", () => {
       host: "a".repeat(32),
       credential: randomToken(),
       watchCredential: randomToken(),
-      expiresAt: currentMs() + 60_000,
+      expiresAt: currentMs() + 6 * 60_000,
       url,
       fingerprint: identity.fingerprint,
     };
@@ -169,6 +169,7 @@ describe("jig dispatch --apply notifies a person", () => {
       machineId: thisHost().hostId,
       fingerprint: credentials.fingerprint,
       epoch,
+      expiresAt: credentials.expiresAt,
       credentialHash: await hashText(credentials.credential),
       watchHash: await hashText(credentials.watchCredential),
     };
@@ -187,6 +188,15 @@ describe("jig dispatch --apply notifies a person", () => {
       await identity.signOwnerRelease({ ...proof, host: "b".repeat(32) }),
     );
     expect((await tick(w)).hub?.code).toBe("unreachable");
+    expect(notifyWrites(w)).toEqual([]);
+
+    configure(
+      await identity.signOwnerRelease({
+        ...proof,
+        expiresAt: currentMs() + 3_000,
+      }),
+    );
+    await tick(w);
     expect(notifyWrites(w)).toEqual([]);
 
     configure(signed);
@@ -214,6 +224,7 @@ describe("jig dispatch --apply notifies a person", () => {
       token: "after-undo-request",
       releaseGeneration: proof.generation,
     };
+    const opaque = { token: "host-specific-challenge" };
     const replies: unknown[] = [];
     await sayOwnerHello(
       await ownerInventory(read.value, undefined, root),
@@ -225,13 +236,13 @@ describe("jig dispatch --apply notifies a person", () => {
           expect(state.allows(SLUG, signed)).toBe(false);
         return {
           capabilities: [OWNER_LEASES_CAPABILITY],
-          ownerChallenges: [challenge],
+          ownerChallenges: [challenge, opaque],
         };
       },
       state,
     );
     expect(replies[1]).toMatchObject({
-      ownerClaims: { complete: true, challenges: [challenge] },
+      ownerClaims: { complete: true, challenges: [challenge, opaque] },
     });
     configure(signed);
     w.setComments(7, [

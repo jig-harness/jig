@@ -28,6 +28,7 @@ import {
   approveJoin,
   openJoin,
   redeemJoin,
+  revokeHost,
 } from "../../core/host-operations.ts";
 import { hostRoutes } from "../../core/host-routes.ts";
 import {
@@ -42,16 +43,21 @@ import {
   requestOwnerUndo,
 } from "../../core/owner-control.ts";
 import { restoreOwnerDisables } from "../../core/owner-disables.ts";
-import { readOwnerDisable } from "../../core/owner-operations.ts";
+import {
+  keepOwnerEpoch,
+  readOwnerDisable,
+} from "../../core/owner-operations.ts";
 import {
   DIRECTORY_PARTITION,
   repositoryPartition,
 } from "../../core/partitions.ts";
 import type { UnitContext } from "../../core/unit.ts";
+import { readOwnerReleaseProof } from "../../host/owner-release-proof.ts";
 import { createStorage } from "../../storage/storage.ts";
 import { backupEnrollment, DATABASE_FILE } from "../backup.ts";
 import { disableRecordFile, ownerDisablePath } from "../owner-disable-file.ts";
 import { ownerPresence, serveOwnerPresence } from "../owner-presence.ts";
+import { releaseOwner } from "../release-owner.ts";
 import { openHubSqlite } from "../sqlite.ts";
 
 const REPO = "acme/widgets";
@@ -187,6 +193,8 @@ function setup() {
     };
     return {
       sqlite,
+      database: file,
+      fingerprint: identity.fingerprint,
       ports,
       hello,
       enroll,
@@ -313,6 +321,12 @@ test("release drains, undo needs fresh clean reports from all hosts, and restore
       const bAsk = readOwnerChallenges(
         (await served.hello(b, false, false, [], OUTSIDE)).ownerChallenges,
       );
+      expect(bAsk).toEqual([{ token: expect.any(String) }]);
+      expect(bAsk?.[0]?.token).not.toBe(pending.token);
+      await served.hello(b, false, false, bAsk ?? [], OUTSIDE);
+      await served.hello(b, true, false, bAsk ?? []);
+      sc.advance(DRAIN_MS);
+      expect(await served.complete(pending)).toEqual(ok("waiting"));
       await served.hello(b, false, false, bAsk ?? [], OUTSIDE);
       const c = await served.enroll(C);
       sc.advance(DRAIN_MS);
@@ -378,8 +392,12 @@ test("a disable that reached only SQLite revokes grants but gives no local permi
     expect(
       owner(await live.hello(credential, true), A).leases.get(REPO)?.status,
     ).toBe("releasing");
-    const durable = value(await live.release());
-    expect(durable.generation).toBe(2);
+    const durable = value(
+      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, {
+        retry: true,
+      }),
+    );
+    expect(durable.generation).toBe(1);
     sc.advance(DRAIN_MS);
     expect(
       owner(await live.hello(credential, true), A).leases.get(REPO)?.status,
@@ -389,24 +407,201 @@ test("a disable that reached only SQLite revokes grants but gives no local permi
   }
 });
 
-test("an enrollment restore must still wait for the designated host to revoke its proof", async () => {
+test("an interrupted designation can be retried only for the same host and never after undo begins", async () => {
+  const sc = setup();
+  let live = await sc.open("live");
+  const expiresAt = sc.now() + DAY_MS;
+  const release = { designatedHost: A, proofExpiresAt: expiresAt };
+  try {
+    expect(
+      await beginOwnerRelease(
+        {
+          ...live.ports,
+          disableRecords: {
+            ...sc.disableRecords,
+            write: async () =>
+              failed("unavailable", "external write interrupted"),
+          },
+        },
+        CONTEXT,
+        REPO,
+        sc.now(),
+        DRAIN_MS,
+        release,
+      ),
+    ).toMatchObject({ ok: false, failure: { code: "unavailable" } });
+    expect(
+      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, {
+        retry: true,
+        designatedHost: B,
+      }),
+    ).toMatchObject({ ok: false });
+    const repaired = value(
+      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, {
+        retry: true,
+        designatedHost: A,
+      }),
+    );
+    expect(repaired).toMatchObject({
+      generation: 1,
+      designatedHost: A,
+      proofExpiresAt: expiresAt,
+    });
+    const backup = live.backup();
+    live.sqlite.close();
+    live = await sc.open("restored", backup);
+    expect(
+      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, {
+        retry: true,
+        designatedHost: A,
+        proofExpiresAt: expiresAt + DAY_MS,
+      }),
+    ).toEqual(ok(repaired));
+    value(await live.undo("withdraw-proof"));
+    expect(
+      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, {
+        retry: true,
+        designatedHost: A,
+      }),
+    ).toMatchObject({ ok: false, failure: { code: "release-superseded" } });
+  } finally {
+    live.sqlite.close();
+  }
+});
+
+test("retry waits out a fresh drain and signs only the original designation and cutoff", async () => {
+  const sc = setup();
+  const live = await sc.open("live");
+  try {
+    await live.enroll(A);
+    value(
+      await live.ports.storage.run(
+        CONTEXT,
+        DIRECTORY_PARTITION,
+        keepOwnerEpoch,
+        {
+          host: A,
+          epoch: "e".repeat(32),
+        },
+      ),
+    );
+    const expiresAt = sc.now() + DAY_MS / 2;
+    const recorded = value(
+      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, {
+        designatedHost: A,
+        proofExpiresAt: expiresAt,
+      }),
+    );
+    const sleeps: number[] = [];
+    const clock = {
+      now: sc.now,
+      sleep: async (ms: number) => {
+        sleeps.push(ms);
+        sc.advance(ms);
+      },
+    };
+    const admin = { ...live.ports, database: live.database, clock };
+    const token = value(
+      await releaseOwner(admin, REPO, { to: A, retry: true }, () => undefined),
+    );
+    expect(sleeps).toEqual([QUARANTINE_MS]);
+    expect(readOwnerReleaseProof(token ?? "", live.fingerprint)).toMatchObject({
+      generation: recorded.generation,
+      expiresAt,
+      host: A,
+      repository: REPO,
+    });
+
+    const superseded = await releaseOwner(
+      {
+        ...admin,
+        clock: {
+          ...clock,
+          sleep: async (ms) => {
+            value(await live.undo("began-during-retry"));
+            await clock.sleep(ms);
+          },
+        },
+      },
+      REPO,
+      { to: A, retry: true },
+      () => undefined,
+    );
+    expect(superseded).toMatchObject({
+      ok: false,
+      failure: { code: "release-superseded" },
+    });
+  } finally {
+    live.sqlite.close();
+  }
+});
+
+test("a revoked designated host can be bypassed only after its fixed proof expiry and drain", async () => {
+  const sc = setup();
+  const live = await sc.open("live");
+  try {
+    await live.enroll(A);
+    const proofExpiresAt = sc.now() + 2 * DRAIN_MS + 1;
+    value(
+      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, {
+        designatedHost: A,
+        proofExpiresAt,
+      }),
+    );
+    const undo = value(await live.undo("wait-for-proof-expiry"));
+    sc.advance(3 * DRAIN_MS);
+    expect(await live.complete(undo)).toEqual(ok("waiting"));
+    value(
+      await live.ports.storage.run(CONTEXT, DIRECTORY_PARTITION, revokeHost, {
+        host: A,
+        actor: "operator",
+        now: sc.now(),
+      }),
+    );
+    expect(await live.complete(undo)).toEqual(ok("waiting"));
+    sc.advance(1);
+    expect(await live.complete(undo)).toEqual(ok("sealed"));
+  } finally {
+    live.sqlite.close();
+  }
+});
+
+test("an older enrollment backup preserves both the proof cutoff and the undo fence", async () => {
   const sc = setup();
   const live = await sc.open("live");
   const b = await live.enroll(B);
   const backup = live.backup();
   await live.enroll(A);
+  const proofExpiresAt = sc.now() + 3 * DRAIN_MS;
   const released = value(
-    await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, A),
+    await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, {
+      designatedHost: A,
+      proofExpiresAt,
+    }),
   );
   expect(released.designatedHost).toBe(A);
   expect(await live.release()).toMatchObject({
     ok: false,
     failure: { code: "already-disabled" },
   });
+  value(await live.undo("recorded-after-backup"));
   live.sqlite.close();
   sc.advance(DRAIN_MS);
   const restored = await sc.open("predates-designation", backup);
   try {
+    expect(
+      await beginOwnerRelease(
+        restored.ports,
+        CONTEXT,
+        REPO,
+        sc.now(),
+        DRAIN_MS,
+        {
+          retry: true,
+          designatedHost: A,
+        },
+      ),
+    ).toMatchObject({ ok: false, failure: { code: "release-superseded" } });
     const undo = value(await restored.undo("withdraw-proofs"));
     const request = readOwnerChallenges(
       (await restored.hello(b, false)).ownerChallenges,
@@ -414,6 +609,23 @@ test("an enrollment restore must still wait for the designated host to revoke it
     await restored.hello(b, false, false, request ?? []);
     sc.advance(DRAIN_MS);
     expect(await restored.complete(undo)).toEqual(ok("waiting"));
+    sc.advance(2 * DRAIN_MS - 1);
+    expect(await restored.complete(undo)).toEqual(ok("waiting"));
+    sc.advance(1);
+    expect(await restored.complete(undo)).toEqual(ok("sealed"));
+    expect(
+      await beginOwnerRelease(
+        restored.ports,
+        CONTEXT,
+        REPO,
+        sc.now(),
+        DRAIN_MS,
+        {
+          retry: true,
+          designatedHost: A,
+        },
+      ),
+    ).toMatchObject({ ok: false, failure: { code: "release-superseded" } });
   } finally {
     restored.sqlite.close();
   }
@@ -425,7 +637,10 @@ test("the designated host must echo the release generation before undo can drain
   try {
     const a = await live.enroll(A);
     const release = value(
-      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, A),
+      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, {
+        designatedHost: A,
+        proofExpiresAt: sc.now() + 3 * DRAIN_MS,
+      }),
     );
     sc.advance(DRAIN_MS);
     const undo = value(await live.undo("withdraw-proof"));
@@ -442,12 +657,49 @@ test("the designated host must echo the release generation before undo can drain
     await live.hello(a, false, false, [
       { repository: REPO, token: undo.token },
     ]);
-    sc.advance(DRAIN_MS);
+    sc.advance(3 * DRAIN_MS);
     expect(await live.complete(undo)).toEqual(ok("waiting"));
     await live.hello(a, false, false, request ?? []);
     expect(await live.complete(undo)).toEqual(ok("waiting"));
     sc.advance(DRAIN_MS);
     expect(await live.complete(undo)).toEqual(ok("sealed"));
+  } finally {
+    live.sqlite.close();
+  }
+});
+
+test("the designated host needs approved repository scope to acknowledge revocation", async () => {
+  const sc = setup();
+  const live = await sc.open("live");
+  try {
+    const a = await live.enroll(A, OUTSIDE);
+    const release = value(
+      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, {
+        designatedHost: A,
+        proofExpiresAt: sc.now() + DAY_MS,
+      }),
+    );
+    const undo = value(await live.undo("restored-with-different-scope"));
+    const challenges = readOwnerChallenges(
+      (await live.hello(a, false, false, [], OUTSIDE)).ownerChallenges,
+    );
+    expect(challenges).toEqual([{ token: expect.any(String) }]);
+    await live.hello(a, false, false, challenges ?? [], OUTSIDE);
+    await live.hello(
+      a,
+      false,
+      false,
+      [
+        {
+          repository: REPO,
+          token: undo.token,
+          releaseGeneration: release.generation,
+        },
+      ],
+      OUTSIDE,
+    );
+    sc.advance(DRAIN_MS);
+    expect(await live.complete(undo)).toEqual(ok("waiting"));
   } finally {
     live.sqlite.close();
   }

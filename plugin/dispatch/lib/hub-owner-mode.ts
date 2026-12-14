@@ -1,6 +1,7 @@
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errnoCode } from "../../shared/errors.ts";
+import { log } from "../../shared/log.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
 
 const marker = (root: string, fingerprint: string) =>
@@ -8,10 +9,15 @@ const marker = (root: string, fingerprint: string) =>
 
 /** Once the pinned hub has governed owner effects, a downgrade holds them. */
 export function ownerModeKnown(root: string, fingerprint: string): boolean {
+  const path = marker(root, fingerprint);
   const found = attempt("unavailable", "cannot read the hub owner mode", () =>
-    statSync(marker(root, fingerprint)),
+    lstatSync(path),
   );
-  return found.ok || errnoCode(found.failure.cause) !== "ENOENT";
+  if (found.ok) return true;
+  const code = errnoCode(found.failure.cause);
+  if (code === "ENOENT") return false;
+  log.warn(found.failure.reason, { path, code });
+  return true;
 }
 
 export function keepOwnerMode(

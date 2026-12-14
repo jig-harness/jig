@@ -8,6 +8,10 @@ export interface OwnerDisable {
   readonly disabledUntil: number | null;
   /** The only enrollment that can run offline under this release. */
   readonly designatedHost?: string;
+  /** Latest signed expiry any retry of this designation may issue. */
+  readonly proofExpiresAt?: number;
+  /** The external record fences retries once undo starts, even after a restore. */
+  readonly undoStarted?: true;
 }
 
 export interface OwnerLease {
@@ -48,6 +52,7 @@ export interface OwnerUndo {
   readonly generation: number;
   readonly requestedAt: number;
   readonly designatedHost?: string;
+  readonly proofExpiresAt?: number;
   readonly state: "pending" | "cancelled" | "sealed";
 }
 
@@ -72,7 +77,7 @@ export const observeOwnerUndo = operation<
     token: string;
     host: string;
     now: number;
-    state: "clean" | "claimed";
+    state: "clean" | "claimed" | "unclean";
   },
   boolean
 >("observeOwnerUndo", "change");
@@ -95,6 +100,7 @@ export interface OwnerRecipient {
   readonly epoch: string;
   readonly credentialHash: string;
   readonly watchHash: string;
+  readonly expiresAt: number;
 }
 
 export const readOwnerRecipient = operation<

@@ -1,6 +1,7 @@
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import { DRAIN_MS } from "./claim-operations.ts";
 import { quarantineStatus } from "./claims.ts";
+import { hashText } from "./host-crypto.ts";
 import type { Authorized } from "./host-operations.ts";
 import type {
   OwnerChallenge,
@@ -66,22 +67,27 @@ export async function ownerHello(
   const reportsByRepo = new Map(
     reports.repositories.map((row) => [row.repository, row]),
   );
-  const echoes = new Map(
-    reports.challenges.map((row) => [row.repository, row]),
-  );
+  const echoes = new Map(reports.challenges.map((row) => [row.token, row]));
   const challenges: OwnerChallenge[] = [];
+  const scope = new Set(auth.scope.repositories);
   for (const undo of pending.value) {
-    const challenge = undoChallenge(undo, auth.host);
-    const { repository, token } = challenge;
+    const { repository, token } = undo;
     const report = reportsByRepo.get(repository);
     const claimed = report?.local === true || report?.running === true;
-    if (
-      !claimed &&
-      !cleanUndoReport(reports.complete, echoes.get(repository), challenge)
-    ) {
-      challenges.push(challenge);
-      continue;
-    }
+    const scoped = scope.has(repository);
+    const challenge = await undoChallenge(undo, auth.host, scoped);
+    const observation = undoObservation(
+      {
+        scoped,
+        claimed,
+        complete: reports.complete,
+        designated: undo.designatedHost === auth.host,
+      },
+      echoes.get(challenge.token),
+      challenge,
+    );
+    if (observation === null || !scoped) challenges.push(challenge);
+    if (observation === null) continue;
     const observed = await ports.storage.run(
       context,
       DIRECTORY_PARTITION,
@@ -91,26 +97,34 @@ export async function ownerHello(
         token,
         host: auth.host,
         now,
-        state: claimed ? "claimed" : "clean",
+        state: observation,
       },
     );
     if (!observed.ok) return observed;
-    if (claimed && observed.value)
+    if (observation === "claimed" && observed.value)
       ownerControl(ports, context, now, "undo-cancelled");
   }
   return ok(challenges);
 }
 
-function cleanUndoReport(
-  complete: boolean,
+function undoObservation(
+  report: {
+    scoped: boolean;
+    claimed: boolean;
+    complete: boolean;
+    designated: boolean;
+  },
   echo: OwnerChallenge | undefined,
   challenge: OwnerChallenge,
-): boolean {
-  return (
-    complete &&
+): "claimed" | "unclean" | "clean" | null {
+  if (report.claimed) return report.scoped ? "claimed" : "unclean";
+  if (report.designated && !report.scoped) return "unclean";
+  return report.complete &&
     echo?.token === challenge.token &&
+    echo.repository === challenge.repository &&
     echo.releaseGeneration === challenge.releaseGeneration
-  );
+    ? "clean"
+    : null;
 }
 
 async function ownerUndoRequests(
@@ -136,10 +150,17 @@ async function ownerUndoRequests(
   );
 }
 
-function undoChallenge(
+async function undoChallenge(
   { repository, token, designatedHost, generation }: OwnerUndo,
   host: string,
-): OwnerChallenge {
+  scoped: boolean,
+): Promise<OwnerChallenge> {
+  if (!scoped) {
+    const opaque = await hashText(
+      JSON.stringify(["jig-owner-undo-v1", token, host]),
+    );
+    return { token: opaque };
+  }
   return {
     repository,
     token,

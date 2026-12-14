@@ -53,7 +53,7 @@ export interface OwnerClaim {
 }
 
 export interface OwnerChallenge {
-  readonly repository: string;
+  readonly repository?: string;
   readonly token: string;
   /** The designated host revokes this release before echoing the challenge. */
   readonly releaseGeneration?: number;
@@ -244,30 +244,31 @@ export function readOwnerChallenges(raw: unknown): OwnerChallenge[] | null {
   if (!Array.isArray(raw) || raw.length > 500) return null;
   const result = new Map<string, OwnerChallenge>();
   for (const value of raw) {
-    const entry = asObject(value);
-    if (
-      entry === null ||
-      !repository(entry.repository) ||
-      !incarnationId(entry.token)
-    )
-      return null;
-    const slug = entry.repository.toLowerCase();
-    if (result.has(slug)) return null;
-    const generation = entry.releaseGeneration;
-    if (
-      generation !== undefined &&
-      (typeof generation !== "number" ||
-        !Number.isSafeInteger(generation) ||
-        generation < 1)
-    )
-      return null;
-    result.set(slug, {
-      repository: slug,
-      token: entry.token,
-      ...(generation === undefined ? {} : { releaseGeneration: generation }),
-    });
+    const challenge = readOwnerChallenge(value);
+    if (challenge === null) return null;
+    const key = challenge.repository ?? challenge.token;
+    if (result.has(key)) return null;
+    result.set(key, challenge);
   }
   return [...result.values()];
+}
+
+function readOwnerChallenge(value: unknown): OwnerChallenge | null {
+  const entry = asObject(value);
+  if (entry === null || !incarnationId(entry.token)) return null;
+  const { repository: name, token, releaseGeneration } = entry;
+  if (name === undefined)
+    return releaseGeneration === undefined ? { token } : null;
+  if (!repository(name)) return null;
+  const slug = name.toLowerCase();
+  if (releaseGeneration === undefined) return { repository: slug, token };
+  if (
+    typeof releaseGeneration !== "number" ||
+    !Number.isSafeInteger(releaseGeneration) ||
+    releaseGeneration < 1
+  )
+    return null;
+  return { repository: slug, token, releaseGeneration };
 }
 
 function readOwnerClaims(raw: unknown): OwnerClaims | null {

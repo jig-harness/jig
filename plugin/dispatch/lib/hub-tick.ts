@@ -485,10 +485,9 @@ export async function beginHubTick(
   // A file edit alone does not remove a pinned enrollment. Leaving clears both.
   const credentials = readHubCredentials();
   const enrollment = machine.hub ?? (credentials.ok ? credentials.value : null);
-  if (enrollment === null)
-    return credentials.ok
-      ? undefined
-      : unreadableEnrollment(credentials.failure.reason);
+  if (!credentials.ok && enrollment === null)
+    return unreadableEnrollment(credentials.failure.reason);
+  if (enrollment === null) return undefined;
   const target = enrollment;
   const root = stateRoot();
   const path = hubRetryPath(root, target.fingerprint);
@@ -588,6 +587,11 @@ export async function beginHubTick(
   let hello: Hello;
   let ownership: Pick<HubTick, "owner" | "permitOwner"> = local;
   if (currentEnrollment === null) {
+    log.warn("the dispatcher could not use its hub enrollment", {
+      reason: credentials.ok
+        ? "there are no credentials for the pinned hub in the dispatch state"
+        : credentials.failure.reason,
+    });
     stop("credentials-unavailable");
     return fallBack();
   }

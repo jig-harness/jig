@@ -30,8 +30,12 @@ function readUndo(db: HubDatabase, partition: string, repository: string) {
 
 function undoOf(row: typeof ownerUndos.$inferSelect | undefined) {
   if (row === undefined) return null;
-  const { designatedHost, ...rest } = row;
-  return { ...rest, ...(designatedHost === null ? {} : { designatedHost }) };
+  const { designatedHost, proofExpiresAt, ...rest } = row;
+  return {
+    ...rest,
+    ...(designatedHost === null ? {} : { designatedHost }),
+    ...(proofExpiresAt === null ? {} : { proofExpiresAt }),
+  };
 }
 
 const wrongDirectory = () =>
@@ -42,14 +46,21 @@ const wrongDirectory = () =>
 
 const startUndoImpl = implement(startOwnerUndo, (db, partition, input) => {
   if (partition !== DIRECTORY_PARTITION) return wrongDirectory();
-  const { repository, token, generation, requestedAt, designatedHost } = input;
+  const {
+    repository,
+    token,
+    generation,
+    requestedAt,
+    designatedHost,
+    proofExpiresAt,
+  } = input;
   if (
     repoSlug(repository) !== repository ||
     token.length === 0 ||
     !Number.isSafeInteger(generation) ||
     generation < 1 ||
     !Number.isSafeInteger(requestedAt) ||
-    (designatedHost !== undefined && !HOST_ID.test(designatedHost))
+    !validDesignation(designatedHost, proofExpiresAt)
   )
     return failed(
       "refused",
@@ -65,6 +76,7 @@ const startUndoImpl = implement(startOwnerUndo, (db, partition, input) => {
         generation,
         requestedAt,
         designatedHost: designatedHost ?? null,
+        proofExpiresAt: proofExpiresAt ?? null,
         state: "pending",
       },
     })
@@ -87,6 +99,19 @@ const startUndoImpl = implement(startOwnerUndo, (db, partition, input) => {
     },
   });
 });
+
+function validDesignation(
+  host: string | undefined,
+  expiresAt: number | undefined,
+): boolean {
+  if (host === undefined) return expiresAt === undefined;
+  return (
+    HOST_ID.test(host) &&
+    expiresAt !== undefined &&
+    Number.isSafeInteger(expiresAt) &&
+    expiresAt > 0
+  );
+}
 
 const readUndoImpl = implement(
   readOwnerUndo,
@@ -128,8 +153,21 @@ const observeUndoImpl = implement(observeOwnerUndo, (db, partition, input) => {
     .onConflictDoNothing()
     .returning({ host: ownerUndoAcks.host })
     .prepare();
+  const retract = db
+    .delete(ownerUndoAcks)
+    .where(
+      and(
+        eq(ownerUndoAcks.partition, partition),
+        eq(ownerUndoAcks.repository, repository),
+        eq(ownerUndoAcks.host, host),
+      ),
+    )
+    .returning({ host: ownerUndoAcks.host })
+    .prepare();
+  const record =
+    state === "claimed" ? cancel : state === "clean" ? acknowledge : retract;
   return ok({
-    statements: [read, state === "claimed" ? cancel : acknowledge],
+    statements: [read, record],
     run: () => {
       const [undo] = read.all();
       if (
@@ -142,7 +180,7 @@ const observeUndoImpl = implement(observeOwnerUndo, (db, partition, input) => {
         cancel.run();
         return true;
       }
-      return acknowledge.all().length > 0;
+      return (state === "clean" ? acknowledge : retract).all().length > 0;
     },
   });
 });
@@ -177,7 +215,10 @@ const sealUndoImpl = implement(
       .prepare();
     // The durable disable can name a host missing from an older enrollment backup.
     const designated = db
-      .select({ acknowledgedAt: ownerUndoAcks.acknowledgedAt })
+      .select({
+        acknowledgedAt: ownerUndoAcks.acknowledgedAt,
+        enrolled: hubEnrollments.host,
+      })
       .from(ownerUndos)
       .leftJoin(
         ownerUndoAcks,
@@ -185,6 +226,14 @@ const sealUndoImpl = implement(
           eq(ownerUndoAcks.partition, partition),
           eq(ownerUndoAcks.repository, repository),
           eq(ownerUndoAcks.host, ownerUndos.designatedHost),
+        ),
+      )
+      .leftJoin(
+        hubEnrollments,
+        and(
+          eq(hubEnrollments.partition, partition),
+          eq(hubEnrollments.host, ownerUndos.designatedHost),
+          isNull(hubEnrollments.revokedAt),
         ),
       )
       .where(undoKey(partition, repository))
@@ -195,10 +244,11 @@ const sealUndoImpl = implement(
         const [undo] = request.all();
         if (undo?.token !== token) return "superseded";
         if (undo.state !== "pending") return undo.state;
-        if (undo.designatedHost !== null) {
-          const at = designated.get()?.acknowledgedAt;
-          if (at == null || now < at + DRAIN_MS) return "waiting";
-        }
+        if (
+          undo.designatedHost !== null &&
+          !designationDrained(designated.get(), undo.proofExpiresAt, now)
+        )
+          return "waiting";
         const acks = acknowledgements.all();
         for (const { acknowledgedAt } of acks) {
           if (acknowledgedAt === null || now < acknowledgedAt + DRAIN_MS)
@@ -211,6 +261,19 @@ const sealUndoImpl = implement(
     });
   },
 );
+
+function designationDrained(
+  row: { acknowledgedAt: number | null; enrolled: string | null } | undefined,
+  expiresAt: number | null,
+  now: number,
+): boolean {
+  if (row === undefined) return false;
+  if (row.acknowledgedAt !== null && now >= row.acknowledgedAt + DRAIN_MS)
+    return true;
+  return (
+    row.enrolled === null && expiresAt !== null && now >= expiresAt + DRAIN_MS
+  );
+}
 
 export const OWNER_UNDO_IMPLEMENTATIONS = [
   startUndoImpl,

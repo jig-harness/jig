@@ -6,6 +6,7 @@
 import type { Defect, Outcome } from "../../../shared/outcome.ts";
 import { failed, ok } from "../../../shared/outcome.ts";
 import type { OutboundAnswer, OutboundOutcome } from "../outbound.ts";
+import { canReplaceOwnerDisable } from "../owner-disables.ts";
 import type { HeldTarget } from "../world-operations.ts";
 import type { HubPorts } from "../ports.ts";
 import type { UnitContext } from "../unit.ts";
@@ -53,8 +54,8 @@ export function fakePorts(startMs = 1_800_000_000_000): FakePorts {
         const stopped = aborted(context, "aborted");
         if (stopped) return stopped;
         const prior = disables.get(record.repository);
-        if (prior !== undefined && prior.generation >= record.generation)
-          return failed("refused", "the owner disable generation must rise");
+        if (!canReplaceOwnerDisable(prior, record))
+          return failed("refused", "the owner disable record did not advance");
         disables.set(record.repository, record);
         return ok(undefined);
       },

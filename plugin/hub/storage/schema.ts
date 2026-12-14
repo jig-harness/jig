@@ -657,6 +657,7 @@ export const ownerDisables = sqliteTable(
     generation: integer("generation").notNull(),
     disabledUntil: integer("disabled_until"),
     designatedHost: text("designated_host"),
+    proofExpiresAt: integer("proof_expires_at"),
   },
   (table) => [
     index("owner_disables_read").on(
@@ -664,6 +665,7 @@ export const ownerDisables = sqliteTable(
       table.generation,
       table.disabledUntil,
       table.designatedHost,
+      table.proofExpiresAt,
     ),
   ],
 );
@@ -678,6 +680,7 @@ export const ownerUndos = sqliteTable(
     generation: integer("generation").notNull(),
     requestedAt: integer("requested_at").notNull(),
     designatedHost: text("designated_host"),
+    proofExpiresAt: integer("proof_expires_at"),
     state: text("state", {
       enum: ["pending", "cancelled", "sealed"],
     }).notNull(),
@@ -692,6 +695,7 @@ export const ownerUndos = sqliteTable(
       table.generation,
       table.requestedAt,
       table.designatedHost,
+      table.proofExpiresAt,
     ),
   ],
 );

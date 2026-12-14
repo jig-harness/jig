@@ -30,6 +30,7 @@ function readDisable(db: HubDatabase, partition: string) {
       generation: sql<number>`${ownerDisables.generation}`,
       disabledUntil: sql<number | null>`${ownerDisables.disabledUntil}`,
       designatedHost: sql<string | null>`${ownerDisables.designatedHost}`,
+      proofExpiresAt: sql<number | null>`${ownerDisables.proofExpiresAt}`,
     })
     .from(sql`${ownerDisables} indexed by owner_disables_read`)
     .where(eq(ownerDisables.partition, partition))
@@ -47,16 +48,18 @@ function disableOf(
         generation: number;
         disabledUntil: number | null;
         designatedHost: string | null;
+        proofExpiresAt: number | null;
       }
     | undefined,
 ): OwnerDisable | null {
   if (row === undefined) return null;
-  const { generation, disabledUntil, designatedHost } = row;
+  const { generation, disabledUntil, designatedHost, proofExpiresAt } = row;
   return {
     repository,
     generation,
     disabledUntil,
     ...(designatedHost === null ? {} : { designatedHost }),
+    ...(proofExpiresAt === null ? {} : { proofExpiresAt }),
   };
 }
 
@@ -138,10 +141,31 @@ const decideOwnerImpl = implement(decideOwner, (db, partition, input) => {
   });
 });
 
+function validDesignation(
+  host: string | undefined,
+  expiresAt: number | undefined,
+  drainUntil: number | null,
+): boolean {
+  if (host === undefined) return expiresAt === undefined;
+  return (
+    HOST_ID.test(host) &&
+    expiresAt !== undefined &&
+    Number.isSafeInteger(expiresAt) &&
+    drainUntil !== null &&
+    expiresAt > drainUntil
+  );
+}
+
 const recordDisableImpl = implement(
   recordOwnerDisable,
   (db, partition, input) => {
-    const { repository, generation, disabledUntil, designatedHost } = input;
+    const {
+      repository,
+      generation,
+      disabledUntil,
+      designatedHost,
+      proofExpiresAt,
+    } = input;
     const parsed = parsePartition(partition);
     if (
       !parsed.ok ||
@@ -158,17 +182,15 @@ const recordDisableImpl = implement(
       return invalid(
         "an owner disable must have a positive generation and a valid drain end",
       );
-    if (
-      designatedHost !== undefined &&
-      (disabledUntil === null || !HOST_ID.test(designatedHost))
-    )
+    if (!validDesignation(designatedHost, proofExpiresAt, disabledUntil))
       return invalid(
-        "only an active owner disable can designate an enrolled host",
+        "only an active owner disable can designate an enrolled host with an absolute proof cutoff after the drain",
       );
     const values = {
       generation,
       disabledUntil,
       designatedHost: designatedHost ?? null,
+      proofExpiresAt: proofExpiresAt ?? null,
     };
     const keep = db
       .insert(ownerDisables)

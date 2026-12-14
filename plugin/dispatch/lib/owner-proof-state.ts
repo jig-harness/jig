@@ -14,6 +14,7 @@ import {
   rmSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { DRAIN_MS } from "../../hub/core/claim-operations.ts";
 import { asObject, repoSlug } from "../../hub/core/host-wire.ts";
 import {
   OWNER_EPOCH,
@@ -176,12 +177,15 @@ function binds(
   credentials: HubCredentials,
   repository: string,
 ): boolean {
+  const now = currentMs();
+  // Leave a drain margin for differences between the host and hub clocks.
   return (
     proof.host === credentials.host &&
     proof.fingerprint === credentials.fingerprint &&
     proof.machineId === thisHost().hostId &&
     proof.repository === repository &&
-    credentials.expiresAt > currentMs() &&
+    credentials.expiresAt > now &&
+    proof.expiresAt > now + DRAIN_MS &&
     proof.credentialHash === hash(credentials.credential) &&
     proof.watchHash === hash(credentials.watchCredential)
   );

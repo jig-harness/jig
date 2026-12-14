@@ -309,10 +309,15 @@ export interface SharedRecords {
     host?: string,
     admission?: {
       /** Recheck a caller's permission after reading the claim, immediately before amending it. */
-      beforeWrite: () => Promise<Outcome<void, "not-written">>;
+      beforeWrite: () => Promise<Outcome<void, "admission-refused">>;
       timeoutSec: number;
     },
-  ): Promise<Outcome<void, "unreadable" | "not-own" | "not-written">>;
+  ): Promise<
+    Outcome<
+      void,
+      "unreadable" | "not-own" | "not-written" | "admission-refused"
+    >
+  >;
   /** Withdraw the caller's own claim `own`. */
   release(
     target: SharedTarget,

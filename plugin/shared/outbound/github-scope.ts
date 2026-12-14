@@ -356,7 +356,7 @@ export async function originRepoFresh(
 export async function checkoutRepoFresh(
   dir: string,
   opts: OriginReadOptions,
-): Promise<string | null> {
+): Promise<Outcome<string, "unreadable">> {
   const at = resolve(dir);
   const prefix = await gitReadAsync(
     at,
@@ -364,7 +364,23 @@ export async function checkoutRepoFresh(
     process.env,
     opts,
   );
-  return prefix?.trim() === "" ? originRepoFresh(at, process.env, opts) : null;
+  if (prefix === null)
+    return failed(
+      "unreadable",
+      "the Git checkout probe failed or exceeded its deadline",
+    );
+  if (prefix.trim() !== "")
+    return failed(
+      "unreadable",
+      "Git found a checkout above the configured path",
+    );
+  const repository = await originRepoFresh(at, process.env, opts);
+  return repository === null
+    ? failed(
+        "unreadable",
+        "the Git remote could not be resolved before the deadline",
+      )
+    : ok(repository);
 }
 
 /** Bounds one fresh origin read: either cancels it, or gives the whole read one epoch deadline. */

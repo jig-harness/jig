@@ -298,10 +298,10 @@ async function doneFollowup(
           beforeWrite: async () =>
             (await permit("board"))
               ? ok(undefined)
-              : failed("not-written", OWNER_WAIT),
+              : failed("admission-refused", OWNER_WAIT),
         },
   );
-  if (!ended.ok && ended.failure.reason === OWNER_WAIT)
+  if (!ended.ok && ended.failure.code === "admission-refused")
     return failed("waiting", OWNER_WAIT);
   return ended.ok
     ? ok(`marked marker comment ${marker} of PR #${pr} done`)

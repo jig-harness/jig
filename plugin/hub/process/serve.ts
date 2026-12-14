@@ -312,7 +312,12 @@ async function prepareHostServing(
     { name: "hub:identity", timeoutMs: 2_000 },
     (context) => startIdentity(ports, context),
   );
-  if (!identity.ok) return failed("unavailable", identity.failure.reason);
+  if (!identity.ok)
+    return failed(
+      "unavailable",
+      identity.failure.reason,
+      identity.failure.cause,
+    );
   const synced = await syncStartupGrants(ports, settings);
   if (!synced.ok) return synced;
   const presence = serveOwnerPresence(settings.database);

@@ -18,6 +18,7 @@ function parse(value: unknown): OwnerReleaseProof | null {
     machineId,
     fingerprint,
     epoch,
+    expiresAt,
     credentialHash,
     watchHash,
   } = body;
@@ -27,6 +28,9 @@ function parse(value: unknown): OwnerReleaseProof | null {
     typeof generation !== "number" ||
     !Number.isSafeInteger(generation) ||
     generation < 1 ||
+    typeof expiresAt !== "number" ||
+    !Number.isSafeInteger(expiresAt) ||
+    expiresAt < 1 ||
     typeof host !== "string" ||
     !HOST_ID.test(host) ||
     typeof machineId !== "string" ||
@@ -46,6 +50,7 @@ function parse(value: unknown): OwnerReleaseProof | null {
     machineId,
     fingerprint,
     epoch,
+    expiresAt,
     credentialHash,
     watchHash,
   };

@@ -402,20 +402,35 @@ interface FeedCycle {
   finish?: () => Promise<void>;
 }
 
-function renewOwnerProbe(
+async function renewOwnerProbe(
   machine: MachineConfig,
   deps: HubProbeDeps,
   feed: Feed,
 ): Promise<Outcome<void>> {
-  if (feed.renewOwners === undefined) return Promise.resolve(ok(undefined));
+  if (feed.renewOwners === undefined) return ok(undefined);
   const repositories = new Set<string>();
+  let unreadable: string | undefined;
   for (const { path } of machine.repositories.slice(0, 500)) {
     const found = deps.slug(path);
-    if (!found.ok || found.value === null) continue;
-    const repository = repoSlug(found.value);
-    if (repository !== null) repositories.add(repository);
+    const repository =
+      found.ok && found.value !== null ? repoSlug(found.value) : null;
+    if (repository === null) {
+      const reason = found.ok
+        ? "no valid repository was found"
+        : found.failure.reason;
+      unreadable ??= `could not identify the owner checkout at ${path}: ${reason}`;
+    } else {
+      repositories.add(repository);
+    }
   }
-  return feed.renewOwners([...repositories]);
+  const renewed = await feed.renewOwners([...repositories]);
+  if (unreadable === undefined) return renewed;
+  return failed(
+    "owner-checkout-unreadable",
+    renewed.ok
+      ? unreadable
+      : `${unreadable}. Renewal failed: ${renewed.failure.reason}`,
+  );
 }
 
 /** A receipt's feed and lease renewal have independent results. */

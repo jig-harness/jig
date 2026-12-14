@@ -60,7 +60,15 @@ export async function ownerInventory(
           deadlineAt,
           ...(bound === undefined ? {} : { signal: bound.signal }),
         });
-        return { path, owner, slug: remote === null ? null : repoSlug(remote) };
+        const slug = remote.ok ? repoSlug(remote.value) : null;
+        if (owner && slug === null)
+          log.warn("the tick could not resolve an owner checkout", {
+            path,
+            reason: remote.ok
+              ? "invalid repository name"
+              : remote.failure.reason,
+          });
+        return { path, owner, slug };
       }),
     ),
   );
@@ -85,6 +93,12 @@ export function refreshOwnerInventory(
   if (!latest.ok || latest.value === null) {
     log.warn(
       "the dispatcher could not re-read its owner claims before acknowledging undo",
+      {
+        path: machinePath,
+        reason: latest.ok
+          ? "the dispatch machine file is missing"
+          : latest.failure.reason,
+      },
     );
     return { ...inventory, complete: false };
   }
@@ -93,7 +107,13 @@ export function refreshOwnerInventory(
   for (const { path, owner } of latest.value.repositories.slice(0, 500)) {
     const repository = inventory.paths.get(path);
     if (repository == null) {
-      if (owner) complete = false;
+      if (owner) {
+        complete = false;
+        log.warn(
+          "an owner checkout was not resolved before the undo challenge",
+          { path },
+        );
+      }
       continue;
     }
     claims.set(repository, owner || claims.get(repository) === true);
@@ -142,7 +162,7 @@ export function trackOwnerTick({ root, claims, complete }: OwnerInventory): {
   );
   if (!kept.ok) {
     remove(temporary);
-    swallow(kept.failure.cause, kept.failure.reason);
+    swallow(kept.failure.cause, `${kept.failure.reason} at ${file}`);
   }
   return { kept: kept.ok, release: () => remove(file) };
 }
@@ -155,18 +175,21 @@ export function ownerTickTracker(lifetime: { releaseOwnerTick?: () => void }) {
   };
 }
 
-function addRunningClaims(file: string, running: Set<string>): boolean {
+function readRunningClaim(file: string) {
   const decoded = attempt(
     "unavailable",
     "cannot read a running tick's owner claims",
     (): unknown => JSON.parse(readFileSync(file, "utf8")),
   );
   if (!decoded.ok) {
-    if (errnoCode(decoded.failure.cause) === "ENOENT") return true;
+    if (errnoCode(decoded.failure.cause) === "ENOENT")
+      return { state: "absent" } as const;
     log.warn("a running tick's owner claims could not be read", {
+      path: file,
       reason: decoded.failure.reason,
+      code: errnoCode(decoded.failure.cause) ?? "invalid-data",
     });
-    return false;
+    return { state: "unreadable" } as const;
   }
   const value = asObject(decoded.value);
   const identity = decodeIdentity(value?.identity);
@@ -175,20 +198,32 @@ function addRunningClaims(file: string, running: Set<string>): boolean {
     value?.version !== 1 ||
     !Array.isArray(value.repositories)
   ) {
-    log.warn("a running tick's owner claims are invalid");
-    return false;
+    log.warn("a running tick's owner claims are invalid", { path: file });
+    return { state: "unreadable" } as const;
   }
-  const alive = isAliveSync(identity);
+  return {
+    state: "present",
+    identity,
+    complete: value.complete === true,
+    repositories: value.repositories as unknown[],
+  } as const;
+}
+
+function addRunningClaims(file: string, running: Set<string>): boolean {
+  const claim = readRunningClaim(file);
+  if (claim.state !== "present") return claim.state === "absent";
+  const alive = isAliveSync(claim.identity);
   if (!alive.ok)
     log.warn("the dispatcher could not check an owner tick's liveness", {
+      path: file,
       reason: alive.failure.reason,
     });
   if (alive.ok && alive.value.state === "dead") {
     remove(file);
     return true;
   }
-  let complete = alive.ok && value.complete === true;
-  for (const name of value.repositories) {
+  let complete = alive.ok && claim.complete;
+  for (const name of claim.repositories) {
     const slug = typeof name === "string" ? repoSlug(name) : null;
     if (slug === null) complete = false;
     else running.add(slug);
@@ -212,7 +247,9 @@ function runningClaims(state: string): {
     const absent = errnoCode(found.failure.cause) === "ENOENT";
     if (!absent)
       log.warn("the dispatcher could not read its owner tick journal", {
+        path: root,
         reason: found.failure.reason,
+        code: errnoCode(found.failure.cause),
       });
     return { running, complete: absent };
   }
@@ -221,7 +258,9 @@ function runningClaims(state: string): {
   for (const name of found.value) {
     if (!name.endsWith(".json")) continue;
     if (checked++ >= 500 || performance.now() >= until) {
-      log.warn("the owner tick journal could not be read within its budget");
+      log.warn("the owner tick journal could not be read within its budget", {
+        path: root,
+      });
       return { running, complete: false };
     }
     if (!addRunningClaims(join(root, name), running)) complete = false;

@@ -255,12 +255,13 @@ export async function sayOwnerHello(
   const retryBegan = performance.now();
   const current = ownerClaimsOf(refreshOwnerInventory(inventory, machinePath));
   const echoes = challenges.filter(({ repository, releaseGeneration }) => {
+    if (!current.complete) return false;
     if (releaseGeneration === undefined) return true;
+    if (repository === undefined) return false;
     const report = current.repositories.find(
       (row) => row.repository === repository,
     );
     return (
-      current.complete &&
       report?.local !== true &&
       report?.running !== true &&
       proofState?.revoke(repository, releaseGeneration) === true
@@ -336,11 +337,21 @@ export function attachOwnerSession({
         { credential, timeoutMs: OWNER_CALL_MS },
       );
       if (!renewed.ok) {
-        stop(renewed.failure.protocolCode ?? renewed.failure.code);
+        const code = renewed.failure.protocolCode ?? renewed.failure.code;
+        log.warn("the dispatcher could not renew the repository owner lease", {
+          repository,
+          code,
+        });
+        stop(code);
         return null;
       }
       const read = readOwnerLeases(renewed.value.body, host);
-      if (read === null) stop("invalid-owner-renewal");
+      if (read === null) {
+        log.warn("the hub returned an invalid repository owner renewal", {
+          repository,
+        });
+        stop("invalid-owner-renewal");
+      }
       return read;
     }),
   );

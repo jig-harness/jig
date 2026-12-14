@@ -84,6 +84,11 @@ export const OWNER_SAMPLES: Record<string, readonly Sample[]> = {
   observeOwnerUndo: [
     inDirectory({ ...ACK, state: "clean" }, UNDO_KEY),
     inDirectory({ ...ACK, state: "claimed" }, UNDO_KEY, UNDO_KEY),
+    inDirectory(
+      { ...ACK, state: "unclean" },
+      UNDO_KEY,
+      "owner_undo_acks USING INDEX sqlite_autoindex_owner_undo_acks_1 (partition=? AND repository=? AND host=?)",
+    ),
   ],
   sealOwnerUndo: [
     inDirectory(
@@ -93,6 +98,7 @@ export const OWNER_SAMPLES: Record<string, readonly Sample[]> = {
       ACK_JOIN,
       UNDO_KEY,
       ACK_JOIN,
+      "hub_enrollments USING INDEX sqlite_autoindex_hub_enrollments_1 (partition=? AND host=?) LEFT-JOIN",
       UNDO_KEY,
     ),
   ],

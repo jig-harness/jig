@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "157a9d7c-eb34-4a7f-9ee1-370ca3a29bde",
+  "id": "747b27ca-df15-4bae-9bba-56aacecb4c82",
   "prevId": "afe51b09-ee93-4101-8558-22b5bb014af3",
   "tables": {
     "admitted_deliveries": {
@@ -1190,6 +1190,13 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "proof_expires_at": {
+          "name": "proof_expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -1199,7 +1206,8 @@
             "partition",
             "generation",
             "disabled_until",
-            "designated_host"
+            "designated_host",
+            "proof_expires_at"
           ],
           "isUnique": false
         }
@@ -1340,6 +1348,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "proof_expires_at": {
+          "name": "proof_expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "state": {
           "name": "state",
           "type": "text",
@@ -1358,7 +1373,8 @@
             "token",
             "generation",
             "requested_at",
-            "designated_host"
+            "designated_host",
+            "proof_expires_at"
           ],
           "isUnique": false
         }

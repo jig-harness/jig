@@ -118,6 +118,9 @@ const releaseOwner = command(
     action: constant("release-owner"),
     repository: argument(string({ metavar: "OWNER/REPOSITORY" })),
     settings: settingsOption(),
+    retry: option("--retry", {
+      description: message`Finish an interrupted release using its original designation.`,
+    }),
     to: optional(
       option("--to", string({ metavar: "HOST-ID" }), {
         description: message`After the drain, issue an offline owner proof for this enrolled host.`,
