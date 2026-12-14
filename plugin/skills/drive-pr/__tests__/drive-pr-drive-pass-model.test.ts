@@ -511,103 +511,78 @@ function ranArgv(log: string): string[][] {
     .map((line) => JSON.parse(line) as string[]);
 }
 
+/** Run a red-CI fixture through its review and repair passes. */
+async function runRedCiDrive(
+  pass: string[],
+  env: Record<string, string> = {},
+): Promise<string[][]> {
+  const stub = claudeStub();
+  const base = writeFixture(green(true));
+  const failing = writeFixture(red());
+  const clean = writeFixture(green(false));
+  try {
+    const result = await runDriveIn(
+      base.dir,
+      base.stateDir,
+      [
+        "--keep-draft",
+        "--no-head-sync",
+        "--bots-only",
+        "--max-rounds",
+        "3",
+        "--",
+        stub.claude,
+        ...pass,
+        "-p",
+        "/jig:drive-pr --bots-only 999",
+      ],
+      undefined,
+      {
+        env: {
+          DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
+          DRIVE_PR_CI_REPAIR_ROUNDS: "1",
+          JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+          CLAUDE_ARGV_LOG: stub.log,
+          RED_FIXTURE: failing.dir,
+          CLEAN_FIXTURE: clean.dir,
+          GREEN_FIXTURE: clean.dir,
+          JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
+          ...env,
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    return ranArgv(stub.log);
+  } finally {
+    rmSync(stub.bin, { recursive: true, force: true });
+  }
+}
+
 describe("the CI-repair model the driver dispatches, from a red-CI fixture", () => {
   it("keeps the dispatcher's pin on the review and CI-repair passes", async () => {
-    const stub = claudeStub();
-    const base = writeFixture(green(true));
-    const failing = writeFixture(red());
-    const clean = writeFixture(green(false));
-    try {
-      const r = await runDriveIn(
-        base.dir,
-        base.stateDir,
-        [
-          "--keep-draft",
-          "--no-head-sync",
-          "--bots-only",
-          "--max-rounds",
-          "3",
-          "--",
-          stub.claude,
-          "--model",
-          "deepseek/deepseek-v4.1-flash",
-          "-p",
-          "/jig:drive-pr --bots-only 999",
-        ],
-        undefined,
-        {
-          env: {
-            DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
-            DRIVE_PR_CI_REPAIR_ROUNDS: "1",
-            JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
-            JIG_PROVIDER_MODEL: "deepseek/deepseek-v4.1-flash",
-            CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
-            CLAUDE_ARGV_LOG: stub.log,
-            RED_FIXTURE: failing.dir,
-            CLEAN_FIXTURE: clean.dir,
-            GREEN_FIXTURE: clean.dir,
-            JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
-          },
-        },
+    const ran = await runRedCiDrive(
+      ["--model", "deepseek/deepseek-v4.1-flash"],
+      {
+        JIG_PROVIDER_MODEL: "deepseek/deepseek-v4.1-flash",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
+      },
+    );
+    expect(ran).toHaveLength(2);
+    for (const argv of ran) {
+      expect(argv).toContain("--model");
+      expect(argv[argv.indexOf("--model") + 1]).toBe(
+        "deepseek/deepseek-v4.1-flash",
       );
-      expect(r.exitCode, r.stderr).toBe(0);
-      const ran = ranArgv(stub.log);
-      expect(ran).toHaveLength(2);
-      for (const argv of ran) {
-        expect(argv).toContain("--model");
-        expect(argv[argv.indexOf("--model") + 1]).toBe(
-          "deepseek/deepseek-v4.1-flash",
-        );
-      }
-    } finally {
-      rmSync(stub.bin, { recursive: true, force: true });
     }
   });
 
   it("applies the role to a provider account that pins no model", async () => {
-    const stub = claudeStub();
-    const base = writeFixture(green(true));
-    const failing = writeFixture(red());
-    const clean = writeFixture(green(false));
-    try {
-      const r = await runDriveIn(
-        base.dir,
-        base.stateDir,
-        [
-          "--keep-draft",
-          "--no-head-sync",
-          "--bots-only",
-          "--max-rounds",
-          "3",
-          "--",
-          stub.claude,
-          "-p",
-          "/jig:drive-pr --bots-only 999",
-        ],
-        undefined,
-        {
-          env: {
-            DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
-            DRIVE_PR_CI_REPAIR_ROUNDS: "1",
-            JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
-            CLAUDE_ARGV_LOG: stub.log,
-            RED_FIXTURE: failing.dir,
-            CLEAN_FIXTURE: clean.dir,
-            GREEN_FIXTURE: clean.dir,
-            JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
-          },
-        },
-      );
-      expect(r.exitCode, r.stderr).toBe(0);
-      const ran = ranArgv(stub.log);
-      expect(ran).toHaveLength(2);
-      const model = (argv: string[]) => argv[argv.indexOf("--model") + 1];
-      // The review pass runs the driver's own default; the CI-repair pass
-      // applies the role, because the command named no model to keep.
-      expect(model(ran[0] as string[])).toBe("sonnet");
-      expect(model(ran[1] as string[])).toBe("opus");
-    } finally {
-      rmSync(stub.bin, { recursive: true, force: true });
-    }
+    const ran = await runRedCiDrive([]);
+    expect(ran).toHaveLength(2);
+    const model = (argv: string[]) => argv[argv.indexOf("--model") + 1];
+    // The review pass runs the driver's own default; the CI-repair pass
+    // applies the role, because the command named no model to keep.
+    expect(model(ran[0] as string[])).toBe("sonnet");
+    expect(model(ran[1] as string[])).toBe("opus");
   });
 });
