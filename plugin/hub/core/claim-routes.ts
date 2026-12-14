@@ -27,6 +27,7 @@ import {
   readLeases,
 } from "./claim-wire.ts";
 import { hostJson } from "./host-enrollment.ts";
+import { MAX_ATTEMPT } from "./claim-operations.ts";
 import type { Authorized } from "./host-operations.ts";
 import { scopeCovers } from "./host-wire.ts";
 import { repositoryPartition } from "./partitions.ts";
@@ -119,6 +120,12 @@ function grantResponse(
       409,
       "slots-full",
       "the host holds as many claims as the free slots its latest hello declared",
+    );
+  if (answer.code === "attempt-limit")
+    return refusal(
+      409,
+      "attempt-limit",
+      `the target's latest attempt is the highest a claim takes (${MAX_ATTEMPT})`,
     );
   return refusal(409, "held", "another claim holds the target", {
     holder: answer.holder,

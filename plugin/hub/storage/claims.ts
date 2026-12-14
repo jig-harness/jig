@@ -24,11 +24,23 @@ import {
   restoreClaim,
   returnSlot,
   startQuarantine,
+  knownIncarnations,
+  MAX_ATTEMPT,
   takeSlot,
 } from "../core/claim-operations.ts";
 import { parsePartition } from "../core/partitions.ts";
 import { type HubDatabase, implement } from "./prepared.ts";
-import { claimSlots, claims, hubIdentity, quarantine } from "./schema.ts";
+import {
+  claimSlots,
+  claims,
+  hubIdentity,
+  hubReportCheckpoints,
+  quarantine,
+} from "./schema.ts";
+
+/** Whether `attempt` is a count from 1 up to the highest a claim takes. */
+const attemptFits = (attempt: number): boolean =>
+  Number.isSafeInteger(attempt) && attempt >= 1 && attempt <= MAX_ATTEMPT;
 
 const time = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -98,12 +110,11 @@ const grantClaimImpl = implement(grantClaim, (db, partition, input) => {
     !time(leaseMs) ||
     leaseMs < 1 ||
     !time(drainMs) ||
-    !Number.isSafeInteger(attempt) ||
-    attempt < 1
+    !attemptFits(attempt)
   )
     return refuse(
       grantClaim.name,
-      "now, leaseMs and drainMs must be whole milliseconds and attempt a count from 1",
+      `now, leaseMs and drainMs must be whole milliseconds and attempt a count from 1 to ${MAX_ATTEMPT}`,
     );
   const leaseUntil = now + leaseMs;
   const take = insertClaim(db, {
@@ -127,9 +138,9 @@ const grantClaimImpl = implement(grantClaim, (db, partition, input) => {
         endedAt: null,
         end: null,
       },
-      // Ended, or lapsed past the drain margin; a live or draining claim
-      // holds, even against its own host.
-      setWhere: sql`${claims.endedAt} is not null or ${claims.leaseUntil} + ${drainMs} <= ${now}`,
+      // Ended, or lapsed past the drain margin, and below the highest
+      // attempt; a live or draining claim holds, even against its own host.
+      setWhere: sql`(${claims.endedAt} is not null or ${claims.leaseUntil} + ${drainMs} <= ${now}) and ${claims.attempt} < ${MAX_ATTEMPT}`,
     })
     .returning({ attempt: claims.attempt, leaseUntil: claims.leaseUntil })
     .prepare();
@@ -204,13 +215,15 @@ const endClaimImpl = implement(endClaim, (db, partition, input) => {
     .update(claims)
     .set({ endedAt: now, end })
     .where(heldBy(partition, input))
-    .returning({ grantedAt: claims.grantedAt })
+    .returning({ grantedAt: claims.grantedAt, claim: claims.claim })
     .prepare();
   return ok({
     statements: [close],
     run: () => {
       const [ended] = close.all();
-      return ended === undefined ? null : { grantedAt: ended.grantedAt };
+      return ended === undefined
+        ? null
+        : { grantedAt: ended.grantedAt, claim: ended.claim };
     },
   });
 });
@@ -224,12 +237,11 @@ const restoreClaimImpl = implement(restoreClaim, (db, partition, input) => {
     !time(now) ||
     !time(leaseUntil) ||
     !time(drainMs) ||
-    !Number.isSafeInteger(attempt) ||
-    attempt < 1
+    !attemptFits(attempt)
   )
     return refuse(
       restoreClaim.name,
-      "now, leaseUntil and drainMs must be whole milliseconds and attempt a count from 1",
+      `now, leaseUntil and drainMs must be whole milliseconds and attempt a count from 1 to ${MAX_ATTEMPT}`,
     );
   const restore = insertClaim(db, {
     partition,
@@ -246,7 +258,9 @@ const restoreClaimImpl = implement(restoreClaim, (db, partition, input) => {
       set: {
         attempt,
         host,
-        claim,
+        // The same attempt keeps its launch metadata and grant time, and so
+        // whether it took a slot.
+        claim: sql`case when ${claims.attempt} = ${attempt} then ${claims.claim} else ${claim} end`,
         grantedAt: sql`case when ${claims.attempt} = ${attempt} then ${claims.grantedAt} else ${now} end`,
         leaseUntil: sql`max(${claims.leaseUntil}, ${leaseUntil})`,
         endedAt: null,
@@ -332,7 +346,7 @@ const returnSlotImpl = implement(returnSlot, (db, partition, { grantedAt }) => {
       and(
         eq(claimSlots.partition, partition),
         gt(claimSlots.taken, 0),
-        sql`${claimSlots.declaredAt} <= ${grantedAt}`,
+        lt(claimSlots.declaredAt, grantedAt),
       ),
     )
     .returning({ taken: claimSlots.taken })
@@ -425,8 +439,35 @@ const readQuarantineImpl = implement(readQuarantine, (db, partition) => {
   });
 });
 
+/** The most incarnations one read of a host's lists. */
+const MOST_INCARNATIONS = 100;
+
+const knownIncarnationsImpl = implement(
+  knownIncarnations,
+  (db, partition, { limit }) => {
+    const wrong = hostOnly(knownIncarnations.name, partition);
+    if (wrong !== null) return wrong;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MOST_INCARNATIONS)
+      return refuse(
+        knownIncarnations.name,
+        `limit must be 1 to ${MOST_INCARNATIONS}`,
+      );
+    const read = db
+      .select({ incarnation: hubReportCheckpoints.incarnation })
+      .from(hubReportCheckpoints)
+      .where(eq(hubReportCheckpoints.partition, partition))
+      .limit(limit)
+      .prepare();
+    return ok({
+      statements: [read],
+      run: () => read.all().map((row) => row.incarnation),
+    });
+  },
+);
+
 /** The claims, claim slots and quarantine operations' implementations. */
 export const CLAIM_IMPLEMENTATIONS = [
+  knownIncarnationsImpl,
   grantClaimImpl,
   readClaimImpl,
   renewClaimImpl,

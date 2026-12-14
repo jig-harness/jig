@@ -19,6 +19,17 @@ export const DRAIN_MS = 60_000;
 /** How long the hub grants no new claim after it starts on a new or restored database: one lease and its drain margin. */
 export const QUARANTINE_MS = LEASE_MS + DRAIN_MS;
 
+/**
+ * The highest attempt a claim takes. A host may ask for an attempt past the
+ * latest, as the forge numbers a drive's launches; the bound keeps one
+ * request from numbering a target past every later grant. A target whose
+ * latest attempt is the highest is granted no more.
+ */
+export const MAX_ATTEMPT = 1_000_000;
+
+/** The launch metadata of a claim a `hello` restored: it took no slot, so its end gives none back. */
+export const REPLAYED_CLAIM = '{"replayed":true}';
+
 /** The stages a claim is made for: a pull request's drive or follow-up, or a tracker item's pickup. */
 export const CLAIM_STAGES = ["drive", "followup", "pickup"] as const;
 export type ClaimStage = (typeof CLAIM_STAGES)[number];
@@ -93,7 +104,7 @@ export const renewClaim = operation<
  */
 export const endClaim = operation<
   HeldKey & { readonly end: string; readonly now: number },
-  { readonly grantedAt: number } | null
+  { readonly grantedAt: number; readonly claim: string } | null
 >("endClaim", "change");
 
 /**
@@ -126,13 +137,23 @@ export const takeSlot = operation<Record<string, never>, boolean>(
 
 /**
  * Gives a slot back to the host: one a grant took and did not use, or one
- * an ended claim held, where that claim was granted since the slots were
- * declared (`grantedAt` not before them).
+ * an ended claim held, where that claim was granted after the slots were
+ * declared (`grantedAt` later than the declaration, so a claim granted in
+ * the same millisecond as a `hello` gives nothing back).
  */
 export const returnSlot = operation<{ readonly grantedAt: number }, boolean>(
   "returnSlot",
   "change",
 );
+
+/**
+ * The incarnations a host's reports were acknowledged under, in that host's
+ * partition (`hub_report_checkpoints`), at most `limit` of them.
+ */
+export const knownIncarnations = operation<
+  { readonly limit: number },
+  string[]
+>("knownIncarnations", "read");
 
 /** The hub's quarantine, as it was recorded. */
 export interface QuarantineRow {

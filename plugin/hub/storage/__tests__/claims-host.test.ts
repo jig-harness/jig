@@ -8,7 +8,7 @@
  * replaying host.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { ok, type Outcome } from "../../../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import {
   FOLLOWUP_CLAIM,
   LAUNCH_CLAIM,
@@ -49,6 +49,7 @@ import {
   repositoryPartition,
 } from "../../core/partitions.ts";
 import type { HubPorts } from "../../core/ports.ts";
+import type { StoragePort } from "../../core/storage.ts";
 import type { HubResponse } from "../../core/serving.ts";
 import { runUnit } from "../../core/unit.ts";
 import { commentFact } from "../../core/world-facts.ts";
@@ -78,7 +79,7 @@ interface Answer {
 }
 
 /** A hub's host routes over an in-memory store, with hosts enrolled for `acme/widgets` and `acme/gears`. */
-async function hub() {
+async function hub(wrap: (storage: StoragePort) => StoragePort = (s) => s) {
   const opened = openHubSqlite(":memory:");
   if (!opened.ok) throw new Error(opened.failure.reason);
   const sqlite = opened.value;
@@ -91,7 +92,7 @@ async function hub() {
   }[] = [];
   const ports: HubPorts = {
     ...base,
-    storage: createStorage(sqlite.db, sqlite),
+    storage: wrap(createStorage(sqlite.db, sqlite)),
     observability: {
       ...base.observability,
       metric: (context, sample) => {
@@ -330,12 +331,13 @@ describe("the claim calls", () => {
   });
 
   test("a host is granted no more claims than the free slots its latest hello declared", async () => {
-    const { call, hello, a } = await hub();
+    const { ports, call, hello, a } = await hub();
     // No slots declared: nothing is granted.
     expect((await call("claim", drive(1), a.credential)).body.error?.code).toBe(
       "slots-full",
     );
     await hello(a.credential, { slots: 2 });
+    ports.advance(1);
     expect((await call("claim", drive(1), a.credential)).status).toBe(200);
     expect((await call("claim", drive(2), a.credential)).status).toBe(200);
     const full = await call("claim", drive(3), a.credential);
@@ -354,6 +356,53 @@ describe("the claim calls", () => {
       ).body,
     ).toMatchObject({ ended: true });
     expect((await call("claim", drive(3), a.credential)).status).toBe(200);
+  });
+
+  test("a grant whose answer was lost keeps its slot, since it may have been made", async () => {
+    let lose = true;
+    const { ports, call, hello, a } = await hub((storage) => ({
+      ...storage,
+      run: async (context, partition, op, input) => {
+        const answer = await storage.run(context, partition, op, input);
+        if (op.name !== "grantClaim" || !lose) return answer;
+        lose = false;
+        return failed("unavailable", "the answer was lost after the commit");
+      },
+    }));
+    await hello(a.credential, { slots: 1 });
+    ports.advance(1);
+    await expect(call("claim", drive(1), a.credential)).rejects.toThrow(
+      "unavailable",
+    );
+    expect((await call("claim", drive(2), a.credential)).body.error?.code).toBe(
+      "slots-full",
+    );
+  });
+
+  test("an attempt past the highest is refused, and a target at it is granted no more", async () => {
+    const { ports, call, hello, a } = await hub();
+    await hello(a.credential, { slots: 5 });
+    ports.advance(1);
+    for (const [path, body] of [
+      ["claim", { ...drive(1), attempt: 1_000_001 }],
+      ["check", { ...drive(1), attempt: 1_000_001 }],
+      ["end", { ...drive(1), attempt: 1_000_001, end: {} }],
+    ] as const)
+      expect((await call(path, body, a.credential)).status).toBe(400);
+    expect(
+      (await call("claim", { ...drive(1), attempt: 1_000_000 }, a.credential))
+        .body,
+    ).toMatchObject({ granted: true, attempt: 1_000_000 });
+    await call(
+      "end",
+      { ...drive(1), attempt: 1_000_000, end: { state: "ended" } },
+      a.credential,
+    );
+    const stuck = await call("claim", drive(1), a.credential);
+    expect({ status: stuck.status, code: stuck.body.error?.code }).toEqual({
+      status: 409,
+      code: "attempt-limit",
+    });
   });
 
   test("a held target answers its holder, and lapses to another host six minutes after the last renewal", async () => {
@@ -514,6 +563,75 @@ describe("the quarantine", () => {
 });
 
 describe("a claim replayed on hello", () => {
+  const report = (incarnation: string) => ({
+    incarnation,
+    records: [
+      {
+        repository: REPOSITORY,
+        kind: "line",
+        key: "k",
+        generation: 0,
+        revision: 1,
+        body: {},
+      },
+    ],
+  });
+
+  test("is refused under another enrolled host's incarnation, or one the hub did not record for the host", async () => {
+    const { call, hello, a, b, comment } = await hub();
+    // The second host reported under its incarnation; the first presents it.
+    expect(
+      (await call("report", report("instance-b"), b.credential)).status,
+    ).toBe(200);
+    await comment(5, launchBody(claimHostOf("instance-b"), 3));
+    expect(
+      (
+        await hello(a.credential, {
+          incarnation: "instance-b",
+          claims: [{ ...drive(12), attempt: 3 }],
+        })
+      ).body.claims,
+    ).toEqual([{ ...drive(12), attempt: 3, outcome: "foreign-incarnation" }]);
+    // The first host reported under its own; another incarnation is not its.
+    expect(
+      (await call("report", report(INCARNATION), a.credential)).status,
+    ).toBe(200);
+    await comment(6, launchBody(claimHostOf("instance-other"), 4));
+    expect(
+      (
+        await hello(a.credential, {
+          incarnation: "instance-other",
+          claims: [{ ...drive(12), attempt: 4 }],
+        })
+      ).body.claims,
+    ).toEqual([{ ...drive(12), attempt: 4, outcome: "foreign-incarnation" }]);
+  });
+
+  test("a restored claim's end gives back no slot, since it took none", async () => {
+    const { ports, call, hello, a, comment } = await hub();
+    await comment(5, launchBody(claimHostOf(INCARNATION), 3));
+    await hello(a.credential, { slots: 1 });
+    ports.advance(1);
+    expect(
+      (await hello(a.credential, { claims: [{ ...drive(12), attempt: 3 }] }))
+        .body.claims,
+    ).toEqual([{ ...drive(12), attempt: 3, outcome: "restored" }]);
+    ports.advance(1);
+    expect((await call("claim", drive(1), a.credential)).status).toBe(200);
+    expect(
+      (
+        await call(
+          "end",
+          { ...drive(12), attempt: 3, end: { state: "ended" } },
+          a.credential,
+        )
+      ).body,
+    ).toMatchObject({ ended: true });
+    expect((await call("claim", drive(2), a.credential)).body.error?.code).toBe(
+      "slots-full",
+    );
+  });
+
   const replayed = (attempt: number, pr = 12) => ({
     claims: [{ ...drive(pr), attempt }],
   });

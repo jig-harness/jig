@@ -38,12 +38,15 @@ import {
   type QuarantineRow,
   readClaim,
   readQuarantine,
+  REPLAYED_CLAIM,
   renewClaim,
   restoreClaim,
   returnSlot,
+  knownIncarnations,
   startQuarantine,
   takeSlot,
 } from "./claim-operations.ts";
+import { listHosts, readCheckpoint } from "./host-operations.ts";
 import type { AttemptTarget, ClaimTarget } from "./claim-wire.ts";
 import {
   DIRECTORY_PARTITION,
@@ -58,6 +61,21 @@ import { readWorldTargets } from "./world-operations.ts";
 export { DRAIN_MS, LEASE_MS, QUARANTINE_MS } from "./claim-operations.ts";
 
 type Storage = Pick<StoragePort, "run" | "batch">;
+
+/** A storage failure a call answers as its code alone: reported first, with its reason and cause, for the operator. */
+function reportFailure(
+  failure: {
+    readonly code: string;
+    readonly reason: string;
+    readonly cause?: unknown;
+  },
+  what: string,
+): void {
+  dropped(
+    failure.cause ?? failure,
+    `${what} (${failure.code}: ${failure.reason})`,
+  );
+}
 type Answer<T> = Promise<Outcome<T, StorageFailureCode>>;
 
 /** Where a claim stands at `now`: ended, live, draining (its lease passed less than `DRAIN_MS` ago), or lapsed. */
@@ -150,6 +168,7 @@ export type GrantAnswer =
     }
   | { readonly granted: false; readonly code: "held"; readonly holder: Holder }
   | { readonly granted: false; readonly code: "slots-full" }
+  | { readonly granted: false; readonly code: "attempt-limit" }
   | {
       readonly granted: false;
       readonly code: "quarantine";
@@ -216,16 +235,19 @@ export async function grant(
       ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
     },
   );
-  if (!granted.ok || !granted.value.granted)
-    await giveBack(storage, context, host, now);
+  // Only a grant the store surely did not make gives its slot back: one
+  // that failed otherwise may have committed, and keeps it.
+  const refused = granted.ok
+    ? !granted.value.granted
+    : granted.failure.code === "refused";
+  if (refused) await giveBack(storage, context, host, now);
   if (!granted.ok) return granted;
-  return granted.value.granted
-    ? ok(granted.value)
-    : ok({
-        granted: false,
-        code: "held",
-        holder: holderOf(granted.value.holder, now),
-      });
+  if (granted.value.granted) return ok(granted.value);
+  const holder = holderOf(granted.value.holder, now);
+  // A target free to take that was not taken is at its highest attempt.
+  return holder.state === "ended" || holder.state === "lapsed"
+    ? ok({ granted: false, code: "attempt-limit" })
+    : ok({ granted: false, code: "held", holder });
 }
 
 /** What a check answers: the host holds its claim at that attempt with a live lease, or why not. */
@@ -310,6 +332,11 @@ export async function renewAll(
       });
     });
     const renewed = await storage.batch(context, partition, steps);
+    if (!renewed.ok)
+      reportFailure(
+        renewed.failure,
+        `${indexes.length} lease renewals in ${partition} were not made`,
+      );
     indexes.forEach((index, position) => {
       outcomes[index] = !renewed.ok
         ? { outcome: renewed.failure.code }
@@ -323,8 +350,8 @@ export async function renewAll(
 
 /**
  * Writes `end` onto `host`'s claim at its attempt, where the host still
- * holds it with no end; a claim granted since the host last declared its
- * slots gives its slot back.
+ * holds it with no end; a claim granted after the host last declared its
+ * slots gives its slot back, and one a `hello` restored gives none.
  */
 export async function end(
   storage: Storage,
@@ -352,7 +379,9 @@ export async function end(
   );
   if (!ended.ok) return ended;
   if (ended.value === null) return ok(false);
-  await giveBack(storage, context, host, ended.value.grantedAt);
+  // A claim a hello restored took no slot, so it gives none back.
+  if (ended.value.claim !== REPLAYED_CLAIM)
+    await giveBack(storage, context, host, ended.value.grantedAt);
   return ok(true);
 }
 
@@ -376,19 +405,82 @@ export type ReplayOutcome =
   | "unbacked"
   | "held"
   | "outside-scope"
+  | "foreign-incarnation"
   | StorageFailureCode;
 
+/** The most incarnations the hub reads of one host's when it binds a replay. */
+const INCARNATIONS_READ = 100;
+
 /**
- * Restores the claims a host replays on `hello` after an outage. A claim is
- * restored only where the world view holds the forge's own claim on it,
- * from a vouched author, naming the digest of the replaying `hello`'s
- * incarnation, at the replayed attempt and with no end; and only where no
- * other host was granted the target since (`restoreClaim`'s condition).
- * A pickup's tracker claim names no host the world view can attribute, so a
- * replayed pickup is refused: a host's word alone restores nothing. The
- * world view is read before the restore: a forge claim that gains its end
- * between the two leaves a restored claim its own host ends, never a grant
- * to another host, since the restore's condition alone decides that.
+ * Whether `incarnation` may be `host`'s as far as the hub recorded: none of
+ * another enrolled host's reports were acknowledged under it, and, where
+ * the hub acknowledged any of `host`'s, it is one of them. A hub that
+ * recorded no incarnation for anyone (a new database, or a restored
+ * backup, which keeps no acknowledgements) takes the first `hello`'s word
+ * for it.
+ */
+async function incarnationBound(
+  storage: Storage,
+  context: UnitContext,
+  host: string,
+  incarnation: string,
+): Promise<true | "foreign-incarnation" | StorageFailureCode> {
+  const own = await storage.run(
+    context,
+    hostPartition(host),
+    knownIncarnations,
+    {
+      limit: INCARNATIONS_READ,
+    },
+  );
+  if (!own.ok) {
+    reportFailure(own.failure, `the incarnations of ${host} did not read`);
+    return own.failure.code;
+  }
+  if (own.value.length > 0 && !own.value.includes(incarnation))
+    return "foreign-incarnation";
+  const hosts = await storage.run(
+    context,
+    DIRECTORY_PARTITION,
+    listHosts,
+    null,
+  );
+  if (!hosts.ok) {
+    reportFailure(hosts.failure, "the enrolled hosts did not read");
+    return hosts.failure.code;
+  }
+  for (const other of hosts.value) {
+    if (other.host === host || other.revokedAt !== null) continue;
+    const seen = await storage.run(
+      context,
+      hostPartition(other.host),
+      readCheckpoint,
+      { incarnation },
+    );
+    if (!seen.ok) {
+      reportFailure(
+        seen.failure,
+        `the incarnations of ${other.host} did not read`,
+      );
+      return seen.failure.code;
+    }
+    if (seen.value !== null) return "foreign-incarnation";
+  }
+  return true;
+}
+
+/**
+ * Restores the claims a host replays on `hello` after an outage. The
+ * replaying `hello`'s incarnation must first be bound to the host
+ * (`incarnationBound`). A claim is then restored only where the world view
+ * holds the forge's own claim on it, from a vouched author, naming the
+ * digest of that incarnation, at the replayed attempt and with no end; and
+ * only where no other host was granted the target since (`restoreClaim`'s
+ * condition). A pickup's tracker claim names no host the world view can
+ * attribute, so a replayed pickup is refused. The world view is read
+ * before the restore: a forge claim that gains its end between the two
+ * leaves a restored claim its own host ends, never a grant to another host,
+ * since the restore's condition alone decides that.
  */
 export async function replay(
   storage: Storage,
@@ -401,19 +493,28 @@ export async function replay(
     readonly now: number;
   },
 ): Promise<ReplayOutcome[]> {
+  if (input.claims.length === 0) return [];
+  const bound = await incarnationBound(
+    storage,
+    context,
+    input.host,
+    input.incarnation,
+  );
   const claimHost = claimHostOf(input.incarnation);
   const outcomes: ReplayOutcome[] = [];
-  for (const target of input.claims)
-    outcomes.push(
-      input.covers(target.repository)
-        ? await replayOne(storage, context, {
-            host: input.host,
-            claimHost,
-            target,
-            now: input.now,
-          })
-        : "outside-scope",
-    );
+  for (const target of input.claims) {
+    if (!input.covers(target.repository)) outcomes.push("outside-scope");
+    else if (bound !== true) outcomes.push(bound);
+    else
+      outcomes.push(
+        await replayOne(storage, context, {
+          host: input.host,
+          claimHost,
+          target,
+          now: input.now,
+        }),
+      );
+  }
   return outcomes;
 }
 
@@ -425,13 +526,17 @@ async function backed(
   claimHost: string,
 ): Promise<boolean | StorageFailureCode> {
   if (target.stage === "pickup" || target.pr === null) return false;
-  const world = await storage.run(
-    context,
-    repositoryPartition(target.repository),
-    readWorldTargets,
-    { targets: [target.target] },
-  );
-  if (!world.ok) return world.failure.code;
+  const partition = repositoryPartition(target.repository);
+  const world = await storage.run(context, partition, readWorldTargets, {
+    targets: [target.target],
+  });
+  if (!world.ok) {
+    reportFailure(
+      world.failure,
+      `the world view of ${target.target} in ${partition} did not read for a replayed claim`,
+    );
+    return world.failure.code;
+  }
   const facts = world.value.find(
     (held) => held.target === target.target,
   )?.facts;
@@ -460,21 +565,23 @@ async function replayOne(
   const { host, target, now } = input;
   const backing = await backed(storage, context, target, input.claimHost);
   if (backing !== true) return backing === false ? "unbacked" : backing;
-  const restored = await storage.run(
-    context,
-    repositoryPartition(target.repository),
-    restoreClaim,
-    {
-      stage: target.stage,
-      target: target.target,
-      host,
-      attempt: target.attempt,
-      claim: JSON.stringify({ replayed: true }),
-      now,
-      leaseUntil: now + LEASE_MS,
-      drainMs: DRAIN_MS,
-    },
-  );
-  if (!restored.ok) return restored.failure.code;
+  const partition = repositoryPartition(target.repository);
+  const restored = await storage.run(context, partition, restoreClaim, {
+    stage: target.stage,
+    target: target.target,
+    host,
+    attempt: target.attempt,
+    claim: REPLAYED_CLAIM,
+    now,
+    leaseUntil: now + LEASE_MS,
+    drainMs: DRAIN_MS,
+  });
+  if (!restored.ok) {
+    reportFailure(
+      restored.failure,
+      `the replayed claim on ${target.target} in ${partition} was not restored`,
+    );
+    return restored.failure.code;
+  }
   return restored.value ? "restored" : "held";
 }

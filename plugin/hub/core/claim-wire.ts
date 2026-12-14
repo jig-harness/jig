@@ -6,7 +6,11 @@
  * leases one `renew` names, and what a `hello` adds for claims: the free
  * slots the host declares and the claims it replays.
  */
-import { CLAIM_STAGES, type ClaimStage } from "./claim-operations.ts";
+import {
+  CLAIM_STAGES,
+  type ClaimStage,
+  MAX_ATTEMPT,
+} from "./claim-operations.ts";
 import { asObject, repoSlug } from "./host-wire.ts";
 
 /** The capability a hub's `hello` answer names when it serves `claim`, `check`, `renew` and `end`. */
@@ -37,6 +41,11 @@ export interface AttemptTarget extends ClaimTarget {
 }
 
 const ITEM = /^[^\p{Cc}\p{Cf}]{1,128}$/u;
+
+/** An attempt a call may name: a count from 1 up to the highest a claim takes. */
+function attempt(value: unknown): value is number {
+  return count(value) && value <= MAX_ATTEMPT;
+}
 
 function count(value: unknown, least = 1): value is number {
   return (
@@ -77,7 +86,7 @@ export function readAttemptTarget(
   input: Record<string, unknown>,
 ): AttemptTarget | null {
   const target = readClaimTarget(input);
-  return target !== null && count(input.attempt)
+  return target !== null && attempt(input.attempt)
     ? { ...target, attempt: input.attempt }
     : null;
 }
@@ -108,7 +117,7 @@ export function readClaimRequest(
   const claim = boundedJson(input.claim);
   if (target === null || claim === null) return null;
   if (input.attempt === undefined) return { target, claim };
-  return count(input.attempt)
+  return attempt(input.attempt)
     ? { target, attempt: input.attempt, claim }
     : null;
 }

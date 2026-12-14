@@ -14,7 +14,9 @@ import {
   declareSlots,
   endClaim,
   grantClaim,
+  knownIncarnations,
   LEASE_MS,
+  MAX_ATTEMPT,
   QUARANTINE_MS,
   readClaim,
   readQuarantine,
@@ -24,7 +26,7 @@ import {
   startQuarantine,
   takeSlot,
 } from "../../core/claim-operations.ts";
-import { ensureIdentity } from "../../core/host-operations.ts";
+import { ensureIdentity, writeReport } from "../../core/host-operations.ts";
 import {
   DIRECTORY_PARTITION,
   hostPartition,
@@ -118,6 +120,15 @@ export const CLAIM_SAMPLES: Record<string, readonly ClaimSample[]> = {
       partition: DIRECTORY_PARTITION,
       input: { now: T0, quarantineMs: QUARANTINE_MS },
       searches: [IDENTITY_KEY, QUARANTINE_KEY],
+    },
+  ],
+  knownIncarnations: [
+    {
+      partition: HOST,
+      input: { limit: 100 },
+      searches: [
+        "hub_report_checkpoints USING INDEX sqlite_autoindex_hub_report_checkpoints_1 (partition=?)",
+      ],
     },
   ],
   readQuarantine: [
@@ -243,7 +254,10 @@ export function claimsContract(
           now: T0 + 10,
         });
       expect(value(await endBy("b", 1))).toBeNull();
-      expect(value(await endBy("a", 1))).toEqual({ grantedAt: T0 });
+      expect(value(await endBy("a", 1))).toEqual({
+        grantedAt: T0,
+        claim: JSON.stringify({ record: "a" }),
+      });
       expect(value(await endBy("a", 1))).toBeNull();
       expect(value(await renew("a", 1))).toBe(false);
       // An ended claim frees its target at once, for the attempt after it.
@@ -392,6 +406,82 @@ export function claimsContract(
       );
       expect(value(await restore(storage, "a", 1, T0 + 2))).toBe(false);
     });
+
+    test("keeps the launch metadata and grant time of the same attempt", async () => {
+      const { storage } = store();
+      value(await grantAt(storage, "a", T0));
+      expect(value(await restore(storage, "a", 1, T0 + 5))).toBe(true);
+      expect(
+        value(
+          await storage.run(context(), P, readClaim, {
+            stage: "drive",
+            target: "pull:12",
+          }),
+        ),
+      ).toMatchObject({
+        claim: JSON.stringify({ record: "a" }),
+        grantedAt: T0,
+      });
+    });
+
+    test("is refused past the highest attempt", async () => {
+      const { storage } = store();
+      const refused = await restore(storage, "a", MAX_ATTEMPT + 1, T0);
+      expect(refused.ok ? null : refused.failure.code).toBe("refused");
+    });
+  });
+
+  describe("the attempt bound", () => {
+    test("a grant past the highest attempt is refused, and a target at it is granted no more", async () => {
+      const { storage } = store();
+      const past = await grantAt(storage, "a", T0, MAX_ATTEMPT + 1);
+      expect(past.ok ? null : past.failure.code).toBe("refused");
+      expect(value(await grantAt(storage, "a", T0, MAX_ATTEMPT))).toMatchObject(
+        {
+          granted: true,
+          attempt: MAX_ATTEMPT,
+        },
+      );
+      value(
+        await storage.run(context(), P, endClaim, {
+          ...held,
+          attempt: MAX_ATTEMPT,
+          end: "{}",
+          now: T0 + 1,
+        }),
+      );
+      const stuck = value(await grantAt(storage, "b", T0 + 2));
+      expect(stuck.granted ? null : stuck.holder).toMatchObject({
+        attempt: MAX_ATTEMPT,
+        endedAt: T0 + 1,
+      });
+    });
+  });
+
+  describe("the incarnations of a host", () => {
+    test("are the ones its reports were acknowledged under", async () => {
+      const { storage } = store();
+      const known = () =>
+        storage.run(context(), HOST, knownIncarnations, { limit: 100 });
+      expect(value(await known())).toEqual([]);
+      value(
+        await storage.run(context(), HOST, writeReport, {
+          incarnation: "inc-1",
+          records: [
+            {
+              repository: "acme/widgets",
+              kind: "line",
+              key: "k",
+              generation: 0,
+              revision: 1,
+              body: {},
+            },
+          ],
+          now: T0,
+        }),
+      );
+      expect(value(await known())).toEqual(["inc-1"]);
+    });
   });
 
   describe("the claim slots", () => {
@@ -408,17 +498,17 @@ export function claimsContract(
       expect(value(await take())).toBe(true);
       expect(value(await take())).toBe(true);
       expect(value(await take())).toBe(false);
-      // A claim granted before the slots were declared gives nothing back.
+      // A claim granted before the slots were declared, or in the same
+      // millisecond, gives nothing back.
+      for (const grantedAt of [T0 - 1, T0])
+        expect(
+          value(await storage.run(context(), HOST, returnSlot, { grantedAt })),
+        ).toBe(false);
       expect(
         value(
           await storage.run(context(), HOST, returnSlot, {
-            grantedAt: T0 - 1,
+            grantedAt: T0 + 1,
           }),
-        ),
-      ).toBe(false);
-      expect(
-        value(
-          await storage.run(context(), HOST, returnSlot, { grantedAt: T0 }),
         ),
       ).toBe(true);
       expect(value(await take())).toBe(true);
