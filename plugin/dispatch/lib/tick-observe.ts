@@ -382,7 +382,12 @@ export async function observeRepo(
   // The world view: the tracker, and the forge's open pull requests and their ledgers and its merges.
   const world = worldOf(context);
   const labels = section.labels.enabled ? section.labels : null;
-  const shared = openShared(repo.slug, opened.owner, reads.comments);
+  const shared = openShared(
+    repo.slug,
+    opened.owner,
+    reads.comments,
+    context.options.machine?.sharedRecords,
+  );
   let tracked: Tracked;
   let forge: ForgeRead;
   try {

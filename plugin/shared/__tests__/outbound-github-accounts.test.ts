@@ -22,6 +22,8 @@ import {
   apiRepo,
   ghRunScope,
   originRepo,
+  originRepoFresh,
+  originRepoOutcome,
   repoFlag,
   repoOfName,
   repoOfRemote,
@@ -91,6 +93,18 @@ function repository(url: string): string {
     const result = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" });
     expectSpawnExit(result, 0, argv.join(" "));
   }
+  return dir;
+}
+
+/** A checkout that is a repository and names no remote. */
+function remoteLess(): string {
+  const dir = join(scratch(), "work");
+  mkdirSync(dir);
+  const result = Bun.spawnSync(["git", "init", "--quiet", dir], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(result, 0, `git init ${dir}`);
   return dir;
 }
 
@@ -479,6 +493,128 @@ describe("the repository a run addresses", () => {
     const one = repository("git@github.com:Example-Org/One.git");
     expect(originRepo(one)).toBe("example-org/one");
     expect(originRepo(scratch())).toBeNull();
+  });
+
+  it("keeps a directory that is no longer a repository apart from one that names no remote", () => {
+    // A configured checkout that is no longer a repository is a read that could
+    // not be made, not one that names nothing: a restored checkout can be read again.
+    const gone = scratch();
+    expect(originRepoOutcome(gone)).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+    // A repository that does name no remote addresses no repository at all.
+    const none = remoteLess();
+    expect(originRepoOutcome(none)).toMatchObject({ ok: true, value: null });
+    const one = repository("git@github.com:Example-Org/One.git");
+    expect(originRepoOutcome(one)).toMatchObject({
+      ok: true,
+      value: "example-org/one",
+    });
+  });
+
+  it("never reads an enclosing repository in place of the configured checkout", () => {
+    // A configured checkout that lost its `.git` while its directory remains
+    // inside another checkout is a read that could not be made: git's own
+    // discovery finds the enclosing repository, whose `gh-resolved` remote
+    // would pass for the missing checkout's and hide its own missed wake.
+    const outer = repository("git@github.com:Example-Org/One.git");
+    const inner = join(outer, "nested");
+    mkdirSync(inner);
+    expect(originRepoOutcome(inner)).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+  });
+
+  it("reads the configuration a linked worktree adds to the checkout's own", () => {
+    // `extensions.worktreeConfig` keeps `gh-resolved` in the worktree's own
+    // file, which `gh` reads for the repository: a read of the checkout's
+    // local configuration alone would select the fork instead.
+    const fork = repository("git@github.com:me/one.git");
+    for (const argv of [
+      ["git", "-C", fork, "config", "extensions.worktreeConfig", "true"],
+      [
+        "git",
+        "-C",
+        fork,
+        "remote",
+        "add",
+        "upstream",
+        "git@github.com:Example-Org/One.git",
+      ],
+      [
+        "git",
+        "-C",
+        fork,
+        "config",
+        "--worktree",
+        "remote.upstream.gh-resolved",
+        "base",
+      ],
+    ])
+      expectSpawnExit(
+        Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" }),
+        0,
+        argv.join(" "),
+      );
+    expect(originRepo(fork)).toBe("example-org/one");
+    expect(originRepoOutcome(fork)).toMatchObject({
+      ok: true,
+      value: "example-org/one",
+    });
+  });
+
+  it("resolves a duplicated gh-resolved key by Git's precedence, not its first value", async () => {
+    // The global layer and the checkout's own configuration can both name
+    // `gh-resolved`; `git config --get-regexp` lists them lowest precedence
+    // first and `git config --get` answers the last. Taking the first named
+    // repository enrolls, and matches changes for, the repository the
+    // checkout overrode.
+    const home = join(scratch(), "home");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(
+      join(home, ".gitconfig"),
+      '[remote "origin"]\n\tgh-resolved = old-owner/old-repo\n',
+    );
+    const repo = repository("git@github.com:Example-Org/One.git");
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+    ) as Record<string, string>;
+    env.HOME = home;
+    env.XDG_CONFIG_HOME = join(home, ".config");
+    for (const argv of [
+      [
+        "git",
+        "-C",
+        repo,
+        "config",
+        "remote.origin.gh-resolved",
+        "new-owner/new-repo",
+      ],
+    ])
+      expectSpawnExit(
+        Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" }),
+        0,
+        argv.join(" "),
+      );
+    expect(await originRepoFresh(repo, env)).toBe("new-owner/new-repo");
+
+    // A second value in the checkout's own configuration is the last one the
+    // synchronous read resolves too.
+    const later = ["git", "-C", repo, "config", "--add"];
+    expectSpawnExit(
+      Bun.spawnSync([...later, "remote.origin.gh-resolved", "added/owner"], {
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+      0,
+      later.join(" "),
+    );
+    expect(originRepoOutcome(repo)).toMatchObject({
+      ok: true,
+      value: "added/owner",
+    });
   });
 
   it("follows the default repository gh chose over origin", () => {

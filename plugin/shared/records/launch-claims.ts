@@ -59,9 +59,10 @@ import type { ClaimDraft, ClaimKind, ClaimRecord } from "./forge-claims.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import type {
   ClaimSays,
+  ForgeSharedStage,
   LaunchDraft,
   LaunchEnd,
-  SharedStage,
+  PullLaunchDraft,
 } from "./shared.ts";
 import { parseMs } from "../time.ts";
 import {
@@ -456,7 +457,7 @@ export const LAUNCH_CLAIM: ClaimKind = {
 /** A launch claim's payload, from the draft. */
 function launchPayload(draft: LaunchDraft): Record<string, unknown> {
   return {
-    pr: draft.pr,
+    pr: draft.pr ?? null,
     action: draft.action,
     record: draft.record,
     host: draft.host,
@@ -510,13 +511,13 @@ function launchSays(r: ClaimRecord, pr: number): ClaimSays {
 // ------------------------------------------------------------------- both
 
 /** The claim kind a stage publishes. */
-export function kindOf(stage: SharedStage): ClaimKind {
+export function kindOf(stage: ForgeSharedStage): ClaimKind {
   return stage === "drive" ? LAUNCH_CLAIM : FOLLOWUP_CLAIM;
 }
 
 /** What a claim record of `stage` on pull request `pr` says as a shared record. */
 export function saysOf(
-  stage: SharedStage,
+  stage: ForgeSharedStage,
   r: ClaimRecord,
   pr: number,
 ): ClaimSays {
@@ -524,7 +525,10 @@ export function saysOf(
 }
 
 /** A draft as the claim the stage posts. */
-export function draftClaim(draft: LaunchDraft, attempt: number): ClaimDraft {
+export function draftClaim(
+  draft: PullLaunchDraft,
+  attempt: number,
+): ClaimDraft {
   if (draft.stage === "drive") return launchClaim(draft, attempt);
   const post: MarkerPost = {
     pr: draft.pr,
@@ -544,7 +548,7 @@ export function draftClaim(draft: LaunchDraft, attempt: number): ClaimDraft {
  * markers named theirs) takes `host`, the host ending it.
  */
 export function endedClaim(
-  stage: SharedStage,
+  stage: ForgeSharedStage,
   r: ClaimRecord,
   pr: number,
   end: LaunchEnd,

@@ -33,7 +33,13 @@
  * ETag. `answers.log` records each such page's status and each comment
  * update, in order.
  */
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
@@ -229,6 +235,8 @@ export interface FakeForge {
     author_association: string;
   }>;
   calls(): string[];
+  /** Remove the fixture's temporary directory. */
+  close(): void;
 }
 
 /** A comment as the forge returns it. */
@@ -301,6 +309,7 @@ export function fakeForge(
       JSON.parse(readFileSync(join(dir, "comments.json"), "utf8")),
     calls: () =>
       readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter(Boolean),
+    close: () => rmSync(root, { recursive: true, force: true }),
   };
 }
 

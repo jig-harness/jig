@@ -2,7 +2,7 @@
 import type { ReportCause, ReportWriter } from "../../shared/closing-report.ts";
 import type { LaunchEnd } from "../../shared/records/shared.ts";
 import { parkedBeforeStage } from "./cancellation.ts";
-import { outcomeOf } from "./followup-outcomes.ts";
+import { type FollowupOutcome, outcomeOf } from "./followup-outcomes.ts";
 import {
   cancelledBeforeExecution,
   holds,
@@ -58,7 +58,7 @@ export function endOfRecord(
 }
 
 /** What an end says of the run's closing report: who wrote it and its cause, never its text, since the claim is public. */
-export function reportOfRun(r: ReadRecord): {
+function reportOfRun(r: ReadRecord): {
   by: ReportWriter;
   cause?: ReportCause;
 } {
@@ -77,4 +77,25 @@ export function withReleaseHandoff<T extends LaunchEnd | null>(
   if (end?.state !== "ended" || end.outcome === null) return end;
   const releaseTags = releaseHandoffTags(repo, launch, root);
   return releaseTags.length === 0 ? end : { ...end, releaseTags };
+}
+
+/** A follow-up's end: its outcome record's when it names the marker's launch record, else its launch record's. */
+export function markerEnd(
+  record: string,
+  written: FollowupOutcome | undefined,
+  byId: ReadonlyMap<string, ReadRecord>,
+  nowIso: string,
+): LaunchEnd | null {
+  if (written?.record === record) {
+    const launch = byId.get(record);
+    return {
+      state: "ended",
+      at: written.at,
+      exit: null,
+      outcome: written.outcome,
+      // The report is the launch record's: kept while that record is.
+      ...(launch === undefined ? {} : reportOfRun(launch)),
+    };
+  }
+  return endOfRecord(byId.get(record), nowIso);
 }
