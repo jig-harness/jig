@@ -2,14 +2,19 @@
  * drive-pr suite: the model `drive.ts` runs each pass on — `sonnet` with no
  * setting, `drive.pass_model` or `--pass-model` (a routing tier resolved
  * through the tier-to-model table) when set — named in the driver log and
- * carried by the command a dry run says it would run.
+ * carried by the command a dry run says it would run. A provider account's
+ * pinned `--model` outranks a consumer's `routing.subagents.ci_repair` alias,
+ * with or without a declared context window.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { ciRepairPassModel } from "../scripts/lib/pass-model.ts";
+import {
+  ciRepairPassModel,
+  effectivePassAt,
+} from "../scripts/lib/pass-model.ts";
 import { useDrivePrSuite } from "./drive-pr-harness.ts";
 import { runDrive } from "./drive-loop-harness.ts";
 
@@ -28,6 +33,26 @@ const ROUND_READY = {
 const CLAUDE_PASS = ["claude", "-p", "/jig:drive-pr --bots-only 999"];
 
 describe("the CI repair pass model", () => {
+  // This suite runs inside a drive pass as often as not, and a provider
+  // account's launch exports its identity into everything beneath it. These
+  // probes model subscription accounts unless they set the identity
+  // themselves; the context-window variable comes from the account too.
+  const ACCOUNT_ENV = [
+    "JIG_PROVIDER_IDENTITY",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+  ] as const;
+  let ambient: Map<string, string | undefined>;
+  beforeEach(() => {
+    ambient = new Map(ACCOUNT_ENV.map((k) => [k, process.env[k]] as const));
+    for (const key of ACCOUNT_ENV) delete process.env[key];
+  });
+  afterEach(() => {
+    for (const [key, value] of ambient) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
   it("uses the role's tier on the drive stage and keeps other command arguments", () => {
     const argv = ["claude", "--model", "opus", ...CLAUDE_PASS.slice(1)];
     const overlay = () => ({
@@ -84,6 +109,54 @@ describe("the CI repair pass model", () => {
         delete process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
       else process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = before;
     }
+  });
+
+  it("keeps a provider account's pinned model instead of the role's alias", () => {
+    // A dispatched drive on an Anthropic-compatible provider account: its
+    // launch exports the account's identity, and the dispatcher pinned the
+    // account's model into the pass command. A consumer's subscription
+    // `ci_repair` alias must not replace it, with or without the declared
+    // context window, and the pass must not be refused for having one.
+    process.env.JIG_PROVIDER_IDENTITY = "provider:example:0123456789ab";
+    const argv = [
+      "claude",
+      "--model",
+      "deepseek/deepseek-v4.1-flash",
+      ...CLAUDE_PASS.slice(1),
+    ];
+    const overlay = () => ({
+      routing: {
+        subagents: { ci_repair: { "claude-code": "standard" } },
+      },
+    });
+    expect(ciRepairPassModel(argv, overlay, "rearm")).toEqual(argv);
+    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = "200000";
+    expect(ciRepairPassModel(argv, overlay, "rearm")).toEqual(argv);
+  });
+
+  it("keeps the model the dispatcher pins across the review and CI-repair passes", () => {
+    // `driveCommand()` builds the pass command for a provider account: the
+    // dispatcher's `withHarnessModel` pins `record.provider.model`, without
+    // passing `--pass-model`, so the driver's `passModelOverride` is false.
+    process.env.JIG_PROVIDER_IDENTITY = "provider:example:0123456789ab";
+    const dispatched = [
+      "claude",
+      "--model",
+      "gateway/pinned-model",
+      ...CLAUDE_PASS.slice(1),
+    ];
+    const overlay = () => ({
+      routing: {
+        subagents: { ci_repair: { "claude-code": "standard" } },
+      },
+    });
+    expect(
+      effectivePassAt(dispatched, undefined, "rearm", undefined, overlay),
+    ).toMatchObject({
+      argv: dispatched,
+      model: "gateway/pinned-model",
+    });
+    expect(ciRepairPassModel(dispatched, overlay, "rearm")).toEqual(dispatched);
   });
 });
 

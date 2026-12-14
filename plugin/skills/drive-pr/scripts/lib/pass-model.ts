@@ -13,6 +13,13 @@
  *      that names no model (empty, or not one word) is reported as none;
  *   3. `drive.pass_model`, else `sonnet`, added after `claude`.
  *
+ * A CI-repair pass follows the same decision, except that a pass running on
+ * a provider account keeps an own `--model` as written (`ciRepairPassModel`):
+ * the dispatcher pinned the account's model there, and a consumer's
+ * `routing.subagents.ci_repair` alias is subscription-oriented. A harness
+ * that names a model on a provider still validates the role's model against
+ * the account's provider and may replace the pin.
+ *
  * A value is a model id, a Claude Code alias (`sonnet` follows the latest
  * Sonnet) or a complexity tier (`simple`, `standard`, `complex`; the legacy
  * `execution` and `strategic` read as `standard` and `complex`), which
@@ -330,7 +337,10 @@ export function withHarnessModel(
   );
 }
 
-/** Apply an explicit CI-repair role to a registered pass command. */
+/**
+ * Apply an explicit CI-repair role to a registered pass command, keeping the
+ * provider account's pinned `--model` (see the module header).
+ */
 export function ciRepairPassModel(
   argv: string[],
   overlay = readOptionalOverlay,
@@ -339,6 +349,24 @@ export function ciRepairPassModel(
 ): string[] {
   const harness = harnessOfProgram(argv[0]);
   if (harness === null) return argv;
+  const own = modelOption(argv);
+  // A provider account pins its launch's model on the pass command (the
+  // dispatcher's `driveCommand()` passes it to `withHarnessModel`), and a
+  // harness that cannot name a model on a provider has no way to check a
+  // consumer's routing alias against that account: the pin stands, rather
+  // than being replaced by the repository's subscription-oriented `ci_repair`
+  // alias or refused for a declared context window. A provider-aware harness
+  // still validates the role's model against the account below.
+  if (
+    own !== null &&
+    provider !== undefined &&
+    harness.parseProviderModel === undefined
+  ) {
+    console.error(
+      `  CI repair pass model: ${own.value} (the provider account's pinned --model).`,
+    );
+    return argv;
+  }
   const cell = subagentModelCell(
     overlay(),
     harness.runtime,
@@ -358,7 +386,7 @@ export function ciRepairPassModel(
         `${cell.field} must name a model on provider ${provider}`,
       );
   }
-  const pinned = modelOption(argv)?.value;
+  const pinned = own?.value;
   if (
     process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
     pinned !== model
