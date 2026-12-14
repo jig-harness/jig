@@ -455,12 +455,19 @@ it("reports local capacity unavailable while serving a hub or database snapshot"
     { hub: { socket: join(w.home, "not-a-hub.sock") } },
     { snapshot: true },
   ]) {
+    // A supplied reader is not viewer-scoped, so it must not override the hub
+    // or snapshot isolation: the dashboard still answers `capacity-unavailable`.
+    let reads = 0;
     const dashboard = serveDashboard({
       listen: LISTEN,
       port: 0,
       root: w.root,
       token: TOKEN,
       ...source,
+      readCapacity: () => {
+        reads++;
+        return { ok: false, failure: { code: "fixture", reason: "fixture" } };
+      },
     });
     try {
       const response = await fetch(capacityUrl(dashboard.url));
@@ -469,6 +476,7 @@ it("reports local capacity unavailable while serving a hub or database snapshot"
         ok: false,
         failure: { code: "capacity-unavailable" },
       });
+      expect(reads).toBe(0);
     } finally {
       dashboard.stop();
     }

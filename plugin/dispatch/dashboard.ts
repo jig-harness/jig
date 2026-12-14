@@ -409,6 +409,34 @@ function resolveDashboardSource(
   return localDashboardSource(root, readPr, liveWorkers);
 }
 
+/** The capacity answer a hub, snapshot or supplied source dashboard gives: no host telemetry. */
+function capacityUnavailable(): Outcome<never, string> {
+  return failed(
+    "capacity-unavailable",
+    "capacity is available on the dispatcher host's live dashboard",
+  );
+}
+
+/**
+ * The capacity reader a dashboard answers with. A hub or snapshot dashboard
+ * answers no host telemetry, and neither does a supplied source: a supplied
+ * reader is not viewer-scoped, so it answers only a dashboard that reads its
+ * own source, never over a hub's per-viewer grants or a snapshot's isolation.
+ */
+function capacityReaderFor(options: {
+  snapshot: boolean;
+  hub: DashboardHub | undefined;
+  source: DashboardSource | undefined;
+  readCapacity: CapacityReader | undefined;
+  root: string;
+  signal: AbortSignal;
+}): CapacityReader {
+  if (options.snapshot || options.hub !== undefined) return capacityUnavailable;
+  if (options.readCapacity !== undefined) return options.readCapacity;
+  if (options.source !== undefined) return capacityUnavailable;
+  return localCapacityReader(options.root, options.signal);
+}
+
 function checkDashboardTokenPolicy(
   token: string | null,
   listen: Listen,
@@ -481,20 +509,14 @@ export function serveDashboard(options: {
     snapshot === null,
   );
   const capacitySignal = new AbortController();
-  // A supplied capacity reader answers whichever source the dashboard reads; a
-  // hub or supplied source dashboard reads this host's telemetry only when the
-  // caller names no other reading.
-  const readCapacity =
-    options.readCapacity ??
-    (snapshot !== null ||
-    options.hub !== undefined ||
-    options.source !== undefined
-      ? () =>
-          failed(
-            "capacity-unavailable",
-            "capacity is available on the dispatcher host's live dashboard",
-          )
-      : localCapacityReader(root, capacitySignal.signal));
+  const readCapacity = capacityReaderFor({
+    snapshot: snapshot !== null,
+    hub: options.hub,
+    source: options.source,
+    readCapacity: options.readCapacity,
+    root,
+    signal: capacitySignal.signal,
+  });
   const reads = readsOf(source, now, readCapacity, options.readChecks);
   const acts =
     options.acts !== undefined &&
