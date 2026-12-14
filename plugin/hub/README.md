@@ -422,8 +422,9 @@ can attribute, so a replayed pickup is answered `unbacked`, as is any claim
 the world view does not back: a host's word alone restores nothing.
 
 When the hub starts on a new database, or on a copy of its enrollment
-backup (which keeps no claims), it enters a 6-minute quarantine, the
-length of a lease and its drain margin: it grants no new claim until then
+backup (whose claims may predate grants made since the copy), it enters a
+6-minute quarantine, the length of a lease and its drain margin: it grants
+no new claim until then
 and answers 503 `quarantine` with `until` and `retryMs`. Every other call
 keeps working, and so do `check`, `renew`, `end` and a replay, so hosts
 that held claims before the restore have restored them by the time the
@@ -984,8 +985,8 @@ an upgrade when you want the image built before the job restarts.
 
 ## Backups
 
-The hub backs up its identity key, enrollments and their audit trail
-daily. Run `jig hub backup` as the hub's user to write a backup immediately.
+The hub backs up its identity key, enrollments, their audit trail and the
+claims it granted daily. Run `jig hub backup` as the hub's user to write a backup immediately.
 The command prints the path to `enrollment-backup.sqlite` in the configured
 database directory. Keep a copy off the hub in storage accessible only to
 its operator. The backup holds the private identity key and credential

@@ -3300,9 +3300,10 @@ make, use the entry's term instead.
   target lapses 6 minutes after the last renewal.
 - <a id="claim-quarantine"></a>**Claim quarantine** — the 6 minutes (a lease
   and its *drain margin*) after a *hub* starts on a new database or a
-  restored backup, which holds no record of the claims it granted, during
-  which it grants no new *hub claim*; hosts replay the claims they hold in
-  that time, and every other call keeps working.
+  restored backup, whose record of the claims it granted is missing or may
+  predate grants made since, during which it grants no new *hub claim*;
+  hosts replay the claims they hold in that time, and every other call
+  keeps working.
 - <a id="watch-credential"></a>**Watch credential** — a separate secret a
   drive pass uses to wait for updates on the hub's *change feed* for work
   within the host's approved scope, and to read its own pull request from

@@ -2,8 +2,8 @@
  * The claim quarantine as the process adapter starts the hub: a hub that
  * starts on a new database records a 6-minute quarantine before it serves
  * any host, a restart of the same database keeps the one it recorded, and a
- * hub started on a copy of its enrollment backup (which keeps no claims)
- * records one again.
+ * hub started on a copy of its enrollment backup (which keeps the claims it
+ * granted, but not its quarantine) records one again.
  */
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
@@ -108,6 +108,10 @@ test("a hub started on a copy of its enrollment backup records the quarantine ag
   await running(database);
   const opened = openHubSqlite(join(database, DATABASE_FILE));
   if (!opened.ok) throw new Error(opened.failure.reason);
+  opened.value.client.run(
+    `INSERT INTO hub_claims (partition, stage, target, attempt, host, claim, granted_at, lease_until)
+     VALUES ('repo:acme/widgets', 'drive', 'pull:12', 3, 'host-a', '{}', 1, 300001)`,
+  );
   const backup = backupEnrollment(opened.value);
   opened.value.close();
   if (!backup.ok) throw new Error(backup.failure.reason);
@@ -121,4 +125,13 @@ test("a hub started on a copy of its enrollment backup records the quarantine ag
   expect(row?.reason).toBe("restored");
   expect(row?.startedAt).toBeGreaterThanOrEqual(before);
   expect((row?.until ?? 0) - (row?.startedAt ?? 0)).toBe(QUARANTINE_MS);
+  // The claims it granted came back with the copy.
+  const db = new Database(join(restored, DATABASE_FILE), { readonly: true });
+  try {
+    expect(
+      db.query("SELECT target, attempt, host FROM hub_claims").all(),
+    ).toEqual([{ target: "pull:12", attempt: 3, host: "host-a" }]);
+  } finally {
+    db.close();
+  }
 });

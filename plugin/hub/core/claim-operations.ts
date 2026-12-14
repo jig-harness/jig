@@ -143,8 +143,9 @@ export interface QuarantineRow {
 
 /**
  * Records the quarantine where none is recorded: `restored` where the
- * directory holds the hub's identity (enrollments outlived the claims), else
- * `new-database`. Answers the recorded row and whether this call began it.
+ * directory holds the hub's identity (a copy of the enrollment backup, whose
+ * claims may predate grants made since), else `new-database`. Answers the
+ * recorded row and whether this call began it.
  */
 export const startQuarantine = operation<
   { readonly now: number; readonly quarantineMs: number },

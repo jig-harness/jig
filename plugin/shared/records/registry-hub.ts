@@ -154,6 +154,6 @@ export const HUB: RecordKind[] = [
   hubTable(
     "hub-quarantine",
     "quarantine",
-    "The hub's claim quarantine: why it began (a new database, or one with enrollments but no record of the claims it granted, as a restored backup), when, and until when the hub grants no new claim. Written once, by the first start that finds none.",
+    "The hub's claim quarantine: why it began (a new database, or one restored from the enrollment backup, whose claims may predate grants made since), when, and until when the hub grants no new claim. Written once, by the first start that finds none; the backup does not copy it.",
   ),
 ];

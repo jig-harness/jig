@@ -615,9 +615,10 @@ export const claimSlots = sqliteTable(
 
 /**
  * The hub's claim quarantine, in the directory: why it began (a new
- * database, or one that holds enrollments but no record of the claims it
- * granted, as a restored backup does), when, and until when the hub grants
- * no new claim. Written once, by the first start that finds no row.
+ * database, or one restored from the enrollment backup, whose claims may
+ * predate grants made since and which does not copy this table), when, and
+ * until when the hub grants no new claim. Written once, by the first start
+ * that finds no row.
  */
 export const quarantine = sqliteTable(
   "quarantine",

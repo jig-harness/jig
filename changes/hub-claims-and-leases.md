@@ -22,5 +22,7 @@ release: minor
 - A hub that starts on a new database, or on a copy of its enrollment
   backup, grants no new claim for its first 6 minutes (answered
   `quarantine`, with the time it ends), while every other call keeps
-  working. Hosts on earlier releases, which take no claims, are unaffected.
+  working. `jig hub backup` copies the claims the hub granted beside its
+  enrollments. Hosts on earlier releases, which take no claims, are
+  unaffected.
   **Consumer action:** none.
