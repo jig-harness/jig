@@ -663,7 +663,6 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
   const own = await call("changes", { ...subscription, holdMs: 0 });
   expect(own.status).toBe(200);
   await within(Promise.all(watched), 10_000);
-
   const hello = {
     version: "0.1.0",
     releaseAt: START,
@@ -697,6 +696,7 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
       "report-v1",
       "report-drive-polls-v1",
       "report-line-parts-v1",
+      "claims-v1",
       "budget-counts-v1",
       "read-v1",
       "changes-v1",

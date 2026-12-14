@@ -303,6 +303,7 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
         "report-v1",
         "report-drive-polls-v1",
         "report-line-parts-v1",
+        "claims-v1",
         "budget-counts-v1",
         "read-v1",
         "changes-v1",

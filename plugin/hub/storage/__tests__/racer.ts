@@ -1,11 +1,12 @@
 /**
  * One racer of the storage contract's race: run in a worker thread with a
  * connection of its own to the store, it waits at a shared barrier before
- * each round, then takes that round's job lease and in-flight read at the
- * same moment as the other racers, and reports whether it won each. An
+ * each round, then takes that round's job lease, in-flight read and claim
+ * at the same moment as the other racers, and reports whether it won each. An
  * adapter's worker entry opens its store and hands it to `race`.
  */
 import { parentPort, workerData } from "node:worker_threads";
+import { DRAIN_MS, grantClaim, LEASE_MS } from "../../core/claim-operations.ts";
 import { takeInFlightRead, takeJobLease } from "../../core/operations.ts";
 import {
   DIRECTORY_PARTITION,
@@ -29,6 +30,7 @@ export interface RaceAnswer {
   readonly index: number;
   readonly lease: boolean | string;
   readonly read: boolean | string;
+  readonly claim: boolean | string;
 }
 
 /** The time every racer passes, so the rows' conditions are the same for each. */
@@ -79,11 +81,21 @@ export async function race(storage: StoragePort): Promise<void> {
       holder,
       now: RACE_AT,
     });
+    const claim = await storage.run(context, RACE_PARTITION, grantClaim, {
+      stage: "drive",
+      target: `pull:${round}`,
+      host: holder,
+      claim: "{}",
+      now: RACE_AT,
+      leaseMs: LEASE_MS,
+      drainMs: DRAIN_MS,
+    });
     const answer: RaceAnswer = {
       round,
       index: data.index,
       lease: lease.ok ? lease.value.taken : lease.failure.code,
       read: read.ok ? read.value.taken : read.failure.code,
+      claim: claim.ok ? claim.value.granted : claim.failure.code,
     };
     port.postMessage(answer);
   }

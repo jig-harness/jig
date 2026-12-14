@@ -5,6 +5,15 @@ import {
   type BudgetCounts,
   budgetCounts,
 } from "./budget-counts.ts";
+import {
+  checkCall,
+  type ClaimCall,
+  claimCall,
+  endCall,
+  helloClaims,
+  renewCall,
+} from "./claim-routes.ts";
+import { CLAIMS_CAPABILITY } from "./claim-wire.ts";
 import { hashText, type HostIdentity } from "./host-crypto.ts";
 import { PROJECTION_KINDS } from "./feed-fold.ts";
 import { rebuildHostProjections } from "./feed-operations.ts";
@@ -128,6 +137,7 @@ function capabilitiesOf(
     "report-v1",
     DRIVE_POLLS_CAPABILITY,
     LINE_PART_CAPABILITY,
+    CLAIMS_CAPABILITY,
     ...(budgets ? [BUDGET_COUNTS_CAPABILITY] : []),
     ...(readWorld ? ["read-v1"] : []),
     ...(readWorld && linearQueues === true ? [LINEAR_QUEUES_CAPABILITY] : []),
@@ -165,6 +175,12 @@ async function hello({
         "the host and hub releases are more than 60 days apart",
       ),
     );
+  const claims = await helloClaims(
+    { ports, context, request, auth, body },
+    value.incarnation,
+  );
+  if (!claims.ok) return claims;
+  if ("refused" in claims.value) return ok(claims.value.refused);
   const checkpoint = await ports.storage.run(
     context,
     hostPartition(auth.host),
@@ -188,6 +204,7 @@ async function hello({
     knownIncarnation: checkpoint.value !== null,
     acknowledgement: checkpoint.value ?? 0,
     ...(budgets ? { budgets } : {}),
+    ...claims.value.fields,
   };
   if (auth.expiresAt - request.receivedAt > ROTATE_MS)
     return ok(hostJson(result));
@@ -454,6 +471,13 @@ export function hostRoutes(
       },
     ],
   ]);
+  const claimRoute = (
+    handler: (call: ClaimCall) => Promise<Outcome<HubResponse>>,
+  ) => wrapHost(options, handler);
+  routes.set("claim", claimRoute(claimCall));
+  routes.set("check", claimRoute(checkCall));
+  routes.set("renew", claimRoute(renewCall));
+  routes.set("end", claimRoute(endCall));
   const { readWorld, changes, health } = options;
   if (health)
     routes.set(

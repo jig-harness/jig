@@ -10,7 +10,7 @@ import type { RecordKind } from "./registry-kind.ts";
 const SCHEMA = "hub/storage/schema.ts";
 const AT = "the hub's storage, every partition";
 /** The hub's schema version: the number of its migrations (`hub/storage/migrations/meta/_journal.json`). */
-export const HUB_SCHEMA = 13;
+export const HUB_SCHEMA = 14;
 
 /** A table of the hub's storage. */
 function hubTable(name: string, table: string, meaning: string): RecordKind {
@@ -140,5 +140,20 @@ export const HUB: RecordKind[] = [
     "hub-change-hold",
     "change_holds",
     "One change-feed call a host holds open, and the credential that holds it, until it is answered or its deadline passes; a host holds at most 32 at once, at most 31 with its watch credential.",
+  ),
+  hubTable(
+    "hub-claim",
+    "hub_claims",
+    "The claim on one target of a repository for one stage (a pull request's drive or follow-up, or a tracker item's pickup): its latest attempt, the enrolled host it was granted to and that host's launch metadata, when it was granted, the lease the host renews, and the end the host wrote onto it. A claim with no end holds its target until its lease and the drain margin after it pass.",
+  ),
+  hubTable(
+    "hub-claim-slots",
+    "hub_claim_slots",
+    "The free claim slots a host declared in its latest hello, how many grants since took one, and when it declared them; the hub grants a host no claim past them.",
+  ),
+  hubTable(
+    "hub-quarantine",
+    "quarantine",
+    "The hub's claim quarantine: why it began (a new database, or one restored from the enrollment backup, whose claims may predate grants made since), when, and until when the hub grants no new claim. Written once, by the first start that finds none; the backup does not copy it.",
   ),
 ];
