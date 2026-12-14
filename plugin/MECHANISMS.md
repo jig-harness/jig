@@ -149,7 +149,7 @@ development and shipped as a version.
 | [Dispatcher's tick](#the-dispatchers-tick) | `dispatch/tick.ts`, `dispatch/run.ts` | the sessions it starts | its receipt; the morning report | a person; a Jig change |
 | [Dispatcher's records](#the-dispatchers-records-receipts-outcome-log-dashboard-notifications) | `dispatch/receipts.ts`, `dispatch/lib/log.ts`, `dispatch/dashboard.ts`, `dispatch/lib/notices.ts` | a dispatched session records its result | the dashboard; the morning report | a person, through `/jig:reflect` |
 | [Follow-up marker](#the-follow-up-marker) | `dispatch/marker.ts`, `dispatch/lib/followup-marker.ts`, `shared/records/shared-forge.ts` | the follow-up session | the follow-up session (exit 1, 2 or 3) | a person deletes or marks the marker |
-| [Shared records](#shared-records-several-hosts-on-one-repository) | `shared/records/shared.ts`, `shared/records/shared-forge.ts`, `dispatch/lib/shared-launches.ts`, `dispatch/run.ts` | none | the wrapper's output; the tick's report and receipt | a person (a claim to delete, an `owner` to set); a Jig change |
+| [Shared records](#shared-records-several-hosts-on-one-repository) | `shared/records/shared.ts`, `shared/records/shared-factory.ts`, `shared/records/shared-forge.ts`, `dispatch/lib/shared-launches.ts`, `dispatch/run.ts` | none | the wrapper's output; the tick's report and receipt | a person (a claim to delete, an `owner` to set); a Jig change |
 | [The drive](#the-drive-driver-locks-leases-ledger) | `skills/drive-pr/scripts/drive.ts` and its libraries | drive passes; the session that arms it | its exit state; the dispatcher; the morning report | the dispatcher re-arms mechanical stops; a person the rest |
 | [Steering a drive](#steering-a-running-drive-the-mailbox-and-the-ci-hold) | `skills/drive-pr/scripts/mailbox.ts`, `skills/drive-pr/scripts/ci-hold.ts` | the session that armed the drive; a person | `guarded-push.ts`'s exit 17; the drive's exit 18, 19 or 1 | the sender resumes the directive; a person removes a leftover label |
 | [Review threads](#review-threads-and-the-arbiter) | `skills/resolve-review-comments/scripts/` | drive pass; the arbiter | the pass (non-zero exit), then `drive.ts` | the next pass, or a person on a park |
@@ -583,7 +583,8 @@ development and shipped as a version.
 - **Deterministic.** A repository may be dispatched by several hosts, each
   listing it in its own machine file. Before a drive's launch the tick posts
   a launch claim on the pull request beside its launch record, through the
-  `SharedRecords` interface (`shared/records/shared.ts`), whose forge
+  `SharedRecords` interface (`shared/records/shared.ts`, opened via
+  `shared/records/shared-factory.ts`), whose forge
   implementation (`shared/records/shared-forge.ts`) posts it as a
   [forge claim](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) on
   the attempt after the latest and reads it back; the follow-up marker is the
@@ -1095,9 +1096,10 @@ stops a model. A team that runs passes unattended should know which:
   A pass holding the forge credential can bypass the script with a direct
   mutation; the credential does not enforce this check. The skill's
   instructions still govern that boundary and whether the fix was pushed.
-- **The push and the merge.** The driver's pass marker scopes the
-  pre-tool hook to unattended passes. The hook refuses direct Git pushes
-  and pull-request merge commands. The guarded push owns its own Git
+- **The push and the merge.** The driver's pass marker switches on the
+  [drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard),
+  the pre-tool hook check that refuses direct Git pushes and pull-request
+  merge commands in unattended passes. The guarded push owns its own Git
   subprocess and arms the mailbox's `hold-push` recheck for that push.
   The hook covers direct shell commands submitted by Claude Code and
   Codex. Codex loads the hook when its registered entry is trusted.
@@ -1122,16 +1124,16 @@ stops a model. A team that runs passes unattended should know which:
   authenticates the trailer nor prevents the pass from supplying one. Revisit
   this boundary only when the ratchet verifies a person's authorization from
   evidence a pass cannot create or alter.
- - **The site's sync record.** Jig's gates check that
-   `website/content-sync.yaml` has exactly a full commit hash and a calendar
-   date. The update script checks that the commit is on the first-parent
-   history of `origin/main` and is an ancestor of the target, and that the date
-   is between the commit date and today. A plausible hand edit passes those
-   checks. The record changes through a pull request a person merges, where
-   the new public commit is visible in the diff. A false advance can skip
-   content updates, which a later update review or a reader of the site can
-   spot. Jig accepts that risk.
- - **The installed copy.** The launcher refuses a plugin copy that does not
+- **The site's sync record.** Jig's gates check that
+  `website/content-sync.yaml` has exactly a full commit hash and a calendar
+  date. The update script checks that the commit is on the first-parent
+  history of `origin/main` and is an ancestor of the target, and that the date
+  is between the commit date and today. A plausible hand edit passes those
+  checks. The record changes through a pull request a person merges, where
+  the new public commit is visible in the diff. A false advance can skip
+  content updates, which a later update review or a reader of the site can
+  spot. Jig accepts that risk.
+- **The installed copy.** The launcher refuses a plugin copy that does not
   match a release (`runtime/launcher.ts`, `runtime/released-copy.ts`), which
   holds against an edit to the copy alone. The marketplace clone it checks
   against, the launcher's own copy, the job's definition and the `git` found
@@ -1146,6 +1148,3 @@ stops a model. A team that runs passes unattended should know which:
   the job runs, since a job reads files from the copy after it starts (modules
   it loads later, the skill scripts a tick starts). Only the next launch
   refuses the copy. The `jig` command a person runs is not checked.
-- **The site's sync record.** In Jig, `website/content-sync.yaml` is written
-  by `scripts/website-sync.ts --advance` by instruction; no check stops a
-  hand edit.

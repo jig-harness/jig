@@ -4,7 +4,14 @@
  * launch, and the notes on the dispatcher's records.
  */
 import type { Address } from "../../shared/address.ts";
+import { failed, type Outcome } from "../../shared/outcome.ts";
 import { COMMANDS } from "../../shared/pr-labels/projection.ts";
+import type {
+  ForgeSharedStage,
+  SharedClaim,
+  SharedMedium,
+} from "../../shared/records/shared.ts";
+import { openSharedRecords } from "../../shared/records/shared-factory.ts";
 import type { EndedRow, LogRow } from "../../dispatch/lib/log.ts";
 import { holds, type ReadRecord } from "../../dispatch/lib/launches.ts";
 import type { Holder, Last, ThreadEntry, WaitsOn } from "./answer.ts";
@@ -34,6 +41,8 @@ export interface AskContext {
   dispatches: boolean;
   /** The dispatch labels' prefix (`dispatch.labels.prefix`); `null` when no checkout's configuration here says. */
   labelPrefix: string | null;
+  /** The configured `records.shared` medium from the machine file; its failure, which names why, when the file does not read. */
+  sharedMedium: Outcome<SharedMedium, "unreadable">;
 }
 
 /** What a station's reader answers. */
@@ -265,4 +274,47 @@ export async function labelThread(
     ctx.name,
     url,
   );
+}
+
+/**
+ * Read shared claims for `stage` on pull request `pr` through the
+ * `records.shared` factory, reusing an already-fetched comment listing on the
+ * forge medium. Notes a non-read source entry when the machine file or the
+ * configured medium is refused, so no claims are read from a guessed
+ * medium; when `noteRecord` is given, notes the listing outcome as well.
+ */
+export async function readSharedClaims(
+  ctx: AskContext,
+  stage: ForgeSharedStage,
+  pr: number,
+  readComments: () => Promise<Outcome<readonly unknown[]>>,
+  options?: { noteAlways?: boolean },
+): Promise<{ claims: SharedClaim[]; read: boolean }> {
+  const record =
+    stage === "drive" ? "dispatch-launch-claim" : "dispatch-followup";
+  const medium = ctx.sharedMedium;
+  if (!medium.ok) {
+    ctx.reading.note({ record, read: false, detail: medium.failure.reason });
+    return { claims: [], read: false };
+  }
+  const opened = openSharedRecords(medium.value, {
+    login: ctx.login,
+    readComments: async () => {
+      const res = await readComments();
+      return res.ok ? res : failed("unreadable", res.failure.reason);
+    },
+  });
+  if (!opened.ok) {
+    ctx.reading.note({ record, read: false, detail: opened.failure.reason });
+    return { claims: [], read: false };
+  }
+  const listed = await opened.value.list({ repo: ctx.address.repo, pr }, stage);
+  if (options?.noteAlways) {
+    ctx.reading.note({
+      record,
+      read: listed.ok,
+      ...(listed.ok ? {} : { detail: listed.failure.reason }),
+    });
+  }
+  return { claims: listed.ok ? listed.value : [], read: listed.ok };
 }

@@ -415,7 +415,9 @@ when no drive will run again.
 
 ### Push hold
 
-The pass's pre-tool hook refuses direct Git pushes and merge commands. It
+The pass's pre-tool hook check (the
+[drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard))
+refuses direct Git pushes and merge commands. It
 also refuses a shell script it cannot read before the script runs: one built
 by an expansion of the outer shell, or read from a pipe or a file on standard
 input. A `gh api graphql` call is refused in the same way when its query is

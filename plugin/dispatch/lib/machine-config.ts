@@ -89,6 +89,11 @@ import { isMapping, jigHome } from "../../shared/config-layers.ts";
 import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
+import {
+  isSharedMedium,
+  SHARED_MEDIA,
+  type SharedMedium,
+} from "../../shared/records/shared.ts";
 import { load } from "../../shared/yaml.ts";
 import {
   type DashboardActs,
@@ -219,10 +224,6 @@ export interface MachineRepository {
    */
   owner: boolean;
 }
-
-/** Where the records another host reads are shared (`records.shared`): the forge, the only medium today. */
-const SHARED_MEDIA = ["forge"] as const;
-export type SharedMedium = (typeof SHARED_MEDIA)[number];
 
 export interface MachineHub {
   url: string;
@@ -844,11 +845,11 @@ function records(value: unknown): Checked<SharedMedium> {
   if (!known.ok) return known;
   const shared = value.shared;
   if (shared === undefined || shared === null) return ok("forge");
-  if (!(SHARED_MEDIA as readonly unknown[]).includes(shared))
+  if (!isSharedMedium(shared))
     return invalid(
       `records.shared must be one of ${SHARED_MEDIA.join(", ")}: ${String(shared)}`,
     );
-  return ok(shared as SharedMedium);
+  return ok(shared);
 }
 
 /** The machine file's `failures` settings, the defaults where it has none. */

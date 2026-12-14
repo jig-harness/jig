@@ -25,8 +25,8 @@ import {
   announcementsOf,
   MERGE_READY,
 } from "../../skills/drive-pr/scripts/lib/announce.ts";
+import { ok } from "../../shared/outcome.ts";
 import { listedFrom } from "../../shared/records/forge-claims.ts";
-import { sharedClaimsFrom } from "../../shared/records/shared-forge.ts";
 import {
   current,
   open,
@@ -102,6 +102,7 @@ import {
   labelThread,
   lastOfRow,
   pullFor,
+  readSharedClaims,
   recordHolder,
   type StationAnswer,
 } from "./station.ts";
@@ -764,6 +765,10 @@ export async function readDrive(
     (r) => isDrive(r.record) && r.record.pr === pr,
     `PR #${pr}`,
   );
+  const claims =
+    raw === null
+      ? []
+      : (await readSharedClaims(ctx, "drive", pr, async () => ok(raw))).claims;
   const reads: DriveReads = {
     keptAnswers: [],
     parks: null,
@@ -771,15 +776,7 @@ export async function readDrive(
     comments,
     snapshot: comments === null ? null : snapshotFrom(comments, ctx.login),
     rawComments: raw,
-    claims:
-      raw === null
-        ? []
-        : sharedClaimsFrom(
-            "drive",
-            raw,
-            { repo: ctx.address.repo, pr },
-            ctx.login,
-          ),
+    claims,
     records: local.records,
     rows: local.rows.filter((r) => r.stage !== "followup"),
     row: await localDriveRow(ctx.reading, ctx.checkout, pr, mode),

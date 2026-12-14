@@ -15,11 +15,13 @@
  * [ADR-0013](../../../docs/adr/ADR-0013-records-not-a-daemon.md)'s conditions
  * for reopening hold.
  *
- * Two stages publish a claim here: a drive's launch (a re-arm, a re-drive, an
- * arm, a takeover), and a merge's follow-up, whose claim is the follow-up
- * marker. A pickup publishes none here: its shared record is the item's own
- * tracker claim, which `do-item` makes (it moves the item to its in-progress
- * state and assigns it), and which every host already reads.
+ * Two stages publish a claim on the forge today: a drive's launch (a re-arm, a
+ * re-drive, an arm, a takeover), and a merge's follow-up, whose claim is the
+ * follow-up marker. A pickup work key (`stage: "pickup"`, `{ repo, item }`) is
+ * modeled here too for opt-in multi-host coordination; a single-host repository
+ * (and the forge medium) publishes no pickup claim here and pays zero extra
+ * reads or writes, keeping the item's own tracker claim in `do-item` as the
+ * fence.
  *
  * A drive's claims on one pull request are numbered by attempt: each new
  * launch claims the attempt after the latest, and of the claims on one
@@ -50,14 +52,54 @@ import type { Outcome } from "../outcome.ts";
 import type { TickOutcome } from "./followup-values.ts";
 import type { Writer } from "./writer.ts";
 
-/** The stages that publish a claim here. */
-export type SharedStage = "drive" | "followup";
+/** Where the records another host reads are shared (`records.shared`). */
+export const SHARED_MEDIA = ["forge"] as const;
+export type SharedMedium = (typeof SHARED_MEDIA)[number];
 
-/** Where a claim is made: a pull request of a repository. */
-export interface SharedTarget {
+/** Whether `value` is a shared-records medium this version knows. */
+export function isSharedMedium(value: unknown): value is SharedMedium {
+  return (SHARED_MEDIA as readonly unknown[]).includes(value);
+}
+
+/** Pull-request stages that publish forge claim comments. */
+export type ForgeSharedStage = "drive" | "followup";
+
+/** The stages that publish a claim here (`"pickup"` is opt-in for multi-host repositories). */
+export type SharedStage = ForgeSharedStage | "pickup";
+
+/** A pull-request target of a shared record (`drive` or `followup`). */
+export interface PullSharedTarget {
   /** `owner/name`, or `{owner}/{repo}` for the checkout's own repository. */
   repo: string;
   pr: number;
+}
+
+/** A pickup work-key target of a shared record (`pickup`): repository and tracker item key. */
+export interface PickupSharedTarget {
+  /** `owner/name`, or `{owner}/{repo}` for the checkout's own repository. */
+  repo: string;
+  /** Tracker item work key (e.g. `ENG-42`, `#3216`, `PROJ-12`). */
+  item: string;
+}
+
+/** Where a claim is made: a pull request of a repository, or a tracker item work key for a pickup. */
+export type SharedTarget = PullSharedTarget | PickupSharedTarget;
+
+/** Whether `target` names a pull request (`{ repo, pr }`). */
+export function isPullTarget(target: SharedTarget): target is PullSharedTarget {
+  return "pr" in target;
+}
+
+/** Whether `target` names a pickup work key (`{ repo, item }`). */
+export function isPickupTarget(
+  target: SharedTarget,
+): target is PickupSharedTarget {
+  return "item" in target;
+}
+
+/** Human-readable name for a shared target, as `SharedOp.target` records it. */
+export function sharedTargetName(target: SharedTarget): string {
+  return isPullTarget(target) ? `PR #${target.pr}` : `item ${target.item}`;
 }
 
 /** How a launch ended, written onto its own claim by the host that made it. */
@@ -90,14 +132,17 @@ export type LaunchEnd =
 
 /** What a claim says. */
 export interface ClaimSays {
-  pr: number;
-  /** The attempt it claims: a drive's attempt number; a follow-up has one claim, attempt 1. */
+  /** Pull request number for `drive` and `followup`; `null` for a `pickup` work-key claim. */
+  pr: number | null;
+  /** Tracker item work key for a `pickup` claim; absent for pull-request claims. */
+  item?: string;
+  /** The attempt it claims: a drive's attempt number; a follow-up or pickup has one claim, attempt 1. */
   attempt: number;
   /** When it was made; a claim in an earlier form may carry none (`""`). */
   at: string;
   /** `tick`: a dispatcher made it for its launch record; `manual`: a person's run did. */
   run: "tick" | "manual";
-  action: "rearm" | "takeover" | "followup";
+  action: "rearm" | "takeover" | "followup" | "pickup";
   /** The claiming host's launch record; `null` for a person's run. */
   record: string | null;
   /** The claiming host, as its claims name it; `null` where the claim names none. */
@@ -133,12 +178,9 @@ export interface SharedClaim {
   says: Outcome<ClaimSays, "unreadable">;
 }
 
-/** A launch to claim. */
-export interface LaunchDraft {
-  stage: SharedStage;
-  pr: number;
+/** Fields common to pull-request and pickup launch drafts. */
+interface BaseLaunchDraft {
   run: "tick" | "manual";
-  action: "rearm" | "takeover" | "followup";
   /** The claiming host's launch record; `null` for a person's run. */
   record: string | null;
   /** The claiming host, as its claims name it; `null` for a person's run. */
@@ -156,6 +198,25 @@ export interface LaunchDraft {
   onceOnFacts?: true;
   writer: Writer;
 }
+
+/** A pull-request launch to claim (`drive` or `followup`). */
+export interface PullLaunchDraft extends BaseLaunchDraft {
+  stage: ForgeSharedStage;
+  pr: number;
+  action: "rearm" | "takeover" | "followup";
+}
+
+/** A pickup work-key launch to claim (`pickup`, opt-in for multi-host repositories). */
+export interface PickupLaunchDraft extends BaseLaunchDraft {
+  stage: "pickup";
+  /** Tracker item work key (e.g. `ENG-42`, `#3216`, `PROJ-12`). */
+  item: string;
+  pr?: null;
+  action: "pickup";
+}
+
+/** A launch to claim. */
+export type LaunchDraft = PullLaunchDraft | PickupLaunchDraft;
 
 /** The read-back's settings: how many more reads while the listing lags, how far apart. */
 export interface ReadBackRule {
@@ -195,7 +256,7 @@ export interface CheckAnswer {
 /** One read or write a host made through the interface, for its receipt. */
 export interface SharedOp {
   op: "list" | "claim" | "check" | "end" | "release" | "budget";
-  /** What it was about: `PR #<n>`, or the repository. */
+  /** What it was about: `PR #<n>`, `item <key>`, or the repository. */
   target: string;
   ok: boolean;
 }
@@ -211,7 +272,7 @@ export interface SharedBudget {
 /** The interface a dispatcher reads and writes shared records through. */
 export interface SharedRecords {
   /** The medium, as the machine file's `records.shared` names it. */
-  readonly medium: "forge";
+  readonly medium: SharedMedium;
   /** Every claim of `stage` on the pull request, trusted or not, earliest first. */
   list(
     target: SharedTarget,
