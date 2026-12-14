@@ -130,6 +130,53 @@ describe("shared records with the hub in front of the forge", () => {
     expect(heldLeases(root)).toHaveLength(1);
   });
 
+  test("another launch on a target this host holds a grant for leaves the grant while the forge holds the earlier launch", async () => {
+    const { hub, forge, records } = fronted();
+    await records.claim(target, draft);
+    forge.answer = ok({
+      kind: "held",
+      by: {
+        id: 101,
+        stage: "drive",
+        login: "bot",
+        createdAt: "",
+        trusted: true,
+        says: failed("unreadable", "x"),
+      },
+    });
+    const other = {
+      ...draft,
+      action: "takeover" as const,
+      record: "20261214T000001Z-cccccccc",
+    };
+    const answer = await records.claim(target, other);
+    expect(answer.ok && answer.value.kind).toBe("held");
+    expect(hub.calls).toEqual(["claim acme/web drive 7"]);
+    expect(heldLeases(root)).toMatchObject([
+      { record: draft.record, attempt: 1 },
+    ]);
+  });
+
+  test("another launch the forge awards takes the grant again at the forge's attempt", async () => {
+    const { hub, forge, records } = fronted();
+    await records.claim(target, draft);
+    forge.answer = ok({ kind: "holds", id: 102, attempt: 3 });
+    const other = {
+      ...draft,
+      action: "takeover" as const,
+      record: "20261214T000001Z-cccccccc",
+    };
+    await records.claim(target, other);
+    expect(hub.calls).toEqual([
+      "claim acme/web drive 7",
+      "end acme/web drive 7",
+      "claim acme/web drive 7",
+    ]);
+    expect(heldLeases(root)).toMatchObject([
+      { record: other.record, attempt: 3, own: 102 },
+    ]);
+  });
+
   test("a hub-held answer names the hub's holder, never a comment", async () => {
     const { hub, records } = fronted();
     hub.rows.set("acme/web drive 7", {

@@ -247,20 +247,62 @@ export function hubFronted(
       });
       return answer;
     }
-    dropLease(root, lease);
-    if (hub === null) return answer;
-    const ended = await hub.end(
+    await endGrant(
       lease,
       answer.ok && answer.value.kind === "done"
         ? { state: "ended" }
         : { state: "died", reason: "the forge awarded the launch elsewhere" },
+      name,
     );
+    return answer;
+  }
+
+  /** Forget `lease` and end its grant. */
+  async function endGrant(
+    lease: HubLease,
+    end: Record<string, unknown>,
+    name: string,
+  ): Promise<void> {
+    dropLease(root, lease);
+    if (hub === null) return;
+    const ended = await hub.end(lease, end);
     note({
       op: "end",
       target: name,
       ok: ended.kind !== "unreachable",
       via: ended.kind === "unreachable" ? "fallback" : "hub",
     });
+  }
+
+  /**
+   * A claim on a target this host already holds a grant for. A replay of
+   * the same launch goes on under that grant. Another launch leaves it as
+   * it is unless the forge awards the new launch, which supersedes the one
+   * the grant was for: the grant is then ended and taken again at the
+   * forge's attempt, so a replay after an outage can be backed.
+   */
+  async function reused(
+    target: SharedTarget,
+    draft: LaunchDraft,
+    rule: ReadBackRule | undefined,
+    kept: HeldLease,
+    name: string,
+  ): Promise<Outcome<ClaimAnswer, ClaimCode>> {
+    if (kept.record === draft.record)
+      return fenced(target, draft, rule, kept, name);
+    const answer = await forge.claim(target, draft, rule);
+    if (!answer.ok || answer.value.kind !== "holds" || hub === null)
+      return answer;
+    await endGrant(kept, { state: "died", reason: "superseded" }, name);
+    const grant = await hub.grant(kept, launchOf(draft), answer.value.attempt);
+    if (grant.kind === "granted")
+      keepLease(root, {
+        ...kept,
+        attempt: grant.attempt,
+        record: draft.record,
+        own: draft.stage === "pickup" ? null : answer.value.id,
+        at: currentMs(),
+      });
     return answer;
   }
 
@@ -282,7 +324,7 @@ export function hubFronted(
       const kept = heldLeases(root).find(
         (lease) => lease.stage === draft.stage && fronts(lease, named, null),
       );
-      if (kept !== undefined) return fenced(target, draft, rule, kept, name);
+      if (kept !== undefined) return reused(target, draft, rule, kept, name);
       const grant = await hub.grant(
         named,
         launchOf(draft),

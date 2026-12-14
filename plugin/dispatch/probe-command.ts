@@ -458,7 +458,7 @@ function formatHubProbe(
 
 /** What the probe's renewal of the hub leases did. */
 function renewalLine(renewal: RenewSummary): string {
-  const done = `${renewal.renewed} renewed, ${renewal.lost} lost`;
+  const done = `${renewal.renewed} renewed, ${renewal.lost} lost, ${renewal.unsettled} unsettled`;
   return renewal.unreachable === undefined
     ? `  hub leases: ${done}`
     : `  hub leases: ${done}; the hub did not answer (${renewal.unreachable})`;

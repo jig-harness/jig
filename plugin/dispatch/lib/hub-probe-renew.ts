@@ -20,7 +20,11 @@ import type { MachineConfig } from "./machine-config.ts";
 /** The probe's budget for ordinary hub calls, as a tick's. */
 const PROBE_BUDGET_MS = 10_000;
 
-/** Renew the kept hub leases; `null` when the machine renews none here (no hub medium, no enrollment, no lease). */
+/**
+ * Renew the kept hub leases; `null` when the machine renews none here (no
+ * hub medium, no lease). A credential that does not read, or names another
+ * hub, renews nothing and says why.
+ */
 export async function renewFromProbe(
   machine: Pick<MachineConfig, "hub" | "sharedRecords">,
   root: string = stateRoot(),
@@ -28,13 +32,21 @@ export async function renewFromProbe(
   if (machine.sharedRecords !== "hub" || machine.hub === undefined) return null;
   if (heldLeases(root).length === 0) return null;
   const credentials = readHubCredentials();
-  if (
-    !credentials.ok ||
-    credentials.value === null ||
-    credentials.value.url !== machine.hub.url ||
-    credentials.value.fingerprint !== machine.hub.fingerprint
-  )
-    return null;
+  const unusable = !credentials.ok
+    ? `the hub credential does not read: ${credentials.failure.reason}`
+    : credentials.value === null ||
+        credentials.value.url !== machine.hub.url ||
+        credentials.value.fingerprint !== machine.hub.fingerprint
+      ? "no hub credential names this machine's hub"
+      : null;
+  if (unusable !== null || !credentials.ok || credentials.value === null)
+    return {
+      renewed: 0,
+      lost: 0,
+      ended: 0,
+      unsettled: 0,
+      unreachable: unusable ?? "no hub credential",
+    };
   let spent = 0;
   const session = hubClaims(
     hubCaller(machine.hub, credentials.value.credential),
