@@ -489,6 +489,8 @@ async function hubProbeMain(
     console.error(
       `jig dispatch probe: the hub did not answer (${report.reason}), so this probe uses its own service`,
     );
+    for (const line of keptLines(report))
+      console.error(`jig dispatch probe: ${line.trim()}`);
     return null;
   }
   console.log(options.json ? formatJson(report) : formatHubProbe(report));

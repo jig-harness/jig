@@ -87,7 +87,12 @@ interface FeedState {
 
 export type HubProbeReport =
   | { service: "hub"; status: "shared" | "busy" }
-  | { service: "hub"; status: "unavailable"; reason: string }
+  | {
+      service: "hub";
+      status: "unavailable";
+      reason: string;
+      unkept?: string;
+    }
   | {
       service: "hub";
       status: "probed";
@@ -306,7 +311,7 @@ function wakePaths(
     names.queues.size === 0
       ? undefined
       : addQueuePaths(names.queues, active, machine, deps, matches);
-  const paths = [...matches].sort();
+  const paths = [...matches].sort((a, b) => a.localeCompare(b));
   return unkept === undefined ? { paths } : { paths, unkept };
 }
 
@@ -340,17 +345,25 @@ async function probeOnce(
       !answer.ok && answer.failure.protocolCode === INVALID_CURSOR_CODE
         ? null
         : cursor;
-    if (apply)
-      writeProbeFile(file, {
-        v: 1,
-        key,
-        cursor: nextCursor,
-        startedAt: callStartedAt,
-        checkedAt,
-        service,
-        unavailable: reason,
-      });
-    return { report: unavailable(reason) };
+    if (!apply) return { report: unavailable(reason) };
+    const kept = writeProbeFile(file, {
+      v: 1,
+      key,
+      cursor: nextCursor,
+      startedAt: callStartedAt,
+      checkedAt,
+      service,
+      unavailable: reason,
+    });
+    if (kept.ok) return { report: unavailable(reason) };
+    return {
+      report: {
+        service: "hub",
+        status: "unavailable",
+        reason,
+        unkept: kept.failure.reason,
+      },
+    };
   }
 
   const report: HubProbeReport = {

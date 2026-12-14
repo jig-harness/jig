@@ -8,4 +8,5 @@ release: minor
   bounding each held scope request inside the shortest enabled probe interval and
   sharing same-cycle answers across sibling service probes. When the hub does not
   answer, each due service probe immediately activates the hub’s shared-budget
-  host counts and falls back within its divided request budget.
+  host counts and falls back within its divided request budget, and a probe that
+  cannot keep its record says on stderr what it saw was not kept.

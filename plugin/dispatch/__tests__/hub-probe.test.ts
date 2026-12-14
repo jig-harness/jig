@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -115,10 +115,13 @@ function harness(machineOverrides: Partial<MachineConfig> = {}) {
     options: { apply?: boolean; service?: "linear"; jira?: boolean } = {},
   ) => {
     const out: string[] = [];
+    const errors: string[] = [];
     const log = spyOn(console, "log").mockImplementation((line: string) => {
       out.push(line);
     });
-    const err = spyOn(console, "error").mockImplementation(() => undefined);
+    const err = spyOn(console, "error").mockImplementation((line: string) => {
+      errors.push(line);
+    });
     try {
       const code = await probeMain(
         { apply: true, json: true, ...options },
@@ -154,6 +157,7 @@ function harness(machineOverrides: Partial<MachineConfig> = {}) {
       return {
         code,
         out,
+        errors,
         report: out.length > 0 ? JSON.parse(out[0] as string) : null,
       };
     } finally {
@@ -296,6 +300,18 @@ describe("hub change-feed probe timing and fallback", () => {
     } finally {
       rmSync(budgetsFile, { force: true });
     }
+  });
+
+  it("says a failed hub answer's state was not kept when its record cannot be written", async () => {
+    const h = harness();
+    // The probe's state path is taken by a directory, so the record does not write.
+    mkdirSync(join(h.dir, "hub", "state.json"), { recursive: true });
+    h.hub.read = async () => failed("unavailable", "fake hub stopped");
+    const res = await h.run();
+    // The fallback still runs, and the operator is told what was not kept.
+    expect(res.code).toBe(0);
+    expect(h.forgeSearches()).toBe(1);
+    expect(res.errors.join("\n")).toContain("what this probe saw was not kept");
   });
 
   it("retries the hub on the next cycle after a failed hold instead of reusing the stale failure", async () => {
