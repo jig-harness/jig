@@ -8,6 +8,13 @@
  * (`withPassDeadline`), after the wall-clock cap's cut. Under the
  * dispatcher's wrapper (`shared/driver-report.ts`), the driver records each
  * known session id on the launch record, round by round.
+ *
+ * A pass is prepared (`prepareRoundPass`) and spawned (`runRoundPass`) in
+ * two steps on purpose: the preparation installs the pass-guard shims,
+ * which probe git synchronously, so it runs before the caller's final
+ * mailbox/claim checkpoint — the probes must not sit between that
+ * checkpoint and the spawn, where a directive or takeover landing during
+ * them would be missed.
  */
 import { StringDecoder } from "node:string_decoder";
 import { recordRoundSession } from "../../../../../dispatch/lib/round-sessions.ts";
@@ -22,6 +29,10 @@ import {
   type PermissionRequestScanner,
 } from "../../../../../shared/agent-harness/index.ts";
 import { driverReportPath } from "../../../../../shared/driver-report.ts";
+import {
+  type InstalledPassGuardShims,
+  installPassGuardShims,
+} from "../../../../../shared/drive-pass-shim.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 import { launchOf } from "../../../../../shared/launched-session.ts";
 import { currentIso } from "../../../../../shared/time.ts";
@@ -241,46 +252,118 @@ function preparePassSpawn(
   return { ok: true, argv: withCodexProfileBaseUrl(argv, profileBaseUrl), env };
 }
 
+/** A pass fully prepared for its spawn, or why nothing may be spawned. */
+export type PreparedRoundPass =
+  | {
+      ok: true;
+      /** The harness-adjusted argv; the deadline is applied at spawn. */
+      argv: string[];
+      harness: AgentHarness | null;
+      /** The installed pass-guard shims: the env the pass spawns with. */
+      installed: Extract<InstalledPassGuardShims, { ok: true }>;
+    }
+  | { ok: false; result: RoundPassResult };
+
+/**
+ * Prepare a pass for spawning: harness-adjusted argv and the pass-guard
+ * shims, installed with the pass's final environment. Callers run this
+ * BEFORE their final mailbox/claim checkpoint, not between it and the
+ * spawn: installing the shims probes git synchronously (rev-parse, remotes
+ * and one `remote get-url` per remote, each bounded to five seconds), and
+ * while a probe blocks the event loop can process no heartbeat, takeover
+ * notification or directive — a claim revoked or a directive posted during
+ * the install would otherwise be missed, and the pass would still spawn.
+ * Prepared first, the caller's checkpoint stays the last await before the
+ * spawn, exactly as its own comment promises. A refused preparation returns
+ * `ok: false` for `runRoundPass` to report; nothing is spawned either way.
+ */
+export function prepareRoundPass(
+  argv: string[],
+  options: RunOptions,
+): PreparedRoundPass {
+  const harness = harnessOfProgram(argv[0] ?? "");
+  const prepared = preparePassSpawn(argv, harness, options);
+  if (!prepared.ok) return { ok: false, result: prepared.result };
+  const installed = installPassGuardShims(
+    prepared.env ?? options.env ?? process.env,
+    options.cwd ?? process.cwd(),
+  );
+  if (!installed.ok) {
+    // Fail closed: a guarded POSIX pass whose process-boundary shims cannot
+    // be installed is never spawned with the guard silently disarmed — no
+    // signal says whether the pass's runtime armed a pre-tool hook.
+    return {
+      ok: false,
+      result: {
+        code: 2,
+        stdout: "",
+        stderr: `drive pass guard: refusing to spawn the pass — ${installed.reason}\n`,
+        stderrTail: "",
+        timedOut: false,
+        spawnFailed: true,
+        bufferExceeded: false,
+        providerWall: null,
+        permissionRequest: null,
+      },
+    };
+  }
+  return { ok: true, argv: prepared.argv, harness, installed };
+}
+
+/**
+ * Remove the shims `prepareRoundPass` installed, whatever the preparation's
+ * outcome: a dispatch that never reached `runRoundPass`'s own cleanup —
+ * a mailbox stop, a refused charge, a spent wall-clock cap — still owes the
+ * temporary directory its removal, and `runRoundPass`'s cleanup stays
+ * idempotent beside it.
+ */
+export function cleanupPreparedPass(prepared: PreparedRoundPass): void {
+  if (prepared.ok) prepared.installed.cleanup();
+}
+
 /** Stamp a pass's round at spawn and record its id as soon as it is known. */
 export async function runRoundPass(
-  argv: string[],
+  prepared: PreparedRoundPass,
   { pr, round, session }: { pr: string; round: number; session: string | null },
   options: RunOptions,
 ): Promise<RoundPassResult> {
+  if (!prepared.ok) return prepared.result;
   const launch = driverReportPath() === null ? null : launchOf(process.env);
   let startedAt: string | null = null;
   const keep = (id: string) => {
     if (launch !== null && startedAt !== null)
       recordSession(launch, pr, round, id, startedAt);
   };
-  const harness = harnessOfProgram(argv[0]);
-  const prepared = preparePassSpawn(argv, harness, options);
-  if (!prepared.ok) return prepared.result;
   const output = observePassOutput(
-    harness,
+    prepared.harness,
     options,
     launch === null ? null : keep,
   );
   // The prompt states the deadline this spawn runs under, after the cap's cut.
   const passArgv = withPassDeadline(prepared.argv, options.timeoutSec);
-  const result = await runObservedPass(passArgv, {
-    ...options,
-    ...(prepared.env === undefined ? {} : { env: prepared.env }),
-    stdout: "inherit",
-    stderr: "inherit",
-    detached: true,
-    ...output.options,
-    onSpawn: (handle) => {
-      driverRuntime.incompletePasses += 1;
-      startedAt = currentIso();
-      driverRuntime.activePass = handle;
-      driverRuntime.passRound = round;
-      driverRuntime.passStartedAt = startedAt;
-      driverRuntime.quotaScanTruncated = [];
-      if (session !== null) keep(session);
-      options.onSpawn?.(handle);
-    },
-  });
+  let result: RunResult;
+  try {
+    result = await runObservedPass(passArgv, {
+      ...options,
+      env: prepared.installed.env,
+      stdout: "inherit",
+      stderr: "inherit",
+      detached: true,
+      ...output.options,
+      onSpawn: (handle) => {
+        driverRuntime.incompletePasses += 1;
+        startedAt = currentIso();
+        driverRuntime.activePass = handle;
+        driverRuntime.passRound = round;
+        driverRuntime.passStartedAt = startedAt;
+        driverRuntime.quotaScanTruncated = [];
+        if (session !== null) keep(session);
+        options.onSpawn?.(handle);
+      },
+    });
+  } finally {
+    prepared.installed.cleanup();
+  }
   if (
     startedAt !== null &&
     result.code === 0 &&

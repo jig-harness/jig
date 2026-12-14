@@ -18,11 +18,16 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isoFromMs, parseMs } from "../../../shared/time.ts";
+import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
+import { PASS_GUARD_ENV } from "../../../shared/drive-pass-guard.ts";
 import {
   type CircuitLimits,
   passDeadlineUnderCap,
 } from "../scripts/lib/driver/circuit-breaker.ts";
-import { runRoundPass } from "../scripts/lib/driver/pass-round.ts";
+import {
+  prepareRoundPass,
+  runRoundPass,
+} from "../scripts/lib/driver/pass-round.ts";
 import { runRepairPass } from "../scripts/lib/driver/repair.ts";
 import { driverRuntime } from "../scripts/lib/driver/runtime.ts";
 import {
@@ -122,8 +127,9 @@ describe("a pass the driver spawns", () => {
     const deadlineSec = passDeadlineUnderCap(limits(0.5, 1), 5400);
     expect(deadlineSec).toBe(1800);
     const pass = recordingPass();
+    const prepared = prepareRoundPass(pass.argv, { timeoutSec: deadlineSec });
     const result = await runRoundPass(
-      pass.argv,
+      prepared,
       { pr: "7", round: 1, session: null },
       { timeoutSec: deadlineSec },
     );
@@ -158,4 +164,49 @@ describe("a pass the driver spawns", () => {
     expect(line).toContain("until 2026-12-12T19:12:01.000Z (UTC)");
     expect(line).toContain(BACKSTOP);
   });
+
+  it.skipIf(
+    skipsOnWindows(
+      "powershell",
+      "process-boundary PATH shims use POSIX shell wrappers; native Windows .cmd wrappers cannot forward multiline arguments safely",
+    ),
+  )(
+    "installs the pass-guard shims at prepare time and spawns the pass with that exact environment",
+    async () => {
+      // The shim installation probes git synchronously, so the driver prepares
+      // the pass BEFORE its final mailbox/claim checkpoint and spawns with
+      // what the preparation installed. The pass must therefore see the very
+      // shim directory `prepareRoundPass` created — a second install inside
+      // `runRoundPass` would be those probes sitting between the checkpoint
+      // and the spawn again, the gap the split exists to close.
+      const out = join(
+        mkdtempSync(join(tmpdir(), "pass-prepare-")),
+        "env.json",
+      );
+      scratch.push(dirname(out));
+      const argv = [
+        process.execPath,
+        "-e",
+        `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({shimDir: process.env.JIG_DRIVE_PASS_SHIM_DIR ?? null, pathHead: (process.env.PATH ?? "").split(":")[0] ?? ""}))`,
+        "a pass prompt for 7",
+      ];
+      const env = { ...process.env, [PASS_GUARD_ENV]: "1" };
+      const prepared = prepareRoundPass(argv, { env });
+      expect(prepared.ok).toBe(true);
+      if (!prepared.ok) return;
+      expect(prepared.installed.shimDir).not.toBeNull();
+      const result = await runRoundPass(
+        prepared,
+        { pr: "7", round: 1, session: null },
+        { env },
+      );
+      expect(result.code).toBe(0);
+      const seen = JSON.parse(readFileSync(out, "utf8")) as {
+        shimDir: string | null;
+        pathHead: string;
+      };
+      expect(seen.shimDir).toBe(prepared.installed.shimDir);
+      expect(seen.pathHead).toBe(prepared.installed.shimDir ?? "");
+    },
+  );
 });
