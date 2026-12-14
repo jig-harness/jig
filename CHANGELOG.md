@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.422.1] - 2026-12-14
+
+### Fixed
+
+- A dispatched drive on a provider account whose harness cannot name a model on that provider (Claude Code, Codex) keeps the model its pass command names on CI-repair passes, instead of replacing it with the repository's `routing.subagents.ci_repair` alias (such as `sonnet`) or stopping with a routing error when `accounts[].context_window` is declared. The pass command therefore keeps the model the launch requested; `pass_usage.model` records the model the session's transcript reports, which a provider may name differently.
+
 ## [0.422.0] - 2026-12-14
 
 ### Added
@@ -15222,7 +15228,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.422.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.422.1...HEAD
+[0.422.1]: https://github.com/jig-harness/jig/compare/v0.422.0...v0.422.1
 [0.422.0]: https://github.com/jig-harness/jig/compare/v0.421.0...v0.422.0
 [0.421.0]: https://github.com/jig-harness/jig/compare/v0.420.2...v0.421.0
 [0.420.2]: https://github.com/jig-harness/jig/compare/v0.420.1...v0.420.2
