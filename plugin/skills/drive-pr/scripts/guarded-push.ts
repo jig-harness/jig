@@ -70,7 +70,7 @@ import { join } from "node:path";
 import { readRemoteName } from "../../../shared/consumer.ts";
 import { realBinaryForAuthorizedCall } from "../../../shared/drive-pass-shim.ts";
 import { fail, isDigits, isGitSha, runMain, sleep } from "./lib/cli.ts";
-import { ghCall, git, readTimeoutEnv, resolvePr } from "./lib/proc.ts";
+import { ghCall, git, readTimeoutEnv, resolvePr, run } from "./lib/proc.ts";
 import { repoOfUrl } from "./lib/repo-url.ts";
 import {
   assertRemoteMutationAllowed,
@@ -651,16 +651,21 @@ async function main(): Promise<number> {
       abortDir = mkdtempSync(join(tmpdir(), "guarded-push-hold-"));
       holdAbortFile = join(abortDir, "hold-recheck-aborted");
     }
-    push = await git(
-      ["push", ...extra, remote, `${localSha}:refs/heads/${headRef}`],
-      {
-        timeoutSec: pushTimeout.seconds,
+    push = await run(
+      [
         // The authorized push runs the REAL binary by absolute path
         // (`realBinaryForAuthorizedCall`), so this one call bypasses the
         // pass-guard PATH shims while its shimmed `PATH` is kept for the
         // child: the pre-push chains this arms, and anything they launch,
         // still resolve `git` through the shims and stay refused.
-        gitProgram: realBinaryForAuthorizedCall("git", process.env) ?? "git",
+        realBinaryForAuthorizedCall("git", process.env) ?? "git",
+        "push",
+        ...extra,
+        remote,
+        `${localSha}:refs/heads/${headRef}`,
+      ],
+      {
+        timeoutSec: pushTimeout.seconds,
         // `opts.env` REPLACES the child's environment, so extend
         // `process.env` rather than pass the variables alone. They arm
         // `push-hold-recheck.ts` in the pre-push chain (see above); a

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { PULL_DOCUMENT_JQ } from "./drive-pr-pull-document.ts";
+import { QUERY_FIXTURE_CASE } from "./drive-pr-query-fixture.ts";
 import { RUN_FORGE_FIXTURE } from "./drive-pr-run-forge.ts";
 
 const SCRIPTS = join(import.meta.dir, "..", "scripts");
@@ -896,22 +897,7 @@ if [ -f "$F/sweep-thread-listing-fails-once" ]; then
   fi
 fi
 
-case "$query" in
-  *'query EarlierBaseRetarget'*)
-    # start-merge.ts's guarded-pass base verification reads the pull
-    # request's base branch and its head commit from the same pr-view
-    # fixture pr view serves.
-    if [ ! -f "$F/pr-view.json" ]; then
-      echo "gh-stub: no pr-view fixture for the retarget query" >&2; exit 1
-    fi
-    jq -c '{data:{rateLimit:{cost:1,remaining:4999,resetAt:"2026-01-01T00:00:00Z",limit:5000},repository:{pullRequest:{baseRefName:.baseRefName,baseRefOid:.baseRefOid,timelineItems:{nodes:[]}}}}}' "$F/pr-view.json"; exit 0 ;;
-  *'number title state additions deletions changedFiles'*)
-    emit "$F/metrics-meta.json"; exit 0 ;;
-  *'commits(first:100'*)
-    emit "$F/metrics-commits.json"; exit 0 ;;
-  *'reviews(first:100'*)
-    emit "$F/metrics-reviews.json"; exit 0 ;;
-esac
+${QUERY_FIXTURE_CASE}
 
 for a in "$@"; do
   case "$a" in
