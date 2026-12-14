@@ -36,10 +36,17 @@ import {
   making,
   outcome,
 } from "./hub-world-forge-fixture.ts";
+import type { TickReceipt } from "../receipts.ts";
 
 afterEach(closeFixture);
 
 const MINUTE_MS = 60_000;
+
+/** The forge's own failure record for the first repository, or "" when it read. */
+const unreadForge = (receipt: TickReceipt) =>
+  receipt.repos[0]?.records.find(
+    (record) => record.record === "forge" && record.ok === false,
+  )?.detail ?? "";
 
 const LABELED_CONFIG = `${TICK_CONFIG}  labels:
     enabled: true
@@ -297,6 +304,103 @@ describe("open pull request listing freshness on an enrolled tick", () => {
       expect.stringContaining("number=19"),
     ]);
     expect(outcome(receipt).actions).toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+  }, 120_000);
+
+  /** A repository copy outside the open-pulls bound, so the hub serves no forge part, naming only PRs #7 and #8. */
+  const staleCopyLacking19 = (copy: Copy): ReadAnswer => {
+    const repo = copy.get("repo") as CopyTarget;
+    repo.confirmedAt =
+      currentMs() - (OPEN_PULLS_FRESHNESS_BOUND_MS + MINUTE_MS);
+    repo.facts.openPulls = { value: [7, 8], confirmedAt: repo.confirmedAt };
+    copy.delete("pull:19");
+    return fromCopy(copy);
+  };
+
+  it("reports the listing unreadable when a wake-named pull request the fallback listing omits cannot be read on its own", async () => {
+    const { receipt, calls } = await hubTick(
+      staleCopyLacking19,
+      (w: World) => {
+        withNewDrivePr(w);
+        // The forge's listing is eventually consistent and omits PR #19,
+        // and the read of #19 on its own is refused too.
+        w.setPrs("open", [fullPr(7), fullPr(8)]);
+        w.failCall("query DispatchRepository", "gh: HTTP 422");
+        w.failCall("number=19", "gh: HTTP 422");
+      },
+      {
+        JIG_STARTED_BY: "wake:send",
+        [WAKE_PULLS_ENV]: `${SLUG}#19`,
+      },
+      1,
+    );
+
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=19"),
+    ]);
+    expect(outcome(receipt).actions).not.toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+    expect(unreadForge(receipt)).toContain("PR #19");
+  }, 120_000);
+
+  it("reports the listing unreadable when the repository query omits a wake-named pull request that cannot be read on its own", async () => {
+    const { receipt, calls } = await hubTick(
+      staleCopyLacking19,
+      (w: World) => {
+        withNewDrivePr(w);
+        // The repository's query reads, but its open listing omits PR #19
+        // while it is eventually consistent, and the read of #19 on its own
+        // is refused.
+        w.setPrs("open", [fullPr(7), fullPr(8)]);
+        w.failCall("number=19", "gh: HTTP 422");
+      },
+      {
+        JIG_STARTED_BY: "wake:send",
+        [WAKE_PULLS_ENV]: `${SLUG}#19`,
+      },
+      1,
+    );
+
+    expect(making(calls, ["DispatchRepository"])).not.toEqual([]);
+    expect(outcome(receipt).actions).not.toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+    expect(unreadForge(receipt)).toContain("PR #19");
+  }, 120_000);
+
+  it("keeps the listing readable when a wake-named pull request it omits answers as merged", async () => {
+    const { receipt, calls } = await hubTick(
+      staleCopyLacking19,
+      (w: World) => {
+        withNewDrivePr(w);
+        w.setPrs("open", [fullPr(7), fullPr(8)]);
+        w.failCall("query DispatchRepository", "gh: HTTP 422");
+        // #19 reads on its own and is no longer open: the wake names a
+        // settled pull request, not an unread one.
+        writeFileSync(
+          join(w.dir, "prs-open-single.json"),
+          JSON.stringify([fullPr(19, { state: "MERGED" })]),
+        );
+      },
+      {
+        JIG_STARTED_BY: "wake:send",
+        [WAKE_PULLS_ENV]: `${SLUG}#19`,
+      },
+    );
+
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=19"),
+    ]);
+    expect(unreadForge(receipt)).toBe("");
+    expect(outcome(receipt).actions).not.toContainEqual([
       "rearm",
       "PR #19",
       expect.any(String),

@@ -1030,7 +1030,7 @@ function readWokenPulls(
   );
 }
 
-/** Note a wake-named pull request the forge did not answer, and go on with the rest. */
+/** Note a wake-named pull request the forge did not answer; the listing it was to join is reported unreadable. */
 function warnUnreadWoken(
   slug: string,
   pull: number,
@@ -1047,14 +1047,18 @@ function warnUnreadWoken(
 
 /**
  * The nodes of `pulls` the forge shows open and `listed` does not name: each
- * read on its own, a failure logged and forgoing only that pull request.
+ * read on its own. A pull request the forge does not answer makes the listing
+ * unreadable rather than silently absent: a listing that omits one it was
+ * asked to name is not a complete one, and no caller may take it as one.
  */
 async function wokenNodes(
   reads: TickReads,
   slug: string,
   pulls: readonly number[],
   listed: ReadonlySet<number>,
-): Promise<Array<{ pull: number; node: Record<string, unknown> }>> {
+): Promise<
+  Outcome<Array<{ pull: number; node: Record<string, unknown> }>, "unreadable">
+> {
   const answers = await readWokenPulls(reads, slug, pulls, listed);
   const nodes: Array<{ pull: number; node: Record<string, unknown> }> = [];
   for (const { pull, answer } of answers) {
@@ -1065,12 +1069,16 @@ async function wokenNodes(
         answer.failure,
         outboundOf(answer.failure)?.code,
       );
-      continue;
+      return failed(
+        "unreadable",
+        `the pull request PR #${pull} named by a wake did not read on the forge: ${answer.failure.reason}`,
+      );
     }
-    if (answer.value.node !== null)
+    if (answer.value.node !== null) {
       nodes.push({ pull, node: answer.value.node });
+    }
   }
-  return nodes;
+  return ok(nodes);
 }
 
 /** The open listing read on the forge, with each of `pulls` it omits read on its own and added. */
@@ -1087,16 +1095,21 @@ async function listWokenPulls(
   );
   if (!base.ok) return base;
   const open = [...base.value];
-  for (const { pull, node } of await wokenNodes(
+  const woken = await wokenNodes(
     reads,
     slug,
     pulls,
     new Set(base.value.map((listed) => listed.number)),
-  )) {
+  );
+  if (!woken.ok) return woken;
+  for (const { pull, node } of woken.value) {
     const parsed = listedOpen([node], read);
     if (!parsed.ok) {
       warnUnreadWoken(slug, pull, parsed.failure);
-      continue;
+      return failed(
+        "unreadable",
+        `the pull request PR #${pull} named by a wake did not read on the forge: ${parsed.failure.reason}`,
+      );
     }
     open.push(...parsed.value);
   }
@@ -1108,7 +1121,8 @@ async function listWokenPulls(
  * repository query's listing and to the listing read on its own when that
  * query failed, so a wake still names a pull request the forge's listing may
  * omit while it is eventually consistent. A pull request the forge does not
- * show open is left out, and a failed read forgoes only that pull request.
+ * show open is left out, and one it does not answer makes that listing
+ * unreadable, so no caller acts on a listing that silently lost a wake.
  */
 export function withWokenPulls(
   reads: TickReads,
@@ -1121,15 +1135,16 @@ export function withWokenPulls(
     const base = await reads.repository(path);
     if (!base.ok) return base;
     const open = [...base.value.open];
-    for (const { node } of await wokenNodes(
+    const woken = await wokenNodes(
       reads,
       slug,
       pulls,
       new Set(
         open.map(nodeNumber).filter((pull): pull is number => pull !== null),
       ),
-    ))
-      open.push(node);
+    );
+    if (!woken.ok) return woken;
+    for (const { node } of woken.value) open.push(node);
     return ok({ ...base.value, open });
   };
   return {

@@ -295,7 +295,10 @@ export function repositoryQuery(
         rateLimit: { cost: 1, remaining: 4990 },
         repository: {
           pullRequest:
-            nodes.length === 0 ? null : { ...nodes[0], state: "OPEN" },
+            nodes.length === 0
+              ? null
+              : // As the fixture names the pull request's state, else open.
+                { ...nodes[0], state: nodes[0].state ?? "OPEN" },
         },
       },
     };
