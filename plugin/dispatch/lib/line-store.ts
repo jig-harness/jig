@@ -15,6 +15,7 @@ import { isRepoIconDataUrl } from "../../shared/repo-icon-url.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import { isSpan, isTime, isZone } from "../../shared/time-guards.ts";
+import { workerStateRoot } from "../../worker/types.ts";
 import { stateRoot } from "../receipts.ts";
 import type { LineSnapshot, StateAnswer } from "./dashboard-contract.ts";
 import {
@@ -26,6 +27,7 @@ import {
   NEED_FIELDS,
   nullOr,
 } from "./line-fields.ts";
+import { withWorkerSlots } from "./line-worker-slots.ts";
 import { readLocalView } from "./local-view-store.ts";
 import { hostTimeZone } from "./host-time.ts";
 import { readOnlyStateDb, SCHEMA_VERSION, stateDb } from "./state.ts";
@@ -439,6 +441,7 @@ export function readLine(
 export function stateAnswer(
   nowMs: number,
   root = stateRoot(),
+  workerRoot: string | null = root === stateRoot() ? workerStateRoot() : null,
 ): Outcome<StateAnswer, "line-unreadable"> {
   const line = readLine(root);
   if (!line.ok) return line;
@@ -447,13 +450,20 @@ export function stateAnswer(
     timeZone: line.value?.timeZone ?? hostTimeZone(),
     plugin: pluginVersion(),
     schema: SCHEMA_VERSION,
-    line: line.value === null ? null : displayUsage(line.value, nowMs),
+    line:
+      line.value === null
+        ? null
+        : displayAccounts(line.value, nowMs, workerRoot),
     ...localOf(root),
   });
 }
 
-/** Refresh the usage display when a stored snapshot is read between ticks. */
-function displayUsage(line: LineSnapshot, nowMs: number): LineSnapshot {
+/** Refresh usage status and local worker slots between ticks. */
+function displayAccounts(
+  line: LineSnapshot,
+  nowMs: number,
+  workerRoot: string | null,
+): LineSnapshot {
   const accounts = line.accounts.map((account) => {
     const usage = account.usage;
     if (!Array.isArray(usage?.windows)) return account;
@@ -464,7 +474,11 @@ function displayUsage(line: LineSnapshot, nowMs: number): LineSnapshot {
     );
     return { ...account, usage: { ...usage, windows } };
   });
-  return { ...line, accounts };
+  return {
+    ...line,
+    accounts:
+      workerRoot === null ? accounts : withWorkerSlots(accounts, workerRoot),
+  };
 }
 
 /** The local loop's view, `null` when there is none; one that does not read is `null` with why. */
