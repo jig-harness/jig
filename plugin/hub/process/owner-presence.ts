@@ -5,6 +5,7 @@
  */
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
+import { dropped } from "../../shared/dropped.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { classifyBunSqlite } from "./sqlite.ts";
 
@@ -41,8 +42,17 @@ export function ownerPresence(
   database: string,
 ): "online" | "stopped" | "unknown" {
   const checked = lock(database, 0);
-  if (!checked.ok)
-    return checked.failure.code === "busy" ? "online" : "unknown";
+  if (!checked.ok) {
+    if (checked.failure.code === "busy") return "online";
+    dropped(
+      checked.failure,
+      "an uncertain owner presence requires the full offline drain",
+    );
+    console.error(
+      `jig hub release-owner: ${checked.failure.reason}. Waiting the full offline drain.`,
+    );
+    return "unknown";
+  }
   checked.value();
   return "stopped";
 }

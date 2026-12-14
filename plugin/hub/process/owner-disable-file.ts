@@ -2,13 +2,14 @@ import {
   closeSync,
   fsyncSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { dropped } from "../../shared/dropped.ts";
 import { errnoCode } from "../../shared/errors.ts";
 import { tryFileLockSync } from "../../shared/file-lock.ts";
@@ -18,7 +19,7 @@ import type { OwnerDisable } from "../core/owner-operations.ts";
 import type { DisableRecordPort } from "../core/ports.ts";
 import { CONTAINER_SETTINGS } from "./settings.ts";
 
-/** Mount the settings directory read-only so atomic replacements are visible in the image. */
+/** Mount only the disable directory read-only so atomic replacements are visible in the image. */
 export const CONTAINER_DISABLE_PARENT = "/run/jig-hub/owner-records";
 export const CONTAINER_DISABLE_ENV = "JIG_HUB_DISABLE_FILE";
 
@@ -26,8 +27,31 @@ export function ownerDisablePath(settingsPath: string): string {
   return (
     (settingsPath === CONTAINER_SETTINGS
       ? process.env[CONTAINER_DISABLE_ENV]
-      : undefined) ?? `${settingsPath}.owner-disables.json`
+      : undefined) ?? join(`${settingsPath}.owner-records`, "disables.json")
   );
+}
+
+/** The host creates the mount before the container runtime can make it as root. */
+export function prepareOwnerDirectory(
+  path: string,
+): Outcome<void, "unavailable"> {
+  const parent = dirname(path);
+  const ready = attempt("unavailable", `cannot prepare ${parent}`, () => {
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    return lstatSync(parent);
+  });
+  if (!ready.ok) return ready;
+  const entry = ready.value;
+  if (
+    !entry.isDirectory() ||
+    (entry.mode & 0o077) !== 0 ||
+    (process.getuid !== undefined && entry.uid !== process.getuid())
+  )
+    return failed(
+      "unavailable",
+      `${parent} must be a private directory owned by the hub user`,
+    );
+  return ok(undefined);
 }
 
 function decode(raw: unknown): OwnerDisable[] | null {
@@ -139,6 +163,8 @@ export function disableRecordFile(path: string): DisableRecordPort {
           "aborted",
           "the unit stopped before writing the owner disable",
         );
+      const directory = prepareOwnerDirectory(path);
+      if (!directory.ok) return directory;
       const written = attempt(
         "unavailable",
         "cannot lock the owner disable file",

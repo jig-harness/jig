@@ -30,6 +30,7 @@ import { CONTAINER_SETTINGS, type HubSettings } from "./settings.ts";
 import {
   CONTAINER_DISABLE_ENV,
   CONTAINER_DISABLE_PARENT,
+  ownerDisablePath,
 } from "./owner-disable-file.ts";
 
 /** The container tools, in the order `jig install hub` prefers them. */
@@ -106,9 +107,10 @@ export function runCommand(
   version: string,
   identity: RunIdentity,
 ): string[] {
+  const disablePath = ownerDisablePath(settings.path);
   const mounts = [
     `${settings.path}:${CONTAINER_SETTINGS}:ro`,
-    `${dirname(settings.path)}:${CONTAINER_DISABLE_PARENT}:ro`,
+    `${dirname(disablePath)}:${CONTAINER_DISABLE_PARENT}:ro`,
     `${settings.database}:${settings.database}:rw`,
   ];
   // Read-only mounts keep credential paths the same inside and outside
@@ -150,7 +152,7 @@ export function runCommand(
     "--env",
     `HOME=${identity.home}`,
     "--env",
-    `${CONTAINER_DISABLE_ENV}=${join(CONTAINER_DISABLE_PARENT, basename(settings.path))}.owner-disables.json`,
+    `${CONTAINER_DISABLE_ENV}=${join(CONTAINER_DISABLE_PARENT, basename(disablePath))}`,
     ...(identity.jigHome === undefined
       ? []
       : ["--env", `JIG_HOME=${identity.jigHome}`]),

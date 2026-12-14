@@ -456,8 +456,10 @@ start after an upgrade from a release without claims records one too.
 
 The hub assigns the duties that should run once per repository with an
 [owner lease](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#owner-lease).
-Upgrade the enrolled dispatchers and let their earlier ticks finish before
-upgrading the hub. On a hub that advertises `owner-leases-v1`, the first
+Before enabling leases, enroll every dispatcher that can own the repository
+on the same hub. Set `owner: false` on any remaining standalone dispatcher
+for that repository. Upgrade the dispatchers first and let all earlier ticks
+finish, including those on former standalone owners, before upgrading the hub. On a hub that advertises `owner-leases-v1`, the first
 eligible host that reports `repositories[].owner: true` gets the lease.
 The host renews it through `hello` and `/v1/renew`. A new or restored hub
 waits out its 6-minute quarantine before granting a lease. An existing
@@ -474,6 +476,9 @@ After 30 minutes the tick raises a need on its receipt and dashboard.
 
 ### Transfer ownership to a machine file
 
+Run both release and undo on the hub host, outside the serving container.
+Use the same settings file as the serving process.
+
 1. As the hub's user, run `jig hub release-owner OWNER/REPOSITORY`. Pass
    `--settings` if the hub uses a custom settings file.
 2. Wait for the command to report completion. A serving hub revokes the
@@ -486,7 +491,7 @@ After 30 minutes the tick raises a need on its receipt and dashboard.
    starts owner effects after verifying that completed release with the
    hub. Earlier lease candidates stay paused.
 
-The disable lives in SQLite and in `<settings file>.owner-disables.json`
+The disable lives in SQLite and in `<settings file>.owner-records/disables.json`
 beside the hub settings. Keep that file in place when restoring a database.
 The hub takes the highest generation per repository from both stores.
 This keeps a release and its reversal effective across older backups.
@@ -1070,8 +1075,13 @@ again.
 
 ## Upgrading
 
-Upgrade the hub before its hosts: a host and its hub agree on the protocol
-by plugin version. As the hub's user, `jig upgrade` moves the plugin to the
+When first adopting [repository owner leases](#repository-owners), upgrade
+the dispatchers first and drain their earlier ticks before upgrading the
+hub. This prevents an older dispatcher from acting on its machine file
+while the hub grants a lease to another host.
+
+For other upgrades, upgrade the hub before its hosts. The host and hub
+agree on the protocol by plugin version. As the hub's user, `jig upgrade` moves the plugin to the
 new release; the resident job notices the new installed copy within a
 minute, stops and starts again on it, building the new release's image
 first when it runs in a container. Run `jig install hub --yes` again after
