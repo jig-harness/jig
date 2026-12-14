@@ -87,8 +87,8 @@ function validUsage(command: string, values: Values): command is Command {
   const rule = COMMANDS[command as Command] as
     | (typeof COMMANDS)[Command]
     | undefined;
+  if (rule === undefined) return false;
   return (
-    rule !== undefined &&
     rule.need.every((name) => values.has(name)) &&
     rule.forbid.every((name) => !values.has(name)) &&
     rule.valid(values)

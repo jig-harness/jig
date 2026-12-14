@@ -194,8 +194,8 @@ const MODE_VALUES: Record<string, { need: string[]; forbid: string[] }> = {
 /** The usage is valid for the one mode named. */
 function validUsage(mode: string, values: Map<string, string>): boolean {
   const rule = MODE_VALUES[mode];
+  if (rule === undefined) return false;
   return (
-    rule !== undefined &&
     rule.need.every((name) => values.has(name)) &&
     rule.forbid.every((name) => !values.has(name))
   );
