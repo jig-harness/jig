@@ -37,12 +37,14 @@ import {
   type ClaimAnswer,
   type ClaimCode,
   type ClaimSays,
+  current,
   HUB_HOLDER,
   isPickupTarget,
   isPullTarget,
   type LaunchDraft,
   type LaunchEnd,
   nextAttempt,
+  open,
   type ReadBackRule,
   type SharedClaim,
   type SharedOp,
@@ -51,7 +53,7 @@ import {
   type SharedTarget,
   sharedTargetName,
 } from "../../shared/records/shared.ts";
-import type { HubClaims, HubClaimTarget, HubLease } from "./claim-session.ts";
+import type { HubClaims, HubClaimTarget } from "./claim-session.ts";
 import {
   dropLease,
   fronts,
@@ -66,6 +68,8 @@ export interface HubFrontOptions {
   hub: HubClaims | null;
   /** The dispatcher's state root, where the lease book is kept. */
   root: string;
+  /** The hub this host enrolled with, as the machine file pins it: the lease book's key. */
+  fingerprint: string;
   /** Told of each hub call and fallback, for the caller's receipt. */
   record?: (op: SharedOp) => void;
   /** Whether the hub serves `repo` for this host (its `hello` answer); every repository when absent. */
@@ -142,14 +146,56 @@ function heldClaim(
   };
 }
 
+/** The attempt a replay of this host's own open launch goes on under, or `null` for any other launch. */
+function replayAttempt(
+  claims: readonly SharedClaim[],
+  draft: LaunchDraft,
+): number | null {
+  if (draft.record === null) return null;
+  const held = current(claims);
+  if (held === null || !held.says.ok || !open(held)) return null;
+  const says = held.says.value;
+  return says.record === draft.record && says.host === draft.host
+    ? says.attempt
+    : null;
+}
+
 /** `forge` with the hub's grant in front of each claim. */
 export function hubFronted(
   forge: SharedRecords,
   options: HubFrontOptions,
 ): SharedRecords {
-  const { hub, root } = options;
+  const { hub, root, fingerprint } = options;
   const note = (op: SharedOp) => options.record?.(op);
   const serves = options.serves ?? (() => true);
+  // The book is indexed once for the process, so a tick applying hundreds of
+  // claims reads it once rather than once per claim; this process's own
+  // keeps and drops refresh the index, and a wrapper's grant in another
+  // process is read at the next tick.
+  let indexed: HeldLease[] | null = null;
+  const book = (): HeldLease[] => (indexed ??= heldLeases(root, fingerprint));
+  const identity = (lease: HeldLease): string =>
+    JSON.stringify([
+      lease.repository.toLowerCase(),
+      lease.stage,
+      lease.pr ?? null,
+      lease.item ?? null,
+      lease.attempt,
+    ]);
+  const remember = (lease: HeldLease): void => {
+    keepLease(root, lease);
+    if (indexed !== null) {
+      const key = identity(lease);
+      indexed = [...indexed.filter((one) => identity(one) !== key), lease];
+    }
+  };
+  const forget = (lease: HeldLease): void => {
+    dropLease(root, lease);
+    if (indexed !== null) {
+      const key = identity(lease);
+      indexed = indexed.filter((one) => identity(one) !== key);
+    }
+  };
 
   /** The hub's target for a call, or `null` when this call goes to the forge alone. */
   function through(
@@ -171,7 +217,7 @@ export function hubFronted(
     stage: SharedStage | null,
     own: number,
   ): HeldLease | undefined {
-    return heldLeases(root).find((lease) => {
+    return book().find((lease) => {
       if (stage !== null && lease.stage !== stage) return false;
       const named = hubTarget(target, lease.stage);
       return (
@@ -194,7 +240,7 @@ export function hubFronted(
   ): Promise<void> {
     if (hub === null) return;
     if (!serves(lease.repository)) {
-      dropLease(root, lease);
+      forget(lease);
       return;
     }
     if (!hub.reachable()) {
@@ -202,7 +248,7 @@ export function hubFronted(
       return;
     }
     const ended = await hub.end(lease, endOf(end));
-    if (ended.kind !== "unreachable") dropLease(root, lease);
+    if (ended.kind !== "unreachable") forget(lease);
     note({
       op,
       target: sharedTargetName(target),
@@ -214,7 +260,9 @@ export function hubFronted(
   /**
    * The attempt a drive's forge claim will take, which the hub is asked for
    * at the least: a replay is restored only where the forge's claim names
-   * the host at the attempt the hub granted. Absent for a follow-up (always
+   * the host at the attempt the hub granted. A replay of this host's own
+   * open launch goes on under the attempt the forge's claim already names;
+   * any other launch claims the next one. Absent for a follow-up (always
    * attempt 1) and a pickup, and when the claims do not read.
    */
   async function forgeAttempt(
@@ -223,7 +271,8 @@ export function hubFronted(
   ): Promise<number | undefined> {
     if (draft.stage !== "drive") return undefined;
     const listed = await (options.list ?? forge.list)(target, "drive");
-    return listed.ok ? nextAttempt(listed.value) : undefined;
+    if (!listed.ok) return undefined;
+    return replayAttempt(listed.value, draft) ?? nextAttempt(listed.value);
   }
 
   /**
@@ -234,12 +283,12 @@ export function hubFronted(
     target: SharedTarget,
     draft: LaunchDraft,
     rule: ReadBackRule | undefined,
-    lease: HubLease,
+    lease: HeldLease,
     name: string,
   ): Promise<Outcome<ClaimAnswer, ClaimCode>> {
     const answer = await forge.claim(target, draft, rule);
     if (answer.ok && answer.value.kind === "holds") {
-      keepLease(root, {
+      remember({
         ...lease,
         record: draft.record,
         own: draft.stage === "pickup" ? null : answer.value.id,
@@ -257,29 +306,92 @@ export function hubFronted(
     return answer;
   }
 
-  /** Forget `lease` and end its grant. */
+  /**
+   * End `lease`'s grant, retaining the entry until the hub answers
+   * terminally: an unreachable hub leaves it for the next tick to end, so no
+   * live grant is left with no record.
+   */
   async function endGrant(
-    lease: HubLease,
+    lease: HeldLease,
     end: Record<string, unknown>,
     name: string,
   ): Promise<void> {
-    dropLease(root, lease);
-    if (hub === null) return;
+    if (hub === null) {
+      forget(lease);
+      return;
+    }
     const ended = await hub.end(lease, end);
-    note({
-      op: "end",
-      target: name,
-      ok: ended.kind !== "unreachable",
-      via: ended.kind === "unreachable" ? "fallback" : "hub",
-    });
+    if (ended.kind === "unreachable") {
+      note({ op: "end", target: name, ok: false, via: "fallback" });
+      return;
+    }
+    forget(lease);
+    note({ op: "end", target: name, ok: true, via: "hub" });
+  }
+
+  /**
+   * Take the hub's grant for `target` and write the forge's claim behind
+   * it. The reservation is kept before the hub commits the grant, so a lost
+   * answer, a thrown forge call or a crash leaves a record the next tick can
+   * reconcile; it is updated or forgotten once the answer is terminal.
+   */
+  async function acquire(
+    target: SharedTarget,
+    draft: LaunchDraft,
+    rule: ReadBackRule | undefined,
+    named: HubClaimTarget,
+    name: string,
+  ): Promise<Outcome<ClaimAnswer, ClaimCode>> {
+    if (hub === null) return forge.claim(target, draft, rule);
+    const asked = await forgeAttempt(target, draft);
+    const pending: HeldLease = {
+      ...named,
+      attempt: asked ?? 1,
+      record: draft.record,
+      own: null,
+      at: currentMs(),
+      hub: fingerprint,
+    };
+    remember(pending);
+    const grant = await hub.grant(named, launchOf(draft), asked);
+    if (grant.kind === "unreachable") {
+      // The reservation is kept for the next `hello` to replay; the forge
+      // claim is the fence meanwhile.
+      note({ op: "claim", target: name, ok: true, via: "fallback" });
+      return forge.claim(target, draft, rule);
+    }
+    note({ op: "claim", target: name, ok: true, via: "hub" });
+    if (grant.kind === "held") {
+      forget(pending);
+      return ok({
+        kind: "held",
+        by: heldClaim(draft.stage, draft, grant.host, grant.attempt),
+      });
+    }
+    if (grant.kind === "refused") {
+      forget(pending);
+      return failed(
+        "not-posted",
+        `the hub grants no claim on ${name} (${grant.code}): ${grant.reason}`,
+      );
+    }
+    return fenced(
+      target,
+      draft,
+      rule,
+      { ...pending, attempt: grant.attempt },
+      name,
+    );
   }
 
   /**
    * A claim on a target this host already holds a grant for. A replay of
-   * the same launch goes on under that grant. Another launch leaves it as
-   * it is unless the forge awards the new launch, which supersedes the one
-   * the grant was for: the grant is then ended and taken again at the
-   * forge's attempt, so a replay after an outage can be backed.
+   * the same launch goes on under that grant, revalidated with the hub
+   * first: a delayed tick or probe lets the lease lapse and another host
+   * take the target, and the file alone is no proof. Another launch leaves
+   * it as it is unless the forge awards the new launch, which supersedes
+   * the one the grant was for: the grant is then ended and taken again at
+   * the forge's attempt, so a replay after an outage can be backed.
    */
   async function reused(
     target: SharedTarget,
@@ -288,20 +400,34 @@ export function hubFronted(
     kept: HeldLease,
     name: string,
   ): Promise<Outcome<ClaimAnswer, ClaimCode>> {
-    if (kept.record === draft.record)
-      return fenced(target, draft, rule, kept, name);
+    if (kept.record === draft.record) {
+      if (hub === null) return forge.claim(target, draft, rule);
+      const seen = await hub.check(kept);
+      if (seen.kind === "held") return fenced(target, draft, rule, kept, name);
+      if (seen.kind === "unreachable") {
+        note({ op: "claim", target: name, ok: true, via: "fallback" });
+        return forge.claim(target, draft, rule);
+      }
+      // The hub no longer holds the target for this host: take it again as
+      // any other launch, and let the hub refuse it if another host has it.
+      forget(kept);
+      const named = hubTarget(target, draft.stage);
+      if (named === null) return forge.claim(target, draft, rule);
+      return acquire(target, draft, rule, named, name);
+    }
     const answer = await forge.claim(target, draft, rule);
     if (!answer.ok || answer.value.kind !== "holds" || hub === null)
       return answer;
     await endGrant(kept, { state: "died", reason: "superseded" }, name);
     const grant = await hub.grant(kept, launchOf(draft), answer.value.attempt);
     if (grant.kind === "granted")
-      keepLease(root, {
+      remember({
         ...kept,
         attempt: grant.attempt,
         record: draft.record,
         own: draft.stage === "pickup" ? null : answer.value.id,
         at: currentMs(),
+        hub: fingerprint,
       });
     return answer;
   }
@@ -321,37 +447,11 @@ export function hubFronted(
       // The hub refuses a new grant while any claim on the target is live,
       // its own host's too: a launch replayed under a grant this host still
       // holds goes on under that grant.
-      const kept = heldLeases(root).find(
+      const kept = book().find(
         (lease) => lease.stage === draft.stage && fronts(lease, named, null),
       );
       if (kept !== undefined) return reused(target, draft, rule, kept, name);
-      const grant = await hub.grant(
-        named,
-        launchOf(draft),
-        await forgeAttempt(target, draft),
-      );
-      if (grant.kind === "unreachable") {
-        note({ op: "claim", target: name, ok: true, via: "fallback" });
-        return forge.claim(target, draft, rule);
-      }
-      note({ op: "claim", target: name, ok: true, via: "hub" });
-      if (grant.kind === "held")
-        return ok({
-          kind: "held",
-          by: heldClaim(draft.stage, draft, grant.host, grant.attempt),
-        });
-      if (grant.kind === "refused")
-        return failed(
-          "not-posted",
-          `the hub grants no claim on ${name} (${grant.code}): ${grant.reason}`,
-        );
-      return fenced(
-        target,
-        draft,
-        rule,
-        { ...named, attempt: grant.attempt },
-        name,
-      );
+      return acquire(target, draft, rule, named, name);
     },
 
     async check(target, stage, own) {
@@ -372,6 +472,9 @@ export function hubFronted(
 
     async end(target, stage, own, ended, host) {
       const answer = await forge.end(target, stage, own, ended, host);
+      // The hub grant is settled only once the forge's own claim has ended:
+      // the forge is the fence, so a failed write leaves the grant in place.
+      if (!answer.ok) return answer;
       const lease = leaseOf(target, stage, own);
       if (lease !== undefined) await settle(lease, ended, "end", target);
       return answer;
@@ -379,6 +482,7 @@ export function hubFronted(
 
     async release(target, own, within) {
       const answer = await forge.release(target, own, within);
+      if (!answer.ok) return answer;
       const lease = leaseOf(target, null, own);
       if (lease !== undefined)
         await settle(lease, "released", "release", target);

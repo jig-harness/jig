@@ -56,6 +56,18 @@ export function failureFields(err: unknown): Fields {
   return fields;
 }
 
+/** A failure as one line: its message, or `an unknown failure` when it has no text form. */
+export function failureText(err: unknown): string {
+  let message: string;
+  try {
+    message = err instanceof Error ? String(err.message) : String(err);
+  } catch {
+    // A value with no text form (a null-prototype object, a throwing toString) is still a failure to report.
+    message = "";
+  }
+  return message.split("\n")[0]?.trim() || "an unknown failure";
+}
+
 /**
  * Drop `err` deliberately: `reason` says why carrying on is right. Written at
  * debug level as the boundary reports a failure: the error, its causes and a

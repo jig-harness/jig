@@ -74,7 +74,10 @@ describe("the hub claim session", () => {
     expect((await claims.end({ ...drive, attempt: 1 }, {})).kind).toBe(
       "unreachable",
     );
-    expect(await claims.renew([{ ...drive, attempt: 1 }])).toBeNull();
+    expect(await claims.renew([{ ...drive, attempt: 1 }])).toEqual({
+      results: [],
+      unreachable: expect.any(String),
+    });
     expect(hub.calls).toHaveLength(1);
     expect(spent.spent()).toBeGreaterThanOrEqual(CLAIM_CALL_MS);
   });
@@ -103,13 +106,14 @@ describe("the hub claim session", () => {
       pr: n === 0 ? 7 : 1000 + n,
       attempt: 1,
     }));
-    const results = await claims.renew(leases);
+    const answer = await claims.renew(leases);
     expect(hub.calls.filter((c) => c.startsWith("renew"))).toEqual([
       `renew ${RENEW_BATCH}`,
       "renew 1",
     ]);
-    expect(results?.[0]).toBe("renewed");
-    expect(results?.[1]).toBe("lost");
+    expect(answer.results[0]).toBe("renewed");
+    expect(answer.results[1]).toBe("lost");
+    expect(answer.unreachable).toBeUndefined();
   });
 
   test("a check reads held or lost, and an end of a claim not held is an answer", async () => {

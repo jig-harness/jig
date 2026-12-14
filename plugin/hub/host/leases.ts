@@ -33,17 +33,28 @@ export interface HeldLease extends HubLease {
   readonly own: number | null;
   /** When it was kept (epoch milliseconds): a launch whose record is not yet written is given time before its grant is ended. */
   readonly at: number;
+  /** The hub this host enrolled with when it took the grant (its pinned fingerprint): a re-enrollment keeps the previous hub's grants apart. */
+  readonly hub?: string;
+  /** A recovery cycle has not replayed it yet: the tick keeps it out of a renewal until a `hello` answers it. */
+  readonly replayDue?: boolean;
 }
 
 const STAGES: readonly SharedStage[] = ["drive", "followup", "pickup"];
 
-/** Where the leases are kept under the dispatcher's state root. */
+/**
+ * Where the leases are kept under the dispatcher's state root. The root is
+ * this host's own, one per dispatcher database, so it already keeps one
+ * enrollment's grants apart from another's; the pinned hub is part of each
+ * lease so a host that re-enrolls with another hub never reads this hub's
+ * grants as its own, nor drops them.
+ */
 function leasesDir(root: string): string {
   return join(root, "hub", "leases");
 }
 
-function fileOf(root: string, lease: HubLease): string {
+function fileOf(root: string, lease: HeldLease): string {
   const key = JSON.stringify([
+    lease.hub ?? null,
     lease.repository.toLowerCase(),
     lease.stage,
     lease.pr ?? null,
@@ -76,7 +87,7 @@ export function keepLease(root: string, lease: HeldLease): void {
 }
 
 /** Forget `lease`. */
-export function dropLease(root: string, lease: HubLease): void {
+export function dropLease(root: string, lease: HeldLease): void {
   try {
     rmSync(fileOf(root, lease), { force: true });
   } catch (error) {
@@ -87,50 +98,67 @@ export function dropLease(root: string, lease: HubLease): void {
   }
 }
 
-function readLease(value: unknown): HeldLease | null {
-  if (!isMapping(value)) return null;
-  const { repository, stage, pr, item, attempt, record, own } = value;
-  const at =
-    typeof value.at === "number" && Number.isSafeInteger(value.at)
-      ? value.at
-      : 0;
+/** Keep `lease` for a recovery cycle no `hello` has replayed yet. */
+export function keepReplayDue(root: string, lease: HeldLease): void {
+  keepLease(root, { ...lease, replayDue: true });
+}
+
+/** Mark `lease` as one a `hello` answered, so a renewal may settle it. */
+export function markReplayed(root: string, lease: HeldLease): void {
+  if (lease.replayDue !== true) return;
+  const { replayDue: _answered, ...rest } = lease;
+  keepLease(root, rest);
+}
+
+/** The target a lease file names, with its attempt; null where it does not read. */
+function readTarget(value: Record<string, unknown>): HubLease | null {
+  const { repository, stage, pr, item, attempt } = value;
   if (
     typeof repository !== "string" ||
     !(STAGES as readonly unknown[]).includes(stage) ||
     typeof attempt !== "number" ||
     !Number.isSafeInteger(attempt) ||
-    attempt < 1 ||
-    (record !== null && typeof record !== "string") ||
-    (own !== null && (typeof own !== "number" || !Number.isSafeInteger(own)))
+    attempt < 1
   )
     return null;
-  if (stage === "pickup") {
-    if (typeof item !== "string" || item === "") return null;
-    return {
-      repository,
-      stage,
-      item,
-      attempt,
-      record: record as string | null,
-      own: own as number | null,
-      at,
-    };
-  }
-  if (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr < 1)
+  if (stage === "pickup")
+    return typeof item === "string" && item !== ""
+      ? { repository, stage: "pickup", item, attempt }
+      : null;
+  return typeof pr === "number" && Number.isSafeInteger(pr) && pr >= 1
+    ? { repository, stage: stage as SharedStage, pr, attempt }
+    : null;
+}
+
+function readLease(value: unknown): HeldLease | null {
+  if (!isMapping(value)) return null;
+  const target = readTarget(value);
+  if (target === null) return null;
+  const { record, own } = value;
+  if (
+    (record !== null && typeof record !== "string") ||
+    (own !== null && (typeof own !== "number" || !Number.isSafeInteger(own))) ||
+    (value.hub !== undefined && typeof value.hub !== "string")
+  )
     return null;
+  const at =
+    typeof value.at === "number" && Number.isSafeInteger(value.at)
+      ? value.at
+      : 0;
+  const hub = typeof value.hub === "string" ? value.hub : undefined;
+  const replayDue = value.replayDue === true ? true : undefined;
   return {
-    repository,
-    stage: stage as SharedStage,
-    pr,
-    attempt,
+    ...target,
     record: record as string | null,
     own: own as number | null,
     at,
+    ...(hub === undefined ? {} : { hub }),
+    ...(replayDue === undefined ? {} : { replayDue }),
   };
 }
 
-/** Every lease this host keeps, in no particular order. */
-export function heldLeases(root: string): HeldLease[] {
+/** Every lease this host keeps, in no particular order; only `hub`'s, where named. */
+export function heldLeases(root: string, hub?: string): HeldLease[] {
   let names: string[];
   try {
     names = readdirSync(leasesDir(root));
@@ -145,7 +173,11 @@ export function heldLeases(root: string): HeldLease[] {
       const lease = readLease(
         JSON.parse(readFileSync(join(leasesDir(root), name), "utf8")),
       );
-      if (lease !== null) leases.push(lease);
+      if (lease === null) continue;
+      // Another enrollment's grant is never this hub's: it is kept until
+      // that enrollment is lived with again.
+      if (hub !== undefined && lease.hub !== hub) continue;
+      leases.push(lease);
     } catch (error) {
       swallow(error, "an unreadable hub lease file is skipped");
     }

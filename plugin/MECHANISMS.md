@@ -615,9 +615,12 @@ development and shipped as a version.
   key through the hub before its workspace opens
   (`dispatch/lib/pickup-claims.ts`). The grants the host holds are kept in
   its state directory (`hub/host/leases.ts`); each tick ends those of
-  launches that have ended and renews the rest in one `renew`, as does each
+  launches that have ended and renews the rest in one `renew` per 500 grants, as
+  does each
   change-probe cycle (`hub/host/renew.ts`), and the first `hello` after an
-  outage replays them. Each claim call is an ordinary hub call
+  outage replays them, 100 per `hello` and the rest in later cycles (a pickup's
+grant is renewed but never replayed: its tracker claim names no host the hub
+can attribute). Each claim call is an ordinary hub call
   (`hub/host/claim-session.ts`): 2 seconds, within the tick's 10-second
   budget, and the first that fails, times out or meets the hub's quarantine
   sends the rest of the tick to the forge alone, recorded as a fallback on

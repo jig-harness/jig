@@ -31,6 +31,8 @@ export interface FakeHub {
   mode: "up" | "down" | "quarantine" | "slots-full" | "late";
   /** The timeouts the calls were made with. */
   timeouts: number[];
+  /** One ordered trace over this fake and the forge's, when the test shares it. */
+  trace?: string[];
 }
 
 function keyOf(body: Record<string, unknown>): string {
@@ -52,9 +54,10 @@ export function fakeHub(host = "this-host"): FakeHub {
       const leases = Array.isArray(body.leases)
         ? (body.leases as Record<string, unknown>[])
         : [];
-      calls.push(
-        call === "renew" ? `renew ${leases.length}` : `${call} ${keyOf(body)}`,
-      );
+      const named =
+        call === "renew" ? `renew ${leases.length}` : `${call} ${keyOf(body)}`;
+      calls.push(named);
+      hub.trace?.push(`hub:${named}`);
       if (hub.mode === "down")
         return { ok: false, code: "unreachable", reason: "no answer" };
       if (hub.mode === "late") {
@@ -103,7 +106,12 @@ export function fakeHub(host = "this-host"): FakeHub {
       }
       if (call === "end") {
         const row = rows.get(keyOf(body));
-        if (row === undefined || row.ended || row.host !== host)
+        if (
+          row === undefined ||
+          row.ended ||
+          row.host !== host ||
+          row.attempt !== body.attempt
+        )
           return {
             ok: false,
             code: "invalid",
@@ -145,6 +153,8 @@ export interface FakeForge {
   calls: string[];
   /** The forge's answer to the next claims. */
   answer: Outcome<ClaimAnswer, ClaimCode>;
+  /** One ordered trace over this fake and the hub's, when the test shares it. */
+  trace?: string[];
 }
 
 /** A fake forge whose claims hold as comment 101 unless told otherwise. */
@@ -165,6 +175,7 @@ export function fakeForge(): FakeForge {
       budget: async () => ok({ remaining: 1, limit: 1, resetAt: "" }),
       claim: async (target, draft) => {
         calls.push(`claim ${draft.stage}`);
+        forge.trace?.push(`forge:claim ${draft.stage}`);
         // The forge medium writes nothing for a pickup and grants it.
         if (isPickupTarget(target))
           return ok({ kind: "holds", id: 0, attempt: 1 });
@@ -172,14 +183,17 @@ export function fakeForge(): FakeForge {
       },
       check: async (_target, stage, own) => {
         calls.push(`check ${stage} ${own}`);
+        forge.trace?.push(`forge:check ${stage} ${own}`);
         return ok({ verdict: "holds", own: null, winner: null, reason: "" });
       },
       end: async (_target, stage, own) => {
         calls.push(`end ${stage} ${own}`);
+        forge.trace?.push(`forge:end ${stage} ${own}`);
         return ok(undefined);
       },
       release: async (_target, own) => {
         calls.push(`release ${own}`);
+        forge.trace?.push(`forge:release ${own}`);
         return ok(undefined);
       },
     },

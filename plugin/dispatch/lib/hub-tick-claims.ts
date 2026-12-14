@@ -12,12 +12,15 @@ import {
   hubClaims,
 } from "../../hub/host/claim-session.ts";
 import {
+  type AnsweredClaim,
   type RecordJudge,
   type RecordState,
   type RenewSummary,
   renewHeld,
   replayed,
+  settleReplay,
 } from "../../hub/host/renew.ts";
+import { heldLeases, keepReplayDue } from "../../hub/host/leases.ts";
 import { log } from "../../shared/log.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { TickReceipt } from "../receipts.ts";
@@ -28,6 +31,8 @@ import type { MachineConfig, MachineHub } from "./machine-config.ts";
 export interface TickClaims {
   claims: HubClaims;
   root: string;
+  /** The hub this host enrolled with (the pinned fingerprint), which keys its lease book. */
+  fingerprint: string;
   /** Whether the hub serves `repo` for this host, as `hello` answered. */
   serves(repo: string): boolean;
 }
@@ -70,15 +75,31 @@ export function helloClaims(
   root: string,
   returning: boolean,
   launches: readonly ReadRecord[],
+  applying = true,
 ): { fields: Record<string, unknown>; judge: RecordJudge | null } {
-  if (machine.sharedRecords !== "hub") return { fields: {}, judge: null };
+  if (machine.sharedRecords !== "hub" || machine.hub === undefined)
+    return { fields: {}, judge: null };
   const judge = recordJudge(launches, machine.unclaimedAfterMs);
-  const replay = returning ? replayed(root, judge) : [];
+  // A preview declares no slots and replays nothing: both are writes.
+  if (!applying) return { fields: {}, judge };
+  const fingerprint = machine.hub.fingerprint;
+  // A recovery cycle an earlier `hello` did not answer, or whose hub lost
+  // its state, replays the rest of the book after the first one.
+  const due = heldLeases(root, fingerprint).some(
+    (lease) => lease.replayDue === true,
+  );
+  const replay =
+    returning || due
+      ? replayed(root, judge, fingerprint)
+      : { claims: [], unsent: [] };
+  // The candidates beyond this cycle's page are kept out of the renewal
+  // until a `hello` answers them, so no reply is answered lost unseen.
+  for (const lease of replay.unsent) keepReplayDue(root, lease);
   return {
     judge,
     fields: {
       slots: freeSlots(machine),
-      ...(replay.length === 0 ? {} : { claims: replay }),
+      ...(replay.claims.length === 0 ? {} : { claims: replay.claims }),
     },
   };
 }
@@ -90,13 +111,22 @@ export function helloClaims(
  */
 export async function startClaims(
   asked: ReturnType<typeof helloClaims>,
-  hello: { capabilities: string[]; repositories: string[] },
+  hello: {
+    capabilities: string[];
+    repositories: string[];
+    /** Whether the hub knew this host's incarnation: a hub that lost its state replays the rest of the book. */
+    knownIncarnation: boolean;
+    /** What it made of each claim this `hello` replayed. */
+    claims?: readonly AnsweredClaim[];
+  },
   session: {
     target: MachineHub;
     credential: string;
     root: string;
     budget: HubCallBudget;
     stop: (code: string) => void;
+    /** The tick's bound signal, which ends the session's calls with the tick. */
+    signal?: AbortSignal | undefined;
   },
 ): Promise<{ claims?: TickClaims; renewal?: RenewSummary }> {
   const judge = asked.judge;
@@ -110,17 +140,36 @@ export async function startClaims(
         "the hub's claims did not answer, so this tick claims on the forge and the tracker alone",
         { code, reason },
       );
-      session.stop(code);
+      // A spent budget stops this session's claims, not the hub: the next
+      // tick's own budget asks it again.
+      if (code !== "tick-budget") session.stop(code);
     },
+    session.signal,
   );
   const served = new Set(hello.repositories.map((repo) => repo.toLowerCase()));
+  // Settle the claims the `hello` answered first: a claim it did not settle
+  // is kept out of the renewal, and a hub that lost its state leaves the
+  // rest of the book for a later cycle rather than at this renewal's mercy.
+  settleReplay(
+    session.root,
+    hello.knownIncarnation,
+    hello.claims ?? [],
+    session.target.fingerprint,
+  );
+  const renewal = await renewHeld(
+    claims,
+    session.root,
+    judge,
+    session.target.fingerprint,
+  );
   return {
     claims: {
       claims,
       root: session.root,
+      fingerprint: session.target.fingerprint,
       serves: (repo) => served.has(repo.toLowerCase()),
     },
-    renewal: await renewHeld(claims, session.root, judge),
+    renewal,
   };
 }
 

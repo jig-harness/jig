@@ -3289,6 +3289,11 @@ make, use the entry's term instead.
   cursor that expired, or a subscription the cursor did not cover yet. The
   subscriber treats each target named as moved in every kind once and reads
   it, then carries on from the fresh cursor.
+- **Work key** — the tracker item a pickup's shared record is scoped to: its
+  identifier as the tracker's repository names it (`ENG-42`, `#3216`, `PROJ-12`),
+  never a launch record's id or a pull request's own key or comment id, which a
+  *hub claim* on a drive's launch or a follow-up's marker names instead. See
+  [RECORDS.md](plugin/RECORDS.md).
 - <a id="hub-claim"></a>**Hub claim** — what a *hub* grants one enrolled
   host before it launches a stage (a pull request's drive or follow-up, a
   tracker item's pickup) of one target, in front of the forge's and the

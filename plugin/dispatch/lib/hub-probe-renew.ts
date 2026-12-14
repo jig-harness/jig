@@ -30,7 +30,8 @@ export async function renewFromProbe(
   root: string = stateRoot(),
 ): Promise<RenewSummary | null> {
   if (machine.sharedRecords !== "hub" || machine.hub === undefined) return null;
-  if (heldLeases(root).length === 0) return null;
+  const fingerprint = machine.hub.fingerprint;
+  if (heldLeases(root, fingerprint).length === 0) return null;
   const credentials = readHubCredentials();
   const unusable = !credentials.ok
     ? `the hub credential does not read: ${credentials.failure.reason}`
@@ -57,5 +58,5 @@ export async function renewFromProbe(
       },
     },
   );
-  return renewHeld(session, root);
+  return renewHeld(session, root, undefined, fingerprint);
 }

@@ -78,7 +78,7 @@ const held = writeHubCredentials({
 }, join(stateRoot(), "hub", "credentials.json"));
 if (!held.ok) throw new Error(held.failure.reason);
 const lease = (pr, record) => keepLease(stateRoot(), {
-  repository: "acme/web", stage: "drive", pr, attempt: 1, record, own: 100 + pr, at: ${currentMs()},
+  repository: "acme/web", stage: "drive", pr, attempt: 1, record, own: 100 + pr, at: ${currentMs()}, hub: fingerprint,
 });
 lease(7, "running");
 lease(8, "finished");

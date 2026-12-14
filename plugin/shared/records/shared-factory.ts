@@ -28,6 +28,8 @@ export interface SharedHubSession {
   claims: HubClaims;
   /** The dispatcher's state root, where the host keeps the leases it holds. */
   root: string;
+  /** The hub this host enrolled with (the pinned fingerprint), which keys its lease book. */
+  fingerprint: string;
   /** Whether the hub serves `repo` for this host. */
   serves?: (repo: string) => boolean;
   /** The claims a listing the caller already read holds, for the attempt a drive asks the hub for; the forge's own read when absent. */
@@ -89,6 +91,7 @@ function buildSharedRecords(
       return hubFronted(forge, {
         hub: options.hub.claims,
         root: options.hub.root,
+        fingerprint: options.hub.fingerprint,
         ...(options.record === undefined ? {} : { record: options.record }),
         ...(options.hub.serves === undefined
           ? {}

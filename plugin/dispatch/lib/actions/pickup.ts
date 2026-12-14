@@ -465,19 +465,31 @@ async function launchOne(
   const slots = admitted.slots;
   const id = newRecordId();
   const named = dispatched("pickup", action.target, id);
-  const opened = await claimedThenOpened(ctx, action, id, slots, () =>
-    openedFor(
-      state,
-      action,
-      slots,
-      workspaceFor(state, repo, ctx, before.issue, named),
-    ),
+  // Every member of the batch is reserved: the hub keys each pickup grant
+  // to one item, so a second host cannot take a member of this batch.
+  const claimed = await claimedThenOpened(
+    ctx,
+    action,
+    id,
+    reservedItems(action, batch),
+    slots,
+    () =>
+      openedFor(
+        state,
+        action,
+        slots,
+        workspaceFor(state, repo, ctx, before.issue, named),
+      ),
   );
+  const opened = claimed.opened;
   if ("outcome" in opened) return opened.outcome;
   const { workspace } = opened;
-  // A wait after the open still names the checkout it detached.
-  const waitsAfterOpen = (why: string) =>
-    leftBehind(waits(action, why, slots.account.name), opened.detached);
+  // A wait after the open still names the checkout it detached, and the
+  // reservation is released: nothing was launched under it.
+  const waitsAfterOpen = async (why: string) => {
+    await claimed.release();
+    return leftBehind(waits(action, why, slots.account.name), opened.detached);
+  };
   const busy = await leftBehindBusy(
     state,
     repo,
@@ -784,24 +796,49 @@ export async function retryClaimChanged(
   }
 }
 
+/** The items a pickup reserves: its own target and each batch member's. */
+function reservedItems(
+  action: Action,
+  batch: readonly { key: string }[] | undefined,
+): string[] {
+  return batch === undefined
+    ? [action.target]
+    : [action.target, ...batch.map((member) => member.key)];
+}
+
 /**
- * The pickup's workspace, opened once the hub claim on its item's work key
- * holds (`ctx.claimPickup`, for a repository more than one host
+ * The pickup's workspace, opened once the hub claims on its items' work
+ * keys hold (`ctx.claimPickup`, for a repository more than one host
  * dispatches); another host's claim makes the launch wait, before anything
- * is opened.
+ * is opened, and the reservation is released when nothing is launched.
  */
 async function claimedThenOpened(
   ctx: PickupContext,
   action: Action,
   id: string,
+  items: readonly string[],
   slots: Parameters<typeof openedFor>[2],
   open: () => ReturnType<typeof openedFor>,
-): ReturnType<typeof openedFor> {
-  if (ctx.claimPickup === undefined) return open();
-  const held = await ctx.claimPickup(action.target, id);
-  return held === null
-    ? open()
-    : { outcome: waits(action, held, slots.account.name) };
+): Promise<{
+  opened: Awaited<ReturnType<typeof openedFor>>;
+  release: () => Promise<void>;
+}> {
+  const none = async () => undefined;
+  if (ctx.claimPickup === undefined)
+    return { opened: await open(), release: none };
+  const held = await ctx.claimPickup(items, id);
+  if (held.wait !== null)
+    return {
+      opened: { outcome: waits(action, held.wait, slots.account.name) },
+      release: none,
+    };
+  const opened = await open();
+  // Nothing was launched under the claim: release it before the wait.
+  if ("outcome" in opened) {
+    await held.release();
+    return { opened, release: none };
+  }
+  return { opened, release: held.release };
 }
 
 /** `--apply` for one repository's pickups. */

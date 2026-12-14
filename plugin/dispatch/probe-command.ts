@@ -501,6 +501,9 @@ async function hubProbeMain(
   deps: Partial<HubProbeDeps>,
 ): Promise<number | null> {
   if (!hubProbeEnabled(options, machine)) return null;
+  // The lease renewal is its own bounded call, so it neither waits for the
+  // feed's answer nor for a wake a long tick holds.
+  const renewal = options.apply ? await renewFromProbe(machine) : null;
   const report = await probeHub(
     machine,
     options.apply,
@@ -519,12 +522,10 @@ async function hubProbeMain(
     );
     for (const line of keptLines(report))
       console.error(`jig dispatch probe: ${line.trim()}`);
+    if (renewal !== null)
+      console.error(`jig dispatch probe: ${renewalLine(renewal)}`);
     return null;
   }
-  const renewal =
-    options.apply && report.status === "probed"
-      ? await renewFromProbe(machine)
-      : null;
   const shown = renewal === null ? report : { ...report, claims: renewal };
   console.log(options.json ? formatJson(shown) : formatHubProbe(shown));
   return report.status === "probed" && report.unkept !== undefined

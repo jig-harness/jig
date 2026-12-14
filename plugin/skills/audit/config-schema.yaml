@@ -61,6 +61,12 @@ version: 1
 # Fields of the separate dispatcher machine file. These are never read
 # from the repository configuration above.
 machine_fields:
+  records.shared:
+    type: enum
+    values: [forge, hub]
+    default: forge
+    read_by: [dispatch, hub]
+    since: next
   records.pickup_claims:
     type: list
     items: { type: string, pattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" }

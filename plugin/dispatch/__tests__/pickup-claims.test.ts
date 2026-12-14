@@ -55,7 +55,9 @@ describe("a pickup's hub claim", () => {
       sharedRecords: "hub",
       pickupClaims: ["acme/web"],
     });
-    expect(await claim?.("ENG-42", "20261214T000000Z-aaaaaaaa")).toBeNull();
+    expect(
+      (await claim?.(["ENG-42"], "20261214T000000Z-aaaaaaaa"))?.wait,
+    ).toBeNull();
     expect(claims[0]?.target).toEqual({ repo: "Acme/Web", item: "ENG-42" });
     expect(claims[0]?.draft).toMatchObject({
       stage: "pickup",
@@ -95,12 +97,11 @@ describe("a pickup's hub claim", () => {
       }),
     );
     const opted = { sharedRecords: "hub" as const, pickupClaims: ["acme/web"] };
-    expect(await pickupClaimer(held.shared, opted)?.("ENG-42", "r")).toBe(
-      "host other-host holds the item's pickup",
-    );
+    const waiting = await pickupClaimer(held.shared, opted)?.(["ENG-42"], "r");
+    expect(waiting?.wait).toBe("host other-host holds item ENG-42's pickup");
     const refused = context(failed("not-posted", "slots-full"));
-    expect(await pickupClaimer(refused.shared, opted)?.("ENG-42", "r")).toBe(
-      "the item's pickup could not be claimed: slots-full",
-    );
+    expect(
+      (await pickupClaimer(refused.shared, opted)?.(["ENG-42"], "r"))?.wait,
+    ).toBe("item ENG-42: the item's pickup could not be claimed: slots-full");
   });
 });

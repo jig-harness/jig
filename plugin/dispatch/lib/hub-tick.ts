@@ -43,10 +43,18 @@ import {
   keepFallbackCounts,
   useFallbackCounts,
 } from "./hub-budget-counts.ts";
-import { helloClaims, noteRenewal, startClaims } from "./hub-tick-claims.ts";
+import {
+  helloClaims,
+  noteRenewal,
+  startClaims,
+  type TickClaims,
+} from "./hub-tick-claims.ts";
+import type { AnsweredClaim, RenewSummary } from "../../hub/host/renew.ts";
+import type { SharedStage } from "../../shared/records/shared.ts";
 import type { ReadRecord } from "./launches.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
+import type { MachineHub as ImportedMachineHub } from "./machine-config.ts";
 
 const CALL_MS = 2_000;
 const TICK_MS = 10_000;
@@ -73,6 +81,8 @@ interface Hello {
   capabilities: string[];
   /** How many enrolled hosts share each service's budget; `null` from a hub that does not count them. */
   budgets: FallbackCounts | null;
+  /** What the hub made of each claim this `hello` replayed; absent from a hub that keeps no claims. */
+  claims?: readonly AnsweredClaim[];
   credential?: string;
   expiresAt?: number;
 }
@@ -372,6 +382,37 @@ function capabilitiesOf(value: unknown): string[] {
     : [];
 }
 
+const CLAIM_STAGES: readonly SharedStage[] = ["drive", "followup", "pickup"];
+
+/** What a `hello` answered for each claim it replayed; null where one does not read. */
+function answeredClaims(value: unknown): AnsweredClaim[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const claims: AnsweredClaim[] = [];
+  for (const entry of value) {
+    if (!isMapping(entry)) return null;
+    const { repository, stage, pr, item, attempt, outcome } = entry;
+    if (
+      typeof repository !== "string" ||
+      !(CLAIM_STAGES as readonly unknown[]).includes(stage) ||
+      typeof attempt !== "number" ||
+      !Number.isSafeInteger(attempt) ||
+      attempt < 1 ||
+      typeof outcome !== "string"
+    )
+      return null;
+    claims.push({
+      repository,
+      stage: stage as SharedStage,
+      attempt,
+      outcome,
+      ...(typeof pr === "number" ? { pr } : {}),
+      ...(typeof item === "string" ? { item } : {}),
+    });
+  }
+  return claims;
+}
+
 function readHello(body: unknown): Hello | null {
   if (
     !isMapping(body) ||
@@ -393,6 +434,8 @@ function readHello(body: unknown): Hello | null {
   const budgets = capabilities.includes(BUDGET_COUNTS_CAPABILITY)
     ? helloFallbackCounts(body.budgets)
     : null;
+  const claims = answeredClaims(body.claims);
+  if (claims === null) return null;
   if (credential === undefined && expiresAt === undefined)
     return {
       knownIncarnation,
@@ -401,6 +444,7 @@ function readHello(body: unknown): Hello | null {
       queues,
       capabilities,
       budgets,
+      ...(claims.length === 0 ? {} : { claims }),
     };
   if (
     typeof credential !== "string" ||
@@ -416,6 +460,7 @@ function readHello(body: unknown): Hello | null {
     queues,
     capabilities,
     budgets,
+    ...(claims.length === 0 ? {} : { claims }),
     credential,
     expiresAt,
   };
@@ -459,17 +504,55 @@ function keepFailure(path: string, failure: Failure): void {
   }
 }
 
+/** The credential that names this tick's hub, or `null` when it names no serving hub. */
+function usableCredentials(
+  credentials: ReturnType<typeof readHubCredentials>,
+  target: ImportedMachineHub,
+): Exclude<ReturnType<typeof readHubCredentials>, { ok: false }>["value"] {
+  if (!credentials.ok || credentials.value === null) return null;
+  const value = credentials.value;
+  return value.url === target.url && value.fingerprint === target.fingerprint
+    ? value
+    : null;
+}
+
+/** The tick's claims, started only where it applies: a preview claims nothing. */
+async function startSession(
+  applies: boolean,
+  asked: ReturnType<typeof helloClaims>,
+  hello: Hello,
+  session: Parameters<typeof startClaims>[2],
+): Promise<{ claims?: TickClaims; renewal?: RenewSummary }> {
+  return applies ? startClaims(asked, hello, session) : {};
+}
+
+/** What a tick tells its hub session beside the machine file. */
+export interface HubTickOptions {
+  /** Whether the tick applies: a preview reads its hub but declares no slots, replays nothing and renews nothing. */
+  apply?: boolean;
+  /** The tick's bound signal, which ends its claim calls with the tick. */
+  signal?: AbortSignal;
+}
+
 export async function beginHubTick(
   machine: MachineConfig | null,
   launches: readonly ReadRecord[] = [],
+  options: HubTickOptions = {},
 ): Promise<HubTick | undefined> {
   if (machine === null || machine.hub === undefined) return undefined;
   const target = machine.hub;
+  const applies = options.apply ?? true;
   const root = stateRoot();
   const path = hubRetryPath(root, target.fingerprint);
   let failure = readFailure(path);
   // The first `hello` after the hub was unreachable replays the claims held.
-  const asked = helloClaims(machine, root, failure !== undefined, launches);
+  const asked = helloClaims(
+    machine,
+    root,
+    failure !== undefined,
+    launches,
+    applies,
+  );
   let firstReadFailure: HubStatus | undefined;
   let sizeFailure: HubStatus | undefined;
   let answeredRead = false;
@@ -549,17 +632,12 @@ export async function beginHubTick(
   if (failure !== undefined && currentMs() < failure.retryAt) return fallBack();
   let spent = 0;
   let hello: Hello;
-  const credentials = readHubCredentials();
-  if (
-    !credentials.ok ||
-    credentials.value === null ||
-    credentials.value.url !== target.url ||
-    credentials.value.fingerprint !== target.fingerprint
-  ) {
+  const enrolled = usableCredentials(readHubCredentials(), target);
+  if (enrolled === null) {
     stop("credentials-unavailable");
     return fallBack();
   }
-  let credential = credentials.value.credential;
+  let credential = enrolled.credential;
 
   // The tick's report pages share one send window, beside the world reads.
   const remaining = () => TICK_MS - WORLD_READ_MS - spent;
@@ -783,7 +861,7 @@ export async function beginHubTick(
     };
     if (hello.credential !== undefined && hello.expiresAt !== undefined) {
       const updated = rotateHubCredentials(
-        credentials.value,
+        enrolled,
         hello.credential,
         hello.expiresAt,
       );
@@ -813,7 +891,9 @@ export async function beginHubTick(
     return fallBack();
   }
 
-  const { renewal, ...started } = await startClaims(asked, hello, {
+  // A preview claims nothing: declaring slots and restoring, renewing or
+  // ending a lease are all writes, and a preview applies none of them.
+  const { renewal, ...started } = await startSession(applies, asked, hello, {
     target,
     credential,
     root,
@@ -824,6 +904,7 @@ export async function beginHubTick(
       },
     },
     stop,
+    signal: options.signal,
   });
 
   return {

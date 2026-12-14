@@ -24,6 +24,7 @@ afterEach(() => {
 });
 
 const target = { repo: "acme/web", pr: 7 };
+const FINGERPRINT = "f".repeat(64);
 const writer = { host: "sha256:0000000000000000", pid: 1 };
 const draft: PullLaunchDraft = {
   stage: "drive",
@@ -53,23 +54,29 @@ const budget = () => {
 function fronted() {
   const hub = fakeHub();
   const forge = fakeForge();
+  const trace: string[] = [];
+  hub.trace = trace;
+  forge.trace = trace;
   const noted = notes();
   const claims = hubClaims(hub.send, budget());
   const records = hubFronted(forge.records, {
     hub: claims,
     root,
+    fingerprint: FINGERPRINT,
     record: noted.record,
   });
-  return { hub, forge, records, ops: noted.ops, claims };
+  return { hub, forge, records, ops: noted.ops, claims, trace };
 }
 
 describe("shared records with the hub in front of the forge", () => {
   test("a launch asks the hub before it writes the forge claim, and keeps the lease", async () => {
-    const { hub, forge, records, ops } = fronted();
+    const { hub, forge, records, ops, trace } = fronted();
     const answer = await records.claim(target, draft);
     expect(answer).toEqual(ok({ kind: "holds", id: 101, attempt: 1 }));
     expect(hub.calls).toEqual(["claim acme/web drive 7"]);
     expect(forge.calls).toEqual(["claim drive"]);
+    // One trace over both: the hub answers before the forge is written.
+    expect(trace).toEqual(["hub:claim acme/web drive 7", "forge:claim drive"]);
     expect(heldLeases(root)).toEqual([
       {
         repository: "acme/web",
@@ -79,6 +86,7 @@ describe("shared records with the hub in front of the forge", () => {
         record: draft.record,
         own: 101,
         at: expect.any(Number),
+        hub: FINGERPRINT,
       },
     ]);
     expect(ops).toEqual([
@@ -125,7 +133,11 @@ describe("shared records with the hub in front of the forge", () => {
     // The hub refuses a second grant on a live claim, its own host's too.
     const replay = await records.claim(target, { ...draft, replay: true });
     expect(replay).toEqual(ok({ kind: "holds", id: 101, attempt: 1 }));
-    expect(hub.calls).toEqual(["claim acme/web drive 7"]);
+    // The kept lease is no proof: the hub re-checks it before the replay.
+    expect(hub.calls).toEqual([
+      "claim acme/web drive 7",
+      "check acme/web drive 7",
+    ]);
     expect(forge.calls).toEqual(["claim drive", "claim drive"]);
     expect(heldLeases(root)).toHaveLength(1);
   });
@@ -251,7 +263,7 @@ describe("shared records with the hub in front of the forge", () => {
     expect(forge.calls).toEqual([]);
   });
 
-  test("a hub that does not answer falls back to the forge claim for the rest of the tick", async () => {
+  test("a hub that does not answer falls back to the forge claim, keeping the reservation for the next hello", async () => {
     const { hub, forge, records, ops } = fronted();
     hub.mode = "down";
     expect(await records.claim(target, draft)).toEqual(
@@ -263,7 +275,11 @@ describe("shared records with the hub in front of the forge", () => {
     expect(hub.calls).toHaveLength(1);
     expect(forge.calls).toEqual(["claim drive", "claim drive"]);
     expect(ops.map((op) => op.via)).toEqual(["fallback", "fallback"]);
-    expect(heldLeases(root)).toEqual([]);
+    // The grant the hub may have committed with no answer is kept, so the
+    // next `hello` replays it; the forge's claim is the fence meanwhile.
+    expect(heldLeases(root)).toMatchObject([
+      { pr: 7, attempt: 1, record: draft.record, own: null },
+    ]);
   });
 
   test("a check asks the forge and, where it fronts the claim, the hub", async () => {
@@ -282,8 +298,9 @@ describe("shared records with the hub in front of the forge", () => {
   });
 
   test("an end writes the forge's end, then ends the grant and forgets the lease", async () => {
-    const { hub, forge, records } = fronted();
+    const { hub, forge, records, trace } = fronted();
     await records.claim(target, draft);
+    trace.length = 0;
     await records.end(target, "drive", 101, {
       state: "ended",
       at: "2026-12-14T00:00:00.000Z",
@@ -292,14 +309,18 @@ describe("shared records with the hub in front of the forge", () => {
     });
     expect(forge.calls.at(-1)).toBe("end drive 101");
     expect(hub.calls.at(-1)).toBe("end acme/web drive 7");
+    // The forge's end lands first; only then is the grant ended.
+    expect(trace).toEqual(["forge:end drive 101", "hub:end acme/web drive 7"]);
     expect(heldLeases(root)).toEqual([]);
   });
 
   test("a release withdraws the forge claim and ends the grant", async () => {
-    const { hub, records } = fronted();
+    const { hub, records, trace } = fronted();
     await records.claim(target, draft);
+    trace.length = 0;
     await records.release(target, 101);
     expect(hub.calls.at(-1)).toBe("end acme/web drive 7");
+    expect(trace).toEqual(["forge:release 101", "hub:end acme/web drive 7"]);
     expect(heldLeases(root)).toEqual([]);
   });
 
@@ -309,7 +330,11 @@ describe("shared records with the hub in front of the forge", () => {
     const forge = fakeForge();
     const opened = openSharedRecords("hub", { login: "bot" });
     expect(opened.ok && opened.value.medium).toBe("hub");
-    const alone = hubFronted(forge.records, { hub: null, root });
+    const alone = hubFronted(forge.records, {
+      hub: null,
+      root,
+      fingerprint: FINGERPRINT,
+    });
     await alone.end(target, "drive", 101, {
       state: "died",
       at: "2026-12-14T00:00:00.000Z",
@@ -329,6 +354,7 @@ describe("shared records with the hub in front of the forge", () => {
     const records = hubFronted(forge.records, {
       hub: hubClaims(hub.send, budget()),
       root,
+      fingerprint: FINGERPRINT,
       serves: () => false,
     });
     await records.claim(target, draft);
@@ -355,6 +381,7 @@ describe("pickup work keys", () => {
     const first = hubFronted(fakeForge().records, {
       hub: hubClaims(hub.send, budget()),
       root,
+      fingerprint: FINGERPRINT,
     });
     expect(await first.claim(item, pickup)).toEqual(
       ok({ kind: "holds", id: 0, attempt: 1 }),
@@ -376,6 +403,7 @@ describe("pickup work keys", () => {
       const second = hubFronted(fakeForge().records, {
         hub: hubClaims(other.send, budget()),
         root: otherRoot,
+        fingerprint: FINGERPRINT,
       });
       const answer = await second.claim(item, pickup);
       expect(answer.ok && answer.value.kind).toBe("held");
@@ -427,7 +455,11 @@ describe("renewal and replay", () => {
           : hub.send(call, body, timeoutMs),
       budget(),
     );
-    const records = hubFronted(fakeForge().records, { hub: claims, root });
+    const records = hubFronted(fakeForge().records, {
+      hub: claims,
+      root,
+      fingerprint: FINGERPRINT,
+    });
     await records.claim(target, draft);
     const summary = await renewHeld(claims, root, running);
     expect(summary).toEqual({ renewed: 0, lost: 0, ended: 0, unsettled: 1 });
@@ -462,7 +494,7 @@ describe("renewal and replay", () => {
       graceMs: 60_000,
       now: currentMs(),
     };
-    expect(replayed(root, judge)).toEqual([
+    expect(replayed(root, judge).claims).toEqual([
       { repository: "acme/web", stage: "drive", pr: 7, attempt: 1 },
     ]);
   });

@@ -18,6 +18,7 @@
  * host credential; nothing here is handed to an agent session.
  */
 import { isMapping } from "../../shared/config-layers.ts";
+import { failureText } from "../../shared/errors.ts";
 import type { SharedStage } from "../../shared/records/shared.ts";
 import { callHub, type HubTarget } from "./client.ts";
 
@@ -56,19 +57,21 @@ export type HubCallAnswer =
       readonly detail?: Record<string, unknown>;
     };
 
-/** Sends one ordinary call with `timeoutMs`, the host credential attached by the caller. */
+/** Sends one ordinary call with `timeoutMs`, the host credential attached by the caller; `signal` ends it with the tick. */
 export type HubCaller = (
   call: "claim" | "check" | "renew" | "end",
   body: Record<string, unknown>,
   timeoutMs: number,
+  signal?: AbortSignal,
 ) => Promise<HubCallAnswer>;
 
 /** The caller over the host transport (`client.ts`), with the host credential. */
 export function hubCaller(target: HubTarget, credential: string): HubCaller {
-  return async (call, body, timeoutMs) => {
+  return async (call, body, timeoutMs, signal) => {
     const answer = await callHub<unknown>(target, call, body, {
       credential,
       timeoutMs,
+      ...(signal === undefined ? {} : { signal }),
     });
     if (answer.ok) return { ok: true, body: answer.value.body };
     const { protocolCode, protocolDetail, code, reason } = answer.failure;
@@ -86,7 +89,7 @@ export function hubCaller(target: HubTarget, credential: string): HubCaller {
 export interface HubCallBudget {
   /** Milliseconds left of the budget. */
   left(): number;
-  /** Count `ms` spent on a call. */
+  /** Count `ms` spent on a call; a negative `ms` returns a reservation the call did not use. */
   spend(ms: number): void;
 }
 
@@ -108,14 +111,23 @@ export type CheckResult =
   | { readonly kind: "lost"; readonly code: string }
   | { readonly kind: "unreachable"; readonly reason: string };
 
-/** What an end answered. */
+/** What an end answered; `outside-scope` is the hub's permanent refusal to serve the lease's repository. */
 export type EndResult =
   | { readonly kind: "ended" }
   | { readonly kind: "not-held" }
+  | { readonly kind: "outside-scope" }
   | { readonly kind: "unreachable"; readonly reason: string };
 
 /** How one lease of a renewal came out: renewed, lost (the hub holds it for nobody or for another), or not settled. */
 export type RenewResult = "renewed" | "lost" | "unsettled";
+
+/** What a renewal answered: one outcome per lease it answered, and why it answered no more. */
+export interface RenewAnswer {
+  /** One outcome per lease, in the order the leases were named; shorter than the request once the hub stopped answering. */
+  readonly results: RenewResult[];
+  /** Why the hub answered no more of the leases, which are kept for the next cycle. */
+  readonly unreachable?: string;
+}
 
 /** The claim calls of one session. */
 export interface HubClaims {
@@ -131,8 +143,8 @@ export interface HubClaims {
   ): Promise<GrantResult>;
   check(lease: HubLease): Promise<CheckResult>;
   end(lease: HubLease, end: Record<string, unknown>): Promise<EndResult>;
-  /** Renew every lease in one call per batch of `RENEW_BATCH`; `null` when the hub did not answer. */
-  renew(leases: readonly HubLease[]): Promise<RenewResult[] | null>;
+  /** Renew every lease in one call per batch of `RENEW_BATCH`, keeping the outcomes it answered before it stopped. */
+  renew(leases: readonly HubLease[]): Promise<RenewAnswer>;
 }
 
 /** Refusals that answer a grant: the target is another's, or the host may take no more. */
@@ -158,12 +170,13 @@ function count(value: unknown): value is number {
 /**
  * The claim calls over `send`, within `budget`. `onUnreachable` is told
  * once, with the code and the reason, when the session first marks the hub
- * unreachable.
+ * unreachable. `signal` ends the calls with the tick, as its bound fires.
  */
 export function hubClaims(
   send: HubCaller,
   budget: HubCallBudget,
   onUnreachable: (code: string, reason: string) => void = () => undefined,
+  signal?: AbortSignal,
 ): HubClaims {
   let down: string | null = null;
 
@@ -189,12 +202,24 @@ export function hubClaims(
           "the tick's budget for ordinary hub calls is spent",
         ),
       };
+    // Reserve the allowance before dispatch: two calls in flight cannot both
+    // read the same remaining milliseconds and spend it independently.
+    const reserved = Math.min(CLAIM_CALL_MS, left);
+    budget.spend(reserved);
     const began = performance.now();
     let answer: HubCallAnswer;
     try {
-      answer = await send(name, body, Math.min(CLAIM_CALL_MS, left));
+      answer = await send(name, body, reserved, signal);
+    } catch (error) {
+      // A transport that throws is no answer, so it is an outage like a
+      // failed call, and never escapes the session.
+      answer = {
+        ok: false,
+        code: "unreachable",
+        reason: `the hub call failed: ${failureText(error)}`,
+      };
     } finally {
-      budget.spend(Math.ceil(performance.now() - began));
+      budget.spend(Math.ceil(performance.now() - began) - reserved);
     }
     return answer;
   }
@@ -270,11 +295,21 @@ export function hubClaims(
       const answer = await call("end", { ...wireLease(lease), end });
       if ("unreachable" in answer)
         return { kind: "unreachable", reason: answer.unreachable };
-      if (answer.ok) return { kind: "ended" };
-      const down = outage(answer, new Set(["not-held"]));
-      return down === null
-        ? { kind: "not-held" }
-        : { kind: "unreachable", reason: down };
+      if (answer.ok) {
+        const body = answer.body;
+        // A signed body that does not say the claim ended acknowledges
+        // nothing, so the lease is never discarded on it.
+        if (isMapping(body) && body.ended === true) return { kind: "ended" };
+        return {
+          kind: "unreachable",
+          reason: markDown("invalid-end", "the hub's end does not read"),
+        };
+      }
+      const down = outage(answer, new Set(["not-held", "outside-scope"]));
+      if (down !== null) return { kind: "unreachable", reason: down };
+      return answer.protocolCode === "outside-scope"
+        ? { kind: "outside-scope" }
+        : { kind: "not-held" };
     },
 
     async renew(leases) {
@@ -282,19 +317,28 @@ export function hubClaims(
       for (let at = 0; at < leases.length; at += RENEW_BATCH) {
         const batch = leases.slice(at, at + RENEW_BATCH);
         const answer = await call("renew", { leases: batch.map(wireLease) });
-        if ("unreachable" in answer) return null;
-        if (!answer.ok) {
-          markDown(answer.protocolCode ?? answer.code, answer.reason);
-          return null;
-        }
+        if ("unreachable" in answer)
+          return { results, unreachable: answer.unreachable };
+        if (!answer.ok)
+          return {
+            results,
+            unreachable: markDown(
+              answer.protocolCode ?? answer.code,
+              answer.reason,
+            ),
+          };
         const read = renewals(answer.body, batch.length);
-        if (read === null) {
-          markDown("invalid-renew", "the hub's renewal does not read");
-          return null;
-        }
+        if (read === null)
+          return {
+            results,
+            unreachable: markDown(
+              "invalid-renew",
+              "the hub's renewal does not read",
+            ),
+          };
         results.push(...read);
       }
-      return results;
+      return { results };
     },
   };
 }

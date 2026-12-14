@@ -538,7 +538,9 @@ export function sharedReport(
     owners: ownersSeen(claims, forge.merged, ctx.host),
     ops,
     reads: ops.filter((o) => !WRITES.has(o.op) && o.op !== "budget").length,
-    writes: ops.filter((o) => WRITES.has(o.op)).length,
+    // A fallback row records the hub call this process did not make: the
+    // forge's own row is the request, so counting both overstates the writes.
+    writes: ops.filter((o) => WRITES.has(o.op) && o.via !== "fallback").length,
     budget: null,
   };
 }
