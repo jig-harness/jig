@@ -25,6 +25,7 @@ import { feedRoute } from "../core/feed-routes.ts";
 import { loadIdentity } from "../core/host-enrollment.ts";
 import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import { observedHostRoutes } from "../core/host-observed.ts";
+import { beginQuarantine } from "../core/claims.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { hostWorldReader } from "../core/world-host-read.ts";
 import { worldReader } from "./world-reader.ts";
@@ -281,6 +282,19 @@ function buildFeedRoutes(
   ]);
 }
 
+/**
+ * The quarantine, then the hub's identity. The quarantine is read before
+ * the identity is made and before any host is served: a database with no
+ * quarantine row is new, or restored from the enrollment backup.
+ */
+async function startIdentity(
+  ports: Pick<HubPorts, "storage" | "observability">,
+  context: UnitContext,
+) {
+  const quarantined = await beginQuarantine(ports, context, systemClock.now());
+  return quarantined.ok ? loadIdentity(ports.storage, context) : quarantined;
+}
+
 /** Starts the hub; it runs until `options.stop` aborts. */
 export async function startHub(
   options: HubOptions,
@@ -373,7 +387,7 @@ export async function startHub(
   const identity = await runUnit(
     base,
     { name: "hub:identity", timeoutMs: 2_000 },
-    (context) => loadIdentity(base.storage, context),
+    (context) => startIdentity(base, context),
   );
   if (!identity.ok) {
     sqlite.close();
