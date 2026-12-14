@@ -17,12 +17,9 @@ export interface IssueComment {
   /** The author's login (the name the tracker shows, where it has no login); absent when the tracker names none. */
   author?: string;
   /**
-   * What the tracker vouches for about the author, in GitHub's
-   * `author_association` words: `OWNER`, `MEMBER` and `COLLABORATOR` can write
-   * to the repository or belong to the tracker workspace and are trusted
-   * (`shared/trusted-authors.ts` decides); another word (`NONE`, `GUEST`) is
-   * not. A tracker without the notion gives its nearest equivalent, and
-   * `UNKNOWN` when it cannot say.
+   * The relationship the tracker reports for this author. GitHub's
+   * association describes membership or collaboration and can include readers.
+   * Other trackers give their nearest equivalent or `UNKNOWN`.
    */
   authorAssociation?: string;
   /** True when the signed-in credential wrote the comment, which the tracker may not vouch for by association. */

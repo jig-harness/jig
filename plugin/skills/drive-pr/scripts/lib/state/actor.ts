@@ -41,10 +41,11 @@
 
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { fail } from "../cli.ts";
 import { git, gitCallTimeoutSeconds, gitIdentityEnv } from "../proc.ts";
 
-let cachedRoot: Promise<string> | null = null;
+const cachedRoots = new Map<string, Promise<string>>();
 
 /**
  * The working tree's own path, unhashed.
@@ -77,15 +78,17 @@ export async function worktreeRoot(): Promise<string> {
   // later caller in that process got the same rejection replayed. Terminal
   // today, and wrong the moment the failure path becomes recoverable, which is
   // exactly the invariant the comment was there to protect.
-  if (cachedRoot !== null) return cachedRoot;
+  const key = resolve(process.env.DRIVE_PR_WORKTREE || process.cwd());
+  const cached = cachedRoots.get(key);
+  if (cached !== undefined) return cached;
   const pending = resolveWorktreeRoot().catch((e: unknown) => {
     // Only clear a memo that is still OURS: a concurrent caller may already
     // have installed a fresh attempt, and nulling that one would drop a
     // resolution in flight.
-    if (cachedRoot === pending) cachedRoot = null;
+    if (cachedRoots.get(key) === pending) cachedRoots.delete(key);
     throw e;
   });
-  cachedRoot = pending;
+  cachedRoots.set(key, pending);
   return pending;
 }
 

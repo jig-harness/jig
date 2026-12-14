@@ -43,7 +43,7 @@ import {
   otherRepoLabel,
   unlabeledOutcome,
 } from "./served-repo.ts";
-import { poolScope } from "./served-reads.ts";
+import { poolScope, type ServedView } from "./served-reads.ts";
 import { openBlockers } from "./served-pull.ts";
 
 export interface PoolReading {
@@ -312,10 +312,13 @@ async function openBlockerKeys(
 function namedRead(
   tracker: Tracker,
   memo?: Map<string, Promise<PoolIssue | null>>,
+  view?: ServedView,
 ): (key: string) => Promise<PoolIssue | null> {
   const ask = async (key: string) => {
     try {
-      return await tracker.poolIssue(key);
+      const read = () => tracker.poolIssue(key);
+      return await (view?.itemFact?.(key, `pool:${poolScope(tracker)}`, read) ??
+        read());
     } catch (error) {
       if (isRateLimited(error)) throw error;
       if (error instanceof Error)
@@ -337,15 +340,15 @@ function namedRead(
 /**
  * A pool item's open blockers: its relations kept in `cache` until the item's
  * update time changes, as a served item's are, and each blocker's state
- * read afresh, so a blocker that closes releases the item at the next tick.
+ * kept with the tick reading until its key changes or the reading refreshes.
  */
 function blockerReader(
   tracker: Tracker,
   cache: PickupReads | undefined,
   bound: FacetBound | undefined,
+  view?: ServedView,
 ): (issue: PoolIssue) => Promise<string[]> {
-  // Shared by one reading only, so a blocker that closes is seen next tick.
-  const blockerReads = namedRead(tracker, new Map());
+  const blockerReads = namedRead(tracker, new Map(), view);
   return async (issue) => {
     const key = `${poolScope(tracker)}:pool-relations:${issue.identifier}`;
     const kept = cache?.get<{
@@ -504,6 +507,7 @@ export async function readPoolPickups(
   policy: ServedPolicy = {},
   cache?: PickupReads,
   bound?: FacetBound,
+  view?: ServedView,
 ): Promise<PoolReading> {
   const { pool, identity } = section;
   if (pool === undefined || identity === null) return NONE;
@@ -543,7 +547,7 @@ export async function readPoolPickups(
   }
   const out = await placeAll(
     read,
-    blockerReader(tracker, cache, bound),
+    blockerReader(tracker, cache, bound, view),
     tracker.team,
     selected,
     policy,

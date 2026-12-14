@@ -19,6 +19,7 @@ interface TrackingState {
   trusted: boolean;
   started: boolean;
   startupEnv: Readonly<NodeJS.ProcessEnv>;
+  opaqueEdges: Map<string, FixtureMembership>;
 }
 const key = Symbol.for("jig.test-fixture-tracking");
 const globals = globalThis as typeof globalThis & {
@@ -32,7 +33,9 @@ const state = globals[key] ?? {
   trusted: false,
   started: false,
   startupEnv: Object.freeze({ ...process.env }),
+  opaqueEdges: new Map<string, FixtureMembership>(),
 };
+state.opaqueEdges ??= new Map<string, FixtureMembership>();
 globals[key] = state;
 function inherited(): FixtureMembership | undefined {
   const registry = process.env[FIXTURE_REGISTRY_ENV];
@@ -119,9 +122,30 @@ function launchArguments(args: unknown[]): Launch | null {
     return null;
   return { command: [...command], options: { ...options }, arrayForm };
 }
+/**
+ * Record an opaque launch once per `(registry, parent, reason)`. One durable
+ * opaque node already marks the registration's proof as unverified and lets any
+ * nested child read `state: "opaque"`, so reusing it eliminates per-spawn lock
+ * and file churn on native subprocesses (`git`, `gh`, `sh`, `bun --version`).
+ */
+/** The most opaque launches one watch process remembers, so a long watch cannot grow without bound. */
+const OPAQUE_EDGE_CAP = 1024;
+function ensureOpaqueEdge(
+  parent: FixtureMembership,
+  opaqueReason: "native" | "prior-work" = "native",
+): FixtureMembership {
+  const cacheKey = `${parent.registry}\0${parent.node}\0${opaqueReason}`;
+  const existing = state.opaqueEdges.get(cacheKey);
+  if (existing !== undefined) return existing;
+  if (state.opaqueEdges.size >= OPAQUE_EDGE_CAP) state.opaqueEdges.clear();
+  const created = must(beginFixtureLaunch(parent, false, opaqueReason));
+  state.opaqueEdges.set(cacheKey, created);
+  return created;
+}
+
 function opaqueLaunch(): void {
   if (state.current && !fixtureObserverActive())
-    must(beginFixtureLaunch(state.current, false));
+    ensureOpaqueEdge(state.current, "native");
 }
 type Callable = (...args: unknown[]) => unknown;
 function opaqueShell(shell: Callable): Callable {
@@ -170,7 +194,7 @@ function install(): void {
         return original(...args);
       const launch = launchArguments(args);
       if (!launch) {
-        must(beginFixtureLaunch(state.current, false));
+        ensureOpaqueEdge(state.current, "native");
         return original(...args);
       }
       // Bun's implicit environment is its startup snapshot. Node's adapter
@@ -192,7 +216,10 @@ function install(): void {
           effective,
           state.current.registry,
         );
-        edge = must(beginFixtureLaunch(state.current, rewritten !== null));
+        edge =
+          rewritten !== null
+            ? must(beginFixtureLaunch(state.current, true))
+            : ensureOpaqueEdge(state.current, "native");
       } finally {
         state.observing = false;
       }

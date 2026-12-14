@@ -51,6 +51,7 @@ function linearNode(
     description: null,
     url: `https://tracker.example/${key}`,
     updatedAt: "2026-10-01T00:00:00.000Z",
+    archivedAt: null,
     state,
     labels: linearLabels(...labelNames),
     priority: 0,

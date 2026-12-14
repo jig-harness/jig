@@ -17,6 +17,7 @@ import {
   type TargetWrite,
 } from "../../core/world-operations.ts";
 import { worldReader, type WorldReader } from "../../core/world-reader.ts";
+import { NO_LINEAR_ROWS } from "./linear-stubs.ts";
 import {
   ACTIVE_JOB,
   reconciliationHandler,
@@ -105,7 +106,6 @@ function cappedForge(ports: ReturnType<typeof fixture>["ports"]) {
         call: async (_unit, request) => {
           let body: unknown = [];
           if (request.path.endsWith("/pulls/1")) {
-            reads++;
             body = {
               state: "open",
               labels: [],
@@ -114,6 +114,8 @@ function cappedForge(ports: ReturnType<typeof fixture>["ports"]) {
               head: { sha: "a".repeat(40) },
             };
           } else if (request.path.includes("/check-runs?")) {
+            // Once per pull read; the header is read again after the files.
+            reads++;
             body = { check_runs: [] };
           } else if (request.path.includes("/reviews?")) {
             body = Array.from({ length: 500 }, (_, id) => ({
@@ -144,6 +146,7 @@ function cappedForge(ports: ReturnType<typeof fixture>["ports"]) {
     [],
   );
   const reader: WorldReader = {
+    ...NO_LINEAR_ROWS,
     ...forge,
     read: (unit, input) =>
       input.kind === "repo"
@@ -226,6 +229,7 @@ test("a locked store mid-sweep yields the chunk and keeps its checkpointed progr
     ).toBe(true);
     const reads: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_unit, input) => {
         reads.push(input.target);
         return ok({
@@ -306,6 +310,7 @@ test("a marked target the forge does not find backs off while other due targets 
     ports.advance(10_000);
     const reads: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_unit, input) => {
         reads.push(`${input.partition}/${input.target}`);
         if (input.target === "pull:1")
@@ -369,6 +374,7 @@ test("re-validation yields before a read could overrun its 30-second chunk", asy
     ).toBe(true);
     const reads: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_unit, input) => {
         reads.push(input.target);
         ports.advance(6_000);
@@ -427,6 +433,7 @@ test("re-validation rechecks its settlement budget after listing a target", asyn
       },
     };
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_unit, input) => {
         reads.push(input.target);
         return ok({ writes: [], notModified: true });
@@ -458,6 +465,7 @@ test("re-validation leaves a read that ran out of its own time for the next walk
     const reads: string[] = [];
     let release = false;
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_unit, input) => {
         reads.push(input.target);
         if (input.target !== "pull:1")

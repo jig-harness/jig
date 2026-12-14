@@ -291,8 +291,8 @@ test("an unverified delegated merge records a need and stops subsequent ticks", 
         throw new Error("the notification lost evidence");
     `);
     check(`
-      import { pauseReason } from "./plugin/dispatch/lib/merge-pause.ts";
-      if (pauseReason() === null) throw new Error("the next tick would allow a merge");
+      import { hostStop } from "./plugin/dispatch/lib/merge-pause.ts";
+      if (hostStop() === null) throw new Error("the next tick would allow a merge");
     `);
     expect(readFileSync(join(w.home, ".jig", "merge.pause"), "utf8")).toContain(
       "PR #7",

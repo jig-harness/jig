@@ -12,6 +12,7 @@ function comment(body: string): CommentFields {
     body,
     login: "owner",
     association: "OWNER",
+    authorRepositoryWriter: true,
     createdAt: "2026-11-01T00:00:00Z",
     updatedAt: "2026-11-01T00:00:00Z",
     url: "u",
@@ -37,9 +38,13 @@ describe("answerEntries", () => {
     expect(answerEntries([comment(body)], "a", "u")).toEqual([]);
   });
 
-  it("drops a comment the re-arm would not accept: an outcome reply, or an untrusted association", () => {
+  it("drops a comment the re-arm would not accept: an outcome reply, or an unverified author", () => {
     const outcome = comment("**accepted** — fixed.\nanswer K: yes");
-    const none = { ...comment("answer K: yes"), association: "NONE" };
+    const none = {
+      ...comment("answer K: yes"),
+      association: "MEMBER",
+      authorRepositoryWriter: false,
+    };
     expect(answerEntries([outcome, none], "a", "u")).toEqual([]);
   });
 });

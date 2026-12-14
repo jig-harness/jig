@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { formatJson } from "../../../shared/json-out.ts";
 import { definedFields } from "../../../shared/defined-fields.ts";
 /**
  * verification-fit.ts — record a verdict on whether the round's demanded
@@ -62,19 +63,13 @@ import { definedFields } from "../../../shared/defined-fields.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { consumerRoot, readRemoteName } from "../../../shared/consumer.ts";
 import { loadCatalogFile } from "./lib/change-areas-catalog.ts";
 import { readStdinAll } from "./lib/cli.ts";
 import { changeAreasCatalogPath } from "./lib/overlay.ts";
 import { attachedTree } from "./lib/driven-branch.ts";
-import {
-  git,
-  gitCallTimeoutSeconds,
-  gitIdentityEnv,
-  run,
-  tsArgv,
-} from "./lib/proc.ts";
+import { git, gitCallTimeoutSeconds, gitIdentityEnv, run } from "./lib/proc.ts";
+import { runDriveState } from "./lib/state/client.ts";
 import { isRecord as isPlainObject } from "../../../shared/guards.ts";
 import { currentIso } from "../../../shared/time.ts";
 
@@ -357,7 +352,6 @@ const planExtract = {
 
 // ── context this script gathers itself ───────────────────────────────────────
 
-const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const headSha = await capture(["git", "rev-parse", "HEAD"]);
 // A detached tree an attach prepared records the branch it drives.
 const branch =
@@ -384,9 +378,11 @@ const originUrl =
         ]),
       );
 // Best-effort: outside a drive (or with no state yet) this is simply null.
-const round = await capture(
-  tsArgv(join(scriptsDir, "drive-state.ts"), ["rounds", pr]),
-);
+const roundRes = await runDriveState(["rounds", pr]);
+const round =
+  roundRes.code === 0 && roundRes.stdout.trim() !== ""
+    ? roundRes.stdout.trim()
+    : null;
 
 const record = {
   v: 1,
@@ -409,7 +405,7 @@ const target = logPath();
 mkdirSync(dirname(target), { recursive: true });
 appendFileSync(target, `${JSON.stringify(record)}\n`);
 
-console.log(JSON.stringify(record, null, 2));
+console.log(formatJson(record));
 console.error(
   `verification-fit: recorded '${verdict}' for PR #${pr} → ${target}`,
 );

@@ -24,6 +24,7 @@
  * failure; 5 to 11 a failed call to the tracker, by its failure class, as
  * `tracker.ts` exits.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { consumerRoot, remoteName } from "../../../shared/consumer.ts";
 import { recordKind } from "../../../shared/records/registry.ts";
 import {
@@ -172,7 +173,7 @@ export async function main(
   try {
     const record = predictionRecord(key, prediction);
     if (request.dryRun) {
-      console.log(JSON.stringify(prediction, null, 2));
+      console.log(formatJson(prediction));
       return 0;
     }
     await deps.tracker().writeFootprint(record);

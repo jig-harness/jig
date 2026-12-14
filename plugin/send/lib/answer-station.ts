@@ -149,7 +149,7 @@ export function keyedDecision(
   request: OneAnswer,
 ): (Card & { decision: LineDecision }) | string | undefined {
   const withKey = answerable(cards).filter(
-    ({ decision }) => decision.key.toLowerCase() === request.key.toLowerCase(),
+    ({ decision }) => decision.key === request.key,
   );
   const exact = withKey.filter(
     ({ decision }) =>

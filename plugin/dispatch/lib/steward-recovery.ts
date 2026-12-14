@@ -3,7 +3,10 @@ import { createHash } from "node:crypto";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { listComments } from "../../shared/records/forge-claims.ts";
-import { isTrustedAuthor } from "../../shared/trusted-authors.ts";
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+} from "../../shared/trusted-authors.ts";
 import type { Slots } from "./accounts.ts";
 import {
   startRecord,
@@ -103,15 +106,16 @@ async function announceRedrive(
     { timeoutSec: readTimeout },
   );
   if (!existing.ok) return existing;
+  const verified = await verifyGitHubComments(
+    existing.value,
+    repositoryAuthorTrust(record.repo, { timeoutSec: timeout() }),
+    (c) => isRecord(c) && c.body === body,
+    self,
+  );
   if (
-    existing.value.some(
+    verified.some(
       (c) =>
-        isRecord(c) &&
-        c.body === body &&
-        isRecord(c.user) &&
-        typeof c.user.login === "string" &&
-        typeof c.author_association === "string" &&
-        isTrustedAuthor(c.user.login, c.author_association, self),
+        isRecord(c) && c.body === body && c.authorRepositoryWriter === true,
     )
   )
     return ok(undefined);

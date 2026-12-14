@@ -369,6 +369,19 @@
     },
     {
       "kind": "active",
+      "name": "plan-epic-move-record",
+      "part": "marker",
+      "marker": "plan-epic:move",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "tracker",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none."
+    },
+    {
+      "kind": "active",
       "name": "deferred-batch",
       "part": "marker",
       "marker": "defer-batch-key",
@@ -392,6 +405,19 @@
       "key": null,
       "writtenBy": "Jig",
       "meaning": "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting and never duplicates a comment whose response was lost."
+    },
+    {
+      "kind": "active",
+      "name": "followup-reference-comment",
+      "part": "marker",
+      "marker": "jig:followup-reference",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "tracker",
+      "version": 0,
+      "key": null,
+      "writtenBy": "the session following the followup skill",
+      "meaning": "Names the merged pull request and its merge commit on an item it only references, so a run of the follow-up again finds the comment and does not post it twice."
     },
     {
       "kind": "active",

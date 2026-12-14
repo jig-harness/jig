@@ -50,4 +50,19 @@ describe("answersKey", () => {
     expect(answersKey("> answer PRRT_p: option B", "PRRT_p")).toBe(false);
     expect(answersKey("about PRRT_p: later", "PRRT_p")).toBe(false);
   });
+
+  it("matches keys case-sensitively while keeping the answer keyword case-insensitive", () => {
+    expect(
+      answersKey(
+        "answer PRRT_kwDOExample01AbC4n: approve",
+        "PRRT_kwDOExample01AbC4N",
+      ),
+    ).toBe(false);
+    expect(
+      answersKey(
+        "ANSWER PRRT_kwDOExample01AbC4N: approve",
+        "PRRT_kwDOExample01AbC4N",
+      ),
+    ).toBe(true);
+  });
 });

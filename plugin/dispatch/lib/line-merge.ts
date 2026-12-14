@@ -22,7 +22,9 @@
  * writes first, with no line before, is `fresh` with the parts of
  * repositories that brought nothing left out (`withoutUnreadParts`): there
  * is no earlier part to keep, so the line holds none of such a report's
- * partial turn.
+ * partial turn. A repository the tick read but whose pull requests did not
+ * read also keeps the follow-up needs the line before held
+ * (`line-followup-kept.ts`).
  */
 import type { LineRepo, LineSnapshot } from "./dashboard-contract.ts";
 import { retainedSlug, unread } from "./line-unread.ts";
@@ -190,7 +192,7 @@ export function mergeLine(
   };
 }
 
-/** The tracker part a retained entry keeps: the one `trackerKept` dates, and the tracker its kept cards were read from, which a keyless tick compares. */
+/** The tracker and icon parts a retained entry keeps: the tracker `trackerKept` dates and its kept cards were read from, plus the last resolved icon when this attempt read none. */
 function keptTracker(
   now: LineRepo,
   before: LineRepo | undefined,
@@ -201,6 +203,9 @@ function keptTracker(
       : { trackerKept: before.trackerKept }),
     ...(now.tracker == null && before?.tracker != null
       ? { tracker: before.tracker }
+      : {}),
+    ...(now.icon === undefined && before?.icon !== undefined
+      ? { icon: before.icon }
       : {}),
   };
 }

@@ -17,3 +17,19 @@ export function readFacts({
     return { unread: "the forge reports no head commit for it" };
   return { head, conflicting: mergeable === "CONFLICTING" };
 }
+
+/** The pair of heads a stop on a conflict is keyed on, with the pull request's mergeability, or why it cannot be told. */
+export function conflictPair(
+  forge: PrFacts,
+):
+  | { facts: { head: string; conflicting: boolean }; base: { oid: string } }
+  | { unread: string } {
+  const facts = readFacts(forge);
+  if ("unread" in facts) return facts;
+  const base = forge.base ?? { unreadable: "it was not read" };
+  return "unreadable" in base
+    ? {
+        unread: `the head of its base branch does not read (${base.unreadable})`,
+      }
+    : { facts, base };
+}

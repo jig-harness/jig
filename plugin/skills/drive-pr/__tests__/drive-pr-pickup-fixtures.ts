@@ -22,10 +22,11 @@ import {
   lockDirs,
   runDriveIn,
   spawnDriveIn,
-  state,
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
-import { editState, putLock } from "./state-rows.ts";
+import { freshState } from "../scripts/lib/state/schema.ts";
+import { copyTrackedTree } from "./scratch-repo-templates.ts";
+import { putLock, readState, writeState } from "./state-rows.ts";
 
 /** The hashed account a Claude pass logged in as `email` bills. */
 export function loginAccount(email: string): string {
@@ -77,21 +78,9 @@ export function ownTree(name: string): string {
 
 /** A scratch tree that tracks a remote, so its leftovers can be counted. */
 export function trackedTree(name: string): string {
-  const tree = ownTree(name);
+  const tree = join(tmpRoot, `pickup-${name}`);
   const origin = join(tmpRoot, `pickup-${name}-origin`);
-  const git = (cwd: string, ...args: string[]) =>
-    expectSpawnExit(
-      Bun.spawnSync(["git", ...args], {
-        cwd,
-        env: gitCleanEnv(),
-        stdout: "pipe",
-        stderr: "pipe",
-      }),
-      0,
-    );
-  git(tmpRoot, "init", "-q", "--bare", origin);
-  git(tree, "remote", "add", "origin", origin);
-  git(tree, "push", "-q", "-u", "origin", "main");
+  copyTrackedTree(tree, origin, gitCleanEnv());
   return tree;
 }
 
@@ -234,8 +223,12 @@ export function plantPrLock(
 
 /** Set the drive's last progress (`''` for never), as the doctor reads it. */
 export async function progressAt(stateDir: string, iso: string): Promise<void> {
-  await state(stateDir, ["phase", "999", "--set", "probe"]);
-  editState(stateDir, "999", (s) => ({ ...s, lastProgressAt: iso }));
+  const existing = readState(stateDir, "999") ?? freshState(999);
+  writeState(stateDir, "999", {
+    ...existing,
+    phase: "probe",
+    lastProgressAt: iso,
+  });
 }
 
 /** Five hours ago: progress past the doctor's stall threshold. */

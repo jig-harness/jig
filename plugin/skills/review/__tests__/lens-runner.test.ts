@@ -59,7 +59,8 @@ test("a selected lens's brief holds the lens, the diff, the touched files and th
   ]);
   expectSpawnExit(written, 0);
   const brief = readFileSync(written.stdout.trim(), "utf8");
-  expect(brief).toStartWith("# Review lens run: jig.swallowed-failure@1\n");
+  expect(brief).toStartWith("# Review lens run\n");
+  expect(brief).toContain("## The lens: jig.swallowed-failure@1\n");
   expect(brief).toContain(
     readFileSync(
       resolve(import.meta.dir, "../lenses/jig.swallowed-failure.md"),
@@ -74,6 +75,7 @@ test("a selected lens's brief holds the lens, the diff, the touched files and th
   expect(brief).toContain("Tier 1: src/a.ts:1 default-returning catch");
   expect(brief).toContain('"lens": "jig.swallowed-failure@1"');
   expect(brief).toContain("<absorbed-failures:");
+  expect(brief).toContain(`${state.fullDiff} (read only)`);
 });
 
 test("a brief does not list a touched file whose link leads outside the reviewed tree", () => {

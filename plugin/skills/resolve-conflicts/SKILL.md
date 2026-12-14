@@ -1,6 +1,6 @@
 ---
 name: resolve-conflicts
-description: "Resolve the conflicts of a stopped merge, rebase or cherry-pick so both sides' intent survives: map the sides and why each changed, resolve per kind of file, record every decision, check for dropped changes, validate, then conclude; use when a merge, rebase or cherry-pick stops on conflicts, including drive-pr's conflict-resolve round; or to report where past merges conflicted and why."
+description: "Resolve a stopped merge, rebase, or cherry-pick preserving both sides' intent, or report past conflicts. Use whenever git stops on conflicts, including drive-pr conflict rounds."
 argument-hint: "[base-branch]"
 allowed-tools: "Read Edit Write Grep Glob Bash(git *) Bash(gh pr view *) Bash(bun *)"
 ---
@@ -80,9 +80,9 @@ how to finish from it is in [Step 7](#a-command-killed-at-its-deadline).
 
 ## Arguments
 
-`$ARGUMENTS` — optional: the base branch to bring the current branch up to
-date with (Step 1). Without it, the skill works on the merge, rebase,
-cherry-pick or revert that has already stopped.
+Optional base branch in the skill's arguments: the base branch to bring the
+current branch up to date with (Step 1). Without it, the skill works on the
+merge, rebase, cherry-pick or revert that has already stopped.
 
 ## Terms
 

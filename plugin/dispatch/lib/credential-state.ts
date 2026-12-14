@@ -1,8 +1,14 @@
 /** Host-wide credential command episodes and requests, keyed by stable account identity. */
+import { swallow } from "../../shared/errors.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
 import type { CredentialCode } from "./provider-credential.ts";
-import { existingStateDb, inTransaction, stateDb } from "./state.ts";
+import {
+  existingStateDb,
+  inTransaction,
+  readOnlyStateDb,
+  stateDb,
+} from "./state.ts";
 
 export type CredentialAccount = { vendor: string; configDir: string };
 export type CredentialRequest = "retest" | "clear";
@@ -30,10 +36,40 @@ function read(
   root: string,
 ): CredentialState | null {
   return (existingStateDb(root)
-    ?.query(
-      "SELECT * FROM account_credentials WHERE vendor = ? AND config_dir = ?",
-    )
+    ?.query(SELECT_STATE)
     .get(account.vendor, account.configDir) ?? null) as CredentialState | null;
+}
+
+const SELECT_STATE =
+  "SELECT * FROM account_credentials WHERE vendor = ? AND config_dir = ?";
+
+/** The same row read without creating, migrating or writing the database; `null` when it cannot be read. */
+function readQuietly(
+  account: CredentialAccount,
+  root: string,
+): CredentialState | null {
+  const opened = readOnlyStateDb(root);
+  if (!opened.ok) {
+    swallow(
+      opened.failure.cause ?? opened.failure.reason,
+      "a read-only reader leaves a credential hold it cannot read unshown",
+    );
+    return null;
+  }
+  if (opened.value === null) return null;
+  const { db } = opened.value;
+  try {
+    if (
+      db
+        .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get("account_credentials") === null
+    )
+      return null;
+    return (db.query(SELECT_STATE).get(account.vendor, account.configDir) ??
+      null) as CredentialState | null;
+  } finally {
+    db.close();
+  }
 }
 
 function ensure(account: CredentialAccount, root: string): CredentialState {
@@ -75,12 +111,18 @@ export function credentialCommandNeed(
     : null;
 }
 
+/**
+ * The credential command's hold on the account while it lasts. A reader that
+ * must change nothing passes `readOnly`, which opens the state database
+ * without creating, migrating or writing it.
+ */
 export function credentialCommandWall(
   account: CredentialAccount,
   now: number,
   root: string,
+  readOnly = false,
 ) {
-  const prior = read(account, root);
+  const prior = readOnly ? readQuietly(account, root) : read(account, root);
   return prior !== null && prior.wall_until > now && prior.reason !== null
     ? { resetAt: isoFromMs(prior.wall_until), source: prior.reason }
     : null;

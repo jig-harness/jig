@@ -64,7 +64,7 @@ export function issueFields(board: Board | null): string {
     id number title body url createdAt updatedAt closedAt state stateReason
     repository { nameWithOwner }
     ${LABELS}
-    assignees(first: 1) { nodes { id login } }
+    assignees(first: 1) { totalCount nodes { id login } }
     milestone { title }
     parent { number title repository { nameWithOwner } }
     ${boardFields(board)}`;

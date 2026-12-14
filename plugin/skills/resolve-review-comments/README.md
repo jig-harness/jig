@@ -126,8 +126,8 @@ oracle. The export adapter reports `wont-fix` as `rejected`,
 which is right for its question (is every thread closed?) and wrong for
 scoring, so a counting script reads the outcome word from the replies
 themselves. It counts only the last reply on each thread that opens with an
-outcome word and was written by an `OWNER`, `MEMBER` or `COLLABORATOR` of the
-repository: an outcome can change, and a review thread is open to anyone's
+outcome word and was written by a verified repository writer or the signed-in
+credential: an outcome can change, and a review thread is open to anyone's
 comments, so an earlier or outside reply is not the decision
 ([triage rubric § Contradictory findings](references/triage-rubric.md#contradictory-findings)).
 

@@ -132,8 +132,29 @@ function stalledFacts(
           : {}),
         state: text(action.evidence, "state") ?? "a dispatch state",
         idleSince: text(action.evidence, "idleSince"),
-        carriedBy: ctx.carriedBy(action.target),
+        carriedBy: withLaunchPr(
+          ctx.carriedBy(action.target),
+          text(action.evidence, "pullRequest"),
+        ),
       };
+}
+
+/**
+ * The open pull requests that carry a stalled or ended pickup's item, with the one its own
+ * pickup opened, which the need's evidence names: that pull request holds
+ * the item's work even where the line's links do not name it (a drive whose
+ * first arm ended without a ledger), so a fresh pickup is not the way on.
+ */
+function withLaunchPr(
+  carriedBy: readonly number[] | null,
+  url: string | null,
+): readonly number[] | null {
+  const number = url === null ? null : /\/pull\/(\d+)$/.exec(url)?.[1];
+  if (number == null) return carriedBy;
+  const pr = Number(number);
+  return carriedBy?.includes(pr) === true
+    ? carriedBy
+    : [...(carriedBy ?? []), pr];
 }
 
 function pickupQuestionFacts(action: NeedAction): StationFacts | null {
@@ -159,7 +180,11 @@ function pickupEndedFacts(
           : {}),
         record,
         ended: text(action.evidence, "ended"),
-        carriedBy: ctx.carriedBy(action.target),
+        unrecordedClaim: text(action.evidence, "unrecordedClaim"),
+        carriedBy: withLaunchPr(
+          ctx.carriedBy(action.target),
+          text(action.evidence, "pullRequest"),
+        ),
       };
 }
 
@@ -199,8 +224,8 @@ const FACTS: Partial<
   "pickup-question": pickupQuestionFacts,
   "pickup-ended": pickupEndedFacts,
   "busy-holder": (action) => needsPersonFacts(action, null),
-  "needs-person": (action) => needsPersonFacts(action, prOf(action.target)),
-  "stopped-unknown": (action) => needsPersonFacts(action, prOf(action.target)),
+  "needs-person": (action) => personFacts(action, prOf(action.target)),
+  "stopped-unknown": (action) => personFacts(action, prOf(action.target)),
 };
 
 /** The facts the tick frames a need's decision from; `null` for a cause it frames none for. */
@@ -223,6 +248,27 @@ function factsOf(action: NeedAction, ctx: StationContext): StationFacts | null {
   return FACTS[action.cause]?.(action, ctx) ?? null;
 }
 
+/** A follow-up's need is no drive's: it is framed by what holds it, its workspace's unreportable terminals. */
+function personFacts(
+  action: Action & { cause: NeedCause },
+  pr: number | null,
+): StationFacts | null {
+  return text(action.evidence, "stage") === "followup"
+    ? followupTerminalsFacts(action.evidence, pr)
+    : needsPersonFacts(action, pr);
+}
+
+/** A follow-up's need is held by its workspace's unreportable terminals; `null` when it names no pull request or workspace. */
+function followupTerminalsFacts(
+  evidence: Evidence,
+  pr: number | null,
+): StationFacts | null {
+  const workspace = text(evidence, "workspace");
+  return pr === null || workspace === null
+    ? null
+    : { kind: "followup-terminals", pr, workspace };
+}
+
 function needsPersonFacts(
   action: Action & { cause: NeedCause },
   pr: number | null,
@@ -234,13 +280,7 @@ function needsPersonFacts(
   if (holder !== null && branch !== null)
     return { kind: "checkout", target, branch, path: holder };
   // A held drive moves once its hold is settled: re-arming it would be refused.
-  // A follow-up's need is no drive's: it moves once its workspace is settled.
-  if (
-    pr === null ||
-    text(evidence, "heldSince") !== null ||
-    text(evidence, "stage") === "followup"
-  )
-    return null;
+  if (pr === null || text(evidence, "heldSince") !== null) return null;
   const exit = evidence.exit;
   const readReason = text(evidence, "probeReason");
   const readFailure =
@@ -270,7 +310,7 @@ function stationOf(
   action: Action,
   stage: string | null,
 ): AnswerStation {
-  if (key === "followup") return "followup";
+  if (key === "followup" || key === "terminals") return "followup";
   if (key === "pickup") return "pickup";
   if (key === "drive") return "drive";
   return (

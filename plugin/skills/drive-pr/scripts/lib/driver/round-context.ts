@@ -9,12 +9,15 @@ import type { InfraRecovery } from "./infra-recovery.ts";
 import type { CiAttempts } from "./ci-attempts.ts";
 import type { RoundFinish } from "../state/round-finish.ts";
 import type { CircuitLimits } from "./circuit-breaker.ts";
+import type { Stage } from "../../../../do-item/scripts/lib/routing.ts";
 
 export interface DriveRoundContext {
   /** Heads already given this drive's uncounted carried-backlog check. */
   backlogVerificationHeads: Set<string>;
   /** A requested worktree settlement is pending until a review pass succeeds. */
   settleWorktree?: boolean;
+  /** `--escalate-conflicts`: the conflict phase skips its resolution pass and stops `PR_CONFLICTING`, for a conflict re-drive on another account. */
+  escalateConflicts?: boolean;
   passes: number;
   prevFingerprint: string | null;
   noopRounds: number;
@@ -43,6 +46,8 @@ export interface DriveRoundContext {
   ciInfra: InfraRecovery;
   dryRun: boolean;
   agent: string[];
+  routingStage: Stage | undefined;
+  passModelOverride: boolean;
   /**
    * The account the last review pass billed, resolved as it was spawned: a
    * wall that pass meets is that account's, whatever the credentials read

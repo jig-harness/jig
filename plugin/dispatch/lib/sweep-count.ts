@@ -33,11 +33,10 @@
  * before the local loop exists, so each such re-arm counts as one nothing
  * woke.
  */
-import { basename, dirname } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { attempt, Defect, type Outcome } from "../../shared/outcome.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
-import { receiptOrWhy, receiptPaths } from "../receipts.ts";
+import { receiptOrWhy, receiptPathsSince } from "../receipts.ts";
 import { readOnlyStateDb } from "./state.ts";
 import { broughtBy, isSweep, tickCauses } from "./tick-starter.ts";
 
@@ -243,12 +242,9 @@ function readTickStarts(
   fromMs: number,
   root: string,
 ): { ticks: TickStart[]; unread: number } {
-  const fromDay = isoFromMs(fromMs).slice(0, 10);
   const ticks: TickStart[] = [];
   let unread = 0;
-  // The receipts are kept by day: an older day's are not read.
-  for (const path of receiptPaths(root)) {
-    if (basename(dirname(path)) < fromDay) continue;
+  for (const path of receiptPathsSince(fromMs, root)) {
     const tick = tickOf(path);
     if (tick === "unread") unread++;
     else if (tick !== "held" && tick.startedMs >= fromMs) ticks.push(tick);

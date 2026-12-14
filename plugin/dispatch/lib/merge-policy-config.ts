@@ -32,8 +32,17 @@ export interface MergeClass {
   method: MergeMethod;
 }
 
-export interface MergePolicy {
-  identity: MergeIdentity;
+/**
+ * `merge` sends the merge through the App `identity` names; `shadow` runs
+ * every admission check and records what it would do, sending nothing, so
+ * its App is optional and only checked when named.
+ */
+export type MergeMode = "merge" | "shadow";
+
+/** The mode of a policy that names none. */
+export const DEFAULT_MERGE_MODE: MergeMode = "merge";
+
+interface MergeRules {
   classes: readonly MergeClass[];
   reviewerApp: string;
   draftSkippingReviewers: readonly string[];
@@ -43,6 +52,12 @@ export interface MergePolicy {
   changeAreasCatalog: string | null;
   protectedPaths: readonly string[];
 }
+
+type MergeAuthority =
+  | { mode: "merge"; identity: MergeIdentity }
+  | { mode: "shadow"; identity: MergeIdentity | null };
+
+export type MergePolicy = MergeRules & MergeAuthority;
 
 const FIELD = "pull_requests.merge";
 const CLASS_KEYS = new Set([
@@ -58,7 +73,7 @@ const CLASS_KEYS = new Set([
   "reviewer_check",
   "method",
 ]);
-const POLICY_KEYS = new Set(["identity", "classes", "protected_paths"]);
+const POLICY_KEYS = new Set(["mode", "identity", "classes", "protected_paths"]);
 const IDENTITY_KEYS = new Set(["app_id", "installation_id"]);
 const APP_SLUG = /^[a-z0-9][a-z0-9-]*$/;
 const LOGIN = /^[a-z0-9][a-z0-9-]*(?:\[bot\])?$/;
@@ -133,6 +148,17 @@ function mergeIdentity(value: unknown): Parsed<MergeIdentity> {
   if (!positiveInteger(value.installation_id))
     return invalid(`${field}.installation_id`, "must be a positive integer");
   return ok({ appId: value.app_id, installationId: value.installation_id });
+}
+
+/** The mode, and the App identity it requires: a shadow names one only to have it checked. */
+function modeOf(given: unknown, identity: unknown): Parsed<MergeAuthority> {
+  const mode = given ?? DEFAULT_MERGE_MODE;
+  if (mode !== "merge" && mode !== "shadow")
+    return invalid(`${FIELD}.mode`, "must be merge or shadow");
+  if (mode === "shadow" && identity === undefined)
+    return ok({ mode, identity: null });
+  const parsed = mergeIdentity(identity);
+  return parsed.ok ? ok({ mode, identity: parsed.value }) : parsed;
 }
 
 function mergeSize(value: unknown): value is MergeSize {
@@ -259,7 +285,7 @@ function classesOf(value: unknown): Parsed<MergeClass[]> {
 }
 
 type ProtectionSettings = Pick<
-  MergePolicy,
+  MergeRules,
   | "reviewerApp"
   | "draftSkippingReviewers"
   | "trustedAutomation"
@@ -274,7 +300,7 @@ function appSlug(value: unknown): value is string {
 
 function ciProtection(
   ci: unknown,
-): Parsed<Pick<MergePolicy, "ciRequiredChecks" | "ciHoldLabel">> {
+): Parsed<Pick<MergeRules, "ciRequiredChecks" | "ciHoldLabel">> {
   if (ci == null) return ok({ ciRequiredChecks: [], ciHoldLabel: null });
   if (!isMapping(ci)) return invalid("ci", "must be a mapping");
   const checks = ci.required_checks ?? [];
@@ -343,8 +369,8 @@ export function parseMergePolicy(
   const unknown = unknownKey(merge, POLICY_KEYS);
   if (unknown !== undefined)
     return invalid(`${FIELD}.${unknown}`, "is not supported");
-  const identity = mergeIdentity(merge.identity);
-  if (!identity.ok) return identity;
+  const mode = modeOf(merge.mode, merge.identity);
+  if (!mode.ok) return mode;
   const classes = classesOf(merge.classes);
   if (!classes.ok) return classes;
   if (!optionalList(merge.protected_paths, glob, true))
@@ -355,7 +381,7 @@ export function parseMergePolicy(
   const protection = protectionSettings(values);
   if (!protection.ok) return protection;
   return ok({
-    identity: identity.value,
+    ...mode.value,
     classes: classes.value,
     protectedPaths: merge.protected_paths ?? [],
     ...protection.value,

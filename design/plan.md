@@ -22,43 +22,26 @@ driven to merge-ready while a person keeps every decision that is theirs.
 First what keeps an unattended pass from getting past a person, then what
 keeps the line from stranding work, then one place to see and steer it
 with the related work and its correspondence together,
-then what a dispatched run leaves behind and where it runs, then Orca, the
-dispatcher's first session runtime, then the accounts and agent programs a
-dispatched run may use.
+then Orca, the dispatcher's first session runtime, then the accounts and agent
+programs a dispatched run may use.
 
 ### 40. The pass trust boundary as mechanisms
 
 A drive pass runs with no person at its terminal, usually signed in as the
 person who armed the drive and, on a host that opted in, with its
-permission prompts off. Where a script checks what the pass does, the pass
-cannot get past a person. Where only the pass's instructions say what it
-must not do, nothing that runs stops it;
-[the mechanism map](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-lists those places. What it will build: each boundary the map lists as
-held only by an instruction for an unattended pass gets a mechanism
-instead (a hook, a permission rule or a separate credential), one pull
-request per boundary, in this order:
+permission prompts off. The
+[mechanism map](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
+records every boundary held only by instructions, including the risks of a
+shared login. Scripts can trust comments a pass posts under the person's
+login, and the ratchet can accept a trailer from the pass that loosens a
+check. Both risks are accepted. For each boundary the map lists, one pull
+request adds a hook, permission rule or separate credential, or records any
+risk that stays.
 
-- **Comments trusted by their author**: a park answer, a ledger entry, a
-  takeover claim and a follow-up marker count only when they can be told
-  apart from a comment a pass posted under the person's login, through a
-  pass identity of its own, a token only the driver holds, or a mark on the
-  pass's own comments that the readers refuse as an answer, where the mark
-  is imposed and protected outside the pass's control (a pass holding the
-  person's credential could otherwise post an unmarked comment) or the pass
-  has a separate credential, decided in one place, `plugin/shared/trusted-authors.ts`. A pass then cannot answer its
-  own park or write the drive ledger.
-- **The push and the merge**: inside a drive pass, a push that does not go
-  through `plugin/skills/drive-pr/scripts/guarded-push.ts` and every merge
-  command are refused by something that runs (a plugin hook, a deny rule
-  the drive installs for its pass, or a pre-push check that sees every
-  push), and the refusal reaches the pass. A raw `git push` then no longer
-  escapes a person's `hold-push`, and a person's own session is not
-  affected.
-- **A loosened ratchet**: a `Ratchet-Loosen` trailer counts only with
-  evidence a person gave it, such as a commit the person signed or an
-  approval recorded on the pull request, and the ratchet says which
-  evidence it read.
+- **Pass commands outside the hook**: extend push and merge enforcement to
+  OpenCode and other pass commands that lack the Claude Code and Codex
+  pre-tool hook. A runtime that holds the forge credential still needs a
+  boundary at the credential or process when commands run outside its hook.
 - **The machine's state**: the dispatch and drive records under
   `~/.local/state/jig/` that a script decides from are verified when read,
   or a direct edit is otherwise detected, and the reader's report names the
@@ -80,18 +63,17 @@ request per boundary, in this order:
 - **The site's sync record**: in Jig, the gates fail a change to
   `website/content-sync.yaml` that `scripts/website-sync.ts --advance` did
   not make.
-
 How each boundary is held is part of its work. A boundary no mechanism can
-hold stays, and the map records it as an accepted risk. A person's command
+hold stays, and the map records it as an accepted risk. One accepted risk is
+that an unrestricted session can change the machine's state and its
+integrity metadata under the same operating-system user. A person's command
 sent from their own session (`jig send`, through the operator) is outside
 this item: no pass runs there. It waits on nothing, and delegated merge
 (item 9) waits on it.
 
-Done when each boundary `plugin/MECHANISMS.md` lists as instruction-only
-for an unattended pass is enforced by a mechanism or recorded there as an
-accepted risk, and the map says which: a park answer a pass posts under the
-person's login is not taken as the person's, and a raw `git push` or a
-merge command from a pass is refused.
+Done when each boundary `plugin/MECHANISMS.md` lists as instruction-only for
+an unattended pass is enforced by a mechanism or recorded there as an
+accepted risk, and the map says which.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 
@@ -183,29 +165,20 @@ wait for a person's review before any step is filed.
 ### 56. The epic planner: every epic planned, and its plan kept current
 
 An epic's children run in parallel only when the epic carries an
-execution plan, the block the pickup and the dispatcher read, and nothing
-in Jig writes one: of 51 open epics on 2026-11-14, one had a plan and 17
-had no children. A consumer repository operates a planner on one tracker.
-[design/epic-planner.md](epic-planner.md) has how it moves into Jig and
-what is reshaped on the way: every read and write through the tracker
-interface, each dependency recorded as a native relation first
-([ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)),
-plans parallel by default, holds and order stated as relation statements,
-and a plan kept current, its mechanical edits applied and its judgment
-edits approved. What it will build, one pull request per step:
+execution plan, the block the pickup and the dispatcher read. `/jig:plan-epic`
+writes it, through the tracker interface, each dependency recorded as a
+native relation first
+([ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)) and
+plans parallel by default.
+[design/epic-planner.md](epic-planner.md) has the design and the build
+order. What is still to build, one pull request per step:
 
-- **The tracker interface removes a relation**, on GitHub Issues, Linear
-  and Jira.
-- **The planner moves in** as `/jig:plan-epic`, with its tests, and the
-  consumer's copy is deleted in the same rollout.
 - **Filing hands its epic to the planner**: `/jig:file-issue`'s split ends
   with a plan run on the epic.
 - **Relation statements**: the holds and order a view renders, computed by
   the planner.
 - **Footprints**: each step's expected paths, written where overlap-aware
   admission keeps them.
-- **Keeping a plan current**: a changed epic re-planned with the same split,
-  and a dispatched pass's approval asked as one parked decision.
 - **The doctrine**: M6 states an acceptance stage, a plan's claims checked
   against the code before building, and the execution plan as an
   invariant, with templates, the block's schema and audit criteria.
@@ -217,6 +190,44 @@ its children start in parallel where nothing orders them; a child added
 after the plan is either added by the next run or reported, never left
 waiting unseen; the consumer's copy is gone; and a re-audit of Jig scores
 M6's new criteria.
+
+### 61. Epic delivery: acceptance review, finished-but-open trigger, and line-steering
+
+An epic can be planned (`/jig:plan-epic`) and its children delivered through
+the line, but nothing verifies the finished epic against its designed scope or
+steers one epic from planning to closure. [design/epic-delivery.md](epic-delivery.md)
+has the design and build order. Wave 1 ships the acceptance stage:
+write-permission-checked and `editedAt`-safe verdict reads with a deterministic
+child watermark (`epic-acceptance-meta`), where an invalid newest verdict
+blocks reliance on every older one; `/jig:accept-epic`; verdict-backed
+`epic-sweep.ts --settle-followups` (tail extraction for
+`ACCEPT-WITH-FOLLOWUPS`, never closing) and `--close-accepted` (closing only a
+clean `ACCEPT`); tightening `reconcile_parent_status.ts` and `/jig:do-item`
+Step 5a so child counts alone or `ACCEPT-WITH-FOLLOWUPS` never close an epic
+and `ACCEPT` closures route through `epic-sweep.ts --close-accepted`; and
+teaching `jig dispatch` (owner host) to detect finished-but-open and tail-only
+epics across all open/parked states, launch `epic-accept` under `ADR-0021`
+bounds and a shared tracker claim with exit settlement, crash lease expiry and
+request consumption recorded in the claim before launch, and surface framed
+needs for human-confirmed closure, follow-up settlement or `REJECT` gap
+approval (plus `jig send ... accept` for explicit re-runs). Wave 2 adds
+bounded read-only `jig ask --epic <KEY>`, extracts `plugin/shared/notebook.ts`,
+widens `/jig:operator`'s standing grant with mutually exclusive epic
+ownership, and ships line-steering `/jig:do-epic` with clean local degradation
+when no dispatcher runs. Opt-in deterministic `epic-close` waits on item 40
+credential isolation.
+
+Done when a finished-but-open or tail-only epic on an owner dispatch host
+triggers one `/jig:accept-epic` pass per watermark, a clean `ACCEPT` surfaces
+a framed human close need (closing via `epic-sweep.ts --close-accepted`),
+`ACCEPT-WITH-FOLLOWUPS` surfaces a framed need to settle its tails and
+status-page cleanup and closes only on a fresh clean `ACCEPT`, an invalid
+newest verdict blocks closure, `REJECT` blocks closure and proposes gap
+sub-issues without looping until the watermark moves or a person runs
+`jig send ... accept`, `jig ask --epic <KEY>` joins bounded tracker state with
+`LineSnapshot` (and degrades cleanly without one), and `/jig:do-epic` steers a
+real epic from planning through acceptance closure without bypassing
+`jig dispatch`.
 
 ### 50. What the line hands a person: each class of need settled at its source
 
@@ -779,8 +790,9 @@ local file in it, which a gate holds; its state partitioned per repository
 and per host, sized for about 50 hosts, 30 repositories, 500 open items
 and 10,000 deliveries a day; a process adapter first (`jig hub serve` in
 `plugin/hub/`, Bun with SQLite, in a container under its own OS user on a
-machine that runs sessions) and a Cloudflare adapter second (Workers with
-one Durable Object per partition, alarms and cron triggers); storage
+machine that runs sessions) and a Cloudflare adapter planned after the
+claims and owner-leases wave (Workers with one Durable Object per
+partition, alarms and cron triggers); storage
 through Drizzle in SQLite's SQL, JSON functions included, with a
 PostgreSQL adapter built, with rework, when a team needs it; errors as
 `Outcome` values with a defect boundary per unit of work (ADR-0012 kept);
@@ -813,26 +825,31 @@ list of named rankers, a `command` ranker for a team's own strategy on the
 process adapter, and named policies a repository chooses among). No level
 of use requires it: the skills never call it (bar an enrolled drive's optional watch call), and a host whose hub does not
 answer reads and claims by itself. Built in waves, one pull request per
-step: seams in the dispatcher first, each worth building alone (one shared
-records implementation chosen by `records.shared`, the world view apart
-from the machine view, a pickup claim, the GraphQL budget gated); then,
-once a week of the cost ledger taken after
-[#1432](https://github.com/jig-harness/jig/pull/1432) and
-[#1436](https://github.com/jig-harness/jig/issues/1436) land, splitting
-dispatcher from session reads and counting real multi-host deployments,
-shows the dispatcher's reads and drive passes' polling are at least a third
-of a shared credential's spend, the first wave: the portable core and its
-gate, the process adapter and container image, webhook intake with
-signatures, the world view and the sweep, enrollment and reporting, the
-change feed for dispatchers and drive passes, observability,
-and one dashboard across hosts; then the Cloudflare adapter; then claims and owner leases with
-the silent host; the chat bridge inside the hub;
-offers; and the PostgreSQL adapter on demand. Each wave after the first is
-planned in detail, and built or not, by the person who asked for the hub
-once the wave before it is in use.
-
-The measurement tracks drive polling's share separately. Drive passes
-join the feed in the first wave whatever that share.
+step: the first wave (portable core and portability gate, Drizzle SQLite
+storage, process adapter and container image, host enrollment and
+reporting, signed GitHub and Linear webhooks with redrive, world view and
+reconciliation sweep, change feed for dispatchers and waiting drive passes,
+observability, and one dashboard across hosts) is built in `plugin/hub/`
+with its live acceptance week
+([#1471](https://github.com/jig-harness/jig/issues/1471)) and correctness
+and scope tails ([#3090](https://github.com/jig-harness/jig/issues/3090),
+[#1899](https://github.com/jig-harness/jig/issues/1899),
+[#2438](https://github.com/jig-harness/jig/issues/2438),
+[#2460](https://github.com/jig-harness/jig/issues/2460)) open. Next is the
+claims and owner-leases wave on the process adapter ahead of the Cloudflare
+adapter
+([ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)),
+proceeding in parallel with first-wave acceptance: the `records.shared`
+factory and pickup work keys (seams 1 and 3), partitioned hub claims and
+renewable leases with 6-minute startup/restore quarantine, hub-fronted
+`SharedRecords` with batched renewal, repository owner leases and
+`DisableRecordPort` with `jig hub release-owner [--undo]` (gating
+non-repeatable owner duties including `epic-accept`), silent-host detection
+and notice, and the 50-host load test. Later waves, each planned when the
+one before is in use: work offers, the chat bridge inside the hub, the
+Cloudflare Workers and Durable Objects adapter (portability held throughout
+by `scripts/check-portability.ts` and single-partition Drizzle SQLite), and
+the PostgreSQL adapter on demand.
 
 Done when, for the first wave, on about 5 hosts dispatching the same
 repositories through one hub, the hub's GitHub spend over 7 days, per
@@ -841,9 +858,15 @@ one host spends reading them alone (0.3 to 0.5 expected), the hosts' own
 dispatcher reads that spend a forge limit are about zero, a dropped
 webhook delivery is found within its freshness bound and counted as
 drift, and stopping the hub during a tick costs that tick only a note on
-its receipt. The claims wave's load test proves 50 hosts. From the claims wave a stopped hub also
-suspends the owner duties a host cannot do without its lease, the one
-exception to a host working as it does today.
+its receipt. For the claims and owner-leases wave, done when no two hosts
+execute a non-repeatable owner duty (notices, labels, board writes,
+steward, reflection findings or `epic-accept`) at once across a partition,
+restore or restart, multi-host pickups coordinate through hub claims while
+the forge and tracker fences hold, a silent host is noticed with its
+unfinished follow-ups, the portability gate passes, and the 50-host load
+test passes on the process adapter. From the claims wave a stopped hub
+also suspends the non-repeatable owner duties a host cannot do without its
+lease, the one exception to a host working as it does today.
 
 ### 54. The line in a team's chat
 
@@ -1394,10 +1417,10 @@ conditions for considering a tap without adopting one ahead of that evidence.
   with decisions and audits them; M0), with its paths as configuration; and a
   SOLID-principles review skill, once its generic procedure is separated from
   the stack-specific checks it carries.
-- **Tracker planning.** Prioritisation, the epic acceptance review, a
-  review-debt report and a skill that applies approved learnings, as skills
-  on the tracker interface, where the procedure is generic rather than one
-  organization's workflow. Epic planning is item 56.
+- **Tracker planning.** Prioritisation, a review-debt report and a skill that
+  applies approved learnings, as skills on the tracker interface, where the
+  procedure is generic rather than one organization's workflow. Epic planning
+  is item 56. Epic acceptance and delivery are item 61.
 - **A forge interface.** GitHub is the only forge: the skills that work on
   pull requests call `gh` directly. An interface on the tracker's model (pull
   requests, review threads, checks and required checks, labels and comments),

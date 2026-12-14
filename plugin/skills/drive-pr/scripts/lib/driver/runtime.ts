@@ -5,6 +5,10 @@ import type { RunHandle } from "./../proc.ts";
 interface DriverRuntime {
   /** The status probe report this driver stopped on. */
   stopProbe: ProbeStop | null;
+  /** The recorded circuit answer this driver stopped on, for its closing report; `null` for any other stop. */
+  personStop:
+    | import("../../../../../shared/closing-report.ts").PersonStop
+    | null;
   /** The retained locks carry the pass identity needed to recheck this stop. */
   retainedPassStop: boolean;
   /**
@@ -65,6 +69,12 @@ interface DriverRuntime {
   passStartedAt: string | null;
   /** Model subprocesses started by this driver without a clean exit, including those still running. */
   incompletePasses: number;
+  /**
+   * The model this driver decided its passes run on (`effectivePassAt`),
+   * `null` when the pass command owns the choice; written into the closing
+   * report so the wrapper can record it on the outcome log's `ended` row.
+   */
+  passModel: string | null;
   /**
    * Set when a held lock stops being this process's — named, so the refusal can
    * say which one. Written from the heartbeat timer, read by the round loop.
@@ -131,6 +141,7 @@ interface DriverRuntime {
 
 export const driverRuntime: DriverRuntime = {
   stopProbe: null,
+  personStop: null,
   retainedPassStop: false,
   stopLeftWork: null,
   reviewerFailure: null,
@@ -143,6 +154,7 @@ export const driverRuntime: DriverRuntime = {
   passRound: null,
   passStartedAt: null,
   incompletePasses: 0,
+  passModel: null,
   compromised: "",
   activePass: null,
   quotaSleepAbort: null,

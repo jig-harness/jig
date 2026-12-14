@@ -261,6 +261,16 @@ export function dispatchSource(
   }
   return {
     requirements,
+    seedFacetStores: (stores) =>
+      client.facets.seedStores({
+        types: stores.types.map((t) => ({ id: t.id, name: t.name })),
+        fields: stores.fields.map((f) => ({
+          id: f.id,
+          name: f.name,
+          dataType: f.dataType,
+          options: f.options.map((o) => ({ id: o.id, name: o.name })),
+        })),
+      }),
     shareReads: (reads) => client.shareReads(reads),
     configure: (union) => demand.configure(union),
     get shape() {

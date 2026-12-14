@@ -206,6 +206,7 @@ export function replyParkedThread(dir: string, args: string[]): void {
       data: {
         node: {
           isResolved: resolved,
+          repository: { nameWithOwner: "example-org/example-repo" },
           comments: {
             pageInfo: { hasNextPage: false },
             nodes: nodes.map((c) => ({
@@ -268,6 +269,10 @@ export function repositoryQuery(
               p.author.login.replace(/^app\//, ""),
               p.author.is_bot === true,
             ),
+      assignees: {
+        pageInfo: { hasNextPage: false },
+        nodes: Array.isArray(p.assignees) ? p.assignees : [],
+      },
       labels: { pageInfo: { hasNextPage: false }, nodes: p.labels },
       ...(query.includes("statusCheckRollup") ? { headRef: headRef(p) } : {}),
       ...(query.includes("reviewThreads")

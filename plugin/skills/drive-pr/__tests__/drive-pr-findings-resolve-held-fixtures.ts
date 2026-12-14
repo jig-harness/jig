@@ -1,5 +1,6 @@
 import { seedAcceptedLadder } from "./ladder-verdict-fixture.ts";
 import { fixtureStateTree } from "./scoped-state-dir.ts";
+import { readStateCommandInProcess } from "./state-rows.ts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 
@@ -108,6 +109,8 @@ export function createFindingsResolveHeldFixtures() {
   }
 
   async function readState(stateDir: string, args: string[]) {
+    const fast = readStateCommandInProcess(stateDir, args);
+    if (fast !== null) return fast.trim();
     const proc = Bun.spawn(
       scriptArgv(join(SCRIPTS, "drive-state.ts"), ...args),
       {

@@ -79,6 +79,12 @@ function list(value: unknown, max: number): value is string[] {
   );
 }
 
+/** Normalizes and validates an `owner/name` repository slug; null when invalid. */
+export function repoSlug(value: string): string | null {
+  const normalized = value.trim().toLowerCase();
+  return repository(normalized) ? normalized : null;
+}
+
 function repository(value: unknown): value is string {
   return (
     typeof value === "string" && parsePartition(repositoryPartition(value)).ok
@@ -98,7 +104,37 @@ export function scopeCovers(
   if (!parsed.ok) return false;
   return parsed.value.kind === "repository"
     ? scope.repositories.includes(parsed.value.repository)
-    : scope.queues.some((name) => name.toUpperCase() === queue);
+    : queue !== undefined && linearTeams(scope).includes(queue);
+}
+
+/**
+ * The Linear team key a queue entry names, in upper case: a bare team key
+ * (`ENG`) or a tracker namespace (`linear:eng`). Another tracker's namespace
+ * or an empty key returns null.
+ */
+export function linearTeamOf(name: string): string | null {
+  const team = name.toLowerCase().startsWith("linear:")
+    ? name.slice("linear:".length)
+    : name.includes(":")
+      ? ""
+      : name;
+  return team === "" ? null : team.toUpperCase();
+}
+
+/**
+ * The Linear teams a scope's queues name, by key in upper case: a queue
+ * is a team key (`ENG`) or, as a host's `serve_defaults` names it, a
+ * tracker namespace (`linear:eng`); another tracker's namespace names none.
+ */
+export function linearTeams(scope: Pick<HostScope, "queues">): string[] {
+  return [
+    ...new Set(
+      scope.queues.flatMap((name) => {
+        const team = linearTeamOf(name);
+        return team === null ? [] : [team];
+      }),
+    ),
+  ];
 }
 
 export function readScope(input: Record<string, unknown>): HostScope | null {
@@ -159,10 +195,40 @@ export const DRIVE_POLLS_KIND = "drive-polls-saved";
 /** The capability a hub's `hello` answer names when it accepts that kind. */
 export const DRIVE_POLLS_CAPABILITY = "report-drive-polls-v1";
 
+/**
+ * The capability a hub's `hello` answer names when its `read` answers a
+ * Linear queue's rows (`queue-rows`) and the teams its application sees
+ * (`teams`).
+ */
+export const LINEAR_QUEUES_CAPABILITY = "read-linear-queues-v1";
+
 /** A large line travels as numbered parts followed by its manifest. */
 export const LINE_PART_KIND = "line-part";
 export const LINE_PART_CAPABILITY = "report-line-parts-v1";
 export const LATEST_LINE_KEY = "latest";
+// A serialized UTF-16 code unit needs at most three UTF-8 bytes when wrapped
+// as JSON. Leave room for the page and part fields. Assembly hashes at most
+// LINE_PART_LIMIT * LINE_PART_UNITS * 3 UTF-8 bytes.
+export const LINE_PART_UNITS = Math.floor((REPORT_BYTES - 4096) / 3);
+export const LINE_PART_LIMIT = 16;
+/**
+ * What the hub holds per line (one repository of one host incarnation) of
+ * parts whose generation is not the published one: at most one full
+ * generation's parts and bytes. A part past either bound is refused with its
+ * generation, and the host stages the line again.
+ */
+export const LINE_STAGED_PARTS = LINE_PART_LIMIT;
+export const LINE_STAGED_BYTES = LINE_PART_LIMIT * REPORT_BYTES;
+/** How long the hub keeps a staged part whose generation was never published. */
+export const LINE_STAGED_MS = 6 * 60 * 60_000;
+/** Why the hub refused a line's generation: its staging quota, or a manifest its parts do not complete. */
+export type LineRefusalReason = "line-quota" | "incomplete-line";
+/** A line generation the hub acknowledged without storing or publishing it. */
+export interface RefusedGeneration {
+  readonly repository: string;
+  readonly generation: number;
+  readonly reason: LineRefusalReason;
+}
 
 const REPORT_KINDS = new Set([
   "line",

@@ -9,7 +9,6 @@ import type {
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { NoticeFields } from "../../chat/channel.ts";
 import type { SharedBudget, SharedOp } from "../../shared/records/shared.ts";
-import type { TickOutcome } from "../../shared/records/followup-values.ts";
 import type { FailureClass, QuotaHold } from "../../shared/outbound/failure.ts";
 import type { BoardRead } from "./board.ts";
 import type { SerialReport } from "./contention.ts";
@@ -17,6 +16,7 @@ import type { LabelConfig } from "./labels.ts";
 import type { PickupClass } from "./pickup-types.ts";
 export type { PickupClass } from "./pickup-types.ts";
 import type { StandingAnswer } from "./routine-questions.ts";
+export type { FollowupMarker, MarkedPr, MergedPr } from "./merged-pr.ts";
 
 /** The records a tick reads, by who owns them. */
 export type RecordName = "tracker" | "forge" | "runtime";
@@ -123,15 +123,15 @@ export interface RepoTarget {
 export interface ClaimedItem {
   key: string;
   title: string;
-  /** Its link as the tracker listing gave it; absent where a reader gives none. */
   url?: string | null;
   state: string;
   /** The tracker's own issue type where the read took it, which selects the workflow whose `pr_open` the item moves to. */
   nativeType?: string | null;
   /** Read for a served person rather than `dispatch.identity`: a person starts their own work too, so only this machine's pickup record makes the claim dispatch's. */
   served?: true;
-  /** Current tracker assignee for a served claim. */
   servedAssignee?: string;
+  /** The queried identity when its assignment is the item’s only assignment. */
+  soleServedIdentity?: string;
   /** When the tracker last saw the item change; absent where the read has none. */
   updatedAt?: string;
   /** Under `stalledScope: claimed`, a trusted claim marker naming the identity is on the item (`found`), or whether one is could not be read (`unread`); absent when none is. */
@@ -270,7 +270,7 @@ export interface StaleCause {
    * never in a fresh tree, which would not carry the work.
    */
   tree?: { actor: string; here: boolean };
-  /** Changes an earlier launch of the same record may have acted on before a replay moved `change` on; each counts as re-driven. */
+  /** Changes an earlier launch of the same record may have acted on before a replay moved `change` on, or, for a park on a conflict, the pair of heads it conflicts at; each counts as re-driven. */
   earlier?: string[];
   /** For a stall, a spent CI-repair budget or a stop on a conflict: the re-drives allowed at `change` (`redrive-config.ts`); absent, one. */
   redrives?: number;
@@ -325,57 +325,6 @@ export interface RearmHeads {
   branch: string;
 }
 
-/** One pull request merged since the follow-up stage's start. */
-export interface MergedPr {
-  number: number;
-  url: string;
-  title: string;
-  head: string;
-  mergedAt: string;
-  createdAt?: string;
-  /** When it last changed, as the listing gives it: a new comment or an edit of one moves it. */
-  updatedAt?: string;
-  /** Its labels, read only where the repository turns dispatch labels on. */
-  labels?: string[];
-  /** Its description, read with its labels. */
-  body?: string;
-}
-
-/** A follow-up marker comment on a merged pull request, as the tick reads it. */
-export interface FollowupMarker {
-  /** The comment's id: the lower id is the earlier comment. */
-  id: number;
-  login: string;
-  createdAt: string;
-  /** Written by the dispatcher's own login or by an owner, member or collaborator. */
-  trusted: boolean;
-  /**
-   * `tick`: posted by a tick, naming its launch record, the host that made
-   * it where it says (the dispatcher's digest), and the follow-up's answer
-   * once that host wrote it; `manual`: posted by a follow-up a person ran,
-   * carrying its own outcome; `unreadable`: a marker whose body this reader
-   * cannot read.
-   */
-  run:
-    | {
-        kind: "tick";
-        record: string;
-        host?: string;
-        /** Whether that host says it owns the repository. */
-        owner?: boolean;
-        outcome?: TickOutcome;
-        releaseTags?: string[];
-      }
-    | { kind: "manual"; done: boolean }
-    | { kind: "unreadable"; reason: string };
-}
-
-/** A merged pull request with its follow-up markers, or why they could not be read. */
-export type MarkedPr = MergedPr & {
-  /** Where they did not read: why, and the failed call's class where a call failed. */
-  markers: FollowupMarker[] | { unreadable: string; failure?: ReadFailure };
-};
-
 /** A record the tick could not read, or a part of one it cannot place. */
 export interface Unplaced {
   /** Credential-isolated tracker scope, for one outage notice across repositories. */
@@ -410,6 +359,7 @@ export interface Unplaced {
 /** What a notification is about. */
 export type NotifyCause =
   | "double-claim"
+  | "no-allowed-provider"
   | "red-base"
   | "busy-holder"
   | "stalled"
@@ -425,13 +375,10 @@ export type NotifyCause =
   | "pickup-question"
   | "pickup-ended"
   | "ready"
+  | "shared-account-quota"
   | FailureCause;
 
-/**
- * The causes of the failure ledger (`failures.ts`): an action that failed
- * `failures.notify_after` times in a row, a repository whose turn did, and
- * this host's ticks of one scope that exited 1 as often.
- */
+/** Failure-ledger causes: repeated action, repository, tick or grouped host failures. */
 export type FailureCause =
   | "action-failing"
   | "repository-failing"
@@ -485,8 +432,14 @@ export interface Action {
   takeoverGone?: string;
   /** For a re-drive: why the drive's stop no longer settles its pull request. */
   redrive?: StaleCause;
+  /** For a batch pickup: each member's own pickup as the plan made it before batching, the lead's included, so an enforced order can split the batch or start it under another member (`priorities-batch-split.ts`). */
+  batchParts?: Action[];
   /** For a pickup: the stalled pickup it relaunches in that pickup's own tree, at the tree's head (`pickup-relaunch.ts`), rather than a fresh pickup. */
   relaunch?: PickupRelaunch;
+  /** For a pickup: its derived complexity tier (`simple`, `standard`, or `complex`), used for per-account tier admission (`account-tiers.ts`). */
+  tier?: import("./account-tiers.ts").Tier;
+  /** Why `tier` is `complex` for want of a readable rule or item. */
+  tierWhy?: string;
   /** For a notification: its cause. */
   cause?: NotifyCause;
   /** For a notification: the message, with the key that suppresses a repeat. */
@@ -714,6 +667,10 @@ export interface RecordRead {
   failure?: ReadFailure;
   /** The tracker's record only: where each issue facet is kept, and the assigned items lacking one. */
   facets?: FacetRecord;
+  /** A verdict of a delegated merge policy in shadow mode: what it would have done, nothing it did. */
+  shadow?: true;
+  /** A delegated merge stage's record about one pull request: its number. */
+  pr?: number;
 }
 
 /** One issue facet's store as the tick's tracker record shows it. */
@@ -817,6 +774,8 @@ export interface EndRunOutcome {
 export interface RepoReport {
   /** Why ordinary pickups and relaunches are held at this repository. */
   redBase?: string;
+  /** Why the rest of its act was left to another tick: one that took it, or launched for it, while this tick's launch ran outside the act lock (`act-yield.ts`). */
+  left?: string;
   /** The steward on this tick: what it did, and for a pass the judgment backlog or a person's request started or did not start, why (`trigger`). */
   steward?: {
     status: string;
@@ -887,7 +846,7 @@ export interface RepoReport {
   /** The ranking of declared priorities on the owner host (`tick-priorities.ts`), or why it could not be made; dispatch's selection reads it only under the host's `priorities.enforce`, which orders the pickups by it. */
   priorities?:
     | import("./tick-priorities.ts").PrioritiesReport
-    | { failed: string };
+    | { failed: string; policyInvalid?: true };
   /** The scheduled progress review's part, on the owner host when the machine file enables `progress_review` (`progress-review-tick.ts`). */
   progressReview?: import("./progress-review-tick.ts").ProgressReviewPart;
   /** Targets that need nothing from the tick, by class: a pull request's ledger class, a pickup's, or a follow-up's. */

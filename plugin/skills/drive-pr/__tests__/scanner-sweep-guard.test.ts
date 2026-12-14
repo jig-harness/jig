@@ -133,6 +133,10 @@ case "$*" in
   "api graphql"*) out "$(cat "$F/threads.json")"; exit 0 ;;
   "repo view"*) out '{"owner":{"login":"example-org"},"name":"example-repo"}'; exit 0 ;;
   "pr view"*) out '{"number":999}'; exit 0 ;;
+  "api repos/"*/collaborators/example-user/permission)
+    out '{"permission":"write"}'; exit 0 ;;
+  "api repos/"*/collaborators/*/permission)
+    out '{"permission":"read"}'; exit 0 ;;
   "api repos/"*/code-scanning/alerts/*/instances*) ;;
   "api repos/"*/code-scanning/alerts/*)
     n="\${2##*/}"
@@ -253,7 +257,11 @@ function writeNode(dir: string, comments: Comment[], isResolved = false): void {
     join(dir, "node.json"),
     JSON.stringify({
       data: {
-        node: { isResolved, comments: graphqlComments(comments) },
+        node: {
+          repository: { nameWithOwner: "example-org/example-repo" },
+          isResolved,
+          comments: graphqlComments(comments),
+        },
       },
     }),
   );

@@ -11,6 +11,7 @@
  * launch says why.
  */
 import { resolve } from "node:path";
+import { swallow } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { run } from "../../shared/proc.ts";
 import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
@@ -27,6 +28,7 @@ const DETERMINE_ROUTE = resolve(
 const BUNFIG = resolve(import.meta.dir, "../bunfig.toml");
 
 export interface PickupRoute {
+  agent: string | null;
   model: string | null;
   effort: string | null;
   /** How the route was found, for the launch's report. */
@@ -53,6 +55,52 @@ function harnessEnvironment(account: {
   // the registered harness names its runtime.
   env.JIG_ROUTE_RUNTIME = harness.runtime;
   return env;
+}
+
+/** Parse `determine_route.ts`'s JSON output into a `PickupRoute`. */
+function parsePickupRoute(
+  stdout: string,
+  vendor: HarnessName,
+  none: (why: string) => PickupRoute,
+): PickupRoute {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch (error) {
+    swallow(error, "determine_route.ts output did not parse as JSON");
+    parsed = null;
+  }
+  if (!isRecord(parsed))
+    return none("no route (determine_route.ts printed no route)");
+  const label = harnessOrDefault(vendor).label;
+  if (parsed.declared !== true)
+    return none(`the repository declares no routing: ${label}'s defaults`);
+  const agent =
+    typeof parsed.agent === "string" && parsed.agent !== ""
+      ? parsed.agent
+      : null;
+  // The model the runtime takes: Codex's model id for a family alias.
+  const model =
+    typeof parsed.runtime_model === "string"
+      ? parsed.runtime_model
+      : typeof parsed.model === "string"
+        ? parsed.model
+        : null;
+  const effort =
+    typeof parsed.runtime_effort === "string" ? parsed.runtime_effort : null;
+  // Where the model came from (`model: <m> (<field>)`), so the receipt says
+  // whether a stage row or the all-stages row proposed it.
+  const source = Array.isArray(parsed.reasons)
+    ? parsed.reasons.find(
+        (r): r is string => typeof r === "string" && r.startsWith("model: "),
+      )
+    : undefined;
+  return {
+    agent,
+    model,
+    effort,
+    detail: `proposed implementer route ${String(parsed.tier)} for ${label}, ${effort ?? "default effort"}, ${model ?? "default model"}${source === undefined ? "" : ` [${source}]`}`,
+  };
 }
 
 /** The route for `issue`, derived in `workspace`, for the agent of `account`'s vendor. */
@@ -88,6 +136,7 @@ export async function pickupRoute(
     stderr: "pipe",
   });
   const none = (why: string): PickupRoute => ({
+    agent: null,
     model: null,
     effort: null,
     detail: why,
@@ -96,38 +145,5 @@ export async function pickupRoute(
     return none(
       `no route (determine_route.ts exit ${done.code}: ${done.stderr.trim().slice(0, 200)}); the session derives its own`,
     );
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(done.stdout);
-  } catch {
-    parsed = null;
-  }
-  if (!isRecord(parsed))
-    return none("no route (determine_route.ts printed no route)");
-  const route = parsed;
-  if (route.declared !== true)
-    return none(
-      `the repository declares no routing: ${harnessOrDefault(account.vendor).label}'s defaults`,
-    );
-  // The model the runtime takes: Codex's model id for a family alias.
-  const model =
-    typeof route.runtime_model === "string"
-      ? route.runtime_model
-      : typeof route.model === "string"
-        ? route.model
-        : null;
-  const effort =
-    typeof route.runtime_effort === "string" ? route.runtime_effort : null;
-  // Where the model came from (`model: <m> (<field>)`), so the receipt says
-  // whether a stage row or the all-stages row proposed it.
-  const source = Array.isArray(route.reasons)
-    ? route.reasons.find(
-        (r): r is string => typeof r === "string" && r.startsWith("model: "),
-      )
-    : undefined;
-  return {
-    model,
-    effort,
-    detail: `proposed implementer route ${String(route.tier)} for ${harnessOrDefault(account.vendor).label}, ${effort ?? "default effort"}, ${model ?? "default model"}${source === undefined ? "" : ` [${source}]`}`,
-  };
+  return parsePickupRoute(done.stdout, account.vendor, none);
 }

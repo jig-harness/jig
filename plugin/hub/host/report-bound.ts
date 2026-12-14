@@ -4,9 +4,9 @@
  * records after the general retention, but that bounds the outbox in time
  * only: its size follows how large receipts are and how many repositories
  * the host serves. Over `OUTBOX_BYTES` of live pages, receipts are dropped,
- * the oldest first: those the hub already acknowledged, which costs the
- * hub nothing, then those still waiting to be sent (staging has already
- * put the ones numbered but not acknowledged back among them).
+ * the oldest first: those the hub already acknowledged, which costs the hub
+ * nothing, then numbered receipts preserved offline without acknowledgement,
+ * then unnumbered receipts still waiting to be sent.
  *
  * Current-state records (the line, launches, outcomes and the rest) are kept
  * ahead of every receipt and never dropped for bytes: staging writes each
@@ -16,6 +16,11 @@
  * bound therefore stays above it, however many receipts are dropped: the
  * trimming reports the bytes still over, and the tick warns and carries them
  * on its receipt as `hubReport.overbound`.
+ *
+ * Offline staging preserves numbered receipts whose page replies were lost.
+ * They form their own eviction tier before unnumbered waiting receipts. Their
+ * revisions remain in `report_state`, so a later hello can still acknowledge
+ * the preserved page even when the bound dropped one of its receipt bodies.
  *
  * A repository's row of a receipt the bound drops is remembered as rejected
  * for that repository and run alone, so a file another repository's row still
@@ -82,6 +87,13 @@ const TIERS: readonly Tier[] = [
       ORDER BY observed_at, rowid`,
     drop: "DELETE FROM report_records WHERE rowid = ?",
     unsent: false,
+  },
+  {
+    rows: `SELECT rowid, repository, key, length(CAST(body AS BLOB)) AS bytes, observed_at AS observedAt
+      FROM report_records WHERE kind = 'receipt' AND revision > ?
+      ORDER BY observed_at, rowid`,
+    drop: "DELETE FROM report_records WHERE rowid = ?",
+    unsent: true,
   },
   {
     rows: `SELECT rowid, repository, key, length(CAST(body AS BLOB)) AS bytes, observed_at AS observedAt

@@ -56,8 +56,8 @@ values.
 
 ## Arguments
 
-`$ARGUMENTS` — optional PR number. Omitted → the PR for the current branch
-(resolved by the Bun command in Step 1).
+Optional PR number in the skill's arguments. Omitted → the PR for the current
+branch (resolved by the Bun command in Step 1).
 
 Flags:
 
@@ -96,9 +96,9 @@ through the GraphQL scripts, always.
 
 ### 1. Resolve the target PR
 
-An explicit PR number — the first bare all-digits token in `$ARGUMENTS` — takes
-precedence; the branch lookup is the fallback. Strip flags first so a flag is
-never mistaken for the PR.
+An explicit PR number — the first bare all-digits token in the skill's
+arguments — takes precedence; the branch lookup is the fallback. Strip flags
+first so a flag is never mistaken for the PR.
 
 Use the explicit number when supplied. Otherwise read the number from:
 
@@ -213,12 +213,10 @@ paginated:
   `unreadable`
   names why the alert could not be read; the severity is then `unknown`. Such a thread follows
   [Code-scanning threads](#code-scanning-threads) as well as this step.
-- `--include-resolved` widens the stream to resolved threads as well, each line
-  carrying `isResolved`. Use it only for the reversal check in the
-  [triage rubric](references/triage-rubric.md) § Contradictory findings — once
-  a round finishes, the resolved thread is the only surviving record of its
-  outcome. Never on a counting path: `await-round.ts` and `converge.ts` measure
-  open work by line count.
+- `--resolved-summary` widens the stream with a compact index of resolved
+  threads, `--include-resolved` with their full bodies, and `--raw-bodies`
+  keeps a stripped bot comment whole; all three serve a finished round's
+  record, never a count ([thread stream](references/thread-stream.md)).
 
 Threads with `isOutdated == true` need a judgement call, not a reflex. The
 anchored line moved or vanished, which often — but not always — means the

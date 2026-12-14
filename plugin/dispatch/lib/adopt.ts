@@ -46,6 +46,8 @@ export interface Adoption {
   withinMs: number;
   /** The bots `pull_requests.trusted_automation` names, case folded. */
   trusted: string[];
+  /** Machine-only served forge logins (`serve[].forge`): same-repository pull requests assigned to one are armed on first sight. */
+  served?: string[];
   excludeTrusted?: true;
   initialAdoptionDisabled?: true;
 }
@@ -72,6 +74,10 @@ export function adoptionOf(
 ): Adoption | null {
   const rule = section.adopt;
   if (!rule.enabled && rule.excludeTrusted !== true) return null;
+  const served =
+    rule.servedAuthors && rule.servedAuthors.length > 0
+      ? [...new Set(rule.servedAuthors)]
+      : undefined;
   return {
     authors: [
       ...new Set([
@@ -83,9 +89,41 @@ export function adoptionOf(
     named: rule.enabled && rule.authors !== null,
     withinMs: rule.withinMs,
     trusted: rule.trusted ?? [],
+    ...(served === undefined ? {} : { served }),
     ...(rule.excludeTrusted === true ? { excludeTrusted: true } : {}),
     ...(!rule.enabled ? { initialAdoptionDisabled: true } : {}),
   };
+}
+
+/**
+ * The served forge login a pull request is assigned to, when eligible to arm
+ * by assignment: same-repository, not held, and assigned to one of
+ * `adoption.served`. `null` otherwise.
+ *
+ * `adoptionOf` returns an `Adoption` only when `dispatch.adopt.enabled` or
+ * `excludeTrusted` is set, so the tick reads (`tick-observe.ts`) turn the
+ * adoption rule on whenever the machine file serves a forge login; a section
+ * carrying `servedAuthors` with adoption off arms nothing. The hold is read
+ * only when `labels` is not `null` (`dispatch.labels.enabled`).
+ */
+export function assignedToServed(
+  pr: {
+    assignees?: readonly string[];
+    isCrossRepository?: boolean;
+    labels?: readonly string[];
+  },
+  adoption: Adoption | null,
+  labels: LabelConfig | null,
+): string | null {
+  const served = adoption?.served;
+  if (served === undefined || served.length === 0) return null;
+  if (pr.isCrossRepository !== false) return null;
+  if (labels !== null && hasCommand(labels, pr.labels, "hold")) return null;
+  if (pr.assignees === undefined || pr.assignees.length === 0) return null;
+  const allowed = new Set(served.map(normalLogin));
+  return (
+    pr.assignees.find((assignee) => allowed.has(normalLogin(assignee))) ?? null
+  );
 }
 
 /** Whether `pull_requests.trusted_automation` names the bot that opened the pull request. */

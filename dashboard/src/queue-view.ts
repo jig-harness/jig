@@ -38,6 +38,7 @@ export interface QueueItemView {
   evidence: EvidenceRow[];
   /** The work the line links it to; absent when the line does not say. */
   links?: LineLinks;
+  host?: string;
 }
 
 function queueEvidence(q: LineQueued): EvidenceRow[] {
@@ -92,6 +93,7 @@ export interface QueueGroupView {
 const GROUP_TITLE: Record<QueueGroup, string> = {
   starts: "Starts next",
   held: "Held",
+  "followup-held": "Follow-up held (merged)",
   reported: "Reported, not started",
   never: "Will not start",
 };
@@ -136,8 +138,11 @@ export function reasonCounts(reasons: readonly string[]): string {
 }
 
 function queueItem(q: LineQueued, nowMs: number): QueueItemView {
+  const host = q.hostName ?? q.host;
   return {
-    rowKey: `${q.repo} ${q.target} ${q.source}`,
+    rowKey: host
+      ? `${host} ${q.repo} ${q.target} ${q.source}`
+      : `${q.repo} ${q.target} ${q.source}`,
     target: q.target,
     url: q.url,
     repo: q.repo,
@@ -154,6 +159,7 @@ function queueItem(q: LineQueued, nowMs: number): QueueItemView {
     role: q.stale ? ROLES.stale : ROLES.held,
     evidence: queueEvidence(q),
     ...(q.links === undefined ? {} : { links: q.links }),
+    ...(host === undefined ? {} : { host }),
   };
 }
 
@@ -196,6 +202,12 @@ export function queueGroups(
       : `When a tick finds a free slot. Available account: ${next}. Launch weights determine the next choice.`,
   );
   add("held", inGroup("held").sort(longestWaitFirst), null);
+  add(
+    "followup-held",
+    inGroup("followup-held"),
+    "Merged with a hold label still on: each follow-up waits until a person releases the hold.",
+    true,
+  );
   const reported = inGroup("reported");
   add(
     "reported",

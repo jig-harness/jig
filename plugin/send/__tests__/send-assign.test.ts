@@ -255,7 +255,7 @@ describe("jig send assign", () => {
   it("takes the tracker from the default branch, not the checkout", async () => {
     const { w, ops } = world();
     w.config(
-      "dispatch:\n  identity: factory-bot\nissue_tracker:\n  adapter: linear\n  linear:\n    team: ENG\n",
+      "dispatch:\n  identity: factory-bot\nissue_tracker:\n  adapter: linear\n  team: ENG\n",
     );
     const r = await w.send([`pickup@${REPO}#14`, "assign"]);
     expectSpawnExit(r, 1);

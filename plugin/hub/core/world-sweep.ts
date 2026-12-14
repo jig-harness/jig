@@ -12,15 +12,19 @@ import type { JobHandler } from "./scheduling.ts";
 import type { UnitContext } from "./unit.ts";
 import { stepWorldInventory } from "./world-inventory.ts";
 import {
+  LINEAR_TEAMS_TARGET,
   listTargets,
   queueTarget,
   readWorldTargets,
+  rowsTarget,
 } from "./world-operations.ts";
+import { refreshLinearTeams, stepRowsInventory } from "./world-rows.ts";
 import { readWithin, withWorldReadLease } from "./world-read-lease.ts";
 import type { WorldReader } from "./world-reader.ts";
 import {
   ACTIVE_REPORT_MS,
   refreshWorld,
+  walkFinished,
   type WorldJobPorts,
 } from "./world-refresh.ts";
 
@@ -60,8 +64,17 @@ type Repository = ReadLane & {
   /** Busy or transiently refused pulls, retried after scanning fresh targets. */
   readonly deferred: readonly Deferred[];
 };
-type Queue = ReadLane & { readonly kind: "queue"; readonly name: string };
-type Lane = Repository | Queue;
+type Queue = ReadLane & {
+  readonly kind: "queue";
+  readonly name: string;
+  /** The team's issue inventory is done, and its queue rows are read now. */
+  readonly rows?: true;
+};
+type LinearTeams = ReadLane & {
+  readonly kind: "teams";
+  readonly name: typeof LINEAR_TEAMS_TARGET;
+};
+type Lane = Repository | Queue | LinearTeams;
 type Walk = {
   readonly phase: "sweep";
   readonly startedAt: number;
@@ -78,7 +91,9 @@ type Turn = {
 };
 
 function laneName(lane: Lane): string {
-  return `${lane.kind}:${lane.name}`;
+  return lane.kind === "queue" && lane.rows === true
+    ? `rows:${lane.name}`
+    : `${lane.kind}:${lane.name}`;
 }
 
 async function sweepRepositories(
@@ -133,6 +148,16 @@ async function startWalk(
         ...[...new Set(options.queues)].map(
           (name): Queue => ({ kind: "queue", name, nextAt: 0, retry: null }),
         ),
+        ...(options.queues.length > 0
+          ? [
+              {
+                kind: "teams",
+                name: LINEAR_TEAMS_TARGET,
+                nextAt: 0,
+                retry: null,
+              } satisfies LinearTeams,
+            ]
+          : []),
       ],
       missed: [],
     },
@@ -187,27 +212,31 @@ function waitForRetry(lane: Lane, retry: Retry): Turn {
   return { next: { ...lane, nextAt: retry.at, retry }, progressed: true };
 }
 
-async function readQueue(
+/** Where a team's Linear lane goes after its current phase: its rows after its issues, done after its rows. */
+function afterQueuePhase(lane: Queue): Queue | null {
+  return lane.rows === true
+    ? null
+    : { ...lane, rows: true, nextAt: 0, retry: null };
+}
+
+/** Handle a leased Linear lane's outcome (queue inventory, rows inventory, or visible teams). */
+async function runLinearLane<L extends Queue | LinearTeams, T>(
   ports: WorldJobPorts,
-  reader: WorldReader,
   context: UnitContext,
-  lane: Queue,
+  lane: L,
+  target: string,
   startedAt: number,
+  work: (bounded: UnitContext) => Promise<Outcome<T>>,
+  onDone: (value: T) => Lane | null,
+  onMissed: Lane | null,
 ): Promise<Outcome<Turn>> {
-  const target = queueTarget(lane.name);
   const page = await withWorldReadLease(
     ports,
     context,
     DIRECTORY_PARTITION,
     target,
     (unit) =>
-      readWithin(
-        ports,
-        unit,
-        readTimeout(ports, context, startedAt),
-        (bounded) =>
-          stepWorldInventory(ports, reader, bounded, lane.name, startedAt),
-      ),
+      readWithin(ports, unit, readTimeout(ports, context, startedAt), work),
   );
   if (!page.ok) {
     if (
@@ -229,14 +258,56 @@ async function readQueue(
     return ok(
       read.value.kind === "retry"
         ? waitForRetry(lane, read.value.retry)
-        : { next: null, progressed: true, missed: true },
+        : { next: onMissed, progressed: true, missed: true },
     );
   }
   if (!page.value.taken) return ok({ next: lane, progressed: false });
-  return ok({
-    next: page.value.value.done ? null : { ...lane, nextAt: 0, retry: null },
-    progressed: true,
-  });
+  return ok({ next: onDone(page.value.value), progressed: true });
+}
+
+function readQueue(
+  ports: WorldJobPorts,
+  reader: WorldReader,
+  context: UnitContext,
+  lane: Queue,
+  startedAt: number,
+): Promise<Outcome<Turn>> {
+  const target =
+    lane.rows === true ? rowsTarget(lane.name) : queueTarget(lane.name);
+  return runLinearLane(
+    ports,
+    context,
+    lane,
+    target,
+    startedAt,
+    (bounded) =>
+      lane.rows === true
+        ? stepRowsInventory(ports, reader, bounded, lane.name, startedAt)
+        : stepWorldInventory(ports, reader, bounded, lane.name, startedAt),
+    (value) =>
+      value.done ? afterQueuePhase(lane) : { ...lane, nextAt: 0, retry: null },
+    afterQueuePhase(lane),
+  );
+}
+
+/** Read the teams the hub's Linear application sees, once a walk when any queue is configured. */
+function readLinearTeams(
+  ports: WorldJobPorts,
+  reader: WorldReader,
+  context: UnitContext,
+  lane: LinearTeams,
+  startedAt: number,
+): Promise<Outcome<Turn>> {
+  return runLinearLane(
+    ports,
+    context,
+    lane,
+    LINEAR_TEAMS_TARGET,
+    startedAt,
+    (bounded) => refreshLinearTeams(ports, reader, bounded),
+    () => null,
+    null,
+  );
 }
 
 /** List a page of pulls that contribute data a host can read. */
@@ -565,6 +636,7 @@ export function sweepHandler(
       blocked: 0,
       outcome: ok(undefined),
     };
+    const resume: { walk: Progress | null } = { walk: null };
     const ran = await runJob<Progress, string>(
       ports,
       {
@@ -581,19 +653,31 @@ export function sweepHandler(
         if (walk?.phase !== "sweep") {
           const started = await startWalk(ports, unit, options);
           if (!started.ok) return started;
-          return ok({ ...started.value, yield: sliceReached(ports, unit) });
+          const willYield = sliceReached(ports, unit);
+          if (willYield && !started.value.done)
+            resume.walk = started.value.progress;
+          return ok({ ...started.value, yield: willYield });
         }
         const now = ports.clock.now();
-        if (walk.pending.length === 0 || now >= walk.startedAt + WALK_MS)
+        if (walk.pending.length === 0 || now >= walk.startedAt + WALK_MS) {
+          walkFinished(ports, unit, run.job, walk.startedAt);
           return ok(finishWalk(run.job, walk, chunk));
+        }
         const lane = walk.pending.find((entry) => entry.nextAt <= now);
-        if (lane === undefined)
+        if (lane === undefined) {
+          resume.walk = walk;
           return ok({ progress: walk, done: false, yield: true });
-        if (sliceReached(ports, unit)) return ok(pauseWalk(walk));
+        }
+        if (sliceReached(ports, unit)) {
+          resume.walk = walk;
+          return ok(pauseWalk(walk));
+        }
         return turnOrPause(ports, unit, walk, async () => {
           const result = await (lane.kind === "repo"
             ? readRepository(ports, reader, unit, lane, walk.startedAt)
-            : readQueue(ports, reader, unit, lane, walk.startedAt));
+            : lane.kind === "queue"
+              ? readQueue(ports, reader, unit, lane, walk.startedAt)
+              : readLinearTeams(ports, reader, unit, lane, walk.startedAt));
           if (!result.ok) return result;
           const remaining = walk.pending.filter((entry) => entry !== lane);
           const progress = advanceWalk(
@@ -603,19 +687,28 @@ export function sweepHandler(
             result.value,
             chunk,
           );
-          return ok(
-            shouldYield(
-              progress,
-              chunk,
-              sliceReached(ports, unit),
-              ports.clock.now(),
-            )
-              ? pauseWalk(progress)
-              : { progress, done: false },
+          const paused = shouldYield(
+            progress,
+            chunk,
+            sliceReached(ports, unit),
+            ports.clock.now(),
           );
+          if (paused) resume.walk = progress;
+          return ok(paused ? pauseWalk(progress) : { progress, done: false });
         });
       },
     );
+    if (ran.ok && resume.walk !== null) {
+      const heldWalk = resume.walk;
+      if (heldWalk.phase === "sweep" && heldWalk.pending.length > 0) {
+        const now = ports.clock.now();
+        const soonest = Math.min(
+          ...heldWalk.pending.map((entry) => entry.nextAt),
+        );
+        const delayMs = soonest > now ? Math.max(2_000, soonest - now) : 2_000;
+        void ports.scheduling?.wakeAfter?.(context, run.job, delayMs);
+      }
+    }
     return ran.ok ? chunk.outcome : ran;
   };
 }

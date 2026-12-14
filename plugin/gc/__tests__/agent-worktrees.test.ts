@@ -762,6 +762,45 @@ process.exit(content === "generated" ? 0 : 1);
     expect(existsSync(f.tree)).toBe(true);
   }, 60_000);
 
+  test("a clone-wide reflog rewrite keeps the worktree until the idle guard elapses again", () => {
+    const f = setup();
+    idle(f);
+    f.command([
+      "git",
+      "reflog",
+      "expire",
+      "--all",
+      "--expire=never",
+      "--expire-unreachable=never",
+    ]);
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "refused",
+      reason: expect.stringContaining("idle guard has not elapsed"),
+    });
+  }, 60_000);
+
+  test("a recent checkout keeps a worktree with old files", () => {
+    const f = setup();
+    idle(f);
+    f.command(["git", "switch", "--detach"], f.tree);
+    f.command(["git", "switch", "topic"], f.tree);
+    idle(f, { head: false });
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "refused",
+      reason: expect.stringContaining("idle guard has not elapsed"),
+    });
+  }, 60_000);
+
+  test("an empty HEAD reflog retains its observed write time as idle evidence", () => {
+    const f = setup();
+    idle(f);
+    f.command(["git", "reflog", "expire", "--expire=all", "HEAD"], f.tree);
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "refused",
+      reason: expect.stringContaining("HEAD reflog has no entries"),
+    });
+  }, 60_000);
+
   test("one the idle guard has not passed is kept", () => {
     const f = setup();
     const kept = line(gc(f, ["--collect"]));

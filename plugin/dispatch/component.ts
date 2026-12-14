@@ -35,8 +35,8 @@ import {
   machineFile,
   showReceipts,
   strictDispatchCommand,
-  winningIntervalArguments,
 } from "./cli.ts";
+import { strictDispatchArguments } from "./command.ts";
 import {
   dispatchJobSpec,
   installDispatch,
@@ -47,6 +47,7 @@ import {
 } from "./install.ts";
 import { dashboardJobSpec } from "./dashboard-install.ts";
 import { installLabels } from "./install-labels.ts";
+import { startPolicyChecks } from "./lib/start-policy-doctor.ts";
 import { keylessCheck } from "./lib/keyless-doctor.ts";
 import { wakeDoctorCheck } from "./lib/wake-tick.ts";
 import { currentMs } from "../shared/time.ts";
@@ -168,18 +169,25 @@ function machineFileCheck(path: string, installed: boolean): DoctorCheck {
           status: "skip",
           detail: `no ${path}: the dispatcher is not set up on this machine`,
         };
-  const sources = Object.entries(machine.value.localSources ?? {}).map(
-    ([key, source]) => `${key} from ${source}`,
+  const { localProblem, localSources, localValues } = machine.value;
+  const settings = Object.entries(localSources ?? {}).map(
+    ([key, source]) =>
+      `${key} = ${JSON.stringify(localValues?.[key])} from ${source}`,
   );
-  return {
-    id,
-    status: "pass",
-    detail: [`${path} reads`, ...sources].join("; "),
-  };
+  const detail = [localProblem ?? `${path} reads`, ...settings].join("; ");
+  return localProblem === undefined
+    ? { id, status: "pass", detail }
+    : {
+        id,
+        status: "fail",
+        detail,
+        fix: "correct dispatch.local.yaml using CONFIGURATION.md's host-local dispatch settings",
+      };
 }
 
 async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
-  const path = machineConfigPath(job?.env ?? process.env);
+  const env = job?.env ?? process.env;
+  const path = machineConfigPath(env);
   const file = machineFileCheck(path, job !== null);
   const local = localPrioritiesCheck(job?.env ?? process.env);
   if (file.status === "skip" && job === null)
@@ -192,7 +200,15 @@ async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
       },
       local,
     ];
-  return [file, orcaCheck(job), ...(await tickHealthChecks(path)), local];
+  const machine = readMachineConfig(path);
+  const policy = machine.ok ? await startPolicyChecks(machine.value, env) : [];
+  return [
+    file,
+    orcaCheck(job),
+    ...(await tickHealthChecks(path)),
+    local,
+    ...policy,
+  ];
 }
 
 async function tickHealthChecks(machinePath: string): Promise<DoctorCheck[]> {
@@ -215,12 +231,7 @@ export const dispatchComponent: Component<DispatchArguments> = {
   // `dispatch install` holds its interval to whole minutes, which only the
   // interval that wins has to meet.
   strictCommand: strictDispatchCommand,
-  strictArguments: (args, argv) =>
-    args.action === "install" &&
-    args.intervalMs !== undefined &&
-    args.intervalMs % 60_000 !== 0
-      ? winningIntervalArguments(argv)
-      : null,
+  strictArguments: strictDispatchArguments,
   job,
   // The change probes' and the local loop's jobs, which its install writes beside the tick's and upgrade keeps.
   companionJobs: () => [

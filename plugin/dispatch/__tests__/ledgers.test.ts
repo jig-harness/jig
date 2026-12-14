@@ -1,8 +1,10 @@
 /** dispatch: each row of the ledger-to-class table, first match wins. */
 import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { rearmStopOf } from "../lib/sources/ledger-helpers.ts";
 import { readsBaseHead } from "../lib/sources/ledger-stop-evidence.ts";
-import { classifyLedger } from "../lib/sources/ledgers.ts";
+import { type Classified, classifyLedger } from "../lib/sources/ledgers.ts";
+import { checkedCoordinationListing } from "../lib/tick-comments.ts";
 import { stoppedLedger } from "./fixtures.ts";
 
 const NOW = Date.parse("2026-10-31T00:00:00.000Z");
@@ -26,6 +28,35 @@ const classOf = (
 ) => classifyLedger(stoppedLedger(7, exit), NOW, WINDOW, park).class;
 
 describe("classifyLedger", () => {
+  it("fails closed when a fresh coordination read cannot verify its author", () => {
+    expect(
+      checkedCoordinationListing("example/widget", 7, [
+        {
+          body: "<!-- drive-pr-ledger -->\n{}",
+          authorRepositoryWriter: null,
+        },
+      ]),
+    ).toEqual({
+      ok: false,
+      failure: {
+        code: "unreadable",
+        reason:
+          "a coordination record author's repository permission could not be verified",
+      },
+    });
+  });
+
+  it("fails closed when a takeover claim's author cannot be verified", () => {
+    expect(
+      checkedCoordinationListing("example/widget", 7, [
+        {
+          body: "<!-- drive-pr-takeover-claim -->\n{}",
+          authorRepositoryWriter: null,
+        },
+      ]).ok,
+    ).toBe(false);
+  });
+
   it("reads a running driver by its heartbeat against the lease window", () => {
     expect(classifyLedger(running(10), NOW, WINDOW).class).toBe("driven");
     expect(classifyLedger(running(241), NOW, WINDOW).class).toBe("silent");
@@ -442,9 +473,13 @@ describe("classifyLedger", () => {
     );
     expect(converged().class).toBe("unplaced");
     expect(computing.forgeUndecided).toBe(true);
+    const ledger = stoppedLedger(7, DRIVE_EXIT.CONVERGED, { verifiedSha: "" });
+    expect(
+      rearmStopOf(ledger, 701, null, computing.forgeUndecided === true),
+    ).toEqual({ comment: 701, generation: ledger.generation });
   });
 
-  it("does not call a converged ledger that names no verified head undecided by the forge, whatever the forge reports", () => {
+  it("keeps an unverified converged ledger undecided while the forge is unreadable", () => {
     for (const mergeable of ["UNKNOWN", null]) {
       const unverified = classifyLedger(
         stoppedLedger(7, 0, { verifiedSha: "" }),
@@ -455,7 +490,7 @@ describe("classifyLedger", () => {
       );
       expect(unverified.class).toBe("unplaced");
       expect(unverified.why).toContain("names no head the drive verified");
-      expect(unverified.forgeUndecided).toBeUndefined();
+      expect(unverified.forgeUndecided).toBe(true);
     }
   });
 
@@ -522,20 +557,33 @@ describe("classifyLedger", () => {
     const parked = (forge?: Parameters<typeof classifyLedger>[4]) =>
       classifyLedger(stoppedLedger(7, 8), NOW, WINDOW, waiting, forge);
 
-    it("is stale, a conflict to re-drive on the pair of its head and its base branch's head", () => {
+    it("is stale, a conflict to re-drive once for its head, whatever its base branch's head", () => {
       const cause =
         "parked waiting on thread PRRT_a, and conflicting with its base";
+      const expected = {
+        class: "stale",
+        why: `${cause}: re-drive on any account, once for head aaaaaaa`,
+        stale: {
+          cause,
+          change: `head ${head}, parked on a conflict`,
+          conflictStop: true as const,
+        },
+      } satisfies Classified;
       expect(parked({ head, mergeable: "CONFLICTING", base: { oid } })).toEqual(
         {
-          class: "stale",
-          why: `${cause}: re-drive on any account, once for head aaaaaaa and base ccccccc`,
-          stale: {
-            cause,
-            change: `head ${head}, base ${oid}`,
-            conflictStop: true,
-          },
+          ...expected,
+          stale: { ...expected.stale, earlier: [`head ${head}, base ${oid}`] },
         },
       );
+      // A move of its base alone is no new change.
+      expect(
+        parked({
+          head,
+          mergeable: "CONFLICTING",
+          base: { oid: "d".repeat(40) },
+        }).stale?.change,
+      ).toBe(expected.stale.change);
+      expect(parked({ head, mergeable: "CONFLICTING" }).class).toBe("unplaced");
     });
 
     it("stays parked while the forge does not report a conflict", () => {
@@ -544,14 +592,61 @@ describe("classifyLedger", () => {
       expect(parked().class).toBe("parked");
     });
 
-    it("is not placed while the pair a re-drive would act on cannot be told", () => {
-      expect(parked({ head, mergeable: "CONFLICTING" }).why).toBe(
-        "stopped 8 (parked), waiting on thread PRRT_a, and conflicting with its base, but the head of its base branch does not read (it was not read), so the change a re-drive would act on cannot be told",
+    it("is not placed while the head a re-drive would act on cannot be told", () => {
+      expect(
+        parked({ head: null, mergeable: "CONFLICTING", base: { oid } }).why,
+      ).toBe(
+        "stopped 8 (parked), waiting on thread PRRT_a, and conflicting with its base, but the forge reports no head commit for it, so the change a re-drive would act on cannot be told",
       );
       expect(
         parked({ head: null, mergeable: "CONFLICTING", base: { oid } }).class,
       ).toBe("unplaced");
     });
+
+    it("is not placed while the base head for a conflicting re-drive cannot be told", () => {
+      expect(parked({ head, mergeable: "CONFLICTING" }).why).toContain(
+        "the head of its base branch does not read",
+      );
+      expect(parked({ head, mergeable: "CONFLICTING" }).class).toBe("unplaced");
+    });
+
+    for (const key of ["round-ceiling", "divergence-stop"])
+      describe(`waiting on the ${key} circuit park`, () => {
+        const circuit = (
+          forge: Parameters<typeof classifyLedger>[4],
+          reading: Parameters<typeof classifyLedger>[3] = {
+            answered: 0,
+            waiting: [`finding ${key}`],
+            parks: [{ key, kind: "finding", lines: [] }],
+          },
+        ) => classifyLedger(stoppedLedger(7, 8), NOW, WINDOW, reading, forge);
+
+        it("is parked, not a conflict to re-drive, while its pull request conflicts", () => {
+          expect(
+            circuit({ head, mergeable: "CONFLICTING", base: { oid } }),
+          ).toEqual({
+            class: "parked",
+            why: `stopped 8 (parked), waiting on finding ${key}: a person answers the ${key} park, and nothing re-drives it before then; its pull request conflicts with its base, which the drive settles once the ${key} park is answered`,
+          });
+        });
+
+        it("is still parked at a new base head or a new head", () => {
+          for (const forge of [
+            { head, mergeable: "CONFLICTING", base: { oid: "d".repeat(40) } },
+            { head: "e".repeat(40), mergeable: "CONFLICTING", base: { oid } },
+          ])
+            expect(circuit(forge).class).toBe("parked");
+        });
+
+        it("is parked beside an ordinary park, read from its words alone", () => {
+          expect(
+            circuit(
+              { head, mergeable: "CONFLICTING", base: { oid } },
+              { answered: 0, waiting: ["thread PRRT_a", `finding ${key}`] },
+            ).class,
+          ).toBe("parked");
+        });
+      });
 
     it("re-arms an answered park whatever its mergeability", () => {
       expect(

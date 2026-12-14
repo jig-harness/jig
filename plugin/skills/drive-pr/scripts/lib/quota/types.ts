@@ -4,7 +4,7 @@
  *
  * WHY AN ADAPTER SEAM AT ALL. `drive.ts` spawns an arbitrary pass command —
  * `claude -p`, `codex exec`, or whatever else a caller puts after `--` — and
- * the skill's whole portability claim (SKILL.md § Runtime) is that the scripts
+ * the skill's whole portability claim (references/states.md § Runtime) is that the scripts
  * do not care which. Quota is the first thing in this skill that has to care,
  * because the wall is announced in a vendor-specific place, in a
  * vendor-specific format, with vendor-specific fidelity. The seam keeps that

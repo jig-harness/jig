@@ -12,7 +12,7 @@
  * stops when its signal aborts, removes that record and puts back the
  * reporter it replaced.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock } from "../../shared/clock.ts";
 import { type DropReporter, reportDroppedWith } from "../../shared/dropped.ts";
@@ -20,10 +20,14 @@ import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
 import { signalingStorage } from "../core/change-wait.ts";
 import { hostChanges } from "../core/changes.ts";
+import { syncViewerGrants } from "../core/feed-operations.ts";
+import { feedRoute } from "../core/feed-routes.ts";
 import { loadIdentity } from "../core/host-enrollment.ts";
+import { DIRECTORY_PARTITION } from "../core/partitions.ts";
+import { observedHostRoutes } from "../core/host-observed.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { hostWorldReader } from "../core/world-host-read.ts";
-import { worldReader } from "../core/world-reader.ts";
+import { worldReader } from "./world-reader.ts";
 import { hubVersion } from "../host/version.ts";
 import { BACKUP_EVERY_MS, BACKUP_JOB, DATABASE_FILE } from "./backup.ts";
 import type { ObservabilityPort } from "../core/observability.ts";
@@ -34,6 +38,7 @@ import {
   type HubRoutes,
   listenerHandlers,
 } from "../core/routes.ts";
+import type { RequestHandler } from "../core/serving.ts";
 import { REDRIVE_JOB, scheduleRedrive } from "../core/redrive.ts";
 import { TRIM_JOB, scheduleTrimming } from "../core/trimming.ts";
 import type { WebhookSource } from "../core/webhook-operations.ts";
@@ -41,9 +46,15 @@ import { APPLY_JOB, webhookRoutes } from "../core/webhooks.ts";
 import { scheduleWorldJobs } from "../core/world-scheduling.ts";
 import { runUnit, type UnitContext } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
+import { readHealthSources } from "./health-sources.ts";
+import { WALKS } from "./job-runs.ts";
 import { JOB_NAMES } from "./jobs.ts";
+import { NO_OBSERVABILITY } from "./settings-observability.ts";
 import type { BoundListener } from "./listeners.ts";
-import { dropReporter, processObservability } from "./observability.ts";
+import { dropReporter } from "./observability.ts";
+import { readJsonRecord } from "./health-record.ts";
+import { hubObserver } from "./observe.ts";
+import { receiveTelemetry } from "./telemetry-forward.ts";
 import { HUB_JOBS } from "./runner.ts";
 import { wakingWorker } from "./changes.ts";
 import { type ProcessScheduling, processScheduling } from "./scheduling.ts";
@@ -113,12 +124,8 @@ function isServeRecord(value: unknown): value is ServeRecord {
 
 /** Reads what the running hub recorded; null when there is no record. */
 export function readServeRecord(database: string): ServeRecord | null {
-  const text = attempt("absent", "", () =>
-    readFileSync(join(database, SERVE_RECORD), "utf8"),
-  );
-  if (!text.ok) return null;
-  const parsed = attempt("invalid", "", (): unknown => JSON.parse(text.value));
-  return parsed.ok && isServeRecord(parsed.value) ? parsed.value : null;
+  const read = readJsonRecord(join(database, SERVE_RECORD), isServeRecord);
+  return read.ok ? read.value : null;
 }
 
 /** The webhook listener's routes for the sources the settings name, over their secrets files. */
@@ -205,7 +212,7 @@ async function armHubJobs(
   if (!world.ok) return world;
   if (names.includes(APPLY_JOB)) {
     const apply = await ports.scheduling.schedule(context, APPLY_JOB, {
-      everyMs: 10_000,
+      everyMs: 60_000,
     });
     if (!apply.ok) return apply;
   }
@@ -235,6 +242,45 @@ function outboundSettings(settings: HubSettings, uid: number) {
   };
 }
 
+async function syncStartupGrants(
+  base: Pick<HubPorts, "storage" | "clock" | "observability">,
+  settings: HubSettings,
+): Promise<Outcome<void, "unavailable">> {
+  const synced = await runUnit(
+    base,
+    { name: "hub:viewer-grants", timeoutMs: 2_000 },
+    (context) =>
+      base.storage.run(context, DIRECTORY_PARTITION, syncViewerGrants, {
+        grants: settings.feedGrants ?? [],
+        actor: settings.user,
+        now: systemClock.now(),
+      }),
+  );
+  return synced.ok
+    ? ok(undefined)
+    : failed("unavailable", synced.failure.reason, synced.failure.cause);
+}
+
+function buildFeedRoutes(
+  base: Pick<HubPorts, "storage" | "clock" | "observability">,
+  settings: HubSettings,
+  version: string,
+  observer: ReturnType<typeof hubObserver>,
+): ReadonlyMap<string, RequestHandler> {
+  return new Map([
+    ["/health", observer.feedHealth],
+    [
+      "/feed",
+      feedRoute({
+        ports: base,
+        grants: settings.feedGrants ?? [],
+        version,
+        health: () => observer.report(),
+      }),
+    ],
+  ]);
+}
+
 /** Starts the hub; it runs until `options.stop` aborts. */
 export async function startHub(
   options: HubOptions,
@@ -255,18 +301,70 @@ export async function startHub(
   if (!opened.ok) return opened;
   const sqlite = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
-  const linear = settings.webhookSources.linear;
+  const linearQueues = settings.webhookSources.linear?.queues ?? [];
   const outboundSetup = outboundSettings(settings, options.identity.uid);
-  const { changes, runner } = wakingWorker(
+  const hubVersionText = version.ok ? version.value.version : "unknown";
+  const ledgerPath = join(settings.database, "outbound.sqlite");
+  const spendBaseline = (settings.observability ?? NO_OBSERVABILITY)
+    .spendBaseline;
+  let workerRef: ReturnType<typeof wakingWorker>["runner"] | null = null;
+  const observer = hubObserver({
+    settings,
+    sqlite,
+    clock: systemClock,
+    version: hubVersionText,
+    ...(options.observability === undefined
+      ? {}
+      : { base: options.observability }),
+    readSourcesAsync: async (kept, now) => {
+      const readOnWorker = workerRef?.readHealthSources;
+      if (readOnWorker !== undefined) {
+        const result = await readOnWorker({
+          ledger: ledgerPath,
+          baseline: spendBaseline,
+          walks: WALKS,
+          kept,
+          now,
+        });
+        if (result.ok) return result.value;
+      }
+      return readHealthSources(
+        {
+          sqlite,
+          ledger: ledgerPath,
+          baseline: spendBaseline,
+          walks: WALKS,
+        },
+        kept,
+        now,
+      );
+    },
+  });
+  const { observability } = observer;
+  let schedulingRef: ProcessScheduling | null = null;
+  const wakeUnit: UnitContext = {
+    unit: "hub:worker-wake",
+    signal: options.stop,
+    deadlineAt: Number.MAX_SAFE_INTEGER,
+  };
+  const { changes, runner: worker } = wakingWorker(
     { clock: systemClock },
     file,
     jobs.module,
     {
       ...outboundSetup,
-      linearQueues: linear?.queues ?? [],
+      linearQueues,
+    },
+    undefined,
+    receiveTelemetry(observability),
+    (job, delayMs) => {
+      if (schedulingRef === null) return;
+      if (delayMs === undefined) void schedulingRef.runSoon(wakeUnit, job);
+      else void schedulingRef.wakeAfter?.(wakeUnit, job, delayMs);
     },
   );
-  const observability = options.observability ?? processObservability();
+  workerRef = worker;
+  const runner = observer.observeRunner(worker);
   const storage = signalingStorage(createStorage(sqlite.db, sqlite), changes);
   const hostBase = { storage, clock: systemClock, observability, changes };
   // Give webhook admissions and scheduled writes time to take the lock.
@@ -281,12 +379,18 @@ export async function startHub(
     sqlite.close();
     return failed("unavailable", identity.failure.reason);
   }
+  const grantsSynced = await syncStartupGrants(base, settings);
+  if (!grantsSynced.ok) {
+    sqlite.close();
+    return grantsSynced;
+  }
   const restoreReporter = installDropReporter(observability);
   const scheduling = processScheduling({
     ports: base,
     runner,
     knownJobs: jobs.names,
   });
+  schedulingRef = scheduling;
   let markBound: (listeners: readonly BoundListener[]) => void = () => {
     // Replaced below, before `serve` can call it.
   };
@@ -309,6 +413,7 @@ export async function startHub(
     ),
   };
   const shutdown = async () => {
+    observer.stop();
     scheduling.stop();
     await runner.stop();
     sqlite.close();
@@ -326,24 +431,29 @@ export async function startHub(
   }
   const routes = options.routes ?? {
     ...intakeRoutes(ports, settings, options),
-    host: hostRoutes({
-      ports: hostBase,
-      identity: identity.value,
-      releaseAt: version.ok ? version.value.releaseAt : 0,
-      readWorld: hostWorldReader(
-        { ...ports, ...hostBase },
-        worldReader(
+    feed: buildFeedRoutes(base, settings, hubVersionText, observer),
+    host: observedHostRoutes(
+      hostBase,
+      hostRoutes({
+        ports: hostBase,
+        identity: identity.value,
+        releaseAt: version.ok ? version.value.releaseAt : 0,
+        readWorld: hostWorldReader(
           { ...ports, ...hostBase },
-          settings.webhookSources.linear?.queues ?? [],
+          worldReader({ ...ports, ...hostBase }, linearQueues),
+          (thrown) => {
+            const code = sqlite.classify(thrown);
+            return code === "busy" || code === "unavailable" ? code : null;
+          },
+          linearQueues,
         ),
-        (thrown) => {
-          const code = sqlite.classify(thrown);
-          return code === "busy" || code === "unavailable" ? code : null;
-        },
-      ),
-      changes: hostChanges({ ports: hostBase, identity: identity.value }),
-    }),
+        linearQueues: linearQueues.length > 0,
+        changes: hostChanges({ ports: hostBase, identity: identity.value }),
+        health: observer.hostHealth,
+      }),
+    ),
   };
+  observer.start();
   return listen(ports, {
     routes,
     bound,

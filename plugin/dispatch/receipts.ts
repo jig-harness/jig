@@ -128,6 +128,8 @@ export interface TickReceipt {
     import("./lib/account-stages.ts").ServedStage,
     string[]
   >;
+  /** The accounts that serve `pickup` at each complexity tier; absent from older receipts and runs without a machine file. */
+  pickupTierAccounts?: Record<import("./lib/account-tiers.ts").Tier, string[]>;
   /** Launch records that do not read, left out of every count. */
   unreadableLaunches?: string[];
   /** Outcome rows that could not be written for records of repositories this tick did not read. */
@@ -138,6 +140,8 @@ export interface TickReceipt {
   logCopyFailed?: string;
   /** Why the dashboard's line was not written: it keeps showing the tick before. */
   lineFailed?: string;
+  /** The tick's unhealthy exit was solely every read refused before a rate limit's reset, so its failure row stands as it is (`lib/tick-settle.ts`); the dashboard write that follows it is the cause that counts. */
+  quotaWait?: boolean;
   /** The repositories another tick held the observe lock of, so this tick neither read nor acted on them. */
   busy?: { path: string; heldBy: string }[];
   /** The hub has not answered successfully since this time. The tick reads directly. */
@@ -219,7 +223,12 @@ export function newRunId(now: Temporal.Instant): string {
 
 /** A receipt as stored, in its file and in the line: it names the release that ran its tick, whichever path wrote it. */
 export function receiptJson(receipt: TickReceipt): string {
-  return JSON.stringify({ release: releaseOf(), ...receipt }, null, 2);
+  return JSON.stringify({ release: releaseOf(), ...receipt }, withoutParts, 2);
+}
+
+/** A batch's members' own pickups serve only the tick's ordering (`Action.batchParts`); the receipt keeps the batch as it launched. */
+function withoutParts(key: string, value: unknown): unknown {
+  return key === "batchParts" ? undefined : value;
 }
 
 /** Write the receipt atomically; returns its path. */
@@ -258,8 +267,8 @@ export function amendReceipt(receipt: TickReceipt, root = stateRoot()): void {
   utimesSync(writeReceipt(receipt, root), atime, mtime);
 }
 
-/** Every receipt's path, oldest first. */
-export function receiptPaths(root = stateRoot()): string[] {
+/** Every receipt's path, oldest first, of the days from `fromDay` on. */
+export function receiptPaths(root = stateRoot(), fromDay = ""): string[] {
   let days: string[];
   try {
     days = readdirSync(receiptsRoot(root));
@@ -268,7 +277,7 @@ export function receiptPaths(root = stateRoot()): string[] {
     throw error;
   }
   return days
-    .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day))
+    .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= fromDay)
     .sort((a, b) => a.localeCompare(b))
     .flatMap((day) =>
       readdirSync(join(receiptsRoot(root), day))
@@ -279,6 +288,18 @@ export function receiptPaths(root = stateRoot()): string[] {
         .sort()
         .map((name) => join(receiptsRoot(root), day, name)),
     );
+}
+
+/** The paths of the receipts kept for `fromMs`'s day and every day after it, oldest first: the receipts are kept by day, so an older day's are not listed. */
+export function receiptPathsSince(
+  fromMs: number,
+  root = stateRoot(),
+): string[] {
+  const fromDay = isoOf(Temporal.Instant.fromEpochMilliseconds(fromMs)).slice(
+    0,
+    10,
+  );
+  return receiptPaths(root, fromDay);
 }
 
 /**
@@ -816,7 +837,7 @@ function takeLockAt(path: string): Lock {
 }
 
 /**
- * The act lock, `tick.lock`: one tick acts per machine. It is the file every
+ * The act lock, `tick.lock`: one tick decides per machine. It is the file every
  * earlier version took for its whole tick, so a tick of an older version and
  * one of this version never act at once. Returns its release, or the holder.
  */

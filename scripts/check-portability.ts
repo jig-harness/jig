@@ -70,7 +70,9 @@ export const PORTABLE_ROOTS: readonly string[] = [
 
 /** Shared modules declared portable, checked whether the core imports them yet or not. */
 export const PORTABLE_SHARED: readonly string[] = [
+  "plugin/shared/author-association.ts",
   "plugin/shared/closed-work.ts",
+  "plugin/shared/linear-queue-selection.ts",
   "plugin/shared/outcome.ts",
   "plugin/shared/outbound/budget-governor.ts",
   "plugin/shared/outbound/budget-shape.ts",
@@ -85,6 +87,7 @@ export const PORTABLE_SHARED: readonly string[] = [
   "plugin/shared/outbound/operations.ts",
   "plugin/shared/outbound/paging.ts",
   "plugin/shared/outbound/retry.ts",
+  "plugin/shared/repo-icon-url.ts",
 ];
 
 /** Packages a portable module may import: each one checked to run on every platform first. */

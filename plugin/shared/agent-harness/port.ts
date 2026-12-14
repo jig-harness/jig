@@ -20,12 +20,25 @@
  */
 import type { Dirent } from "node:fs";
 import type { Outcome } from "../outcome.ts";
+import type { TokenAnatomy } from "./token-anatomy.ts";
 
 /**
  * A registered harness's name: the value an account's `vendor` and a launch
  * record's `vendor` hold, and the name `run.ts identity <name>` takes.
  */
 export type HarnessName = string;
+
+/**
+ * The runtimes Claude Code and Codex identify their own sessions' records by,
+ * as the registry's `harnessOfRuntime` reads them: the value each
+ * implementation's `runtime` field carries. A caller that must name a runtime
+ * before it can afford the loaded registry (the turn-budget guard
+ * classifies a transcript's records on every tool call) holds the names
+ * through these
+ * ([ADR-0026](../../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
+ */
+export const CLAUDE_CODE_RUNTIME = "claude-code";
+export const CODEX_RUNTIME = "codex";
 
 /** Which account a pass bills against, as a harness reads it from its own login state. */
 export interface AccountIdentity {
@@ -78,6 +91,12 @@ export interface TranscriptQuery {
 /** The environment a launch starts from, as the host gave it. */
 export type HostEnvironment = Record<string, string | undefined>;
 
+/** How a claimed provider profile registers Jig's installed plugin. */
+export type ProviderPluginMode = "claude-plugin";
+
+/** How a claimed provider profile records workspace trust before a pass starts. */
+export type WorkspaceTrustMode = "claude-json";
+
 /** What a launch carries and removes for this harness. */
 export interface HarnessEnvironment {
   /** The variable naming the account's configuration directory. */
@@ -124,6 +143,27 @@ export interface HarnessEnvironment {
   ): Readonly<Record<string, string>> | null;
   /** A provider profile's skill discovery directory, relative to configDir. */
   skillsDirectory?: string;
+  /**
+   * How a claimed provider profile registers Jig's installed plugin so the
+   * harness resolves plugin-namespaced slash commands and plugin discovery.
+   * Absent for harnesses that use `skillsDirectory` or need none.
+   */
+  providerPlugin?: ProviderPluginMode;
+  /**
+   * How a claimed provider profile records workspace trust so headless passes
+   * load the repository's tracked settings without an interactive prompt.
+   * Absent for harnesses that need no on-disk workspace trust entry.
+   */
+  workspaceTrust?: WorkspaceTrustMode;
+  /**
+   * Environment variables that declare a gateway or custom model's real
+   * context window in tokens for a provider launch (`accounts[].context_window`).
+   * Absent for harnesses that take no context-window variable.
+   */
+  contextWindowVariables?(
+    contextWindow: number,
+    model?: string,
+  ): Record<string, string>;
   /**
    * Files of the host a provider account's launch copies beneath
    * `configDir` before it starts: each path relative to `configDir`, to the
@@ -198,7 +238,47 @@ export interface HarnessCapabilities {
   usage: boolean;
   /** Whether `classifyStop` reads an exit as a failure class. */
   classifyStop: boolean;
+  /**
+   * Whether `telemetry` reads its sessions' tokens over a window. A harness
+   * that declares it supplies the `telemetry` member; one that does not
+   * leaves it out, and a reader counts its launches without tokens.
+   */
+  telemetry: boolean;
+  /**
+   * Whether the harness can run a pass inside a read-only sandbox of its own,
+   * one in which commands run but every write to the filesystem is refused.
+   * A read-only worker on such a harness is given a shell; on any other it
+   * keeps a list of file-reading tools. A harness that declares it also
+   * passes its sandbox in the worker's read-only command
+   * (`buildHarnessCommand` in `worker/tools.ts`), and a harness whose command
+   * does not runs in no such sandbox, so it keeps the tool list.
+   */
+  readOnlySandbox: boolean;
+  /** Whether `readQuotaWindows` reads live subscription quota windows from the account's directory. */
+  quotaWindows?: boolean;
 }
+
+/** One active quota window read from a harness's local telemetry. */
+export interface LiveQuotaWindow {
+  name: string;
+  status: string;
+  percent: number;
+  resetsAt: string;
+}
+
+/** Result of reading live quota windows for an account directory. */
+export type LiveQuotaReading =
+  | {
+      ok: true;
+      readAt: string;
+      windows: LiveQuotaWindow[];
+      reachedType: string | null;
+    }
+  | {
+      ok: false;
+      reason: string;
+      truncated?: boolean;
+    };
 
 /** `identify`'s answer. */
 export interface HarnessIdentity {
@@ -225,6 +305,47 @@ export interface HarnessUsage {
   costUsd: number | null;
   /** Where `costUsd` is `null` because only some of the requests reported a cost. */
   partlyReported?: PartlyReported;
+  /** The same usage by kind of token, where the harness's output separates them; absent where it does not. */
+  tokens?: TokenBuckets;
+  /** Each model's share of the usage, where more than one used tokens or some name no model; absent otherwise. */
+  byModel?: ModelUsage[];
+}
+
+/** The input (cached input included) and output one model used. */
+export interface ModelUsage {
+  model: string | null;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** The usage of several transcripts read together, and the tokens each was first to report. */
+export interface SourcedUsage {
+  usage: HarnessUsage;
+  /** One count per transcript, in order; together they are the usage's whole. */
+  shares: number[];
+  /**
+   * The model the pass's own session transcripts (the leading `sessionCount`
+   * sources) reported, excluding subagents; `null` when those transcripts name
+   * no model.
+   */
+  sessionModel?: string | null;
+}
+
+/**
+ * A pass's tokens by kind: `input` is the uncached input alone, so the four
+ * add up to the pass's whole usage; `output` includes any reasoning output.
+ */
+export interface TokenBuckets {
+  input: number;
+  cacheWrite: number;
+  cacheRead: number;
+  output: number;
+}
+
+/** A subagent's transcript beside its session's, with the normalized role the program recorded for it; `null` when none was. */
+export interface SubagentTranscript {
+  path: string;
+  role: string | null;
 }
 
 /** The cost some requests reported, US dollars, and the tokens of those that reported none. */
@@ -232,6 +353,98 @@ export interface PartlyReported {
   costUsd: number;
   unpricedInputTokens: number;
   unpricedOutputTokens: number;
+}
+
+/** One usage window of a quota reading: how much of it is spent and when it reopens. */
+export interface QuotaWindowReading {
+  /** The window's name as the program reports it (`primary`, `secondary`). */
+  name: string;
+  usedPercent: number;
+  /** The window's length in minutes; `null` when the program does not say. */
+  windowMinutes: number | null;
+  /** When the window reopens, ISO 8601 UTC; `null` when the program does not say. */
+  resetsAt: string | null;
+}
+
+/** An account's quota as its program last recorded it in a session file, read on this machine. */
+export interface QuotaReading {
+  /** When the program recorded it, ISO 8601 UTC. */
+  observedAt: string;
+  /** The plan the program names (`pro`), when it names one with a plan name's shape. */
+  plan: string | null;
+  windows: QuotaWindowReading[];
+}
+
+/** One request's tokens at the time the program recorded for it. */
+export interface TimedUsage {
+  atMs: number;
+  model: string;
+  tokens: TokenAnatomy;
+}
+
+/** What one session file says about the tokens its requests used in a window. */
+export interface SessionTelemetry {
+  /** Tokens by model label (`token-anatomy.ts`'s `modelLabel`). */
+  byModel: Record<string, TokenAnatomy>;
+  /** Each counted request with its time; empty where the program records none. */
+  timed: TimedUsage[];
+  /** Whether a usage record of the file did not read, so the counts are a floor. */
+  partial: boolean;
+  /** The model requests counted. */
+  requests: number;
+  /** The newest quota reading the file records in the window; `null` when it records none. */
+  quota: QuotaReading | null;
+  /**
+   * The session this file's session was started from, when the file says
+   * so (a Codex subagent's rollout names its parent's); its tokens count
+   * toward that session's launch. `null` for a session of its own.
+   */
+  parentSession: string | null;
+}
+
+/** A session file under an account's directory, with the session it counts toward. */
+export interface SessionFile {
+  /** The session id: the file's own, or for a subagent's file its parent session's. */
+  session: string;
+  path: string;
+}
+
+/** What a listing of an account's session files found, and what it could not read. */
+export interface SessionListing {
+  files: SessionFile[];
+  /** Directories and files that could not be read, with why: the listing left them out. */
+  unread: { path: string; cause: string }[];
+  /** Whether the listing stopped at its bound on entries read, so files past it were not listed. */
+  truncated: boolean;
+}
+
+/** The bounded directory walk a caller passes, as `TranscriptQuery.walk`. */
+export type DirectoryWalk = (
+  dir: string,
+  onEntry: (entry: Dirent) => boolean,
+) => boolean;
+
+/**
+ * What a harness says about its sessions' tokens over a window, for a
+ * reader that measures a fleet (`jig dispatch capacity`). Absent on a
+ * harness that supplies none; its launches are then counted without tokens.
+ */
+export interface HarnessTelemetry {
+  /**
+   * The session files under the account's directory `configDir` written at
+   * or after `sinceMs`; `not-supplied` when the program keeps its sessions
+   * where no file names them.
+   */
+  sessionFiles(
+    configDir: string,
+    sinceMs: number,
+    walk: DirectoryWalk,
+  ): Outcome<SessionListing, NotSupplied>;
+  /** A reader of one session file's lines, counting the requests made in `[sinceMs, untilMs)`. */
+  reader(window: { sinceMs: number; untilMs: number }): {
+    line(text: string): void;
+    result(): SessionTelemetry;
+  };
 }
 
 /**
@@ -292,8 +505,22 @@ export interface AgentHarness {
   sessionIdIn(output: string | undefined): string | null;
   /** Where the transcript of a session is, or `null` when it was not found. */
   transcript(query: TranscriptQuery): string | null;
+  /**
+   * The transcripts the session's subagents wrote apart from the session's
+   * own at `path`, for a harness that files them so; absent where a harness
+   * writes none apart; `null` when they could not be listed whole.
+   */
+  subagentTranscripts?(
+    path: string,
+    walk: TranscriptQuery["walk"],
+  ): SubagentTranscript[] | null;
   /** The tokens, model and cost a pass reported. */
   usage(output: string): Outcome<HarnessUsage, NotSupplied>;
+  /** Several transcripts' usage read as one whole, with each one's share, for a harness that must tell them apart. `sessionCount` marks how many leading sources are the pass's own sessions (before subagents). */
+  usageBySource?(
+    sources: readonly string[],
+    sessionCount?: number,
+  ): Outcome<SourcedUsage, NotSupplied>;
   /** An exit and its output as one of the closed failure classes. */
   classifyStop(
     code: number | null,
@@ -305,6 +532,10 @@ export interface AgentHarness {
    */
   permissionRequestScan?(): PermissionRequestScanner;
   readonly capabilities: HarnessCapabilities;
+  /** Its sessions' tokens by what they bill as and its quota readings; present exactly when `capabilities.telemetry` is true. */
+  readonly telemetry?: HarnessTelemetry;
+  /** Read live subscription quota windows from `configDir` when `capabilities.quotaWindows` is true. */
+  readQuotaWindows?(configDir: string): LiveQuotaReading;
 }
 
 /**

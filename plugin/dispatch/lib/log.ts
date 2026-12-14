@@ -49,7 +49,7 @@ import {
   probeFailure,
 } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { endedNext, normalizeNext, type NextOwner } from "./next-owner.ts";
-import { testLockNote } from "./test-lock-waits.ts";
+import { testLockNote } from "./test-lock-note.ts";
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
@@ -57,12 +57,10 @@ import { swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { stateRoot } from "../receipts.ts";
-import {
-  isDrive,
-  type LaunchAction,
-  type ReadRecord,
-  targetOf,
-} from "./launches.ts";
+import type { LaunchAction, ReadRecord } from "./launches.ts";
+import { isDrive } from "./launch-kind.ts";
+import { launchedModel, type LaunchedModel } from "./pass-model.ts";
+import { targetOf } from "./launch-target.ts";
 import type { WrapperRefusal } from "./cancellation.ts";
 import { insertLogRow } from "./log-insert.ts";
 import { sessionResultClass } from "./session-result-class.ts";
@@ -85,6 +83,7 @@ export const OUTCOME_CLASSES = [
   "startup breaker",
   "parked for a person",
   "arm pending",
+  "stopped by person",
   "stalled",
   "died",
   "refused",
@@ -97,7 +96,7 @@ export const OUTCOME_CLASSES = [
 export type OutcomeClass = (typeof OUTCOME_CLASSES)[number];
 
 /** One launch record's end, with what its closing report says (`closing-report-store.ts`). */
-export interface EndedRow extends ReportFields {
+export interface EndedRow extends ReportFields, LaunchedModel {
   kind: "ended";
   key: string;
   at: string;
@@ -110,8 +109,6 @@ export interface EndedRow extends ReportFields {
   /** What started the tick that launched the run (its launch record's `startedBy`: `sweep`, `probe:forge`, `wake:send`, …), never the tick that saw it end; unrelated to `cause`, the closing report's why it fell short. Absent when the record names none. */
   startedBy?: string;
   account: string;
-  /** The model the tick launched it with; `null` when it named none. */
-  model: string | null;
   durationMs: number | null;
   /** A drive's rounds: its ledger's round at the end less the round at launch; `null` for any other stage, or when either is unknown. */
   rounds: number | null;
@@ -126,6 +123,10 @@ export interface EndedRow extends ReportFields {
   transcript?: string;
   /** The OpenCode diagnostic's path on the host while it is retained. */
   diagnostic?: string;
+  /** The enrolled host that reported this row (present on hub-sourced views). */
+  host?: string;
+  /** The reporting host's display name. */
+  hostName?: string;
 }
 
 /** One cause the tick observed. */
@@ -163,6 +164,10 @@ export interface EventRow {
   /** The target's title and link as the tick's reads gave them; absent on rows written before they were kept, and when no read gave one. */
   title?: string;
   url?: string;
+  /** The enrolled host that reported this row (present on hub-sourced views). */
+  host?: string;
+  /** The reporting host's display name. */
+  hostName?: string;
 }
 
 /** How one park occurrence left its ledger, as its event row records it. */
@@ -570,11 +575,26 @@ function driveEndedClass(
     return { class: "stalled", reason: `taken over (${answer})` };
   if (s.kind !== "ended" || s.exit.code === null)
     return { class: "died", reason: answer };
+  const circuit = circuitExitClass(s.exit.code, r.report);
+  if (circuit !== null) return circuit;
   const probe = readProbeStop(s.exit.context ?? "");
   const placed = driveClass(s.exit.code, facts.merged, probe);
   return probe?.code === s.exit.code
     ? { ...placed, probeStopped: true }
     : placed;
+}
+
+/** A recorded circuit stop, as the driver's own report names it; pass output never does. */
+function circuitExitClass(
+  code: number,
+  report: ReadRecord["report"],
+): { class: OutcomeClass; reason: string } | null {
+  const stop = report?.by === "driver" ? report.report.person_stop : undefined;
+  if (code !== DRIVE_EXIT.INDETERMINATE || stop === undefined) return null;
+  return {
+    class: "stopped by person",
+    reason: `exit ${code}, ${stop.park} park answered with ${stop.choice}`,
+  };
 }
 
 /** A launch its wrapper refused before the stage: the account's park or hold, never a drive's exit. */
@@ -660,7 +680,7 @@ export function endedRow(
     record: record.id,
     ...(record.startedBy === undefined ? {} : { startedBy: record.startedBy }),
     account: record.account,
-    model: record.model,
+    ...launchedModel(record, r.state.kind === "ended" ? r.state.exit : null),
     durationMs: Number.isFinite(duration) ? Math.max(0, duration) : null,
     rounds:
       isDrive(record) && start !== null && endRound !== null

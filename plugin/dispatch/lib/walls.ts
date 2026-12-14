@@ -37,8 +37,13 @@ export interface Wall {
    */
   vendor?: string;
   configDir?: string;
-  /** A provider's refusal the wall stands for (`provider-park.ts`): its class; absent for a usage-limit wall. */
-  refusal?: "rate-limited" | "too-costly" | "unauthorized";
+  /** A provider refusal, shared-account reserve hold, or outside-consumer report the wall stands for; absent for an ordinary usage-limit wall. */
+  refusal?:
+    | "rate-limited"
+    | "too-costly"
+    | "unauthorized"
+    | "reserve"
+    | "outside-consumer";
   /** When that refusal was read; absent for a usage-limit wall. */
   since?: string;
 }
@@ -83,23 +88,27 @@ function wallDirectoryEntries(dir: string): string[] {
   }
 }
 
-/** When a clock is given, remove expired walls during the read. */
+/**
+ * When a clock is given, skip expired walls during the read and remove them,
+ * unless `prune` is false.
+ */
 function* wallFiles(
   dir: string,
   nowMs?: number,
+  prune = true,
 ): Generator<{ path: string; wall: Wall }> {
   for (const name of wallDirectoryEntries(dir)) {
     if (!name.endsWith(".json")) continue;
     const path = join(dir, name);
     const wall = readWallFile(path);
     if (wall === null) continue;
-    if (nowMs !== undefined && parseMs(wall.resetAt) <= nowMs)
-      rmSync(path, { force: true });
-    else yield { path, wall };
+    if (nowMs !== undefined && parseMs(wall.resetAt) <= nowMs) {
+      if (prune) rmSync(path, { force: true });
+    } else yield { path, wall };
   }
 }
 
-function latestOf(walls: Wall[]): Wall | null {
+export function latestOf(walls: readonly Wall[]): Wall | null {
   let latest: Wall | null = null;
   for (const wall of walls)
     if (latest === null || parseMs(wall.resetAt) > parseMs(latest.resetAt))
@@ -135,22 +144,29 @@ function* accountWallFiles(
   account: WallAccount,
   root: string,
   nowMs?: number,
+  prune = true,
 ): Generator<{ path: string; wall: Wall }> {
   for (const dir of wallDirectoryEntries(join(root, "walls")))
-    for (const entry of wallFiles(wallsDir(dir, root), nowMs))
+    for (const entry of wallFiles(wallsDir(dir, root), nowMs, prune))
       if (belongsTo(entry.wall, dir, account)) yield entry;
 }
 
-/** The wall in effect on the account, including a failed credential resolution. */
+/**
+ * The wall in effect on the account, including a failed credential resolution.
+ * A reader that must change nothing passes `prune: false`, which leaves the
+ * files whose reset has passed in place and reads the state database without
+ * creating, migrating or writing it.
+ */
 export function accountWall(
   account: WallAccount,
   nowMs: number,
   root = stateRoot(),
+  prune = true,
 ): Wall | null {
   const mine: Wall[] = [];
-  for (const { wall } of accountWallFiles(account, root, nowMs))
+  for (const { wall } of accountWallFiles(account, root, nowMs, prune))
     mine.push(wall);
-  const command = credentialCommandWall(account, nowMs, root);
+  const command = credentialCommandWall(account, nowMs, root, !prune);
   if (command !== null) mine.push({ account: account.name, ...command });
   return latestOf(mine);
 }

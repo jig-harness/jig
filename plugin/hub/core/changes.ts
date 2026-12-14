@@ -57,6 +57,7 @@ import type { WaitEnd } from "./change-wait.ts";
 import { hostJson } from "./host-enrollment.ts";
 import type { Authorized } from "./host-operations.ts";
 import { hostPartition } from "./partitions.ts";
+import { METRIC } from "./signals.ts";
 import { CHANGES_BUSY_CODE } from "./host-wire.ts";
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
@@ -287,6 +288,8 @@ interface Reading {
   readonly changes: ReturnType<typeof named>[];
   readonly resync: Resync;
   more: boolean;
+  /** When the oldest bump the reading carries was made; null when it carries none. */
+  oldestAt: number | null;
 }
 
 /** Adds what `plan` gained over the cursor's subscription there (`entry`) to `resync`. */
@@ -331,6 +334,8 @@ async function readOne(
   if (scan.value.expired) return ok(false);
   reading.positions.set(plan.partition, scan.value.position);
   reading.changes.push(...scan.value.changes.map((row) => named(plan, row)));
+  for (const row of scan.value.changes)
+    reading.oldestAt = Math.min(reading.oldestAt ?? row.at, row.at);
   reading.more ||= scan.value.more;
   return ok(true);
 }
@@ -347,6 +352,7 @@ async function readAll(
     changes: [],
     resync: { repositories: [], queues: [], targets: [] },
     more: false,
+    oldestAt: null,
   };
   for (const plan of plans) {
     const read = await readOne(
@@ -392,12 +398,60 @@ function sameSubscriptions(
   );
 }
 
+/** Which credential holds a call: the watch credential, or the host's own. */
+function credentialKind(auth: Authorized): "host" | "watch" {
+  return auth.kind === "watch" ? "watch" : "host";
+}
+
 /** Serves `changes` for an authorized host or watch credential. */
 export function hostChanges(options: ChangesOptions) {
   const { ports, identity } = options;
   const maxHoldMs = options.maxHoldMs ?? MAX_HOLD_MS;
   const cap = options.heldCalls ?? HELD_CALLS;
   const holdTakeMs = options.holdTakeMs ?? HOLD_TAKE_MS;
+  /** The calls this process holds now, per kind of credential. */
+  const holding = { host: 0, watch: 0 };
+  const sample = (
+    context: UnitContext,
+    name: string,
+    value: number,
+    labels: Readonly<Record<string, string>> = {},
+  ) =>
+    ports.observability.metric(context, {
+      name,
+      value,
+      at: ports.clock.now(),
+      labels,
+    });
+  const held = (context: UnitContext, kind: "host" | "watch", by: number) => {
+    holding[kind] = Math.max(0, holding[kind] + by);
+    sample(context, METRIC.changesHeld, holding[kind], { kind });
+  };
+  /** Waits for a bump in `partitions` until `untilAt`, counting a wake-up. */
+  const wake = async (
+    context: UnitContext,
+    partitions: readonly string[],
+    untilAt: number,
+  ): Promise<WaitEnd> => {
+    const end = await ports.changes.wait(context, partitions, untilAt);
+    if (end === "moved") sample(context, METRIC.changesWakeups, 1);
+    return end;
+  };
+  /**
+   * An answer that names bumps: the time from the oldest bump to the
+   * answer, and, after the call was held and woken, the wake's latency,
+   * which leaves out the hold the call asked for.
+   */
+  const delivered = (
+    context: UnitContext,
+    reading: Reading,
+    woken: boolean,
+  ) => {
+    if (reading.oldestAt === null) return;
+    const since = Math.max(0, ports.clock.now() - reading.oldestAt);
+    sample(context, METRIC.changeToHostMs, since);
+    if (woken) sample(context, METRIC.changesWakeMs, since);
+  };
 
   const answer = async (
     auth: Authorized,
@@ -434,6 +488,8 @@ export function hostChanges(options: ChangesOptions) {
     plans: readonly PartitionPlan[],
     code: ResyncCode,
   ): Promise<Outcome<HubResponse>> {
+    if (code === "cursor-expired")
+      sample(context, METRIC.changesCursorExpired, 1);
     const read = await readAll(ports, context, plans, new Map());
     if (!read.ok) return read;
     const reading = read.value;
@@ -456,21 +512,24 @@ export function hostChanges(options: ChangesOptions) {
       context.deadlineAt - ANSWER_MARGIN_MS,
     );
     const partitions = plans.map((plan) => plan.partition);
-    let end: WaitEnd = "moved";
+    /** How the last wait ended; null before the first. */
+    let end: WaitEnd | null = null;
     for (;;) {
       const read = await readAll(ports, context, plans, from);
       if (!read.ok) return read;
       const reading = read.value;
       if (reading === null)
         return fresh(context, auth, plans, "cursor-expired");
-      if (answerable(reading))
+      if (answerable(reading)) {
+        delivered(context, reading, end === "moved");
         return answer(auth, plans, reading.positions, fieldsOf(reading));
+      }
       const over = end === "elapsed" || ports.clock.now() >= untilAt;
       if (over || context.signal.aborted)
         return sameSubscriptions(plans, from)
           ? ok(hostJson({ cursor, changes: [] }))
           : answer(auth, plans, reading.positions, { changes: [] });
-      end = await ports.changes.wait(context, partitions, untilAt);
+      end = await wake(context, partitions, untilAt);
     }
   }
 
@@ -487,7 +546,7 @@ export function hostChanges(options: ChangesOptions) {
     holder: string,
   ): Promise<Outcome<HubResponse | null>> {
     // One slot is the host credential's alone: its scope call always fits.
-    const kind = auth.kind === "watch" ? "watch" : "host";
+    const kind = credentialKind(auth);
     const taken = await whileBusy(
       ports,
       context,
@@ -514,7 +573,10 @@ export function hostChanges(options: ChangesOptions) {
             ),
           )
         : taken;
-    if (taken.value.taken) return ok(null);
+    if (taken.value.taken) {
+      held(context, kind, 1);
+      return ok(null);
+    }
     // The signed refusal names when the hub's next slot for this call
     // frees, so the caller rests at least that long rather than to the
     // transport's own fallback.
@@ -610,6 +672,7 @@ export function hostChanges(options: ChangesOptions) {
     const refused = await takeHold(context, auth, partition, holder);
     if (!refused.ok) return refused;
     if (refused.value !== null) return ok(refused.value);
+    const kind = credentialKind(auth);
     try {
       if (opened.kind !== "open")
         return await fresh(
@@ -628,6 +691,7 @@ export function hostChanges(options: ChangesOptions) {
       );
     } finally {
       await release(context, partition, holder);
+      held(context, kind, -1);
     }
   };
 }

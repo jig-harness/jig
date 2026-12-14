@@ -9,12 +9,12 @@
  * the park's override answer) raises the ceiling by one block.
  */
 import { fail, isDigits } from "./../cli.ts";
-import { ghCall, helperTimeoutSeconds, run, tsArgv } from "./../proc.ts";
+import { ghCall, helperTimeoutSeconds } from "./../proc.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { rearmGrant, type SpentRounds } from "./../state/round-grant.ts";
 import { HANDOFF_TELLS_REFUSED } from "./../state/ledger-mirror.ts";
-import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 import { openStore } from "./../state/store.ts";
 import { driverRuntime } from "./runtime.ts";
 import { isWorkOwningStop } from "./stop-pickup.ts";
@@ -73,8 +73,8 @@ async function headCountedFor(
   spentHeads: number,
   opts: RunOpts,
 ): Promise<boolean> {
-  const next = await run(
-    tsArgv(driveState, ["prospective-round", pr, "--head", head]),
+  const next = await runDriveState(
+    ["prospective-round", pr, "--head", head],
     opts,
   );
   const answer = next.stdout.trim();
@@ -101,8 +101,8 @@ async function spentRounds(
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
   };
-  const rounds = await run(tsArgv(driveState, ["rounds", pr]), opts);
-  const got = await run(tsArgv(driveState, ["get", pr]), opts);
+  const rounds = await runDriveState(["rounds", pr], opts);
+  const got = await runDriveState(["get", pr], opts);
   const state = parseState(got);
   const rec = isRecord(state) ? state : {};
   const roundsRaw = rounds.stdout.trim();
@@ -146,8 +146,7 @@ async function spentRounds(
 
 /** Publishes the stored grant to the drive ledger, so a takeover keeps it; a refusal stops the drive. */
 async function publishGrant(pr: string, required = true): Promise<void> {
-  const published = await run(tsArgv(driveState, ["handoff", pr]), {
-    stdout: "ignore",
+  const published = await runDriveState(["handoff", pr], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
     // A drive run without the ledger has nothing to publish to, so a
@@ -180,7 +179,8 @@ async function publishGrant(pr: string, required = true): Promise<void> {
  * one asking a person to finish the edits) is not evidence of a kill, so a
  * circuit stop after it records no measurement of its own.
  */
-async function carryStopMeasure(pr: string): Promise<void> {
+async function carryStopMeasure(pr: string, dryRun: boolean): Promise<void> {
+  if (dryRun) return;
   const events = (await openStore(pr)).read().state.events ?? [];
   const measured = events.findLast((e) => e.kind === "stop");
   if (
@@ -241,7 +241,7 @@ async function atTheCeiling(
     console.error(
       `re-arm: PR #${pr} has spent its ${atCeiling ? `round ceiling of ${stoppedAt.ceiling}` : "wall-clock cap"}; a re-arm grants nothing past it without a person's override (--past-ceiling, or the round-ceiling park's override answer).`,
     );
-    await carryStopMeasure(pr);
+    await carryStopMeasure(pr, dryRun);
     return await stopAtCeiling(stoppedAt, cause, before, dryRun);
   }
   if (spent.headKnown === false)
@@ -311,15 +311,15 @@ async function grantRearm(g: GrantInputs): Promise<RoundLimits | number> {
     );
     return limits(grant.granted);
   }
-  const res = await run(
-    tsArgv(driveState, [
+  const res = await runDriveState(
+    [
       "grant-rounds",
       pr,
       "--set",
       String(grant.granted),
       ...(grant.resetAttempts ? ["--reset-attempts"] : []),
-    ]),
-    { stdout: "ignore", stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
+    ],
+    { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
   );
   if (res.code !== 0)
     return fail(
@@ -352,13 +352,15 @@ export async function roundBudget(
   // A person's answer that kept the drive stopped holds until their own
   // override; no launch asks the same question again.
   if (launch.pastCeiling && !dryRun) await clearCircuitStop(pr);
-  const personStop = await personsCircuitStop(pr);
+  const personStop = await personsCircuitStop(pr, dryRun);
   if (personStop !== null && !(launch.pastCeiling && dryRun)) {
     // This no-pass exit measures nothing of its own: carry the work the
     // stop before it left, so a later override still inherits it.
-    await carryStopMeasure(pr);
+    await carryStopMeasure(pr, dryRun);
     return personStop;
   }
+  // This launch drives on, so no stop it reaches is the person's.
+  if (!dryRun) driverRuntime.personStop = null;
   const override = launch.pastCeiling || pastCeilingAnswered();
   const rearm = launch.rearm || override;
   const spent = await spentRounds(pr, rearm);

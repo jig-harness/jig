@@ -120,6 +120,7 @@ export interface Fixture {
     comments?: Array<{
       author?: string;
       authorAssociation?: string;
+      authorRepositoryWriter?: boolean;
       body: string;
       bot?: boolean;
     }>;

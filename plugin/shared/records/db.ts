@@ -110,10 +110,26 @@ export interface Migration {
   readonly additive: boolean;
 }
 
+/**
+ * An already-released ordering of a contiguous migration range whose completed
+ * schema equals the canonical migration history. A database carrying that exact
+ * completed sequence is verified structurally and accepted with its recorded
+ * `db_migrations` rows preserved, so already-running processes of that release
+ * stay compatible across upgrades.
+ */
+export interface EquivalentMigrationHistory {
+  /** 1-based version of the first migration in the range. */
+  readonly fromVersion: number;
+  /** The migrations in the exact order that release recorded them. */
+  readonly migrations: readonly Migration[];
+}
+
 /** A component's database: where it lives and its schema. */
 export interface DatabaseSpec {
   readonly path: string;
   readonly migrations: readonly Migration[];
+  /** Released migration-order variants whose completed range matches the canonical schema. */
+  readonly equivalentHistories?: readonly EquivalentMigrationHistory[];
   /** Maximum time SQLite may wait for a lock while opening or migrating this database. */
   readonly busyMs?: number;
 }
@@ -204,15 +220,52 @@ function refusal(
   );
 }
 
+interface DbStamp {
+  dv: number;
+  uv: number;
+  sv: number;
+}
+
+interface VerifiedStamp {
+  migrations: readonly Migration[];
+  equivalentHistories: readonly EquivalentMigrationHistory[] | undefined;
+  stamp: DbStamp;
+}
+
+function dbStamp(db: Database): DbStamp {
+  return db
+    .query(
+      `SELECT (SELECT data_version FROM pragma_data_version) AS dv,
+              (SELECT user_version FROM pragma_user_version) AS uv,
+              (SELECT schema_version FROM pragma_schema_version) AS sv`,
+    )
+    .get() as DbStamp;
+}
+
+function verifiedMatches(
+  verified: VerifiedStamp | undefined,
+  spec: DatabaseSpec,
+  stamp: DbStamp,
+): boolean {
+  return (
+    verified !== undefined &&
+    verified.migrations === spec.migrations &&
+    verified.equivalentHistories === spec.equivalentHistories &&
+    verified.stamp.dv === stamp.dv &&
+    verified.stamp.uv === stamp.uv &&
+    verified.stamp.sv === stamp.sv
+  );
+}
+
 /**
  * Bring the schema to this copy's version, or leave a newer one as it is,
  * and keep the meta row current, in one write transaction: the version is
  * read again under the write lock, since another process may have migrated
  * it first.
  */
-function migrate(db: Database, spec: DatabaseSpec): Outcome<null, OpenCode> {
+function migrate(db: Database, spec: DatabaseSpec): Outcome<DbStamp, OpenCode> {
   return db
-    .transaction((): Outcome<null, OpenCode> => {
+    .transaction((): Outcome<DbStamp, OpenCode> => {
       const refused = refusal(db, spec);
       if (refused !== null) return refused;
       const known = spec.migrations.length;
@@ -242,7 +295,7 @@ function migrate(db: Database, spec: DatabaseSpec): Outcome<null, OpenCode> {
           now,
           minimumReader(spec.migrations, now),
         ]);
-      return ok(null);
+      return ok(dbStamp(db));
     })
     .immediate();
 }
@@ -264,12 +317,14 @@ function inspectDatabase(
 ): {
   readonly refusal: Outcome<never, OpenCode> | null;
   readonly write: boolean;
+  readonly stamp: DbStamp;
 } {
   return db.transaction(() => {
     const refused = refusal(db, spec);
     return {
       refusal: refused,
       write: refused === null && needsWrite(db, spec),
+      stamp: dbStamp(db),
     };
   })();
 }
@@ -280,6 +335,8 @@ interface Open {
   ino: number;
   /** Opened read-only by `openReader`, so nothing migrates it. */
   readOnly?: boolean;
+  /** Schema/data stamp last verified clean for `spec`, skipping redundant re-hashing on cache hits. */
+  verified?: VerifiedStamp | undefined;
 }
 
 const connections = new Map<string, Open>();
@@ -295,19 +352,25 @@ function fileId(path: string): { dev: number; ino: number } | null {
   }
 }
 
-/** The connection this process already holds to `path`, while the file is still the one it opened. */
-function cached(path: string): Database | null {
+/** The open entry this process already holds to `path`, while the file is still the one it opened. */
+function cachedEntry(path: string): Open | null {
   const open = connections.get(path);
   if (open === undefined) return null;
   const now = fileId(path);
-  if (now !== null && now.dev === open.dev && now.ino === open.ino)
-    return open.db;
+  if (now !== null && now.dev === open.dev && now.ino === open.ino) return open;
   open.db.close();
   connections.delete(path);
   return null;
 }
 
-function connect(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+/** The connection this process already holds to `path`, while the file is still the one it opened. */
+function cached(path: string): Database | null {
+  return cachedEntry(path)?.db ?? null;
+}
+
+function connect(
+  spec: DatabaseSpec,
+): Outcome<{ db: Database; stamp: DbStamp }, OpenCode> {
   const fresh = !existsSync(spec.path);
   let db: Database;
   try {
@@ -330,13 +393,16 @@ function connect(spec: DatabaseSpec): Outcome<Database, OpenCode> {
     }
     db.run("PRAGMA journal_mode = WAL");
     db.run("PRAGMA foreign_keys = ON");
+    let stamp = inspected.stamp;
     if (inspected.write) {
       const migrated = migrate(db, spec);
       if (!migrated.ok) {
         db.close();
         return migrated;
       }
+      stamp = migrated.value;
     }
+    return ok({ db, stamp });
   } catch (error) {
     db.close();
     return failed(
@@ -345,26 +411,41 @@ function connect(spec: DatabaseSpec): Outcome<Database, OpenCode> {
       error,
     );
   }
-  return ok(db);
 }
 
-/** Re-check a held connection after another process or caller changed its schema. */
+/** Re-check a held connection only when its data, schema or user version changed since last verification. */
 function refreshConnection(
-  db: Database,
+  open: Open,
   spec: DatabaseSpec,
 ): Outcome<Database, OpenCode> {
   try {
     // Callers that need best-effort access (such as outbound accounting) must
     // apply their timeout before inspecting or migrating a cached connection.
-    db.run(`PRAGMA busy_timeout = ${spec.busyMs ?? BUSY_MS}`);
-    const inspected = inspectDatabase(db, spec);
-    if (inspected.refusal !== null) return inspected.refusal;
-    if (inspected.write) {
-      const migrated = migrate(db, spec);
-      if (!migrated.ok) return migrated;
+    open.db.run(`PRAGMA busy_timeout = ${spec.busyMs ?? BUSY_MS}`);
+    if (verifiedMatches(open.verified, spec, dbStamp(open.db)))
+      return ok(open.db);
+    const inspected = inspectDatabase(open.db, spec);
+    if (inspected.refusal !== null) {
+      open.verified = undefined;
+      return inspected.refusal;
     }
-    return ok(db);
+    let stamp = inspected.stamp;
+    if (inspected.write) {
+      const migrated = migrate(open.db, spec);
+      if (!migrated.ok) {
+        open.verified = undefined;
+        return migrated;
+      }
+      stamp = migrated.value;
+    }
+    open.verified = {
+      migrations: spec.migrations,
+      equivalentHistories: spec.equivalentHistories,
+      stamp,
+    };
+    return ok(open.db);
   } catch (error) {
+    open.verified = undefined;
     return failed(
       "unopenable",
       `${spec.path} cannot be opened: ${error instanceof Error ? error.message : String(error)}`,
@@ -382,16 +463,26 @@ function refreshConnection(
  * been removed or replaced, or when `openReader` opened it read-only.
  */
 export function openDatabase(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+  if (snapshots.has(spec.path)) return snapshotOpen(spec);
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
   if (connections.get(spec.path)?.readOnly === true) closeDatabase(spec.path);
-  const reused = cached(spec.path);
+  const reused = cachedEntry(spec.path);
   if (reused !== null) return refreshConnection(reused, spec);
   const opened = connect(spec);
   if (!opened.ok) return opened;
   const id = fileId(spec.path);
-  if (id !== null) connections.set(spec.path, { db: opened.value, ...id });
-  return opened;
+  if (id !== null)
+    connections.set(spec.path, {
+      db: opened.value.db,
+      ...id,
+      verified: {
+        migrations: spec.migrations,
+        equivalentHistories: spec.equivalentHistories,
+        stamp: opened.value.stamp,
+      },
+    });
+  return ok(opened.value.db);
 }
 
 /** The columns a caller reads and writes, by table. */
@@ -457,7 +548,7 @@ export function openKnownColumns(
       if (held === null) db.close();
       return refused;
     }
-    if (held === null) cacheConnection(spec.path, db);
+    if (held === null) cacheConnection(spec.path, db, snapshots.has(spec.path));
     return ok(db);
   } catch (error) {
     if (held === null) db?.close();
@@ -469,9 +560,11 @@ export function openKnownColumns(
   }
 }
 
-/** A connection to the database file with this process's usual pragmas. */
+/** A connection to the database file with this process's usual pragmas; read-only for one read in place. */
 function openRaw(spec: DatabaseSpec): Database {
-  const db = new Database(spec.path);
+  const db = snapshots.has(spec.path)
+    ? new Database(spec.path, { readonly: true })
+    : new Database(spec.path);
   db.run(`PRAGMA busy_timeout = ${spec.busyMs ?? BUSY_MS}`);
   db.run("PRAGMA foreign_keys = ON");
   return db;
@@ -517,20 +610,26 @@ function reusableReader(
 function reuseCachedReader(
   spec: DatabaseSpec,
 ): Outcome<Database, OpenCode> | null {
-  const held = connections.get(spec.path);
-  const reused = held === undefined ? null : cached(spec.path);
-  if (held === undefined || reused === null) return null;
+  const held = cachedEntry(spec.path);
+  if (held === null) return null;
   let kept: Outcome<Database, OpenCode> | null = null;
   let inspectable = true;
   try {
-    kept = reusableReader(reused, spec, held.readOnly === true);
+    if (
+      held.readOnly !== true &&
+      verifiedMatches(held.verified, spec, dbStamp(held.db))
+    ) {
+      held.db.run(`PRAGMA busy_timeout = ${spec.busyMs ?? BUSY_MS}`);
+      return ok(held.db);
+    }
+    kept = reusableReader(held.db, spec, held.readOnly === true);
   } catch (error) {
     swallow(error, "the cached connection could not be inspected");
     inspectable = false;
   }
   if (kept !== null) return kept;
   if (!inspectable || held.readOnly === true) {
-    reused.close();
+    held.db.close();
     connections.delete(spec.path);
   }
   return null;
@@ -548,6 +647,7 @@ function reuseCachedReader(
  * it. A missing file is created as `openDatabase` creates it.
  */
 export function openReader(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+  if (snapshots.has(spec.path)) return snapshotOpen(spec);
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
   const kept = reuseCachedReader(spec);
@@ -577,7 +677,16 @@ export function openTransientDatabase(
 ): Outcome<Database, OpenCode> {
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
-  return connect(spec);
+  if (snapshots.has(spec.path)) return transientSnapshot(spec);
+  const opened = connect(spec);
+  return opened.ok ? ok(opened.value.db) : opened;
+}
+
+/** The caller's own read-only connection to a file read in place. */
+function transientSnapshot(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+  const opened = openReadOnly(spec);
+  if (!opened.ok) return opened;
+  return opened.value === null ? missingSnapshot(spec) : ok(opened.value.db);
 }
 
 /** A database opened for reading only, and whether its owner's next open would write to it. */
@@ -626,6 +735,83 @@ export function openReadOnly(
       error,
     );
   }
+}
+
+/**
+ * The database at `spec.path` read in place, as a snapshot another process
+ * writes and replaces whole: opened as `openReadOnly` opens it, so nothing is
+ * created, migrated or written, and held as this process's connection while
+ * the file is the one it opened. A file replaced under the same name (written
+ * aside, then renamed over it) is opened afresh on the next call, so the
+ * reader follows the newest snapshot without copying it. `null` when there is
+ * no file, and `unopenable` when this process holds the file open for
+ * writing, which is a caller that writes it rather than a reader of a snapshot.
+ * A snapshot in rollback-journal mode, which `VACUUM INTO` writes,
+ * reads from read-only storage; one in WAL mode needs a directory SQLite can
+ * write its shared-memory file to.
+ */
+export function openSnapshot(
+  spec: DatabaseSpec,
+): Outcome<Database | null, OpenCode> {
+  const held = connections.get(spec.path);
+  const reused = held === undefined ? null : cached(spec.path);
+  if (reused !== null && held?.readOnly === true) return ok(reused);
+  // A connection open for writing belongs to a caller that writes the file:
+  // closing it hands that caller a closed database on its next query, so a
+  // file read in place beside a writer is refused rather than taken over.
+  if (reused !== null)
+    return failed(
+      "unopenable",
+      `${spec.path} is open for writing in this process; a snapshot is read in place, never beside a writer`,
+    );
+  const opened = openReadOnly(spec);
+  if (!opened.ok) return opened;
+  if (opened.value === null) return ok(null);
+  cacheConnection(spec.path, opened.value.db, true);
+  return ok(opened.value.db);
+}
+
+/** The database files this process reads in place as snapshots (`readInPlace`), with how many callers hold each. */
+const snapshots = new Map<string, number>();
+
+/**
+ * From here on, open the database at `path` read-only and in place,
+ * whichever open a caller asks for (`openDatabase`, `openReader`,
+ * `openKnownColumns`, `openTransientDatabase`): never created, migrated or
+ * written. A process serving a snapshot another process writes calls it for
+ * that file, so every reader beneath it reads the snapshot as it lies, and
+ * calls what it returns when it stops serving. The file is read in place
+ * until every caller has done so.
+ */
+export function readInPlace(path: string): () => void {
+  snapshots.set(path, (snapshots.get(path) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const others = (snapshots.get(path) ?? 1) - 1;
+    if (others > 0) {
+      snapshots.set(path, others);
+      return;
+    }
+    snapshots.delete(path);
+    closeDatabase(path);
+  };
+}
+
+/** `openSnapshot` for an open that must answer with a database: a missing file is `unopenable`. */
+function snapshotOpen(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+  const opened = openSnapshot(spec);
+  if (!opened.ok) return opened;
+  return opened.value === null ? missingSnapshot(spec) : ok(opened.value);
+}
+
+/** The refusal of a file read in place that is not there. */
+function missingSnapshot(spec: DatabaseSpec): Outcome<never, OpenCode> {
+  return failed(
+    "unopenable",
+    `${spec.path} does not exist; a snapshot is read where it lies and never created`,
+  );
 }
 
 /** Close and forget this process's connection to `path`, when it holds one. */

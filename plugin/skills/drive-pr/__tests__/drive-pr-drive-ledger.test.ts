@@ -114,10 +114,39 @@ function claim(clone: string, generation: number): string {
 function withComments(name: string, f: Fixture, comments: unknown[]) {
   const tree = makeScratchRepo(`ledger-${name}`).dir;
   const { dir, stateDir } = writeFixture(f, tree);
+  appendComments(dir, comments);
+  return { dir, stateDir, tree };
+}
+
+/** Add `comments` to the PR's, their members and owners among its writers. */
+function appendComments(dir: string, comments: unknown[]) {
   const file = join(dir, "issue-comments.json");
   const existing = JSON.parse(readFileSync(file, "utf8"));
   writeFileSync(file, JSON.stringify([...existing, ...comments]));
-  return { dir, stateDir, tree };
+  addWriters(dir, comments);
+}
+
+/**
+ * The fake forge answers a repository permission lookup from writers.json:
+ * the members and owners among `comments` can write, as the fixture's own can.
+ */
+function addWriters(dir: string, comments: unknown[]) {
+  const writersFile = join(dir, "writers.json");
+  const writers = new Set<string>(
+    JSON.parse(readFileSync(writersFile, "utf8")),
+  );
+  for (const c of comments as Array<{
+    user?: { login?: string };
+    author_association?: string;
+  }>)
+    if (
+      ["OWNER", "MEMBER", "COLLABORATOR"].includes(
+        c.author_association ?? "",
+      ) &&
+      typeof c.user?.login === "string"
+    )
+      writers.add(encodeURIComponent(c.user.login));
+  writeFileSync(writersFile, JSON.stringify([...writers]));
 }
 
 async function stateOf(stateDir: string, tree: string) {
@@ -316,19 +345,12 @@ describe("drive.ts --take-over and this clone's driver the ledger still names ru
     const tree = makeScratchRepo("ledger-own-tree").dir;
     const { dir, stateDir } = writeFixture({ prState: "MERGED" }, tree);
     const actor = `wt-${worktreePathKey(tree)}`;
-    const file = join(dir, "issue-comments.json");
     const own = ledger(4, 3, {
       state: "running",
       actor,
       clone: cloneId(stateDir),
     });
-    writeFileSync(
-      file,
-      JSON.stringify([
-        ...JSON.parse(readFileSync(file, "utf8")),
-        comment(500, body(own)),
-      ]),
-    );
+    appendComments(dir, [comment(500, body(own))]);
     const r = await runDriveIn(
       dir,
       stateDir,
@@ -353,15 +375,8 @@ describe("drive.ts --take-over and this clone's driver the ledger still names ru
   it("refuses, naming the other tree, when this clone's running driver is another tree's", async () => {
     const tree = makeScratchRepo("ledger-own-clone").dir;
     const { dir, stateDir } = writeFixture({ prState: "MERGED" }, tree);
-    const file = join(dir, "issue-comments.json");
     const own = ledger(4, 3, { state: "running", clone: cloneId(stateDir) });
-    writeFileSync(
-      file,
-      JSON.stringify([
-        ...JSON.parse(readFileSync(file, "utf8")),
-        comment(500, body(own)),
-      ]),
-    );
+    appendComments(dir, [comment(500, body(own))]);
     const r = await runDriveIn(
       dir,
       stateDir,
@@ -381,19 +396,12 @@ describe("drive.ts --take-over and this clone's driver the ledger still names ru
     const other = `${tree}-other`;
     execFileSync("git", ["worktree", "add", "--detach", other], { cwd: tree });
     const { dir, stateDir } = writeFixture({ prState: "MERGED" }, tree);
-    const file = join(dir, "issue-comments.json");
     const own = ledger(4, 3, {
       state: "running",
       actor: `wt-${worktreePathKey(other)}`,
       clone: cloneId(stateDir),
     });
-    writeFileSync(
-      file,
-      JSON.stringify([
-        ...JSON.parse(readFileSync(file, "utf8")),
-        comment(500, body(own)),
-      ]),
-    );
+    appendComments(dir, [comment(500, body(own))]);
     const r = await runDriveIn(
       dir,
       stateDir,
@@ -413,6 +421,7 @@ describe("drive.ts --take-over and this clone's driver the ledger still names ru
 function passAdding(dir: string, added: unknown) {
   const claimFile = join(dir, "claim.json");
   writeFileSync(claimFile, JSON.stringify(added));
+  addWriters(dir, [added]);
   const addClaim = `const fs=require("node:fs");const f=${JSON.stringify(join(dir, "issue-comments.json"))};fs.writeFileSync(f,JSON.stringify([...JSON.parse(fs.readFileSync(f,"utf8")),JSON.parse(fs.readFileSync(${JSON.stringify(claimFile)},"utf8"))]))`;
   return {
     pass: [

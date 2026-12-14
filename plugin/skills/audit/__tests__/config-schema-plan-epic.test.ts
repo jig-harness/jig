@@ -1,0 +1,23 @@
+/** The `plan_epic.scope` fields of the audit's configuration schema agree with the values the planner reads. */
+import { describe, expect, it } from "bun:test";
+import {
+  SCOPE_CANDIDATES,
+  SCOPE_DESTINATIONS,
+  SCOPE_SIGNS,
+} from "../../plan-epic/scripts/lib/settings.ts";
+import { loadSchema } from "../scripts/lib/schema.ts";
+
+const schema = loadSchema();
+const field = (path: string) => schema.fields.find((f) => f.path === path);
+
+describe("plan_epic.scope in the configuration schema", () => {
+  it("lists the values the planner accepts", () => {
+    expect(field("plan_epic.scope.candidates")?.values).toEqual([
+      ...SCOPE_CANDIDATES,
+    ]);
+    expect(field("plan_epic.scope.destination")?.values).toEqual([
+      ...SCOPE_DESTINATIONS,
+    ]);
+    expect(field("plan_epic.scope.signs")?.values).toEqual([...SCOPE_SIGNS]);
+  });
+});

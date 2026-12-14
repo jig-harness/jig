@@ -173,6 +173,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     const labels = wholeLabels(issue);
     const state = model.stateOf({ ...issue, labels });
     const kids = onePage(raw.subIssues, `issue ${issue.key}.subIssues`);
+    const assigneeCount = record(raw.assignees, "issue assignees").totalCount;
     return {
       identifier: issue.key,
       title: issue.title,
@@ -192,6 +193,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
         issue.assignee === null
           ? null
           : { id: issue.assignee.id, name: issue.assignee.login },
+      ...(typeof assigneeCount === "number" ? { assigneeCount } : {}),
       labels: model.visibleLabels(labels),
       ...(kids.length > 0 ? { hasChildren: true } : {}),
       hasOpenChildren: kids.some(

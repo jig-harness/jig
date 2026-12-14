@@ -652,9 +652,14 @@ entries. A gate whose keys did not move records a round of no movement, which en
 in a row (`newFindings > fixedFindings`; a tie does not diverge) with a
 finding still open park `divergence-stop`
 ([`HITL_PARKED`](../../../protocol/drive-exits.md)).
-Only a **Continue driving** answer clears the count. Any other answer to
-either circuit park is recorded as `circuitStop`: every later launch stops
-with `INDETERMINATE` without asking again, until a person's `--past-ceiling`.
+**Continue driving** clears the count. **Allow one more budget** raises the
+ceiling. Both choices take effect with or without a note, and the next pass
+receives the note. A different choice or a free answer records
+`circuitStop`. Every later launch stops with `INDETERMINATE` until a person
+arms with `--past-ceiling`. The driver's closing report names the park and
+the answer (`person_stop`) with cause `needs-person` and a next step that
+carries the answer out or arms past the ceiling, not the tool-failure entry
+of `INDETERMINATE`. Dispatch reports the exit as `stopped by person`.
 
 **A second, earlier guard catches the spin `--max-rounds` only bounds**: the
 stall stop ([`STALLED`](../../../protocol/drive-exits.md)). Each ROUND_READY gate fingerprints the observable
@@ -818,9 +823,9 @@ comment, so two writers can still interleave inside one request's latency,
 which the per-round claim check below makes a driver that has been taken
 over stop doing. Two creations that race leave two comments: the lower id is
 canonical, and each writer deletes its own higher-id copy on its next write.
-A ledger is trusted only when its author is the drive's own login or carries
-the owner, member or collaborator association; any other comment opening with
-the marker is ignored and reported, and so is a trusted comment opening with
+A ledger counts when its author is the drive's own login or has verified
+repository write access. Other comments opening with the marker are ignored
+and reported, as is a trusted comment opening with
 it whose data does not read (a person's comment, a damaged body), which is
 never taken for the ledger or overwritten. Nothing that identifies an account
 is posted: neither the ledger nor a claim carries an account hash, and
@@ -1069,7 +1074,7 @@ than its park, using its comment's last edit time when edited. A validated
 explicit dispatch re-arm also accepts an already-resolved review thread
 with no answer evidence to preserve. Each person's latest answer counts.
 A disputed item stays parked. The
-[structured answer rules](../SKILL.md#picking-up-a-stopped-drive) define when
+[structured answer rules](running.md#picking-up-a-stopped-drive) define when
 choices and notes agree and when answers stay free. A park records when it
 was made; an older park without that time is never read as answered.
 A digest-bearing answer must also name the park's stored decision digest;
@@ -2098,7 +2103,9 @@ reviewer, and `review.reviewer_app: coderabbitai` implies it through
 CodeRabbit's built-in profile (its check run named `CodeRabbit`, its reviews
 from `coderabbitai[bot]`). The gate then reads two witnesses, the reviewer's
 newest check run on the head and the newest review its bot account submitted,
-and no sticky comment:
+and no sticky comment. A reply in a review thread is recorded as a review too
+(`COMMENTED`, no body, naming the head at the time of the reply); the gate
+passes it over, so it never counts as a review of that head:
 
 | The check run on the head                                                                                        | The gate                                                                                                                                                                        |
 | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2295,7 +2302,7 @@ bounds.
 
 **Guard**: `bun "<skill-dir>/scripts/reconcile-replied-threads.ts" [PR...] [--all-open] [--dry-run]`
 mirrors `triage-thread.ts`'s own inline reconciliation predicate (SKILL.md § 3) — a trusted
-(`OWNER`/`MEMBER`/`COLLABORATOR`) author's last _qualifying_ comment on an
+(a verified repository writer or the signed-in credential) author's last _qualifying_ comment on an
 unresolved, non-truncated thread opening with a bold outcome token (not
 necessarily the literal last comment — a later trusted comment that doesn't
 open with the grammar doesn't supersede an earlier qualifying one) — but runs
@@ -2717,7 +2724,7 @@ rather than glossed.** Nothing here can observe a session's context usage, so th
 dial is an agent-side instruction in the same shape as `$DRIVE_PR_REFLECT_DUE` —
 `drive.ts` exports it, SKILL.md makes acting on it part of the round, and a shell
 script cannot check that it happened. It belongs in the same register as
-SKILL.md § Session-budget honesty's refusal to pace against the unobservable
+[§ Session-budget honesty](session.md#session-budget-honesty)'s refusal to pace against the unobservable
 5-hour usage window. A programmatic context measure in the harness is the upgrade
 path; this becomes a real guard when one exists, and not before.
 
@@ -2755,11 +2762,11 @@ the margin remains. `JIG_TURN_BUDGET`, `JIG_TURN_BUDGET_MARGIN` and
 `JIG_TURN_BUDGET_REFIRE` change those, and a budget of `0` turns the guard
 off; its tests are in `hooks/__tests__/`. Under Codex, the guard counts
 distinct response ids from token usage records since the task-start event
-and gives the same budget warnings
+and reports the count for information
 ([plugin README § Codex notes](../../../README.md#codex-notes)). The hook
-imposes no runtime turn cap; keep the pass deadline enabled for a Codex pass.
+leaves Codex running. Keep the pass deadline enabled for a Codex pass.
 
-**When such a warning fires mid-drive, the round is over.** Finish only the
+**When Claude Code receives a wrap-up warning mid-drive, the round is over.** Finish only the
 step in flight — a push already underway, a reply already promised — then
 `bun "<skill-dir>/scripts/drive-state.ts" handoff [PR]`, report, and end the turn. Starting another
 triage-fix-validate cycle inside the margin buys one more finding and risks

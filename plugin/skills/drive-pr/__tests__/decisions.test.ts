@@ -35,7 +35,65 @@ function unattendedOverlay(): Record<string, string> {
   };
 }
 
+async function expectUnreadablePolicyRefusal(
+  name: string,
+  input: Record<string, unknown>,
+  message?: string,
+): Promise<void> {
+  const d = stateDirFor(name);
+  const result = await state(
+    d,
+    ["record-decision", "999"],
+    { DRIVE_PR_TARGET: "999", DRIVE_PR_POLICY_BASE: "" },
+    JSON.stringify(input),
+  );
+  expectSpawnExit(result, 3);
+  if (message !== undefined) expect(result.stderr).toContain(message);
+  const after = await state(d, ["get", "999"]);
+  expect(JSON.parse(after.stdout).decisions ?? []).toEqual([]);
+}
+
 describe("record-decision", () => {
+  it("refuses a decision when the drive's base policy is unreadable", async () => {
+    await expectUnreadablePolicyRefusal(
+      "unreadable-policy",
+      {
+        class: "file-issue",
+        what: "filed a follow-up",
+        reverse: "close the issue",
+        level: "wide",
+      },
+      "POLICY_UNREADABLE",
+    );
+  });
+
+  it("does not trust a caller's posted assertion when policy is unreadable", async () => {
+    await expectUnreadablePolicyRefusal("unreadable-policy-posted", {
+      class: "provisional-reply",
+      what: "kept the retry budget",
+      record: "https://example.invalid/pull/999#comment-1",
+      reverse: "comment on the thread",
+      key: "PRRT_example",
+      outcome: "wont-fix",
+      posted: true,
+    });
+  });
+
+  it("refuses an unverified recovered provisional decision when policy is unreadable", async () => {
+    await expectUnreadablePolicyRefusal(
+      "unreadable-policy-recovery",
+      {
+        class: "decide-provisional",
+        what: "kept the parser module",
+        record: "https://example.invalid/pull/999#comment-1",
+        reverse: "answer parser-split: on the pull request",
+        key: "parser-split",
+        recovered: true,
+      },
+      "only for an existing provisional thread reply",
+    );
+  });
+
   it("records the level, class, record and how to reverse it", async () => {
     const d = stateDirFor("decision-recorded");
     const env = {

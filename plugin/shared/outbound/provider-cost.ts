@@ -10,6 +10,8 @@
  * the price covers the other requests' tokens alone; with no price, the cost is
  * unknown and the day counts what was reported beside the reservation. A
  * flat-rate plan's pass is not priced per token: its row says so in its unit.
+ * A pass more than one model ran is priced model by model, and is unknown
+ * when any of them has no price.
  *
  * The ledger row is the shape every system's is: the system
  * `model-provider:<provider>`, the credential a hash of the account's
@@ -36,6 +38,19 @@ export interface PassUsage {
     unpricedInputTokens: number;
     unpricedOutputTokens: number;
   };
+  /** The same tokens by kind, where the harness separates them: the uncached input, the cache-written and cache-read input, and the output. */
+  tokens?: {
+    input: number;
+    cacheWrite: number;
+    cacheRead: number;
+    output: number;
+  };
+  /** Each model's input and output, where more than one used tokens or some name no model. */
+  byModel?: {
+    model: string | null;
+    inputTokens: number;
+    outputTokens: number;
+  }[];
 }
 
 /** A pass's cost and where it came from. */
@@ -78,11 +93,42 @@ export function passCost(
       source: "reported",
       estimated: false,
     };
-  const price = priceOf(usage.model, models);
-  const priced = price === null ? null : estimateMicros(usage, price);
+  const priced =
+    usage.byModel === undefined
+      ? singleModelMicros(usage, models)
+      : mixedModelMicros(usage.byModel, models);
   return priced === null
     ? unknownCost(usage)
     : { costMicros: priced, source: "priced", estimated: true };
+}
+
+function singleModelMicros(
+  usage: PassUsage,
+  models: readonly { id: string; price?: TokenPrice }[] | null,
+): number | null {
+  const price = priceOf(usage.model, models);
+  return price === null ? null : estimateMicros(usage, price);
+}
+
+/** Each model's tokens at its own price; `null` when any has none, or its requests named no model. */
+function mixedModelMicros(
+  byModel: NonNullable<PassUsage["byModel"]>,
+  models: readonly { id: string; price?: TokenPrice }[] | null,
+): number | null {
+  let total = 0;
+  for (const use of byModel) {
+    const price = use.model === null ? null : priceOf(use.model, models);
+    const priced =
+      price === null
+        ? null
+        : pricedMicros(
+            { input: use.inputTokens, output: use.outputTokens },
+            price,
+          );
+    if (priced === null) return null;
+    total += priced;
+  }
+  return total;
 }
 
 /** An unknown cost, keeping what some of the pass's requests reported. */
@@ -141,6 +187,8 @@ export interface PassLedgerEntry {
   at: number;
   caller?: string;
   path?: string;
+  /** The launch the pass ran as: the ledger counts it once, however often it is written. */
+  launch?: string;
 }
 
 /** The system a provider's passes are kept under in the ledger. */
@@ -148,10 +196,10 @@ export function providerSystem(provider: string): string {
   return `model-provider:${provider}`;
 }
 
-/** Add one pass to its hourly ledger row; best effort, as every ledger write is. */
-export function recordPassLedger(entry: PassLedgerEntry): void {
+/** Add one pass to its hourly ledger row; best effort, as every ledger write is. Whether the ledger holds it. */
+export function recordPassLedger(entry: PassLedgerEntry): boolean {
   const system = providerSystem(entry.provider);
-  recordCall({
+  return recordCall({
     system,
     credential: credentialKey(system, entry.identity),
     operation: stageOperation(entry.action),
@@ -165,5 +213,6 @@ export function recordPassLedger(entry: PassLedgerEntry): void {
     durationMs: entry.durationMs,
     at: entry.at,
     ...(entry.path === undefined ? {} : { path: entry.path }),
+    ...(entry.launch === undefined ? {} : { once: `pass:${entry.launch}` }),
   });
 }

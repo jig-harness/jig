@@ -557,7 +557,9 @@ async function startResume(
   const admitted = await admitAccount(
     state,
     source.record.repo,
-    action,
+    source.record.action === "pickup"
+      ? { ...action, tier: source.record.tier ?? "complex" }
+      : action,
     source.record.passTimeoutSec ?? 900,
   );
   if ("outcome" in admitted) {

@@ -297,7 +297,7 @@ not atomic against a person's own save of the body, so the script also
 checks every resolved thread whose `**deferred**` reply links this pull
 request's section, and every summary finding whose `**deferred**` answer
 links it (by its fingerprint): one whose entry is gone is named, and it
-exits `4`. Only an answer from an owner, member or collaborator counts, and
+exits `4`. Only an answer from the signed-in user or an author with verified repository write access counts, and
 only a link to this pull request's own `#deferred` section. A thread
 whose comments run past one page cannot be checked, and the run fails with
 exit `1` rather than passing it unread. Restore that entry from

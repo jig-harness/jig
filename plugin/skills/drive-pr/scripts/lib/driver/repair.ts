@@ -8,7 +8,7 @@ import {
 } from "./settings.ts";
 
 import type { DriveLock } from "./locks.ts";
-import { NO_BACKGROUND_TASKS } from "../pass-command.ts";
+import { NO_BACKGROUND_TASKS, withRepairPassPrompt } from "../pass-command.ts";
 
 import { refreshAccountIdentityBeforeSpawn } from "./identity.ts";
 
@@ -28,6 +28,7 @@ import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
 import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
 import { DRIVER_REPORT_VARIABLE } from "../../../../../shared/driver-report.ts";
+import { PASS_GUARD_ENV } from "../../../../../shared/drive-pass-guard.ts";
 import {
   repairRound,
   ROUND_VARIABLE,
@@ -60,6 +61,10 @@ export function passEnv(
 ): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env.CLAUDECODE;
+  // The installed runtime hook uses this marker to distinguish an unattended
+  // drive pass from a person's own session in the same worktree. Keep it on
+  // both review and repair passes; the driver itself never receives it.
+  env[PASS_GUARD_ENV] = "1";
   env.JIG_OUTBOUND_CALLER = `pass:drive:${task?.task ?? "review"}:${env.JIG_LAUNCH ?? "manual"}`;
   // A headless pass has no next turn to receive a background task's result.
   Object.assign(env, NO_BACKGROUND_TASKS);
@@ -228,10 +233,17 @@ export async function runRepairPass(
   const pr = process.env.DRIVE_PR_TARGET ?? "";
   const round = await repairRound(pr);
   const env = withPassRound(passEnv({ task, detail, ...ci }), round);
+  // Route documented repair passes through drive-pr: it gates the dispatched
+  // task before loading any task-specific repair guidance.
+  const repairAgent = withRepairPassPrompt(agent, {
+    task,
+    pr,
+    ...(ci.repairSkill === undefined ? {} : { repairSkill: ci.repairSkill }),
+  });
   // Reuse the Claude session argument handling without applying quota
   // accounting to repairs.
-  const prepared = prepareQuotaSpawn(agent, env);
-  reportPreparedQuotaSpawn(agent, prepared);
+  const prepared = prepareQuotaSpawn(repairAgent, env);
+  reportPreparedQuotaSpawn(repairAgent, prepared);
   // Re-checked HERE, after the identity refresh above, not only by the
   // caller before this function was invoked: that refresh is itself an await
   // a mailbox directive can land during, so the caller's own pre-dispatch
@@ -265,7 +277,7 @@ export async function runRepairPass(
   const passStartedAt = Temporal.Now.instant();
   const res = await span("pass", { kind: "repair" }, () =>
     runRoundPass(
-      prepared?.argv ?? agent,
+      prepared?.argv ?? repairAgent,
       { pr, round, session },
       {
         env: prepared?.env ?? env,
@@ -284,6 +296,8 @@ export async function runRepairPass(
       dispatched: true,
       code: 1,
       timedOut: false,
+      // Cleanup could not be confirmed and the locks were dropped.
+      unwitnessed: true,
       postPassMailboxExit: null,
     };
   // Mirror the ordinary-pass path's PASS_DEADLINE handling: `run` resolving
@@ -318,6 +332,7 @@ export async function runRepairPass(
       dispatched: true,
       code: res.code,
       timedOut: true,
+      unwitnessed: true,
       postPassMailboxExit: null,
     };
   }
@@ -382,13 +397,24 @@ async function repairPermissionStop(
   };
 }
 
-/** The refused sign-in a failed repair pass's own transcript records, read at `now`; `null` for any other failure. */
+/** The refused sign-in a failed repair pass met — the startup credential refusal it printed, else its own transcript's — read at `now`; `null` for any other failure. */
 function signInRefusal(
   since: Temporal.Instant,
   snapshot: QuotaSnapshot,
   prepared: PreparedSpawn | null,
+  streamWall: QuotaBlock | null,
 ): { block: QuotaBlock; now: Temporal.Instant } | null {
   const now = Temporal.Now.instant();
+  // A harness with no transcript wall reader (`opencode`) reports its refusal
+  // on the pass's own output instead; the observer marks the one that came
+  // before every model turn (`atStartup`), which is the same rule the
+  // transcript readers apply below.
+  if (
+    streamWall !== null &&
+    refusedSignIn(streamWall) &&
+    streamWall.atStartup === true
+  )
+    return { block: streamWall, now };
   const block = detectQuotaBlock(
     {
       cwd: process.cwd(),
@@ -413,7 +439,7 @@ function signInRefusal(
  * lost its lock, or failed for any other reason.
  */
 async function stopIfSignInRefused(
-  res: { code: number; timedOut: boolean },
+  res: { code: number; timedOut: boolean; providerWall?: QuotaBlock | null },
   task: RepairTask,
   spawned: {
     since: Temporal.Instant;
@@ -428,6 +454,7 @@ async function stopIfSignInRefused(
     spawned.since,
     spawned.snapshot,
     spawned.prepared,
+    res.providerWall ?? null,
   );
   if (refusal === null) return null;
   const { block, now } = refusal;

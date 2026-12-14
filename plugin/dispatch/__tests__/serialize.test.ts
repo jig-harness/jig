@@ -8,11 +8,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { currentIso } from "../../shared/time.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { recordResult } from "../lib/launches.ts";
 import { type EventRow, readRows } from "../lib/log.ts";
 import type { TickReceipt } from "../receipts.ts";
 import type { Ledger } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import {
+  FAILING,
   HEAD_SHA,
   ledgerComment,
   openPr,
@@ -23,8 +26,10 @@ import {
 } from "./fixtures.ts";
 import {
   account,
+  claimed,
   dispatchState,
   driveRuns,
+  earlierRecord,
   exitWritten,
   machineFile,
   waitFor,
@@ -205,6 +210,66 @@ describe("jig dispatch serializes the pull requests of a serialized area", () =>
     const second = await tick(w);
     expect(launched(second)).toEqual([]);
     expect(held(second)).toEqual(held(first));
+    expect(driveRuns(w).map((r) => r.argv[0])).toEqual(["9"]);
+  }, 120_000);
+
+  it("drives an expedited fix ahead of an idle leader once its drive stops", async () => {
+    const w = fixture([
+      {
+        n: 7,
+        ledger: running(7, 5),
+        files: ["db/migrations/007.sql"],
+        threads: 0,
+      },
+      {
+        n: 9,
+        ledger: converged(9),
+        files: ["db/migrations/009.sql"],
+        threads: 2,
+        mergeable: "CONFLICTING",
+      },
+    ]);
+    w.setPrs("open", [
+      { ...openPr(7, "feature/7"), ...FAILING },
+      { ...conflicting(9), isCrossRepository: false },
+    ]);
+    const now = currentIso();
+    const pickup = earlierRecord(w, {
+      id: `${now.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}-aabbccdd`,
+      createdAt: now,
+      account: "a",
+      action: "pickup",
+      pr: null,
+      item: "#19",
+      expeditedPickup: true,
+      workspace: { id: "fix-workspace", path: join(w.root, "ws-9") },
+    });
+    recordResult(pickup.id, "done", dispatchState(w), {
+      address: `drive@${SLUG}#9`,
+    });
+    claimed(
+      w,
+      pickup.id,
+      {
+        pid: 1,
+        host: "other-host",
+        hostId: "",
+        bootId: "",
+        start: "before",
+        claimedAt: pickup.createdAt,
+      },
+      0,
+      now,
+    );
+    const busy = await tick(w);
+    expect(launched(busy)).toEqual([]);
+    expect(repo(busy)?.serialized?.groups[0]?.leader).toBe("PR #7");
+
+    w.setComments(7, [ledgerComment(701, converged(7))]);
+    const idle = await tick(w);
+    expect(repo(idle)?.serialized?.groups[0]?.leader).toBe("PR #9");
+    expect(launched(idle)).toEqual([["PR #9", "launched"]]);
+    await settled(w, idle);
     expect(driveRuns(w).map((r) => r.argv[0])).toEqual(["9"]);
   }, 120_000);
 

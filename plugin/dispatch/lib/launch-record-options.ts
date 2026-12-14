@@ -1,5 +1,6 @@
 /** Backward-compatible validation of optional launch-record fields. */
 import { isMapping } from "../../shared/config-layers.ts";
+import { TIERS } from "./account-tiers.ts";
 import { isStandingAnswer } from "./routine-questions.ts";
 import { isCarriedAnswer } from "./station-answer-store.ts";
 import { HARNESS_VENDOR, type Harness } from "./provider-environment.ts";
@@ -68,12 +69,44 @@ function optionalStrings(value: unknown): boolean {
   );
 }
 
+/** A record's optional `batchItems` and `tier`. */
+function batchAndTierShapes(value: Record<string, unknown>): boolean {
+  return (
+    batchShape(value.batchItems) &&
+    (value.tier === undefined ||
+      (TIERS as readonly unknown[]).includes(value.tier))
+  );
+}
+
+/** Optional telemetry fields kept on a launch record for its pass-usage row (`pass-usage.ts`). */
+export interface LaunchTelemetryFields {
+  /** A pickup's routed implementer agent (`route.ts`), when derived; absent otherwise. */
+  routeAgent?: string | null;
+  /** The skill variant identifier the launch ran under; absent when none was set. */
+  skillVariant?: string | null;
+}
+
+/** What a record keeps of a pickup's relaunch and optional telemetry. */
+export interface RelaunchFields extends LaunchTelemetryFields {
+  /** The source pickup and the head of its original tree (`pickup-relaunch.ts`). */
+  relaunchOf?: string;
+  relaunchHead?: string;
+  /** For the relaunch of a pickup stopped on a fault of its host: that fault, which the relaunch's prompt names (`pickup-host-fault.ts`). */
+  relaunchFault?: string;
+  relaunchDependency?: string;
+  /** For the relaunch of a claimed pickup whose push the host's test lock held past its wait (`pickup-lock-wait.ts`): its prompt is to push and go on. */
+  relaunchLockWait?: true;
+  relaunchFailedPickup?: true;
+}
+
 /** The fields a later version added, each absent or of its type. */
 export function optionalLaunchFields(value: Record<string, unknown>): boolean {
   return (
     optionalProvider(value) &&
     [
       "agentId",
+      "routeAgent",
+      "skillVariant",
       "model",
       "effort",
       "command",
@@ -98,7 +131,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
     [value.marker, value.round].every(
       (v) => v === undefined || v === null || typeof v === "number",
     ) &&
-    batchShape(value.batchItems) &&
+    batchAndTierShapes(value) &&
     [undefined, "hold", "start"].includes(value.missingPriority as string) &&
     (value.stewardDecision === undefined ||
       Number.isSafeInteger(value.stewardDecision)) &&
@@ -119,16 +152,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       value.rearmRequestId,
       value.startupFailureThreshold,
     ].every(optionalPositiveInteger) &&
-    optionalBooleans(value, [
-      "rearmConsumed",
-      "pooled",
-      "codexBypass",
-      "headless",
-      "routineTags",
-      "launchCalled",
-      "relaunchLockWait",
-      "relaunchFailedPickup",
-    ]) &&
+    booleanFlagsShape(value) &&
     (value.standing === undefined ||
       value.standing === null ||
       isStandingAnswer(value.standing)) &&
@@ -211,6 +235,38 @@ function optionalBooleans(
   );
 }
 
+/** Whether a marker field is absent or `true`, as the record's type keeps it. */
+function optionalTrue(value: unknown): boolean {
+  return value === undefined || value === true;
+}
+
+/** Whether the record's boolean marker fields hold their shapes: the ordinary flags, and the one kept only as `true`. */
+function booleanFlagsShape(value: Record<string, unknown>): boolean {
+  return (
+    optionalBooleans(value, [
+      "rearmConsumed",
+      "pooled",
+      "batchStageRoute",
+      "codexBypass",
+      "headless",
+      "expeditedPickup",
+      "routineTags",
+      "launchCalled",
+      "relaunchLockWait",
+      "relaunchFailedPickup",
+    ]) && optionalTrue(value.escalateConflicts)
+  );
+}
+
+function optionalProviderExtras(p: Record<string, unknown>): boolean {
+  return (
+    (p.protocol === undefined || typeof p.protocol === "string") &&
+    (p.model === undefined || typeof p.model === "string") &&
+    optionalPositiveInteger(p.contextWindow) &&
+    optionalStrings(p.allowedHosts)
+  );
+}
+
 /** Whether `provider` is absent, or a complete record whose harness is the record's vendor's own. */
 function optionalProvider(value: Record<string, unknown>): boolean {
   const p = value.provider;
@@ -223,7 +279,8 @@ function optionalProvider(value: Record<string, unknown>): boolean {
     HARNESS_VENDOR[harness as Harness] === value.vendor &&
     typeof p.provider === "string" &&
     typeof p.identity === "string" &&
-    (p.baseUrl === null || typeof p.baseUrl === "string")
+    (p.baseUrl === null || typeof p.baseUrl === "string") &&
+    optionalProviderExtras(p)
   );
 }
 

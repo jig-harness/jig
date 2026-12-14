@@ -109,14 +109,14 @@ export function answerGrantsRerun(verdict: PendingVerdict): boolean {
 }
 
 /**
- * Whether every answer to the `key` park chooses the option `id` with no
- * note. A note may narrow the option with a condition no recovery can
- * establish: such an answer goes to the pass, which honors or parks it.
+ * Whether every answer to the `key` park chooses the option `id`. Callers
+ * that act on the choice before a pass can honor its note require it to be bare.
  */
 export function answersChooseOption(
   verdict: PendingVerdict,
   key: string,
   id: string,
+  { allowNote = false }: { allowNote?: boolean } = {},
 ): boolean {
   if (verdict.key !== key || verdict.provisional === true) return false;
   const option = verdict.decision?.call.options.find((o) => o.id === id);
@@ -125,7 +125,8 @@ export function answersChooseOption(
     verdict.answers.length > 0 &&
     verdict.answers.every(
       (a) =>
-        a.choice?.option === option.name && (a.choice.note ?? "").trim() === "",
+        a.choice?.option === option.name &&
+        (allowNote || (a.choice.note ?? "").trim() === ""),
     )
   );
 }

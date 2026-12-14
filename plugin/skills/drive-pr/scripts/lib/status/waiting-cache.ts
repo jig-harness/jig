@@ -55,19 +55,22 @@ export interface SignalReads {
   /** Whether the issue comments are unchanged. */
   comments(ctx: WaitingContext): Promise<boolean>;
   /** Whether the check runs and statuses on `head` are unchanged. */
-  checks(head: string): Promise<boolean>;
+  checks(head: string, ctx?: WaitingContext): Promise<boolean>;
+}
+
+function waitingRepository(ctx: WaitingContext): string {
+  return `${ctx.owner}/${ctx.repo}`;
 }
 
 async function readPull(
   ctx: WaitingContext,
 ): Promise<{ head: string; pullBody: string } | null> {
-  const pull = await ghConditionalGet(
-    `repos/${ctx.owner}/${ctx.repo}/pulls/${ctx.pr}`,
-    {
-      timeoutSec: ctx.helperTimeoutSec,
-      caller: "evaluate-waiting",
-    },
-  );
+  const repository = waitingRepository(ctx);
+  const pull = await ghConditionalGet(`repos/${repository}/pulls/${ctx.pr}`, {
+    timeoutSec: ctx.helperTimeoutSec,
+    caller: "evaluate-waiting",
+    repository,
+  });
   if (!pull.ok) return null;
   let doc: {
     state?: unknown;
@@ -96,16 +99,26 @@ async function readPull(
 const ghSignalReads: SignalReads = {
   pull: readPull,
   async comments(ctx) {
+    const repository = waitingRepository(ctx);
     const comments = await ghConditionalProbe(
-      `repos/${ctx.owner}/${ctx.repo}/issues/${ctx.pr}/comments?per_page=100`,
+      `repos/${repository}/issues/${ctx.pr}/comments?per_page=100`,
       {
         timeoutSec: ctx.helperTimeoutSec,
         caller: "evaluate-waiting",
+        repository,
       },
     );
     return comments.ok && !comments.changed;
   },
-  checks: checkSignalsUnchanged,
+  checks(head, ctx) {
+    return ctx === undefined
+      ? checkSignalsUnchanged(head)
+      : checkSignalsUnchanged(head, {
+          timeoutSec: ctx.helperTimeoutSec,
+          caller: "evaluate-waiting",
+          repository: waitingRepository(ctx),
+        });
+  },
 };
 
 /** The pull document's kinds: a push, the state and the labels. */
@@ -135,8 +148,10 @@ export async function readSignals(
   if (pull === null) return null;
   // Prime BEFORE the authoritative evaluation. A sticky edit can release a
   // stranded in-progress reviewer even when its check-run has not changed.
-  const comments = wants(["comments"]) ? await reads.comments(ctx) : true;
-  const checks = wants(["checks"]) ? await reads.checks(pull.head) : true;
+  const [comments, checks] = await Promise.all([
+    wants(["comments"]) ? reads.comments(ctx) : Promise.resolve(true),
+    wants(["checks"]) ? reads.checks(pull.head, ctx) : Promise.resolve(true),
+  ]);
   return { ...pull, unchanged: !reviews && comments && checks };
 }
 
@@ -165,6 +180,11 @@ export class WaitingEvaluationCache {
   ) {
     this.maxAgeMs = maxAgeMs;
     this.deps = deps;
+  }
+
+  /** Drop the kept report: an evaluation the hub's copy served replaced it, so the next one reads afresh. */
+  forget(): void {
+    this.waiting = null;
   }
 
   /** The next evaluation follows a wake from the change feed that named `moved`; null for one the feed did not ask for. */

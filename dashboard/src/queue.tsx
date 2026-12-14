@@ -1,6 +1,7 @@
 import { GitBranch } from "lucide-react";
 import { useRef, useState } from "react";
 import { FollowupBadge } from "./followups.tsx";
+import { HostStamp } from "./host-stamp.tsx";
 import { RepoLink } from "./pr.tsx";
 import { LinkedDetail, WorkLead } from "./work.tsx";
 /**
@@ -23,6 +24,7 @@ import { BareWord, Glyph } from "./icon-word.tsx";
 import { GROUP_ICONS, type IconWord, iconOf, SOURCE_ICONS } from "./icons.ts";
 import { cardAttrs } from "./keys.ts";
 import { Mark } from "./marks.tsx";
+import { ROLES } from "./status.ts";
 import {
   type QueueItemView,
   queueGroups,
@@ -77,6 +79,7 @@ function QueueItem({
             )}
             <span className="br" />
             <RepoLink repo={item.repo} url={item.url} />
+            <HostStamp host={item.host} />
             <SourceHint source={item.source} />
             <BareWord
               of={iconOf(GROUP_ICONS, item.group)}
@@ -283,6 +286,13 @@ export function QueuePanel({
           came from.
         </PanelHelp>
       </div>
+      {line?.needs
+        .filter((need) => need.cause === "no-allowed-provider")
+        .map((need) => (
+          <p className="emptyLine" key={need.repo}>
+            <Mark role={ROLES.needs} /> {need.reason}
+          </p>
+        ))}
       {sections.length > 0 ? null : (
         <p className="emptyLine">
           {line === null

@@ -8,9 +8,9 @@ import { parkNotice } from "../../dispatch/lib/notices.ts";
 import type { DrivenPr } from "../../dispatch/lib/types.ts";
 import { ledgerBody } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import type { AskAnswer } from "../lib/answer.ts";
-import { readParkThread } from "../lib/park-reading.ts";
+import { readParkThreads, type ParkContext } from "../lib/park-reading.ts";
+import { verifyParkComments } from "../../skills/drive-pr/scripts/lib/thread-comments.ts";
 import { reading, PAST_DEADLINE } from "../lib/reading.ts";
-import type { AskContext } from "../lib/station.ts";
 import {
   type SendWorld,
   sendWorld,
@@ -54,12 +54,26 @@ const decision: ParkedDecision = {
 };
 function setup(answers: unknown[] = []): SendWorld {
   w = sendWorld();
+  w.api(`repos/${REPO}/collaborators/owner/permission`, {
+    permission: "admin",
+  });
   const ledger = parkedLedger(12);
   const item = ledger.parked[0];
   if (item === undefined) throw new Error("missing fixture park");
   item.class = "scope";
   item.decision = decision;
   pullRequest(w, 12, [], [comment(701, ledgerBody(ledger)), ...answers]);
+  writeFileSync(
+    join(w.dir, `thread-${PARK_KEY}.json`),
+    JSON.stringify({
+      data: {
+        node: {
+          repository: { nameWithOwner: REPO },
+          comments: { pageInfo: { hasNextPage: false }, nodes: [] },
+        },
+      },
+    }),
+  );
   return w;
 }
 function reply(world: SendWorld, body: string): void {
@@ -68,6 +82,7 @@ function reply(world: SendWorld, body: string): void {
     JSON.stringify({
       data: {
         node: {
+          repository: { nameWithOwner: REPO },
           comments: {
             pageInfo: { hasNextPage: false },
             nodes: [
@@ -78,6 +93,7 @@ function reply(world: SendWorld, body: string): void {
                 url: "https://example.test/thread-reply",
                 author: { login: "maintainer" },
                 authorAssociation: "MEMBER",
+                viewerDidAuthor: true,
               },
             ],
           },
@@ -93,6 +109,35 @@ async function ask(world: SendWorld): Promise<AskAnswer> {
 }
 
 describe("structured answers in station readers", () => {
+  it("verifies thread comment authors concurrently while retaining comment order", async () => {
+    const started: string[] = [];
+    let release: (() => void) | undefined;
+    const second = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const verified = verifyParkComments(
+      ["first", "second"].map((author) => ({
+        author,
+        association: "NONE",
+        at: "2026-11-02T10:00:00Z",
+        editedAt: null,
+        url: `https://example.test/${author}`,
+        body: author,
+      })),
+      async (author) => {
+        started.push(author);
+        if (author === "first") await second;
+        return author === "first";
+      },
+    );
+    await Promise.resolve();
+    expect(started).toEqual(["first", "second"]);
+    release?.();
+    expect(
+      (await verified).map((comment) => comment.authorRepositoryWriter),
+    ).toEqual([true, false]);
+  });
+
   it("ask and send both read an approval on a parked review thread", async () => {
     const world = setup();
     reply(world, "approve");
@@ -158,6 +203,7 @@ describe("structured answers in station readers", () => {
       JSON.stringify({
         data: {
           node: {
+            repository: { nameWithOwner: REPO },
             comments: {
               pageInfo: { hasNextPage: false },
               nodes: [
@@ -277,15 +323,15 @@ describe("structured answers in station readers", () => {
     expect(answer.sources.records).toContainEqual({
       record: `park-answer-thread:${PARK_KEY}`,
       read: false,
-      detail: "the thread comments did not read",
+      detail: "the batched thread response omitted or misaddressed this thread",
     });
   });
 
   it("records a source thread skipped after the answer deadline", async () => {
     const reads = reading(0, () => 0);
     expect(
-      await readParkThread({ reading: reads } as AskContext, PARK_KEY),
-    ).toBeNull();
+      await readParkThreads({ reading: reads } as ParkContext, 12, [PARK_KEY]),
+    ).toEqual(new Map());
     expect(reads.sources()).toMatchObject({
       forgeCalls: 0,
       records: [
@@ -472,4 +518,98 @@ it("notifies a dispute immediately and gives edits a new notice identity", () =>
   if (answer === undefined) throw new Error("missing answer");
   answer.bodyHash = "ccc";
   expect(parkNotice(REPO, pr).key).not.toBe(first.key);
+});
+
+it("keeps a retained verdict whose key differs only in letter case from a currently parked item", async () => {
+  const world = setup();
+  const upperKey = "PRRT_kwDOExample01AbC4N";
+  const lowerKey = "PRRT_kwDOExample01AbC4n";
+  const ledger = parkedLedger(12);
+  const item = ledger.parked[0];
+  if (item === undefined) throw new Error("missing fixture park");
+  item.key = upperKey;
+  item.class = "scope";
+  item.decision = decision;
+  writeFileSync(
+    join(world.dir, `thread-${upperKey}.json`),
+    JSON.stringify({
+      data: {
+        node: {
+          repository: { nameWithOwner: REPO },
+          comments: { pageInfo: { hasNextPage: false }, nodes: [] },
+        },
+      },
+    }),
+  );
+  const otherUpperKey = "PRRT_kwDOExample01AbC4M";
+  const otherLowerKey = "PRRT_kwDOExample01AbC4m";
+  const both = {
+    ...comment(
+      702,
+      `answer ${lowerKey}: approve\nanswer ${otherUpperKey}: keep\nanswer ${otherLowerKey}: drop`,
+      "maintainer",
+      "MEMBER",
+      "2026-11-02T10:00:00Z",
+    ),
+    html_url: `https://github.com/${REPO}/pull/12#issuecomment-702`,
+  };
+  pullRequest(world, 12, [], [comment(701, ledgerBody(ledger)), both]);
+  const state = join(
+    world.home,
+    ".local",
+    "state",
+    "jig",
+    "drive-pr",
+    ledger.driver.clone,
+  );
+  mkdirSync(state, { recursive: true });
+  writeFileSync(
+    join(state, "drive-pr-12.answers.json"),
+    JSON.stringify([
+      {
+        kind: "thread",
+        key: lowerKey,
+        reason: "Keep?",
+        decision,
+        answers: [
+          {
+            author: "maintainer",
+            at: "2026-11-02T10:00:00Z",
+            url: both.html_url,
+            body: `answer ${lowerKey}: approve`,
+            choice: { option: "Keep", recommended: true, form: "approve" },
+          },
+        ],
+      },
+      {
+        kind: "thread",
+        key: otherUpperKey,
+        reason: "Keep?",
+        decision,
+        answers: [
+          {
+            author: "maintainer",
+            at: "2026-11-02T10:00:00Z",
+            url: both.html_url,
+            body: `answer ${otherUpperKey}: keep`,
+            choice: { option: "Keep", recommended: true, form: "approve" },
+          },
+        ],
+      },
+    ]),
+  );
+  const answer = await ask(world);
+  const answerTexts = (answer.thread ?? [])
+    .filter((e) => e.kind === "answer")
+    .map((e) => e.text);
+  expect(answerTexts.some((t) => t.startsWith(`${lowerKey}: structured`))).toBe(
+    true,
+  );
+  expect(answerTexts.some((t) => t.startsWith(`answer ${lowerKey}:`))).toBe(
+    false,
+  );
+  expect(
+    answerTexts.some((t) => t.startsWith(`${otherUpperKey}: structured`)),
+  ).toBe(true);
+  expect(answerTexts).toContain(`answer ${otherLowerKey}: drop`);
 });

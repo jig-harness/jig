@@ -18,8 +18,11 @@ afterAll(() => {
 });
 
 function fixture() {
+  // Exercise Linux mode-bit trust below /tmp's sticky boundary, rather than
+  // beneath a test runner's potentially group-writable sandbox directory.
+  const temporaryRoot = process.platform === "linux" ? "/tmp" : tmpdir();
   const root = realpathSync.native(
-    mkdtempSync(join(tmpdir(), "gc-worktree-verified-")),
+    mkdtempSync(join(temporaryRoot, "gc-worktree-verified-")),
   );
   made.push(root);
   const worktree = join(root, "worktree");

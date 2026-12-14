@@ -1,6 +1,10 @@
 /**
- * The end of a launch on a provider account, settled by its wrapper before
- * the exit is published (design/outbound-calls.md § Model providers):
+ * The end of a launch, settled by its wrapper before the exit is published
+ * (design/outbound-calls.md § Model providers). On every account, the
+ * launch's usage is recorded once in its pass-usage row (`pass-usage.ts`):
+ * a subscription account's tokens, read through its harness's `usage`
+ * operation, with no cost, no reservation and no ledger row of its own. A
+ * launch on a provider account is settled further:
  *
  * 1. **Its cost.** The usage its sessions' transcripts report
  *    (`provider-usage.ts`) is costed: the reported cost, else the configured
@@ -9,6 +13,9 @@
  *    (`shared/outbound/provider-budget.ts`), and the hourly ledger gains the
  *    pass under `model-provider:<provider>` and its stage. A flat-rate
  *    plan's pass is recorded as flat, not priced per token.
+ *    Each of the three writes (the budget row, the pass-usage row and the
+ *    ledger's) is keyed by the launch, so one that failed is written again
+ *    and settling the same launch again adds nothing.
  * 2. **Its refusal.** A pass of the wrapper's own (a pickup's, a follow-up's,
  *    a steward's) that failed on a provider's refusal parks its account by
  *    class (`provider-park.ts`). A drive's refusal reaches the account through
@@ -24,8 +31,14 @@
  *
  * Best effort: nothing here keeps the exit from being recorded.
  */
+import { listedProviderModel } from "./provider-account.ts";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
+import {
+  isPickupDelegation,
+  type PickupDelegation,
+} from "../../shared/closing-report.ts";
 import { swallow } from "../../shared/errors.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { settlePass } from "../../shared/outbound/provider-budget.ts";
 import {
   type PassCost,
@@ -38,7 +51,9 @@ import { dollarsText, microsOf } from "../../shared/outbound/provider-money.ts";
 import { classifyProviderRefusal } from "../../shared/outbound/provider-refusal.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
+import { readKeptReport } from "./closing-report-store.ts";
 import { isDrive, type LaunchRecord } from "./launches.ts";
+import { existingStateDb } from "./state.ts";
 import {
   type MachineAccount,
   type MachineConfig,
@@ -48,12 +63,26 @@ import { credentialResolved } from "./provider-credential.ts";
 import type { ProviderAccount } from "./provider-account.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { launchItem, spendOf } from "./provider-spend.ts";
-import { launchSessions, launchUsage } from "./provider-usage.ts";
+import {
+  type LaunchUsageRead,
+  launchSessions,
+  launchUsageRead,
+} from "./provider-usage.ts";
+import {
+  type PassUsageRow,
+  type PassUsageWrite,
+  passUsageRow,
+  recordPassUsage,
+} from "./pass-usage.ts";
 import { removeLaunchTranscripts } from "./provider-transcripts.ts";
 import type { Ran } from "./run-stage.ts";
 
 /** The caller a pass's ledger row names: the dispatcher that started it. */
 const CALLER = "dispatch";
+
+/** How often a provider launch's writes are tried, and how long between tries. */
+const SETTLE_ATTEMPTS = 3;
+const SETTLE_RETRY_MS = 100;
 
 /** The machine file's account the launch was admitted on, by its name and identity; `undefined` when it no longer lists one. */
 function accountOf(
@@ -96,7 +125,7 @@ type ProviderRun = Pick<
   | "timedOut"
   | "outputTruncated"
 > &
-  Partial<Pick<Ran, "signal" | "started">>;
+  Partial<Pick<Ran, "signal" | "started" | "exited">>;
 
 /**
  * `usage` as the account's price list reads it: where the usage names no model,
@@ -110,12 +139,7 @@ function pricedUsage(
   provider: ProviderAccount | undefined,
 ): PassUsage | null {
   if (usage === null || usage.model !== null || resolved == null) return usage;
-  const base = resolved.split("#")[0] ?? resolved;
-  const prefix = `${provider?.provider ?? ""}/`;
-  const bare = base.startsWith(prefix) ? base.slice(prefix.length) : base;
-  const listed = [resolved, base, bare].find((name) =>
-    provider?.models?.some((entry) => entry.id === name),
-  );
+  const listed = provider && listedProviderModel(provider, resolved);
   return { ...usage, model: listed ?? resolved };
 }
 
@@ -135,23 +159,36 @@ function priceList(
 }
 
 /** Read authoritative usage, including a stream collector's explicit unknown result. */
-function usageOf(record: ProviderRecord, ran: ProviderRun, root: string) {
+function usageOf(
+  record: LaunchRecord,
+  ran: ProviderRun,
+  root: string,
+): LaunchUsageRead {
   // A null collector result must never fall back to the bounded diagnostic tail.
-  if (ran.usage !== undefined) return ran.usage;
-  const usage = launchUsage(
+  if (ran.usage !== undefined)
+    return {
+      usage: ran.usage,
+      sessionModel: ran.usage?.model ?? null,
+      subagents: null,
+    };
+  const read = launchUsageRead(
     record,
     launchSessions(record, printedSession(record, ran), root),
   );
   if (
-    usage !== null ||
+    read.usage !== null ||
     ran.code !== 0 ||
     record.vendor !== "opencode" ||
     ran.output === undefined
   )
-    return usage;
+    return read;
 
-  const read = harnessNamed(record.vendor)?.usage(ran.output);
-  return read?.ok === true ? read.value : null;
+  const printed = harnessNamed(record.vendor)?.usage(ran.output);
+  return {
+    usage: printed?.ok === true ? printed.value : null,
+    sessionModel: printed?.ok === true ? printed.value.model : null,
+    subagents: null,
+  };
 }
 
 /** Whether a launch may have left a model step unfinished. Scale each drive by its pass completion report. */
@@ -171,31 +208,36 @@ function providerPassIncomplete(
   );
 }
 
-/** What the launch cost, from its sessions' usage and the account's billing and models. */
+/** What the launch cost, from its sessions' usage and the account's billing and models; `partial` where its usage covers only the steps that finished. */
 function costOf(
   record: ProviderRecord,
   account: MachineAccount | undefined,
   ran: ProviderRun,
   at: { root: string; drivePassesCompleted: boolean },
-): { usage: PassUsage | null; cost: PassCost } {
+): { read: LaunchUsageRead; cost: PassCost; partial: boolean } {
   const provider = account?.provider;
-  const usage = usageOf(record, ran, at.root);
+  const read = usageOf(record, ran, at.root);
+  const usage = read.usage;
   const billing = provider?.billing ?? "pay-per-token";
   const priced = pricedUsage(usage, ran.model, provider);
   const models = priceList(record.vendor, priced, provider);
   const cost = passCost(priced, billing, models);
   if (
     record.vendor !== "opencode" ||
-    billing === "flat-rate" ||
     !providerPassIncomplete(record, ran, at.drivePassesCompleted)
   )
-    return { usage, cost };
+    return { read, cost, partial: false };
+
+  // A flat-rate plan has no unobserved monetary cost, but the tokens still
+  // describe only completed steps and must not be presented as complete.
+  if (billing === "flat-rate") return { read, cost, partial: true };
 
   // Unknown cost keeps the whole reservation beside the completed steps'
   // known cost, covering requests without a finished event.
   const observedMicros = cost.costMicros ?? cost.reportedMicros;
   return {
-    usage,
+    read,
+    partial: true,
     cost: {
       source: "unknown",
       costMicros: null,
@@ -238,6 +280,114 @@ function sayOverCeiling(
   );
 }
 
+/** The pickup delegation the pass's own agent-authored closing report recorded. */
+function reportedDelegation(
+  record: Pick<LaunchRecord, "id" | "action">,
+  root: string,
+): Outcome<PickupDelegation | null, "read-failed"> {
+  if (record.action !== "pickup") return ok(null);
+  let reportJson: string | null | undefined;
+  try {
+    const row = existingStateDb(root)
+      ?.query("SELECT report FROM launches WHERE id = ?")
+      .get(record.id) as { report: string | null } | null | undefined;
+    reportJson = row?.report;
+  } catch (error) {
+    swallow(error, "a pickup's closing report was not read for delegation");
+    return failed(
+      "read-failed",
+      "a pickup's closing report could not be read for delegation",
+      error,
+    );
+  }
+  const kept = readKeptReport(reportJson);
+  if (kept?.by !== "agent") return ok(null);
+  return ok(
+    isPickupDelegation(kept.report.delegation) ? kept.report.delegation : null,
+  );
+}
+
+/** Write the launch's pass-usage row once (`pass-usage.ts`). */
+function writeUsage(
+  record: LaunchRecord,
+  ran: ProviderRun,
+  row: {
+    read: LaunchUsageRead;
+    billing: PassUsageRow["billing"];
+    costMicros: number | null;
+    partial: boolean;
+  },
+  at: { nowMs: number; root: string },
+  fallbackDelegation = false,
+): PassUsageWrite {
+  const delegation = reportedDelegation(record, at.root);
+  // Give a transient report read every bounded settlement retry. A persistent
+  // failure must not discard the pass's usage row: `unknown` is the durable
+  // representation for a pickup whose delegation could not be established.
+  if (!delegation.ok && !fallbackDelegation) return "unwritten";
+  return recordPassUsage(
+    passUsageRow({
+      record,
+      ran,
+      usage: row.read.usage,
+      sessionModel: row.read.sessionModel,
+      subagents: row.read.subagents,
+      delegation: delegation.ok ? delegation.value : null,
+      billing: row.billing,
+      costMicros: row.costMicros,
+      partial: row.partial,
+      nowMs: at.nowMs,
+    }),
+    at.root,
+  );
+}
+
+/** The budget settlement fields derived from one completed provider pass. */
+function budgetEnd(
+  record: ProviderRecord,
+  ran: ProviderRun,
+  usage: PassUsage | null,
+  cost: ReturnType<typeof passCost>,
+  zone: string,
+  at: number,
+) {
+  return {
+    launch: record.id,
+    costMicros: cost.costMicros ?? cost.reportedMicros ?? null,
+    source: cost.source,
+    model: usage?.model ?? ran.model ?? null,
+    inputTokens: usage?.inputTokens ?? null,
+    outputTokens: usage?.outputTokens ?? null,
+    zone,
+    at,
+  };
+}
+
+/** Settle the provider budget before recording the matching usage row. */
+function settleBudget(
+  record: ProviderRecord,
+  account: MachineAccount | undefined,
+  ran: ProviderRun,
+  usage: PassUsage | null,
+  cost: ReturnType<typeof passCost>,
+  nowMs: number,
+): boolean {
+  return settlePass(
+    budgetEnd(record, ran, usage, cost, parkZone(account), nowMs),
+    fallbackRow(record, account, nowMs),
+  );
+}
+
+/** Make each write that has not landed, a bounded number of times; each is safe to repeat. */
+function writeAll(writes: readonly (() => boolean)[]): void {
+  let pending = writes;
+  for (let attempt = 1; ; attempt++) {
+    pending = pending.filter((write) => !write());
+    if (pending.length === 0 || attempt === SETTLE_ATTEMPTS) return;
+    Bun.sleepSync(SETTLE_RETRY_MS);
+  }
+}
+
 /** Record what the launch cost, on the budget record and the ledger. */
 function settleCost(
   record: ProviderRecord,
@@ -246,30 +396,28 @@ function settleCost(
   at: { nowMs: number; root: string; drivePassesCompleted: boolean },
 ): void {
   const { nowMs } = at;
-  const { usage, cost } = costOf(record, account, ran, at);
-  settlePass(
-    {
-      launch: record.id,
-      costMicros: cost.costMicros ?? cost.reportedMicros ?? null,
-      source: cost.source,
-      model: usage?.model ?? ran.model ?? null,
-      inputTokens: usage?.inputTokens ?? null,
-      outputTokens: usage?.outputTokens ?? null,
-      zone: parkZone(account),
-      at: nowMs,
-    },
-    fallbackRow(record, account, nowMs),
-  );
-  recordPassLedger({
-    provider: record.provider.provider,
-    identity: record.provider.identity,
-    action: record.action,
-    repository: record.repo.toLowerCase(),
-    cost,
-    durationMs: Math.max(0, nowMs - parseMs(record.createdAt)),
-    at: nowMs,
-    caller: CALLER,
-  });
+  const { read, cost, partial } = costOf(record, account, ran, at);
+  const billing = account?.provider?.billing ?? "pay-per-token";
+  const row = { read, billing, costMicros: cost.costMicros, partial };
+  let usageAttempts = 0;
+  writeAll([
+    () => settleBudget(record, account, ran, read.usage, cost, nowMs),
+    () =>
+      writeUsage(record, ran, row, at, ++usageAttempts === SETTLE_ATTEMPTS) !==
+      "unwritten",
+    () =>
+      recordPassLedger({
+        launch: record.id,
+        provider: record.provider.provider,
+        identity: record.provider.identity,
+        action: record.action,
+        repository: record.repo.toLowerCase(),
+        cost,
+        durationMs: Math.max(0, nowMs - parseMs(record.createdAt)),
+        at: nowMs,
+        caller: CALLER,
+      }),
+  ]);
   sayOverCeiling(record, account, cost);
 }
 
@@ -312,9 +460,40 @@ function parkOnRefusal(
   return { refused: true, parked };
 }
 
+/** Record a subscription account's launch's usage: its tokens only, with no cost, reservation or ledger row. */
+function settleSubscriptionUsage(
+  record: LaunchRecord,
+  ran: ProviderRun,
+  root: string,
+): void {
+  try {
+    const read = usageOf(record, ran, root);
+    const row = {
+      read,
+      billing: "subscription" as const,
+      costMicros: null,
+      partial: false,
+    };
+    const at = { nowMs: currentMs(), root };
+    let usageAttempts = 0;
+    writeAll([
+      () =>
+        writeUsage(
+          record,
+          ran,
+          row,
+          at,
+          ++usageAttempts === SETTLE_ATTEMPTS,
+        ) !== "unwritten",
+    ]);
+  } catch (error) {
+    swallow(error, "the subscription launch's usage was not recorded");
+  }
+}
+
 /**
- * Settle a provider account's launch as its wrapper ends it; nothing for a
- * subscription account's. Says whether a provider refusal was read, and its
+ * Settle a launch as its wrapper ends it: a subscription account's records
+ * its usage alone; a provider account's is settled whole. Says whether a provider refusal was read, and its
  * park written, so the wrapper keeps its startup classifier from walling the
  * account again, and records an unwritten park as an unrecorded wall.
  */
@@ -329,7 +508,10 @@ export function settleProviderEnd(
   } = {},
 ): RefusalEnd {
   const provider = record.provider;
-  if (provider === undefined) return { refused: false, parked: true };
+  if (provider === undefined) {
+    settleSubscriptionUsage(record, ran, options.root ?? stateRoot());
+    return { refused: false, parked: true };
+  }
   try {
     const at = {
       nowMs: currentMs(),

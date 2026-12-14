@@ -5,7 +5,8 @@
  * parked item's question and how many more wait; a usage-limit stop names the
  * wall and when it resets; a refused sign-in asks a person to sign the account
  * in again; a check-runs listing cut short names the pages it
- * read; every other exit says what the terminal-state registry's
+ * read; a stop on a person's recorded answer to a circuit park names the
+ * park and the answer; every other exit says what the terminal-state registry's
  * `report.stop` says for it.
  */
 import { redactReportText } from "../../../../../shared/closing-report.ts";
@@ -171,6 +172,23 @@ function stallStop(
 }
 
 /**
+ * The line for a stop this driver recorded itself: the status probe report
+ * or failure it stopped on, else a person's recorded answer to a circuit
+ * park, which keeps the drive stopped by choice and is no failure; `null`
+ * for neither. A failure recorded with the same exit wins, so a person's
+ * stop never hides one.
+ */
+function ownStop(pr: string, code: number): string | null {
+  const probe = driverRuntime.stopProbe;
+  if (probe?.code === code)
+    return `PR #${pr} stopped at ${probe.state} (exit ${code}): ${probe.reason}`;
+  const person = driverRuntime.personStop;
+  return code === exitOf("INDETERMINATE") && person !== null
+    ? `PR #${pr}'s drive stopped by a person: the ${person.park} park was answered with ${oneLine(person.choice)}, so the drive stays stopped and asks nothing again (exit ${code})`
+    : null;
+}
+
+/**
  * The line for a drive that stopped with exit `code`. `state` is the drive
  * state, read for a park's question and a limit's reset; `null` when it
  * could not be read. `stall` is what held a stall's rounds, when its passes
@@ -195,9 +213,8 @@ export function stopText(
   }
   if (code === exitOf("FORGE_RATE_LIMITED"))
     return forgeLimitStop(pr, code, state);
-  const probe = driverRuntime.stopProbe;
-  if (probe?.code === code)
-    return `PR #${pr} stopped at ${probe.state} (exit ${code}): ${probe.reason}`;
+  const own = ownStop(pr, code);
+  if (own !== null) return own;
   const named = driveExitReport(code);
   if (named === null)
     return `PR #${pr}'s drive ended with exit ${code}, which names no state the drive ends with`;

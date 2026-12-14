@@ -31,6 +31,16 @@ export interface PickupRefusal {
   members?: RefusedMember[];
 }
 
+/** The opening of a refusal when the tracker claim landed but its launch note failed. */
+export function unnotedClaimReason(launch: string, key: string): string {
+  return `the tracker claim of ${key} landed in launch record ${launch}, but the dispatcher could not record it`;
+}
+
+/** The opening of a refusal after a sent claim request lost its response. */
+export function ambiguousClaimReason(launch: string, key: string): string {
+  return `the tracker claim of ${key} may have landed in launch record ${launch}, but the dispatcher could not record it`;
+}
+
 function isTime(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(parseMs(value));
 }
@@ -103,6 +113,22 @@ export function refusalOf(
 ): { reason: string; updatedAt: string } | null {
   if (refusal.members === undefined) return refusal;
   return refusal.members.find((m) => m.key === item) ?? null;
+}
+
+/** The explicitly named state in a claim_from refusal, if this is one. */
+export function refusedStartState(reason: string, key: string): string | null {
+  const opening = `${key} is in `;
+  const start = reason.indexOf(opening);
+  if (start < 0) return null;
+  const from = start + opening.length;
+  const end = reason.indexOf(
+    "; do_item.claim_from lets work start only from ",
+    from,
+  );
+  if (end < 0) return null;
+  return reason
+    .slice(from, end)
+    .replace(/(?: \([a-z_, ]+\)|, which maps to no canonical state)$/, "");
 }
 
 /** When a `waits` result lets the pass start again, and what it waits for, as the launch row carries them. */

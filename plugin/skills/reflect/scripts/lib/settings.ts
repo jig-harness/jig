@@ -5,6 +5,7 @@
  * nothing when it is off, so the switch is decided by scripts, not by
  * instructions.
  */
+import { formatJson } from "../../../../shared/json-out.ts";
 import { homedir } from "node:os";
 import { isAbsolute, join, type posix, resolve } from "node:path";
 import {
@@ -353,7 +354,7 @@ export async function whenReflectionOn(
 ): Promise<number> {
   const settings = reflectionSettings();
   if (!settings.on) {
-    console.log(JSON.stringify({ on: false }, null, 2));
+    console.log(formatJson({ on: false }));
     return 0;
   }
   return run(settings);

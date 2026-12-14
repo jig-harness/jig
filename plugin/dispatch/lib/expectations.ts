@@ -21,7 +21,7 @@
  * expectation.
  */
 import { swallow } from "../../shared/errors.ts";
-import type { Outcome } from "../../shared/outcome.ts";
+import { ok, type Outcome } from "../../shared/outcome.ts";
 import { unresolvedThreadCount } from "./forge.ts";
 import {
   isDrive,
@@ -50,15 +50,22 @@ function runningDrive(r: ReadRecord): boolean {
   return isDrive(r.record) && r.state.kind === "alive";
 }
 
-/** A reader of unresolved thread counts that asks the forge once per pull request, for every consumer of one tick. */
+/**
+ * A reader of unresolved thread counts that asks the forge once per pull
+ * request, for every consumer of one tick; a count `held`, the hub's copy,
+ * answers its pull request with no forge request.
+ */
 export function tickThreadReader(
   slug: string,
+  held?: ReadonlyMap<number, number>,
+  count: typeof unresolvedThreadCount = unresolvedThreadCount,
 ): (pr: number) => Promise<Outcome<number>> {
   const reads = new Map<number, Promise<Outcome<number>>>();
   return (pr) => {
     let read = reads.get(pr);
     if (read === undefined) {
-      read = unresolvedThreadCount(slug, pr);
+      const kept = held?.get(pr);
+      read = kept === undefined ? count(slug, pr) : Promise.resolve(ok(kept));
       reads.set(pr, read);
     }
     return read;

@@ -209,11 +209,45 @@ development and shipped as a version.
   (`runtime/scheduler.ts` joins the job's state root, which
   `dispatch/install.ts` sets for the dispatcher's job), and the `jig`
   command runs its own copy under `~/.local/state/jig/launcher/`. At each
-  run the launcher asks the agent tool (`claude plugin list --json` or
-  `codex plugin list --json`) for the installed plugin copy, so an update
-  reaches the job and the command without a new install
-  (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
-  checkout, which a worktree cleanup could remove. `jig upgrade` has each
+  run the launcher reads the agent tool's local plugin registration and cache
+  for the installed plugin copy, falling back to `claude plugin list --json`
+  or `codex plugin list --json` when those local records are missing,
+  malformed or ambiguous. An update therefore reaches the job and command
+  without a new install (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
+  checkout, which a worktree cleanup could remove. For a job it also checks
+  that the copy is a released one before the job runs anything from it
+  (`runtime/released-copy.ts`, copied beside the launcher). It computes the
+  copy's git tree id, the hash git gives its file paths, git modes and bytes (the
+  bookkeeping entries Claude Code adds at the top, `.in_use` and
+  `.orphaned_at`, left out), and compares it with the clone of the `jig`
+  marketplace the agent tool that named the copy keeps: the copy must equal
+  the `plugin` tree of the clone's current commit, which is what the tool
+  installs from (a release channel commit, the tag a pin names, or `main` for
+  a machine that follows development), or the `plugin` tree of a commit in
+  the clone that records the copy's version in its `Jig-Version` trailer (a
+  full clone whose channel has moved past the installed version), unless a
+  `Jig-Withdrawn` trailer says a rollback took that version off the channel.
+  The version in the copy's manifest must be the one the tool reports
+  installed. Git reads the clone's own object store with every `GIT_*`
+  variable of the caller dropped, no system or user configuration, and no
+  fetch of a missing object. The check reads at most 20,000 entries and
+  256 MiB of the copy. The launcher checks the first agent tool's copy it
+  finds and does not fall back to the other tool's when it refuses it, so an
+  edited copy is reported and not routed around. A copy that fails is refused
+  with one of four stable reasons and exit 1: `modified-copy` (the clone
+  holds a tree for the copy's version and this is not it), `no-release-record`
+  (the marketplace is registered from a local folder or is no git clone,
+  holds no plugin folder, has withdrawn the copy's version, or has moved to
+  another version and none of its newest 5000 commits records the copy's),
+  `loaded-in-place` (Claude Code loads the plugin from a local folder) or
+  `unverifiable` (the copy, the marketplace list or git could not be read).
+  The refusal goes to stderr and to `refusal.json` beside the launcher
+  (written whole, then renamed), which a verified run removes. The check runs
+  on the copy the job starts with and again on the copy it would run after
+  the scheduled upgrade, whatever the upgrade reported, and for a woken tick;
+  the scheduled upgrade checks the copy a plugin update has just installed
+  before it runs that copy's `jig upgrade --jobs-only`. The `jig` command a
+  person runs is not checked. `jig upgrade` has each
   agent tool update the plugin on the channel it follows
   (`runtime/harness.ts`), printing each command first, then runs the newly
   installed copy's `jig upgrade --jobs-only`, which refreshes each job's
@@ -238,7 +272,8 @@ development and shipped as a version.
   writing a stamp naming its process (`runtime/upgrade-stamp.ts`) unless the
   latest one is younger than `upgrade.every` (an attempt whose process
   died counting as a failed one) or names a process still running it, withholds it for a harness pinned to a tag or ref, skips
-  a plugin loaded in place from a local folder, and otherwise runs the same
+  a plugin loaded in place from a local folder (a job's launcher refuses
+  that copy before this runs), and otherwise runs the same
   update and refresh as `jig upgrade`, leaving a loaded launchd job's file
   alone. `jig doctor` (`runtime/doctor.ts`) checks Bun, the
   agent tools, the plugin in each tool, each launcher copy, the latest
@@ -257,7 +292,20 @@ development and shipped as a version.
   upgrades; no session is involved.
 - **If it fails.** A job that cannot find the installed copy stops with a
   message naming what to run; the scheduler's own log holds it, and
-  `jig doctor` names the check that fails and its fix. A person reads it.
+  `jig doctor` names the check that fails and its fix. A job whose copy is
+  refused runs nothing and leaves `refusal.json`; `jig doctor` fails the
+  job's launcher check naming the reason until a verified run clears the
+  record, and the fix is what the refusal says: `jig upgrade`, or for a
+  changed copy deleting it and reinstalling the plugin through the agent tool.
+  A scheduled upgrade that updates the marketplace and then fails to update
+  the plugin leaves the copy behind its marketplace. Where the clone still
+  records the copy's version, as a full clone does, the jobs go on running it;
+  where the record is gone, as in a shallow clone that advanced, they stay
+  refused until a person runs `jig upgrade`: the check runs before the next
+  scheduled upgrade, so the jobs cannot repair it themselves. On a
+  machine that follows `main`, whose commits between releases share one
+  version, a marketplace that moved on without the plugin is refused as
+  `modified-copy`. A person reads it.
   A defect is a Jig change.
 
 ### Resource collection (`jig gc`)
@@ -323,12 +371,15 @@ development and shipped as a version.
   headless pass on the follow-up command, with the host's `drive.pass_args`
   (a Codex account's: `drive.codex_bypass` and `drive.codex_pass_args`, as
   the launch record keeps them) and under the pass deadline; for a pickup it starts the account's agent
-  as a headless pass on `/jig:do-item <key>` (or `work-batch` for a served
-  batch), keeping its served-person claim context. It records the exit
+  as a headless pass on `/jig:do-item` (or `work-batch` for a served
+  batch), with the item's key in the prompt's launch details, keeping its
+  served-person claim context. It records the exit
   every way, with the last question of a follow-up pass that stopped short
-  of done; on a provider account it first records what the launch cost on
-  the budget record and the cost ledger (`dispatch/lib/provider-pass-end.ts`),
-  and then writes a drive's or a follow-up's end onto the
+  of done; first it records what the pass used, one row per launch, its
+  tokens by kind read through the harness's `usage` operation, on a
+  subscription account with no cost (`dispatch/lib/pass-usage.ts`), and on
+  a provider account also what the launch cost on the budget record and the
+  cost ledger (`dispatch/lib/provider-pass-end.ts`), and then writes a drive's or a follow-up's end onto the
   [shared claim](#shared-records-several-hosts-on-one-repository) the tick
   made for its launch. The claim is the wrapper's
   [process identity](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
@@ -489,7 +540,7 @@ development and shipped as a version.
   it where the wrapper could not. A run by hand uses
   `jig dispatch marker claim`, `check` before each act outside the pull
   request, and `done` at the end (`dispatch/marker.ts`). A marker counts only
-  when the dispatcher's own login or an owner, member or collaborator wrote
+  when the dispatcher's own login or a verified repository writer wrote
   it. Of two trusted markers the commands stand down for the earlier
   comment; the dispatcher instead reports a conflict, naming the earlier,
   and plans no follow-up until a person settles the duplicate
@@ -599,7 +650,7 @@ development and shipped as a version.
   driver claiming a drive whose driver has stopped answering) and stop
   (`skills/drive-pr/scripts/lib/state/ledger.ts`,
   `skills/drive-pr/scripts/lib/state/ledger-forge.ts`); a ledger counts only
-  when the drive's own login or an owner, member or collaborator wrote it.
+  when the drive's own login or a verified repository writer wrote it.
   A takeover is a
   [forge claim](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
   read back and decided by `shared/records/forge-claims.ts`: per ledger
@@ -624,6 +675,17 @@ development and shipped as a version.
   dispatcher, `jig ask` and `jig send`. It uses each person's latest edit,
   keeps other text as a free answer, and leaves conflicting choices or
   notes disputed. Any person's answer prevents a provisional decision.
+- **Base-branch autonomy policy.** The driver resolves the base from the
+  forge before each round and exports its fetched commit. For stacked pull
+  requests it also exports the integration branch's commit as a bound.
+  The drive treats a pass's environment as trusted (accepted risk). The
+  driver and pass run under the same account, which can change the exported
+  values and local refs. Checking ancestry against a local ref would still
+  trust data writable by that account. When the snapshot is unreadable,
+  autonomy falls back to attended and `record-decision` refuses with
+  `POLICY_UNREADABLE` (exit 3). The pass parks the decision under
+  `human-decision`. Recovery can still record a provisional reply already
+  posted, so the boundary sweep can find it.
 - **Reasoned.** Each pass decides, for every finding, its outcome and its
   fix, at the repository's
   [autonomy level](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
@@ -700,8 +762,9 @@ development and shipped as a version.
   to the [review arbiter](agents/review-arbiter.md), which rules
   (fix now, rejected, won't fix, defer, escalate) and edits nothing.
 - **Boundary.** A comment counts as a person's answer to a thread or to a
-  parked question only when GitHub reports its author as an owner, member
-  or collaborator (`shared/trusted-authors.ts`), whatever the comment says.
+  parked question when the author is the signed-in GitHub credential or
+  has verified write access or stronger on the repository
+  (`shared/trusted-authors.ts`).
 - **If it fails.** The pass sees the script's non-zero exit and stops or
   parks; `skills/drive-pr/scripts/drive.ts` reads the round's outcome. The next pass, or a person on
   a park, carries it on.
@@ -878,8 +941,9 @@ development and shipped as a version.
   (`hooks/hooks.json` for Claude Code; for Codex, an entry `jig upgrade`
   writes into the Codex home): the turn-budget guard
   (`hooks/turn-budget-guard.ts`),
-  which counts a session's turns before every tool call and, near the
-  runtime's cap, hands the agent a wrap-up instruction. It reads local files
+  which counts turns before every tool call. It asks Claude Code to wrap up
+  near its cap and reports the count for information on Codex. OpenCode
+  runs no guard. The guard reads local files
   only and lets the call through whenever it cannot count. A repository's
   own git hooks (in Jig, `lefthook.yml` at the repository root) run its
   checks on commit and push.
@@ -949,6 +1013,7 @@ and fixes its call. What the script settles, and what the model decides:
 | [descar](skills/descar/SKILL.md) | which subtrees to work first (`corpus-order.ts`), which lines read like history (`reading-list.ts`, a reading list, not a verdict), and which documents other open pull requests change (`open-pr-docs.ts`), all in `skills/descar/scripts/` | what to remove or rewrite in each document |
 | [explain](skills/explain/SKILL.md) | the sheet's rendering (`skills/explain/scripts/explainer-sheet/`) | what the explanation says and which sources it cites |
 | [red-team](skills/red-team/README.md) | the plan of personas, a fresh agent process per persona where the runtime has no subagents, checking what each reported, and the one report (`skills/red-team/scripts/red-team.ts`) | each persona's reading and findings |
+| [plan-epic](skills/plan-epic/README.md) | the read of the epic and its relations to the end, the lint, the priorities from one rule, the changeset and its approval digest, the writes in a fixed order with each target read again before it is written, and the rendered section (`skills/plan-epic/scripts/`) | which children are obsolete or duplicates, which order between two children is real, the lanes and the one-line intent, and showing the rows that need approval to a person |
 | [work-batch](skills/work-batch/README.md) | the proposed batch: solo-only issues and issues another person holds left out, the point budget filled in rank order (`skills/work-batch/scripts/candidates.ts`); each issue's claim (`skills/do-item/scripts/tracker.ts claim`) | whether the issues form one coherent change, and the change itself |
 | [design-brief-builder](skills/design-brief-builder/SKILL.md) | the returned bundle's landing and its browser check (`skills/design-brief-builder/scripts/handback.ts`, `browser.ts`) | the brief, and how the returned design is merged against the repository's fixes |
 | [operator](skills/operator/SKILL.md) | what each answer reads and each request is checked against and writes: `jig ask` and `jig send` (`ask/cli.ts`, `send/cli.ts`) | which address and verb a person's sentence means, how the answer reads in sentences, and whether the person said to send |
@@ -971,38 +1036,52 @@ stops a model. A team that runs passes unattended should know which:
   An option of a decision the dispatcher framed itself is a step the tick
   carries out, with no pass to interpret it.
 
-- **Comments a script trusts by their author.** A ledger and a takeover
-  claim count when the drive's own login or an owner, member or
-  collaborator wrote them; a follow-up marker when the dispatcher's own
-  login or one of those wrote it; a merge-ready announcement, an answer to a
-  thread or a parked question when an owner, member or collaborator wrote
-  it, and an answer to a need's decision when one of them did, or, on
-  another tracker's item, a workspace member who is not a guest, the
-  dispatcher's own login or the user its tracker credential acts as counting
-  only through the record `jig send` writes, which names that identity, the
-  decision's key and digest and the option chosen
-  (`shared/trusted-authors.ts`, `dispatch/lib/station-answers.ts`,
-  `dispatch/lib/tracker-answers.ts`, `shared/records/forge-claims.ts`,
+- **Comments a script trusts by their author (accepted risk).** For the shared GitHub rule,
+  a comment counts when it comes from the signed-in credential or GitHub
+  verifies that the author has write access or stronger on the repository.
+  A GitHub author association reports the author's relationship to a
+  repository or organization. It can describe an organization member or
+  collaborator who can only read the repository. The governed forge
+  transport verifies permissions once per login within a read. If permission
+  cannot be verified, the comment remains visible and carries no authority.
+  A login that is no user account, as an app's bot is, cannot write: that
+  answer is settled, not unverified.
+  Where leaving it out could change a decision, the decision waits instead: a
+  listing with such a coordination record does not read, a park or need whose
+  would-be answer carries it stays unanswered, a provisional ruling's reversal
+  reads as unknown, and a person's review comment still binds the round
+  (`unverifiedAuthority`, `checkedCoordinationListing`).
+  This rule covers shared forge claims, drive ledgers, finding and park
+  answers, and a pickup's reuse of Scout Findings comments
+  (`shared/trusted-authors.ts`, `shared/records/forge-claims.ts`,
   `skills/drive-pr/scripts/lib/state/ledger.ts`,
-  `skills/drive-pr/scripts/lib/driver/rearm.ts`). A pass signed in as the
-  same login as the person, or holding the person's tracker credential, can
-  therefore post a comment those scripts would trust, and one holding the
-  dispatcher's own login or tracker credential, shared or dedicated, can write
-  that record; only the instructions say it must not. A pickup's reuse of a
-  Scout Findings comment is the same rule on an issue: `list_comments.ts`
-  reports each comment's author login and the tracker's association for them
-  (a workspace member's is `MEMBER` on Linear and Jira), and
-  `select_scout_finding.ts` selects a comment only when
-  `shared/trusted-authors.ts` trusts that association, listing any other
-  findings comment as untrusted and ignoring it. What the pickup does with the
-  rest of an issue's comments is instruction-only: `do-item` reads a comment
-  from an untrusted author as data and names it as such, and no script stops
-  the session from following one.
+  `skills/do-item/scripts/select_scout_finding.ts`). Linear and Jira keep
+  their workspace membership rule for Scout Findings. A pass using the same
+  credential as a person, or holding the person's tracker credential, can still
+  post a comment those scripts would trust, and one holding the dispatcher's own
+  login or tracker credential, shared or dedicated, can write the record
+  `jig send` writes. Only the instructions prohibit those actions.
+  Delegated-merge admission does not compensate for this risk: it does not
+  authenticate these comments, and the App credential is readable by a pass
+  running as the host user. Revisit this boundary only when a pass has an
+  identity that cannot act as the person, the dispatcher or the merge App. What
+  a pickup does with the rest of an issue's comments is instruction-only.
 - **The machine's state folders.** Launch records, walls, receipts, the
   outcome log and the drive's state are files under `~/.local/state/jig/`,
-  writable by every session the same user runs. Leases and tokens fence the
-  scripts that write them (`jig dispatch result` checks its record's token);
-  nothing fences a direct write.
+  writable by unrestricted sessions running as the same operating-system
+  user. Leases and tokens fence the scripts that write them
+  (`jig dispatch result` checks its record's token). When loading launches
+  for scheduling or for the launch report, the dispatcher compares each
+  record's identifier, repository, action, pull request, item and creation
+  time with the corresponding SQLite columns. It refuses a record when
+  these copies disagree and reports the mismatch. This catches accidental
+  edits to either copy of those fields, whoever makes them: a pickup whose
+  indexed identity changes is counted as unverified when the dispatcher
+  looks for a later pickup that supersedes another, and the launch report
+  reads a record its edited index would otherwise put outside the window. The ability of an unrestricted
+  session to change both the state and the data used to check it is an
+  accepted risk. Revisit it if the state writer or verification data can
+  be protected from the pass.
 - **Sending a person's command.** `jig send` refuses a person's commands
   in a session the line started (`JIG_LAUNCH`), but in a person's own
   session it cannot tell their yes from the model's: that the operator
@@ -1016,16 +1095,17 @@ stops a model. A team that runs passes unattended should know which:
   A pass holding the forge credential can bypass the script with a direct
   mutation; the credential does not enforce this check. The skill's
   instructions still govern that boundary and whether the fix was pushed.
-- **The push and the merge.** A pass pushes through
-  `skills/drive-pr/scripts/guarded-push.ts` and
-  never merges because its instructions say so: the plugin's only hook is
-  the turn-budget guard, which blocks nothing, and the mailbox's
-  `hold-push` recheck is armed only for a push that script makes.
-  Under `bypassPermissions` only the runtime's own deny rules and hooks
-  still stop a command
-  ([permission mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)).
-  A pass runs in that mode only on the host's say: the configuration reader
-  refuses the setting in a repository's file
+- **The push and the merge.** The driver's pass marker scopes the
+  pre-tool hook to unattended passes. The hook refuses direct Git pushes
+  and pull-request merge commands. The guarded push owns its own Git
+  subprocess and arms the mailbox's `hold-push` recheck for that push.
+  The hook covers direct shell commands submitted by Claude Code and
+  Codex. Codex loads the hook when its registered entry is trusted.
+  OpenCode and custom commands rely on the pass instructions. A pass that
+  holds the forge credential still has the account's access outside the
+  hook.
+  A pass bypasses permission prompts only on the host's say. The
+  configuration reader refuses the setting in a repository's file
   (`shared/config-layers.ts`), and the dispatcher admits a Codex account only
   on a host that opted in to its bypass (`dispatch/lib/accounts.ts`). A
   checkout's own `.claude/settings.json` is outside that check, and a pull
@@ -1033,13 +1113,39 @@ stops a model. A team that runs passes unattended should know which:
   ([a host's opt-in](CONFIGURATION.md#a-hosts-opt-in-to-bypass)).
   In Jig, `main`'s ruleset requires the gates and resolved threads but no
   approving review.
-- **A loosened ratchet.** The ratchet accepts a `Ratchet-Loosen` trailer in
-  any commit of the range; that only a person may ask for one is a rule of
-  the repository's instructions
+- **A loosened ratchet (accepted risk).** The ratchet accepts a
+  `Ratchet-Loosen` trailer in any commit of the range. A pass sharing the
+  person's login can commit a trailer that counts. Only the repository's
+  instructions reserve the decision to loosen a check for the person
   (`modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet.ts`).
-- **The installed copy.** The scheduled jobs run whichever plugin copy the
-  agent tool reports installed, with no check that it matches a released
-  version (`runtime/launcher.ts`).
+  Delegated-merge admission does not compensate for this risk: it neither
+  authenticates the trailer nor prevents the pass from supplying one. Revisit
+  this boundary only when the ratchet verifies a person's authorization from
+  evidence a pass cannot create or alter.
+ - **The site's sync record.** Jig's gates check that
+   `website/content-sync.yaml` has exactly a full commit hash and a calendar
+   date. The update script checks that the commit is on the first-parent
+   history of `origin/main` and is an ancestor of the target, and that the date
+   is between the commit date and today. A plausible hand edit passes those
+   checks. The record changes through a pull request a person merges, where
+   the new public commit is visible in the diff. A false advance can skip
+   content updates, which a later update review or a reader of the site can
+   spot. Jig accepts that risk.
+ - **The installed copy.** The launcher refuses a plugin copy that does not
+  match a release (`runtime/launcher.ts`, `runtime/released-copy.ts`), which
+  holds against an edit to the copy alone. The marketplace clone it checks
+  against, the launcher's own copy, the job's definition and the `git` found
+  on the job's `PATH` are all under the same user's control, so a session that
+  changes those as well gets past the check; this is an accepted risk. A copy
+  whose marketplace moved past it without the plugin following (Claude Code's
+  clone is shallow) is refused as `no-release-record` until `jig upgrade` or
+  the agent tool's own update brings the two together again; the job's own
+  scheduled upgrade cannot repair it, because the check runs first. The check
+  runs once per launch and does not lock the copy: an edit made between the
+  hashing and Bun opening the files reaches that run, as does one made while
+  the job runs, since a job reads files from the copy after it starts (modules
+  it loads later, the skill scripts a tick starts). Only the next launch
+  refuses the copy. The `jig` command a person runs is not checked.
 - **The site's sync record.** In Jig, `website/content-sync.yaml` is written
   by `scripts/website-sync.ts --advance` by instruction; no check stops a
   hand edit.

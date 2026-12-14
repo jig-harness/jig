@@ -2,8 +2,8 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.377.3",
-    "date": "2026-12-07"
+    "version": "0.420.1",
+    "date": "2026-12-14"
   },
   "releases": [
     {
@@ -657,6 +657,167 @@
           "description": "Check the Claude Code and Codex account settings before admitting a provider account that relies on its harness's default endpoint. Hold the account when its configured route cannot be verified against the provider's approved hosts.",
           "instruction": "When a provider account no longer starts, correct or remove the unapproved endpoint in its settings, or add the intended host to `provider_hosts`.",
           "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.384.0",
+      "actions": [
+        {
+          "id": "0.384.0#a850e5a2",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Before a scheduled job (`jig gc`, the dispatcher, a woken tick) runs anything from the installed plugin copy, its launcher checks that the copy is a release: the copy's git tree id (the hash git gives its file paths, git modes and bytes) must equal what the clone of the `jig` marketplace that Claude Code or Codex keeps holds in its current commit, or in a commit that records the copy's version, unless a rollback withdrew that version. A marketplace pinned at a tag or following `main` keeps working. A copy that was edited after it was installed, one whose version the clone no longer records, one whose marketplace is registered from a local folder and one that cannot be checked are refused with a named reason (`modified-copy`, `no-release-record`, `unverifiable`) on the job's error output and in a `refusal.json` file beside the launcher. The scheduled upgrade checks the installed copy before it runs it, and the job's copy is checked again after the upgrade. `jig doctor` fails the job's launcher check while that record stands, naming the reason beside the launcher check's own result; the next run that passes the check clears the record. The check starts with a launcher copy that has it: a scheduled upgrade refreshes the copies. The `jig` command you run yourself is not checked.",
+          "instruction": "After the release reaches a host, run `jig upgrade --jobs-only` if the host has upgrades off or is pinned, then `jig doctor`. When it names a refused copy, do what the reason says: for `modified-copy`, delete the folder it names and reinstall the plugin through the agent tool; otherwise run `jig upgrade`.",
+          "hints": []
+        },
+        {
+          "id": "0.384.0#da171dc6",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** A plugin that Claude Code loads in place from a local folder, or that either tool installs from a marketplace registered from a local folder, no longer runs the scheduled jobs: the launcher refuses it (`loaded-in-place`, `no-release-record`).",
+          "instruction": "On a host whose jobs run from such a plugin, remove the local `jig` marketplace and install the plugin from a release channel, following \"Switching channels\" under \"Release channels\" in `plugin/README.md`; `jig upgrade` alone keeps the local registration.",
+          "hints": [
+            {
+              "kind": "plugin-source",
+              "value": "path"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.392.0",
+      "actions": [
+        {
+          "id": "0.392.0#a8cea40e",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Shared-account quota reserves in `dispatch.yaml` and `dispatch.local.yaml`: accounts can declare `outside_consumers` and a per-window `reserve` (free percentage kept for outside consumers, such as `reserve: { weekly: 20 }`). Admission reads Codex rollout `rate_limits` dynamically from each account's configured `config_dir`, stops admitting new launches at or above `100% - reserve`, resumes once the window resets, and holds shared Codex accounts closed as unread when their usage telemetry cannot be read, may be incomplete, or lacks a reserved window.",
+          "instruction": "On dispatcher hosts where a subscription login is shared with an outside consumer, declare `outside_consumers` and `reserve` on that account in `dispatch.local.yaml` and verify with `jig dispatch line --json`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.394.0",
+      "actions": [
+        {
+          "id": "0.394.0#d9fd0fb2",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "The `plan-epic` skill. It reads an epic and its children through the tracker interface, finds what is wrong (cycles, stale or reversed blockers, missing sizes, a plan out of date), records each real dependency as the tracker's own `blocks` relation (a conflict between two children stays in the plan and its block, never a relation), derives priorities from one rule, and writes the epic's plan section with the `execution-plan-v1` block that `/jig:do-item` and the dispatcher read. Plans are parallel by default: an edge is written only for a real dependency or a severe overlap. Run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval, as a digest of the rows shown, for closures, priority changes and dropped blockers. `sweep` ranks every open epic of the tracker's scope by plan health without writing. See the [plan-epic README](plugin/skills/plan-epic/README.md).",
+          "instruction": "A repository that kept its own copy of the planner deletes it and points its instructions, and anything that reads the planner's exit codes, at `/jig:plan-epic`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.399.0",
+      "actions": [
+        {
+          "id": "0.399.0#e937c031",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "On a host enrolled in a [hub](plugin/hub/README.md), a drive pass that waits for its reviewer or for GitHub to show a push reads its pull request from the hub's copy. Each waiting status evaluation makes one hub `read` under the host's watch credential, where it made about four GitHub requests, and takes the pull request's header, its head's check runs and statuses, its reviews and its comments from the copy wherever the hub holds them whole and confirmed within 10 minutes. Everything else, every verdict that ends the wait, and every read before the drive acts (marking ready, pushing, resolving threads, reading its ledger) still come from GitHub. A copy that is stale, held at the hub's limits or absent, and a hub that does not answer, send the evaluation to GitHub as without a hub. `jig budget` counts each evaluation as `drive-status hub evaluation served`, `drive-status hub evaluation direct (<why>)` or `drive-status hub evaluation ends-wait` (a served one whose verdict was gathered again from the forge), and the families a served one read.",
+          "instruction": "Upgrade the hub before its hosts: an older hub refuses the watch credential's reads, and its hosts' drives then read GitHub as before.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.399.1",
+      "actions": [
+        {
+          "id": "0.399.1#9bdf9b07",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "When a tracker rewrites a freshly written `## Execution Plan` section into a form the canonical hash still cannot reconcile, `apply` now stops with a distinct explained failure (exit `15`, listing the section as written and unverified in one audit comment) instead of leaving a `renderPlan` residue that subsequent runs rewrite in a loop.",
+          "instruction": "Where your runbooks describe `/jig:plan-epic apply` as safe to repeat after exit `4`, add that exit `15` means the tracker rewrote the section and the saved text should be inspected first.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "plan-epic"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.404.0",
+      "actions": [
+        {
+          "id": "0.404.0#2b1337cc",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Serve `/feed` on the hub's feed listener (its private Unix socket or secret-guarded loopback port, never the webhook tunnel) with per-host-partition cached projections (`hub_feed_projections`), `hello`, `snapshot`, `changes`, `log.rows`, `receipt.get` and `thread.get`, and per-viewer repository grants (`feed.grants`) applied and audited in `hub_enrollment_audit` when the hub starts.",
+          "instruction": "No viewer is granted by default, so to use the feed name each viewer in the hub settings' `feed.grants` and restart the hub.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.415.0",
+      "actions": [
+        {
+          "id": "0.415.0#9f61f7e3",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Provider accounts in `dispatch.yaml` (and host-local overrides in `dispatch.local.yaml`) now accept `accounts[].context_window` on harnesses that declare a context-window override (`claude-code`) to pass a gateway or custom model's real token window to dispatched passes via `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (plus `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` when `accounts[].model` carries a `[1m]` suffix with a declared window under 1,000,000), while stripping ambient host values from launches ([configuration reference](plugin/CONFIGURATION.md#provider-accounts)).",
+          "instruction": "Set `context_window` on Claude Code provider accounts whose gateway model ID is unrecognized by Claude Code so auto-compaction matches the model's real window.",
+          "hints": []
+        },
+        {
+          "id": "0.415.0#6f4a2469",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Dispatched `claude-code` provider launches now provision workspace trust (`projects[\"<path>\"].hasTrustDialogAccepted: true`) in a fresh claimed profile's `.claude.json` for both the primary repository checkout and the launch workspace before starting a stage, so headless passes honour tracked `.claude/settings.json` permissions without an interactive trust prompt. Existing profiles are never replaced, because Claude Code can update them without participating in Jig's lock.",
+          "instruction": "Provision every required path before first use of a provider profile.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.417.0",
+      "actions": [
+        {
+          "id": "0.417.0#ff3577f6",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "Marked the explicit-only `audit`, `capacity`, `design-brief-builder`, `orchestrate`, `plan-epic`, and `review-reflections` skills with `disable-model-invocation: true` (removing redundant `user-invocable: true` on `design-brief-builder`) so they stay invocable by `/jig:<name>` and routable via `/jig:jig` without consuming the always-loaded session discovery listing. This is Claude Code frontmatter only; Codex keeps its own control.",
+          "instruction": "Claude Code no longer selects these skills on its own, so invoke them explicitly with `/jig:<name>`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.418.0",
+      "actions": [
+        {
+          "id": "0.418.0#325da18d",
+          "strength": "required",
+          "levels": ["instructions"],
+          "description": "**Breaking:** Deduplicated sibling JSON structures in `summary-findings.ts` (`unaddressed` lists fingerprints, `ignoredBacklog` omits comment prose), `get_issue.ts` (`sub_issue_analysis` references child issue keys instead of repeating child objects), and `change-areas` `emit.ts` (`flags` omits unset entries).",
+          "instruction": "Read an absent `flags` area as not set rather than unknown, and resolve a child key through `get_issue.ts` before reading the child's title or state; the shipped do-item and change-areas instructions say so.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "every area: affected or not"
+            },
+            {
+              "kind": "text",
+              "value": "key, title and state"
+            }
+          ]
         }
       ],
       "retracts": []

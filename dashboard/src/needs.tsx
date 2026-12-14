@@ -1,5 +1,6 @@
 import { FollowupBadge } from "./followups.tsx";
 import { runningFollowup } from "./followup-view.ts";
+import { HostStamp } from "./host-stamp.tsx";
 import { ItemTitle, RepoLink } from "./pr.tsx";
 import { LinkedDetail, WorkLead } from "./work.tsx";
 /**
@@ -322,6 +323,7 @@ function NeedItem({
             <span className="m sm mut end nowrap">{need.age}</span>
             <span className="br" />
             <RepoLink repo={need.repo} url={need.url} />
+            <HostStamp host={need.host} />
             <StageHint stage={need.stage} />
             <FollowupBadge
               label={
@@ -394,6 +396,7 @@ function ReadyNeedItem({
             links={card.links}
             age={card.age}
             action={card.boardAct}
+            host={card.host}
           >
             <ActPill act={card.act} />
             <Mark role={card.role} />
@@ -456,6 +459,7 @@ function StuckItem({
             />
             <span className="br" />
             <RepoLink repo={slot.repo} url={slot.url} />
+            <HostStamp host={slot.host} />
             <StageHint stage={slot.stage} />
             <FollowupBadge
               label={
@@ -592,7 +596,11 @@ function NeedGroup({
             />
           ) : (
             <StuckItem
-              key={row.slot.record}
+              key={
+                row.slot.host
+                  ? `${row.slot.host}:${row.slot.record}`
+                  : row.slot.record
+              }
               slot={row.slot}
               rest={rest}
               facets={facets}

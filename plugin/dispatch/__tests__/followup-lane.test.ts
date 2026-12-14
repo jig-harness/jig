@@ -444,11 +444,14 @@ it("preserves an account replay blocker's queue classification", async () => {
 
 function pendingFollowupReplay(w: ReturnType<typeof fixture>, id: string) {
   w.setPrs("merged", [mergedPr(10, "merged/10", "2026-10-31T12:00:00Z")]);
+  const path = join(w.root, "pending-followup-10");
+  w.setWorkspaces([{ branch: "merged/10", linkedPR: 10, path }]);
   const record = earlierRecord(w, {
     id,
     account: "a",
     action: "followup",
     pr: 10,
+    workspace: { id: `repo-1::${path}`, path },
     marker: 10_000,
     attempts: [
       {

@@ -3,7 +3,13 @@ import { driveDb } from "../scripts/lib/state/db.ts";
 import { driverRecordRow } from "./state-rows.ts";
 import { writeDriverRecord } from "../scripts/lib/ledger-stop.ts";
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -419,4 +425,89 @@ describe("durable driver observations", () => {
       }
     },
   );
+
+  it("backs off to steady cadence after capture and skips identical observation rewrites", async () => {
+    const f = fixture();
+    const obsPath = observationPath(f.state, "998", f.started);
+    await startDriverObservation(
+      f.state,
+      "998",
+      f.started,
+      null,
+      f.value.nonce,
+    );
+    const release = join(f.root, "release-steady");
+    let spawnedPid = 0;
+    const callTimes: number[] = [];
+    const steadyRows = (): ProcessRow[] => [
+      {
+        pid: spawnedPid,
+        ppid: process.pid,
+        pgid: spawnedPid,
+        start: "Tue Oct 20 10:00:00 2026",
+        stat: "S",
+        args: "bun pass",
+      },
+    ];
+    let inoAfterCapture = 0;
+    const pendingSeen: boolean[] = [];
+    const result = runObservedPass(
+      [
+        process.execPath,
+        "-e",
+        "const {existsSync}=require('node:fs');const timer=setInterval(()=>{if(existsSync(process.argv[1])){clearInterval(timer);process.exit(0)}},10)",
+        release,
+      ],
+      {
+        timeoutSec: 15,
+        stdout: "pipe",
+        stderr: "pipe",
+        onSpawn(handle) {
+          spawnedPid = handle.pid ?? 0;
+        },
+      },
+      async () => {
+        callTimes.push(performance.now());
+        if (inoAfterCapture !== 0) {
+          pendingSeen.push(JSON.parse(readFileSync(obsPath, "utf8")).pending);
+        }
+        return steadyRows();
+      },
+    );
+    try {
+      const captured = await poll(
+        () => {
+          const value = JSON.parse(readFileSync(obsPath, "utf8"));
+          return value.pending === false && value.targets.length > 0;
+        },
+        { deadlineMs: Date.now() + 5000, everyMs: 20, until: Boolean },
+      );
+      expect(captured).toBe(true);
+      inoAfterCapture = statSync(obsPath).ino;
+      const steadySampled = await poll(() => callTimes.length >= 2, {
+        deadlineMs: Date.now() + 6000,
+        everyMs: 25,
+        until: Boolean,
+      });
+      expect(steadySampled).toBe(true);
+      // Steady cadence is ~2000ms (not 250ms / 4 Hz).
+      const gap = (callTimes[1] as number) - (callTimes[0] as number);
+      expect(gap).toBeGreaterThanOrEqual(1500);
+      // Unchanged sample never flips pending back to true and never rewrites the file.
+      expect(pendingSeen.every((p) => p === false)).toBe(true);
+      expect(statSync(obsPath).ino).toBe(inoAfterCapture);
+    } finally {
+      writeFileSync(release, "release");
+      const stopped = await result;
+      expectSpawnExit(
+        {
+          exitCode: stopped.code,
+          stdout: stopped.stdout,
+          stderr: stopped.stderr,
+        },
+        0,
+      );
+      removeDriverObservation(f.state, "998", f.started);
+    }
+  }, 15_000);
 });

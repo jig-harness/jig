@@ -228,6 +228,7 @@ human-in-the-loop registry) asks a person to decide.
 | `human-thread` | `Reply` | A person's review thread an agent may not overrule on its own, or a person's reversal of a provisional decision. |
 | `structural-churn` | `Decide` | The drive's own park: the same files keep drawing non-blocking findings round after round, or a file returned to an earlier content; choose how the pull request goes on. |
 | `followup-recovery` | `Decide` | The dispatcher's framing: how a follow-up that failed or whose claim went stale goes on. |
+| `terminals-recovery` | `Decide` | The dispatcher's framing: whether a merged pull request's follow-up starts despite terminals in a joined workspace whose agents the runtime cannot report. |
 | `pickup-recovery` | `Decide` | The dispatcher's framing: how a pickup that stalled, stopped on a question or ended without moving its item goes on. |
 | `checkout-recovery` | `Decide` | The dispatcher's framing: how a checkout another tree holds is freed for a launch. |
 | `drive-recovery` | `Decide` | The dispatcher's framing: how a drive that handed its pull request to a person goes on. |
@@ -264,6 +265,7 @@ hidden-card list offers the same dry runs.
 | Key | Class | Options | Meaning |
 | --- | --- | --- | --- |
 | `followup` | `followup-recovery` | `rerun`, `done`, `hold` | A merged pull request's follow-up whose pass ended without recording done, or whose claim no session is joined to. |
+| `terminals` | `terminals-recovery` | `start`, `hold` | A merged pull request's follow-up that waits because a workspace joined to it holds terminals whose agents the runtime cannot report. It recommends starting the follow-up in spite of them. |
 | `release` | `release` | `gates`, `inspect`, `tag` | An untagged release, or the untagged releases of a repository that share a remedy, answered on one tracker item. It recommends re-running the failed gates unless a re-run was already requested (then it recommends investigating), or no failed gate is left to re-run: the version's follow-up recorded that every required check passed or that the version is outside automatic tagging, the repository disables re-runs (`changelog.release.rerun_failed_gates: 0`), or it leaves the tag to a person (then it recommends a person's tag). In both cases it offers only the other two options. |
 | `pickup` | `pickup-recovery` | `release`, `hold` | A pickup that stalled, stopped on a question it did not frame, or ended without moving its item on. |
 | `checkout` | `checkout-recovery` | `detach`, `hold` | A launch that waits because a checkout the workspace runtime does not list holds its branch and is in use. |
@@ -282,6 +284,7 @@ hidden-card list offers the same dry runs.
 | `detach` | **Detach the checkout** | yes | The dispatcher detaches the checkout from its branch (its files and commits stay where they are), so the launch can take the branch. |
 | `rearm` | **Re-arm the drive** | — | The dispatcher re-arms the drive once on the pull request's current head, as the rearm label does. |
 | `clear` | **Clear the record** | — | The dispatcher clears the stuck launch record, as jig dispatch clear does, which frees its slot; a later tick may start its stage again. |
+| `start` | **Ignore the terminals: start the follow-up** | — | The dispatcher records that the unreportable terminals of this workspace are settled for this pull request, and a later tick starts the follow-up, under its usual claim, account and hold checks. An agent the runtime reports working there, or in another workspace, still holds it back. |
 | `gates` | **Re-run the failed gates** | — | The dispatcher requests another run of the failed jobs on the releasing commit once. |
 | `inspect` | **Investigate** | — | Take the tracker item and determine what is holding back the tag. |
 | `tag` | **Tag it by hand** | — | Take the tracker item and create the tag by hand after checking it is safe to release. |

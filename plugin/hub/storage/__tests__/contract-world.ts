@@ -40,6 +40,10 @@ const TARGET_KEY =
   "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target=?)";
 const FACTS_KEY =
   "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)";
+const FACT_KEY =
+  "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=? AND fact=?)";
+const SCOPE_KEY =
+  "world_targets USING INDEX world_targets_scope (partition=? AND kind=? AND scope=?)";
 const times = (count: number, search: string) =>
   Array.from({ length: count }, () => search);
 const sample = (input: unknown, searches: readonly string[]) => [
@@ -103,6 +107,8 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
     { kind: "pull", after: "", limit: 10, openOnly: true, activeSince: T0 },
     [
       "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target>?)",
+      // The ledger mark that keeps a target active below the freshness bound.
+      "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=? AND fact=?)",
     ],
   ),
   noteDriveReports: sample({ targets: ["pull:1"], at: T0 }, []),
@@ -127,6 +133,43 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
   ]),
   readWorldTargets: sample({ targets: ["pull:1"] }, [TARGET_KEY, FACTS_KEY]),
   takeWorldRate: sample({ key: "host", windowAt: T0, cap: 30 }, []),
+  clearUnseenRows: sample({ scope: "ENG", before: T0, now: T0 }, [
+    ...BUMP_SEARCHES,
+    `world_facts EXISTS ${FACT_KEY.slice("world_facts ".length)}`,
+    ...times(6, FACT_KEY),
+    ...times(2, SCOPE_KEY),
+  ]),
+  markRowDependents: sample(
+    {
+      embedded: ["ENG-1"],
+      issues: ["ENG-2"],
+      except: "linear:x",
+      now: T0,
+      limit: 100,
+    },
+    // Counted by team first, then marked: twice, every fact of the
+    // directory, since a row names an issue only in its value.
+    [
+      ...times(2, TARGET_KEY),
+      ...times(
+        2,
+        "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=?)",
+      ),
+    ],
+  ),
+  readQueueRows: sample(
+    { scope: "ENG", assignees: ["u1"], states: ["Todo"], limit: 250 },
+    [
+      ...times(3, FACT_KEY),
+      ...times(2, SCOPE_KEY),
+      "world_targets USING INDEX world_targets_due (partition=? AND read_due_at>?)",
+    ],
+  ),
+  // The Linear issues of the directory, each one's key read from its facts.
+  readEmbeddedIssues: sample({ keys: ["ENG-1"] }, [
+    ...times(3, FACT_KEY),
+    "world_targets USING INDEX world_targets_scope (partition=? AND kind=?)",
+  ]),
 };
 
 /** The plans of a trim of the windowed counts and of closed work. */
@@ -678,9 +721,12 @@ export function worldContract(
           recoverAt: T0 + 70_000,
         }),
       ).toEqual({ completed: false });
+      // The later mark waits for the claim to lapse instead of pulling its
+      // due time forward.
+      expect(await run(takeDueRead, { now: T0 + 52_000 })).toBeNull();
       expect(
         await run(takeDueRead, {
-          now: T0 + 52_000,
+          now: T0 + 70_000,
           recoverAt: T0 + 82_000,
         }),
       ).toEqual({ target, kind: "pull" });
@@ -691,6 +737,63 @@ export function worldContract(
         }),
       ).toEqual({ completed: true });
       expect(await run(takeDueRead, { now: T0 + 100_000 })).toBeNull();
+    });
+
+    test("a mark never moves a pending read due earlier", async () => {
+      const { run } = opened();
+      const target = "pull:1";
+      const due = async () =>
+        (await run(readWorldTargets, { targets: [target] }))[0]?.readDueAt ??
+        null;
+      const mark = (now: number) =>
+        run(writeWorld, {
+          writes: [{ target, kind: "pull", facts: [], mark: true }],
+          now,
+          read: null,
+          applied: [],
+        });
+
+      await mark(T0);
+      expect(await due()).toBe(T0 + 10_000);
+      await mark(T0 + 5_000);
+      expect(await due()).toBe(T0 + 10_000);
+
+      // A mark made while a claim runs waits for the claim to lapse.
+      expect(
+        await run(takeDueRead, { now: T0 + 10_000, recoverAt: T0 + 40_000 }),
+      ).toEqual({ target, kind: "pull" });
+      await mark(T0 + 15_000);
+      expect(await due()).toBe(T0 + 40_000);
+      expect(await run(takeDueRead, { now: T0 + 39_999 })).toBeNull();
+      expect(
+        await run(takeDueRead, { now: T0 + 40_000, recoverAt: T0 + 70_000 }),
+      ).toEqual({ target, kind: "pull" });
+
+      // A timed-out read's backoff is not pulled forward either, nor is the
+      // reset time a rate-limited read names.
+      expect(
+        await run(completeDueRead, {
+          target,
+          recoverAt: T0 + 70_000,
+          retryFrom: T0 + 40_000,
+        }),
+      ).toEqual({ completed: true });
+      expect(await due()).toBe(T0 + 100_000);
+      await mark(T0 + 50_000);
+      expect(await due()).toBe(T0 + 100_000);
+      expect(
+        await run(takeDueRead, { now: T0 + 100_000, recoverAt: T0 + 130_000 }),
+      ).toEqual({ target, kind: "pull" });
+      expect(
+        await run(completeDueRead, {
+          target,
+          recoverAt: T0 + 130_000,
+          notBefore: T0 + 400_000,
+        }),
+      ).toEqual({ completed: true });
+      expect(await due()).toBe(T0 + 400_000);
+      await mark(T0 + 200_000);
+      expect(await due()).toBe(T0 + 400_000);
     });
 
     test("drive reports are listed a page at a time", async () => {

@@ -64,6 +64,7 @@
  * refs). Record a run's figures where the consumer keeps its baselines.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import {
   conflictCoverage,
   CONFLICT_LIMITS,
@@ -195,7 +196,7 @@ function isoDate(ms: number): string {
   return isoFromMs(ms).slice(0, 10);
 }
 
-async function mapLimit<T, R>(
+export async function mapLimit<T, R>(
   items: ReadonlyArray<T>,
   limit: number,
   fn: (item: T, index: number) => Promise<R>,
@@ -817,7 +818,7 @@ async function main(): Promise<number> {
     readRecordedEscapeBaseline(root),
   ).trim();
   const text = args.json
-    ? `${JSON.stringify(scoreboard, null, 2)}\n`
+    ? `${args.out === null ? formatJson(scoreboard) : JSON.stringify(scoreboard, null, 2)}\n`
     : renderScoreboard(scoreboard);
   if (args.out === null) process.stdout.write(text);
   else {

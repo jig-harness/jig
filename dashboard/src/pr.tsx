@@ -13,6 +13,7 @@ import type { Clock } from "./view.ts";
 import type { LineSnapshot } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { reconcileNeeds } from "./pr-state.ts";
 import { repoHome, withDerivedLinks } from "./links.ts";
+import { RepoIconImage, repoIconOf } from "./repo-icon.tsx";
 import type { DashboardPr } from "../../plugin/dispatch/lib/dashboard-pr.ts";
 import { prNumber } from "./pr-state.ts";
 
@@ -26,11 +27,11 @@ function prParams(repo: string, pr: string | null) {
   });
 }
 
-function prQuery(repo: string, target: string) {
+function prQuery(repo: string, target: string, supported = true) {
   const pr = prNumber(target);
   return {
     queryKey: ["pr", repo, pr],
-    enabled: pr !== null,
+    enabled: supported && pr !== null,
     queryFn: async ({
       signal,
     }: {
@@ -50,17 +51,23 @@ function prQuery(repo: string, target: string) {
 }
 
 export function usePrFact(repo: string, target: string) {
-  const query = useQuery(prQuery(repo, target));
+  const { line } = useContext(StandingSource);
+  // Hub-sourced dashboards (`line.hosts !== undefined`) serve no `/pr` facts.
+  const supported = line === null || line.hosts === undefined;
+  const query = useQuery(prQuery(repo, target, supported));
   return query.data ?? null;
 }
 
-/** Read decisions even when their panel is collapsed; counts use the same fresh facts. */
-function useNeedFacts(needs: Array<{ repo: string; target: string }>) {
+/** Read PR facts only for re-arm needs that `reconcileNeeds` can retire, and never on hub-sourced dashboards. */
+function useNeedFacts(needs: LineSnapshot["needs"], supported: boolean) {
+  const relevant = supported
+    ? needs.filter((n) => n.stuckRecord == null && n.stage === "rearm")
+    : [];
   const unique = [
-    ...new Map(needs.map((n) => [`${n.repo}#${n.target}`, n])).values(),
+    ...new Map(relevant.map((n) => [`${n.repo}#${n.target}`, n])).values(),
   ];
   const reads = useQueries({
-    queries: unique.map((n) => prQuery(n.repo, n.target)),
+    queries: unique.map((n) => prQuery(n.repo, n.target, supported)),
   });
   const facts = new Map<string, DashboardPr>();
   reads.forEach((r, i) => {
@@ -71,7 +78,8 @@ function useNeedFacts(needs: Array<{ repo: string; target: string }>) {
 }
 
 export function useCurrentLine(line: LineSnapshot | null) {
-  const facts = useNeedFacts(line?.needs ?? []);
+  const supported = line !== null && line.hosts === undefined;
+  const facts = useNeedFacts(line?.needs ?? [], supported);
   return line === null ? null : reconcileNeeds(withDerivedLinks(line), facts);
 }
 
@@ -80,19 +88,47 @@ export function ItemTitle({ title }: { title: string | null }) {
   return title === null ? null : <q className="sm itemTitle">{title}</q>;
 }
 
+/**
+ * Decorative repository icon: an explicit URI, or one resolved from
+ * `StandingSource`. A passed `icon` is final — `null` stays `null`, so a row
+ * whose entry has no icon does not borrow another host's — and the lookup is
+ * only the fallback for callers that know a repository by slug alone.
+ * `host`, where the caller knows it, narrows that lookup to the entries that
+ * host reported.
+ */
+export function RepoIcon({
+  repo,
+  icon,
+  host,
+  size = 16,
+}: {
+  repo: string | null | undefined;
+  icon?: string | null | undefined;
+  host?: string;
+  size?: number;
+}) {
+  const { line } = useContext(StandingSource);
+  const resolved = icon === undefined ? repoIconOf(line, repo, host) : icon;
+  return <RepoIconImage icon={resolved} size={size} />;
+}
+
 export function RepoLink({ repo, url }: { repo: string; url?: string | null }) {
   const base = repoHome(repo, url);
   return base ? (
     <a
-      className="m sm mut"
+      className="repoLink m sm mut"
       href={base}
       target="_blank"
       rel="noreferrer noopener"
     >
-      {repo}
+      <RepoIcon repo={repo} size={15} />
+      <span>{repo}</span>
     </a>
   ) : (
-    <span className="m sm mut">{repo}</span>
+    <span className="repoLink m sm mut">
+      <RepoIcon repo={repo} size={15} />
+      <span>{repo}</span>
+    </span>
   );
 }
 

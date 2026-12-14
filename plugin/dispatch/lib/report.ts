@@ -115,22 +115,45 @@ function defectLines(r: RepoReport): string[] {
   ];
 }
 
-/** The accounts a planned launch of `stage` could use; absent for older runs and runs without a machine file. */
+/** The accounts a planned launch of `action` could use; absent for older runs and runs without a machine file. */
 function stageLine(
-  stage: string,
+  action: RepoReport["actions"][number],
   served: TickReceipt["stageAccounts"],
+  tierServed?: TickReceipt["pickupTierAccounts"],
 ): string {
+  const stage = action.stage;
+  const unread =
+    action.tierWhy === undefined
+      ? ""
+      : `\n        tier: taken as complex, ${action.tierWhy}`;
   if (served === undefined || !(stage in served)) return "";
   const names = served[stage as keyof typeof served];
-  return names.length === 0
-    ? `\n        accounts: none, no account serves the ${stage} stage`
-    : `\n        accounts: ${names.join(", ")}`;
+  if (names.length === 0)
+    return `\n        accounts: none, no account serves the ${stage} stage`;
+  if (
+    stage === "pickup" &&
+    action.tier !== undefined &&
+    tierServed !== undefined
+  ) {
+    const tierNames = tierServed[action.tier];
+    return tierNames.length === 0
+      ? `\n        accounts: none, no account serves the ${action.tier} tier for pickup${unread}`
+      : `\n        accounts: ${tierNames.join(", ")}${unread}`;
+  }
+  return `\n        accounts: ${names.join(", ")}`;
+}
+
+/** How a record read, and whether a delegated merge policy in shadow mode recorded it. */
+function readMark(x: RepoReport["records"][number]): string {
+  const mark = x.ok ? "ok    " : "FAILED";
+  return x.shadow === true ? `${mark.trim()} shadow` : mark;
 }
 
 function repoLines(
   r: RepoReport,
   apply: boolean,
   served?: TickReceipt["stageAccounts"],
+  tierServed?: TickReceipt["pickupTierAccounts"],
 ): string[] {
   const verb = apply ? "wants" : "would";
   const lines = [`${r.slug ?? "(unknown repository)"} (${r.path})`];
@@ -142,12 +165,12 @@ function repoLines(
   lines.push(...defectLines(r));
   for (const x of r.records)
     lines.push(
-      `  read ${x.ok ? "ok    " : "FAILED"} ${x.record.padEnd(7)} ${x.source}: ${x.detail}`,
+      `  read ${readMark(x)} ${x.record.padEnd(7)} ${x.source}: ${x.detail}`,
     );
   if (r.actions.length === 0) lines.push(`  ${verb} start nothing`);
   for (const a of r.actions)
     lines.push(
-      `  ${verb} ${a.stage.padEnd(8)} ${a.target}${a.cause === undefined ? "" : ` (${a.cause})`}, wanted by the ${a.record}: ${a.reason}${evidence(a.evidence)}${stageLine(a.stage, served)}`,
+      `  ${verb} ${a.stage.padEnd(8)} ${a.target}${a.cause === undefined ? "" : ` (${a.cause})`}, wanted by the ${a.record}: ${a.reason}${evidence(a.evidence)}${stageLine(a, served, tierServed)}`,
     );
   lines.push(...plannedMoves(r, verb), ...outcomeLines(r));
   for (const x of r.running)
@@ -309,7 +332,7 @@ export function formatReceipt(receipt: TickReceipt, path: string): string {
     ),
     ...(receipt.accountWeights ?? []).map(
       (a) =>
-        `account ${a.account} weight ${a.configured ?? "unreadable"}, effective ${a.effective}: ${a.reason}${a.stages === undefined ? "" : `; serves only ${a.stages.join(", ")}`}`,
+        `account ${a.account} weight ${a.configured ?? "unreadable"}, effective ${a.effective}: ${a.reason}${a.stages === undefined ? "" : `; serves only ${a.stages.join(", ")}`}${a.tiers === undefined ? "" : `; pickup tiers ${a.tiers.join(", ")}`}`,
     ),
     ...(receipt.accountsNotAdmitted ?? []).map(
       (a) =>
@@ -335,7 +358,12 @@ export function formatReceipt(receipt: TickReceipt, path: string): string {
       .filter((p) => p.raised)
       .map((p) => probeLine(p, false)),
     ...receipt.repos.flatMap((r) => [
-      ...repoLines(r, receipt.apply, receipt.stageAccounts),
+      ...repoLines(
+        r,
+        receipt.apply,
+        receipt.stageAccounts,
+        receipt.pickupTierAccounts,
+      ),
       "",
     ]),
     ...(receipt.defect === undefined

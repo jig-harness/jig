@@ -19,7 +19,8 @@
  * it reads the comments as they were before it.
  */
 import { coalesce } from "../../shared/outbound/coalesce.ts";
-import type { Outcome } from "../../shared/outcome.ts";
+import { swallow } from "../../shared/errors.ts";
+import { failed, type Outcome, ok } from "../../shared/outcome.ts";
 import {
   type Deadline,
   listComments,
@@ -34,11 +35,27 @@ import {
   sharedClaimsFrom,
 } from "../../shared/records/shared-forge.ts";
 import { currentMs } from "../../shared/time.ts";
+import { isRecord } from "../../shared/guards.ts";
+import { readClaim } from "../../shared/records/forge-claims.ts";
+import { kindOf } from "../../shared/records/launch-claims.ts";
+import { REARM_REQUEST } from "./rearm-binding.ts";
+import {
+  CLAIM_MARKER,
+  LEDGER_MARKER,
+  opensWith,
+} from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+  type RepositoryAuthorTrust,
+} from "../../shared/trusted-authors.ts";
 
 /** A pull request's comments as the forge listed them, or why they did not read. */
 export type Listing = Outcome<unknown[], "unreadable">;
 
 export interface TickComments {
+  /** Starts a listing without verifying author permissions. */
+  prefetch?(repo: string, pr: number): Promise<Listing>;
   /** The comments of `pr` in `repo`, listed at most once this tick. */
   read(repo: string, pr: number): Promise<Listing>;
   /**
@@ -64,24 +81,92 @@ export interface TickComments {
 
 const keyOf = (repo: string, pr: number) => `${repo}#${pr}`;
 
+/** Only coordination records need author permission evidence; ordinary discussion stays readable. */
+function isSharedRecordComment(
+  comment: unknown,
+  repo: string,
+  pr: number,
+): boolean {
+  if (!isRecord(comment)) return false;
+  const body = comment.body;
+  if (typeof body !== "string") return false;
+  if (opensWith(body, LEDGER_MARKER) || opensWith(body, CLAIM_MARKER))
+    return true;
+  const target = { repo, number: pr };
+  return [kindOf("drive"), kindOf("followup"), REARM_REQUEST].some(
+    (kind) => readClaim(kind, body, target) !== null,
+  );
+}
+
+/** Refuse a listing whose coordination record has an author that cannot be verified. */
+export function checkedCoordinationListing(
+  repo: string,
+  pr: number,
+  listing: unknown[],
+): Listing {
+  if (
+    listing.some(
+      (comment) =>
+        isSharedRecordComment(comment, repo, pr) &&
+        (comment as { authorRepositoryWriter?: unknown })
+          .authorRepositoryWriter === null,
+    )
+  )
+    return failed(
+      "unreadable",
+      "a coordination record author's repository permission could not be verified",
+    );
+  return ok(listing);
+}
+
 /** A tick's comment listings; `list` reads one from the forge, `written` is told of each pull request a write dropped. */
 export function tickComments(
   options: {
     list?: (target: { repo: string; number: number }) => Promise<Listing>;
     written?: (repo: string, pr: number) => void;
+    login?: (repo: string) => Promise<string | null>;
+    trust?: (repo: string) => RepositoryAuthorTrust;
   } = {},
 ): TickComments {
   const list =
     options.list ?? ((target) => listComments(target, {} satisfies Deadline));
+  const trustByRepo = new Map<string, RepositoryAuthorTrust>();
+  const verified = new Map<string, Promise<Listing>>();
+  const trust = (repo: string): RepositoryAuthorTrust => {
+    const held = trustByRepo.get(repo);
+    if (held !== undefined) return held;
+    const created = (options.trust ?? repositoryAuthorTrust)(repo);
+    trustByRepo.set(repo, created);
+    return created;
+  };
   const listings = new Map<string, Promise<Listing>>();
   const started = new Map<string, number>();
   const forgotten = new Map<string, number>();
+  const raw = (repo: string, pr: number) => {
+    const key = keyOf(repo, pr);
+    return coalesce(listings, key, () => {
+      started.set(key, currentMs());
+      return list({ repo, number: pr });
+    });
+  };
   return {
+    prefetch: raw,
     read(repo, pr) {
       const key = keyOf(repo, pr);
-      return coalesce(listings, key, () => {
-        started.set(key, currentMs());
-        return list({ repo, number: pr });
+      return coalesce(verified, key, async () => {
+        const reading = await raw(repo, pr);
+        if (!reading.ok) return reading;
+        const login = await options.login?.(repo).catch((error) => {
+          swallow(error, "the tick could not verify the repository credential");
+          return null;
+        });
+        const value = await verifyGitHubComments(
+          reading.value,
+          trust(repo),
+          (comment) => isSharedRecordComment(comment, repo, pr),
+          login,
+        );
+        return checkedCoordinationListing(repo, pr, value);
       });
     },
     startedAt(repo, pr) {
@@ -90,6 +175,11 @@ export function tickComments(
     forget(repo, pr) {
       listings.delete(keyOf(repo, pr));
       started.delete(keyOf(repo, pr));
+      // A permission may have changed since it was kept: ask again, and drop
+      // every listing of the repository that was verified with the old answers.
+      trustByRepo.delete(repo);
+      for (const key of verified.keys())
+        if (key.startsWith(`${repo}#`)) verified.delete(key);
       forgotten.set(keyOf(repo, pr), currentMs());
       options.written?.(repo, pr);
     },

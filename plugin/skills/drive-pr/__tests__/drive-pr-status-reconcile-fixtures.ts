@@ -1,10 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-
 import { join } from "node:path";
-
-import { SCRIPTS, type FixtureThread } from "./drive-pr-harness.ts";
-
-import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
+import { freshState, isUsableState } from "../scripts/lib/state/schema.ts";
+import type { FixtureThread } from "./drive-pr-harness.ts";
+import { stateText } from "./state-rows.ts";
 
 export function createStatusReconcileFixtures() {
   /** A thread whose last trusted comment already answered it, unresolved. */
@@ -42,30 +40,22 @@ export function createStatusReconcileFixtures() {
    * `drive-state.ts held` would therefore have kept them green while proving
    * nothing about the sweep at all: the vacuous-pass shape.
    */
-  function requireOk(exitCode: number, command: string): void {
-    if (exitCode !== 0) {
+  function readUsableState(stateDir: string) {
+    const raw = stateText(stateDir, "999");
+    if (raw === null) return freshState(999);
+    const parsed: unknown = JSON.parse(raw);
+    if (!isUsableState(parsed, 999)) {
       throw new Error(
-        `drive-state.ts ${command} exited ${exitCode}; its empty result would ` +
-          'otherwise read as "nothing held"',
+        'drive-state.ts state row is unusable; its empty result would otherwise read as "nothing held"',
       );
     }
+    return parsed;
   }
 
   async function heldKeysIn(stateDir: string): Promise<string> {
-    const proc = Bun.spawn(
-      scriptArgv(join(SCRIPTS, "drive-state.ts"), "held-keys", "999"),
-      {
-        env: { ...process.env, DRIVE_PR_STATE_DIR: stateDir },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [out, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      proc.exited,
-    ]);
-    requireOk(code, "held-keys");
-    return out.trim();
+    return readUsableState(stateDir)
+      .held.map((h) => h.key)
+      .join("\n");
   }
 
   /**
@@ -79,20 +69,9 @@ export function createStatusReconcileFixtures() {
   async function heldIn(
     stateDir: string,
   ): Promise<Array<Record<string, unknown>>> {
-    const proc = Bun.spawn(
-      scriptArgv(join(SCRIPTS, "drive-state.ts"), "held", "999"),
-      {
-        env: { ...process.env, DRIVE_PR_STATE_DIR: stateDir },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [out, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      proc.exited,
-    ]);
-    requireOk(code, "held");
-    return JSON.parse(out.trim() === "" ? "[]" : out.trim());
+    return readUsableState(stateDir).held as unknown as Array<
+      Record<string, unknown>
+    >;
   }
 
   /**
@@ -123,7 +102,6 @@ export function createStatusReconcileFixtures() {
   return {
     repliedThread,
     resolvedIn,
-    requireOk,
     heldKeysIn,
     heldIn,
     humanRepliedThread,

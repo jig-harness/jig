@@ -107,7 +107,13 @@ export function stalledPickup(
     latestPickupFor(item.key, input.launches),
     note,
   );
-  if (ended !== null) return ended;
+  if (ended !== null)
+    return pr.read.kind === "open"
+      ? {
+          ...ended,
+          evidence: { ...ended.evidence, pullRequest: pr.read.pr.url },
+        }
+      : ended;
   const latest = pickupsOf(item.key, input.launches).at(-1);
   const wait =
     latest?.record.testLockWait === undefined ? "" : `; ${endedHow(latest)}`;

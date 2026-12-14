@@ -27,6 +27,7 @@ import { gitEnvironment } from "../gc/git.ts";
 import { readInstalledJob } from "../runtime/installed-job.ts";
 import type { JobSpec } from "../runtime/job-spec.ts";
 import { dump } from "../shared/yaml.ts";
+import { setManifestVersion } from "../../lib/test-helpers/release-record.ts";
 import { type AgentState, writeAgentFakes } from "./agent-fakes.ts";
 
 /** The schedulers a machine of this platform can have: both of Linux's, or macOS's. */
@@ -96,6 +97,8 @@ export interface Machine {
   movePlugin(directory: string): void;
   /** What the channel offers next: the release an upgrade takes each agent tool to. */
   release(version: string, path: string): void;
+  /** Records the plugin copy at `directory`, as it is now, as a release the channel holds: a test that changes the installed copy on purpose calls it after. */
+  publish(directory: string): void;
   /** What each agent tool fake has installed. */
   agents(): AgentState;
   /** Changes what the agent tool fakes have installed and answer (`agent-fakes.ts`). */
@@ -180,6 +183,7 @@ export function machine(variant: Variant): Machine {
     recursive: true,
     filter: (source) => !source.includes("__tests__"),
   });
+  setManifestVersion(plugin, "0.2.0");
   const agents = writeAgentFakes({
     bin,
     home,
@@ -253,10 +257,14 @@ export function machine(variant: Variant): Machine {
       agents.update((state) => {
         state.claude.path = directory;
       }),
-    release: (version, path) =>
+    release: (version, path) => {
+      if (existsSync(join(path, ".claude-plugin", "plugin.json")))
+        setManifestVersion(path, version);
       agents.update((state) => {
         state.newest = { version, path };
-      }),
+      });
+    },
+    publish: agents.publish,
     agents: agents.read,
     agentState: agents.update,
     agentCalls: agents.calls,

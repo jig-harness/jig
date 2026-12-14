@@ -27,7 +27,9 @@ import { definedFields } from "../../../shared/defined-fields.ts";
  * — a stale `origin/<base>` can both overlap and miss a real divergence, and
  * merging it would report success without having synchronized anything.
  *
- * CI repair and `--force` require an advanced base and a successful fetch.
+ * CI repair, conflict resolution and `--force` need only a successful fetch
+ * and an advanced base. In a conflict round the merge itself is the work, and
+ * `lib/prepared-merge.ts` makes it as `/jig:resolve-conflicts` Step 1 does.
  * Use `--force` when an ordinary round needs the current base, for example to
  * match the `refs/pull/N/merge` CI checkout before convergence.
  *
@@ -72,8 +74,9 @@ import { definedFields } from "../../../shared/defined-fields.ts";
  *
  * Exit codes:
  *
- *   0  Nothing to do (and which precondition was missing), or merged cleanly.
- *      `--json`'s `action` says which; do not infer it from the code.
+ *   0  Nothing to do (and which precondition was missing), or merged — possibly
+ *      after committing Step 1's converted changelog edits. `--json`'s
+ *      `action` says which; do not infer it from the code.
  *   2  Usage: an unknown flag, an extra argument, no PR resolvable, a
  *      malformed $DRIVE_PR_FETCH_TIMEOUT, an explicit PR that disagrees with
  *      $DRIVE_PR_TARGET, or a checkout that is not the named PR's own head
@@ -87,7 +90,8 @@ import { definedFields } from "../../../shared/defined-fields.ts";
  *      stood in the merge's way, or an abort could not be verified. Nothing
  *      was merged. The message names which. For the middle one: validate the
  *      current (dirty) tree and commit it, THEN re-run — never commit merely
- *      to unblock this merge without having validated first.
+ *      to unblock this merge without having validated first. Also a
+ *      changelog conversion that needs a person or could not be committed.
  *   5  The PR is not OPEN. Merging its base into the branch is a mutation a
  *      round is not entitled to make on a PR that already finished — the same
  *      liveness posture finish-round.ts takes before its push. Checked once up
@@ -117,6 +121,7 @@ import {
   refuseOpenOperation,
   verifyRemoteIsPrRepo,
 } from "./lib/base-drift.ts";
+import { prepareAndMergeBase } from "./lib/prepared-merge.ts";
 import { shellQuote } from "../../../shared/cli.ts";
 import { fail, runMain } from "./lib/cli.ts";
 import { drivenBranchName } from "./lib/driven-branch.ts";
@@ -743,14 +748,33 @@ async function main(): Promise<number> {
   if (!probe.ok) fail(1, `base-sync: ${probe.why}`);
   const drift = probe.drift;
   const verdict = driftVerdict(drift);
-  const ciRepair = process.env.DRIVE_PR_ROUND_TASK === "ci-repair";
-  const requireCurrentBase = force || ciRepair;
+  const task = process.env.DRIVE_PR_ROUND_TASK;
+  const requireCurrentBase =
+    force || task === "ci-repair" || task === "conflict-resolve";
+
+  // Every merge needs a successful fetch. A stale ref can hide divergence.
+  const readReason = resolveReadReason(
+    check,
+    verdict,
+    drift.fetched,
+    requireCurrentBase,
+  );
 
   const emit = (report: Report): void => {
     if (json) {
       process.stdout.write(`${JSON.stringify(report)}\n`);
     } else {
-      const line = driftLine(drift, ciRepair);
+      // A conflict round that goes on to merge would contradict itself with
+      // "nothing to merge in", so that line is suppressed — but only then:
+      // `readReason` is `null` exactly when this round merges, and under
+      // `--check` or a failed fetch the line is where the stale measurement
+      // is disclosed.
+      const line =
+        task === "conflict-resolve" &&
+        verdict === "no-overlap" &&
+        readReason === null
+          ? null
+          : driftLine(drift, task === "ci-repair");
       if (line !== null) process.stdout.write(`${line}\n`);
       process.stdout.write(`base-sync: ${report.action} (${report.reason})\n`);
     }
@@ -764,14 +788,6 @@ async function main(): Promise<number> {
     mergeCommit: null,
   };
 
-  // Even forced sync and CI repair need a successful fetch. A stale ref
-  // can hide divergence or trigger a merge that cannot synchronize the base.
-  const readReason = resolveReadReason(
-    check,
-    verdict,
-    drift.fetched,
-    requireCurrentBase,
-  );
   if (readReason !== null) {
     emit({ ...base, reason: readReason });
     return 0;
@@ -900,29 +916,39 @@ async function main(): Promise<number> {
     }
     const preMergeHead = preMergeHeadRes.stdout.trim();
 
-    const merge = await git(
-      [
-        "-C",
-        root,
-        "merge",
-        "--no-ff",
-        "--no-edit",
-        "-m",
-        `chore(drive-pr): merge ${drift.baseRef} into ${headRef}`,
-        drift.baseRef,
-      ],
-      { stderr: "inherit", timeoutSec: gitTimeout, env: identityEnv },
-    );
+    // The merge is made as `/jig:resolve-conflicts` Step 1 makes it, so a
+    // clean one cannot carry the branch's unconverted changelog edits, and a
+    // pull request stacked on an earlier base that has since landed is never
+    // compared from git's own merge base.
+    const prepared = await prepareAndMergeBase({
+      root,
+      remote,
+      baseBranch,
+      baseRef: drift.baseRef,
+      pr: Number.parseInt(pr, 10),
+      identityEnv,
+    });
 
-    if (merge.code !== 0) {
-      // Several different failures share this exit status, and neither the
-      // marker's presence nor its absence alone proves what happened to HEAD:
-      // git can refuse a merge it never started (no MERGE_HEAD, nothing to
-      // abort), leave MERGE_HEAD behind when the merge started and hit a real
-      // conflict, or — the case above — clear MERGE_HEAD on landing a commit
-      // and then fail from a hook that runs after. Restoration is judged
-      // against the HEAD snapshot taken before the attempt, never against the
-      // marker alone.
+    if (prepared.kind === "conversion-refused") {
+      fail(
+        prepared.code,
+        ...prepared.lines.map((line, i) =>
+          i === 0 ? `base-sync: ${line}` : line,
+        ),
+      );
+    }
+    if (prepared.kind === "refused") {
+      // Refused before touching anything: a git operation opened, or local
+      // changes appeared, between the checks above and the merge itself.
+      fail(3, `base-sync: ${prepared.reason}`, "Nothing was merged.");
+    }
+
+    if (prepared.kind !== "merged") {
+      // `conflicts` leaves its merge open, and `failed` may leave part of
+      // one: neither may stay in the worktree, so both are restored and
+      // VERIFIED here — against the HEAD snapshot taken before the attempt,
+      // never against the marker alone, since a merge commit that lands and
+      // then fails from a hook running after it clears that marker.
       const after = await unconcludedGitOpMarker(gitTimeout, {
         cwd: root,
         env: identityEnv,
@@ -935,21 +961,7 @@ async function main(): Promise<number> {
         );
       }
 
-      // `MERGE_HEAD` being present does not by itself mean git left an
-      // unmerged file behind: `githooks(5)`'s `pre-merge-commit` runs after git
-      // has already resolved the merge into the index and working tree, and a
-      // nonzero exit from it blocks the commit while leaving that same marker
-      // — indistinguishable from a real conflict by marker alone. Read the
-      // index for actual unmerged (stage 1/2/3) paths while it still reflects
-      // the failed attempt, before the abort below discards it.
-      let hadUnmergedPaths = true;
       if (after.marker !== null) {
-        const unmerged = await git(
-          ["-C", root, "diff", "--name-only", "--diff-filter=U"],
-          { stderr: "ignore", timeoutSec: gitTimeout, env: identityEnv },
-        );
-        hadUnmergedPaths = unmerged.code !== 0 || unmerged.stdout.trim() !== "";
-
         const abort = await git(["-C", root, "merge", "--abort"], {
           stderr: "inherit",
           timeoutSec: gitTimeout,
@@ -1004,49 +1016,34 @@ async function main(): Promise<number> {
         );
       }
 
-      if (after.marker === null) {
+      if (prepared.kind === "conflicts") {
+        // A required sync can find a conflict even with no measured file
+        // overlap (for example, a directory rename). Report that separately.
         fail(
-          3,
-          `base-sync: git did not complete the merge of ${drift.baseRef} (no conflict was left mid-operation).`,
-          "The worktree has been verified back at its pre-merge HEAD. Nothing was merged.",
+          9,
+          drift.overlapCount > 0
+            ? `base-sync: ${drift.baseRef} conflicts with this branch over ${drift.overlapCount} shared file(s).`
+            : `base-sync: ${drift.baseRef} conflicts with this branch (no file-level overlap was measured).`,
+          "The worktree was restored — nothing is half-merged. Resolve it deliberately:",
+          `  Start /jig:resolve-conflicts Step 1 with base ${shellQuote(baseBranch)} on remote ${shellQuote(remote)}.`,
+          "Then run this round's validation plan (SKILL.md § 5) and push.",
         );
       }
-      if (!hadUnmergedPaths) {
-        fail(
-          3,
-          `base-sync: ${drift.baseRef} merged cleanly into this branch, but the merge commit was never created.`,
-          "No file was left unmerged, so this is not a content conflict — a git hook",
-          "(pre-merge-commit, most plausibly) most likely rejected it; check its output above.",
-          "The worktree was restored — nothing is half-merged. Fix or bypass the hook, then re-run.",
-        );
-      }
-      // CI repair and `--force` proceed on a `no-overlap` verdict (they drop that
-      // precondition, never the fetch-freshness one), where `overlapCount` is
-      // genuinely 0 — yet the merge above still failed, so a conflict exists
-      // outside the measured file-level overlap (content conflicts, directory
-      // renames). Reporting "conflicts ... over 0 shared file(s)" would
-      // contradict itself for the operator who has to act on it.
+      // `failed` is a merge that applied cleanly but whose commit a hook
+      // refused, or one git stopped for its own reason: restored, and named
+      // as the failure it is rather than reported as a conflict to resolve.
       fail(
-        9,
-        drift.overlapCount > 0
-          ? `base-sync: ${drift.baseRef} conflicts with this branch over ${drift.overlapCount} shared file(s).`
-          : `base-sync: ${drift.baseRef} conflicts with this branch (no file-level overlap was measured).`,
-        "The worktree was restored — nothing is half-merged. Resolve it deliberately:",
-        `  git merge ${shellQuote(drift.baseRef)}   # then /jig:resolve-conflicts`,
-        "Then run this round's validation plan (SKILL.md § 5) and push.",
+        3,
+        `base-sync: ${prepared.reason}`,
+        "The worktree was verified back at its pre-merge HEAD. Nothing was merged.",
       );
     }
 
-    const headSha = await git(["-C", root, "rev-parse", "HEAD"], {
-      stderr: "ignore",
-      timeoutSec: gitTimeout,
-      env: identityEnv,
-    });
     emit({
       ...base,
       action: "merged",
       reason: "merged",
-      mergeCommit: headSha.code === 0 ? headSha.stdout.trim() : null,
+      mergeCommit: prepared.mergeCommit,
     });
     return 0;
   } finally {

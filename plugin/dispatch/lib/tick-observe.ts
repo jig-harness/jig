@@ -490,8 +490,11 @@ export async function observeRepo(
       report.records.push(...read.records);
       report.unplaced.push(...read.unplaced);
     }
-    if (forgeReport.hubNotServed !== undefined)
-      report.hubNotServed = forgeReport.hubNotServed;
+    const hubNotServed = [
+      ...(trackerReport.hubNotServed ?? []),
+      ...(forgeReport.hubNotServed ?? []),
+    ];
+    if (hubNotServed.length > 0) report.hubNotServed = hubNotServed;
   }
 
   // The launch claims of every host, beside the runtime: which of them a session holds.
@@ -525,7 +528,7 @@ export async function observeRepo(
     pool.run(async () => {
       const skipped = await optionalSkipped(reads, context.bound);
       const threads = boundedThreads(
-        tickThreadReader(repo.slug),
+        tickThreadReader(repo.slug, forge.threadsHeld),
         context.bound,
       );
       await observeRunning(
@@ -561,6 +564,7 @@ export async function observeRepo(
         threads,
         stillSkipped,
         context.bound,
+        reads.clone,
       );
     }),
   );
@@ -717,7 +721,14 @@ function joinTargets(
     branchPattern: branchPattern(values),
     pullRequests: [
       ...forge.open.map((p) => ({ number: p.number, head: p.headRefName })),
-      ...forge.merged.map((p) => ({ number: p.number, head: p.head })),
+      ...forge.merged.map(({ number, head, headOid, mergeOid }) => ({
+        number,
+        head,
+        merged: {
+          ...(headOid === undefined ? {} : { headOid }),
+          ...(mergeOid === undefined ? {} : { mergeOid }),
+        },
+      })),
     ],
   };
 }

@@ -19,6 +19,8 @@ import {
   type RelationMigration,
   type RelationType,
   type TrackerVisibility,
+  UNRELATE_TYPES,
+  type UnrelateType,
 } from "./relation-port.ts";
 export {
   type DependencyState,
@@ -26,6 +28,8 @@ export {
   RELATION_TYPES,
   type RelationMigration,
   type RelationType,
+  UNRELATE_TYPES,
+  type UnrelateType,
 };
 import type { StoreHealth } from "./unavailable.ts";
 import type { TrackerScopeProbe } from "./scope-probe.ts";
@@ -240,6 +244,8 @@ export interface Issue extends FacetValues {
   description: string;
   url: string | null;
   updatedAt?: string;
+  /** When the tracker archived this issue, or null when it is still writable. */
+  archivedAt?: string | null;
   state: IssueState;
   /** Several distinct configured workflow labels are present on this open issue. */
   conflictingWorkflowLabels?: true;
@@ -272,11 +278,7 @@ export type {
 // ── Candidate pools ────────────────────────────────────────────────────────
 
 /** The state categories of an issue that is finished one way or another. */
-export const CLOSED_STATE_TYPES = [
-  "completed",
-  "canceled",
-  "duplicate",
-] as const;
+export { CLOSED_STATE_TYPES } from "../../../../../shared/linear-queue-selection.ts";
 
 /**
  * An issue as a candidate pool reads it: what deciding whether it may join a
@@ -306,6 +308,8 @@ export interface PoolIssue {
   updatedAt?: string;
   state: IssueState & { id: string };
   assignee: { id: string; name: string } | null;
+  /** Number of assignees where the tracker supports more than one and the read counted them. */
+  assigneeCount?: number;
   labels: string[];
   /** The issue is an epic, as `Issue.isEpic`. */
   isEpic: boolean;
@@ -662,6 +666,11 @@ export interface Tracker
   // ── Issue pickup ──
   /** One issue with its labels and children; `null` when it does not exist. */
   getIssue(key: string): Promise<Issue | null>;
+  /** The read-only status needed before posting a follow-up reference comment. */
+  archiveStatus?(
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<{ archivedAt: string | null } | null>;
   /** Complete labels, workflow state and verified size for an item linked to a delegated merge. */
   mergeItemEvidence?(
     key: string,
@@ -937,6 +946,18 @@ export interface Tracker
     target: string,
     signal?: AbortSignal,
   ): Promise<void>;
+  /**
+   * Remove the record that `key` blocks `target`, in every form the tracker
+   * holds it. True when one was removed; false, with nothing written, when
+   * the tracker holds none. A failure may leave some of the records removed:
+   * calling again removes what is left.
+   */
+  unrelate(
+    key: string,
+    type: UnrelateType,
+    target: string,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
   /**
    * Convert the relations this adapter once kept as text (GitHub's `related`
    * comments) into the tracker's own, and mark each text superseded. Only an

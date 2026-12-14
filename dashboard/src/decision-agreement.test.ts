@@ -45,9 +45,11 @@ function world(answers: Array<[string, string]>): {
 } {
   const listing = [
     comment(701, ledgerBody(ledger)),
-    ...answers.map(([login, body], i) =>
-      comment(702 + i, body, login, "MEMBER", ANSWERED),
-    ),
+    ...answers.map(([login, body], i) => ({
+      ...comment(702 + i, body, login, "MEMBER", ANSWERED),
+      // The tick reads a listing whose authors' permissions were verified.
+      authorRepositoryWriter: true,
+    })),
   ];
   w = sendWorld();
   pullRequest(w, 12, [], listing);

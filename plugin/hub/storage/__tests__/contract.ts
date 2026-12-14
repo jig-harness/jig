@@ -55,6 +55,8 @@ import {
 } from "./contract-world.ts";
 import * as worldOperations from "../../core/world-operations.ts";
 import * as changeOperations from "../../core/change-operations.ts";
+import * as feedOperations from "../../core/feed-operations.ts";
+import { FEED_SAMPLES, FEED_TRIM_SAMPLES } from "./contract-feed.ts";
 import { changeGainsContract } from "./contract-change-gains.ts";
 import {
   CHANGE_SAMPLES,
@@ -265,13 +267,31 @@ const SAMPLES: Record<string, readonly Sample[]> = {
         "hub_reports USING INTEGER PRIMARY KEY (rowid=?)",
       ],
     },
+    {
+      partition: hostPartition("reporting-host"),
+      input: {
+        table: "hub_reports",
+        column: "staged_reported_at",
+        before: T0,
+        limit: 500,
+      },
+      // The expired parts through the (partition, kind, time) index, each
+      // line's published manifest by its key, then each part by its row id.
+      searches: [
+        "head USING INDEX sqlite_autoindex_hub_reports_1 (partition=? AND incarnation=? AND repository=? AND kind=? AND key=?)",
+        "hub_reports USING INDEX hub_reports_kind_time (partition=? AND kind=? AND reported_at<?)",
+        "hub_reports USING INTEGER PRIMARY KEY (rowid=?)",
+      ],
+    },
     ...WEBHOOK_TRIM_SAMPLES,
     ...WORLD_TRIM_SAMPLES,
     ...CHANGE_TRIM_SAMPLES,
+    ...FEED_TRIM_SAMPLES,
   ],
   ...WEBHOOK_SAMPLES,
   ...WORLD_SAMPLES,
   ...CHANGE_SAMPLES,
+  ...FEED_SAMPLES,
 };
 
 /** Every storage operation `core/operations.ts` declares. */
@@ -282,6 +302,7 @@ function declaredOperations(): StorageOperation<unknown, unknown>[] {
       ...hostOperations,
       ...worldOperations,
       ...changeOperations,
+      ...feedOperations,
     }) as unknown[]
   ).filter(
     (value): value is StorageOperation<unknown, unknown> =>
@@ -354,11 +375,12 @@ export function storageContract(
               );
             expect({
               name,
-              // A multi-row INSERT scans its own bounded VALUES list, not a stored table.
+              // A multi-row INSERT scans its own bounded VALUES list, and an
+              // INSERT of one selected row its single constant row: neither a stored table.
               scans: rows.filter(
                 (row) =>
                   /^SCAN /.test(row) &&
-                  !/^SCAN \d+-ROW VALUES CLAUSE$/.test(row),
+                  !/^SCAN (\d+-ROW VALUES CLAUSE|CONSTANT ROW)$/.test(row),
               ),
               searches: searches.sort(),
             }).toEqual({

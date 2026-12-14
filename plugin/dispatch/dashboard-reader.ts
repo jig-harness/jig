@@ -23,6 +23,7 @@ import {
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import { serveDashboard } from "./dashboard.ts";
 import type { ActSettings } from "./lib/dashboard-acts.ts";
+import type { DashboardHub } from "./lib/dashboard-config.ts";
 import { parseListen, type Listen } from "./lib/listen.ts";
 import { existingStateDb } from "./lib/state.ts";
 import { stateRoot } from "./receipts.ts";
@@ -80,8 +81,9 @@ export function readerSettings(
   allowedHosts: readonly string[],
   socket: string | null = null,
   acts: ActSettings | null = null,
+  hub: DashboardHub | null = null,
 ): string {
-  // The socket and the acts join the fingerprint only when set, so a host
+  // The socket, acts and hub join the fingerprint only when set, so a host
   // without them keeps the fingerprint its running reader recorded.
   return createHash("sha256")
     .update(
@@ -91,6 +93,7 @@ export function readerSettings(
         allowedHosts,
         ...(socket === null ? {} : { socket }),
         ...(acts === null ? {} : { acts }),
+        ...(hub === null ? {} : { hub }),
       }),
     )
     .digest("hex");
@@ -183,6 +186,7 @@ function servedAs(
     listen: options.listen,
     ...(options.socket == null ? {} : { socket: options.socket }),
     ...(options.acts == null ? {} : { acts: options.acts }),
+    ...(options.hub == null ? {} : { hub: options.hub }),
     ...(options.dataRoot === undefined ? {} : { root: options.dataRoot }),
     ...(options.requireToken
       ? {}
@@ -199,6 +203,8 @@ export async function keepDashboard(options: {
   socket?: string | null;
   /** Who may act through that socket; `null` or absent for no act route. */
   acts?: ActSettings | null;
+  /** Optional hub feed source (`dashboard.hub`); `null` or absent for local SQLite. */
+  hub?: DashboardHub | null;
   /** The `jig.ts` this reader runs, recorded so a status can compare it with the installed copy. */
   entry?: string;
   root?: string;
@@ -214,6 +220,7 @@ export async function keepDashboard(options: {
     options.allowedHosts,
     options.socket ?? null,
     options.acts ?? null,
+    options.hub ?? null,
   );
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const marker = reportGeneration(root);
@@ -227,7 +234,7 @@ export async function keepDashboard(options: {
       const current = reportGeneration(root);
       if (!current.ok) return 1;
       if (current.value !== generation) return 0;
-      existingStateDb(options.dataRoot);
+      if (options.hub == null) existingStateDb(options.dataRoot);
       const started = (() => {
         try {
           return ok(serveDashboard(servedAs(options)));

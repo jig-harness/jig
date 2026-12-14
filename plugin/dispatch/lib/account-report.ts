@@ -13,6 +13,8 @@ import type { AccountWeights } from "./local-weights.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { ReadRecord } from "./launches.ts";
 import { type ServedStage, stageAccounts } from "./account-stages.ts";
+import { narrowing, pickupTierAccounts, type Tier } from "./account-tiers.ts";
+import { formatWallBlock } from "./account-reserve.ts";
 
 export interface AccountWeightReport {
   account: string;
@@ -21,6 +23,8 @@ export interface AccountWeightReport {
   reason: string;
   /** The launching stages the account serves, when the machine file narrows them. */
   stages?: ServedStage[];
+  /** The pickup complexity tiers the account serves, when the machine file narrows them. */
+  tiers?: Tier[];
 }
 
 export function weightReport(
@@ -32,7 +36,7 @@ export function weightReport(
     (slots.wallUnrecorded
       ? "wall not recorded"
       : slots.wall !== null
-        ? `walled until ${slots.wall.resetAt}`
+        ? formatWallBlock(slots.wall)
         : slots.held >= slots.account.maxPerAccount
           ? "at safety ceiling"
           : null);
@@ -47,9 +51,7 @@ export function weightReport(
     configured: slots.weight.configured,
     effective: effectiveAccountWeight(slots, refusal),
     reason: reasons.join("; "),
-    ...(slots.account.stages === undefined
-      ? {}
-      : { stages: [...slots.account.stages] }),
+    ...narrowing(slots.account),
   };
 }
 
@@ -75,6 +77,7 @@ export function accountsReport(
   return {
     ...(refused.length === 0 ? {} : { accountsNotAdmitted: refused }),
     stageAccounts: stageAccounts(machine.accounts),
+    pickupTierAccounts: pickupTierAccounts(machine.accounts),
     accountWeights: (
       input.table ??
       slotTable(
@@ -84,6 +87,7 @@ export function accountsReport(
         undefined,
         input.weights,
         driversOf(input.drivers),
+        machine.wallBackoffMs,
       )
     ).map((slots) =>
       weightReport(

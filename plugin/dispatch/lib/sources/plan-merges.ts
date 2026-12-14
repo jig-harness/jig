@@ -23,7 +23,7 @@ import {
   slug,
 } from "../../../skills/do-item/scripts/lib/tracker/github/refs.ts";
 import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
-import { pullRequestFiles } from "../forge.ts";
+import { pullRequestFiles } from "../forge-files.ts";
 import type { Pool } from "../pool.ts";
 import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import {

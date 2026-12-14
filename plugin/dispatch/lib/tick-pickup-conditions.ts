@@ -1,4 +1,4 @@
-/** Each pickup dependency is checked once per tick and terminal results are kept with the hold. */
+/** Tracker dependencies can reuse the tick reading. Terminal results are kept with the hold. */
 import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { swallow } from "../../shared/errors.ts";
 import {
@@ -42,6 +42,7 @@ interface ConditionRead {
   tracker: Tracker;
   bound?: TickBound | undefined;
   records: readonly ReadRecord[];
+  view?: import("./sources/served-reads.ts").ServedView | undefined;
 }
 
 /** Whether the pull request a pickup waits on is open, merged or closed unmerged. */
@@ -78,10 +79,13 @@ async function itemState(
   try {
     if (input.tracker.dependencyState === undefined)
       return failed("unreadable", "the tracker does not expose item state");
-    const state = await within(
-      input.tracker.dependencyState(item, bound.signal),
-      bound,
-    );
+    const dependencyState = input.tracker.dependencyState;
+    const read = () => within(dependencyState(item, bound.signal), bound);
+    const state = await (input.view?.itemFact?.(
+      item,
+      "dependency-state",
+      read,
+    ) ?? read());
     return state === null
       ? failed("unreadable", "the tracker did not find the dependency")
       : ok(state === "closed" ? "cleared" : "open");

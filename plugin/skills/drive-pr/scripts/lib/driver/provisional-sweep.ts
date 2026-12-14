@@ -2,7 +2,7 @@
  * At every round boundary, before the gate: read each standing provisional
  * decision's thread (or, for a provisional `decide` ruling, the pull
  * request's conversation) for a person's comment after it. A comment by an
- * owner, member or collaborator reverses the decision: the reversal is
+ * verified repository writer reverses the decision: the reversal is
  * recorded in the drive state (`reverse-decision`) and the item is parked
  * under `human-thread` with a framed decision record (a reversed reply's
  * thread is unresolved first, so it is open again), so the round never
@@ -14,26 +14,15 @@
  * drive converge over a person's comment.
  */
 import { type CommentLike, readDriveState } from "./rearm.ts";
-import { helperTimeoutSeconds, run, tsArgv } from "./../proc.ts";
+import { helperTimeoutSeconds } from "./../proc.ts";
 import { readReversals } from "./../provisional.ts";
 import {
   standingProvisional,
   type UnattendedDecision,
 } from "./../state/decisions.ts";
-import { join } from "node:path";
-import { driveState } from "./paths.ts";
+import { runUnresolveThread } from "../rrc-scripts.ts";
+import { runDriveState } from "../state/client.ts";
 import type { ParkedDecision } from "../../../../../shared/decisions/park.ts";
-
-const unresolveThread = join(
-  import.meta.dir,
-  "..",
-  "..",
-  "..",
-  "..",
-  "resolve-review-comments",
-  "scripts",
-  "unresolve-thread.ts",
-);
 
 /** The class a reversed provisional decision is parked under. */
 export const REVERSAL_CLASS = "human-thread";
@@ -85,19 +74,17 @@ async function reverse(
   // arbiter's `escalated` ruling gives way to `human-thread`, which `park`
   // then admits.
   if (d.class === "provisional-reply") {
-    const reopened = await run(tsArgv(unresolveThread, [d.key ?? ""]), {
-      stdout: "ignore",
+    const reopened = await runUnresolveThread([d.key ?? ""], {
       stderr: "inherit",
       timeoutSec: helperTimeoutSeconds(),
     });
     if (reopened.code !== 0) return false;
-    const ruled = await run(tsArgv(driveState, ["rule", pr]), {
+    const ruled = await runDriveState(["rule", pr], {
       stdin: JSON.stringify({
         key: d.key,
         verdict: "escalate",
         class: REVERSAL_CLASS,
       }),
-      stdout: "ignore",
       stderr: "inherit",
       timeoutSec: helperTimeoutSeconds(),
     });
@@ -105,8 +92,8 @@ async function reverse(
   }
   // Parked first: a park that lands before a failed record is parked again,
   // whole, by the next sweep, which still finds the decision standing.
-  const parked = await run(
-    tsArgv(driveState, [
+  const parked = await runDriveState(
+    [
       "park",
       pr,
       "--key",
@@ -115,23 +102,21 @@ async function reverse(
       d.class === "provisional-reply" ? "thread" : "finding",
       "--class",
       REVERSAL_CLASS,
-    ]),
+    ],
     {
       stdin: reversalRecord(d, by),
-      stdout: "ignore",
       stderr: "inherit",
       timeoutSec: helperTimeoutSeconds(),
     },
   );
   if (parked.code !== 0) return false;
-  const recorded = await run(tsArgv(driveState, ["reverse-decision", pr]), {
+  const recorded = await runDriveState(["reverse-decision", pr], {
     stdin: JSON.stringify({
       key: d.key,
       by: by.author,
       url: by.url,
       at: by.at,
     }),
-    stdout: "ignore",
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
   });

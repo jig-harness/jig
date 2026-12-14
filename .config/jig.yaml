@@ -21,7 +21,12 @@ gc:
     - ../../orca/workspaces/jig
     - .claude/worktrees # Claude Code's isolated subagent worktrees, inside the clone
 dispatch:
-  allowed_providers: [anthropic, openai, melious, opencode-go]
+  # The factory identity: issues assigned to this login are pickups, and handing an issue to the factory assigns it here.
+  identity: liqweed
+  allowed_providers: [anthropic, openai, melious, opencode-go, openscale]
+  # `openscale` is the machine file's profile name (one protocol per name) and is
+  # permitted only for accounts with zero data retention enabled in OpenScale's
+  # dashboard; list each further profile name the host registers.
   # The follow-up after a merge is the plugin's default `/jig:followup`, with
   # Jig's own obligations as the repository arms under `followup` below.
   # The dispatcher's state on every pull request it manages (`jig:driving`,
@@ -103,6 +108,61 @@ issue_tracker:
     type: { store: native }
     priority: { store: native }
     size: { store: field, field: Effort }
+
+routing:
+  # Model and effort routing for Jig dispatch and /jig:do-item
+  # (design/agent-routing.md). Declaring this section enables tier-based
+  # routing so routine work runs on Execution-tier models (sonnet / terra)
+  # while complex and security-flagged work keeps Strategic-tier models
+  # (opus / sol).
+  complex_flags: [security]
+  raise:
+    flags: catalog
+    reviews: true
+  models:
+    claude-code:
+      simple: sonnet
+      standard: sonnet
+      complex: opus
+    codex:
+      simple: terra
+      standard: terra
+      complex: sol
+  stages:
+    pickup:
+      models:
+        claude-code: { simple: sonnet, standard: sonnet, complex: opus }
+        codex: { simple: terra, standard: terra, complex: sol }
+    rearm:
+      models:
+        claude-code: { standard: sonnet }
+        codex: { standard: terra }
+    followup:
+      models:
+        claude-code: { standard: sonnet }
+        codex: { standard: terra }
+    steward:
+      models:
+        claude-code: { standard: sonnet }
+        codex: { standard: terra }
+    work_batch:
+      models:
+        claude-code: { standard: sonnet }
+        codex: { standard: terra }
+  subagents:
+    scout:
+      claude-code: haiku
+      codex: luna
+    review_standard:
+      claude-code: standard
+      codex: standard
+    review_high_risk:
+      claude-code: complex
+      codex: complex
+    ci_repair:
+      claude-code: standard
+      codex: standard
+
 do_item:
   agents:
     # The tracker's `area:` labels that name one catalog area, so
@@ -249,6 +309,9 @@ code_stats:
     - name: tools
       description: Gates, scripts and test helpers that develop Jig and do not ship
       paths: ["tools/**", "scripts/**", "lib/**"]
+    - name: formal
+      description: Lean 4 formal models, proofs and conformance vectors
+      paths: ["formal/**"]
     - name: design
       description: Design records and the design prototypes
       paths: ["design/**"]
@@ -267,8 +330,8 @@ code_stats:
   default_area: production
   kinds:
     docs: ["**/LICENSE*", "**/NOTICE"]
-    # Built from dashboard/src by `bun dashboard/build.ts`.
-    generated: ["plugin/dispatch/dashboard-page/**"]
+    # Built from dashboard/src by `bun dashboard/build.ts`, and Lean vectors from `formal/`.
+    generated: ["plugin/dispatch/dashboard-page/**", "formal/vectors/**"]
   # The plugin's skills and runtime components, each practice module, and the
   # root folders that are a unit of their own.
   modules:

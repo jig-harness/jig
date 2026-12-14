@@ -195,6 +195,7 @@ describe("a provisional decision from reply to a person's answer", () => {
     const listed = (comments: Comment[]) =>
       comments.map((c) => ({
         authorAssociation: c.association,
+        authorRepositoryWriter: c.author === "operator" || c.author === "lead",
         body: c.body,
       }));
     expect(() =>

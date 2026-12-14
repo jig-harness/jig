@@ -120,7 +120,7 @@ function topLevelProblem(
   file: string,
 ): string | null {
   const key = Object.keys(values).find(
-    (k) => k !== "lanes" && k !== "accounts",
+    (k) => k !== "lanes" && k !== "accounts" && k !== "repositories",
   );
   return key === undefined ? null : `${file} has an unknown section \`${key}\``;
 }

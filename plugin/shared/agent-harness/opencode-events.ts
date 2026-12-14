@@ -211,7 +211,17 @@ function stepSum() {
       if (steps === 0 || !tokensComplete || !costComplete) return null;
       const input = tokens.input + tokens.cache.read + tokens.cache.write;
       const output = tokens.output + tokens.reasoning;
-      const whole = { inputTokens: input, outputTokens: output, model: null };
+      const whole = {
+        inputTokens: input,
+        outputTokens: output,
+        model: null,
+        tokens: {
+          input: tokens.input,
+          cacheWrite: tokens.cache.write,
+          cacheRead: tokens.cache.read,
+          output,
+        },
+      };
       if (pricedSteps === steps) return { ...whole, costUsd: cost };
       if (pricedSteps === 0) return { ...whole, costUsd: null };
       return {
@@ -461,6 +471,17 @@ export function openCodeSessionIn(output: string | undefined): string | null {
     if (typeof id === "string" && SESSION.test(id)) return id;
   }
   return null;
+}
+
+/** Whether this line reports model output or a completed model request. */
+export function openCodeModelResponded(line: string): boolean {
+  return events(line).some(
+    ({ type }) =>
+      type === "step_finish" ||
+      type === "text" ||
+      type === "reasoning" ||
+      type === "tool_use",
+  );
 }
 
 /** What a pass's printed events (one pass's or several, joined by newlines) report it used: the sum of its steps. */

@@ -518,6 +518,33 @@ test("claim_from refuses a state outside it before any write, inherited claims i
   ).toMatchObject({ outcome: "refused", why: "state" });
   expect(inherited.writes).toEqual([]);
 });
+test("claim_from refusals retain the state observation timestamp", async () => {
+  const timestamp = "2026-12-08T00:00:00.000Z";
+  const refused = (result: unknown) =>
+    expect(result).toMatchObject({
+      outcome: "refused",
+      why: "state",
+      updatedAt: timestamp,
+    });
+  const direct = world();
+  const read = direct.tracker.getIssue.bind(direct.tracker);
+  direct.tracker.getIssue = async (key) => {
+    const issue = await read(key);
+    return issue === null
+      ? null
+      : {
+          ...issue,
+          updatedAt: timestamp,
+          state: { name: "Backlog", type: "backlog" },
+        };
+  };
+  refused(
+    await claimServedIssue(direct.tracker, "#1", {
+      person: "dana",
+      claimFrom: ["todo"],
+    }),
+  );
+});
 test("a state that leaves claim_from after the assignment write stands down", async () => {
   const w = world(true);
   const names: Record<string, string> = {
@@ -588,11 +615,13 @@ test("a direct claim whose state leaves claim_from before any write keeps the st
 });
 test("a direct claim whose final state is started but outside claim_from refuses, not stands down", async () => {
   const w = world();
+  const timestamp = "2026-12-08T00:00:00.000Z";
   flipAfter(w, 5, {
     identifier: "#1",
     parent: { identifier: "#2" },
     labels: ["epic"],
     isEpic: true,
+    updatedAt: timestamp,
     state: { name: "In Review", type: "started" },
   });
   expect(
@@ -600,7 +629,7 @@ test("a direct claim whose final state is started but outside claim_from refuses
       person: "dana",
       claimFrom: ["todo"],
     }),
-  ).toMatchObject({ outcome: "refused", why: "state" });
+  ).toMatchObject({ outcome: "refused", why: "state", updatedAt: timestamp });
   expect(w.writes).toEqual([]);
 });
 /** `world` whose item reads Blocked (unstarted type) from its `from`th getIssue read of "#1" on. */

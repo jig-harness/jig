@@ -55,6 +55,7 @@ import {
   type CommentLike,
   disputedAnswers,
   parseAnswerComment,
+  unverifiedAuthority,
 } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";
 import type { PendingAnswer } from "../../skills/drive-pr/scripts/lib/state/pass-handoff.ts";
@@ -185,7 +186,7 @@ function ownAnswerOf(
   if (
     sent === null ||
     sent.login.toLowerCase() !== name.toLowerCase() ||
-    sent.key.toLowerCase() !== decision.key.toLowerCase()
+    sent.key !== decision.key
   )
     return null;
   const answer = answerOf(decision, c);
@@ -278,7 +279,14 @@ export function countsAsSent(
 ): boolean {
   const parked = parseMs(stationItem(decision).at ?? EPOCH);
   const at = isoFromMs(Math.max(currentMs(), parked + 1000));
-  const comment = { author: login, association: "MEMBER", at, url: "", body };
+  const comment = {
+    author: login,
+    association: "MEMBER",
+    authorRepositoryWriter: true,
+    at,
+    url: "",
+    body,
+  };
   const answer = ownAnswerOf(decision, comment, login);
   return answer?.stale !== true && answer?.choice?.option === option;
 }
@@ -322,6 +330,12 @@ export interface StationPorts {
   /** Record that a person took these releases' next step under `decision`; `null` returns them to the line. */
   takeReleases?(tags: readonly string[], decision: string | null): void;
   doneFollowup(pr: number, marker: number): Promise<Outcome<string, "refused">>;
+  /** Settle the unreportable terminals of `workspace` for the follow-up of merged `pr`, answered by `by`, so a later tick starts it. */
+  startFollowup?(
+    pr: number,
+    workspace: string,
+    by: string,
+  ): Promise<Outcome<string, "refused">>;
   /**
    * `record` is the ended pickup's launch record the need names, released
    * with the claim. `carried` refuses a whole-batch question's anchor whose
@@ -330,6 +344,7 @@ export interface StationPorts {
   releasePickup(
     item: string,
     record?: string | null,
+    unrecordedClaimAt?: string | null,
   ): Promise<Outcome<string, "refused" | "carried">>;
   /** Answer the whole-batch question of launch record `record`, whose anchor `item` stays carried, by releasing the members its pass never claimed. */
   continueBatch?(
@@ -422,6 +437,7 @@ const DISPATCHER_STEPS: Readonly<
       action: Action,
       ports: StationPorts,
       pr: number | null,
+      by: string,
     ) => Promise<Outcome<string, "refused">>
   >
 > = {
@@ -443,6 +459,14 @@ const DISPATCHER_STEPS: Readonly<
       ),
     ),
   tag: () => Promise.resolve(ok("a person took the manual tagging step")),
+  start: (action, ports, pr, by) => {
+    const workspace = evidenceText(action, "workspace");
+    if (ports.startFollowup === undefined)
+      return notHere("the follow-up's terminals cannot be settled here");
+    return pr === null || workspace === null
+      ? notHere("the need names no follow-up workspace to settle")
+      : ports.startFollowup(pr, workspace, by);
+  },
   rerun: (action, ports) => followupStep(action, ports, false),
   done: (action, ports) => followupStep(action, ports, true),
   release: async (action, ports, pr) =>
@@ -451,6 +475,7 @@ const DISPATCHER_STEPS: Readonly<
           await ports.releasePickup(
             action.target,
             evidenceText(action, "record"),
+            evidenceText(action, "unrecordedClaimAt"),
           ),
         )
       : notHere("only an item's claim is released"),
@@ -483,8 +508,9 @@ function dispatcherStep(
   id: StationOptionId,
   action: Action,
   ports: StationPorts,
+  by: string,
 ): Promise<Outcome<string, "refused">> {
-  return DISPATCHER_STEPS[id](action, ports, prOf(action.target));
+  return DISPATCHER_STEPS[id](action, ports, prOf(action.target), by);
 }
 
 /**
@@ -598,7 +624,7 @@ async function stepOutcome(
     );
   return step === "session"
     ? sessionStep(action, ports)
-    : dispatcherStep(step, action, ports);
+    : dispatcherStep(step, action, ports, counted.author);
 }
 
 /** What a step's outcome says, and the continuation it made, if any. */
@@ -839,8 +865,12 @@ async function settleOne(
   }
   const { comments, own, sent } = listed.value;
   const read = readStationAnswers(decision, comments, sent);
-  const unread =
-    own === null || where.on !== "tracker"
+  const unverified = comments.some((c) =>
+    unverifiedAuthority(c, (as) => answerOf(decision, as)),
+  );
+  const unread = unverified
+    ? "an answering author's repository permission could not be verified"
+    : own === null || where.on !== "tracker"
       ? null
       : ownOnly(decision, read, own, where.item);
   if (unread !== null) {

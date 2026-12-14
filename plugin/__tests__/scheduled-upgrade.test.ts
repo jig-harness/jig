@@ -24,6 +24,7 @@ import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { readReceipt, receiptPaths } from "../gc/receipts.ts";
 import type { Receipt } from "../gc/types.ts";
 import type { ScheduledUpgrade } from "../runtime/upgrade-record.ts";
+import type { DoctorCheck } from "../runtime/component.ts";
 import { stampPath, upgradeStateRoot } from "../runtime/upgrade-stamp.ts";
 import { withFileLock } from "../shared/file-lock.ts";
 import { ownIdentity } from "../shared/liveness.ts";
@@ -41,12 +42,17 @@ const TIMEOUT = 120_000;
 
 const jobsLog = (m: Machine) => join(m.root, "jobs.log");
 
-/** Makes the plugin copy at `directory` log each job it runs to the machine's jobs log, as `<name> <arguments>`. */
+/**
+ * Makes the plugin copy at `directory` log each job it runs to the machine's
+ * jobs log, as `<name> <arguments>`. The installed copy is then published as
+ * the release the channel holds, so the launcher still finds it released.
+ */
 function mark(m: Machine, directory: string, name: string): void {
   appendFileSync(
     join(directory, "jig.ts"),
     `\nif (["gc", "dispatch"].includes(process.argv[2] ?? "")) require("node:fs").appendFileSync(${JSON.stringify(jobsLog(m))}, ${JSON.stringify(`${name} `)} + process.argv.slice(2).join(" ") + "\\n");\n`,
   );
+  if (directory === m.plugin) m.publish(directory);
 }
 
 /** The jobs each copy ran, in order. */
@@ -185,11 +191,12 @@ test.skipIf(onWindows)(
     expect(jobsRun(m)).toContain("next gc --scheduled");
 
     // A third firing inside the interval upgrades nothing and runs that copy,
-    // asking the agent tool for it once: a withheld upgrade moved nothing.
+    // asking the agent tool for it again after the withheld upgrade: another
+    // job's upgrade may have moved it meanwhile.
     const listed = lists(m);
     const third = m.runJob("jig-gc");
     expectSpawnExit(third, 0);
-    expect(lists(m)).toBe(listed + 1);
+    expect(lists(m)).toBe(listed + 2);
     expect(
       updates(m).filter((call) => call.startsWith("claude plugin update")),
     ).toHaveLength(1);
@@ -413,7 +420,7 @@ function tree(directory: string): Record<string, string> {
 }
 
 test.skipIf(onWindows)(
-  "a scheduled run on a plugin loaded in place from a local marketplace leaves that folder untouched, records the skip in the receipt and runs the job",
+  "a scheduled run on a plugin loaded in place from a local marketplace is refused before anything runs, and the folder stays untouched",
   () => {
     const m = machine(SCHEDULERS[0]);
     const folder = join(m.root, "local-marketplace");
@@ -435,14 +442,59 @@ test.skipIf(onWindows)(
     nextRelease(m, "0.3.0", "next-release");
     const before = tree(folder);
 
-    expectSpawnExit(m.runJob("jig-gc"), 0);
+    const run = m.runJob("jig-gc");
+    expectSpawnExit(run, 1);
+    expect(run.stderr.toString()).toContain("refused loaded-in-place");
     expect(tree(folder)).toEqual(before);
     expect(updates(m)).toEqual([]);
-    expect(lastUpgrade(m)).toMatchObject({
-      outcome: "skipped",
-      detail: expect.stringContaining(`loaded in place from ${folder}`),
+    expect(lastUpgrade(m)).toBeUndefined();
+    expect(jobsRun(m)).toEqual([]);
+    const refusal = JSON.parse(
+      readFileSync(join(gcState(m), "launcher", "refusal.json"), "utf8"),
+    );
+    expect(refusal).toMatchObject({ code: "loaded-in-place", copy: folder });
+    // The doctor names the refusal and the fix until a verified run clears it.
+    const doctor = m.jig(["doctor", "--json"]);
+    expectSpawnExit(doctor, 1);
+    const checks: DoctorCheck[] = JSON.parse(doctor.stdout.toString()).checks;
+    expect(checks.find((check) => check.id === "gc:launcher")).toMatchObject({
+      status: "fail",
+      detail: expect.stringContaining("loaded-in-place"),
+      fix: expect.stringContaining("reinstall the plugin"),
     });
-    expect(jobsRun(m)).toEqual(["folder gc --scheduled"]);
+  },
+  TIMEOUT,
+);
+
+test.skipIf(onWindows)(
+  "a scheduled upgrade that installs a copy the channel never released does not run it, and the job does not run",
+  () => {
+    const m = machine(SCHEDULERS[0]);
+    installed(m);
+    mark(m, m.plugin, "installed");
+    const next = nextRelease(m, "0.3.0", "next-release");
+    // The copy the update installs differs from the release the channel recorded.
+    const tampered = join(m.root, "tampered");
+    cpSync(next, tampered, { recursive: true });
+    const ran = join(m.root, "tampered-ran");
+    appendFileSync(
+      join(tampered, "jig.ts"),
+      `\nrequire("node:fs").writeFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" "));\n`,
+    );
+    m.agentState((state) => {
+      state.claude.installsAs = tampered;
+    });
+
+    const run = m.runJob("jig-gc");
+    expectSpawnExit(run, 1);
+    expect(run.stderr.toString()).toContain("refused modified-copy");
+    expect(existsSync(ran)).toBe(false);
+    expect(jobsRun(m)).toEqual([]);
+    expect(
+      JSON.parse(
+        readFileSync(join(gcState(m), "launcher", "refusal.json"), "utf8"),
+      ),
+    ).toMatchObject({ code: "modified-copy", copy: tampered });
   },
   TIMEOUT,
 );

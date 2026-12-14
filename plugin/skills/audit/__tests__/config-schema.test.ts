@@ -73,6 +73,7 @@ import {
 } from "../../drive-pr/scripts/lib/state/churn.ts";
 import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../resolve-conflicts/scripts/lib/classify.ts";
 import { SKILL_NAME_PATTERN } from "../../../shared/ci-status.ts";
+import { DEFAULT_START_POLICY } from "../../../shared/priorities/start-policy.ts";
 import { DEFAULT_REMOTE } from "../../../shared/consumer.ts";
 import {
   BOARD_CONFIG_KEYS,
@@ -80,9 +81,14 @@ import {
   COLUMN_ID,
 } from "../../../shared/orca-board.ts";
 import { DEFAULT_LABELS } from "../../../dispatch/lib/labels.ts";
+import { DEFAULT_MERGE_MODE } from "../../../dispatch/lib/merge-policy-config.ts";
 import { dispatchSection } from "../../../dispatch/lib/section.ts";
 import { DEFAULT_SCANNER_APPS } from "../../resolve-review-comments/scripts/lib/scanner-annotations.ts";
 import { DEFAULT_BLOCK } from "../../do-item/scripts/lib/execution-plan.ts";
+import {
+  DEFAULT_MAX_PLAN_AGE_DAYS,
+  DEFAULT_SCOPE,
+} from "../../plan-epic/scripts/lib/settings.ts";
 import { parseWorkTypes } from "../../do-item/scripts/lib/work-types.ts";
 import {
   DEFAULT_POST_MERGE,
@@ -166,6 +172,11 @@ import {
 } from "../../../dispatch/lib/load-config.ts";
 const schema = loadSchema();
 const field = (path: string) => schema.fields.find((f) => f.path === path);
+const priorityDefaults = {
+  "priorities.start_policy.unallocated": DEFAULT_START_POLICY.unallocated,
+  "priorities.start_policy.hold_bug_other": DEFAULT_START_POLICY.holdOtherBugs,
+  "priorities.start_policy.objective_bugs": DEFAULT_START_POLICY.objectiveBugs,
+};
 const under = (prefix: string) =>
   schema.fields
     .filter((f) => f.path.startsWith(`${prefix}.`))
@@ -581,8 +592,8 @@ describe("the reading skills", () => {
   });
 
   test("use the defaults the schema lists", () => {
-    const policy = parsePrPolicy({});
-    const statusPolling = readStatusPolling({});
+    const policy = parsePrPolicy({}),
+      statusPolling = readStatusPolling({});
     const dispatch = dispatchSection({});
     if (!dispatch.ok) throw new Error(dispatch.failure.reason);
     const withPool = dispatchSection({
@@ -596,8 +607,10 @@ describe("the reading skills", () => {
         .map((f) => [f.path, f.default]),
     );
     expect(defaults).toEqual({
+      ...priorityDefaults,
       "pull_requests.stacking": policy.stacking,
       "pull_requests.mark_ready": policy.markReady,
+      "pull_requests.merge.mode": DEFAULT_MERGE_MODE,
       "pull_requests.branch_name": policy.branchName,
       "pull_requests.issue_link": policy.issueLink,
       "drive.max_rounds": DEFAULT_MAX_ROUNDS,
@@ -623,6 +636,11 @@ describe("the reading skills", () => {
       "issue_tracker.jira.issue_type": DEFAULT_ISSUE_TYPE,
       "issue_tracker.taxonomy": DEFAULT_TAXONOMY,
       "do_item.execution_plan_block": DEFAULT_BLOCK,
+      "plan_epic.max_plan_age_days": DEFAULT_MAX_PLAN_AGE_DAYS,
+      "plan_epic.scope.candidates": DEFAULT_SCOPE.candidates,
+      "plan_epic.scope.destination": DEFAULT_SCOPE.destination,
+      "plan_epic.scope.signs": DEFAULT_SCOPE.signs,
+      "plan_epic.scope.follow_up_type": DEFAULT_SCOPE.followUpType,
       "changelog.notes_dir": CHANGELOG_DEFAULTS.notesDir,
       "changelog.authors": CHANGELOG_DEFAULTS.authors,
       "changelog.tag_prefix": CHANGELOG_DEFAULTS.tagPrefix,
@@ -836,6 +854,14 @@ describe("the reading skills", () => {
     expect(problems(MAX_TIMEOUT_MINUTES + 1)).toEqual([
       `verify.timeout_minutes must be a whole number ≥ 1 and ≤ ${MAX_TIMEOUT_MINUTES}`,
     ]);
+  });
+
+  test("check the shape of subagent routing", () => {
+    const ids = (subagents: unknown) =>
+      checkConfig({ routing: { subagents } }, schema).map((f) => f.id);
+    expect(ids({ scout: { codex: "simple" } })).toEqual([]);
+    expect(ids({ scout: { codex: 42 } })).toContain("type:routing.subagents");
+    expect(ids(null)).toEqual(["null:routing.subagents"]);
   });
 
   test("accept the churn rounds the brake accepts: 0 or its range, never the hole", () => {

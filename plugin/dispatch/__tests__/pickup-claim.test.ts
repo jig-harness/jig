@@ -11,6 +11,7 @@ import { LAUNCH_VARIABLE } from "../../shared/launched-session.ts";
 import {
   type LaunchRecord,
   type ReadRecord,
+  readLaunches,
   readRecord,
   writeRecord,
 } from "../lib/launches.ts";
@@ -20,7 +21,7 @@ import {
   notedPickupClaim,
 } from "../lib/pickup-claim.ts";
 import { planPickups } from "../lib/plan-pickups.ts";
-import { closeStateDb } from "../lib/state.ts";
+import { closeStateDb, stateDb } from "../lib/state.ts";
 import type { DispatchSection } from "../lib/types.ts";
 
 const ID = "20261111T060000Z-aaaaaaaa";
@@ -74,6 +75,27 @@ function pickup(over: Partial<LaunchRecord> = {}): LaunchRecord {
 const dispatched = { [LAUNCH_VARIABLE]: ID };
 
 describe("notePickupClaim", () => {
+  it("refuses to write or reuse a claim when the launch identity disagrees", () => {
+    const dir = root();
+    writeRecord(pickup(), dir);
+    expect(notePickupClaim("#7", dispatched, dir).ok).toBe(true);
+    const db = stateDb(dir);
+    db.query(
+      "UPDATE launches SET record = json_set(record, '$.repo', ?) WHERE id = ?",
+    ).run("other/repo", ID);
+    expect(notedPickupClaim("#7", dispatched, dir)).toBeNull();
+    const answer = notePickupClaim("#7", dispatched, dir);
+    expect(answer.ok && answer.value).toMatchObject({
+      noted: false,
+      why: expect.stringContaining("does not read"),
+    });
+    db.query("DELETE FROM pickup_claims WHERE launch = ?").run(ID);
+    const newClaim = notePickupClaim("#7", dispatched, dir);
+    expect(newClaim.ok && newClaim.value).toMatchObject({ noted: false });
+    expect(
+      db.query("SELECT item FROM pickup_claims WHERE launch = ?").all(ID),
+    ).toEqual([]);
+  });
   it("notes the claim on the pickup record the pass runs under", () => {
     const dir = root();
     writeRecord(pickup({ claimedItems: ["#7"] }), dir);
@@ -177,5 +199,45 @@ describe("notePickupClaim", () => {
     expect(plan.actions).toEqual([
       expect.objectContaining({ target: "#7", cause: "stalled" }),
     ]);
+  });
+
+  it("batches pickup_claims queries in readLaunches without N+1 per-row queries", async () => {
+    const dir = root();
+    const ids = [
+      "20261111T060000Z-aaaaaaa1",
+      "20261111T060001Z-aaaaaaa2",
+      "20261111T060002Z-aaaaaaa3",
+      "20261111T060003Z-aaaaaaa4",
+    ];
+    for (const [index, id] of ids.entries()) {
+      const item = `#${10 + index}`;
+      writeRecord(pickup({ id, item }), dir);
+      notePickupClaim(item, { [LAUNCH_VARIABLE]: id }, dir);
+    }
+    const db = stateDb(dir);
+    const queries: string[] = [];
+    const rawQuery = db.query.bind(db);
+    db.query = ((sql: string) => {
+      queries.push(sql);
+      return rawQuery(sql);
+    }) as typeof db.query;
+    try {
+      const { records } = await readLaunches(dir, undefined, db);
+      expect(records).toHaveLength(4);
+      expect(records.map((entry) => entry.record.claimedItems)).toEqual([
+        ["#10"],
+        ["#11"],
+        ["#12"],
+        ["#13"],
+      ]);
+      expect(
+        queries.filter((sql) => sql.includes("pickup_claims")).length,
+      ).toBeLessThanOrEqual(2);
+      expect(
+        queries.filter((sql) => sql.includes("sqlite_master")).length,
+      ).toBeLessThanOrEqual(1);
+    } finally {
+      db.query = rawQuery;
+    }
   });
 });

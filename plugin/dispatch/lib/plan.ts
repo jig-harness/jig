@@ -122,6 +122,8 @@ export interface PlanInput {
   rerunsHeld?: string | null;
   /** The launch records of follow-ups whose spent pending arm the tick read again as settled (`arm-reread.ts`). */
   armsSettled?: ReadonlySet<string>;
+  /** The unreportable terminals a person waived for a merged pull request's follow-up, by pull request and workspace (`followup-waivers.ts`). */
+  terminalWaivers?: import("./followup-waivers.ts").TerminalWaivers;
   sessions: SessionsReport;
   /** Each pull request's creation time; a pickup's pull request is one created after its launch. */
   created?: ReadonlyMap<number, string>;
@@ -150,6 +152,12 @@ export interface PlanInput {
   conditionalHolds?: import("./person-pickup-holds.ts").PersonPickupHold[];
   /** Reads a stalled pickup's tree for the work it left (`pickup-relaunch.ts`). */
   trees?: TreeReader;
+  /** `false` defers batching until after `priorities.enforce`; a function supplies `batchPickups` options. */
+  batch?:
+    | false
+    | ((
+        actions: readonly Action[],
+      ) => import("./queue-batch.ts").BatchOptions | undefined);
   nowMs: number;
 }
 
@@ -213,8 +221,9 @@ export function planTick(input: PlanInput): Plan {
     action: Action,
     joined: (w: Workspace) => boolean,
     recover?: Recover,
+    settled?: (w: Workspace) => boolean,
   ): void {
-    const held = holding(sessions, joined);
+    const held = holding(sessions, joined, settled);
     if (held.kind === "unknown") {
       const need = unreportedAction(action, held, recover);
       if (need !== null) {
@@ -287,6 +296,7 @@ export function planTick(input: PlanInput): Plan {
         owner: input.shared?.owner ?? true,
         retried: input.retried ?? new Set(),
         rerunsHeld: input.rerunsHeld ?? null,
+        terminalWaivers: input.terminalWaivers,
         ...(input.armsSettled === undefined
           ? {}
           : { armsSettled: input.armsSettled }),
@@ -367,7 +377,11 @@ function serialBack(
  * Move every action on a pull request a `hold` label carries out of the
  * plan, into its report. Under `only_labeled` (`inScope` given) an action
  * on a pull request not positively known to be labelled is withheld, so a
- * listing that failed or never held the pull request leaves it alone.
+ * listing that failed or never held the pull request leaves it alone. A
+ * merged pull request's hold, whether set before the merge or after it,
+ * stands its follow-up down until a person releases it, and its reason says
+ * so: the line shows it as a held follow-up, apart from the open pull
+ * requests a hold keeps off.
  */
 export function holdBack(
   plan: Pick<Plan, "actions" | "held"> & { withheld?: string[] },
@@ -390,7 +404,10 @@ export function holdBack(
       plan.held.push({
         target: action.target,
         stage: action.stage,
-        reason: `a person's hold label stands the dispatcher down from it; without it the tick would ${action.stage}: ${action.reason}`,
+        reason:
+          action.stage === "followup"
+            ? `follow-up held: a person's hold label is still on this merged pull request and stands its follow-up down until a person releases the hold; without it the tick would followup: ${action.reason}`
+            : `a person's hold label stands the dispatcher down from it; without it the tick would ${action.stage}: ${action.reason}`,
         ...(action.cause === undefined ? {} : { cause: action.cause }),
       });
       plan.withheld?.push(action.target);
@@ -511,7 +528,9 @@ function wantReason(
         ? "adoption rule"
         : pr.evidence.pickupArm === true
           ? "pickup handoff"
-          : "drive label";
+          : typeof pr.evidence.assignedTo === "string"
+            ? "pull request assignment"
+            : "drive label";
   return `${source} ${pr.class}: ${pr.why}`;
 }
 

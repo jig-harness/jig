@@ -41,8 +41,12 @@ const at = (hour: number) =>
   new Date(Date.UTC(2026, 9, 27, hour)).toISOString();
 
 function thread(comments: Array<typeof FINDING & { at?: string }>) {
+  const verified = commentNodes("PRRT_x", comments).map((comment) => ({
+    ...comment,
+    authorRepositoryWriter: ["operator", "lead"].includes(comment.author.login),
+  }));
   return {
-    autonomy: threadAutonomy(commentNodes("PRRT_x", comments), false, BOTS),
+    autonomy: threadAutonomy(verified, false, BOTS),
   };
 }
 

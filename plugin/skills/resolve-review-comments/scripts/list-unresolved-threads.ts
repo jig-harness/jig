@@ -64,39 +64,31 @@
  *     reason and `unknown` severity, and still lists: the thread is open work
  *     either way. Only an unresolved thread is looked up, and none under
  *     `--no-alerts`.
- *   - authorAssociation → GitHub's own "who is this relative to the repo"
- *     verdict (OWNER/MEMBER/COLLABORATOR/…), computed server-side and not
- *     spoofable by comment content. A thread is world-commentable, so a
- *     consumer trusting a comment as evidence of prior triage (e.g. drive-pr's
- *     crash-recovery guard, SKILL.md § 3) must check this before trusting the
- *     comment — mirrors `summary-findings.ts`'s `TRUSTED_ASSOCIATIONS` gate on
- *     the same class of world-writable marker.
+ *   - authorAssociation is GitHub's description of the author's relationship
+ *     to the repository. --verify-authors adds the separate author trust
+ *     decision for consumers that rely on a comment for authorization.
  *
- * Usage: bun list-unresolved-threads.ts [PR_NUMBER] [--bots-only] [--include-resolved] [--no-alerts]
+ * Usage: bun list-unresolved-threads.ts [PR_NUMBER] [--bots-only] [--include-resolved] [--resolved-summary] [--raw-bodies] [--no-alerts] [--verify-authors]
  *   PR_NUMBER   defaults to the PR for the current branch.
  *   --bots-only keeps only threads STARTED by a bot (any GitHub App — CodeRabbit,
  *               Codex, Greptile, a github-actions[bot] shadow reviewer all have
  *               author __typename "Bot"; humans are "User"). Use this for the
  *               `--bots-only` continuous-mode stop condition so intentionally-open
  *               human threads (see SKILL Human threads) don't stop it converging.
- *   --include-resolved also emits RESOLVED threads, each line carrying
- *               `isResolved`. Combined with --bots-only (or RRC_BOTS_ONLY), a
- *               HUMAN thread — resolved or not — is emitted as read-only
- *               history with `threadId: null`, both `url` fields nulled, and
- *               `redacted: true` — its outcome must be visible to the
- *               reversal check, but nothing in the record may be postable
- *               with (a comment permalink carries the REST reply id). An
- *               open human thread is history too: a human may deliberately
- *               leave an acted-on thread open, and its outcome still counts.
- *               This is the only durable record of a prior round's
- *               outcome: the drive-pr held batch is cleared the moment a thread
- *               resolves, so once a round finishes, its `**accepted**` reply
- *               survives on the resolved thread and nowhere else. The
- *               contradictory-findings reversal check (triage rubric) reads it
- *               from here before triaging a finding that would reverse one.
- *               NEVER pass it on a counting path — `await-round.ts` /
- *               `converge.ts` measure open work by line count, and a resolved
- *               thread in that stream reads as work that never clears.
+ *   --include-resolved also emits RESOLVED threads with full comment bodies,
+ *               each line carrying `isResolved`. Combined with --bots-only (or
+ *               RRC_BOTS_ONLY), a HUMAN thread — resolved or not — is emitted
+ *               as read-only history with `threadId: null`, both `url` fields
+ *               nulled, and `redacted: true`.
+ *   --resolved-summary includes RESOLVED threads as compact index records
+ *               (`resolvedSummary: true`, thread key, file anchor, outcome,
+ *               markers, human participation, one-line previews) without full
+ *               historical comment bodies; unresolved threads stay full.
+ *               NEVER pass `--include-resolved` or `--resolved-summary` on a
+ *               counting path (`await-round.ts` / `converge.ts` measure open
+ *               work by line count).
+ *   --raw-bodies disables stripping of collapsible bot walkthrough and
+ *               duplicated AI-agent prompt blocks on bot comments.
  *   --no-alerts leaves out `codeScanning`, sparing one alert read per
  *               code-scanning thread. For the counting paths, which poll this
  *               script and read only its line count.
@@ -114,10 +106,15 @@
  * posted yet" — a raw count from this script cannot tell those apart.
  */
 
-import { runMain } from "../../../shared/cli.ts";
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+} from "../../../shared/trusted-authors.ts";
+import { printCliErr, runMain, writeCliStdout } from "../../../shared/cli.ts";
 import { attachedTreePr } from "../../../shared/proc.ts";
 import { codeScanningOf } from "./lib/code-scanning.ts";
 import { ghOrExit, repoViewOrExit } from "./lib/gh.ts";
+import { formatThreadLine } from "./lib/thread-compact.ts";
 
 interface ThreadCommentNode {
   url?: string;
@@ -173,7 +170,14 @@ const gh = (
 // other script in this family: importing this module used to spawn `gh` and
 // print a PR's threads as a side effect of the import alone (first seen in
 // unresolve-thread.ts, true of all three).
-const FLAGS = ["--bots-only", "--include-resolved", "--no-alerts"] as const;
+const FLAGS = [
+  "--bots-only",
+  "--include-resolved",
+  "--resolved-summary",
+  "--raw-bodies",
+  "--no-alerts",
+  "--verify-authors",
+] as const;
 
 /** The PR argument and the flags given, or `null` after an unknown flag. */
 function parseArgs(args: string[]): { pr: string; flags: Set<string> } | null {
@@ -182,7 +186,7 @@ function parseArgs(args: string[]): { pr: string; flags: Set<string> } | null {
   for (const a of args) {
     if ((FLAGS as readonly string[]).includes(a)) flags.add(a);
     else if (a.startsWith("--")) {
-      console.error(`unknown flag: ${a}`);
+      printCliErr(`unknown flag: ${a}`);
       return null;
     } else pr = a;
   }
@@ -200,12 +204,23 @@ async function currentPr(): Promise<string> {
   );
 }
 
-async function main(): Promise<number> {
-  const parsed = parseArgs(process.argv.slice(2));
+export function executeListUnresolvedThreads(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  return main(argv);
+}
+
+async function main(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  const parsed = parseArgs([...argv]);
   if (parsed === null) return 2;
   let { pr } = parsed;
   let botsOnly = parsed.flags.has("--bots-only");
-  const includeResolved = parsed.flags.has("--include-resolved");
+  const resolvedSummary = parsed.flags.has("--resolved-summary");
+  const includeResolved =
+    parsed.flags.has("--include-resolved") || resolvedSummary;
+  const rawBodies = parsed.flags.has("--raw-bodies");
   const readAlerts = !parsed.flags.has("--no-alerts");
   if (pr === "") pr = await currentPr();
 
@@ -224,10 +239,10 @@ async function main(): Promise<number> {
   // channel sidesteps that, exactly as $DRIVE_PR_TARGET does for drive-pr.
   const target = process.env.RRC_TARGET_PR ?? "";
   if (target !== "" && target !== pr) {
-    console.error(
+    printCliErr(
       `list-unresolved-threads: the run is working PR #${target}, but this pass resolved PR #${pr}.`,
     );
-    console.error(
+    printCliErr(
       "Enumerating here would hand the pass thread ids on a different pull request.",
     );
     return 2;
@@ -243,7 +258,7 @@ async function main(): Promise<number> {
   // there rather than after. `resolve-thread.ts`
   // passes its id through `-f`, which is literal, so it needs no counterpart.
   if (!/^[0-9]+$/.test(pr)) {
-    console.error(`list-unresolved-threads: PR must be a number (got '${pr}')`);
+    printCliErr(`list-unresolved-threads: PR must be a number (got '${pr}')`);
     return 2;
   }
 
@@ -256,6 +271,9 @@ async function main(): Promise<number> {
     ])
   ).trim();
   const [owner = "", repo = ""] = repoLine.split(" ");
+  const trusted = parsed.flags.has("--verify-authors")
+    ? repositoryAuthorTrust(`${owner}/${repo}`)
+    : null;
 
   // gh auto-paginates a GraphQL query that declares $endCursor + returns pageInfo;
   // `--slurp` collects the per-page documents into one JSON array, so no manual
@@ -282,7 +300,7 @@ async function main(): Promise<number> {
           pageInfo{ hasNextPage endCursor }
           nodes{
             id isResolved isOutdated path line startLine diffSide startDiffSide
-            comments(first:100){ pageInfo{ hasNextPage } nodes{ url author{ login __typename } authorAssociation body } }
+            comments(first:100){ pageInfo{ hasNextPage } nodes{ url author{ login __typename } authorAssociation viewerDidAuthor body } }
           }
         }
       }
@@ -298,7 +316,7 @@ async function main(): Promise<number> {
   try {
     pages = JSON.parse(pagesRaw);
   } catch {
-    console.error("list-unresolved-threads: gh returned unparsable JSON");
+    printCliErr("list-unresolved-threads: gh returned unparsable JSON");
     return 1;
   }
   const pageList = Array.isArray(pages) ? pages : [pages];
@@ -322,18 +340,17 @@ async function main(): Promise<number> {
     // script can give: it reports a finished review of a pull request it never
     // looked at. Refuse loudly instead.
     if (shaped?.data?.repository == null) {
-      console.error(
+      printCliErr(
         `list-unresolved-threads: repository ${owner}/${repo} could not be read — refusing to report zero threads`,
       );
       return 1;
     }
     if (shaped.data.repository.pullRequest == null) {
-      console.error(
+      printCliErr(
         `list-unresolved-threads: PR #${pr} does not exist in ${owner}/${repo} — refusing to report zero threads.`,
       );
-      console.error(
-        "Check the number, and check that $GH_REPO / `gh repo set-default` agree with",
-        "the repository the PR actually lives in.",
+      printCliErr(
+        "Check the number, and check that $GH_REPO / `gh repo set-default` agree with the repository the PR actually lives in.",
       );
       return 1;
     }
@@ -387,43 +404,34 @@ async function main(): Promise<number> {
       const historyOnly = botsOnly && !startedByBot;
       if (historyOnly && !includeResolved) continue;
       const codeScanning = await codeScanningOf(t, owner, repo, pr, readAlerts);
-      process.stdout.write(
-        `${JSON.stringify({
+      const comments =
+        trusted === null
+          ? t.comments.nodes
+          : await verifyGitHubComments(
+              t.comments.nodes,
+              trusted,
+              (c) => c.author != null,
+            );
+      writeCliStdout(
+        `${formatThreadLine({
           threadId: historyOnly ? null : t.id,
-          redacted: historyOnly || undefined,
-          // Whether the OPENING comment (never redacted; not a reply-capable
-          // handle) is CONFIRMED human-authored (`__typename === 'User'`) —
-          // a consumer deciding whether a policy scoped to human-started
-          // threads (e.g. `--leave-open`'s marker exemption) legitimately
-          // applies needs this independent of `--bots-only`'s own filtering,
-          // which only decides stream INCLUSION. Deliberately fail-closed
-          // toward `false` — an absent comment, a `null` author, or a
-          // missing/malformed `__typename` all read as "not confirmed human",
-          // never as bot-started's own lenient inverse (see
-          // `confirmedHumanStarted`'s own definition above).
-          confirmedHumanStarted,
-          startedByBot,
+          url: historyOnly ? null : (t.comments.nodes[0]?.url ?? null),
+          isResolved: t.isResolved !== false,
           path: t.path,
           line: t.line,
           startLine: t.startLine,
           diffSide: t.diffSide,
           startDiffSide: t.startDiffSide,
-          isResolved: t.isResolved !== false,
           isOutdated: t.isOutdated,
-          url: historyOnly ? null : (t.comments.nodes[0]?.url ?? null),
           commentsTruncated: t.comments.pageInfo.hasNextPage,
+          comments,
+          historyOnly,
+          confirmedHumanStarted,
+          startedByBot,
+          resolvedSummary,
+          rawBodies,
           codeScanning,
-          comments: t.comments.nodes.map((c) => ({
-            author: c.author?.login ?? null,
-            authorAssociation: c.authorAssociation ?? null,
-            // A BODY can carry a reply-capable id too: cross-linking a review
-            // comment embeds `#discussion_r<id>`, which the REST replies
-            // endpoint accepts, so nulling the url fields alone still left a
-            // usable handle in the text. Scrub the id and keep the sentence
-            // readable — the reversal check reads prose, never permalinks.
-            body: historyOnly ? redactReplyIds(c.body) : (c.body ?? null),
-            url: historyOnly ? null : (c.url ?? null),
-          })),
+          redactBody: redactReplyIds,
         })}\n`,
       );
     }
@@ -431,4 +439,5 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (import.meta.main) runMain("list-unresolved-threads", main);
+if (import.meta.main)
+  runMain("list-unresolved-threads", () => executeListUnresolvedThreads());

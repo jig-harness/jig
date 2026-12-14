@@ -1,8 +1,3 @@
-// `TRUSTED_ASSOCIATIONS` lives on the CLI module, not `lib/`, the same import
-// `reconcile-replied-threads.ts` already makes for the identical reason: one
-// set, so this reader and that one cannot disagree about who counts as
-// trusted.
-import { TRUSTED_ASSOCIATIONS } from "../../summary-findings.ts";
 import { isTransparentFollowUp } from "../bot-confirmation.ts";
 import {
   hasLeaveOpenMarker,
@@ -29,7 +24,7 @@ import type { UnresolvedThread } from "./evidence.ts";
  * reused rather than re-derived: `hasLeaveOpenMarker` plus a qualifying
  * outcome that is not `accepted` (the marker never legitimately appears on
  * an accepted reply — see that script's own comment) from a
- * `TRUSTED_ASSOCIATIONS` author, scanning comments most-recent-first so a
+ * verified repository writer, scanning comments most-recent-first so a
  * later non-qualifying reply cannot hide an earlier qualifying one.
  *
  * A thread whose comments are truncated (past GitHub's 100-comment cap) is
@@ -44,7 +39,7 @@ import type { UnresolvedThread } from "./evidence.ts";
  * ONLY when it carries `NO_OUTCOME_MARKER` (`lib/outcome.ts`), which
  * `reply-to-thread.ts` appends itself whenever `--no-outcome` is passed.
  * `qualifyingOutcome(body) === null` alone is NOT sufficient — that is also
- * true of a trusted OWNER/MEMBER/COLLABORATOR posting arbitrary prose straight
+ * true of a repository writer posting arbitrary prose straight
  * on GitHub ("I agree, please fix this"), which never passes through
  * `reply-to-thread.ts` and so can never carry the marker; treating that as a
  * settled clarification silently dropped a genuine finding recurrence from the
@@ -64,9 +59,9 @@ import type { UnresolvedThread } from "./evidence.ts";
  * (see two paragraphs up). A single-comment thread is therefore always an
  * opening finding, whatever its shape: reading it as a left-open marker
  * candidate misclassifies a fresh, live human finding — one an interactive
- * run's OWNER/MEMBER/COLLABORATOR author can post directly, with no reply
+ * run's repository writer can post directly, with no reply
  * preceding it — as an already-settled clarification the instant it happens to
- * come from a trusted association, which permanently blinds
+ * come from a verified writer, which permanently blinds
  * `structuralEscalationDue` to every fresh human finding on that file.
  * `comments.length < 2` is therefore refused before either check below ever
  * reads `comments[0]` as a candidate.
@@ -82,7 +77,7 @@ import type { UnresolvedThread } from "./evidence.ts";
 /**
  * A comment array element is untrusted input (parsed JSON off an external
  * enumerator) and must be shape- checked before any property read — a
- * `null`/non-object element would otherwise throw reading `.authorAssociation`
+ * `null`/non-object element would otherwise throw reading `.authorRepositoryWriter`
  * below and take the whole evaluation down with it. ONE guard, used at both
  * read sites in this function, rather than a per-call-site check that only one
  * of them remembers to make.
@@ -96,11 +91,9 @@ export function asCommentRecord(v: unknown): Record<string, unknown> | null {
 /** Only a trusted, marked clarification pauses a confirmed human thread. */
 function isClarification(comment: Record<string, unknown> | null): boolean {
   if (comment === null) return false;
-  const assoc = comment.authorAssociation;
   const body = typeof comment.body === "string" ? comment.body : "";
   return (
-    typeof assoc === "string" &&
-    TRUSTED_ASSOCIATIONS.has(assoc) &&
+    comment.authorRepositoryWriter === true &&
     hasNoOutcomeMarker(body) &&
     qualifyingOutcome(body) === null
   );
@@ -128,8 +121,7 @@ function hasLeftOpenDisposition(comments: unknown[]): boolean {
   for (let i = comments.length - 1; i >= 1; i--) {
     const c = asCommentRecord(comments[i]);
     if (c === null) continue;
-    const assoc = c.authorAssociation;
-    if (typeof assoc !== "string" || !TRUSTED_ASSOCIATIONS.has(assoc)) continue;
+    if (c.authorRepositoryWriter !== true) continue;
     const body = typeof c.body === "string" ? c.body : "";
     const candidate = qualifyingOutcome(body);
     if (candidate === null) continue;

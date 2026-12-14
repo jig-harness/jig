@@ -1,0 +1,267 @@
+/**
+ * The capacity report's reads of the dispatcher's own records: its launch
+ * records and account startup rows (the state database, opened read-only)
+ * and its tick receipts' account weights. A record that does not read
+ * whole is left out and reported with its cause (`capacity-unread.ts`),
+ * never counted as part of what it says: a launch whose exit or sessions
+ * column is torn or holds a time or session that does not read, a startup row whose history does not read, a receipt
+ * without a readable start time or whose account weights are not a list of
+ * weights with a name and a reason.
+ */
+import { join } from "node:path";
+import type { AccountTelemetry } from "../../shared/capacity/snapshot.ts";
+import { isMapping } from "../../shared/config-layers.ts";
+import { attempt, ok } from "../../shared/outcome.ts";
+import { isoFromMs, parseMs } from "../../shared/time.ts";
+import { receiptOrWhy, receiptPathsSince } from "../receipts.ts";
+import type {
+  CapacityWindow,
+  LaunchFacts,
+  TickWeights,
+} from "./capacity-core.ts";
+import type { UnreadLog } from "./capacity-unread.ts";
+import type { MachineAccount } from "./machine-config.ts";
+import { readOnlyStateDb } from "./state.ts";
+
+const DAY_MS = 86_400_000;
+/** How far before the window a launch with no recorded end may have started and still count as running into it. */
+const LOOKBACK_MS = 2 * DAY_MS;
+
+const ACTIONS = new Set(["pickup", "rearm", "followup", "steward", "takeover"]);
+
+function storedMs(value: unknown): number | null {
+  const ms = typeof value === "string" ? parseMs(value) : Number.NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** A column's JSON: `null` for an empty column, `undefined` for one that does not read. */
+function column(text: string | null): unknown {
+  if (text === null) return null;
+  const parsed = attempt("unreadable", "not JSON", () => JSON.parse(text));
+  return parsed.ok ? parsed.value : undefined;
+}
+
+interface LaunchRow {
+  id: string;
+  record: string;
+  exit: string | null;
+  result_at: string | null;
+  sessions: string | null;
+}
+
+/** A sessions column's ids, lower case; `null` when the column is not a list of entries that each name a session. */
+function roundSessions(value: unknown): string[] | null {
+  if (value === null) return [];
+  if (!Array.isArray(value)) return null;
+  const ids: string[] = [];
+  for (const r of value) {
+    if (!isMapping(r) || typeof r.session !== "string") return null;
+    ids.push(r.session.toLowerCase());
+  }
+  return ids;
+}
+
+/** Whether a field that is present does not hold a time; absent is no fault. */
+function badTime(value: unknown): boolean {
+  return value !== undefined && value !== null && storedMs(value) === null;
+}
+
+function badSession(value: unknown): boolean {
+  return value !== undefined && value !== null && typeof value !== "string";
+}
+
+/** The launch's end and sessions from its record, exit and sessions columns, or why they do not read. */
+function endAndSessions(
+  row: LaunchRow,
+  record: Record<string, unknown>,
+): Pick<LaunchFacts, "endedMs" | "sessions"> | string {
+  const exit = column(row.exit);
+  if (exit !== null && !isMapping(exit)) return "its exit does not read";
+  if (exit !== null && storedMs(exit.at) === null)
+    return "its exit has no time that reads";
+  if (badTime(record.endedAt) || badTime(row.result_at))
+    return "its end time does not read";
+  const rounds = roundSessions(column(row.sessions));
+  if (rounds === null) return "its round sessions do not read";
+  const sessions = new Set(rounds);
+  for (const id of [record.sessionId, exit?.session]) {
+    if (badSession(id)) return "its session id does not read";
+    if (typeof id === "string") sessions.add(id.toLowerCase());
+  }
+  return {
+    endedMs:
+      storedMs(record.endedAt) ?? storedMs(exit?.at) ?? storedMs(row.result_at),
+    sessions: [...sessions],
+  };
+}
+
+/** A stored launch under its account's report name, or why it does not read. */
+function launchOf(
+  row: LaunchRow,
+  names: ReadonlyMap<string, string>,
+): LaunchFacts | string {
+  const record = column(row.record);
+  if (!isMapping(record)) return "its record does not read";
+  const createdMs = storedMs(record.createdAt);
+  const { action, account } = record;
+  if (createdMs === null || typeof action !== "string" || !ACTIONS.has(action))
+    return "its record has no start time or stage";
+  if (typeof account !== "string") return "its record names no account";
+  const rest = endAndSessions(row, record);
+  if (typeof rest === "string") return rest;
+  return {
+    action: action as LaunchFacts["action"],
+    account: names.get(account) ?? account,
+    createdMs,
+    ...rest,
+  };
+}
+
+/**
+ * The launches that may overlap the window: those started in it or shortly
+ * before, and any earlier one with an end recorded in it. A column that is
+ * not JSON gives no time, never a failed query.
+ */
+const LAUNCHES = `SELECT id, record, exit, result_at, sessions FROM launches
+  WHERE created_at < ?2 AND (
+    created_at >= ?1 OR result_at >= ?3
+    OR CASE WHEN json_valid(record) THEN json_extract(record, '$.endedAt') END >= ?3
+    OR CASE WHEN json_valid(exit) THEN json_extract(exit, '$.at') END >= ?3
+  )`;
+
+interface StartupRow {
+  problem: string | null;
+  since: string | null;
+  working_at: string | null;
+  death_history: string;
+}
+
+/** An account's startup state; `null` when its death history does not read. */
+function startupOf(row: StartupRow): AccountTelemetry["startup"] | null {
+  const history = column(row.death_history);
+  if (!Array.isArray(history)) return null;
+  const since = storedMs(row.since);
+  return {
+    problem:
+      row.problem === "sign-in" || row.problem === "breaker"
+        ? row.problem
+        : null,
+    since: since === null ? null : isoFromMs(since),
+    quickDeaths: history.filter(
+      (d) =>
+        isMapping(d) &&
+        typeof d.at === "string" &&
+        (row.working_at === null || d.at > row.working_at),
+    ).length,
+  };
+}
+
+/** The launches and startup rows the state database holds; none when there is no database yet. */
+export function readState(
+  root: string,
+  window: CapacityWindow,
+  accounts: readonly MachineAccount[],
+  names: ReadonlyMap<string, string>,
+  unread: UnreadLog,
+) {
+  const opened = readOnlyStateDb(root);
+  if (!opened.ok) return opened;
+  const startup = new Map<string, AccountTelemetry["startup"]>();
+  if (opened.value === null)
+    return ok({ launches: [] as LaunchFacts[], startup });
+  const { db } = opened.value;
+  const where = join(root, "state.sqlite");
+  try {
+    return attempt("unreadable", "the state database did not read", () => {
+      // Times are stored in one ISO form, so a text comparison selects by time.
+      const rows = db
+        .query(LAUNCHES)
+        .all(
+          isoFromMs(window.sinceMs - LOOKBACK_MS),
+          isoFromMs(window.untilMs),
+          isoFromMs(window.sinceMs),
+        ) as LaunchRow[];
+      const launches: LaunchFacts[] = [];
+      for (const row of rows) {
+        const launch = launchOf(row, names);
+        if (typeof launch === "string")
+          unread.add("launchRecords", where, `launch ${row.id}: ${launch}`);
+        else launches.push(launch);
+      }
+      const read = db.query(
+        "SELECT problem, since, working_at, death_history FROM account_startup WHERE vendor = ? AND config_dir = ?",
+      );
+      for (const account of accounts) {
+        const row = read.get(
+          account.vendor,
+          account.configDir,
+        ) as StartupRow | null;
+        if (row === null) continue;
+        const state = startupOf(row);
+        const name = names.get(account.name) as string;
+        if (state === null)
+          unread.add(
+            "startupRows",
+            where,
+            `account ${name}: its startup history does not read`,
+          );
+        else startup.set(name, state);
+      }
+      return { launches, startup };
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** A receipt's account weights, or why they do not read. */
+function weightsOf(
+  value: unknown,
+  names: ReadonlyMap<string, string>,
+): TickWeights["weights"] | string {
+  if (!Array.isArray(value)) return "its account weights are not a list";
+  const weights: TickWeights["weights"] = [];
+  for (const w of value) {
+    if (
+      !isMapping(w) ||
+      typeof w.account !== "string" ||
+      typeof w.reason !== "string"
+    )
+      return "an account weight has no account or reason";
+    const configured = typeof w.configured === "number" ? w.configured : null;
+    weights.push({
+      account: names.get(w.account) ?? w.account,
+      configured,
+      reason: w.reason,
+    });
+  }
+  return weights;
+}
+
+/** The account weights of every receipt of a tick that started in the window. */
+export function readTicks(
+  root: string,
+  window: CapacityWindow,
+  names: ReadonlyMap<string, string>,
+  unread: UnreadLog,
+): TickWeights[] {
+  const ticks: TickWeights[] = [];
+  for (const path of receiptPathsSince(window.sinceMs, root)) {
+    const receipt = receiptOrWhy(path);
+    if (typeof receipt === "string") {
+      unread.add("receipts", path, receipt);
+      continue;
+    }
+    const started = storedMs(receipt.startedAt);
+    if (started === null) {
+      unread.add("receipts", path, "its start time does not read");
+      continue;
+    }
+    if (started < window.sinceMs || started >= window.untilMs) continue;
+    if (receipt.accountWeights === undefined) continue;
+    const weights = weightsOf(receipt.accountWeights, names);
+    if (typeof weights === "string") unread.add("receipts", path, weights);
+    else ticks.push({ weights });
+  }
+  return ticks;
+}

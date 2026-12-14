@@ -5,9 +5,10 @@ import type {
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { sessionKind, type SessionKind } from "./view.ts";
 
-const QUEUED = {
+const QUEUED: Record<QueueGroup, string> = {
   starts: "Awaiting follow-up",
   held: "Awaiting follow-up",
+  "followup-held": "Follow-up held",
   reported: "Follow-up not scheduled",
   never: "Follow-up blocked",
 };

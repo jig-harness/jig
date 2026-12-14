@@ -48,7 +48,7 @@ import {
   requestByNumber,
   requests,
   requestsForCommit,
-  worktreeActivity,
+  verifiedWorktreeActivity,
 } from "./worktree-git.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { VerifiedFiles } from "../verified-files.ts";
@@ -593,9 +593,10 @@ async function historyEvidence(
   const holders = await holderOf(path);
   facts.held = holders.held;
   if (holders.held === null) facts.heldUnknown = holders.unknown;
-  const idle = worktreeActivity(path, identity.admin);
+  const idle = await verifiedWorktreeActivity(path, identity.admin);
   if (!idle.ok) return idle;
-  facts.idleMs = idle.value;
+  facts.idleMs = idle.value.idleMs;
+  facts.emptyHeadReflog = idle.value.emptyHeadReflog;
   return ok(undefined);
 }
 /** A `changed` failure when the tree's commit or branch moved while it was proved. */

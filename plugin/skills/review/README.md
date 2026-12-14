@@ -41,6 +41,17 @@ promoted to blocking on measured precision. Each seed lens ships with eval
 fixtures in [`lenses/fixtures/`](lenses/fixtures/): a diff it must flag and
 one it must stay quiet on, run live before the lens ships.
 
+On a host that configures [`jig worker`](../../README.md#running-isolated-workers)
+roles, the lens reviewers and a plan's design reviewer run as one parallel
+read-only worker run instead of the session's own subagents: the role
+`review` for routine reviews, whatever model the review's routing
+resolved, and `review-high-risk` for high-risk ones, which stay with the
+session unless the host configures that role on the model the review
+resolved. A role
+the host does not have or refuses sends the review back to its own
+reviewers, and the summary says which way each pass ran
+([references/worker.md](references/worker.md)).
+
 A configured validation plan runs through Bun's portable shell. A command
 that explicitly requires another shell still requires that shell to be
 installed. Jig's own review workflow does not require it.

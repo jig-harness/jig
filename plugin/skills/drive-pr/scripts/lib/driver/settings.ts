@@ -333,6 +333,8 @@ export type RepairDispatch =
       code: number;
       /** The pass was killed at its deadline. */
       timedOut: boolean;
+      /** The deadline kill could not be witnessed: the driver's locks were dropped, a descendant may still run. */
+      unwitnessed?: boolean;
       providerWall?: import("../quota/types.ts").QuotaBlock | null;
       /** Account identity captured immediately before this repair pass spawned. */
       providerIdentity?: import("../identity.ts").AccountIdentity;

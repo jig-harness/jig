@@ -11,7 +11,7 @@
  *                   that holds it (the lens step's lenses.json)>,
  *     "skipped_by": "--quick",   // instead of selection, when no lens ran:
  *                                // --quick, --tier=1, --tier=2 or --skip-t3
- *     "runner": "subagents" | "command" | "same-session",
+ *     "runner": "subagents" | "worker" | "command" | "same-session",
  *     "findings": [<finding>, ...],                  // what the lenses returned
  *     "semantic": "APPROVED" | "REJECTED" | "NONE",  // Tier 3's other reviews
  *     "tier1": "PASSED" | "BLOCKED",                 // optional: with tier2, adds the verdict
@@ -23,6 +23,7 @@
  * prints the same as one object. Exit 0; 2 when the input is malformed or a
  * finding names a lens that did not run.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { readFileSync } from "node:fs";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { isRecord } from "../../../shared/guards.ts";
@@ -162,7 +163,11 @@ function outcomeOf(input: Record<string, unknown>): LensOutcome {
   const runner =
     input.runner === undefined
       ? "subagents"
-      : oneOf(input.runner, ["subagents", "command", "same-session"], "runner");
+      : oneOf(
+          input.runner,
+          ["subagents", "worker", "command", "same-session"],
+          "runner",
+        );
   return {
     skippedBy,
     lenses,
@@ -247,11 +252,15 @@ async function main(): Promise<number> {
   const args = process.argv.slice(2);
   const path = args.find((arg) => !arg.startsWith("--"));
   const json = args.includes("--json");
-  if (path === undefined || args.length !== (json ? 2 : 1)) fail(2, USAGE);
+  // `formatJson` reads `--pretty` from argv; this only accepts it.
+  const flags = args.filter((arg) => arg.startsWith("--"));
+  if (
+    path === undefined ||
+    flags.some((flag) => flag !== "--json" && flag !== "--pretty")
+  )
+    fail(2, USAGE);
   const summary = summarize(readInput(path));
-  process.stdout.write(
-    json ? `${JSON.stringify(summary, null, 2)}\n` : renderText(summary),
-  );
+  process.stdout.write(json ? `${formatJson(summary)}\n` : renderText(summary));
   return 0;
 }
 

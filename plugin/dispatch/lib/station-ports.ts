@@ -6,6 +6,7 @@
  * | Step | Checks first | Does |
  * | --- | --- | --- |
  * | run a follow-up again | the `followup` stage is on; no hold label; the earliest trusted marker is still the one the need names, this host's tick's, not marked done; no session holds the pull request | deletes that marker, so a later tick starts the follow-up again |
+ * | start a follow-up despite a workspace's unreportable terminals | the `followup` stage is on; no hold label; no trusted marker carries an end | records the waiver for that pull request and workspace, so a later tick reads its unreportable terminals as settled and starts the follow-up under its usual checks |
  * | record a follow-up done | the same | marks that marker done where it stands, as a follow-up run by hand leaves it |
  * | release a pickup's claim | the `pickup` stage is on; the tracker reads; no session holds the item; the line knows of no open pull request that carries it | moves the item to the first state a pickup starts from |
  * | continue a whole-batch question | the `pickup` stage is on; the tracker reads; the item is the anchor of the ended batch's question that names no member, and an open pull request or its `pr_open` state carries it; a member is left that the pass never claimed, the record still holds, no session holds and the tracker reads unclaimed (no later pickup took it) | releases those members in the launch record, leaving the anchor claimed, for the next pickup of one of them to be handed the answer |
@@ -13,6 +14,8 @@
  * | re-arm a drive | the `rearm` stage is on; the dispatch labels are on; no hold label | adds the rearm label, a person's command the tick then carries out |
  * | clear a launch record | it is pending and its launch cannot be retried, or its state is unknown with every process judged, none running, no session joined to its target and no account wall resting on it | removes it, as `jig dispatch clear` does |
  */
+import { verifyGitHubListing } from "../../shared/trusted-authors.ts";
+import { checkedCoordinationListing } from "./tick-comments.ts";
 import {
   CANONICAL_STATES,
   type CanonicalState,
@@ -34,6 +37,7 @@ import { listCommentsKept } from "../../shared/records/comment-pages.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { stateRoot } from "../receipts.ts";
 import { readMarkers } from "./followup-marker.ts";
+import { recordTerminalWaiver } from "./followup-waivers.ts";
 import { openPullRequest, pullRequestLabels } from "./forge.ts";
 import { holding } from "./holding.ts";
 import { commandLabel, hasCommand } from "./labels.ts";
@@ -86,6 +90,7 @@ export interface StationInputs {
   shared: SharedContext;
   login: string | null;
   tracker: Tracker | null;
+  trackerView?: import("./sources/served-reads.ts").ServedView | undefined;
   issueRepository: string | null;
   links: WorkLinks | null | undefined;
   sessions: () => Promise<SessionsReport>;
@@ -93,6 +98,8 @@ export interface StationInputs {
   bound?: TickBound | undefined;
   /** What every repository's release re-runs spend together; made when the first is asked for, the tick's `bound` when it has a deadline. */
   rerunBound?: (() => TickBound | undefined) | undefined;
+  /** The prefix of the repository's release tags; a release recorded by its bare version is read on the forge as the prefixed tag. */
+  tagPrefix?: string | undefined;
 }
 
 /** Why a stage the step belongs to is off; `null` when it is on. */
@@ -206,6 +213,43 @@ async function rerunFollowup(
         `deleted marker comment ${marker}; a later tick starts the follow-up of PR #${pr} again`,
       )
     : released;
+}
+
+/** The checks a waiver of a follow-up's unreportable terminals makes before it is recorded: the stage is on and no hold label stands. */
+async function startFollowup(
+  inputs: StationInputs,
+  pr: number,
+  workspace: string,
+  by: string,
+): Promise<Outcome<string, "refused">> {
+  const fault = stageOff(inputs, "followup") ?? (await heldBy(inputs, pr));
+  if (fault !== null) return refused(fault);
+  const claims = await inputs.shared.records.list(
+    { repo: inputs.repo.slug, pr },
+    "followup",
+  );
+  if (!claims.ok)
+    return refused(
+      `the follow-up markers of PR #${pr} do not read: ${claims.failure.reason}`,
+    );
+  if (
+    claims.value.some(
+      (c) => c.trusted && c.says.ok && c.says.value.end !== null,
+    )
+  )
+    return refused(`the follow-up of PR #${pr} has ended already`);
+  const recorded = recordTerminalWaiver(
+    inputs.repo.slug,
+    pr,
+    workspace,
+    by,
+    inputs.root,
+  );
+  return recorded.ok
+    ? ok(
+        `settled the terminals in ${workspace} for the follow-up of PR #${pr}; a later tick starts it under its usual checks`,
+      )
+    : refused(recorded.failure.reason);
 }
 
 async function doneFollowup(
@@ -460,11 +504,33 @@ function carriedRefusal(
   return failed("carried", reason);
 }
 
+/** Why a Release offer for an unrecorded claim is no longer safe to apply. */
+function changedUnrecordedClaim(
+  item: string,
+  current: Issue,
+  verifiedAt: string | null,
+): string | null {
+  if (verifiedAt === null || current.updatedAt === verifiedAt) return null;
+  return `${item} changed since the line verified the unrecorded claim`;
+}
+
+/** What a successful release did, whether the item was already unclaimed. */
+function releasedPickupMessage(
+  item: string,
+  state: string,
+  unclaimed: boolean,
+): string {
+  if (unclaimed)
+    return `${item} was not claimed; released its ended launch record, so a later tick picks it up afresh`;
+  return `moved ${item} to ${state}; a later tick picks it up afresh`;
+}
+
 async function releasePickup(
   inputs: StationInputs,
   item: string,
   recordId: string | null,
   keep: (anchor: CarriedAnchor) => void,
+  unrecordedClaimAt: string | null,
 ): Promise<Outcome<string, "refused" | "carried">> {
   const ready = pickupTracker(inputs);
   if (!ready.ok) return ready;
@@ -477,6 +543,8 @@ async function releasePickup(
   const read = await readItem(inputs, tracker, item);
   if (!read.ok) return read;
   const current = read.value;
+  const changed = changedUnrecordedClaim(item, current, unrecordedClaimAt);
+  if (changed !== null) return refused(changed);
   const carried = carriedRefusal(
     inputs,
     { tracker, issue: current },
@@ -492,11 +560,7 @@ async function releasePickup(
   const unreleased =
     recordId === null ? null : releaseRecord(inputs, item, recordId);
   if (unreleased !== null) return refused(`${item} is free, but ${unreleased}`);
-  return ok(
-    unclaimed
-      ? `${item} was not claimed; released its ended launch record, so a later tick picks it up afresh`
-      : `moved ${item} to ${state}; a later tick picks it up afresh`,
-  );
+  return ok(releasedPickupMessage(item, state, unclaimed));
 }
 
 /** The anchor `item` of launch record `id`'s whole-batch question read afresh, carried; why not. */
@@ -705,7 +769,15 @@ async function rearmDrive(
     return refused(`PR #${pr} already carries ${label}`);
   const comments = await listCommentsKept(target, { timeoutSec: 60 });
   if (!comments.ok) return refused(comments.failure.reason);
-  const { canonical } = snapshotFromListing(comments.value, inputs.login);
+  const verified = checkedCoordinationListing(
+    slug,
+    pr,
+    await verifyGitHubListing(slug, comments.value, inputs.login, {
+      timeoutSec: 10,
+    }),
+  );
+  if (!verified.ok) return refused(verified.failure.reason);
+  const { canonical } = snapshotFromListing(verified.value, inputs.login);
   if (
     canonical?.parsed.kind !== "ledger" ||
     !rearmableStop(canonical.parsed.ledger)
@@ -795,9 +867,16 @@ export function stationPorts(inputs: StationInputs): StationPorts {
         { repo, number },
         { timeoutSec: 60 },
       );
-      return listed.ok ? ok(conversationOf(listed.value)) : listed;
+      return listed.ok
+        ? ok(
+            conversationOf(
+              await verifyGitHubListing(repo, listed.value, inputs.login),
+            ),
+          )
+        : listed;
     },
-    trackerComments: (item) => readTrackerAnswers(inputs.tracker, item, self),
+    trackerComments: (item) =>
+      readTrackerAnswers(inputs.tracker, item, self, inputs.trackerView),
     rerunReleaseGates: (tag) => {
       const off = inputs.enabled.has("notify")
         ? null
@@ -808,6 +887,7 @@ export function stationPorts(inputs: StationInputs): StationPorts {
             tag,
             inputs.root,
             inputs.rerunBound?.() ?? inputs.bound,
+            inputs.tagPrefix ?? "",
           )
         : Promise.resolve(refused(off));
     },
@@ -815,9 +895,15 @@ export function stationPorts(inputs: StationInputs): StationPorts {
       recordReleasesTaken(inputs.repo.slug, tags, decision, inputs.root),
     rerunFollowup: (pr, marker) => rerunFollowup(inputs, pr, marker),
     doneFollowup: (pr, marker) => doneFollowup(inputs, pr, marker),
-    releasePickup: (item, record = null) =>
-      releasePickup(inputs, item, record, (anchor) =>
-        anchors.set(`${item} ${record}`, anchor),
+    startFollowup: (pr, workspace, by) =>
+      startFollowup(inputs, pr, workspace, by),
+    releasePickup: (item, record = null, unrecordedClaimAt = null) =>
+      releasePickup(
+        inputs,
+        item,
+        record,
+        (anchor) => anchors.set(`${item} ${record}`, anchor),
+        unrecordedClaimAt,
       ),
     continueBatch: (item, record) => {
       const kept = anchors.get(`${item} ${record}`);

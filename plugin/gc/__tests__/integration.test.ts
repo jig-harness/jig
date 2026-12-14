@@ -22,6 +22,7 @@ import { dump } from "../../shared/yaml.ts";
 import type { Receipt } from "../types.ts";
 
 const script = resolve(import.meta.dir, "../../jig.ts");
+
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "gc-integration-"));
   const repo = join(root, "repo");
@@ -38,6 +39,9 @@ function setup() {
     JIG_GC_HEAVY_LOCK: undefined,
     RESOURCE_LOCK_BYPASS: "1",
     DRIVE_PR_STATE_DIR: undefined,
+    CLAUDE_CONFIG_DIR: undefined,
+    CLAUDE_CODE_PLUGIN_CACHE_DIR: undefined,
+    CODEX_HOME: undefined,
   };
   const command = (args: string[]) => {
     const result = Bun.spawnSync(args, {
@@ -285,8 +289,8 @@ test("install from a linked worktree registers the primary checkout and resolves
   expectSpawnExit(result, 0);
   const preview = result.stdout.toString();
   const primary = realpathSync(f.repo);
-  expect(preview).toContain(`path: ${primary}`);
-  expect(preview).toContain(`- ${join(dirname(primary), "worktrees")}`);
+  expect(preview).toContain(primary);
+  expect(preview).toContain(join(dirname(primary), "worktrees"));
   expect(preview).not.toContain(`path: ${linked}`);
 });
 test("a primary checkout whose path holds a newline is read whole", async () => {
@@ -394,7 +398,7 @@ test("install replaces and uninstall removes an entry naming a linked worktree",
   expectSpawnExit(install, 0);
   const preview = install.stdout.toString();
   expect(preview).toContain(`Replacing the entry for ${linked}`);
-  expect(preview).toContain(`path: ${realpathSync(f.repo)}`);
+  expect(preview).toContain(realpathSync(f.repo));
   expect(preview).not.toContain(`path: ${linked}`);
   const uninstall = run(f, ["install", "--repo", linked, "--uninstall"]);
   expectSpawnExit(uninstall, 0);
@@ -423,9 +427,8 @@ test("an entry spelling the clone through a symbolic link is the same clone", ()
   expectSpawnExit(install, 0);
   const preview = install.stdout.toString();
   expect(preview).toContain(`Replacing the entry for ${alias}`);
-  expect(preview.split("\n").filter((line) => /\bpath: /.test(line))).toEqual([
-    expect.stringContaining(`path: ${realpathSync(f.repo)}`),
-  ]);
+  expect(preview).toContain(realpathSync(f.repo));
+  expect(preview.match(/- path: /g)).toHaveLength(1);
 });
 test("machine-wide uninstall identifies no clone, so it runs from any directory", () => {
   const f = setup();
@@ -669,6 +672,7 @@ if (${JSON.stringify(name)} === "crontab") {
     // The job waits for the lock, and bounds its run, as configured at install.
     expect(content).toMatch(/LOCK_TIMEOUT(<\/key><string>|=)60\b/);
     expect(existsSync(join(launcher, "launcher.ts"))).toBe(true);
+    expect(existsSync(join(launcher, "released-copy.ts"))).toBe(true);
     expect(existsSync(join(launcher, "bunfig.toml"))).toBe(true);
     if (variant !== "cron") expect(existsSync(loaded)).toBe(true);
     const removed = run(
@@ -828,6 +832,7 @@ test.skipIf(
   const launcher = join(f.user, ".local/state/jig/gc/launcher");
   mkdirSync(launcher, { recursive: true });
   previous[join(launcher, "launcher.ts")] = "previous launcher\n";
+  previous[join(launcher, "released-copy.ts")] = "previous check\n";
   previous[join(launcher, "bunfig.toml")] = "previous bunfig\n";
   for (const [path, text] of Object.entries(previous))
     writeFileSync(path, text);

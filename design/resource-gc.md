@@ -284,7 +284,8 @@ keeps covered worktrees. It stays in force until both the Git and
 workspace-registry backends can meet the recovery contract below.
 
 **Move the directory before retiring its registration.** Both backends
-would use the same recovery transaction. After the remove hook and final
+would use the same [recovery
+transaction](../GLOSSARY.md#recovery-transaction). After the remove hook and final
 admission checks succeed, the transaction records an intent and atomically
 renames the entire directory into a private, persistent recovery location
 on the same filesystem, outside any collection root. Keep the worktree
@@ -299,7 +300,8 @@ The backend must reserve the original path and the registration before
 the final checks. The reservation must prevent a new checkout or workspace
 from taking the path until retirement and writer shutdown are settled.
 A rename also changes
-where absolute paths resolve. Use an enforced writer boundary that
+where absolute paths resolve. Use an enforced [writer
+boundary](../GLOSSARY.md#writer-boundary) that
 prevents an old writer from creating a second tree at the original path.
 A lock honored only by Jig cannot fence an unmanaged writer with access
 to the parent directory. The boundary must survive a collector crash and

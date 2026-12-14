@@ -151,6 +151,11 @@ describe("the dispatcher's framings", () => {
         failedRearm: null,
       }),
       frameStationDecision({ kind: "launch", target: "#1", record: "r" }),
+      frameStationDecision({
+        kind: "followup-terminals",
+        pr: 1,
+        workspace: "w",
+      }),
     ];
     expect(framed.map((f): string => f.key).sort()).toEqual(
       Object.keys(STATION_KEYS).sort(),

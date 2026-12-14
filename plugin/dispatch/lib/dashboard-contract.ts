@@ -136,11 +136,14 @@ export type NeedCause =
   | "low-quota"
   | "calls-failing"
   | "probe-floor"
-  | "state-storage";
+  | "state-storage"
+  | "dispatch-local-settings";
 
 /** One thing the line waits on a person for. */
 export interface LineNeed {
   cause: NeedCause;
+  /** Set when the need requires urgent human attention (for example a shared account nearing or hitting its quota limit). */
+  urgent?: true;
   /** What the person does about it (`shared/acts.ts`). Absent from a line written before it was kept; a reader then derives it the same way. */
   act?: NeedAct;
   /** The stage it is about. */
@@ -175,6 +178,10 @@ export interface LineNeed {
   covers?: string[];
   /** For a drive a launch nobody can show running holds: when the hold began, later of the launch and the stop. */
   heldSince?: string | null;
+  /** The enrolled host that reported this fact (present on hub-sourced views). */
+  host?: string;
+  /** The reporting host's display name. */
+  hostName?: string;
 }
 
 /** A person hid this need. Older snapshots can read the note alone. */
@@ -187,6 +194,8 @@ export interface LineAnsweredHold {
     import("../../shared/decision-card.ts").ShownAnswer,
     "author" | "at" | "note"
   >;
+  host?: string;
+  hostName?: string;
 }
 
 /** An account's wall as the newest tick read it. */
@@ -197,23 +206,28 @@ export interface LineWall {
   source: string;
 }
 
-/** One usage window of a plan that reports them (OpenCode Go), as last read. */
+/** One usage window of a plan or subscription that reports them, as last read. */
 export interface LineUsageWindow {
-  /** `rolling` (five hours), `weekly` or `monthly`. */
+  /** `short` (Codex <=24h), `rolling` (five hours), `weekly` or `monthly`. */
   name: string;
-  /** `rate-limited` once the window is spent. */
+  /** `ok`, `reserved` (at or above declared reserve), `rate-limited` once the window is spent, or `reset` after the stored window ends. */
   status: string;
-  percent: number;
+  /** Null when the cached utilization expired. */
+  percent: number | null;
   resetsAt: string;
+  /** Declared free-percent reserve for this window, when configured. */
+  reserve?: number;
 }
 
-/** An account's usage windows as last read before a launch on it (`usage-windows.ts`). */
+/** An account's usage windows as last read (`usage-windows.ts`, `codex-usage.ts`). */
 export interface LineUsage {
   /** When the windows were read; `null` when no read has succeeded. */
   readAt: string | null;
   windows: LineUsageWindow[];
-  /** The last read, when it failed: the launch went ahead and nothing was parked. */
+  /** The last read, when it failed or could not be read. */
   failure: { at: string; code: string; reason: string } | null;
+  /** Set when usage telemetry could not be read for this account. */
+  unread?: string;
 }
 
 /** One account on this machine. */
@@ -228,6 +242,12 @@ export interface LineAccount {
   held: number;
   /** The launching stages it serves, when the machine file narrows them (`accounts[].stages`); absent, every one. */
   stages?: string[];
+  /** The pickup complexity tiers it serves, when the machine file narrows them (`accounts[].tiers`); absent, every one. */
+  tiers?: string[];
+  /** Outside consumers declared as sharing this account (`accounts[].outside_consumers`); absent when unshared. */
+  outsideConsumers?: string[];
+  /** Declared free-percent reserve per usage window (`accounts[].reserve`); absent when none. */
+  reserve?: Record<string, number>;
   wall: LineWall | null;
   /** A launch ended on this account's wall and the wall was never recorded: no launch is admitted until a person clears that record. */
   wallUnrecorded: boolean;
@@ -314,6 +334,8 @@ export interface LineSession {
   drifting: string | null;
   /** Set when the session has waited past `blocked_after`: the tick's reason, verbatim. */
   waiting: string | null;
+  host?: string;
+  hostName?: string;
 }
 
 /** One piece of work in flight a pickup waits on for its overlap (`overlap-reasons.ts`). */
@@ -351,10 +373,17 @@ export type QueueSource =
 /**
  * What will happen to a queued target, which is how the page orders them:
  * `starts` when a tick finds a free slot; `held` behind a serialized leader or
- * a person's label; `reported` and not started, whatever waiting; `never`
- * refused by a check it will fail again.
+ * a person's label; `followup-held`, a merged pull request whose follow-up a
+ * person's hold label stands down until a person releases it; `reported` and
+ * not started, whatever waiting; `never` refused by a check it will fail
+ * again.
  */
-export type QueueGroup = "starts" | "held" | "reported" | "never";
+export type QueueGroup =
+  | "starts"
+  | "held"
+  | "followup-held"
+  | "reported"
+  | "never";
 
 export interface LineQueued {
   source: QueueSource;
@@ -386,6 +415,8 @@ export interface LineQueued {
   overlap?: OverlapReason;
   /** For a pickup whose footprint is unknown or derived from labels alone: the note beside its rank (`footprint unknown: …`), whether or not it waits. */
   footprint?: string;
+  host?: string;
+  hostName?: string;
 }
 
 /** What stopped the newest tick that tried to open a repository, in parts (`LineRepo.refusal`). */
@@ -398,11 +429,15 @@ export interface LineRefusal {
 export interface LineRepo {
   /** `null` when the forge could not say which repository the path is. */
   slug: string | null;
+  /** The repository's visual icon as a bounded base64 SVG or PNG `data:` URI; absent when the repository has none. */
+  icon?: string;
   /** The slug this path last had, kept while reports find none, so a repeated failure still recovers it. On an entry that read nothing and kept an earlier part, the slug that part is under, whatever slug the newest attempt found. */
   lastSlug?: string;
   path: string;
   /** The stages the machine file enables for it. */
   stages: string[];
+  /** The resolved repository pickup policy and where each value came from. */
+  prioritiesStartPolicy?: import("../../shared/priorities/start-policy.ts").StartPolicy;
   /** Its configured tracker (`issue_tracker.adapter`: `github`, `linear`, `jira`, …; GitHub when the configuration names none); `null` when its tracker configuration does not read; absent from a line written before it was kept, and when the tick could not open the repository. */
   tracker?: { adapter: string; repository?: string } | null;
   /** Why nothing could be dispatched for it at the newest tick that tried; `null` when it was read. Beside an earlier tick's `runId` when that tick's part of the line was kept because this one could not identify the repository. */
@@ -417,12 +452,21 @@ export interface LineRepo {
    * whole.
    */
   refusal?: LineRefusal;
-  /** The records that did not read at the newest tick. */
-  failedReads: Array<{ record: string; source: string; detail: string }>;
+  /** The records that did not read at the newest tick; `shadow` marks one a delegated merge policy in shadow mode recorded, as the merging stage would have. */
+  failedReads: Array<{
+    record: string;
+    source: string;
+    detail: string;
+    shadow?: true;
+    /** A shadow's read about one pull request: its number. */
+    pr?: number;
+  }>;
   /** Reads that could hide a waiting card, with the affected targets. */
   waitingUnread?: string[];
   /** What each record's read said about what this repository has, such as no pickups. */
   notes: string[];
+  /** What its delegated merge policy, in shadow mode, decided at the newest tick: each candidate's refusal, or the merge it would have sent. A read the shadow failed stays in `failedReads`, marked `shadow`. Absent when the shadow decided nothing. */
+  shadowMerges?: Array<{ detail: string; pr?: number }>;
   /** Why the board read did not place its converged pull requests at the newest tick; `null` when it did, absent when it did not run. */
   boardUnread?: string | null;
   /** Cards beyond the line's per-repository bound; absent before Ready was read. */
@@ -443,6 +487,8 @@ export interface LineRepo {
    * with one), and `reason` says what was missing (`no Linear key configured`).
    */
   trackerKept?: { readAt: string | null; runId?: string; reason: string };
+  host?: string;
+  hostName?: string;
 }
 
 /**
@@ -490,6 +536,8 @@ export interface LineReady {
   unblocks: number[];
   /** When it converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
+  host?: string;
+  hostName?: string;
 }
 
 /** One repository's turn in a recent tick. */
@@ -584,10 +632,57 @@ export interface LineLoad {
   holds: LineLoadHold[];
 }
 
+/** One enrolled host as the hub reports it on a multi-host dashboard. */
+export interface LineHost {
+  host: string;
+  name: string;
+  incarnation: string | null;
+  version: string | null;
+  repositories: string[];
+  lastReportAt: string | null;
+  health: "green" | "stale";
+}
+
+/** The hub's health summary, shown beside its enrolled hosts on a hub-sourced dashboard. */
+export interface HubHealth {
+  at: string;
+  class: "green" | "degraded" | "stale" | "red";
+  jobs: Array<{
+    job: string;
+    class: string;
+    lastRunAt: string | null;
+    consecutiveFailures: number;
+  }>;
+  feeds: Array<{
+    feed: string;
+    ageMs: number | null;
+    class: "green" | "stale";
+  }>;
+  thresholds: Array<{
+    signal: string;
+    class: "green" | "degraded" | "red";
+    value: number | null;
+    detail: string;
+  }>;
+  sinks: Array<{
+    sink: string;
+    set: boolean;
+    class: "green" | "degraded";
+    lastCode: string | null;
+  }>;
+  changes: {
+    held: Record<string, number>;
+    wakeups: number;
+    cursorsExpired: number;
+  };
+}
+
 /** The line as one tick found it. */
 export interface LineSnapshot {
   /** Sources of live machine settings used by this tick. */
   localSources?: Record<string, string>;
+  /** Effective values of the settings listed in localSources. */
+  localValues?: Record<string, unknown>;
   /** Where the priorities enforcement setting came from, when the local file supplied it. */
   prioritiesEnforceReason?: string;
   version: 1;
@@ -636,6 +731,10 @@ export interface LineSnapshot {
   parks?: LinePark[];
   /** The resolution receipts the tick has written to the outcome log, by park occurrence, while a ledger it read still lists them. */
   ingested?: string[];
+  /** Enrolled hosts feeding this multi-host view (present when sourced from a hub). */
+  hosts?: LineHost[];
+  /** The hub's own health report (present when sourced from a hub). */
+  hubHealth?: HubHealth;
 }
 
 /** Who settled a need that left the line: a person, the tick (a rule of the line), the steward (a record the tick applied), or no one (its facts changed). */
@@ -673,6 +772,8 @@ export interface LineSettled {
   answer: string | null;
   /** The answer's occurrence (its comment link and the time it was counted from, or the park's digest and time): what makes entries one answer. */
   occurrence?: string | null;
+  host?: string;
+  hostName?: string;
 }
 
 /** A claimed item an open pull request carries, as the tick read it (`carried-pr.ts`). */
@@ -686,6 +787,8 @@ export interface LineCarried {
   drive: "driving" | "converged" | "parked" | "stopped" | "unplaced";
   /** The tick's reason, verbatim. */
   why: string;
+  host?: string;
+  hostName?: string;
 }
 
 /** `GET /state`. */

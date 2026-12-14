@@ -55,6 +55,31 @@ so moves that are harmless alone collide here.
 - **Install only with `bun install`**: another package manager writes its own
   lockfile beside `bun.lock` and installs versions the gates and CI do not
   test.
+- **Never edit an installed dependency**: on Linux `bun install` hardlinks
+  every installed file from Bun's global cache (each worktree's file is the
+  same file on disk as the cache's, not a copy), so one in-place edit under
+  `node_modules` changes that dependency in every worktree on the machine.
+  The install's `postinstall` step (a script the package manager runs after
+  each install; `scripts/protect-installed-dependencies.ts`) therefore makes
+  each shared file read-only. It covers the root install; `website/` has its
+  own install, which it does not cover.
+  `scripts/vendored-sources.ts` holds the vendored copies to the published
+  bytes (`.config/vendored-sources.yaml`). Change a dependency's behaviour by
+  bumping it in `package.json` and `bun.lock`, or with a patch committed to
+  the repository: `bun patch <package>` makes a private copy, which may keep
+  a read-only mode; only after `bun patch` (never before it: until then the
+  files are still shared with the cache), `chmod -R u+w node_modules/<package>`
+  lets you edit that copy, and `bun patch --commit <package>` records the patch. A
+  check that reports a modified installed dependency (one that does not match
+  its published bytes) is answered by reinstalling it from a clean cache
+  (remove this worktree's `node_modules` and reinstall with Bun from a clean
+  source), never by
+  refreshing a vendored copy from it; other worktrees holding the same
+  modified file report it the same way and reinstall too. A vendored copy
+  that is stale against an installed dependency that verifies, or that was
+  just reinstalled, is refreshed with its regenerate command as usual. A CI
+  install with scripts off skips the read-only step; those checkouts are not
+  shared.
 - **Suite runs admitted by the machine's load**: `bun run test`, and so
   `bun run gates`, runs the suite under the machine-wide resource lock
   ([M12](modules/M12-parallel-agent-ergonomics/README.md)'s
@@ -497,9 +522,16 @@ nightly reports it stale; add one only for a test that already fails on
 platform because the platform lacks what it needs is skipped through the
 shared skip helpers (`lib/test-helpers/windows-skip.ts`) instead. A test's
 name is bun's: its file from the repository root and its `describe` titles
-and its own joined by ` > `; a hook failing outside a test is `(unnamed)`.
+and its own joined by ` > `; a hook failing outside a test is `(unnamed)`,
+recorded with the text its failure message holds
+(`{ name: "(unnamed)", failure: "EBUSY: resource busy or locked" }`), so it
+excuses hook failures in that scope whose message contains the recorded text.
 `bun run gates` fails on an entry whose test can no longer be found
-(`scripts/check-nightly-baseline.ts`).
+(`scripts/check-nightly-baseline.ts`): the name must be a test's chain of
+`describe`, `test` or `it` titles as the test file or a file it imports
+declares them. The gate reads the source without running it, so a computed
+title or a shared helper nothing calls can keep an entry; the nightly reports
+such an entry as stale once its file's results no longer name it.
 
 ### Where Jig's gates fall short
 
@@ -521,6 +553,7 @@ meet a rule:
 | `check-licences`, `check-changelog`, `check-audit-fit`, `change-areas --check`, `review-risk --check`, `check-workflow-safety` | Findings name no rule and are not annotated in CI | Their messages already name the file and the fix in prose; moving them to the shared format is open work |
 | `check-instruction-paths` | Findings name no rule or fix | It reports through M2's referenced-paths check, whose output format belongs to M2 |
 | `check-schedules-declared` | Findings name no rule and no file or line, and are not annotated in CI | It reports through M11's heartbeat check (`UNDECLARED <id> …`), whose output format belongs to M11 |
+| `check-hub-telemetry` | Findings name no rule and are not annotated in CI | It reports through M11's no-dark-instruments, event-schema and heartbeat checks, whose output formats belong to M11 |
 | The ratchet (`bun run quality`) | A missing merge base passes locally, reported as skipped | So the pre-push hook works in a shallow clone; CI, the authority, exits 2 |
 | Unused code (`bun run deadcode`, fallow) | Entry points are declared by folder pattern in `.fallowrc.jsonc` (the scripts, tools, skill scripts and reference gates folders) rather than file by file | Those folders hold the scripts a hook, CI, a skill or a reader runs by path; listing each from its invocation is open work |
 
@@ -722,18 +755,30 @@ work as part of the plugin:
   `lib/`. The module's README links them in the skill, and the skill's
   README links back ([modules/AGENTS.md](modules/AGENTS.md#the-module-contract)).
   A template gets its line in [NOTICE](NOTICE), and `cp NOTICE plugin/`.
-- **Paths:** reach your own files as `${CLAUDE_SKILL_DIR}/…` in `SKILL.md`, and
-  explain the placeholder once for other tools, as
+- **Paths and runtime-specific fallbacks:** reach your own files as
+  `${CLAUDE_SKILL_DIR}/…` in `SKILL.md` (and explain `CLAUDE_PLUGIN_ROOT` as
+  the installed plugin's absolute root directory when named), stating in a
+  paragraph before the commands that Claude Code fills it in and that in any
+  other harness—or when `SKILL.md` is read directly—the agent replaces it with
+  the absolute path of the directory containing that `SKILL.md`, as
   [resolve-review-comments](plugin/skills/resolve-review-comments/SKILL.md#paths-and-working-directory)
-  does. Reference files are not substituted; write `<skill-dir>/…` there.
-  Never write a path into the consumer repository such as
-  `.claude/skills/<name>/…` for your own files.
-  `scripts/check-skill-runtime-forms.ts` fails a page that uses the variable
-  without that explanation, a path under it that does not exist once the
-  directory is filled in by hand, a mention of `AskUserQuestion` with no
-  plain-text numbered fallback and default beside it, and a hand-over to the
-  review arbiter that does not say the calling session rules where there are
-  no subagents ([plugin/AGENTS.md](plugin/AGENTS.md#rules)).
+  does. Reference files are not substituted; write `<skill-dir>/…` there and
+  say which directory it names. Every path written under the variable must
+  exist once substituted, and never point into a consumer repository
+  (`.claude/skills/<name>/…`). Any paragraph that names `AskUserQuestion` also
+  names its fallback: a plain-text numbered question (one numbered line per
+  option, recommended first and marked as the default where there is one,
+  reply `default` takes it, turn ending until answered; with nobody there,
+  stop and state the question). Any page that hands a contested finding to
+  `jig:review-arbiter` says that where the harness has no subagents the
+  calling session rules with the same rubric, following
+  `plugin/agents/review-arbiter.md`. `scripts/check-skill-runtime-forms.ts` enforces
+  these three forms across every `SKILL.md` and reference body (not READMEs,
+  templates, fixtures, tests or frontmatter). A host-injected tool (such as a
+  workspace app's MCP server) is always optional, never a dependency; slash
+  commands for sibling skills (`/jig:<name>`) need no inline fallback beside
+  them ([plugin/README.md](plugin/README.md) documents cross-harness
+  invocation).
 - **Working directory:** scripts run with the consumer repository as the
   working directory and must not depend on being run from the skill directory.
 - **Commands:** skill instructions use single-line `bun` invocations with
@@ -778,12 +823,14 @@ work as part of the plugin:
   in [ADR-0008](docs/adr/ADR-0008-windows-cancellation-uses-captured-process-identities.md)
   when changing process launch, cancellation or the evidence that a
   cancellation completed.
-- **Description:** keep the frontmatter `description` (and an agent's) at 512
-  characters or fewer; 1,024 is the hard limit. Every repository that installs
-  the plugin pays for it in every session, so
+- **Description:** keep the frontmatter `description` (and an agent's) at 250
+  characters or fewer (`1,024` is the specification's hard limit). Every
+  repository that installs the plugin pays for it in every session and shares
+  Claude Code's 8,000-character listing with its own skills, so (listed descriptions consume session context; the per-description cap applies to every skill, listed or not)
   [scripts/check-context-budget.ts](scripts/check-context-budget.ts) fails
-  `bun run gates` and CI past 512, and checks the plugin's whole skill listing
-  against its budget ([M0](modules/M0-instruction-architecture/reference/context-budget/README.md)).
+  `bun run gates` and CI past 250 characters per description or 5,500
+  characters for Jig's combined listing, plugin plus Jig-local `.claude/skills` but not consumer skills (reserving 2,500 characters for
+  consumers; [M0](modules/M0-instruction-architecture/reference/context-budget/README.md)).
 - **Authoring:** write the description, references and discovery controls as
   [plugin/AGENTS.md § Authoring a skill](plugin/AGENTS.md#authoring-a-skill)
   says; `bun run quality` fails a change that adds to any skill file's count
@@ -834,6 +881,45 @@ manifests and marketplaces, copies the whole `plugin/` directory outside this
 repository the way a plugin cache holds it, checks that every import resolves
 inside that copy, and runs the scripts from it against a scratch consumer
 repository.
+
+### Plugin runtime and launcher contract
+
+The `jig` command's components (`plugin/gc/`, `plugin/dispatch/`, `plugin/hub/`)
+each implement `plugin/runtime/component.ts` and are registered in
+`plugin/jig.ts`, beside commands with no job to install (`ask/`, `send/`,
+`budget/`, each a `CommandComponent`); the lifecycle verbs
+(`plugin/runtime/verbs.ts`) reach them only through that interface, and shared
+scheduler and launcher code lives in `plugin/runtime/`.
+
+Installed jobs and the `jig` command execute copies of
+`plugin/runtime/launcher.ts` (and `plugin/runtime/released-copy.ts`, which
+imports only `node:` modules, listed with the launcher in `LAUNCHER_FILES`)
+that earlier releases wrote, so the following cross-release contracts keep
+their place and meaning:
+
+- `plugin/jig.ts`, `plugin/gc/bunfig.toml`, and the job command lines
+  (`gc --scheduled`, `dispatch --apply`).
+- `jig upgrade --jobs-only --json` and its `jobs` list (the old release's
+  `jig upgrade` invokes the new release's copy); a job is rewritten only from
+  what `plugin/runtime/installed-job.ts` reads back from the form `jobFiles`
+  writes—change one, change the other.
+- Before `gc --scheduled` and `dispatch --apply`, each launcher copy runs the
+  installed copy's
+  `jig upgrade --scheduled [--claude-program=<path>] [--codex-program=<path>]`
+  and passes the last line it prints—one JSON object with `outcome`, `detail`
+  and `at` (`plugin/runtime/upgrade-record.ts`), at most 8 KiB—to the job in
+  `JIG_SCHEDULED_UPGRADE`, replacing a longer or malformed line with a short
+  `failed` line. A failed upgrade never stops the job by itself, whereas a
+  copy that is not a released one does (checked before the upgrade and again
+  before the job).
+- The upgrade is skipped when `JIG_LAUNCHER_ROLE` is set (set by the `jig`
+  command script and a woken tick), and `jig upgrade --jobs-only` reads
+  `JIG_UPGRADE_SCHEDULED=1` as a timer's refresh.
+- A `dispatch` job reads its starter from `JIG_STARTED_BY` (`timer`, or the
+  launcher's role unless already set; the wake waiter sets the requesters of
+  the requests it takes, `wake` for one that names none; the local loop sets
+  `local`), which the tick records on its receipt (`timer` as `sweep`) and on
+  each launch record.
 
 ## Releasing the plugin
 

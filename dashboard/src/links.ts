@@ -30,7 +30,7 @@ export interface Forges {
   links: Map<string, LineLinks>;
 }
 
-const PULL_URL = /^(.*\/)([^/]+\/[^/]+)\/pull\/\d+$/;
+const PULL_URL = /^(https?:\/\/.*\/)([^/]+\/[^/]+)\/pull\/\d+$/i;
 
 interface Linked {
   repo: string;

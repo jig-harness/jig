@@ -6,6 +6,8 @@
  * Usage:
  *   bun followup.ts facts <PR>
  *   bun followup.ts arms [--pr <n>] [--json]
+ *   bun followup.ts item <issue.json>... [--pr <n>]
+ *   bun followup.ts references [--pr <n>]
  *   bun followup.ts record <arm> <owed|not-owed|pending|unread> --evidence <text> [--item <ref>]... [--pr <n>]
  *   bun followup.ts check <arm> [--pr <n>]
  *   bun followup.ts instructions <arm> [--pr <n>]
@@ -21,6 +23,14 @@
  * - `arms` lists the arms the run settles: the core arms minus
  *   `followup.off`, with the repository's own (`followup.arms`) before the
  *   next step, and the ones it skips with why.
+ * - `item` plans where each merged item ends (`lib/item-status.ts`): the
+ *   state the tracker arm moves it to, and whether the out-of-tree arm files
+ *   the owed steps as items of their own or the item stays open as their
+ *   home. It takes `get_issue.ts`'s JSON for every item the merge closes.
+ * - `references` prints the items the merge names without closing them
+ *   (JSON): each one it contributes to, with the comment naming the merge
+ *   or the reason an archived Linear issue gets no comment, and each
+ *   whose link is ambiguous, left for a person. None is moved.
  * - `record` writes one arm's verdict with its evidence; empty evidence is
  *   refused.
  * - `check` runs a repository arm's check command, as the integration
@@ -50,13 +60,17 @@
  * `guard` otherwise exits as `jig dispatch marker check` did: 1 the forge
  * could not be read, 2 the marker is missing or not trusted, 3 an earlier
  * marker holds the follow-up. `deploy-run` exits 1 when the forge could not
- * be read and 5 when it refused for its rate limit.
+ * be read and 5 when it refused for its rate limit. `references` preserves
+ * tracker failure exits, including 10 for a missing Linear reference.
  */
+import { formatJson } from "../../../shared/json-out.ts";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { fail, isDigits, runMain } from "../../../shared/cli.ts";
+import { fail, failFrom, isDigits, runMain } from "../../../shared/cli.ts";
 import {
   consumerRoot,
+  layeredConfig,
   remoteName,
   siblingSkill,
 } from "../../../shared/consumer.ts";
@@ -126,6 +140,22 @@ import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
 import { renderSettled, settle } from "./lib/settle.ts";
 import {
+  type ArchiveReferenceError,
+  type ArchiveReferenceCheck,
+  issueOf,
+  referencedItems,
+  withItemPlans,
+} from "./lib/item-status.ts";
+import {
+  clearArchiveReferenceEvidence,
+  readArchiveReferences,
+} from "./lib/archive-reference-read.ts";
+import { parsePostMerge } from "../../do-item/scripts/lib/post-merge.ts";
+import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
+import { failureExit } from "../../do-item/scripts/tracker.ts";
+import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
+
+import {
   shellArgv,
   validationPlanCommand,
 } from "../../drive-pr/scripts/lib/overlay.ts";
@@ -133,6 +163,8 @@ import {
 const USAGE = [
   "usage: followup.ts facts <PR>",
   "       followup.ts arms [--pr <n>] [--json]",
+  "       followup.ts item <issue.json>... [--pr <n>]",
+  "       followup.ts references [--pr <n>]",
   "       followup.ts record <arm> <owed|not-owed|pending|unread> --evidence <text> [--item <ref>]... [--pr <n>]",
   "       followup.ts check <arm> [--pr <n>]",
   "       followup.ts instructions <arm> [--pr <n>]",
@@ -145,9 +177,8 @@ const USAGE = [
 
 /** How long a local git call may take. */
 const GIT_TIMEOUT_SEC = 60;
-/** How long a fetch may take. */
 const FETCH_TIMEOUT_SEC = 300;
-/** How long the change-area resolver may take. */
+const REFERENCE_STATUS_TIMEOUT_MS = 60_000;
 const AREAS_TIMEOUT_SEC = 120;
 /** How long `status.ts` may take: it asks the forge about the release run and the tags. */
 const STATUS_TIMEOUT_SEC = 300;
@@ -361,7 +392,7 @@ async function factsCommand(args: string[]): Promise<number> {
   if (!gathered.ok)
     stop(FACTS_EXIT[gathered.failure.code], gathered.failure.reason);
   startRun(dir, gathered.value, planOf(read, gathered.value));
-  console.log(JSON.stringify(gathered.value, null, 2));
+  console.log(formatJson(gathered.value));
   return 0;
 }
 
@@ -434,9 +465,7 @@ async function armsCommand(args: string[]): Promise<number> {
   const { dir, run: first } = loadRun(values.pr);
   const updated = await refreshedRun(dir, first);
   console.log(
-    values.json
-      ? JSON.stringify(updated.arms, null, 2)
-      : armLines(updated).join("\n"),
+    values.json ? formatJson(updated.arms) : armLines(updated).join("\n"),
   );
   return 0;
 }
@@ -465,6 +494,143 @@ async function recordCommand(args: string[]): Promise<number> {
   const recorded = recordVerdict(loaded, arm, verdict, evidence, values.item);
   writeRun(dir, must(recorded, 2));
   console.log(`recorded ${arm}: ${verdict}`);
+  return 0;
+}
+
+async function itemCommand(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: { pr: { type: "string" } },
+    allowPositionals: true,
+    strict: true,
+  });
+  if (positionals.length === 0)
+    usage(
+      "item takes the get_issue.ts JSON file of every item the merge closes",
+    );
+  const issues = positionals.map((path) => {
+    const read = attempt("unreadable", `${path} is not readable JSON`, () =>
+      JSON.parse(readFileSync(path, "utf8")),
+    );
+    return must(issueOf(must(read, 2), path), 2);
+  });
+  // The working tree's layers, as tracker.ts reads them for the transition
+  // this plan feeds; a repository with no configuration file has the defaults.
+  const config = must(
+    attempt("config-invalid", "the tracker configuration", () => {
+      const overlay = layeredConfig().values;
+      return {
+        manualOps: trackerConfigFrom(overlay).labels.manualOps,
+        policy: parsePostMerge(overlay),
+      };
+    }),
+    2,
+  );
+  const { dir, run: loaded } = loadRun(values.pr);
+  const planned = must(
+    withItemPlans(loaded, issues, config.manualOps, config.policy),
+    2,
+  );
+  writeRun(dir, planned.run);
+  console.log(formatJson(planned.plans));
+  return 0;
+}
+
+function saveArchiveReferenceRead(
+  dir: string,
+  run: RunFile,
+  read: ArchiveReferenceCheck,
+): void {
+  const current = must(readRun(dir, run.pr), 2);
+  if (
+    current.startedAt !== run.startedAt ||
+    current.facts.mergeSha !== run.facts.mergeSha
+  )
+    stop(
+      1,
+      "the follow-up restarted during the tracker read. Run references again.",
+    );
+  run.archivedReferences = read.archived;
+  run.archiveReferenceFailures = read.failures;
+  writeRun(dir, {
+    ...current,
+    archivedReferences: read.archived,
+    archiveReferenceFailures: read.failures,
+  });
+}
+
+async function refreshArchiveReferences(
+  dir: string,
+  run: RunFile,
+): Promise<ArchiveReferenceError | null> {
+  clearArchiveReferenceEvidence(dir, run);
+  const settings = await settingsFor(
+    dir,
+    run.facts.remote,
+    run.facts.integrationBranch,
+  );
+  if (
+    run.facts.configOrigin === "integration branch" &&
+    settings.origin !== "integration branch"
+  )
+    stop(
+      1,
+      `the configuration at ${settings.ref} cannot be read, so the archive-reference check does not use working-tree settings`,
+    );
+  const config = trackerConfigFrom(settings.values);
+  if (config.adapter !== "linear") return null;
+  const tracker = openTracker(config);
+  const archiveStatus = tracker.archiveStatus;
+  if (archiveStatus === undefined)
+    stop(
+      2,
+      "the Linear tracker does not provide the bounded archive-status read",
+    );
+  const { read, failure } = await readArchiveReferences(
+    run,
+    archiveStatus,
+    tracker,
+    REFERENCE_STATUS_TIMEOUT_MS,
+  );
+  saveArchiveReferenceRead(dir, run, read);
+  return failure;
+}
+
+async function referencesCommand(args: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args,
+    options: { pr: { type: "string" } },
+    strict: true,
+  });
+  const { dir, run } = loadRun(values.pr);
+  const needsArchiveRead =
+    run.facts.mode === "post-merge" &&
+    run.facts.links?.some((l) => l.kind === "contributes");
+  const readFailure = needsArchiveRead
+    ? await refreshArchiveReferences(dir, run)
+    : null;
+  if (readFailure !== null) {
+    const { code, line } = failureExit(readFailure);
+    console.log(
+      formatJson(
+        referencedItems(
+          run.facts,
+          run.archivedReferences,
+          run.archiveReferenceFailures,
+        ),
+      ),
+    );
+    failFrom(readFailure, code, `followup: ${line}`);
+  }
+  console.log(
+    formatJson(
+      referencedItems(
+        run.facts,
+        run.archivedReferences,
+        run.archiveReferenceFailures,
+      ),
+    ),
+  );
   return 0;
 }
 
@@ -569,7 +735,7 @@ async function checkCommand(args: string[]): Promise<number> {
   const answer = await checkAnswer(dir, loaded, arm, command, read);
   const recorded = must(recordCheck(loaded, id, answer), 2);
   writeRun(dir, recorded);
-  console.log(JSON.stringify({ arm: id, ...recorded.verdicts[id] }, null, 2));
+  console.log(formatJson({ arm: id, ...recorded.verdicts[id] }));
   return 0;
 }
 
@@ -617,9 +783,7 @@ async function settleCommand(args: string[]): Promise<number> {
   });
   const { dir, run: first } = loadRun(values.pr);
   const settled = must(settle(await refreshedRun(dir, first)), 1);
-  console.log(
-    values.json ? JSON.stringify(settled, null, 2) : renderSettled(settled),
-  );
+  console.log(values.json ? formatJson(settled) : renderSettled(settled));
   return 0;
 }
 
@@ -636,9 +800,7 @@ async function authorityCommand(args: string[]): Promise<number> {
     loaded.facts.integrationBranch,
   );
   const table = authorityTable(read.settings.authority);
-  console.log(
-    values.json ? JSON.stringify(table, null, 2) : renderAuthority(table),
-  );
+  console.log(values.json ? formatJson(table) : renderAuthority(table));
   return 0;
 }
 
@@ -693,7 +855,7 @@ async function releaseCommand(args: string[]): Promise<number> {
     }),
   );
   const report = { notesDir, notes: notes.notes, notesRead: notes.error };
-  console.log(JSON.stringify({ ...report, status }, null, 2));
+  console.log(formatJson({ ...report, status }));
   return 0;
 }
 
@@ -792,13 +954,15 @@ async function deployRunCommand(args: string[]): Promise<number> {
   );
   if (!read.ok)
     stop(read.failure.code === "rate-limited" ? 5 : 1, read.failure.reason);
-  console.log(JSON.stringify(read.value, null, 2));
+  console.log(formatJson(read.value));
   return 0;
 }
 
 const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
   facts: factsCommand,
   arms: armsCommand,
+  item: itemCommand,
+  references: referencesCommand,
   record: recordCommand,
   check: checkCommand,
   instructions: instructionsCommand,

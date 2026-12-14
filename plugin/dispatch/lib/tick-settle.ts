@@ -446,18 +446,19 @@ function settleTick(
     delete context.tickSettledExit;
     return scope.key;
   }
-  context.tickSettledExit = receipt.exitStatus;
-  const expectedQuotaWait =
+  if (
     allRefusedExit &&
     receipt.exitStatus === 1 &&
-    onlyPreResetRefusals(receipt, nowMs);
+    onlyPreResetRefusals(receipt, nowMs)
+  ) {
+    receipt.quotaWait = true;
+    return null;
+  }
+  context.tickSettledExit = receipt.exitStatus;
   if (receipt.exitStatus === 0) {
     clearFailure("", scope.key, root);
     quietWakeUps(receipt, scope.key, root, nowMs);
-  } else if (
-    (receipt.exitStatus === 1 || keyless(receipt)) &&
-    !expectedQuotaWait
-  )
+  } else if (receipt.exitStatus === 1 || keyless(receipt))
     recordFailure(
       { repo: "", ...scope, kind: "tick" },
       tickFailure(receipt),
@@ -536,6 +537,12 @@ export function finalizeTickFailure(
   if (options.apply !== true || options.machine == null) return;
   if (context.failuresSettled !== true) return;
   if (context.tickSettledExit === receipt.exitStatus) return;
+  if (
+    receipt.quotaWait === true &&
+    receipt.lineFailed === undefined &&
+    receipt.defect === undefined
+  )
+    return;
   const root = context.apply?.root ?? stateRoot();
   const nowMs = currentMs();
   try {

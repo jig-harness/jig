@@ -61,6 +61,7 @@ else if(a[0]==='pr'&&a[1]==='view'){
  const endpoint=a.find(s=>s.startsWith('repos/')); if(!endpoint)throw new Error('unhandled endpoint '+JSON.stringify(a));
  let data;
  if(endpoint.includes('/pulls/999'))data={state:'open',merged:false,head:{sha:f.head,ref:f.branch},base:{sha:f.head,ref:'main'},draft:true,mergeable:true,mergeable_state:'clean'};
+ else if(endpoint.endsWith('/permission'))data={permission:'write'};
  else if(endpoint.includes('/check-runs'))data={check_runs:[]};
  else if(endpoint.includes('/status'))data={statuses:[]};
  else if(/\\/issues\\/comments\\/\\d+$/.test(endpoint)){const id=Number(endpoint.split('/').pop());const del=value('-X')==='DELETE';const body=del?'':JSON.parse(readFileSync(0,'utf8')).body;f.posted=(f.posted??[]).flatMap(c=>c.id!==id?[c]:del?[]:[{...c,body}]);writeFileSync(file,JSON.stringify(f));data={};}
@@ -178,7 +179,7 @@ function documented(path: string, match: (line: string) => boolean): string {
 
 function expand(command: string, directory: string): string {
   return command.replaceAll(
-    /\$\{CLAUDE_SKILL_DIR\}/g,
+    /\$\{CLAUDE_SKILL_DIR\}|<skill-dir>/g,
     directory.replaceAll("\\", "/"),
   );
 }
@@ -260,7 +261,7 @@ function openDraft(fixture: Fixture): void {
   const { consumer, pickupSkill, shared } = fixture;
   writeFileSync(join(consumer, "body.md"), "Closes SMOKE-999\n");
   const command = expand(
-    documented(join(pickupSkill, "SKILL.md"), (s) =>
+    documented(join(pickupSkill, "references/pr-policy.md"), (s) =>
       s.includes("-- gh pr create"),
     ),
     pickupSkill,
@@ -369,7 +370,7 @@ function driverCommand(fixture: Fixture): { argv: string[]; command: string } {
   const base = (
     expand(
       documented(
-        join(fixture.skill, "SKILL.md"),
+        join(fixture.skill, "references/running.md"),
         (line) =>
           line.includes("/scripts/drive.ts") && line.includes(" -- claude -p "),
       ),
@@ -471,9 +472,10 @@ async function awaitExit(driver: Driver, timeoutMs: number): Promise<void> {
 }
 
 async function stopDriver(fixture: Fixture, driver: Driver): Promise<void> {
-  const example = readFileSync(join(fixture.skill, "SKILL.md"), "utf8").match(
-    /bun "\$\{CLAUDE_SKILL_DIR\}\/scripts\/drives\.ts" --stop <PR>/,
-  )?.[0];
+  const example = readFileSync(
+    join(fixture.skill, "references/states.md"),
+    "utf8",
+  ).match(/bun "<skill-dir>\/scripts\/drives\.ts" --stop <PR>/)?.[0];
   if (!example) throw new Error("documented stop command missing");
   expectSpawnExit(
     bun(

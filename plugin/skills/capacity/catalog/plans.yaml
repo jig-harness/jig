@@ -1,0 +1,291 @@
+# The plan catalog /jig:capacity's simulator starts from: subscription and
+# per-token plans, with what each costs and the constraints its vendor
+# states. No plan here is a default or a recommendation; the simulator only
+# shows what a mix of them would serve.
+#
+# Every price and constraint carries the vendor page it was read from and
+# the day it was read (`source`). A value the page did not state is `null`,
+# and the simulator says it is unknown. Prices change: check the page before
+# a decision, and refresh this file as the skill's SKILL.md says.
+#
+# A machine's own file (~/.jig/capacity-plans.yaml, or --catalog) replaces a
+# plan or a trap with the same id, adds new ones, and says which plan each
+# dispatch account is on (`accounts`).
+#
+# Fields of a plan:
+#   billing        flat (a subscription a month) or per-token
+#   price          a flat plan's price a month for one account
+#   token_prices   a per-token plan's prices per million tokens
+#   tiers          the model tiers it serves: frontier (M0's strategic and
+#                  judgment), mid (execution), mechanical (scout); a model
+#                  outside Jig's model families is served by any plan. These
+#                  are the families of the program the plan runs, as Jig's
+#                  routing maps them; set a narrower list where the plan
+#                  includes fewer models.
+#   weekly_tokens  tokens one account serves a week; vendors state usage
+#                  relative to other plans, not in tokens, so it is null
+#                  until a machine's file or the page sets one
+#   seat_limit_per_person  accounts one person may hold, where the vendor
+#                  states a number
+#   allowance      the usage the vendor states, as written
+#   constraints    vendor terms to read before adding accounts; each is shown
+#                  when the mix holds more than `applies_above` accounts on it
+version: 1
+plans:
+  - id: claude-pro
+    vendor: Anthropic
+    name: Claude Pro
+    billing: flat
+    price:
+      amount: 20
+      currency: USD
+      source: { url: "https://claude.com/pricing", read_on: "2026-12-03" }
+    tiers: [frontier, mid, mechanical]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance:
+      text: "More usage than Free, every 5 hours and every week."
+      source: { url: "https://claude.com/pricing", read_on: "2026-12-03" }
+    constraints:
+      - text: "Fable is paid with usage credits, beyond the plan's price."
+        source: { url: "https://claude.com/pricing", read_on: "2026-12-04" }
+        applies_above: 0
+  - id: claude-max
+    vendor: Anthropic
+    name: Claude Max
+    billing: flat
+    price:
+      amount: 100
+      currency: USD
+      source: { url: "https://claude.com/pricing", read_on: "2026-12-03" }
+    tiers: [frontier, mid, mechanical]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance:
+      text: "5x Pro usage every 5 hours and every week."
+      source: { url: "https://claude.com/pricing", read_on: "2026-12-03" }
+    constraints:
+      - text: "Fable is included up to half your weekly limit."
+        source: { url: "https://claude.com/pricing", read_on: "2026-12-04" }
+        applies_above: 0
+  - id: claude-ultra
+    vendor: Anthropic
+    name: Claude Ultra
+    billing: flat
+    price:
+      amount: 200
+      currency: USD
+      source: { url: "https://claude.com/pricing", read_on: "2026-12-03" }
+    tiers: [frontier, mid, mechanical]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance:
+      text: "10x Pro usage every week; no 5-hour limit for verified accounts."
+      source: { url: "https://claude.com/pricing", read_on: "2026-12-03" }
+    constraints:
+      - text: "Fable is included up to half your weekly limit."
+        source: { url: "https://claude.com/pricing", read_on: "2026-12-04" }
+        applies_above: 0
+  - id: chatgpt-plus
+    vendor: OpenAI
+    name: ChatGPT Plus
+    billing: flat
+    price:
+      amount: 20
+      currency: USD
+      source: { url: "https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus", read_on: "2026-12-03" }
+    tiers: [frontier, mid, mechanical]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance: null
+    constraints:
+      - text: "Go, Free, and Plus plans are designed to be used by individuals."
+        source: { url: "https://chatgpt.com/pricing", read_on: "2026-12-03" }
+        applies_above: 1
+  - id: chatgpt-pro-100
+    vendor: OpenAI
+    name: ChatGPT Pro 100
+    billing: flat
+    price:
+      amount: 100
+      currency: USD
+      source: { url: "https://help.openai.com/en/articles/9793128-what-is-chatgpt-pro", read_on: "2026-12-03" }
+    tiers: [frontier, mid, mechanical]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance:
+      text: "No five-hour limit."
+      source: { url: "https://learn.chatgpt.com/docs/pricing", read_on: "2026-12-03" }
+    constraints:
+      - text: "Sharing account credentials, reselling access and automatically extracting data are prohibited."
+        source: { url: "https://help.openai.com/en/articles/9793128-what-is-chatgpt-pro", read_on: "2026-12-03" }
+        applies_above: 0
+  - id: chatgpt-pro-200
+    vendor: OpenAI
+    name: ChatGPT Pro 200
+    billing: flat
+    price:
+      amount: 200
+      currency: USD
+      source: { url: "https://help.openai.com/en/articles/9793128-what-is-chatgpt-pro", read_on: "2026-12-03" }
+    tiers: [frontier, mid, mechanical]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance:
+      text: "No five-hour limit."
+      source: { url: "https://learn.chatgpt.com/docs/pricing", read_on: "2026-12-03" }
+    constraints:
+      - text: "Sharing account credentials, reselling access and automatically extracting data are prohibited."
+        source: { url: "https://help.openai.com/en/articles/9793128-what-is-chatgpt-pro", read_on: "2026-12-03" }
+        applies_above: 0
+  - id: chatgpt-pro-500
+    vendor: OpenAI
+    name: ChatGPT Pro 500
+    billing: flat
+    price:
+      amount: 500
+      currency: USD
+      source: { url: "https://help.openai.com/en/articles/9793128-what-is-chatgpt-pro", read_on: "2026-12-03" }
+    tiers: [frontier, mid, mechanical]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance:
+      text: "No five-hour limit."
+      source: { url: "https://learn.chatgpt.com/docs/pricing", read_on: "2026-12-03" }
+    constraints:
+      - text: "Sharing account credentials, reselling access and automatically extracting data are prohibited."
+        source: { url: "https://help.openai.com/en/articles/9793128-what-is-chatgpt-pro", read_on: "2026-12-03" }
+        applies_above: 0
+  - id: opencode-go
+    vendor: OpenCode
+    name: Go
+    billing: flat
+    price:
+      amount: 10
+      currency: USD
+      source: { url: "https://opencode.ai/docs/go", read_on: "2026-12-03" }
+    # Claude Haiku is the one model it lists inside Jig's families; its other models (GLM, Kimi, Qwen, DeepSeek, MiniMax) are outside them.
+    tiers: [mechanical]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance:
+      text: "The 5-hour limit is 20% of your monthly allowance; the weekly limit is 50% of your monthly allowance."
+      source: { url: "https://opencode.ai/docs/go", read_on: "2026-12-03" }
+    constraints:
+      - text: "Go and Go Plus cover the member who subscribes and the workspace's API keys."
+        source: { url: "https://opencode.ai/docs/go", read_on: "2026-12-03" }
+        applies_above: 1
+      - text: "The terms forbid using multiple accounts to circumvent usage limits."
+        source: { url: "https://opencode.ai/legal/terms-of-service", read_on: "2026-12-03" }
+        applies_above: 1
+  - id: opencode-go-plus
+    vendor: OpenCode
+    name: Go Plus
+    billing: flat
+    price:
+      amount: 40
+      currency: USD
+      source: { url: "https://opencode.ai/docs/go", read_on: "2026-12-03" }
+    tiers: [mechanical]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance:
+      text: "The 5-hour limit is 20% of your monthly allowance; the weekly limit is 50% of your monthly allowance."
+      source: { url: "https://opencode.ai/docs/go", read_on: "2026-12-03" }
+    constraints:
+      - text: "Go and Go Plus cover the member who subscribes and the workspace's API keys."
+        source: { url: "https://opencode.ai/docs/go", read_on: "2026-12-03" }
+        applies_above: 1
+      - text: "The terms forbid using multiple accounts to circumvent usage limits."
+        source: { url: "https://opencode.ai/legal/terms-of-service", read_on: "2026-12-03" }
+        applies_above: 1
+  - id: zai-glm-coding
+    vendor: Z.ai
+    name: GLM Coding Plan
+    billing: flat
+    # The page says "Starting at just 18 USD per month" without naming each tier's price.
+    price:
+      amount: null
+      currency: USD
+      source: { url: "https://docs.z.ai/devpack/overview", read_on: "2026-12-03" }
+    tiers: []
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance:
+      text: "Credits per week: Lite 10,000, Pro 60,000, Max 140,000; models GLM-5.4, GLM-5.3 and GLM-5.3-Flash."
+      source: { url: "https://docs.z.ai/devpack/overview", read_on: "2026-12-03" }
+    constraints:
+      - text: "Strictly limited to use within officially supported tools and products."
+        source: { url: "https://docs.z.ai/devpack/quick-start", read_on: "2026-12-03" }
+        applies_above: 0
+  - id: melious-glm-5-3
+    vendor: Melious
+    name: GLM 5.3, per token
+    billing: per-token
+    price:
+      amount: null
+      currency: EUR
+      source: null
+    token_prices:
+      uncached: 1
+      cache_write: null
+      cache_read: 0.2
+      output: 3
+      currency: EUR
+      source: { url: "https://melious.ai/pricing", read_on: "2026-12-03" }
+    tiers: []
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance: null
+    constraints: []
+  - id: anthropic-api-opus-5-5
+    vendor: Anthropic
+    name: API, Claude Opus 5.5
+    billing: per-token
+    price:
+      amount: null
+      currency: USD
+      source: null
+    # cache_write is the one-hour cache's price, the cache Claude Code writes.
+    token_prices:
+      uncached: 4
+      cache_write: 8
+      cache_read: 0.2
+      output: 20
+      currency: USD
+      source: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read_on: "2026-12-03" }
+    tiers: [frontier]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance: null
+    constraints: []
+  - id: anthropic-api-sonnet-5-5
+    vendor: Anthropic
+    name: API, Claude Sonnet 5.5
+    billing: per-token
+    price:
+      amount: null
+      currency: USD
+      source: null
+    token_prices:
+      uncached: 2
+      cache_write: 4
+      cache_read: 0.1
+      output: 10
+      currency: USD
+      source: { url: "https://platform.claude.com/docs/en/about-claude/pricing", read_on: "2026-12-03" }
+    tiers: [mid]
+    weekly_tokens: null
+    seat_limit_per_person: null
+    allowance: null
+    constraints: []
+traps:
+  - id: glm-per-token-cache-reads
+    model: "glm-?5\\.3"
+    plans: [melious-glm-5-3]
+    text: "Melious bills GLM 5.3 per token, cache reads included (EUR 0.20 a million). Flat-rate subscriptions that include GLM-5.3 (Z.ai's GLM Coding Plan, OpenCode Go) do not bill per token; compare them for a stage that reads most of its input from the cache."
+    sources:
+      - { url: "https://melious.ai/pricing", read_on: "2026-12-03" }
+      - { url: "https://docs.z.ai/devpack/overview", read_on: "2026-12-03" }
+      - { url: "https://opencode.ai/console/go", read_on: "2026-12-03" }
+accounts: {}

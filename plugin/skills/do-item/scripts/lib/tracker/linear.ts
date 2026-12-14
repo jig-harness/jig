@@ -46,6 +46,7 @@ import {
 } from "./linear-pool.ts";
 import * as lf from "./linear-facets.ts";
 import { linearDependencyState, queueOperations } from "./linear-queue.ts";
+import { parseRelation, relationOperations } from "./linear-relations.ts";
 import { namedState } from "./config-error.ts";
 import { LINEAR_CREATION_QUIET_MS } from "./assignment-window.ts";
 import {
@@ -54,7 +55,6 @@ import {
   type IssueComments,
   type IssueFact,
   type IssuePatch,
-  type IssueRelation,
   type IssueSummary,
   type LabelledIssueState,
   type LedgerIssue,
@@ -67,12 +67,7 @@ import {
   type WindowSpec,
 } from "./port.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
-import {
-  checkPatch,
-  checkPriority,
-  checkRelation,
-  requireTitle,
-} from "./requests.ts";
+import { checkPatch, checkPriority, requireTitle } from "./requests.ts";
 
 export {
   cliTransport,
@@ -85,6 +80,7 @@ export {
 } from "./linear-transport.ts";
 import { LinearApiError, type LinearTransport } from "./linear-transport.ts";
 export { LinearApiError, type LinearTransport };
+import { ARCHIVE_STATUS_QUERY, issueOrNull } from "./linear-issue-read.ts";
 import { isoFromMs, parseMs } from "../../../../../shared/time.ts";
 // ── Shape helpers ──────────────────────────────────────────────────────────
 
@@ -101,15 +97,13 @@ export const pageAll = pager({
 
 // ── Issue pickup ───────────────────────────────────────────────────────────
 
-// Keep the issue/children and ledger requests below 3,000 returned objects:
-// 25 issues with at most 100 labels each, plus their scalar parent records.
 const NESTED = 25;
 const LABELS = "labels(first: 100) { pageInfo { hasNextPage } nodes { name } }";
 
 const issueQuery = (extra: string) => `
 query TrackerIssue($id: String!) {
   issue(id: $id) {
-    id identifier title description url updatedAt priority${extra}
+    id identifier title description url updatedAt archivedAt priority${extra}
     state { name type }
     ${LABELS}
     parent { identifier title }
@@ -134,7 +128,6 @@ function summaryOf(v: unknown, where: string): IssueSummary {
   };
 }
 
-/** Parse one `issue` node of `issueQuery`. */
 export function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
   const n = record(v, "issue");
   const where = `issue ${typeof n.identifier === "string" ? n.identifier : "?"}`;
@@ -158,6 +151,7 @@ export function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
     description: optStr(n.description, `${where}.description`) ?? "",
     url: optStr(n.url, `${where}.url`),
     ...(typeof n.updatedAt === "string" ? { updatedAt: n.updatedAt } : {}),
+    archivedAt: optTimestamp(n.archivedAt, `${where}.archivedAt`),
     state: stateOf(n.state, `${where}.state`),
     labels: labelNames(n.labels, where),
     priority: priorityOf(n.priority, where),
@@ -232,7 +226,6 @@ const FACT_FIELDS = `
   ${parentFragment(PARENT_DEPTH + 1)}
 `;
 
-/** Parse one issue node into an `IssueFact`; fails the read on anything unreadable. */
 export function parseIssueFact(raw: unknown): IssueFact {
   if (!isRecord(raw) || typeof raw.identifier !== "string")
     throw new ShapeError("issue node: missing identifier");
@@ -373,7 +366,6 @@ query TrackerLedgerResources($label: String!, $project: String!, $withProject: B
   }
 }`;
 
-/** Parse one ledger node; a truncated label page is recorded, not fatal. */
 export function parseLedgerNode(raw: unknown): LedgerIssue {
   const n = record(raw, "ledger issue");
   const where = `ledger issue ${typeof n.identifier === "string" ? n.identifier : "?"}`;
@@ -415,7 +407,6 @@ export function parseLedgerNode(raw: unknown): LedgerIssue {
   };
 }
 
-/** What an epic belongs to: its project, its assignee and its labels. */
 function parseEpicPlacement(
   raw: Record<string, unknown>,
   where: string,
@@ -439,7 +430,6 @@ function parseEpicPlacement(
   };
 }
 
-/** One child of a started epic: its state and its last update. */
 function parseChildActivity(
   c: unknown,
   epic: string,
@@ -545,43 +535,10 @@ query TrackerSearch($filter: IssueFilter!, $includeArchived: Boolean!, $after: S
   }
 }`;
 
-const RELATIONS_QUERY = `
-query TrackerRelations($id: String!, $after: String) {
-  issue(id: $id) {
-    relations(first: 100, after: $after) {
-      pageInfo { hasNextPage endCursor }
-      nodes { id type relatedIssue { identifier } }
-    }
-  }
-}`;
-
-const INVERSE_RELATIONS_QUERY = `
-query TrackerInverseRelations($id: String!, $after: String) {
-  issue(id: $id) {
-    inverseRelations(first: 100, after: $after) {
-      pageInfo { hasNextPage endCursor }
-      nodes { id type issue { identifier } }
-    }
-  }
-}`;
-
-const RELATE_MUTATION = `
-mutation TrackerRelate($input: IssueRelationCreateInput!) {
-  issueRelationCreate(input: $input) { success }
-}`;
-
-/**
- * Linear's relation type that records no decision: a relation the tracker
- * suggests by likeness, which the port has no counterpart for.
- */
-const SUGGESTED_RELATION = "similar";
-
-/** A label as Linear lists it, with its id. */
 interface LinearLabel extends TrackerLabel {
   id: string;
 }
 
-/** Parse one label node; a group's own label is marked by `isGroup`. */
 function parseLabel(
   raw: unknown,
   where: string,
@@ -625,38 +582,11 @@ function onlyMatch(
   return record(matches[0], what);
 }
 
-/** The fields of a patch Linear takes as they are. */
 function plainFields(patch: IssuePatch): Record<string, unknown> {
   const input: Record<string, unknown> = {};
   for (const f of ["title", "description", "priority"] as const)
     if (patch[f] !== undefined) input[f] = patch[f];
   return input;
-}
-
-/** One relation node, seen from the issue read; `[]` for a suggestion. */
-function parseRelation(
-  raw: unknown,
-  where: string,
-  other: "relatedIssue" | "issue",
-): IssueRelation[] {
-  const n = record(raw, where);
-  const type = str(n.type, `${where}.type`);
-  const issue = str(
-    record(n[other], `${where}.${other}`).identifier,
-    `${where}.${other}.identifier`,
-  );
-  if (type === SUGGESTED_RELATION) return [];
-  const outgoing = other === "relatedIssue";
-  if (type === "blocks")
-    return [{ type: outgoing ? "blocks" : "blocked_by", issue }];
-  // Linear's `duplicate` marks the relation's `issue` as the duplicate of its
-  // `relatedIssue`.
-  if (type === "duplicate")
-    return [{ type: outgoing ? "duplicate" : "duplicated_by", issue }];
-  if (type === "related") return [{ type, issue }];
-  // A relation this port cannot name could be the one that blocks the issue,
-  // so it fails the read rather than vanishing from it.
-  throw new ShapeError(`${where}: unknown relation type '${type}'`);
 }
 
 function isoRange(w: WindowSpec): { gte: string; lt: string } {
@@ -674,7 +604,6 @@ export interface LinearTrackerOptions {
   files?: LinearFiles; // default: Linear's file store with the environment's key
 }
 
-/** The Linear implementation of the tracker port. */
 export function linearTracker(opts: LinearTrackerOptions): Tracker {
   const { team, states } = opts;
   const transport: LinearTransport = (query, variables, signal) =>
@@ -794,16 +723,12 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     ),
 
     async getIssue(key) {
-      let data: unknown;
-      try {
-        data = await transport(issueQuery(estimates.fields), { id: key });
-      } catch (err) {
-        if (err instanceof LinearApiError && err.notFound) return null;
-        throw err;
-      }
-      const raw = record(data, "data").issue;
-      if (raw === null) return null;
-      const issue = record(raw, `issue ${key}`);
+      const issue = await issueOrNull(
+        transport,
+        issueQuery(estimates.fields),
+        key,
+      );
+      if (issue === null) return null;
       const children = record(issue.children, `issue ${key}.children`);
       if (!complete(children)) {
         // Re-read the connection through the pager, which checks duplicate
@@ -824,6 +749,19 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
         });
       }
       return parseIssue(issue);
+    },
+
+    async archiveStatus(key, signal) {
+      const issue = await issueOrNull(
+        transport,
+        ARCHIVE_STATUS_QUERY,
+        key,
+        signal,
+      );
+      if (issue === null) return null;
+      return {
+        archivedAt: optTimestamp(issue.archivedAt, `issue ${key}.archivedAt`),
+      };
     },
 
     async listComments(key, signal) {
@@ -1273,40 +1211,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       );
     },
 
-    async listRelations(key) {
-      const read = async (
-        query: string,
-        field: "relations" | "inverseRelations",
-        other: "relatedIssue" | "issue",
-      ) =>
-        (
-          await pageAll(
-            transport,
-            query,
-            { id: key },
-            (d) => record(d.issue, `issue ${key}`)[field],
-            `${field} of ${key}`,
-          )
-        ).flatMap((raw, i) =>
-          parseRelation(raw, `${field} of ${key}[${i}]`, other),
-        );
-      return [
-        ...(await read(RELATIONS_QUERY, "relations", "relatedIssue")),
-        ...(await read(INVERSE_RELATIONS_QUERY, "inverseRelations", "issue")),
-      ];
-    },
-
-    async relate(key, type, target, signal) {
-      checkRelation(key, type, target);
-      const issueId = (await issueIdAndTeam(key, signal)).id;
-      const relatedIssueId = (await issueIdAndTeam(target, signal)).id;
-      const input = { issueId, relatedIssueId, type };
-      const data = await transport(RELATE_MUTATION, { input }, signal);
-      assertMutationOk(
-        record(data, "data").issueRelationCreate,
-        `recording that ${key} ${type} ${target}`,
-      );
-    },
+    ...relationOperations({ transport, pageAll, issueId: issueIdAndTeam }),
   };
   return lf.linearFacets(tracker, opts.facets, estimates);
 }

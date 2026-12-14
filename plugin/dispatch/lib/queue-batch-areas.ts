@@ -6,7 +6,7 @@ import {
   areaOfLabel,
   parseAgentRouting,
 } from "../../skills/do-item/scripts/determine_agent.ts";
-import { defaultBranchFile } from "./forge.ts";
+import { type CloneReads, clonedFile } from "./clone-reads.ts";
 import { heldRead, type TickBound } from "./sources/bounded.ts";
 import type { RepoTarget, WantedItem } from "./types.ts";
 
@@ -16,6 +16,7 @@ export async function batchSafePickups(
   items: WantedItem[],
   allowRead = true,
   bound?: TickBound,
+  clone?: CloneReads,
 ): Promise<WantedItem[]> {
   if (!items.some((item) => item.servedPerson !== undefined)) return items;
   const configured = isRecord(values.drive)
@@ -32,7 +33,7 @@ export async function batchSafePickups(
   )
     return refused();
   const read = await heldRead(bound, "the change-area catalog was read", () =>
-    defaultBranchFile(repo, configured),
+    clonedFile(clone, repo, configured),
   );
   if (!read.ok || read.value === null) return refused();
   try {

@@ -12,7 +12,10 @@
  * is timed at the first of them. The table `need_open` holds the needs the log
  * has open and, for each, when it was first absent. A group of releases whose
  * target moved on but still lists an item it did before is the same need
- * (`continues`).
+ * (`continues`). A follow-up need of a repository whose pull requests did not
+ * read this tick is not absent: the line keeps it as it was
+ * (`line-followup-kept.ts`), so it closes only when a tick that reads them no
+ * longer plans it, its follow-up starts or a person answers it.
  *
  * The row's `reason` is the need's cause and the tick's words for it when it
  * opens; when it closes, how it left, as the leave row the same tick wrote

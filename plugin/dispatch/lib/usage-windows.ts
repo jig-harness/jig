@@ -53,6 +53,8 @@ import {
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
 import { providerSignInNeeded } from "./account-startup.ts";
+import { subscriptionLineUsage } from "./codex-usage.ts";
+import { displayUsageWindow } from "./usage-display.ts";
 import type { LineUsage } from "./dashboard-contract.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import {
@@ -77,7 +79,13 @@ const USAGE_TIMEOUT_MS = 10_000;
 /** The account a reading belongs to. */
 type UsageAccount = Pick<
   MachineAccount,
-  "name" | "vendor" | "configDir" | "identity" | "provider"
+  | "name"
+  | "vendor"
+  | "configDir"
+  | "identity"
+  | "provider"
+  | "outsideConsumers"
+  | "reserve"
 >;
 
 /** What the last read of an account found, as kept. */
@@ -396,7 +404,10 @@ export async function usageGate(
 export function lineUsage(
   account: UsageAccount,
   root = stateRoot(),
+  nowMs = currentMs(),
 ): LineUsage | null {
+  if (account.provider === undefined)
+    return subscriptionLineUsage(account, nowMs);
   const reading = readUsageReading(account, root);
   if (reading === null) return null;
   const windows = reading.windows;
@@ -405,13 +416,18 @@ export function lineUsage(
     windows:
       windows === null
         ? []
-        : USAGE_WINDOWS.map((name) => ({ name, ...windows[name] })),
+        : USAGE_WINDOWS.map((name) =>
+            displayUsageWindow({ name, ...windows[name] }, nowMs),
+          ),
     failure: reading.failure,
   };
 }
 
 /** A reading in one line, for `jig budget`; `null` when there is none. */
-export function usageSummary(reading: UsageReading | null): string | null {
+export function usageSummary(
+  reading: UsageReading | null,
+  nowMs = currentMs(),
+): string | null {
   if (reading === null) return null;
   const windows = reading.windows;
   const read =
@@ -419,6 +435,8 @@ export function usageSummary(reading: UsageReading | null): string | null {
       ? "usage windows never read"
       : `usage read ${reading.readAt}: ${USAGE_WINDOWS.map((name) => {
           const window = windows[name];
+          if (parseMs(window.resetsAt) <= nowMs)
+            return `${name} reset (awaiting next read)`;
           const spent = windowCapped(window) ? "spent, " : "";
           return `${name} ${window.percent}% (${spent}resets ${window.resetsAt})`;
         }).join(", ")}`;

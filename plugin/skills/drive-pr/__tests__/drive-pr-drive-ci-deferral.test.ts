@@ -15,7 +15,8 @@ import {
   writeFixture as rawFixture,
   useDrivePrSuite,
 } from "./drive-pr-harness.ts";
-import { PASS_TASK, runDriveIn, state } from "./drive-loop-harness.ts";
+import { PASS_TASK, state } from "./drive-loop-harness.ts";
+import { runDriveIn } from "./scratch-policy.ts";
 
 const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);

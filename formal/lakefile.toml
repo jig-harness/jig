@@ -1,0 +1,11 @@
+name = "jig_formal"
+version = "0.1.0"
+buildDir = "../.context/formal-lake"
+defaultTargets = ["JigFormal", "vectors"]
+
+[[lean_lib]]
+name = "JigFormal"
+
+[[lean_exe]]
+name = "vectors"
+root = "Main"

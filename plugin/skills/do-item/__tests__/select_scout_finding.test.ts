@@ -26,6 +26,7 @@ function finding(
     body: `## Scout Findings (${hash})\n\nsome content`,
     author: "maintainer",
     authorAssociation: "MEMBER",
+    trustedAuthor: true,
     ...extra,
   };
 }
@@ -239,6 +240,7 @@ describe("selectScoutFinding", () => {
         {
           body: "## Scout Findings\n\nno hash in heading",
           authorAssociation: "MEMBER",
+          trustedAuthor: true,
           created_at: fresh,
         },
       ],
@@ -256,6 +258,7 @@ describe("selectScoutFinding", () => {
         {
           body: "## Scout Findings\n\nno hash",
           authorAssociation: "MEMBER",
+          trustedAuthor: true,
           created_at: stale,
         },
       ],
@@ -273,6 +276,7 @@ describe("selectScoutFinding", () => {
         {
           body: "## Scout Findings\n\nno hash, no timestamp",
           authorAssociation: "MEMBER",
+          trustedAuthor: true,
         },
       ],
       "abc1234",
@@ -293,6 +297,7 @@ describe("selectScoutFinding", () => {
           body: "## scout findings (deadbee)",
           created_at: fresh,
           authorAssociation: "OWNER",
+          trustedAuthor: true,
         },
       ],
       "abc1234",
@@ -387,12 +392,14 @@ describe("selectScoutFinding: who wrote the findings", () => {
     expect(r.untrusted).toEqual([0]);
   });
 
-  it("selects a findings comment from an owner, member or collaborator", () => {
-    for (const association of ["OWNER", "MEMBER", "COLLABORATOR"]) {
-      const r = selectScoutFinding([planted(association)], "abc1234", NOW);
-      expect(r.action).toBe("reuse");
-      expect(r.selectedIndex).toBe(0);
-      expect(r.untrusted).toEqual([]);
+  it("requires verified write access for a GitHub member or collaborator", () => {
+    for (const association of ["MEMBER", "COLLABORATOR"]) {
+      const comment = planted(association);
+      expect(selectScoutFinding([comment], "abc1234", NOW).action).toBe("run");
+      const verified = { ...comment, trustedAuthor: true };
+      expect(selectScoutFinding([verified], "abc1234", NOW).action).toBe(
+        "reuse",
+      );
     }
   });
 
@@ -409,6 +416,7 @@ describe("selectScoutFinding: who wrote the findings", () => {
   it("does not let a newer untrusted comment displace a trusted one", () => {
     const trusted = {
       ...planted("MEMBER"),
+      trustedAuthor: true,
       createdAt: new Date(NOW - 5 * HOUR).toISOString(),
     };
     const newer = planted("NONE");
@@ -430,7 +438,10 @@ describe("selectScoutFinding: who wrote the findings", () => {
 
   it("does not let an untrusted comment with no timestamp make a trusted one look doubtful", () => {
     const r = selectScoutFinding(
-      [planted("MEMBER"), { ...planted("NONE"), createdAt: "not-a-date" }],
+      [
+        { ...planted("MEMBER"), trustedAuthor: true },
+        { ...planted("NONE"), createdAt: "not-a-date" },
+      ],
       "abc1234",
       NOW,
     );

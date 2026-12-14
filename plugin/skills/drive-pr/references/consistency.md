@@ -20,7 +20,9 @@ recurring defect. When touching this skill, check:
   terminal-state set in `scripts/lib/status/terminal-states.ts`.
   The [drive end states and exit codes](../../../protocol/drive-exits.md)
   chapter is generated from that table. Its gate checks the held operational
-  restatement in `SKILL.md`, the code's emitters and the dispatcher's reads;
+  restatement in `SKILL.md` and in the references a held phrase moved to
+  with its section (each chapter's held list names the file), the code's
+  emitters and the dispatcher's reads;
   the `__tests__/terminal-states*.test.ts` mutation suites exercise that gate.
   If a change touches a state or timeout, verify its actual consumers and
   documentation.
@@ -36,5 +38,27 @@ recurring defect. When touching this skill, check:
   or script behavior the change touches. If the same file is being edited
   again in the same review cycle, consider whether the state machine should be
   consolidated rather than patched further.
+- **Run the suite from the repository root and check the protocol chapter.**
+  Run `bun test plugin/skills/drive-pr` from the repository root (the root
+  `bunfig.toml` supplies the preloads), never from the plugin cache, and run
+  `bun tools/protocol/generate.ts --check` so the
+  [drive exit chapter](../../../protocol/drive-exits.md), its held operational
+  restatement, the emitters and the dispatcher's reads stay in sync. When a
+  script's behaviour changes, search `SKILL.md` and `references/` for sentences
+  that state the old behaviour in the same edit.
+- **A drive's outbound calls get their deadline from `scripts/lib/proc.ts`**
+  (`ghCall`, or `run` with a `timeoutSec`): an unbounded call is a silent
+  stall, not an error, and nothing upstream can end it.
+- **A once-per-pass step is skipped only under a predicate that makes the
+  skip safe.** "The next pass will run it" holds only when there is a next
+  pass, and every terminal verdict, `CONVERGED` included, ends the drive. A
+  skip gated only on the pass's own flags is therefore a permanent drop: an
+  unreadable liveness probe that skips the replied-thread sweep, followed by
+  a verdict that does not re-arm, lets one failed `gh` call leave threads
+  unresolved. Where no narrower proof of safety exists, end the pass as
+  `INDETERMINATE` (exit `1`) so the caller runs it again. `CONVERGED`'s
+  `--no-count` re-read is a skip this permits: `sweepRanAndFailed` tells a
+  sweep that was never attempted (certifies) from one that was attempted and
+  failed (withholds `CONVERGED`).
 
 All paths are relative to the skill directory.

@@ -1,6 +1,7 @@
 import { seedAcceptedLadder } from "./ladder-verdict-fixture.ts";
 import { createThreadWorktree } from "./thread-worktree-fixture.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
+import { readStateCommandInProcess } from "./state-rows.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 /** Integration tests for reply disposition and crash recovery against a fake forge. */
 
@@ -58,6 +59,18 @@ export function useTriageForge(): void {
     // A fake forge serving the thread read and mutation fixtures.
     const stub = `#!/usr/bin/env bash
 set -euo pipefail
+case "$1 $2" in
+  'api '*/collaborators/*/permission)
+    F="\${TRT_FIXTURES:?fixture dir not set}"
+    login="\${2%/permission}"
+    login="\${login##*/}"
+    jq -nc --arg login "$login" '
+      {permission: (if any(inputs | .. | objects | select(has("authorAssociation"));
+          .author.login == $login and (.authorAssociation as $association | ["MEMBER","COLLABORATOR","OWNER"] | index($association) != null))
+        then "write" else "read" end)}
+    ' "$F"/*.json
+    exit 0 ;;
+esac
 (
   [[ "$1 $2" == 'api graphql' ]] || { echo "unexpected fake gh command: $*" >&2; exit 2; }
   shift 2
@@ -158,6 +171,7 @@ function nodePayload(opts: {
     data: {
       node: {
         isResolved: opts.isResolved ?? false,
+        repository: { nameWithOwner: "example-org/example-repo" },
         comments: {
           pageInfo: {
             hasNextPage: opts.truncated ?? false,
@@ -298,6 +312,8 @@ export function postedBody(fixtureDir: string, n: number): string {
 }
 
 export function heldKeys(stateDir: string): string {
+  const fast = readStateCommandInProcess(stateDir, ["held-keys", "999"]);
+  if (fast !== null) return fast.trim();
   return Bun.spawnSync([process.execPath, DRIVE_STATE, "held-keys", "999"], {
     cwd: scratchWorktree,
     env: { ...scrubbedGitEnv(), DRIVE_PR_STATE_DIR: stateDir },
@@ -307,6 +323,8 @@ export function heldKeys(stateDir: string): string {
 }
 
 export function held(stateDir: string): Array<Record<string, unknown>> {
+  const fast = readStateCommandInProcess(stateDir, ["held", "999"]);
+  if (fast !== null) return JSON.parse(fast);
   const out = Bun.spawnSync([process.execPath, DRIVE_STATE, "held", "999"], {
     cwd: scratchWorktree,
     env: { ...scrubbedGitEnv(), DRIVE_PR_STATE_DIR: stateDir },

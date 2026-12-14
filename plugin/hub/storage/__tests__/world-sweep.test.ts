@@ -21,6 +21,7 @@ import {
 } from "../../core/world-operations.ts";
 import { readWithin, withWorldReadLease } from "../../core/world-read-lease.ts";
 import type { WorldReader } from "../../core/world-reader.ts";
+import { NO_LINEAR_ROWS } from "./linear-stubs.ts";
 import {
   reconciliationHandler,
   SWEEP_JOB,
@@ -99,6 +100,7 @@ test("a repository with hundreds of pulls leaves time for later repositories and
       pending -= 1;
     };
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_unit, input) => {
         reads.push(`${input.partition}/${input.target}`);
         await network();
@@ -179,6 +181,7 @@ test("a chunk blocked only by a held read lease yields without a job failure", a
   try {
     expect((await put(LARGE, [pull("pull:1")])).ok).toBe(true);
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_unit, input) => {
         if (input.kind !== "repo")
           return failed("invalid", "the pull must remain held");
@@ -384,6 +387,7 @@ test("the sweep retries rate-limited pulls and queue pages after reset while oth
       }),
     });
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_unit, input) => {
         const label = `${input.partition}/${input.target}`;
         calls.push(label);
@@ -434,6 +438,50 @@ test("the sweep retries rate-limited pulls and queue pages after reset while oth
     );
     const finished = await job();
     expect(finished.ok && finished.value?.finishedAt).toBe(resetAt);
+  } finally {
+    close();
+  }
+});
+
+test("the sweep reconciles each Linear team's queue inventory, rows inventory, and visible teams", async () => {
+  const { close, context, ports } = fixture();
+  try {
+    const order: string[] = [];
+    const reader: WorldReader = {
+      read: async () => ok({ writes: [], notModified: true }),
+      inventory: async (_unit, team) => {
+        order.push(`inventory:${team}`);
+        return ok({ writes: [], next: null });
+      },
+      rows: async (_unit, team) => {
+        order.push(`rows:${team}`);
+        return ok({ writes: [], next: null });
+      },
+      states: async (_unit, team) => {
+        order.push(`states:${team}`);
+        return ok({ Todo: "unstarted" });
+      },
+      teams: async () => {
+        order.push("teams");
+        return ok(["team-eng"]);
+      },
+    };
+    const handler = reconciliationHandler(
+      ports,
+      reader,
+      { github: false, queues: ["ENG"], repositories: () => ok([]) },
+      false,
+    );
+    expect(
+      await handler(context(), { job: SWEEP_JOB, dueAt: ports.clock.now() }),
+    ).toEqual(ok(undefined));
+    expect(order).toContain("inventory:ENG");
+    expect(order).toContain("rows:ENG");
+    expect(order).toContain("states:ENG");
+    expect(order).toContain("teams");
+    expect(order.indexOf("inventory:ENG")).toBeLessThan(
+      order.indexOf("rows:ENG"),
+    );
   } finally {
     close();
   }

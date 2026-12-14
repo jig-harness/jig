@@ -53,6 +53,8 @@ export interface FileLockOptions {
   /** What the lock file is named after: `<name>.<digest of the key>.lock`. */
   name: string;
   waitMs?: number;
+  /** Stops the wait for the lock when it aborts: the caller gets `null`, as when the wait runs out. */
+  signal?: AbortSignal;
 }
 
 /** The lock file for `key` under `root`, named after `name`. */
@@ -248,7 +250,8 @@ export async function withFileLock<T>(
   const deadline = performance.now() + (options.waitMs ?? LOCK_WAIT_MS);
   while (!tryTake(lock, content)) {
     reclaim(lock, deadline);
-    if (performance.now() >= deadline) return null;
+    if (performance.now() >= deadline || options.signal?.aborted === true)
+      return null;
     await new Promise((done) => setTimeout(done, POLL_MS));
   }
   try {

@@ -18,7 +18,7 @@ const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 const DISPATCH_DIR = "~/.local/state/jig/dispatch/";
 /** The dispatcher's database schema version (`dispatch/lib/state.ts`'s `SCHEMA_VERSION`). */
-const DISPATCH_DB = 61;
+const DISPATCH_DB = 70;
 /** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
 const DRIVE_DB = 11;
 const REFLECT = "skills/reflect/scripts/";
@@ -301,6 +301,16 @@ export const DISPATCHER: RecordKind[] = [
       "For each hourly cost-ledger row, the part of its requests, cost, unknown costs and 304 answers each repository took, where the transport knew the repository. The budget answer reads it to group spending by repository; what a row holds beyond its repositories' parts, and a row without any, counts as spent on no known repository.",
   },
   {
+    name: "outbound-cost-once",
+    medium: "machine",
+    owner: "shared/outbound/schema.ts",
+    at: "~/.local/state/jig/tracker/budget.sqlite",
+    table: "outbound_cost_once",
+    version: 1,
+    meaning:
+      "The idempotency key of each cost-ledger record written once (a provider pass's launch) and when it was written, kept seven days. The ledger writes the key with the record's totals and adds nothing for a key it holds.",
+  },
+  {
     name: "provider-pass",
     medium: "machine",
     owner: "shared/outbound/schema.ts",
@@ -357,6 +367,22 @@ export const DISPATCHER: RecordKind[] = [
     `${DISPATCH_DIR}claude-sign-in/<40 hex>.json`,
     0,
     "The time and outcome class of the last sign-in probe for an account. A later tick reuses a fresh answer before sending another request.",
+  ),
+  plain(
+    "machine",
+    "dispatch-slot-reservation",
+    "dispatch/lib/act-reservations.ts",
+    `${DISPATCH_DIR}reservations/<uuid>.json`,
+    0,
+    "An admitted launch's account slot while its workspace opens outside the act lock. Every tick's admission counts it until the open is over; one whose writer is gone holds nothing.",
+  ),
+  plain(
+    "machine",
+    "dispatch-act-mark",
+    "dispatch/lib/act-marks.ts",
+    `${DISPATCH_DIR}acted/<16 hex>`,
+    0,
+    "The run id of the tick that last acted on a repository. A tick that lent the repository's observe locks leaves it once another tick's id is there.",
   ),
   plain(
     "machine",
@@ -466,6 +492,15 @@ export const MACHINE: RecordKind[] = [
     version: 0,
     meaning:
       "A skill definition copied from the installed plugin into a provider profile. The launch wrapper refreshes current definitions and removes obsolete copies carrying this marker.",
+  },
+  {
+    name: "provider-claude-plugin",
+    medium: "machine",
+    owner: "dispatch/lib/provider-claude-plugin.ts",
+    at: "<provider config_dir>/.jig-provider-plugin.json, <provider config_dir>/.jig-provider-plugin.lock",
+    version: 1,
+    meaning:
+      "Managed plugin snapshot and per-profile lock written before a Claude Code provider launch so jig@jig registration stays idempotent, crash-recoverable and synchronized across plugin upgrades.",
   },
   {
     name: "hub-host-report-checkpoint",
@@ -760,5 +795,27 @@ export const MACHINE: RecordKind[] = [
     version: 1,
     meaning:
       "The fleet-health snapshot the repository's own dashboard publishes, from which a drive's round brief carries an advisory warning for its pull request; it never decides a state or an exit.",
+  },
+  {
+    name: "review-usage-meta",
+    medium: "machine",
+    owner: "dispatch/lib/review-usage-db.ts",
+    foreign: "an external AI reviewer",
+    at: "<--ai-review-db path>, table jig_review_usage_meta",
+    table: "jig_review_usage_meta",
+    version: 1,
+    meaning:
+      "A review-usage export's marker rows: its schema name, its version and the name its reviewer goes by, which jig dispatch capacity checks before it reads the export's rows.",
+  },
+  {
+    name: "review-usage",
+    medium: "machine",
+    owner: "dispatch/lib/review-usage-db.ts",
+    foreign: "an external AI reviewer",
+    at: "<--ai-review-db path>, table jig_review_usage",
+    table: "jig_review_usage",
+    version: 1,
+    meaning:
+      "One model's tokens in one review an external AI reviewer ran, by tier, which jig dispatch capacity counts as the ai-review stage, each review once.",
   },
 ];

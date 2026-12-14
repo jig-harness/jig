@@ -1,0 +1,153 @@
+import { describe, expect, test } from "bun:test";
+import {
+  namesNoUser,
+  isTrustedAuthor,
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+} from "../trusted-authors.ts";
+
+describe("GitHub repository author trust", () => {
+  for (const association of ["MEMBER", "COLLABORATOR"]) {
+    test(`a read-only ${association} cannot authorize a comment`, async () => {
+      const trusted = repositoryAuthorTrust("example/repo", {
+        readPermission: async () => "read",
+      });
+      expect(await trusted("reader", association)).toBe(false);
+    });
+
+    test(`a ${association} with write access can authorize a comment`, async () => {
+      const trusted = repositoryAuthorTrust("example/repo", {
+        readPermission: async () => "write",
+      });
+      expect(await trusted("writer", association)).toBe(true);
+    });
+  }
+
+  test("a failed lookup leaves the comment readable with unknown author trust", async () => {
+    let calls = 0;
+    const trusted = repositoryAuthorTrust("example/repo", {
+      readPermission: async () => {
+        calls++;
+        return null;
+      },
+    });
+    const comments = [
+      {
+        user: { login: "Writer" },
+        body: "first",
+        author_association: "COLLABORATOR",
+      },
+      {
+        user: { login: "writer" },
+        body: "second",
+        author_association: "COLLABORATOR",
+      },
+    ];
+    const observed = await verifyGitHubComments(comments, trusted, () => true);
+    expect(observed).toEqual(
+      comments.map((comment) => ({
+        ...comment,
+        authorRepositoryWriter: null,
+      })),
+    );
+    expect(calls).toBe(1);
+  });
+
+  test("the signed-in author needs no repository lookup", async () => {
+    const trusted = repositoryAuthorTrust("example/repo", {
+      readPermission: async () => {
+        throw new Error("the signed-in author requires no lookup");
+      },
+    });
+    expect(await trusted("Viewer", "NONE", "viewer")).toBe(true);
+    expect(isTrustedAuthor("viewer", "NONE", "viewer")).toBe(true);
+  });
+
+  test("an association without permission evidence fails closed", () => {
+    expect(isTrustedAuthor("writer", "OWNER", null)).toBe(false);
+    expect(isTrustedAuthor("writer", "OWNER", null, true)).toBe(true);
+  });
+});
+
+test("a login that is no user account settles as unable to write", () => {
+  expect(
+    namesNoUser('{"message":"some-bot is not a user","status":"404"}'),
+  ).toBe(true);
+  expect(namesNoUser('{"message":"Not Found","status":"404"}')).toBe(false);
+  expect(namesNoUser("")).toBe(false);
+});
+
+test("beforeRequest runs before each permission request, its stop propagates, and its callback runs once the request ended", async () => {
+  const events: string[] = [];
+  const trusted = repositoryAuthorTrust("example/repo", {
+    readPermission: async () => {
+      events.push("sent");
+      return "write";
+    },
+    beforeRequest: async () => {
+      events.push("before");
+      return () => events.push("after");
+    },
+  });
+  expect(await trusted("writer", "COLLABORATOR")).toBe(true);
+  // A cached answer asks again within the same read only once the held
+  // answer expires; the hooks ran around the one request that was sent.
+  expect(events).toEqual(["before", "sent", "after"]);
+  // The next lookup for the same login is served by the held answer: no
+  // request, and no hooks.
+  expect(await trusted("writer", "COLLABORATOR")).toBe(true);
+  expect(events).toEqual(["before", "sent", "after"]);
+});
+
+test("a beforeRequest error stops the lookup and propagates rather than reading as an unreadable permission", async () => {
+  const events: string[] = [];
+  const trusted = repositoryAuthorTrust("example/repo", {
+    readPermission: async () => {
+      events.push("sent");
+      return "write";
+    },
+    beforeRequest: async () => {
+      throw new Error("the floor is spent");
+    },
+  });
+  await expect(trusted("writer", "COLLABORATOR")).rejects.toThrow(
+    "the floor is spent",
+  );
+  expect(events).toEqual([]);
+  // A stopped lookup is not held: once the spender allows again the same
+  // login is read afresh, never memoized as refused.
+  let refusals = 0;
+  const retryEvents: string[] = [];
+  const gated = repositoryAuthorTrust("example/repo", {
+    readPermission: async () => {
+      retryEvents.push("sent");
+      return "write";
+    },
+    beforeRequest: async () => {
+      if (refusals > 0) return () => retryEvents.push("after");
+      refusals += 1;
+      throw new Error("the floor is spent");
+    },
+  });
+  await expect(gated("writer", "COLLABORATOR")).rejects.toThrow(
+    "the floor is spent",
+  );
+  expect(await gated("writer", "COLLABORATOR")).toBe(true);
+  expect(retryEvents).toEqual(["sent", "after"]);
+});
+
+test("a refused lookup does not poison the slot chain: later lookups still run", async () => {
+  let refuse = true;
+  const trusted = repositoryAuthorTrust("example/repo", {
+    readPermission: async () => "write",
+    beforeRequest: async () => {
+      if (refuse) throw new Error("budget floor");
+      return undefined;
+    },
+  });
+  // Five logins cycle every one of the four slots through a refusal.
+  for (const login of ["a", "b", "c", "d", "e"])
+    await trusted(login, "COLLABORATOR").catch(() => undefined);
+  refuse = false;
+  expect(await trusted("late", "COLLABORATOR")).toBe(true);
+});

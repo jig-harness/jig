@@ -10,7 +10,7 @@
  * (`drive-state.ts rule`).
  *
  * A person's thread is one a person started or commented on. A person's
- * comment comes from an owner, member or collaborator and carries no hidden
+ * comment comes from the signed-in user or a verified repository writer and carries no hidden
  * marker (`isPersonsComment`). After a thread's opening comment, one that
  * opens with an outcome token and comes from the login the drive posts as
  * (the query's `viewer`) is the drive's own reply, not a person's word; the
@@ -24,6 +24,11 @@
  * parse whole refuses, since the absence of a person's thread is
  * established, never assumed.
  */
+import {
+  repositoryAuthorTrust,
+  type VerifiedAuthor,
+} from "../../../../shared/trusted-authors.ts";
+import { valueAt } from "../../../../shared/guards.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import { attempt } from "../../../../shared/outcome.ts";
 import { fail } from "./cli.ts";
@@ -53,6 +58,7 @@ const PAGE_QUERY = `query($id:ID!, $after:String){
     ... on PullRequestReviewThread{
       path
       pullRequest{
+        repository{ nameWithOwner }
         reviewThreads(first:50, after:$after){
           pageInfo{ hasNextPage endCursor }
           nodes{
@@ -65,7 +71,7 @@ const PAGE_QUERY = `query($id:ID!, $after:String){
   }
 }`;
 
-export interface ThreadComment {
+export interface ThreadComment extends VerifiedAuthor {
   login: string;
   type: string;
   association: string;
@@ -113,7 +119,11 @@ export function personsWords(t: ReviewThread, viewer: string): ThreadComment[] {
   return t.comments.filter(
     (c, i) =>
       c.type === "User" &&
-      isPersonsComment(c.association, c.body) &&
+      // An unreadable permission still binds the round: the person may write.
+      isPersonsComment(
+        c.authorRepositoryWriter === true || c.authorRepositoryWriter === null,
+        c.body,
+      ) &&
       (i === 0 || c.login !== viewer || qualifyingOutcome(c.body) === null),
   );
 }
@@ -227,6 +237,7 @@ function threadFrom(raw: unknown): ReviewThread | null {
 }
 
 interface Page {
+  repo?: string;
   path: string | null;
   viewer: string;
   threads: ReviewThread[];
@@ -234,6 +245,7 @@ interface Page {
 }
 
 interface Envelope {
+  repo?: string;
   path: string | null;
   viewer: string;
   conn: { pageInfo: Record<string, unknown>; nodes: unknown[] };
@@ -255,7 +267,13 @@ function envelopeFrom(stdout: string): Envelope | null {
   if (!isRecord(conn) || !isRecord(conn.pageInfo) || !Array.isArray(conn.nodes))
     return null;
   const path = typeof node.path === "string" ? node.path : null;
-  return { path, viewer, conn: { pageInfo: conn.pageInfo, nodes: conn.nodes } };
+  const repo = valueAt(node, "pullRequest", "repository", "nameWithOwner");
+  return {
+    ...(typeof repo === "string" ? { repo } : {}),
+    path,
+    viewer,
+    conn: { pageInfo: conn.pageInfo, nodes: conn.nodes },
+  };
 }
 
 /** The cursor of the next page (`null` on the last), or `undefined` when the page info does not read. */
@@ -279,6 +297,7 @@ export function pageFrom(stdout: string): Page | null {
   const threads = env.conn.nodes.map(threadFrom);
   if (threads.some((t) => t === null)) return null;
   return {
+    ...(env.repo === undefined ? {} : { repo: env.repo }),
     path: env.path,
     viewer: env.viewer,
     threads: threads as ReviewThread[],
@@ -358,6 +377,20 @@ async function readThreads(threadId: string): Promise<{
     threads.push(...read.threads);
     if (read.endCursor === null) {
       await readTruncated(threads, threadId, read.path);
+      const trusted = repositoryAuthorTrust(
+        read.repo ?? "",
+        read.repo === undefined ? { timeoutSec: 0 } : {},
+      );
+      await Promise.all(
+        threads
+          .flatMap((thread) => thread.comments)
+          .map(async (comment) => {
+            comment.authorRepositoryWriter =
+              comment.type === "User"
+                ? await trusted(comment.login, comment.association, read.viewer)
+                : false;
+          }),
+      );
       return { path: read.path, viewer: read.viewer, threads };
     }
     after = read.endCursor;

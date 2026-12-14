@@ -20,7 +20,7 @@ import { baselineMigrations } from "../../shared/records/migrations.ts";
 import { serveDashboard } from "../dashboard.ts";
 import type { LineSnapshot, StateAnswer } from "../lib/dashboard-contract.ts";
 import { hostTimeZone } from "../lib/host-time.ts";
-import { writeLine } from "../lib/line-store.ts";
+import { stateAnswer, writeLine } from "../lib/line-store.ts";
 import {
   closeStateDb,
   MIGRATIONS,
@@ -141,6 +141,57 @@ async function servedState(root: string) {
   });
   return { status: response.status, body: await response.text() };
 }
+
+it("reads cached line usage at the reader's clock without rewriting the tick", () => {
+  const root = stateRootOf(freshHome());
+  const resetsAt = new Date(NOW).toISOString();
+  writeLine(
+    {
+      ...LINE,
+      accounts: [
+        {
+          name: "go",
+          vendor: "opencode",
+          cap: 1,
+          held: 0,
+          wall: null,
+          wallUnrecorded: false,
+          notAdmitted: null,
+          usage: {
+            readAt: LINE.finishedAt,
+            windows: [
+              {
+                name: "rolling",
+                percent: 100,
+                status: "rate-limited",
+                resetsAt,
+              },
+            ],
+            failure: null,
+          },
+        },
+      ],
+    },
+    "",
+    root,
+  );
+  const read = (at: number) => {
+    const answer = stateAnswer(at, root);
+    return answer.ok && answer.value.line?.accounts[0]?.usage?.windows[0];
+  };
+  expect(read(NOW)).toEqual({
+    name: "rolling",
+    percent: null,
+    status: "reset",
+    resetsAt,
+  });
+  expect(read(NOW - 1)).toEqual({
+    name: "rolling",
+    percent: 100,
+    status: "rate-limited",
+    resetsAt,
+  });
+});
 
 describe("jig dispatch line --json", () => {
   it("prints what GET /state answers for the same stored line, byte for byte", async () => {

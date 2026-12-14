@@ -3,7 +3,7 @@
  * the standard tier of `routing.models.codex` (else Codex's own
  * configuration), accepts `--pass-model` overrides, and kills a
  * Codex pass that outruns the pass deadline. The turn-budget hook counts
- * Codex responses and warns, but imposes no runtime turn cap. The host's
+ * Codex responses for information only. The host's
  * `drive.codex_pass_args` goes before the prompt of a Codex pass command
  * with no arguments of its own, once, and not into one that carries its own.
  */

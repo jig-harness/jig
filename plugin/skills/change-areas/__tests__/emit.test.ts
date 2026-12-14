@@ -116,13 +116,19 @@ describe("the dorny filter", () => {
 });
 
 describe("JSON", () => {
-  test("matches the golden resolution, key order and indentation included", () => {
-    expect(`${toJson(resolution(GOLDEN_FILES))}\n`).toBe(
-      readFileSync(
-        join(import.meta.dir, "fixtures", "resolution.json"),
-        "utf8",
-      ),
+  test("matches the golden resolution, compact by default and indented with pretty", () => {
+    const golden = readFileSync(
+      join(import.meta.dir, "fixtures", "resolution.json"),
+      "utf8",
     );
+    const compact = toJson(resolution(GOLDEN_FILES));
+    expect(compact).not.toContain("\n");
+    expect(JSON.parse(compact)).toEqual(JSON.parse(golden));
+    expect(`${toJson(resolution(GOLDEN_FILES), undefined, true)}\n`).toBe(
+      golden,
+    );
+    // Unaffected areas are omitted from flags instead of emitted as false.
+    expect(JSON.parse(compact).flags).not.toHaveProperty("ci-infra");
   });
 
   test("tracker labels and flags come from the seeds, in either spelling, never the closure", () => {

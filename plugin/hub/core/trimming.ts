@@ -18,7 +18,7 @@
  */
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
 import { Defect, ok, type Outcome } from "../../shared/outcome.ts";
-import { RECEIPT_RETENTION_MS } from "./host-wire.ts";
+import { LINE_STAGED_MS, RECEIPT_RETENTION_MS } from "./host-wire.ts";
 import { type JobFailureCode, runJob } from "./jobs.ts";
 import { trimExpired } from "./operations.ts";
 import { DIRECTORY_PARTITION, parsePartition } from "./partitions.ts";
@@ -35,7 +35,11 @@ export const RETENTION = {
   changeLog: DAY_MS,
   /** Admitted delivery ids, so a late duplicate is still recognized. */
   deliveryIds: 7 * DAY_MS,
-  /** A delivery's body, after it is applied. */
+  /**
+   * A delivery's row in the body table, after it is applied. The body itself
+   * is cleared when the delivery is applied, so this keeps only the row
+   * that records the apply.
+   */
   deliveryBodyAfterApplied: DAY_MS,
   /** Bodies and validators of conditional reads, since their last use. */
   conditionalReadSinceUse: DAY_MS,
@@ -43,6 +47,8 @@ export const RETENTION = {
   closedWorkFacts: CLOSED_WORK_MS,
   /** Copies of host records, after their work closed. */
   hostRecordCopies: 30 * DAY_MS,
+  /** A split line's part whose generation was never published, since the hub accepted it. */
+  stagedLineParts: LINE_STAGED_MS,
   /** Tick receipts, since the hub accepted them. */
   hostTickReceipts: RECEIPT_RETENTION_MS,
   /** The cost ledger's hourly totals. */
@@ -53,7 +59,7 @@ export const RETENTION = {
   auditTrail: 365 * DAY_MS,
   /** An in-flight read's row, after its deadline. */
   inFlightReadAfterDeadline: DAY_MS,
-  /** A source's per-second delivery count, after its second. */
+  /** A source's per-second delivery count, after its second; longer than the window intake sums them over (`WEBHOOK_RATE_WINDOW_SECONDS`). */
   webhookRate: 60 * 1000,
   /** A world-view windowed count, after its window began. */
   worldRate: DAY_MS,
@@ -106,8 +112,20 @@ export const RETENTION_RULES: readonly RetentionRule[] = [
   },
   {
     table: "hub_reports",
+    column: "staged_reported_at",
+    keepMs: RETENTION.stagedLineParts,
+    partitionKind: "host",
+  },
+  {
+    table: "hub_reports",
     column: "retired_at",
     keepMs: 7 * DAY_MS,
+    partitionKind: "host",
+  },
+  {
+    table: "hub_feed_projections",
+    column: "updated_at",
+    keepMs: RETENTION.hostRecordCopies,
     partitionKind: "host",
   },
   // A delivery's row stays while its body row is kept or owes its apply.

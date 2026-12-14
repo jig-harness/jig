@@ -61,6 +61,7 @@
  * its usage only, a `--pass-model` that names no model or a `--pass-args`
  * that holds a word it cannot (`--model`, `-p`) prints the `failed` report.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { resolve } from "node:path";
 import { isRecordId } from "../../../dispatch/lib/launches.ts";
 import { readLaunch } from "../../../dispatch/lib/read-launch.ts";
@@ -406,7 +407,7 @@ function confirmSeconds(): number {
 
 /** Print the report on stdout and its one-line summary on stderr; return the exit. */
 function answer({ report, exit }: { report: ArmReport; exit: number }): number {
-  console.log(JSON.stringify(report, null, 2));
+  console.log(formatJson(report));
   console.error(
     `arm-drive.ts: ${report.status}${report.way === null ? "" : ` (${report.way})`} — ${report.fallback ?? report.reason}; pass model ${report.model ?? "none named"} (${report.modelSource}); permission mode ${report.permissionMode}`,
   );

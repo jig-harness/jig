@@ -24,6 +24,9 @@
  * feed:
  *   socket: ~/.jig/hub-feed/feed.sock # or listen: 127.0.0.1:7463 with secret
  *   group: jig-front
+ * observability:                      # optional (`settings-observability.ts`)
+ *   collector: { endpoint: https://otel.example.com }
+ *   monitor: { url: https://heartbeat.example.com/ping/abc }
  * ```
  *
  * `/v1/` and the webhook listener take loopback or private-network
@@ -50,6 +53,22 @@ import { isMapping, jigHome } from "../../shared/config-layers.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { load } from "../../shared/yaml.ts";
 import { isLoopback, isPrivateAddress } from "../../dispatch/lib/listen.ts";
+import {
+  normalizeGrantRepositories,
+  normalizeViewer,
+  type ViewerGrant,
+} from "../core/feed-grants.ts";
+import { repoSlug } from "../core/host-wire.ts";
+import {
+  type ObservabilitySettings,
+  parseObservability,
+} from "./settings-observability.ts";
+import {
+  type Checked,
+  invalid,
+  section,
+  unknownKeys,
+} from "./settings-sections.ts";
 
 /** An address a listener binds: an IP literal and a port (0 for any free one). */
 export interface ListenAddress {
@@ -78,6 +97,10 @@ export interface HubSettings {
   /** The directory of the webhook secrets: `~/.jig/hub/secrets`. */
   readonly secrets: string;
   readonly feed: FeedListen;
+  /** Viewer grants from `feed.grants`: each viewer identity and the repositories (`all` or slugs) it may read on `/feed`. */
+  readonly feedGrants?: readonly ViewerGrant[];
+  /** The optional collector, monitor and spend baseline (`settings-observability.ts`); all off when absent. */
+  readonly observability?: ObservabilitySettings;
 }
 
 /** The hub's GitHub App: its id and its private key's PEM file. */
@@ -147,11 +170,6 @@ export interface Identity {
   readonly user: string;
 }
 
-type Checked<T> = Outcome<T, "invalid">;
-
-const invalid = (path: string, reason: string) =>
-  failed("invalid", `${path}: ${reason}`);
-
 /** A path: `~/` expanded, a relative one read against the settings file's directory. */
 function pathValue(
   value: unknown,
@@ -212,33 +230,6 @@ function boundedAddress(
       `${field}: ${address.host} is neither loopback nor a private network's address; the hub never listens on every interface or a public address`,
     );
   return ok(address);
-}
-
-/** A mapping's keys outside `known`, refused so a misspelled setting is not ignored. */
-function unknownKeys(
-  value: Record<string, unknown>,
-  known: readonly string[],
-  where: string,
-  file: string,
-): Checked<null> {
-  const extra = Object.keys(value).filter((key) => !known.includes(key));
-  return extra.length === 0
-    ? ok(null)
-    : invalid(file, `${where} has no setting ${extra.join(", ")}`);
-}
-
-/** A section that may be absent: its mapping, empty when absent. */
-function section(
-  values: Record<string, unknown>,
-  key: string,
-  known: readonly string[],
-  file: string,
-): Checked<Record<string, unknown>> {
-  const value = values[key];
-  if (value === undefined || value === null) return ok({});
-  if (!isMapping(value)) return invalid(file, `${key} must be a mapping`);
-  const extra = unknownKeys(value, known, key, file);
-  return extra.ok ? ok(value) : extra;
 }
 
 function hostAddresses(
@@ -424,21 +415,73 @@ function isName(value: unknown): value is string {
   return typeof value === "string" && /^[a-z_][a-z0-9_-]*\$?$/i.test(value);
 }
 
+function parseGrantValue(
+  rawViewer: string,
+  value: unknown,
+  file: string,
+): Checked<ViewerGrant["repositories"]> {
+  if (value === "all") return ok("all");
+  if (!Array.isArray(value))
+    return invalid(
+      file,
+      `feed.grants.${rawViewer} must be 'all' or a list of owner/name repositories`,
+    );
+  const slugs: string[] = [];
+  for (const [index, entry] of value.entries()) {
+    const slug = typeof entry === "string" ? repoSlug(entry) : null;
+    if (slug === null)
+      return invalid(
+        file,
+        `feed.grants.${rawViewer}[${index}] must be an owner/name repository`,
+      );
+    slugs.push(slug);
+  }
+  return ok(normalizeGrantRepositories(slugs));
+}
+
+function parseFeedGrants(raw: unknown, file: string): Checked<ViewerGrant[]> {
+  if (raw === undefined || raw === null) return ok([]);
+  if (!isMapping(raw))
+    return invalid(
+      file,
+      "feed.grants must map each viewer identity to 'all' or a list of owner/name repositories",
+    );
+  const byViewer = new Map<string, ViewerGrant>();
+  for (const [rawViewer, value] of Object.entries(raw)) {
+    const viewer = normalizeViewer(rawViewer);
+    if (viewer === "")
+      return invalid(file, "feed.grants viewer identity must be non-empty");
+    if (byViewer.has(viewer))
+      return invalid(file, `feed.grants names viewer ${viewer} more than once`);
+    const repos = parseGrantValue(rawViewer, value, file);
+    if (!repos.ok) return repos;
+    byViewer.set(viewer, { viewer, repositories: repos.value });
+  }
+  return ok(
+    [...byViewer.values()].sort((a, b) => a.viewer.localeCompare(b.viewer)),
+  );
+}
+
 function feedListen(
   values: Record<string, unknown>,
   file: string,
   env: Record<string, string | undefined>,
-): Checked<FeedListen> {
+): Checked<{ listen: FeedListen; grants: ViewerGrant[] }> {
   const feed = section(
     values,
     "feed",
-    ["socket", "group", "listen", "secret"],
+    ["socket", "group", "listen", "secret", "grants"],
     file,
   );
   if (!feed.ok) return feed;
-  return feed.value.listen === undefined
-    ? socketFeed(feed.value, file, env)
-    : portFeed(feed.value, file);
+  const grants = parseFeedGrants(feed.value.grants, file);
+  if (!grants.ok) return grants;
+  const listen =
+    feed.value.listen === undefined
+      ? socketFeed(feed.value, file, env)
+      : portFeed(feed.value, file);
+  if (!listen.ok) return listen;
+  return ok({ listen: listen.value, grants: grants.value });
 }
 
 /** The settings in `text`, as the file at `file` holds them. */
@@ -454,7 +497,7 @@ export function parseHubSettings(
     return invalid(file, "the settings must be a mapping");
   const extra = unknownKeys(
     values,
-    ["user", "database", "host", "webhooks", "feed"],
+    ["user", "database", "host", "webhooks", "feed", "observability"],
     "the settings file",
     file,
   );
@@ -473,6 +516,8 @@ export function parseHubSettings(
   if (!webhooks.ok) return webhooks;
   const feed = feedListen(values, file, env);
   if (!feed.ok) return feed;
+  const observability = parseObservability(values, file);
+  if (!observability.ok) return observability;
   return ok({
     path: file,
     user,
@@ -481,7 +526,11 @@ export function parseHubSettings(
     webhooks: webhooks.value.listen,
     webhookSources: webhooks.value.sources,
     secrets: join(hubHome(env), "secrets"),
-    feed: feed.value,
+    feed: feed.value.listen,
+    ...(feed.value.grants.length === 0
+      ? {}
+      : { feedGrants: feed.value.grants }),
+    observability: observability.value,
   });
 }
 

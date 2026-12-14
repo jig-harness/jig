@@ -15,6 +15,7 @@
  * | `cause` | when the run fell short: one class of `REPORT_CAUSES` |
  * | `retry_safe` | only on a tool-failure stop the failing step itself classified as retry-safe: `true` (never another value), with `cause` `tool-failed` and a `line`-owned next step. The dispatcher's bounded re-drive of an exit-1 stop requires it, so a report never infers it from the cause alone |
  * | `gate_failure` | optional with `gates-failed`: the full starting base commit and a stable check identifier |
+ * | `delegation` | optional for a pickup that implemented: `{"mode":"delegated","role":"<subagent role>"}` or `{"mode":"in-session"}` |
  * | `evidence` | at most 10 references, never contents: `pr:#12`, `commit:<sha>`, `item:<key>`, `path:<path in the repository>`, `run:<CI run address>` |
  *
  * The record names no secret and no person's data: before the check, every
@@ -80,9 +81,17 @@ export type ReportWriter = (typeof REPORT_WRITERS)[number];
 export const NEXT_OWNERS = ["line", "person", "none"] as const;
 export type NextStepOwner = (typeof NEXT_OWNERS)[number];
 
+/** Whether a pickup delegated its implementation to a subagent or implemented in its own session. */
+const DELEGATION_MODES = ["delegated", "in-session"] as const;
+
+export type PickupDelegation =
+  | { mode: "delegated"; role: string }
+  | { mode: "in-session" };
+
 export const CONCLUDED_MAX = 600;
 const QUESTION_MAX = 1000;
 export const STEP_MAX = 300;
+const ROLE_MAX = 300;
 export const EVIDENCE_MAX = 10;
 /** The longest one evidence reference may be: a reference, never contents. */
 const REFERENCE_MAX = 300;
@@ -113,6 +122,19 @@ export function isGateFailure(value: unknown): value is GateFailure {
   );
 }
 
+export function isPickupDelegation(value: unknown): value is PickupDelegation {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+  const v = value as Json;
+  if (v.mode === "in-session") return !Object.hasOwn(v, "role");
+  return (
+    v.mode === "delegated" &&
+    typeof v.role === "string" &&
+    v.role.trim() !== "" &&
+    chars(v.role) <= ROLE_MAX
+  );
+}
+
 export interface ClosingReport {
   schema: typeof CLOSING_REPORT_SCHEMA;
   concluded: string;
@@ -128,8 +150,24 @@ export interface ClosingReport {
    */
   retry_safe?: true;
   gate_failure?: GateFailure;
+  /** Whether a pickup delegated its implementation to a subagent (and to which role) or implemented in its own session. */
+  delegation?: PickupDelegation;
+  /**
+   * The circuit park whose recorded answer keeps a drive stopped. Only the
+   * driver's report is read for it (`dispatch/lib/log.ts`): pass output can
+   * print anything, so it is never inferred from output.
+   */
+  person_stop?: PersonStop;
   evidence?: string[];
 }
+
+export interface PersonStop {
+  park: (typeof PERSON_STOP_PARKS)[number];
+  /** The option chosen, or `a free answer`. */
+  choice: string;
+}
+
+const PERSON_STOP_PARKS = ["divergence-stop", "round-ceiling"] as const;
 
 /** The forms an evidence reference takes, each a kind and what it names. */
 const EVIDENCE_FORMS: ReadonlyArray<[string, RegExp]> = [
@@ -248,6 +286,28 @@ function checkRetrySafe(c: Checker, value: Json): void {
     );
 }
 
+function checkPersonStop(c: Checker, value: Json): void {
+  if (!Object.hasOwn(value, "person_stop")) return;
+  const stop = value.person_stop;
+  if (!c.object(stop, "$.person_stop", ["park", "choice"], [])) return;
+  oneOf(c, stop.park, "$.person_stop.park", PERSON_STOP_PARKS);
+  bounded(c, stop.choice, "$.person_stop.choice", STEP_MAX);
+}
+
+function checkDelegation(c: Checker, value: Json): void {
+  if (!Object.hasOwn(value, "delegation")) return;
+  const d = value.delegation;
+  if (!c.object(d, "$.delegation", ["mode"], ["role"])) return;
+  if (!oneOf(c, d.mode, "$.delegation.mode", DELEGATION_MODES)) return;
+  if (d.mode === "delegated") {
+    if (!Object.hasOwn(d, "role"))
+      c.fail("$.delegation.role", "is required when mode is delegated");
+    else bounded(c, d.role, "$.delegation.role", ROLE_MAX);
+  } else if (Object.hasOwn(d, "role")) {
+    c.fail("$.delegation.role", "is only for mode delegated");
+  }
+}
+
 /** Every problem with `value` as a closing report, each with its JSON path; none when it passes. */
 export function checkClosingReport(value: unknown): string[] {
   const c = new Checker();
@@ -262,6 +322,8 @@ export function checkClosingReport(value: unknown): string[] {
         "cause",
         "retry_safe",
         "gate_failure",
+        "delegation",
+        "person_stop",
         "evidence",
       ],
     )
@@ -286,6 +348,8 @@ export function checkClosingReport(value: unknown): string[] {
       c.fail("$.gate_failure", "requires the gates-failed cause");
     }
   }
+  checkDelegation(c, value);
+  checkPersonStop(c, value);
   if (Object.hasOwn(value, "evidence")) checkEvidence(c, value.evidence);
   return c.problems;
 }

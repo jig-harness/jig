@@ -262,7 +262,7 @@ describe("the claim marker as the claim's token", () => {
     expect(reads).toBe(4);
   });
 
-  it("withdraws its marker when the claim itself throws", async () => {
+  it("keeps its marker when the claim itself throws", async () => {
     const s = store();
     await expect(
       claimWithMarker(
@@ -275,8 +275,8 @@ describe("the claim marker as the claim's token", () => {
         CLOCK,
       ),
     ).rejects.toThrow("tracker down");
-    expect(markerIds(s.comments)).toEqual([]);
-    expect(outcomesIn(s.comments)).toEqual(["released"]);
+    expect(markerIds(s.comments)).toEqual(["c1"]);
+    expect(outcomesIn(s.comments)).toEqual(["unresolved"]);
   });
 
   it("stands down when an earlier marker shows only after the claim wrote", async () => {
@@ -306,9 +306,9 @@ describe("the claim marker as the claim's token", () => {
     expect(out.outcome === "stood_down" && out.reason).toContain(
       "a person must check it",
     );
-    // Every recovery read, then the unresolved outcome, then its marker withdrawn.
+    // Every recovery read, then the unresolved outcome; the marker remains.
     expect(reads).toBe(2 + RECOVERY_READS);
-    expect(s.log).toEqual(["post", "post", "delete c1"]);
+    expect(s.log).toEqual(["post", "post"]);
     expect(outcomesIn(s.comments)).toEqual(["unresolved"]);
   });
 

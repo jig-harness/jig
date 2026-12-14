@@ -258,6 +258,16 @@ export const TRACKER: RecordKind[] = [
     meaning:
       "Binds a tracker item to the exact pull request opened for it, where no issue-link line is required, so the item's parent roll-up can tell whether that pull request merged. A link in any other comment is no evidence.",
   },
+  {
+    name: "plan-epic-move-record",
+    medium: "tracker",
+    owner: "skills/plan-epic/scripts/lib/move.ts",
+    at: "marked comments on an epic, naming the child that is leaving it",
+    markers: ["plan-epic:move"],
+    version: 0,
+    meaning:
+      "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none.",
+  },
   plain(
     "tracker",
     "tracker-claim",
@@ -309,6 +319,17 @@ export const TRACKER: RecordKind[] = [
     version: 0,
     meaning:
       "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting and never duplicates a comment whose response was lost.",
+  },
+  {
+    name: "followup-reference-comment",
+    medium: "tracker",
+    owner: "skills/followup/scripts/lib/item-status.ts",
+    foreign: "the session following the followup skill",
+    at: "a comment on an item a merged pull request names without closing it",
+    markers: ["jig:followup-reference"],
+    version: 0,
+    meaning:
+      "Names the merged pull request and its merge commit on an item it only references, so a run of the follow-up again finds the comment and does not post it twice.",
   },
   {
     name: "tracker-claim-marker",

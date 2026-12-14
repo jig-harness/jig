@@ -15,7 +15,7 @@
  * instead; the reply sequence is the audit trail.
  */
 
-import { runMain } from "../../../shared/cli.ts";
+import { printCliErr, runMain, writeCliStdout } from "../../../shared/cli.ts";
 import { ghOrExit } from "./lib/gh.ts";
 import { assertThreadPrOpen } from "./lib/thread-liveness.ts";
 
@@ -26,15 +26,17 @@ import { assertThreadPrOpen } from "./lib/thread-liveness.ts";
 // sweep stubs `gh`, an accident of the harness rather than a property of the
 // script. Importing it (the pure-helper pattern the rest of the family
 // supports) would fire the mutation for real.
-async function main(): Promise<number> {
-  const threadId = process.argv[2] ?? "";
+export async function executeUnresolveThread(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  const threadId = argv[0] ?? "";
   if (threadId === "") {
-    console.error("usage: unresolve-thread.ts <thread-node-id>");
+    printCliErr("usage: unresolve-thread.ts <thread-node-id>");
     return 2;
   }
 
   await assertThreadPrOpen("unresolve-thread", threadId);
-  process.stdout.write(
+  writeCliStdout(
     await ghOrExit("unresolve-thread", [
       "api",
       "graphql",
@@ -52,4 +54,5 @@ mutation($threadId:ID!){
   return 0;
 }
 
-if (import.meta.main) runMain("unresolve-thread", main);
+if (import.meta.main)
+  runMain("unresolve-thread", () => executeUnresolveThread());

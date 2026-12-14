@@ -8,10 +8,11 @@
  *
  * So a receipt waits unnumbered in `report_receipts` and gets its revision
  * only when every numbered record before it is acknowledged, the newest
- * receipts first, one page at a time (`numberWaitingReceipts`). A receipt
- * numbered but not acknowledged goes back to waiting at the next staging
- * (`returnUnacknowledgedReceipts`), so the current state staged then is sent
- * ahead of it. A receipt observed longer ago than the hub keeps receipts
+ * receipts first, one page at a time (`numberWaitingReceipts`). A fresh hello
+ * returns a numbered but unacknowledged receipt to waiting
+ * (`returnUnacknowledgedReceipts`), so newly staged current state goes ahead
+ * of it; offline staging preserves its revision for a later acknowledgement.
+ * A receipt observed longer ago than the hub keeps receipts
  * (`RECEIPT_RETENTION_MS`) is neither sent nor kept.
  *
  * A receipt sent again after it went back to waiting carries a higher
@@ -80,25 +81,45 @@ export const PENDING_DROP_MIGRATION = `CREATE TABLE report_pending_drop (
   reported_by TEXT
 );`;
 
-/** Whether a receipt file's run id is staged (numbered or waiting). */
-export function receiptStaged(outbox: Database, runId: string): boolean {
-  return (
-    outbox
-      .query(
-        `SELECT 1 FROM report_records WHERE kind = 'receipt' AND key = ?1
-        UNION ALL SELECT 1 FROM report_receipts WHERE key = ?1 LIMIT 1`,
-      )
-      .get(runId) !== null
-  );
+interface ReceiptCoverage {
+  /** Every requested repository has a staged or rejected row for the run. */
+  complete: boolean;
+  /** A requested repository has a numbered or waiting row for the run. */
+  staged: boolean;
 }
 
-/** Whether any repository's row of a receipt file was rejected for its size or dropped for the outbox's byte bound. */
-export function anyReceiptRejected(outbox: Database, runId: string): boolean {
-  return (
+/** Cover receipt reuse per repository: one repository's row must not hide
+ * another's when the effective reporting scope grows back during an outage. */
+export function receiptCoverage(
+  outbox: Database,
+  runId: string,
+  repositories: ReadonlySet<string>,
+): ReceiptCoverage {
+  const staged = new Set(
     outbox
-      .query("SELECT 1 FROM report_rejected_receipt_repos WHERE key = ?")
-      .get(runId) !== null
+      .query<{ repository: string }, [string]>(
+        `SELECT repository FROM report_records WHERE kind = 'receipt' AND key = ?1
+        UNION SELECT repository FROM report_receipts WHERE key = ?1`,
+      )
+      .all(runId)
+      .map(({ repository }) => repository),
   );
+  const rejected = new Set(
+    outbox
+      .query<{ repository: string }, [string]>(
+        "SELECT repository FROM report_rejected_receipt_repos WHERE key = ?",
+      )
+      .all(runId)
+      .map(({ repository }) => repository),
+  );
+  let complete = true;
+  let anyStaged = false;
+  for (const repository of repositories) {
+    const held = staged.has(repository);
+    anyStaged ||= held;
+    if (!held && !rejected.has(repository)) complete = false;
+  }
+  return { complete, staged: anyStaged };
 }
 
 /** Whether one repository's row of a receipt file was rejected for its size or dropped for the outbox's byte bound. */

@@ -3,12 +3,14 @@
  * and change wait port: a held call answers within its hold when nothing
  * moved, an applied delivery, a re-validation and a sweep each bump the
  * target and wake the call held for it, a host's 33rd held call is
- * refused, the watch credential reaches `changes` and nothing else, and a
- * call that meets another writer's lock waits for it to take its hold, or
- * is told to try again shortly when the lock outlasts that wait.
+ * refused, the watch credential reaches `changes` and `read` and nothing
+ * else, and a call that meets another writer's lock waits for it to take
+ * its hold, or is told to try again shortly when the lock outlasts that
+ * wait.
  */
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
+import { NO_LINEAR_ROWS } from "./linear-stubs.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,6 +85,7 @@ interface Answer {
   readonly status: number;
   readonly body: {
     cursor?: string;
+    queues?: string[];
     changes?: ({ version: number; kinds: string[] } & Record<
       string,
       unknown
@@ -93,7 +96,12 @@ interface Answer {
 }
 
 /** The host protocol's change feed over `ports`, with one host enrolled. */
-async function feed(base: HubPorts, heldCalls?: number, holdTakeMs?: number) {
+async function feed(
+  base: HubPorts,
+  heldCalls?: number,
+  holdTakeMs?: number,
+  queues: readonly string[] = [],
+) {
   // A re-check longer than any test waits: only a bump's signal wakes a call in time.
   const changes = processChanges(base, 60_000);
   const ports: HubPorts = {
@@ -116,7 +124,7 @@ async function feed(base: HubPorts, heldCalls?: number, holdTakeMs?: number) {
   });
   const credential = randomToken();
   const watch = randomToken();
-  const scope = { repositories: [REPOSITORY], queues: [] };
+  const scope = { repositories: [REPOSITORY], queues: [...queues] };
   const request = {
     ...scope,
     name: "host",
@@ -507,6 +515,7 @@ test("a re-validation and a sweep that find a change each bump the target, and t
   ]);
   let draft = false;
   const reader: WorldReader = {
+    ...NO_LINEAR_ROWS,
     read: async (_context, input) =>
       ok({
         writes:
@@ -612,7 +621,7 @@ async function holding(ports: HubPorts, count: number): Promise<void> {
   throw new Error(`the host did not hold ${count} calls within 5 seconds`);
 }
 
-test("a host holds its scope call and 31 watch calls, and its 33rd held call is refused with a code; the watch credential reaches only changes", async () => {
+test("a host holds its scope call and 31 watch calls, and its 33rd held call is refused with a code; the watch credential reaches only changes and read", async () => {
   const { ports, call, cursor, watch } = await feed(store());
   const held = await cursor({ scope: true });
   const subscription = { scope: true, cursor: held };
@@ -680,18 +689,82 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
   for (const [path, body] of [
     ["hello", hello],
     ["report", report],
-    ["read", read],
   ] as const)
     expect((await call(path, body, watch)).status).toBe(401);
+  expect((await call("read", read, watch)).status).toBe(200);
   expect((await call("hello", hello)).body).toMatchObject({
     capabilities: [
       "report-v1",
       "report-drive-polls-v1",
       "report-line-parts-v1",
+      "budget-counts-v1",
       "read-v1",
       "changes-v1",
     ],
   });
+});
+
+test("a split line over the part limit is acknowledged and reported", async () => {
+  const store = contendedStore();
+  const { call } = await feed(store.ports);
+  const answer = await call("report", {
+    incarnation: "test",
+    records: [
+      {
+        repository: REPOSITORY,
+        kind: "line-part",
+        key: "latest",
+        generation: 1,
+        revision: 18,
+        body: { count: 17 },
+      },
+    ],
+  });
+  expect(answer.status).toBe(200);
+  expect(
+    store.events.filter((event) => event.name === "hub.report.line-skipped"),
+  ).toMatchObject([
+    {
+      code: "line-too-large",
+      fields: {
+        host: "host",
+        repository: REPOSITORY,
+        generation: 1,
+        parts: 17,
+      },
+    },
+  ]);
+});
+
+test("a split line refused at the hub is acknowledged, named in the answer and reported", async () => {
+  const store = contendedStore();
+  const { call } = await feed(store.ports);
+  const answer = await call("report", {
+    incarnation: "test",
+    records: [
+      {
+        repository: REPOSITORY,
+        kind: "line-part",
+        key: "latest",
+        generation: 1,
+        revision: 2,
+        body: { count: 1, digest: "0".repeat(64) },
+      },
+    ],
+  });
+  const refused = { repository: REPOSITORY, generation: 1 };
+  expect(answer).toMatchObject({
+    status: 200,
+    body: {
+      acknowledgement: 2,
+      refused: [{ ...refused, reason: "incomplete-line" }],
+    },
+  });
+  expect(
+    store.events.filter((event) => event.name === "hub.report.line-refused"),
+  ).toMatchObject([
+    { code: "incomplete-line", fields: { host: "host", ...refused } },
+  ]);
 });
 
 test("a held call whose unit stops frees its slot", async () => {
@@ -863,4 +936,65 @@ test("a GitHub Issues queue item, a drive ledger comment and a merge each bump a
   });
   expect(pull?.facts.mergedAt?.value).toBeString();
   expect(issue).toMatchObject({ kind: "issue", open: true });
+});
+
+test("a host approved for a linear:<team> namespace receives scope bumps for that Linear team", async () => {
+  const { ports, call, cursor } = await feed(store(), undefined, undefined, [
+    "linear:eng",
+  ]);
+  const start = await cursor({ scope: true });
+  const id = "11111111-1111-4111-8111-111111111111";
+  const written = await runUnit(
+    ports,
+    { name: "test:linear-bump", timeoutMs: 1_000 },
+    (context) =>
+      ports.storage.run(context, DIRECTORY_PARTITION, writeWorld, {
+        writes: [
+          {
+            target: `linear:${id}`,
+            kind: "linear",
+            placement: { scope: "ENG", departed: false, version: START },
+            facts: [
+              {
+                fact: "issue",
+                value: { identifier: "ENG-1", state: "s1" },
+                version: START,
+              },
+            ],
+          },
+        ],
+        now: START,
+        read: { at: START, swept: false },
+        applied: [],
+      }),
+  );
+  expect(written.ok).toBe(true);
+  const answer = await call("changes", {
+    scope: true,
+    cursor: start,
+    holdMs: 0,
+  });
+  expect(answer.status).toBe(200);
+  expect(answer.body.changes).toEqual([
+    expect.objectContaining({
+      kind: "linear",
+      queue: "ENG",
+      id,
+      kinds: ["state"],
+    }),
+  ]);
+});
+
+test("hello matches a requested linear:<team> queue against an approved bare team key", async () => {
+  const { call } = await feed(store(), undefined, undefined, ["ENG"]);
+  const answer = await call("hello", {
+    incarnation: "11111111-1111-4111-8111-111111111111",
+    version: "0.0.0",
+    releaseAt: START,
+    repositories: [REPOSITORY],
+    queues: ["linear:eng", "linear:ops"],
+    capabilities: [],
+  });
+  expect(answer.status).toBe(200);
+  expect(answer.body.queues).toEqual(["linear:eng"]);
 });

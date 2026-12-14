@@ -1,6 +1,6 @@
 ---
 name: followup
-description: "After a pull request merges, settle what it still owes, each arm with evidence: tracker item and epic, deferred findings, out-of-tree steps, release, scaffolding, live checks, next step; preview an open one. Not for driving one (use drive-pr)."
+description: "After a PR merges, settle owed arms with evidence (tracker, epic, deferrals, out-of-tree steps, release, scaffolding, live checks, next step), or preview an open PR. Not for driving a PR (drive-pr)."
 argument-hint: "<PR number>"
 allowed-tools: "Read Grep Glob Edit Write Bash AskUserQuestion"
 ---
@@ -44,6 +44,10 @@ usage with `--help`.
 bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" facts <PR>
 ```
 
+A dispatched pass's prompt names the skill without an argument and carries
+the number as `Pull request:` in its launch details: that value is the
+argument.
+
 It prints the facts as JSON and starts the run (a run again for the same
 pull request starts over):
 
@@ -53,7 +57,8 @@ pull request starts over):
 | `integrationBranch`, `baseBranch` | The repository's integration branch (`repository.base_branch`, else the remote's HEAD) and the pull request's base; a base that is neither it nor a `pull_requests.base_rules` base is refused, exit `3` |
 | `mergeSha`, `range` | The merge commit, and the range it brought in, from its parents: `squash` (one parent) or `merge-commit` (two; `branchHead` is the branch's own head), `base..head`; a preview's `open` range is the branch since it left its base |
 | `changedFiles`, `changeAreas` | The files the range changes, and the change areas they touch with their `postDeploy` actions (from `drive.validation_plan_command`, else the change-area catalog); `known: false` says why they could not be read |
-| `items`, `item`, `epics` | Every tracker item the merge closes (each `Closes <key>` in the description, so a batch lists them all, else the key the branch name carries); `item` is the first of them. The epics a `Part of <key>` names; an epic is never an item |
+| `links` | Every tracker item the pull request names, with how it links it (`kind`), the sources that close it (`closedBy`) and the ones that only name it (`namedBy`: `description`, `title`, `branch`, `forge`), and why (`reason`). `closes`: a closing keyword in the description, a `Refs <key>` line under `pull_requests.issue_link: refs`, a work-batch inventory row, a closing keyword in the title on Linear (after any Conventional Commits type, so `fix: ENG-12 …` closes nothing), or the forge's own closing link (GitHub Issues). `contributes`: named without a closing keyword (`References`, `Related to`, a bare mention; on GitHub Issues only after a referencing word, since a bare `#123` may be a pull request), or carried only by the branch name, which never closes an item. `ambiguous`: one source closes it while the description only references it, or, on GitHub Issues, the forge's closing links could not be read for an item no text closes. The tracker's own link is read on GitHub Issues only; on Linear and Jira the description, title and branch decide |
+| `items`, `item`, `epics` | Every tracker item the merge closes: the `links` of kind `closes`, so a batch lists them all; `item` is the first of them. A key only the branch name carries is never one. The epics a `Part of <key>` names; an epic is never an item |
 | `outOfTree` | The `## Out-of-tree follow-ups` section: whether it is `declared`, and each step with whether it is checked off |
 | `scaffolding` | Added lines that look like temporary scaffolding, as candidates |
 | `notes` | What a reader should know about how the facts were read |
@@ -148,30 +153,82 @@ it cannot be checked until a person clears the queue.
 When `itemRead` is false the tracker linkage could not be read: record the
 tracker arm `unread` with the reason in `notes`, never `not-owed`. Without an
 item in `items` and with `itemRead` true, skip the item steps and record that
-fact (no closing keyword and no key in the branch name); every `epics` entry
+fact (no closing link); every `epics` entry
 is still reconciled by step 4, and the deferred findings still apply. Record
-`not-owed` only when `epics` is empty too.
+`not-owed` only when `epics` is empty and the pull request names no item
+(`links` is empty) too.
 
-Steps 1 to 3 run once for **each** entry of `items`, and step 4 for each
-item's epic: a batch's every closed item gets its status, its closing comment
-and its epic's reconciliation.
+**Only a closing link moves an item.** An item the pull request names
+without closing it is never planned, moved or closed here. `references`
+lists each such item, with the comment to post on it:
 
-1. Read the item: `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" <KEY>`.
-2. **Status**: `do-item`'s post-merge status rule decides between done and
-   ops-pending (a step a person takes outside the code remains: an open
-   out-of-tree step or the `manual-ops` label), capped at
-   `do_item.post_merge_state`:
-   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" post-merge`.
-   Move it with
+```bash
+bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" references
+```
+
+- Each `contributes` item keeps its state. After a merge, `references` checks each Linear issue for an archive time.
+  An archived issue is read-only: skip it, record its reason as evidence, and preserve failed reads or comments as errors.
+  Otherwise read its comments (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" <KEY>`);
+  when none holds its `marker` line, an earlier run has not commented, so
+  write its `comment`, which names the pull request and its merge commit and ends with that marker, to a file and post it with
+  `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment <KEY> --body-file <file>`.
+  On GitHub Issues a `#123` may name a pull request: when `get_issue.ts`
+  does not find it as an issue, post nothing on it. Report the item as
+  referenced, not delivered. With no item in `items`, record the tracker
+  arm `owed`, with the comments posted as its evidence and each referenced
+  item passed with `--item`.
+- Each item of kind `ambiguous` is left for a person: move nothing, post
+  nothing, and record the tracker arm `unread`, naming the item and its
+  `reason` (what disagreed). `settle` ends a run with an ambiguous item
+  `failed` whatever the arm recorded, and its report lists the item and
+  why.
+
+Steps 1, 3 and 4 run once for **each** entry of `items`, step 2 once for
+all of them, and step 5 for each item's epic: a batch's every closed item
+gets its plan, its status, its closing comment and its epic's
+reconciliation.
+
+1. Read each item and write its JSON to a file of its own:
+   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" <KEY>`.
+2. **Plan where every item ends**, all of them in one call, before any arm
+   moves or files anything:
+
+   ```bash
+   bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" item <issue.json>...
+   ```
+
+   Each step a person still owes for the merge is tracked in exactly one
+   open item, and the plan says which. A writable item carrying the
+   manual-operations label (`issue_tracker.labels.manual_ops`) is the home
+   of the owed steps: it parks in `ops_pending`, and the out-of-tree arm
+   files no item of its own for them (`fileSteps: false`). Otherwise each
+   unchecked out-of-tree step gets an item of its own from the out-of-tree
+   arm, so no step keeps the merged item open: it moves to
+   `do_item.post_merge_state` (`done` by default), and an item the closing
+   keyword already closed stays closed. It prints one plan per item
+   (`state`, `open`, `stepsHome`, `fileSteps`, `waitsOn`, `closing`,
+   `reason`) and keeps them in the run; `settle` refuses a merge whose items
+   have none. Exit `2` is an issue file it cannot read, a call that does not
+   name every item the merge closes once, or a configuration it cannot read.
+   An item `get_issue.ts` cannot find or read cannot be planned: record the
+   tracker arm `unread`, naming it, which ends the run failed for a person.
+   An archived manual-operations item cannot receive its checklist: record the tracker arm `unread` and let `settle` fail for a person.
+   For every archived closing link, record an outstanding required move as `unread`, skip writes, and continue checking its epic.
+3. **Status**: move each writable item to its plan's `state` with
    `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition <KEY> <state> --post-merge`,
    which refuses a move to done the setting forbids; report a refusal and
-   leave the item where it is. An item that is itself an epic is closed
-   only by the epic rule below.
-3. **Closing comment**: the merge commit, the out-of-tree steps as unchecked
-   boxes, and `closing` from `post-merge` when the item stops short of done.
-   Write it to a file and post it:
+   leave the item where it is. Never reopen an item the merge closed to
+   park it in `ops_pending` when the plan's `state` is `done`. When the move
+   to `ops_pending` prints `skipped` (the tracker names no such state),
+   hold the item in `in_review` instead, as `do-item`'s `manual-ops` rule
+   says. An item that
+   is itself an epic is closed only by the epic rule below.
+4. **Closing comment** (writable items only): the merge commit; for an item left open, the steps
+   it waits on as unchecked boxes and the plan's `closing`, which names who
+   closes it; for one that ends done, each owed step's own item, so post it
+   once the out-of-tree arm has filed them. Write it to a file and post it:
    `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment <KEY> --body-file <file>`.
-4. **The epic** (the item's parent, or an `epics` entry): `do-item`'s
+5. **The epic** (the item's parent, or an `epics` entry): `do-item`'s
    parent-status rule decides its status
    (`${CLAUDE_SKILL_DIR}/../do-item/scripts/reconcile_parent_status.ts`, as
    `../do-item/SKILL.md` Step 5a feeds it). Epic closure requires verified
@@ -195,23 +252,25 @@ deferred thread resolves as soon as its reply posts, so include the
 resolved ones:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR> --include-resolved
+bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR> --resolved-summary --verify-authors
 bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/summary-findings.ts" <PR> --json
 ```
 
-A finding in the reviewer's summary has no thread: its answer is a comment
-on the pull request carrying a `drive-pr-addressed` marker; read the
-pull request's comments for the answers that start with `**deferred**`. File each missing item with the deferral step, through the
-tracker interface, as
-`../resolve-review-comments/references/deferral-protocol.md` says (for a
-pull request with no item, its issue-free form).
+`--resolved-summary` previews each resolved thread's outcome and its
+decision reply ([deferred threads](references/deferred-threads.md)), and
+`--verify-authors` makes that reply one a repository writer posted. A
+reviewer's summary finding has no thread, so read its answer from the
+pull request's comments. File each missing item with the deferral step.
 
 ### out-of-tree: steps a person takes outside the code
 
-Each step of `outOfTree.steps` not checked off is done or filed: carry it
-out where your authority covers it, else file it as an item carrying the
-repository's manual-operations label (`issue_tracker.labels.manual_ops`)
-and record it `owed` with the item. The dispatcher keeps that label on the
+Each step of `outOfTree.steps` not checked off is done or tracked in
+exactly one open item: carry it out where your authority covers it; else,
+when the tracker arm's plan made a merged item the steps' home
+(`stepsHome: item`), file nothing and record it `owed` with that item;
+otherwise file it as an item carrying the repository's manual-operations
+label (`issue_tracker.labels.manual_ops`) and record it `owed` with the
+item. The dispatcher keeps that label on the
 merged pull request until every step is checked off or this follow-up ends
 done. A declared section that says "None" (or "N/A") is evidence: `not-owed`. A
 heading with no step and no such statement is an unfilled template:
@@ -377,6 +436,21 @@ An arm `arms` lists as a `repository arm` is one the repository declares in
 settles like a core arm: one verdict with its evidence, and `settle` refuses
 to end while it has none. What it runs takes one of these forms:
 
+If an arm reports a missing file in the checkout, first identify the checkout
+where that arm ran from its recorded facts. Only when it is the follow-up
+workspace should you fetch the integration branch and check that exact path:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git cat-file -e "<remote>/<base>:<path>"
+```
+
+Substitute the remote and base branch from the follow-up facts, and the missing repository-relative
+path. If the file exists there, compare that checkout's commit and path before
+reporting it stale. A check that ran in its own integration snapshot is already
+on that snapshot, so its missing-file result is evidence about the arm rather
+than the follow-up workspace. Reserve a diagnosis of broken arm tooling for
+evidence from a current checkout.
+
 - **A check command** (`check command` in the list): run it, and the script
   records its verdict:
 
@@ -462,7 +536,9 @@ settles its arm and is never a reason to stop.
 bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" settle
 ```
 
-It prints one row per arm (verdict, items, evidence) and how the run ends.
+It prints one row per arm (verdict, items, evidence), every merged item
+the run leaves open with its state, what it waits on and who closes it
+(`leftOpen` in `--json`), and how the run ends.
 It refuses (exit `1`, naming each arm) while an arm has no verdict: record
 it, then settle again. Report the table first; when every arm is
 `not-owed`, say so in one line: an honest "nothing is owed" is a result.
@@ -472,13 +548,15 @@ Then end as `settle` says:
 |---|---|---|---|
 | done | every arm settled | `jig dispatch marker done <PR> --comment <marker>` | record done with the `jig dispatch result` command your prompt names |
 | wait | an arm is `pending` | report each pending arm and leave the marker open (it keeps the claim); once the arm can settle, run the follow-up again with the same marker instead of claiming a new one | report each pending arm, then record `waits --until <when to look again> --reason pending --arm "<arm>"` with the `jig dispatch result` command your prompt names (the time at most a day ahead; the arm as `settle` prints it, naming the release tag or the deploy run's link it waits for); the dispatcher starts the follow-up again after that time, and tells a person if the arm is still pending past `dispatch.followup_within` unless every release tag it names exists and every deploy run it links to has finished without being cancelled |
-| failed | an arm is `unread` | `jig dispatch marker failed <PR> --comment <marker>` | record failed |
+| failed | an arm is `unread`, or an item the merge names is `ambiguous` | `jig dispatch marker failed <PR> --comment <marker>` | record failed |
 | preview | an open pull request | nothing to mark | nothing to record |
 
 In a run by hand, mark the marker done as soon as the last act succeeds and
 the ending is done. A wait leaves it open. In a session the dispatcher started, the wrapper
 ends the marker; record only what the table's last column says. Its closing
-report comes last, with the `jig dispatch report` command its prompt names.
+report comes last, with the `jig dispatch report` command its prompt names,
+and names each merged item `settle` lists as left open, with its state: a
+run that leaves one open never reads as a plain settled merge.
 
 ## Questions, waits and rate limits
 

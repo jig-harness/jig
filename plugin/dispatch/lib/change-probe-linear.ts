@@ -48,7 +48,7 @@ import { type Clock, systemClock } from "../../shared/clock.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { isRateLimited } from "../../shared/outbound/budget.ts";
 import {
-  DEFAULT_PROBE_SHARE,
+  effectiveProbeShare,
   inProbe,
 } from "../../shared/outbound/probe-share.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -440,7 +440,7 @@ function tooSoon(
   const floor = floorSeconds(
     linearSpends(scopes),
     "linear",
-    machine.probeShare ?? DEFAULT_PROBE_SHARE,
+    effectiveProbeShare("linear", machine.probeShare),
   ).seconds;
   if (floor * 1000 <= (linearProbeMs(machine) ?? 0)) return null;
   const next = previous.probedAt + floor * 1000 * FLOOR_SLACK;

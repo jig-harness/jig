@@ -98,7 +98,7 @@ export interface CopyTarget {
   facts: Record<string, unknown>;
 }
 
-/** The copy's targets: the repository's (`repo`) and each pull request's (`pull:<n>`). */
+/** The copy's targets: the repository's (`repo`), each pull request's (`pull:<n>`), and each issue's (`issue:<n>`). */
 export type Copy = Map<string, CopyTarget>;
 
 /** A pull request as the fixture's listing gives it. */
@@ -114,10 +114,12 @@ interface Listed {
   createdAt?: string;
   updatedAt?: string;
   mergedAt?: string;
+  mergeCommit?: { oid: string };
   mergeable?: string;
   isDraft?: boolean;
   isCrossRepository?: boolean;
   author?: { login: string; is_bot?: boolean };
+  assignees?: Array<{ login: string }>;
   labels?: Array<{ name: string }>;
   statusCheckRollup?: Array<Record<string, unknown>>;
   closingIssuesReferences?: {
@@ -158,10 +160,24 @@ const restLogin = (author: Listed["author"]) =>
       ? `${author.login.slice("app/".length)}[bot]`
       : author.login;
 
+/** The closing references a listed pull request carries, and whether the list is whole. */
+const closingFacts = (closing: Listed["closingIssuesReferences"]) => ({
+  refs: (closing?.nodes ?? []).map((n) => ({
+    number: n.number,
+    repository: n.repository.nameWithOwner,
+  })),
+  complete: closing?.pageInfo.hasNextPage !== true,
+});
+
+/** The mergeability a listed pull request reports, keyed to the head it was read at. */
+const mergeableFacts = (pr: Listed, head: string) =>
+  pr.mergeable === undefined
+    ? {}
+    : { mergeable: MERGEABLE[pr.mergeable], mergeableHead: head };
+
 /** A listed pull request's own facts as GitHub's REST resources give them. */
 function headerFacts(pr: Listed, head: string): Record<string, unknown> {
   const merged = pr.mergedAt !== undefined;
-  const closing = pr.closingIssuesReferences;
   return {
     title: pr.title ?? "",
     state: merged ? "closed" : "open",
@@ -178,17 +194,12 @@ function headerFacts(pr: Listed, head: string): Record<string, unknown> {
     headRef: pr.headRefName ?? null,
     headRepo: pr.isCrossRepository === true ? "someone/fork" : SLUG,
     mergedAt: pr.mergedAt ?? null,
+    // The hub writes a merged pull request's merge commit beside its merge time.
+    ...(merged ? { mergeCommit: pr.mergeCommit?.oid ?? null } : {}),
     labels: (pr.labels ?? []).map((l) => l.name).sort(),
-    closing: {
-      refs: (closing?.nodes ?? []).map((n) => ({
-        number: n.number,
-        repository: n.repository.nameWithOwner,
-      })),
-      complete: closing?.pageInfo.hasNextPage !== true,
-    },
-    ...(pr.mergeable === undefined
-      ? {}
-      : { mergeable: MERGEABLE[pr.mergeable], mergeableHead: head }),
+    assignees: (pr.assignees ?? []).map((a) => a.login).sort(),
+    closing: closingFacts(pr.closingIssuesReferences),
+    ...mergeableFacts(pr, head),
   };
 }
 
@@ -228,16 +239,28 @@ function checkEntry(
       ];
 }
 
-/** One pull request's facts as the copy holds them, confirmed at `at`. */
+/** One pull request's facts as the copy holds them, confirmed at `at`; an open one's changed files where the forge lists them (`files`). */
 function pullFacts(
   pr: Listed,
   comments: readonly Comment[],
   threads: number,
   at: number,
+  files: readonly string[] | null = null,
 ): Record<string, unknown> {
   const head = pr.headRefOid ?? "a".repeat(40);
   const facts: Record<string, unknown> = {
     ...headerFacts(pr, head),
+    ...(files === null || pr.mergedAt !== undefined
+      ? {}
+      : {
+          files: {
+            head,
+            baseRef: pr.baseRefName ?? null,
+            baseHead: pr.baseRefOid ?? null,
+            names: files,
+            complete: true,
+          },
+        }),
     commentsHeld: true,
     threadInventory: "inventory",
     ...Object.fromEntries(
@@ -254,6 +277,66 @@ function pullFacts(
         checkEntry(check, i, head),
       ),
     ),
+  };
+  return Object.fromEntries(
+    Object.entries(facts).map(([name, value]) => [name, held(value, at)]),
+  );
+}
+
+const EMPTY_CONN = { pageInfo: { hasNextPage: false }, nodes: [] };
+
+/** Normalize one fixture issue node to the hub's `HubWorldAssignedIssues` `dispatchRow` shape. */
+function issueRow(node: Record<string, unknown>): Record<string, unknown> {
+  const assignees =
+    (
+      node.assignees as
+        | { nodes?: Array<{ id?: string; login: string }> }
+        | undefined
+    )?.nodes ?? [];
+  const row: Record<string, unknown> = {
+    ...node,
+    assignees: {
+      totalCount: assignees.length,
+      pageInfo: { hasNextPage: false },
+      nodes: assignees,
+    },
+    issueFieldValues: node.issueFieldValues ?? EMPTY_CONN,
+    subIssues: node.subIssues ?? EMPTY_CONN,
+    blockedBy: node.blockedBy ?? EMPTY_CONN,
+    blocking: node.blocking ?? EMPTY_CONN,
+  };
+  delete row.projectItems;
+  return row;
+}
+
+/** One issue's facts as the copy holds them, confirmed at `at`. */
+function issueFacts(
+  node: Record<string, unknown>,
+  at: number,
+): Record<string, unknown> {
+  const row = issueRow(node);
+  const labels = (
+    (node.labels as { nodes?: Array<{ name: string }> } | undefined)?.nodes ??
+    []
+  )
+    .map((l) => l.name)
+    .sort((a, b) => a.localeCompare(b));
+  const assignees = (
+    (node.assignees as { nodes?: Array<{ login: string }> } | undefined)
+      ?.nodes ?? []
+  )
+    .map((a) => a.login)
+    .sort((a, b) => a.localeCompare(b));
+  const open = node.state !== "CLOSED";
+  const facts: Record<string, unknown> = {
+    number: node.number,
+    title: typeof node.title === "string" ? node.title : "",
+    state: open ? "open" : "closed",
+    body: typeof node.body === "string" ? node.body : null,
+    created: typeof node.createdAt === "string" ? node.createdAt : "",
+    labels,
+    assignees,
+    dispatchRow: row,
   };
   return Object.fromEntries(
     Object.entries(facts).map(([name, value]) => [name, held(value, at)]),
@@ -278,6 +361,34 @@ export function heldCopy(w: World, at = currentMs()): Copy {
       : 0;
   const open = json<Listed[]>("prs-open.json", []);
   const merged = json<Listed[]>("prs-merged.json", []);
+  const issues = json<Array<Record<string, unknown>>>("issues.json", []);
+  const openIssues = issues.filter((node) => node.state !== "CLOSED");
+  const assignedNumbers: number[] = [];
+  const byLogin = new Map<string, number[]>();
+  for (const node of openIssues) {
+    const number = node.number;
+    if (typeof number !== "number") continue;
+    const logins = (
+      (node.assignees as { nodes?: Array<{ login: string }> } | undefined)
+        ?.nodes ?? []
+    ).map((a) => a.login.toLowerCase());
+    if (logins.length === 0) continue;
+    assignedNumbers.push(number);
+    for (const login of logins) {
+      const list = byLogin.get(login) ?? [];
+      list.push(number);
+      byLogin.set(login, list);
+    }
+  }
+  assignedNumbers.sort((a, b) => a - b);
+  const assignedLogins = Object.fromEntries(
+    [...byLogin.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([login, nums]) => [
+        login,
+        [...new Set(nums)].sort((a, b) => a - b),
+      ]),
+  );
   const copy: Copy = new Map();
   copy.set("repo", {
     target: "repo",
@@ -293,7 +404,16 @@ export function heldCopy(w: World, at = currentMs()): Copy {
         open.map((p) => p.number).sort((a, b) => a - b),
         at,
       ),
-      openIssues: held([], at),
+      openIssues: held(
+        openIssues
+          .map((n) => n.number)
+          .filter((n): n is number => typeof n === "number")
+          .sort((a, b) => a - b),
+        at,
+      ),
+      assignedIssues: held(assignedNumbers, at),
+      assignedLogins: held(assignedLogins, at),
+      issueStores: held({ types: [], fields: [], complete: true }, at),
       recentMerges: held(
         merged
           .filter((p) => parseMs(p.mergedAt ?? "") >= at - CLOSED_WORK_MS)
@@ -314,6 +434,18 @@ export function heldCopy(w: World, at = currentMs()): Copy {
       ),
     },
   });
+  for (const node of issues) {
+    if (typeof node.number !== "number") continue;
+    copy.set(`issue:${node.number}`, {
+      target: `issue:${node.number}`,
+      kind: "issue",
+      open: node.state !== "CLOSED",
+      departed: false,
+      copiedAt: at,
+      confirmedAt: at,
+      facts: issueFacts(node, at),
+    });
+  }
   for (const pr of [...open, ...merged])
     copy.set(`pull:${pr.number}`, {
       target: `pull:${pr.number}`,
@@ -322,12 +454,23 @@ export function heldCopy(w: World, at = currentMs()): Copy {
       departed: false,
       copiedAt: at,
       confirmedAt: at,
-      facts: pullFacts(pr, comments(pr.number), threads(pr.number), at),
+      facts: pullFacts(
+        pr,
+        comments(pr.number),
+        threads(pr.number),
+        at,
+        json<string[] | null>(`files-${pr.number}.json`, null),
+      ),
     });
   return copy;
 }
 
-type ReadTarget = { kind: string; repository: string; pull?: number };
+type ReadTarget = {
+  kind: string;
+  repository: string;
+  pull?: number;
+  issue?: number;
+};
 type Copies = Array<CopyTarget | null> | null;
 
 /** A `failures` entry of a read's answer: the target's index, its code and why its copy is stale. */
@@ -355,7 +498,9 @@ export const fromCopy =
     targets.map((t) =>
       t.kind === "repo"
         ? (copy.get("repo") ?? null)
-        : (copy.get(`pull:${t.pull}`) ?? null),
+        : t.kind === "issue"
+          ? (copy.get(`issue:${t.issue}`) ?? null)
+          : (copy.get(`pull:${t.pull}`) ?? null),
     );
 
 /**
@@ -369,6 +514,8 @@ export function signedHub(
   answer: ReadAnswer,
   repositories = [SLUG],
   report?: (page: unknown) => { status: number; body: unknown },
+  capabilities: readonly string[] = ["report-v1", "read-v1"],
+  queues: readonly string[] = [],
 ) {
   const identity = generateKeyPairSync("ed25519");
   const key = identity.publicKey.export({ type: "spki", format: "der" });
@@ -404,7 +551,8 @@ export function signedHub(
           200,
           JSON.stringify({
             repositories,
-            capabilities: ["report-v1", "read-v1"],
+            queues: [...queues],
+            capabilities: [...capabilities],
             knownIncarnation: false,
             acknowledgement: 0,
           }),

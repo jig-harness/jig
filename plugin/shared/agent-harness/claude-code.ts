@@ -15,8 +15,14 @@ import { join } from "node:path";
 import { swallow } from "../errors.ts";
 import { failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
+import { normalizeRoleKey } from "./role-key.ts";
 import { routeWords } from "./route-words.ts";
-import { claudeCodeUsage } from "./transcript-usage.ts";
+import {
+  claudeCodeUsage,
+  claudeCodeUsageBySource,
+} from "./transcript-usage.ts";
+import { claudeCodeSessionFiles } from "./session-files.ts";
+import { claudeCodeTelemetryReader } from "./session-telemetry.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -24,8 +30,10 @@ import type {
   HarnessEnvironment,
   InteractiveRequest,
   PassRequest,
+  SubagentTranscript,
   TranscriptQuery,
 } from "./port.ts";
+import { CLAUDE_CODE_RUNTIME } from "./port.ts";
 
 const NAME = "claude";
 
@@ -132,12 +140,34 @@ function route(request: {
   return routeWords(request, model, effort);
 }
 
+const ONE_MILLION_TOKENS = 1_000_000;
+
+function contextWindowVariables(
+  contextWindow: number,
+  model?: string,
+): Record<string, string> {
+  return {
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(contextWindow),
+    ...(model !== undefined &&
+    /\[1m\]/i.test(model) &&
+    contextWindow < ONE_MILLION_TOKENS
+      ? { CLAUDE_CODE_DISABLE_1M_CONTEXT: "1" }
+      : {}),
+  };
+}
+
 const environment: HarnessEnvironment = {
   directoryVariable: "CLAUDE_CONFIG_DIR",
   accountVariables: (configDir) => ({ CLAUDE_CONFIG_DIR: configDir }),
-  launchUnset: [],
+  launchUnset: [
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+    "CLAUDE_CODE_DISABLE_1M_CONTEXT",
+  ],
   providerPin: () => null,
   providerPinFiles: () => null,
+  providerPlugin: "claude-plugin",
+  workspaceTrust: "claude-json",
+  contextWindowVariables,
   credentialVariables: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
   isSessionMarker: (variable) => variable === "CLAUDECODE",
   sessionMarkers: () => ({ CLAUDECODE: "1" }),
@@ -167,6 +197,8 @@ const capabilities: HarnessCapabilities = {
   structuredQuestion: true,
   usage: true,
   classifyStop: false,
+  telemetry: true,
+  readOnlySandbox: false,
 };
 
 /** Claude Code's transcript of the session under the account's directory, in any project. */
@@ -184,6 +216,57 @@ function transcript(query: TranscriptQuery): string | null {
   return found;
 }
 
+/** The most entries a session's subagent directory is read for. */
+const SUBAGENT_ENTRIES = 1000;
+
+/** The role a subagent's metadata beside its transcript names (`agentType`), normalized to a bounded printable key; `null` when absent or unreadable. */
+function subagentRole(path: string): string | null {
+  try {
+    const meta: unknown = JSON.parse(
+      readFileSync(path.replace(/\.jsonl$/, ".meta.json"), "utf8"),
+    );
+    const role =
+      typeof meta === "object" && meta !== null && "agentType" in meta
+        ? meta.agentType
+        : null;
+    return normalizeRoleKey(role);
+  } catch (error) {
+    swallow(error, "a subagent's metadata names no role that reads");
+    return null;
+  }
+}
+
+/**
+ * The transcripts of the session's subagents: Claude Code files each beside
+ * the session's own, under `<session>/subagents/agent-<id>.jsonl`, with the
+ * role it ran as in `agent-<id>.meta.json`. `null` when the directory
+ * could not be listed whole: a failed read, or more entries than
+ * `SUBAGENT_ENTRIES`.
+ */
+function subagentTranscripts(
+  path: string,
+  walk: TranscriptQuery["walk"],
+): SubagentTranscript[] | null {
+  if (!path.endsWith(".jsonl")) return [];
+  const dir = join(path.slice(0, -".jsonl".length), "subagents");
+  const found: SubagentTranscript[] = [];
+  let entries = 0;
+  let cut = false;
+  const whole = walk(dir, (entry) => {
+    if (++entries > SUBAGENT_ENTRIES) {
+      cut = true;
+      return false;
+    }
+    if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+      const file = join(dir, entry.name);
+      found.push({ path: file, role: subagentRole(file) });
+    }
+    return true;
+  });
+  if (!whole || cut) return null;
+  return found.sort((a, b) => a.path.localeCompare(b.path));
+}
+
 const NOT_SUPPLIED = (operation: string) =>
   failed(
     "not-supplied" as const,
@@ -194,12 +277,12 @@ export const claudeCode: AgentHarness = {
   name: NAME,
   label: "Claude Code",
   program: "claude",
-  runtime: "claude-code",
+  runtime: CLAUDE_CODE_RUNTIME,
   identify: () => ({
     name: NAME,
     label: "Claude Code",
     program: "claude",
-    runtime: "claude-code",
+    runtime: CLAUDE_CODE_RUNTIME,
     versions: null,
   }),
   passCommand: (request: PassRequest) => [
@@ -230,7 +313,13 @@ export const claudeCode: AgentHarness = {
   wallReader: NAME,
   sessionIdIn: () => null,
   transcript,
+  subagentTranscripts,
   usage: claudeCodeUsage,
+  usageBySource: claudeCodeUsageBySource,
   classifyStop: () => NOT_SUPPLIED("stop classification"),
   capabilities,
+  telemetry: {
+    sessionFiles: claudeCodeSessionFiles,
+    reader: claudeCodeTelemetryReader,
+  },
 };

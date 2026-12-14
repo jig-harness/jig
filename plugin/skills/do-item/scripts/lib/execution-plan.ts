@@ -17,6 +17,7 @@
  * format.
  */
 
+import { Defect } from "../../../../shared/errors.ts";
 import { ANY_KEY_SOURCE } from "./tracker/keys.ts";
 
 export const DEFAULT_BLOCK = "execution-plan-v1";
@@ -62,12 +63,33 @@ const text = (v: unknown): v is string =>
 /** Rendered inline as prose, so a newline could open a block the plan never had. */
 const line = (v: unknown): v is string => text(v) && !/[\r\n]/.test(v);
 
-/** Render a plan as its fenced block (the writer's form). */
+/** Render a plan as its fenced block (the writer's form, unchecked: see `writeExecutionPlan`). */
 export function renderExecutionPlan(
   plan: ExecutionPlan,
   block = DEFAULT_BLOCK,
 ): string {
   return `\`\`\`${block}\n${JSON.stringify(plan, null, 2)}\n\`\`\``;
+}
+
+/**
+ * The block a planner writes: `renderExecutionPlan`'s text, accepted only
+ * after `readExecutionPlan` has read it back as the same plan. A plan the
+ * reader would refuse (an unknown field, a band that contradicts an edge, a
+ * line break in a reason) throws here, before anything is written to a
+ * tracker. The one module holds the reader and the writer, so the two cannot
+ * drift apart.
+ */
+export function writeExecutionPlan(
+  plan: ExecutionPlan,
+  block = DEFAULT_BLOCK,
+): string {
+  const text = renderExecutionPlan(plan, block);
+  const back = readExecutionPlan(`## Execution Plan\n\n${text}\n`, block);
+  if (JSON.stringify(back) !== JSON.stringify(JSON.parse(JSON.stringify(plan))))
+    throw new Defect(
+      `The ${block} block does not read back as the plan it was written from`,
+    );
+  return text;
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -77,20 +99,66 @@ function closingFence(open: string): RegExp {
   return new RegExp(`^ {0,3}${open.charAt(0)}{${open.length},}\\s*$`);
 }
 
+/** The index of the line that closes the fence opening at `i`; `i` when none opens there. */
+function fenceEnd(lines: string[], i: number): number {
+  const fence = FENCE.exec(lines[i] ?? "");
+  if (!fence) return i;
+  const closing = closingFence(fence[1] ?? "```");
+  let j = i + 1;
+  while (j < lines.length && !closing.test(lines[j] ?? "")) j++;
+  return j;
+}
+
 /** Fence-aware: is there a real (non-example) `Execution Plan` heading? */
 export function hasExecutionPlanHeading(description: string): boolean {
   const lines = description.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const current = lines[i] ?? "";
-    const fence = FENCE.exec(current);
-    if (fence) {
-      const closing = closingFence(fence[1] ?? "```");
-      while (++i < lines.length && !closing.test(lines[i] ?? ""));
+    const end = fenceEnd(lines, i);
+    if (end !== i) {
+      i = end;
       continue;
     }
     if (HEADING.exec(current)?.[2] === "Execution Plan") return true;
   }
   return false;
+}
+
+const STAMP_LINE =
+  /^\s*`plan-epic:v[12](?: planned=\S+)? structure=[0-9a-f]{12} render=[0-9a-f]{12}`\s*$/;
+
+/**
+ * Whether a description's `Execution Plan` section carries the stamp
+ * `/jig:plan-epic` ends it with. A stamped plan is the planner's own: a
+ * relation a person removed is re-planned, not written back from the block.
+ * A stamp-shaped line in another section or inside a fenced example is not
+ * the planner's.
+ */
+export function hasPlannerStamp(description: string): boolean {
+  const lines = description.split(/\r?\n/);
+  let level = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const current = lines[i] ?? "";
+    const end = fenceEnd(lines, i);
+    if (end !== i) {
+      i = end;
+      continue;
+    }
+    const heading = HEADING.exec(current);
+    if (heading) {
+      level = nextSectionLevel(level, heading);
+      continue;
+    }
+    if (level > 0 && STAMP_LINE.test(current)) return true;
+  }
+  return false;
+}
+
+/** The `Execution Plan` section's heading depth after `heading`; 0 outside it. */
+function nextSectionLevel(level: number, heading: RegExpExecArray): number {
+  const depth = (heading[1] ?? "").length;
+  const open = level > 0 && depth <= level ? 0 : level;
+  return open === 0 && heading[2] === "Execution Plan" ? depth : open;
 }
 
 function validateEdge(e: Record<string, unknown>): void {

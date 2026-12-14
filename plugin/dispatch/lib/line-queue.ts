@@ -188,8 +188,11 @@ export function queueOf(view: RepoView): LineQueued[] {
       view.stored.holds.find((s) => s.pr === prNumber(h.target)) ?? null,
     ),
   );
+  // A merged pull request's hold stands down its follow-up: a follow-up held, not an open pull request kept off.
   const labelled = (view.report.labels?.held ?? []).map((h) =>
-    entry("held", "held", h.target, h.reason),
+    h.stage === "followup"
+      ? entry("merged", "followup-held", h.target, h.reason)
+      : entry("held", "held", h.target, h.reason),
   );
   const unplaced = view.report.unplaced.filter((u) => isItemTarget(u.target));
   // A pickup serialization could not place this tick waits on the next tick's reads.

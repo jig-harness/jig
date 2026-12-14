@@ -16,10 +16,10 @@
  *   repository's own `HEAD` still names that branch, and fetching it. The
  *   hub's GitHub App has no Contents permission, so the hub keeps no file;
  *   the clone's fetch is a Git read, not a call against the forge's API
- *   limits. It takes at most `CLONE_READ_SEC`, and leaves
- *   `FALLBACK_RESERVE_SEC` of the tick's bound for the forge's read: a clone
- *   that cannot be trusted, a fetch that fails or no time left reads the
- *   file on the forge, as without a hub, and the log says why.
+ *   limits. It takes at most `cloneReadSeconds` of the tick's bound, leaving
+ *   the rest for the forge's read: a clone that cannot be trusted, a fetch
+ *   that fails or no time left reads the file on the forge, as without a
+ *   hub, and the log says why.
  * - **The forge's part**: the open pull requests with their drive ledgers,
  *   and what the pickup arms, adoption and work links read of them, from
  *   the copy (`hub-forge.ts`), taken apart by the same readers as the
@@ -27,20 +27,26 @@
  *   from the copy where the follow-up window starts inside what its merge
  *   listing covers, asked in the open pulls' round, and from the forge
  *   otherwise (`hub-forge.ts` says when).
+ *   The thread samples and serialization's file listings of the open pull
+ *   requests the copy served come from the copy too (`ForgeRead.threadsHeld`,
+ *   `filesHeld`); the base branch heads, release tags and change-area
+ *   catalog are read through the checkout's clone (`clone-reads.ts`).
  *   The forge's login stays a host read: it names the host's own credential,
  *   which the hub never sees.
- * - **The tracker's queues** are read by the direct view: the copy does not
- *   hold what the tracker adapters' queue reads return, and nothing the
- *   host and the hub exchange shows that the hub's tracker application sees
- *   a queue as the host's own credential does (`plugin/hub/README.md` says
- *   what is missing).
+ * - **The tracker's queues**: board-less GitHub Issues queues
+ *   (`hub-github-tracker.ts`, under the 2026-12-07 ruling 1B and ADR-0016
+ *   v1.6) and Linear queues the hub can show whole and equal to what the
+ *   host's own key reads (`hub-tracker.ts`) are served from the hub's copy.
+ *   GitHub Issues queues that name a project board and Jira queues stay on
+ *   the direct view. Launch-time checks at use always run on the direct
+ *   tracker beneath the wrapper (`directTrackerOf`).
  *
  * Any read the hub does not answer, or answers without a copy inside the
  * bound, or holds only in part or out of date, is made by the direct view
  * instead, for the whole of that part, with one exception: a few open pull
- * requests the copy holds no copy of inside their bound (at most
- * `STALE_ON_FORGE`) are read on their own on the forge and the rest from
- * the copy (`hub-forge.ts`). The repository's report names each part the
+ * requests the copy holds no copy of inside their bound, or holds only in
+ * part or out of date (at most `STALE_ON_FORGE`), are read on their own on
+ * the forge and the rest from the copy (`hub-forge.ts`). The repository's report names each part the
  * hub did not serve and why (`hubNotServed`), the hub's own cause included
  * where its answer gives one (`HubTick.unheld`); an answer that does not
  * read is logged as a warning, an expected gap as information. A failed
@@ -49,6 +55,7 @@
  */
 import type { Held } from "./hub-forge-facts.ts";
 import { forgeBranchFile } from "../../shared/clone-file.ts";
+import { cloneReadSeconds } from "./clone-reads.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
@@ -56,7 +63,9 @@ import { ok } from "../../shared/outcome.ts";
 import { originRepo, repoOfName } from "../../shared/outbound/github-scope.ts";
 import { currentMs } from "../../shared/time.ts";
 import { followupWindow } from "./followup-window.ts";
+import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
 import {
+  type HubNotServed,
   type HubCopies,
   type HubReads,
   hubForgeReads,
@@ -64,11 +73,15 @@ import {
   readHubMerges,
   readHubPulls,
 } from "./hub-forge.ts";
+import { wrapGitHubTracker } from "./hub-github-tracker.ts";
+import { serveLinearQueues } from "./hub-tracker.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { pool } from "./pool.ts";
-import { secondsLeft, type TickBound } from "./sources/bounded.ts";
+import { trackerConfigOf } from "./section.ts";
+import type { TickBound } from "./sources/bounded.ts";
+import type { TickContext } from "./tick-context.ts";
 import { releaseStationOn } from "./release-handoff.ts";
-import { readForge } from "./tick-forge.ts";
+import { type ForgeRead, type ForgeReads, readForge } from "./tick-forge.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
 import type { TickReads } from "./tick-reads.ts";
 import {
@@ -78,6 +91,8 @@ import {
   forgeFacts,
   type WorldView,
 } from "./world-view.ts";
+
+export { cloneReadSeconds } from "./clone-reads.ts";
 
 /** A repository's held copy, with its own facts as the tick names them. */
 interface HeldRepository {
@@ -120,32 +135,13 @@ async function readRepository(
   return repositoryFacts(typeof slot === "object" ? slot : null);
 }
 
-/** The longest the clone's read of the configuration may take. */
-const CLONE_READ_SEC = 10;
-
-/** What the clone's read leaves of the tick's bound for the forge's read, should it fail. */
-const FALLBACK_RESERVE_SEC = 10;
-
-/**
- * The seconds the clone's read of the configuration may take within
- * `bound`: at most `CLONE_READ_SEC`, leaving `FALLBACK_RESERVE_SEC` for the
- * forge's read should it fail; null when less than a second is left for it.
- */
-export function cloneReadSeconds(bound: TickBound | undefined): number | null {
-  const left = secondsLeft(bound);
-  const seconds = Math.min(
-    CLONE_READ_SEC,
-    left === undefined
-      ? CLONE_READ_SEC
-      : Math.floor(left - FALLBACK_RESERVE_SEC),
-  );
-  return seconds >= 1 ? seconds : null;
-}
-
 /** The forge's login, or undefined when it does not read: the direct read reads it again and reports its failure on its record. */
-async function loginOf(reads: TickReads): Promise<string | null | undefined> {
+async function loginOf(
+  reads: TickReads,
+  repo: string,
+): Promise<string | null | undefined> {
   try {
-    return await reads.login();
+    return await reads.login(repo);
   } catch (error) {
     swallow(
       error,
@@ -202,6 +198,66 @@ function followupStart(opened: OpenedRepo): string | null {
     : null;
 }
 
+/** `read`, with the thread counts and changed files the copy served (`ForgeReads.threadsHeld`, `filesHeld`), where it served them. */
+function withHeld(read: ForgeRead, served: ForgeReads): ForgeRead {
+  const { threadsHeld, filesHeld } = served;
+  return {
+    ...read,
+    ...(threadsHeld === undefined ? {} : { threadsHeld }),
+    ...(filesHeld === undefined ? {} : { filesHeld }),
+  };
+}
+
+type WrappedTracker = ReturnType<typeof wrapGitHubTracker>;
+
+/**
+ * The tracker wrapper one opened repository reads its queue through, or null
+ * when it is not a board-less GitHub Issues repository the hub can serve.
+ */
+function wrappedOpenedTracker(
+  one: OpenedRepo,
+  context: TickContext,
+  hub: HubReads,
+  lookupRepository: (slug: string) => Promise<HeldRepository | null>,
+  bound: TickBound | undefined,
+): WrappedTracker | null {
+  const people =
+    one.stages?.has("pickup") === true
+      ? (context.options?.machine?.serve ?? [])
+      : [];
+  if (
+    one.values === undefined ||
+    (people.length === 0 && (one.section?.identity ?? null) === null)
+  )
+    return null;
+  let issueRepo: string | null = null;
+  try {
+    const config = trackerConfigOf(one.values, one.repo.slug);
+    if (config.adapter !== "github" || config.github.project !== null)
+      return null;
+    issueRepo = config.github.repository;
+    if (issueRepo === null) return null;
+    one.tracker ??= openTracker(config, one.repo.path);
+  } catch (error) {
+    swallow(
+      error,
+      "hub GitHub Issues tracker setup; the repository read reports configuration failures",
+    );
+    return null;
+  }
+  const targetRepo = issueRepo;
+  return wrapGitHubTracker({
+    direct: one.tracker,
+    hub,
+    issueRepo: targetRepo,
+    getRepository: async () =>
+      (await lookupRepository(targetRepo))?.held ?? null,
+    nowMs: context.nowMs,
+    freshnessBoundMs: FRESHNESS_BOUND_MS.background,
+    bound,
+  });
+}
+
 /** What the hub's view reads beside the hub: the tick's own reads and bound, for the forge part. */
 export interface HubViewReads {
   reads: TickReads;
@@ -234,6 +290,7 @@ export function hubWorldView(
     Promise<Held<Map<number, HubHeld>> | null>
   >();
   const mergePages = pool(MERGE_READ_CONCURRENCY);
+  const trackerSessions = new Map<string, () => HubNotServed[]>();
   const lookup = (name: string) => {
     let read = repositories.get(name);
     if (read === undefined) {
@@ -350,6 +407,35 @@ export function hubWorldView(
       return direct.configuration(path, repo);
     },
     async gatherQueues(opened, context) {
+      for (const one of opened) {
+        const wrapped = wrappedOpenedTracker(
+          one,
+          context,
+          hub,
+          repository,
+          own?.bound,
+        );
+        if (wrapped === null) continue;
+        one.tracker = wrapped.tracker;
+        trackerSessions.set(one.repo.path, wrapped.notServed);
+      }
+      // Only an enrolled tick's own view serves its Linear queues from the copy.
+      if (own !== undefined) {
+        const linearNotes = await serveLinearQueues(
+          hub,
+          opened,
+          context,
+          undefined,
+          own.bound,
+        );
+        for (const [path, notes] of linearNotes) {
+          const prior = trackerSessions.get(path);
+          trackerSessions.set(
+            path,
+            prior === undefined ? notes : () => [...prior(), ...notes()],
+          );
+        }
+      }
       // Only repositories that made it through open and locking need their pulls.
       await Promise.all([
         direct.gatherQueues(opened, context),
@@ -360,7 +446,17 @@ export function hubWorldView(
             )),
       ]);
     },
-    tracker: (request) => direct.tracker(request),
+    async tracker(request) {
+      try {
+        return await direct.tracker(request);
+      } finally {
+        const notes = trackerSessions.get(request.repo.path)?.() ?? [];
+        if (notes.length > 0) {
+          request.report.hubNotServed ??= [];
+          request.report.hubNotServed.push(...notes);
+        }
+      }
+    },
     async forge(request) {
       if (own === undefined) return direct.forge(request);
       const [copies, login] = await Promise.all([
@@ -371,7 +467,7 @@ export function hubWorldView(
             : request.report.followupSince,
           request.nowMs,
         ),
-        loginOf(own.reads),
+        loginOf(own.reads, request.repo.slug),
       ]);
       const served =
         login === undefined || copies === null
@@ -385,15 +481,18 @@ export function hubWorldView(
         return direct.forge(request);
       }
       return forgeFacts(
-        await readForge(
-          request.repo,
-          request.report,
-          request.section,
-          request.labels,
-          request.nowMs,
-          request.shared,
+        withHeld(
+          await readForge(
+            request.repo,
+            request.report,
+            request.section,
+            request.labels,
+            request.nowMs,
+            request.shared,
+            served.value,
+            request.pickupArms,
+          ),
           served.value,
-          request.pickupArms,
         ),
       );
     },

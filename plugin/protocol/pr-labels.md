@@ -132,7 +132,11 @@ pull request and notifies nobody of it, and the drive's own label writes
 stand down; the dispatcher's tick still keeps the pull request's state
 label current, short of a state that promises the dispatcher will act, and
 still writes the readiness label. `hold` means only "don't drive": it never
-keeps a pull request from being ready to merge.
+keeps a pull request from being ready to merge. A hold still on a pull
+request when it merges, whether set before the merge or after it, stands
+its follow-up down until a person releases it; the line and the dashboard
+list it as a follow-up held, naming the merge, apart from the open pull
+requests a hold keeps off.
 
 <!-- protocol:generated source=plugin/shared/pr-labels/projection.ts#COMMAND_LABELS -->
 
@@ -140,7 +144,7 @@ keeps a pull request from being ready to merge.
 | --- | --- |
 | `jig:drive` | A person asks the dispatcher to drive this pull request |
 | `jig:rearm` | A person asks the dispatcher to re-arm a stopped drive in its existing tree |
-| `jig:hold` | A person stands the dispatcher down from this pull request; its readiness still shows |
+| `jig:hold` | A person stands the dispatcher and its follow-up down; its readiness still shows |
 
 <!-- /protocol:generated -->
 

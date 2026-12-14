@@ -3,26 +3,21 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  admitted,
+  expectRefused,
+  parsed,
+  record,
+  state,
+} from "./account-fixtures.ts";
 import { slotTable } from "../lib/accounts.ts";
 import { serves, stageAccounts } from "../lib/account-stages.ts";
-import { admission } from "../lib/actions/admission.ts";
 import { admitAccount, type ApplyState } from "../lib/actions/launch.ts";
 import { takesPickup } from "../lib/tick-trackers.ts";
 import type { ReadRecord } from "../lib/launches.ts";
-import {
-  type MachineAccount,
-  parseMachineConfigText,
-} from "../lib/machine-config.ts";
+import type { MachineAccount } from "../lib/machine-config.ts";
 import type { Action } from "../lib/types.ts";
 import { currentMs } from "../../shared/time.ts";
-
-/** The machine file with one account whose entry ends with `extra`. */
-function parsed(extra: string) {
-  return parseMachineConfigText(
-    `accounts:\n  - {name: work, vendor: claude, config_dir: /tmp/work, identity: me@example.com${extra}}\n`,
-    "dispatch.yaml",
-  );
-}
 
 describe("an account's stages in the machine file", () => {
   it("reads a left-out list as every stage", () => {
@@ -54,16 +49,8 @@ describe("an account's stages in the machine file", () => {
     ["pickup", "must be a list"],
     ["null", "must be a list"],
   ] as const)
-    it(`refuses ${value}, naming the account and the value`, () => {
-      const read = parsed(`, stages: ${value}`);
-      expect(read.ok).toBe(false);
-      if (read.ok) return;
-      expect(read.failure.code).toBe("invalid");
-      expect(read.failure.reason).toContain("dispatch.yaml");
-      expect(read.failure.reason).toContain("accounts[0].stages");
-      expect(read.failure.reason).toContain("work");
-      expect(read.failure.reason).toContain(says);
-    });
+    it(`refuses ${value}, naming the account and the value`, () =>
+      expectRefused("stages", value, says));
 });
 
 it("reports every account for every launching stage when none narrows its stages", () => {
@@ -89,59 +76,6 @@ const account = (
 
 const ROOT = "/nonexistent-state-root";
 
-/** A launch record on `on`, in `state`. */
-function record(
-  id: string,
-  on: string,
-  state: ReadRecord["state"] = { kind: "pending" },
-  replaces: string | null = null,
-): ReadRecord {
-  return {
-    state,
-    record: {
-      version: 1,
-      id,
-      token: "t",
-      action: replaces === null ? "rearm" : "takeover",
-      repo: "o/r",
-      repoPath: "/tmp/r",
-      pr: 7,
-      account: on,
-      vendor: "claude",
-      configDir: `/tmp/config-${on}`,
-      wallBackoffMs: 1000,
-      replaces,
-      facts: "f",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      workspace: null,
-      attempts: [],
-      item: null,
-      agentId: null,
-      model: null,
-      effort: null,
-      released: false,
-      command: null,
-      marker: null,
-    },
-    result: null,
-  };
-}
-
-/** What admission reads of a tick: these accounts, these records, the turn after `last`. */
-function state(
-  accounts: MachineAccount[],
-  records: ReadRecord[] = [],
-  last: string | null = null,
-) {
-  return {
-    table: slotTable(accounts, records, Date.now(), ROOT),
-    last,
-    records,
-    codexOptIn: { on: true } as const,
-    passDeadlineSec: 5400,
-  };
-}
-
 const action = (stage: Action["stage"], fields: Partial<Action> = {}) =>
   ({
     stage,
@@ -159,15 +93,6 @@ const REDRIVE = action("rearm", {
 const CONFLICT_REDRIVE = action("rearm", {
   redrive: { cause: "it conflicts", change: "def", conflictStop: true },
 });
-
-/** The account an action is admitted on, or the wait. */
-function admitted(
-  s: ReturnType<typeof state>,
-  a: Action,
-): string | { waits: string } {
-  const answer = admission(s, a, new Set(), 10_800);
-  return "admitted" in answer ? answer.admitted.account.name : answer;
-}
 
 describe("admission among accounts that serve some stages", () => {
   const accounts = () => [

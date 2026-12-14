@@ -8,7 +8,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { admitRearm, admitTakeover, slotTable } from "../lib/accounts.ts";
+import {
+  admitRearm,
+  admitTakeover,
+  lastAccount,
+  slotTable,
+} from "../lib/accounts.ts";
 import { accountLaunchOrdinal } from "../lib/account-ordinal.ts";
 import { weightReport } from "../lib/account-report.ts";
 import { writeWall } from "../lib/walls.ts";
@@ -17,7 +22,9 @@ import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { readAccountWeights, readLocalWeights } from "../lib/local-weights.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import { record } from "./line-fixtures.ts";
-import type { ReadRecord } from "../lib/launches.ts";
+import { pruneLaunches, type ReadRecord } from "../lib/launches.ts";
+import { closeStateDb, stateDb } from "../lib/state.ts";
+import { readRotationCursors } from "../lib/account-cursor.ts";
 
 function entry<T>(values: readonly T[], index = 0): T {
   const value = values[index];
@@ -26,13 +33,29 @@ function entry<T>(values: readonly T[], index = 0): T {
 }
 const roots: string[] = [];
 afterEach(() => {
-  for (const path of roots.splice(0))
+  for (const path of roots.splice(0)) {
+    closeStateDb(path);
     rmSync(path, { recursive: true, force: true });
+  }
 });
 function scratch() {
   const path = mkdtempSync(join(tmpdir(), "jig-weights-"));
   roots.push(path);
   return path;
+}
+function ended(read: ReadRecord, at: string): ReadRecord {
+  return record(read.record, {
+    kind: "ended",
+    exit: { at, code: 0, signal: null },
+    process: {
+      hostId: "",
+      host: "h",
+      bootId: "b",
+      pid: 1,
+      start: "s",
+      claimedAt: at,
+    },
+  });
 }
 const accounts: MachineAccount[] = ["a", "b"].map((name) => ({
   name,
@@ -88,6 +111,154 @@ function sequence(
 }
 
 describe("host-local account weights", () => {
+  for (const restriction of ["stage", "provider", "none"] as const) {
+    it(`rotates evenly within a repository and stage with ${restriction} restrictions`, () => {
+      const third: MachineAccount = {
+        ...entry(accounts),
+        name: "c",
+        configDir: "/config/c",
+        identity: "c",
+        ...(restriction === "stage" ? { stages: ["rearm"] } : {}),
+        ...(restriction === "provider" ? { vendor: "codex" } : {}),
+      };
+      const table = slotTable(
+        [...accounts, third],
+        [],
+        0,
+        "/nonexistent-state-root",
+      );
+      const records: ReadRecord[] = [];
+      const broad: string[] = [];
+      const narrow: string[] = [];
+      const launch = (
+        repo: string,
+        stage: "pickup" | "rearm",
+        providers: string[],
+      ) => {
+        const answer = admitRearm(
+          table,
+          lastAccount(records),
+          { ...PASS, stage, allowed: { repo, providers } },
+          new Set(),
+          records,
+        );
+        if (!("admitted" in answer)) throw new Error(answer.waits);
+        const { name: account, vendor, configDir } = answer.admitted.account;
+        records.push(
+          record({
+            action: stage,
+            repo,
+            account,
+            vendor,
+            configDir,
+            createdAt: isoFromMs(records.length * 1000),
+          }),
+        );
+        return account;
+      };
+
+      for (let turn = 0; turn < 6; turn++) {
+        if (restriction === "stage")
+          narrow.push(launch("example/web", "pickup", ["anthropic"]));
+        if (restriction === "provider")
+          narrow.push(launch("example/api", "rearm", ["anthropic"]));
+        broad.push(launch("example/web", "rearm", ["anthropic", "openai"]));
+      }
+
+      expect(broad).toEqual(["a", "b", "c", "a", "b", "c"]);
+      if (restriction !== "none")
+        expect(narrow).toEqual(["a", "b", "a", "b", "a", "b"]);
+    });
+  }
+
+  it("keeps each repository and stage's equal-weight cursor when its launch is pruned", () => {
+    const dir = scratch();
+    const quietRearm = ended(
+      record({
+        id: "20260101T000000Z-cccccccc",
+        repo: "o/quiet",
+        account: "b",
+        configDir: "/b",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        accountLaunchOrdinal: 1,
+      }),
+      "2026-01-01T00:00:00.000Z",
+    );
+    const quietFollowup = ended(
+      record({
+        id: "20260102T000000Z-dddddddd",
+        action: "followup",
+        repo: "o/quiet",
+        account: "c",
+        configDir: "/c",
+        createdAt: "2026-01-02T00:00:00.000Z",
+        accountLaunchOrdinal: 1,
+      }),
+      "2026-01-02T00:00:00.000Z",
+    );
+    const laterRearm = ended(
+      record({
+        id: "20260201T000000Z-eeeeeeee",
+        repo: "o/busy",
+        account: "b",
+        configDir: "/b",
+        createdAt: "2026-02-01T00:00:00.000Z",
+        accountLaunchOrdinal: 2,
+      }),
+      "2026-02-01T00:00:00.000Z",
+    );
+    const laterFollowup = ended(
+      record({
+        id: "20260202T000000Z-ffffffff",
+        action: "followup",
+        repo: "o/busy",
+        account: "c",
+        configDir: "/c",
+        createdAt: "2026-02-02T00:00:00.000Z",
+        accountLaunchOrdinal: 2,
+      }),
+      "2026-02-02T00:00:00.000Z",
+    );
+    const records = [quietRearm, quietFollowup, laterRearm, laterFollowup];
+    const removed = pruneLaunches(records, Date.parse("2027-01-01"), 7, dir);
+    const retained = records.filter(
+      ({ record }) => !removed.includes(record.id),
+    );
+    const cursors = readRotationCursors(stateDb(dir));
+
+    expect(removed).toEqual([quietRearm.record.id, quietFollowup.record.id]);
+    expect(lastAccount(retained, "o/quiet", "rearm")).toBeNull();
+    expect(lastAccount(retained, "o/quiet", "rearm", cursors)).toBe("b");
+    expect(lastAccount(retained, "o/quiet", "followup", cursors)).toBe("c");
+
+    const table = slotTable(
+      ["a", "b", "c"].map((name) => ({
+        name,
+        vendor: "claude" as const,
+        configDir: `/${name}`,
+        identity: name,
+        maxPerAccount: 1000,
+      })),
+      [],
+      0,
+      dir,
+    );
+    expect(
+      admitRearm(
+        table,
+        null,
+        {
+          ...PASS,
+          stage: "rearm",
+          allowed: { repo: "o/quiet", providers: ["anthropic"] },
+        },
+        new Set(),
+        retained,
+        cursors,
+      ),
+    ).toMatchObject({ admitted: { account: { name: "c" } } });
+  });
+
   it("keeps proportional shares when old records are continuously pruned", () => {
     const selected = sequence("accounts: {a: 75, b: 25}", 400, accounts, 8);
     expect(selected.filter((name) => name === "a")).toHaveLength(300);

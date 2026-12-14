@@ -182,6 +182,8 @@ export function overlayPath(root = consumerRoot()): string {
 
 /** The read each merged value came from, so a validator can name its source. */
 const loaded = new WeakMap<object, LayeredConfig>();
+/** Cached `LayeredConfig` instances whose rules already passed `refuseMalformedRules`. */
+const validatedRules = new WeakSet<LayeredConfig>();
 
 /**
  * Every configuration layer of the repository at `root`, merged (see
@@ -195,8 +197,11 @@ export function layeredConfig(
   repositoryText?: string | null,
 ): LayeredConfig {
   const config = loadLayeredConfig(root, env, repositoryText);
-  refuseMalformedRules(config);
-  loaded.set(config.values, config);
+  if (!validatedRules.has(config)) {
+    refuseMalformedRules(config);
+    loaded.set(config.values, config);
+    validatedRules.add(config);
+  }
   return config;
 }
 

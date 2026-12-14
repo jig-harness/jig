@@ -185,6 +185,10 @@ async function commandCount(
   }
   const output = result.stdout.trim();
   if (result.timedOut) return new Error(`the command of "${id}" timed out`);
+  if (result.incomplete)
+    return new Error(
+      `the command of "${id}" left its output open past the read's grace, so the count may be cut off`,
+    );
   if (result.exitCode !== 0) {
     const detail = result.stderr.trim() || output;
     return new Error(

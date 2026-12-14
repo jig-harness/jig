@@ -244,7 +244,7 @@ describe("claimIssue", () => {
       const { tracker, log } = memory("Backlog", []);
       expect(
         await claimIssue(tracker, "#5", { claimFrom: [...todoOnly.claimFrom] }),
-      ).toEqual({
+      ).toMatchObject({
         outcome: "refused",
         issue: "#5",
         why: "state",
@@ -407,6 +407,7 @@ describe("tracker.ts claim", () => {
     expect(JSON.parse(out.stdout)).toMatchObject({
       outcome: "refused",
       why: "state",
+      updatedAt: "2026-01-02T00:00:00Z",
     });
     expect(out.writes).toEqual([]);
   });

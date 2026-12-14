@@ -53,6 +53,7 @@
  *   1  the policy or a repository fact could not be read
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { parsePostMerge } from "./lib/post-merge.ts";
 import { readFileSync } from "node:fs";
 import {
@@ -958,7 +959,7 @@ async function openCommand(
     if (e instanceof Refusal) throw new CliExit(3, e.lines.join("\n"));
     throw new CliExit(1, `ERROR: ${errorText(e)}`);
   }
-  console.log(json ? JSON.stringify(plan, null, 2) : formatOpenPlan(plan));
+  console.log(json ? formatJson(plan) : formatOpenPlan(plan));
   return 0;
 }
 

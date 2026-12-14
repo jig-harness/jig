@@ -119,6 +119,8 @@ describe("jig dispatch --apply picks up assigned items", () => {
     expect(record?.mark).toBe(mark);
     // The branch is still the one the repository's branch rule names.
     expect(branchOf(record?.workspace?.path ?? "")).toBe("12-issue-12");
+    // Without it the dispatcher cannot arm the pickup's first drive.
+    expect(record?.workspace?.branch).toBe("12-issue-12");
     const [tab] = orcaCalls(w, "terminal", "create");
     expect(tab?.[tab.indexOf("--title") + 1]).toBe("jig dispatch · pickup #12");
     // The comment the create gave it already carries the mark: the launch writes nothing more.
@@ -169,12 +171,14 @@ describe("jig dispatch --apply picks up assigned items", () => {
     expect(argv).not.toContain("--model");
     expect(argv).not.toContain("--effort");
     const prompt = argv.at(-1) ?? "";
-    expect(prompt.startsWith("/jig:do-item #12\nroute: rules\n")).toBe(true);
+    expect(prompt.startsWith("/jig:do-item\nroute: rules\n")).toBe(true);
+    expect(prompt).toContain("Target item: #12");
     expect(prompt).toContain("nobody can answer a question while it runs");
     expect(prompt).toContain(
       'end your output with one line that starts "Question:"',
     );
-    expect(prompt).toContain(`dispatch result ${id} ${record?.token} done`);
+    expect(prompt).toContain(`dispatch result ${id} ${record?.token}`);
+    expect(prompt).toContain("<result-cmd> done --pr");
 
     // The pass runs: its wrapper holds the item and its slot.
     const second = await applyTick(w, false);

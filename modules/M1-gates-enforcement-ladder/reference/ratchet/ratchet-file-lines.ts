@@ -17,12 +17,13 @@ export function fileLineCounts(
   tracked: string[],
   counter: FileLinesCounter,
   historical = false,
+  read: (file: string) => string | undefined = (file) => readable(tree, file),
 ): Counts {
   const inScope = scope(counter);
   const excess = new Map<string, number>();
   let examined = 0;
   for (const file of tracked) {
-    const text = inScope(file) ? readable(tree, file) : undefined;
+    const text = inScope(file) ? read(file) : undefined;
     if (text === undefined) continue;
     examined++;
     const lines = physicalLines(text);

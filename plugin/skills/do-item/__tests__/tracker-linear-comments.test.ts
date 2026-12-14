@@ -6,9 +6,13 @@
 import { describe, expect, it } from "bun:test";
 import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
 import {
+  LinearApiError,
   type LinearTransport,
   linearTracker,
 } from "../scripts/lib/tracker/linear.ts";
+
+import { failureExit } from "../scripts/tracker.ts";
+import { issueResult } from "../scripts/get_issue.ts";
 
 const STATES = parseTrackerConfig({}).states;
 
@@ -128,5 +132,67 @@ describe("Linear adapter: comment authors", () => {
         trusted: true,
       },
     ]);
+  });
+});
+
+describe("Linear adapter: commenting on references", () => {
+  const page = { pageInfo: { hasNextPage: false }, nodes: [] };
+  function reference(archivedAt: string | null) {
+    const queries: string[] = [];
+    const t = linearTracker({
+      team: "ENG",
+      states: STATES,
+      transport: async (query) => {
+        queries.push(query);
+        if (query.includes("commentCreate"))
+          throw new LinearApiError("Entity not found: Issue", 400, "not-found");
+        return {
+          issue: {
+            id: "uuid-1",
+            identifier: "ENG-1",
+            title: "Test",
+            team: { id: "t", key: "ENG" },
+            state: { name: "Todo", type: "unstarted" },
+            priority: 2,
+            children: page,
+            labels: page,
+            archivedAt,
+          },
+        };
+      },
+    });
+    return { t, queries };
+  }
+
+  it("requests and exposes the archive time on a single issue", async () => {
+    const archivedAt = "2026-01-15T00:00:00Z";
+    const { t, queries } = reference(archivedAt);
+    const issue = await t.getIssue("ENG-1");
+    expect(queries[0]).toContain("archivedAt");
+    expect(issue?.archivedAt).toBe(archivedAt);
+    expect(issue && issueResult(issue).archivedAt).toBe(archivedAt);
+  });
+
+  it("reads only archive status before a reference comment", async () => {
+    const { t, queries } = reference("2026-01-15T00:00:00Z");
+    expect(await t.archiveStatus?.("ENG-1")).toEqual({
+      archivedAt: "2026-01-15T00:00:00Z",
+    });
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain("TrackerIssueArchiveStatus");
+    expect(queries[0]).not.toContain("children");
+    expect(queries[0]).not.toContain("labels");
+  });
+
+  it("keeps a missing comment target on a live issue as exit 10", async () => {
+    const { t, queries } = reference(null);
+    expect((await t.getIssue("ENG-1"))?.archivedAt).toBeNull();
+    expect(
+      await t.postComment("ENG-1", "reference").catch(failureExit),
+    ).toMatchObject({
+      code: 10,
+      line: "NOT-FOUND: Entity not found: Issue",
+    });
+    expect(queries.at(-1)).toContain("commentCreate");
   });
 });

@@ -269,3 +269,84 @@ test("a database an earlier copy created reads without the quota tables", () => 
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ owner: null, window: null, requests: 1 });
 });
+
+test("skips hourly retention DELETE sweeps on repeated calls in the same hour and prunes when cutoff advances", () => {
+  const p = path();
+  const bucket = 10 * hour;
+  const t0 = bucket + 1000;
+  recordCall({
+    path: p,
+    at: t0,
+    system: "github",
+    credential: "github:a",
+    operation: "pr view",
+    caller: "skill:test",
+    requests: 1,
+    cost: 1,
+    durationMs: 1,
+    owner: "github:o",
+    window: "requests",
+    notModified: 1,
+    repository: "org/repo",
+  });
+  const opened = openDatabase({ path: p, migrations: BUDGET_MIGRATIONS });
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  const db = opened.value;
+  const deletes: string[] = [];
+  const rawQuery = db.query.bind(db);
+  db.query = ((sql: string) => {
+    if (sql.startsWith("DELETE FROM outbound_cost")) deletes.push(sql);
+    return rawQuery(sql);
+  }) as typeof db.query;
+  try {
+    // Second call in the same hour skips all 4 retention DELETE sweeps.
+    recordCall({
+      path: p,
+      at: t0 + 1000,
+      system: "github",
+      credential: "github:a",
+      operation: "pr view",
+      caller: "skill:test",
+      requests: 1,
+      cost: 1,
+      durationMs: 1,
+      owner: "github:o",
+      window: "requests",
+      notModified: 1,
+      repository: "org/repo",
+    });
+    expect(deletes).toEqual([]);
+
+    // Advancing past the 7-day retention window triggers all 4 DELETE sweeps and prunes bucket rows.
+    const tLater = t0 + 200 * hour;
+    recordCall({
+      path: p,
+      at: tLater,
+      system: "github",
+      credential: "github:a",
+      operation: "pr view",
+      caller: "skill:test",
+      requests: 1,
+      cost: 1,
+      durationMs: 1,
+      owner: "github:o",
+      window: "requests",
+      notModified: 1,
+      repository: "org/repo",
+    });
+    expect(deletes).toHaveLength(4);
+    for (const table of [
+      "outbound_cost",
+      "outbound_cost_quota",
+      "outbound_cost_not_modified",
+      "outbound_cost_repository",
+    ]) {
+      const count = rawQuery(
+        `SELECT COUNT(*) AS n FROM ${table} WHERE hour = ?`,
+      ).get(bucket) as { n: number };
+      expect(count.n).toBe(0);
+    }
+  } finally {
+    db.query = rawQuery;
+  }
+});

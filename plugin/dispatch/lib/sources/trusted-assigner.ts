@@ -151,13 +151,20 @@ async function readAssigner(
   if (!("by" in read)) return read;
   const { by } = read;
   if (!by.trusted) {
+    // A Linear assigner's false may come from a person the credential cannot
+    // see (a `not-found` or `null` answer), so it states what was verified,
+    // not a membership the read never established.
+    const cannotWrite =
+      tracker.adapter === "linear"
+        ? `who cannot be verified as able to write to ${tracker.team}`
+        : `who cannot write to ${tracker.team}`;
     return {
       unplaced: {
         target: issue.identifier,
         title: issue.title,
         url: issue.url,
         record: "tracker",
-        reason: `assigned to ${identity} by ${by.name}, who cannot write to ${tracker.team}; only a person with write access starts a pickup`,
+        reason: `assigned to ${identity} by ${by.name}, ${cannotWrite}; only a person with write access starts a pickup`,
         cause: "assigner-cannot-write",
       },
     };

@@ -1,5 +1,6 @@
 /** Account admission, launch records and outcomes shared by the apply stages. */
 import type { HostTurn } from "../apply-order.ts";
+import { formatWallBlock } from "../account-reserve.ts";
 import type { SignInChecks } from "./account-sign-in.ts";
 import { identityOf } from "./account-identity.ts";
 import { allowListOf } from "./provider-check.ts";
@@ -22,13 +23,14 @@ import {
   unrecordedDriverMatches,
   takeoverHostDriver,
 } from "../host-drivers.ts";
-import { serves } from "../account-stages.ts";
+import { servesLaunch } from "../account-tiers.ts";
 import {
   admission,
   type AccountAdmission,
   keepsTakeoverAccount,
   waitsForRearmSlot,
 } from "./admission.ts";
+import type { DriveClaims } from "../shared-launches.ts";
 import type { HostDrivers } from "../host-drivers.ts";
 import {
   isInteractive,
@@ -39,7 +41,7 @@ import {
   removeRecordIf,
   writeRecord,
 } from "../launches.ts";
-import { type MachineConfig, OPENS_PER_TICK } from "../machine-config.ts";
+import type { MachineConfig } from "../machine-config.ts";
 import {
   dispatchedMark,
   type ItemTarget,
@@ -55,6 +57,7 @@ import { PICKUP_SKILL } from "../session.ts";
 import { retryable } from "../stuck-launches.ts";
 import { personPickupBlock } from "../person-pickup-holds.ts";
 import { failureText } from "../text.ts";
+import { Defect } from "../../../shared/outcome.ts";
 import type {
   Action,
   LaneWait,
@@ -66,13 +69,17 @@ import type {
 } from "../types.ts";
 import type { SessionsReport } from "../runtime/port.ts";
 import { detachedField } from "../runtime/port.ts";
-import { laneBudgetWait, leftBehind } from "./followup-lane.ts";
-import type { LoadKind } from "../dashboard-contract.ts";
+import { leftBehind } from "./followup-lane.ts";
+import { openRoomWait, takeOpen } from "./open-budget.ts";
+import { type Admitting, type ActYield, slowly } from "../act-yield.ts";
+import type { Reservation } from "../act-reservations.ts";
+import { loadKindOf } from "./load-kind.ts";
 import { judge, type LoadState, VALIDATION_GAUGES } from "../load.ts";
 import { currentIso, currentMs } from "../../../shared/time.ts";
 import {
-  enforcedDeadlineMs,
-  KILL_GRACE_MS,
+  accountPassDeadlineSec,
+  launchRoom,
+  outOfTime,
   settleMs,
   timeLeftMs,
 } from "./launch-deadline.ts";
@@ -83,7 +90,14 @@ import {
   type Preflight,
 } from "../preflight.ts";
 
-export { enforcedDeadlineMs, settleMs, timeLeftMs } from "./launch-deadline.ts";
+export {
+  enforcedDeadlineMs,
+  launchRoom,
+  outOfTime,
+  readRoomMs,
+  settleMs,
+  timeLeftMs,
+} from "./launch-deadline.ts";
 export { rotated } from "./launch-rotation.ts";
 
 /** What `--apply` carries across a tick's repositories. */
@@ -97,6 +111,8 @@ export interface ApplyState {
   table: Slots[];
   /** The account of the most recent launch record, where the turn resumes. */
   last: string | null;
+  /** Equal-weight cursors saved by launch-history pruning, read once as the tick starts. */
+  rotationCursors?: import("../account-cursor.ts").RotationCursors;
   /** The tick's pass deadline in seconds (0 for none), recorded for the driver and follow-up wrapper. */
   passDeadlineSec: number;
   /** The tick's Codex bypass opt-in, also recorded so the pass uses the admitted options. */
@@ -130,58 +146,18 @@ export interface ApplyState {
   signInChecks?: SignInChecks;
   /** Each repository's `dispatch.allowed_providers` as this tick read it, by slug; `null`, or a slug it lacks, for none (`provider-allow.ts`). */
   allowedProviders?: Map<string, string[] | null>;
-}
-
-/** The runtime calls one launch makes after its timeout: the mark, the terminal, the run tab and the agent read-back. */
-const LAUNCH_CALLS = 4;
-
-/** The runtime-timeout calls a launch needs before it: the repository lookup and the identity check after the open, beside its admission's identity checks. The open itself runs on the workspace timeout. */
-const PREPARATION_CALLS = 2;
-
-/** The identity checks admission may make: one per account, since each failed check moves on to the next. */
-function admissionChecks(state: ApplyState): number {
-  return Math.max(1, state.machine.accounts.length);
-}
-
-/** What the tick has left for reads that still leaves a runtime launch its preparation and its room; `null` for a tick that keeps no start. */
-export function readRoomMs(state: ApplyState): number | null {
-  const left = timeLeftMs(state);
-  return left === null
-    ? null
-    : left -
-        settleMs(
-          state.machine.runtimeTimeoutMs,
-          admissionChecks(state) + PREPARATION_CALLS + LAUNCH_CALLS,
-        ) -
-        settleMs(state.machine.workspaceTimeoutMs);
-}
-
-/**
- * Why the tick cannot settle a runtime launch now; `null` when it can. The
- * launch is admitted on its settlement bound, not its timeout, and the
- * receipt's reserve is already out of the time left.
- */
-export function launchRoom(state: ApplyState): string | null {
-  const left = timeLeftMs(state);
-  return left !== null &&
-    left < settleMs(state.machine.runtimeTimeoutMs, LAUNCH_CALLS)
-    ? "the tick deadline has no room for the launch and its receipt; a later tick retries this one"
-    : null;
-}
-
-/**
- * Why the tick has no time left to start another launch: the runtime calls
- * of a tick are not bounded by a count, so the deadline its launcher enforces
- * is also checked, less the time its receipt needs. The deadline covers the
- * tick's planning as well, so it is the launcher's, not the smaller budget of
- * its launches. `null` while time remains.
- */
-export function outOfTime(state: ApplyState): string | null {
-  const left = timeLeftMs(state);
-  if (left === null || left > 0) return null;
-  const allowed =
-    enforcedDeadlineMs(state.machine) - state.machine.runtimeTimeoutMs;
-  return `this tick has used the ${Math.ceil(allowed / 1000)}s its timer allows; a later tick starts this one`;
+  /** Each repository's conflict re-drives per change as this host caps them (`redrive-config.ts`), by slug; a slug it lacks allows the default one. */
+  conflictRedrives?: Map<string, number>;
+  /** Each repository's other hosts' launch claims and this host's name, by slug, which the conflict handoff counts beside this host's records; a slug it lacks has none to count. */
+  conflictClaims?: Map<string, { claims: DriveClaims; host: string }>;
+  /** How the tick gives up its act lock around a slow runtime call (`act-yield.ts`); absent: every call runs under it. */
+  actYield?: ActYield;
+  /** The launch admitted on an account whose record is not yet written, which a reservation holds while its workspace opens. */
+  admitting?: Admitting;
+  /** Other ticks' reservations this tick counts, by id. */
+  foreign?: Map<string, Reservation>;
+  /** Why this tick admits no further launch: what it read again outside the act lock does not let a slot be told free. */
+  halted?: string;
 }
 
 type OpenedWorkspace = Pick<RuntimeReceipt, "cleanupFailure" | "detached"> & {
@@ -199,64 +175,6 @@ export type Opened =
       detached?: DetachedCheckout;
     };
 
-/** Total and launch-specific allowances count notices once. */
-function openAllowance(state: ApplyState) {
-  const done = state.opened ?? 0;
-  const keeps =
-    state.runtime.name !== "process" &&
-    state.machine.repositories.some((r) => r.stages.includes("notify"));
-  const budget = state.machine.opensPerTick ?? OPENS_PER_TICK;
-  return {
-    done,
-    keeps,
-    budget,
-    cap: keeps ? budget - 1 : budget,
-    launches: done - (state.noticesOpened ?? 0),
-  };
-}
-
-/** Why the next workspace open would exhaust this tick's allowance. */
-function openBudgetWait(state: ApplyState, notice: boolean): string | null {
-  const { done, keeps, budget, cap, launches } = openAllowance(state);
-  if (done < budget && (notice || launches < cap)) return null;
-  const reservation =
-    notice || !keeps ? "" : " for launches (one is kept for notifications)";
-  return `this tick has opened the ${notice ? budget : cap} workspaces its per-tick budget covers${reservation}; a later tick opens this one`;
-}
-
-/** Why the tick deadline has no room for another open; `null` while it has. */
-function openRoomWait(state: ApplyState): string | null {
-  if (state.startedAt === undefined) return null;
-  const left =
-    enforcedDeadlineMs(state.machine) - (currentMs() - state.startedAt);
-  const needed =
-    state.machine.workspaceTimeoutMs +
-    2 * state.machine.runtimeTimeoutMs +
-    2 * KILL_GRACE_MS;
-  return left < needed
-    ? "the tick deadline has no room for the repository lookup, another workspace_timeout and its receipt; a later tick opens this one"
-    : null;
-}
-
-/** Count one open against its allowance (the follow-ups' lane's, else the launches' or the notices'); why it waits when that allowance is spent. */
-function takeOpen(
-  state: ApplyState,
-  notice: boolean,
-  lane: boolean,
-): { waits: string; waitsOn?: LaneWait } | null {
-  if (lane) {
-    const spent = laneBudgetWait(state);
-    if (spent !== null) return { waits: spent, waitsOn: "lane-budget" };
-    state.followupOpened = (state.followupOpened ?? 0) + 1;
-    return null;
-  }
-  const waiting = openBudgetWait(state, notice);
-  if (waiting !== null) return { waits: waiting };
-  state.opened = (state.opened ?? 0) + 1;
-  if (notice) state.noticesOpened = (state.noticesOpened ?? 0) + 1;
-  return null;
-}
-
 /**
  * Open a workspace through the runtime, within the tick's budget: a tick opens
  * at most `opens_per_tick`, one of them kept when Orca writes a notices card, and a
@@ -271,22 +189,20 @@ export async function openWithinBudget(
   lane = false,
   reserveNotice = true,
 ): Promise<Opened> {
+  const notice = reserveNotice && "notices" in target;
+  // The launch admitted for this open, the steward's included; an open that does not run gives it up, and a notices card has none.
+  const admitting = notice ? undefined : state.admitting;
+  delete state.admitting;
   const late = outOfTime(state) ?? openRoomWait(state);
   if (late !== null)
     return {
       waits: late,
       ...(lane ? { waitsOn: "tick-deadline" as const } : {}),
     };
-  const spent = takeOpen(state, reserveNotice && "notices" in target, lane);
+  const spent = takeOpen(state, notice, lane);
   if (spent !== null) return spent;
-  let opened: RuntimeReceipt;
-  try {
-    opened = await state.runtime.openWorkspace(repo, target);
-  } catch (error) {
-    return {
-      refused: `the workspace could not be opened: ${failureText(error)}`,
-    };
-  }
+  const opened = await openOutside(state, repo, target, admitting);
+  if ("thrown" in opened) return { refused: opened.thrown };
   if (opened.ok && opened.workspace !== undefined)
     return {
       workspace: opened.workspace,
@@ -300,6 +216,25 @@ export async function openWithinBudget(
     ...(opened.busyHolder === undefined ? {} : { holder: opened.busyHolder }),
     ...detachedField(opened.detached),
   };
+}
+
+/** The runtime's open, outside the act lock with the admitted launch's slot reserved; a throw is a refusal, a lost act lock a defect. */
+async function openOutside(
+  state: ApplyState,
+  repo: RepoTarget,
+  target: ItemTarget | PullRequestTarget | NoticesTarget,
+  admitting: ApplyState["admitting"],
+): Promise<RuntimeReceipt | { thrown: string }> {
+  try {
+    return await slowly(state, { slug: repo.slug, admitting }, () =>
+      state.runtime.openWorkspace(repo, target),
+    );
+  } catch (error) {
+    if (error instanceof Defect) throw error;
+    return {
+      thrown: `the workspace could not be opened: ${failureText(error)}`,
+    };
+  }
 }
 
 function attemptOf(receipt: RuntimeReceipt): LaunchAttempt {
@@ -349,19 +284,24 @@ async function callLaunch(
   const workspace = record.workspace as { id: string; path: string };
   // A record an older plugin wrote has no mark; the launch marks its workspace, so the record keeps the same one.
   record.mark = markOf(record);
+  // A tick that lost the act lock writes no record and calls nothing.
+  state.actYield?.check();
   record.launchCalled = true;
   // Persist before the runtime is called: a tick that dies awaiting its answer must still find what this launch acts on (a replay's change history included).
   writeRecord(record, state.root);
   let receipt: RuntimeReceipt;
   try {
-    receipt = await state.runtime.launch(
-      workspace,
-      stageOf(record),
-      record.account,
-      record.token,
-      record.sessionId ?? undefined,
+    receipt = await slowly(state, { slug: record.repo }, () =>
+      state.runtime.launch(
+        workspace,
+        stageOf(record),
+        record.account,
+        record.token,
+        record.sessionId ?? undefined,
+      ),
     );
   } catch (error) {
+    if (error instanceof Defect) throw error;
     receipt = { ok: false, lost: true, detail: failureText(error) };
   }
   const attempt = attemptOf(receipt);
@@ -585,7 +525,14 @@ export async function accountBlock(
       `the launch was reserved on the ${recordedRuntime} runtime and the machine now uses ${runtime}`,
       "admission",
     );
-  refreshWalls(state.table, state.records, currentMs(), state.root);
+  if (state.halted !== undefined) return blocked(state.halted, "admission");
+  refreshWalls(
+    state.table,
+    state.records,
+    currentMs(),
+    state.root,
+    state.machine.wallBackoffMs,
+  );
   const slots = slotsOf(state.table, record);
   if (slots === undefined)
     return blocked(`${record.account} is no longer in the machine file`);
@@ -643,14 +590,17 @@ async function preflightHolds(
   const late = noPreflightRoom(state);
   if (late !== null)
     return { outcome: waits(action, late, null, "tick-deadline") };
-  const deadlineSec =
-    action.stage === "pickup" || action.stage === "steward"
-      ? pickupDeadlineSec
-      : state.passDeadlineSec;
+  const { stage } = action;
+  const own = stage === "pickup" || stage === "steward";
+  const deadlineSec = own ? pickupDeadlineSec : state.passDeadlineSec;
   const accounts = state.table.map((s) => s.account);
-  const never = new Set(
-    notAdmitted(accounts, deadlineSec, state.codexOptIn).map((n) => n.account),
+  const refused = notAdmitted(
+    accounts,
+    deadlineSec,
+    state.codexOptIn,
+    own ? stage : undefined,
   );
+  const never = new Set(refused.map((n) => n.account));
   let deferred = false;
   const held = await heldAccounts(
     preflight,
@@ -659,7 +609,7 @@ async function preflightHolds(
     accounts.filter(
       (a) =>
         !never.has(a.name) &&
-        serves(a, action.stage) &&
+        servesLaunch(a, action.stage, action.tier) &&
         state.table.some(
           (s) => s.account.name === a.name && (s.weight.configured ?? 0) > 0,
         ),
@@ -674,14 +624,6 @@ async function preflightHolds(
   return { held, ...(deferred ? { waitsOn: "tick-deadline" as const } : {}) };
 }
 
-/** The kind of launch whose reservation an action counts. */
-export function loadKindOf(action: Action): LoadKind {
-  if (action.stage === "steward") return "steward";
-  if (action.stage === "pickup" || action.stage === "followup")
-    return action.stage;
-  return "drive";
-}
-
 /** The admitted account, unless the host's load holds the launch. */
 function byLoad(
   state: ApplyState,
@@ -691,14 +633,20 @@ function byLoad(
   pickupDeadlineSec: number,
 ): AccountAdmission {
   if (state.load === undefined) return { slots };
+  const kind = loadKindOf(action);
   const held = judge(
     state.load,
-    loadKindOf(action),
+    kind,
     repo,
     action.target,
     pickupDeadlineSec * 1000,
     action.relaunch?.lockWait === true ? VALIDATION_GAUGES : [],
     action.relaunch?.lockWait === true,
+    // A drive pass runs under its account's own deadline, so the validation
+    // forecast must use that window, not the tick's global one.
+    kind === "drive"
+      ? accountPassDeadlineSec(slots.account, state) * 1000
+      : undefined,
   );
   return held === null
     ? { slots }
@@ -711,6 +659,8 @@ function keepsTakeover(
   action: Action,
   name: string,
   clone: string | null,
+  excluded: ReadonlySet<string>,
+  allowed: AllowList | undefined,
 ): boolean {
   const holder = takeoverHostDriver(
     action.takeoverHolder,
@@ -720,7 +670,14 @@ function keepsTakeover(
     clone,
     Number(action.target.replace("PR #", "")),
   );
-  return keepsTakeoverAccount(state, action, holder?.account, name);
+  return keepsTakeoverAccount(
+    state,
+    action,
+    holder?.account,
+    name,
+    excluded,
+    allowed,
+  );
 }
 
 /** The admission that waits on the accounts: the refusal an identity check left, else what the slots say. */
@@ -759,7 +716,16 @@ export async function admitAccount(
   pickupDeadlineSec = 0,
   clone: string | null = null,
 ): Promise<AccountAdmission> {
-  refreshWalls(state.table, state.records, currentMs(), state.root);
+  delete state.admitting;
+  if (state.halted !== undefined)
+    return { outcome: waits(action, state.halted) };
+  refreshWalls(
+    state.table,
+    state.records,
+    currentMs(),
+    state.root,
+    state.machine.wallBackoffMs,
+  );
   const checked = await preflightHolds(state, repo, action, pickupDeadlineSec);
   if ("outcome" in checked) return checked;
   const { held } = checked;
@@ -797,11 +763,32 @@ export async function admitAccount(
           identity.waitsOn,
         ),
       };
-    if (identity.ok)
-      return byLoad(state, repo, action, slots, pickupDeadlineSec);
+    if (identity.ok) {
+      const kind = loadKindOf(action);
+      const at = {
+        account: slots.account.name,
+        kind,
+        repo,
+        target: action.target,
+      };
+      const admitted = byLoad(state, repo, action, slots, pickupDeadlineSec);
+      if ("outcome" in admitted) return admitted;
+      state.admitting = at;
+      return { ...admitted, excluded: failed };
+    }
     const name = slots.account.name;
     refusal ??= refused(action, `identity check: ${identity.reason}`, name);
-    if (keepsTakeover(state, action, name, clone)) return { outcome: refusal };
+    if (
+      keepsTakeover(
+        state,
+        action,
+        name,
+        clone,
+        failed,
+        allowListOf(state, repo),
+      )
+    )
+      return { outcome: refusal };
     failed.add(name);
   }
 }
@@ -818,14 +805,21 @@ function withHeld(
     : `${heldDetail(held)}; otherwise ${why}`;
 }
 
-/** Opening a workspace can outlast the wall or the login the account was admitted under. */
+/** Opening a workspace can outlast the wall or the login the account was admitted under, and the read after it can halt the tick's launches. */
 async function changedWhileOpening(
   state: ApplyState,
   action: Action,
   slots: Slots,
 ): Promise<LaunchOutcome | null> {
-  refreshWalls(state.table, state.records, currentMs(), state.root);
   const name = slots.account.name;
+  if (state.halted !== undefined) return waits(action, state.halted, name);
+  refreshWalls(
+    state.table,
+    state.records,
+    currentMs(),
+    state.root,
+    state.machine.wallBackoffMs,
+  );
   if (slots.wallUnrecorded)
     return waits(
       action,
@@ -836,7 +830,7 @@ async function changedWhileOpening(
   if (slots.wall !== null)
     return waits(
       action,
-      `${name} was walled until ${slots.wall.resetAt} while the workspace opened`,
+      `${name} was ${formatWallBlock(slots.wall)} while the workspace opened`,
       name,
       "accounts",
     );
@@ -868,6 +862,7 @@ export function holdRecord(
   record.accountLaunchOrdinal = accountLaunchOrdinal(state.records, record) + 1;
   stampProvider(record, slots.account);
   record.credentialEnv = [...withheldNames(state.machine)];
+  delete state.admitting;
   if (!reserveLaunch(slots, record, currentMs())) return false;
   if (state.runtime.name === "process") record.runtime = "process";
   else delete record.runtime;

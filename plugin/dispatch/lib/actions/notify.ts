@@ -21,8 +21,8 @@
  *   sent without being sent again. A cause that still stands
  *   `dispatch.renotify_after` after it was last sent is sent again, marked
  *   as a repeat (`0s` sends each cause once). A drift, an exhausted
- *   no-cause recovery or a failed re-arm is sent once for the life of its
- *   key. A suppression record is dropped when its cause leaves a tick that
+ *   no-cause recovery, a failed re-arm or a shared-account quota incident is
+ *   sent once for the life of its key. A suppression record is dropped when its cause leaves a tick that
  *   read every record whole (the park was answered, the drive moved on), so
  *   a cause that is settled is never repeated and new facts always notify.
  * - **One event row per cause.** A cause's event row goes into the outcome
@@ -40,6 +40,7 @@
  *   recorded this way follow the usual rules: repeated on
  *   `dispatch.renotify_after` while they stand, dropped when they leave. A
  *   renamed channel is a new one, and so is one whose records were dropped.
+ *   An urgent cause is the exception: the starting tick sends it.
  *   `orca-card` is never started this way. A channel that is not reachable
  *   has not started: it starts on the first tick it can send.
  * - **Backed off while it keeps failing.** A cause whose delivery was lost
@@ -120,7 +121,9 @@ import type {
 } from "../types.ts";
 import { type ApplyState, timeLeftMs } from "./launch.ts";
 import {
+  failureStands,
   isLasting,
+  isUrgent,
   namedChannels,
   readWholeRepo,
   reportUnreachable,
@@ -404,17 +407,6 @@ function notBackingOff(
   });
 }
 
-/** Whether a cause is not about an action whose failure row this tick's act phase has cleared. */
-function failureStands(book: ActionBook | null | undefined, c: Cause): boolean {
-  const row = c.evidence.row;
-  return (
-    book == null ||
-    c.cause !== "action-failing" ||
-    typeof row !== "string" ||
-    book.standing(row)
-  );
-}
-
 /** Drop the ledger's rows of the causes this tick no longer names on any channel, when every record read whole. */
 function wantedDeliveries(
   channels: readonly string[],
@@ -689,7 +681,8 @@ function startFrom(
   for (const c of due) {
     // A repeat refers to a real delivery, possibly at another repository: it stays due, never rewritten as silent.
     // A repeat of a silent record from an earlier incomplete start was never delivered: it is recorded silent again, so an outage does not release the backlog.
-    if (repeatedAt.has(c) && !silentRepeats.has(c)) {
+    // An urgent cause is never recorded silent: it is delivered, whether or not the start completes.
+    if (isUrgent(c) || (repeatedAt.has(c) && !silentRepeats.has(c))) {
       repeats.push(c);
       continue;
     }
@@ -713,7 +706,14 @@ function startFrom(
     );
   }
   // A repeat is delivered only once the start is complete: an incomplete start keeps it due for the tick that finishes it.
-  if (!complete) return [];
+  const urgent = () =>
+    notBackingOff(
+      channel,
+      repeats.filter(isUrgent),
+      scope.settings.book,
+      scope.report,
+    );
+  if (!complete) return urgent();
   try {
     markChannelStarted(channel, scope.repo.slug, currentIso(), scope.root);
   } catch (error) {
@@ -722,7 +722,7 @@ function startFrom(
       `the start of the ${channel} channel`,
       error,
     );
-    return [];
+    return urgent();
   }
   tellChannelStart(state, scope.report, channel, causes);
   // A repeat that is sent keeps the failure ledger's wait, as it does on a channel that has started.

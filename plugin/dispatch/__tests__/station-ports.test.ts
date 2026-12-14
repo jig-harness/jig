@@ -174,6 +174,17 @@ describe("the steps on a person's answer", () => {
     expect(i.moved).toEqual(["#513 todo"]);
   });
 
+  it("does not release an unrecorded claim that changed after the card was formed", async () => {
+    const i = inputs();
+    const result = await stationPorts(i).releasePickup(
+      "#513",
+      null,
+      "2026-11-12T16:42:00.000Z",
+    );
+    expect(reasonOf(result)).toContain("changed since the line verified");
+    expect(i.moved).toEqual([]);
+  });
+
   it("moves nothing for an item no longer in progress, and refuses one the tracker has completed", async () => {
     const i = inputs();
     for (const [type, moves] of [
@@ -490,6 +501,7 @@ describe("the answers on an item of another tracker", () => {
             {
               author: "Jig Factory",
               association: "MEMBER",
+              authorRepositoryWriter: true,
               at: "2026-11-12T11:00:00.000Z",
               editedAt: null,
               url: `ENG-12#comment-c-27-u-factory`,
@@ -501,6 +513,7 @@ describe("the answers on an item of another tracker", () => {
           {
             author: "Dana Lee",
             association: "MEMBER",
+            authorRepositoryWriter: true,
             at: "2026-11-12T11:00:00.000Z",
             editedAt: "2026-11-12T12:00:00.000Z",
             url: "https://linear.app/acme/issue/ENG-12/x#comment-7",
@@ -509,6 +522,7 @@ describe("the answers on an item of another tracker", () => {
           {
             author: "Guest",
             association: "NONE",
+            authorRepositoryWriter: false,
             at: "2026-11-12T11:00:00.000Z",
             editedAt: null,
             url: "ENG-12#comment-c-guest",
@@ -517,6 +531,7 @@ describe("the answers on an item of another tracker", () => {
           {
             author: "",
             association: "NONE",
+            authorRepositoryWriter: false,
             at: "2026-11-12T11:00:00.000Z",
             editedAt: null,
             url: "ENG-12#comment-c-bot",

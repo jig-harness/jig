@@ -10,6 +10,31 @@ export interface ClosingIssueReference {
   repository: string;
 }
 
+export type PullState = "OPEN" | "CLOSED" | "MERGED";
+
+/** State and labels read together before a rearm request changes a pull request. */
+export interface PullStateLabels {
+  state: PullState;
+  labels: string[];
+  head?: string;
+  mergeable?: string;
+  baseRef?: string;
+}
+
+/** Optional fields from the same pull-request state read. */
+export function pullStateFields(
+  value: Record<string, unknown>,
+): Pick<PullStateLabels, "head" | "mergeable" | "baseRef"> {
+  const head = value.headRefOid;
+  const mergeable = value.mergeable;
+  const baseRef = value.baseRefName;
+  return {
+    ...(typeof head === "string" ? { head } : {}),
+    ...(typeof mergeable === "string" ? { mergeable } : {}),
+    ...(typeof baseRef === "string" ? { baseRef } : {}),
+  };
+}
+
 /** A non-empty string field, or `null` when absent or empty. */
 function nonEmptyText(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
@@ -23,6 +48,18 @@ export function authorOf(value: unknown): {
   const login = nonEmptyText(value.login);
   if (login === null) return {};
   return { author: { login, bot: value.is_bot === true } };
+}
+
+/** A pull request's assignee logins as the listing gives them (`[{ login }]`); nothing when absent or unreadable. */
+export function assigneeLogins(value: unknown): { assignees?: string[] } {
+  if (!Array.isArray(value)) return {};
+  const logins: string[] = [];
+  for (const entry of value) {
+    const login = isRecord(entry) ? nonEmptyText(entry.login) : null;
+    if (login === null) return {};
+    logins.push(login);
+  }
+  return { assignees: logins };
 }
 
 /** A pull request's label names, or why they do not read. */

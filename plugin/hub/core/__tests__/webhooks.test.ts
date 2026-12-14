@@ -7,7 +7,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { failed, ok } from "../../../shared/outcome.ts";
 import { DIRECTORY_PARTITION } from "../partitions.ts";
 import { TRIM_JOB, trimmingHandler } from "../trimming.ts";
-import { DELIVERIES_PER_SECOND, WEBHOOK_BODY_LIMIT } from "../webhooks.ts";
+import {
+  DELIVERIES_PER_SECOND,
+  WEBHOOK_BODY_LIMIT,
+  WEBHOOK_BURST,
+  WEBHOOK_RATE_WINDOW_SECONDS,
+} from "../webhooks.ts";
 import {
   githubHeaders,
   type IntakeHarness,
@@ -239,27 +244,61 @@ describe("bounds", () => {
     expect(harness.rows("webhook_deliveries")).toEqual([]);
   });
 
-  test("the 101st delivery in one second answers 429; the next second admits again", async () => {
+  test("a CI burst above the sustained rate in one second is admitted", async () => {
     harness = intakeHarness();
     const statuses: number[] = [];
-    for (let n = 0; n <= DELIVERIES_PER_SECOND; n++)
+    for (let n = 0; n < 3 * DELIVERIES_PER_SECOND; n++)
       statuses.push((await harness.github(push(n), `d-${n}`)).status);
-    expect(
-      statuses.slice(0, DELIVERIES_PER_SECOND).every((s) => s === 202),
-    ).toBe(true);
-    expect(statuses[DELIVERIES_PER_SECOND]).toBe(429);
+    expect(statuses.every((s) => s === 202)).toBe(true);
     expect(harness.rows("webhook_deliveries")).toHaveLength(
-      DELIVERIES_PER_SECOND,
+      3 * DELIVERIES_PER_SECOND,
+    );
+  });
+
+  test("deliveries beyond the burst in one second answer 429, counted as rate-limited, and are not counted against the window", async () => {
+    harness = intakeHarness();
+    const statuses: number[] = [];
+    for (let n = 0; n < WEBHOOK_BURST + 3; n++)
+      statuses.push((await harness.github(push(n), `d-${n}`)).status);
+    expect(statuses.slice(0, WEBHOOK_BURST).every((s) => s === 202)).toBe(true);
+    expect(statuses.slice(WEBHOOK_BURST)).toEqual([429, 429, 429]);
+    expect(harness.rows("webhook_deliveries")).toHaveLength(WEBHOOK_BURST);
+    expect(
+      harness.events.filter(({ name }) => name === "hub.webhook.rate-limited"),
+    ).toHaveLength(3);
+    expect(harness.rows("webhook_rates")).toEqual([
+      expect.objectContaining({ count: WEBHOOK_BURST }),
+    ]);
+    harness.ports.advance(1000);
+    expect((await harness.github(push(9999), "d-next")).status).toBe(202);
+  });
+
+  test("a flood over several seconds stops being admitted once the window holds the sustained rate, and admission returns when the window has passed", async () => {
+    harness = intakeHarness();
+    const most = DELIVERIES_PER_SECOND * WEBHOOK_RATE_WINDOW_SECONDS;
+    let n = 0;
+    const send = async (count: number) => {
+      const statuses: number[] = [];
+      for (let i = 0; i < count; i++, n++)
+        statuses.push((await harness.github(push(n), `d-${n}`)).status);
+      return statuses;
+    };
+    expect((await send(WEBHOOK_BURST)).every((s) => s === 202)).toBe(true);
+    harness.ports.advance(1000);
+    expect((await send(most - WEBHOOK_BURST)).every((s) => s === 202)).toBe(
+      true,
     );
     harness.ports.advance(1000);
+    expect(await send(2)).toEqual([429, 429]);
     expect(
-      (
-        await harness.github(
-          push(DELIVERIES_PER_SECOND),
-          `d-${DELIVERIES_PER_SECOND}`,
-        )
-      ).status,
-    ).toBe(202);
+      harness.events.filter(({ name }) => name === "hub.webhook.rate-limited"),
+    ).toHaveLength(2);
+    // The first second leaves the window; its slots are free again.
+    harness.ports.advance((WEBHOOK_RATE_WINDOW_SECONDS - 2) * 1000);
+    expect((await send(1))[0]).toBe(202);
+    // Past every counted second, a full burst is admitted again.
+    harness.ports.advance(WEBHOOK_RATE_WINDOW_SECONDS * 1000);
+    expect((await send(WEBHOOK_BURST)).every((s) => s === 202)).toBe(true);
   });
 
   test("a delivery that is no POST is refused", async () => {

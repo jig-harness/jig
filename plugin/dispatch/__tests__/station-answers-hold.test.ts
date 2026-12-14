@@ -74,6 +74,7 @@ it("places a conditional hold when the person chooses to wait for a merge", asyn
   const answer: CommentLike = {
     author: "Dana Lee",
     association: "MEMBER",
+    authorRepositoryWriter: true,
     at: "2026-11-12T11:00:00Z",
     editedAt: null,
     url: "https://linear.app/acme/issue/ENG-12/x#comment-1",

@@ -1,14 +1,11 @@
 /**
  * The host's `priorities.enforce` opt-in: off, the tick's pickups keep the
  * plan's order whatever the ranking says; on, they start in the ranking's
- * order, the design's sample week launch by launch, a weights file edited
- * between two ticks changes the next tick's first start, and no lane holds a
- * start back while ready work in another lane could take it.
+ * order, the design's sample week launch by launch, and a weights file edited
+ * between two ticks changes the next tick's first start.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { classify } from "../../shared/priorities/classify.ts";
 import type { WeightedLane } from "../../shared/priorities/lanes.ts";
 import { PRIORITIES_FILE } from "../../shared/priorities/record.ts";
 import {
@@ -18,129 +15,31 @@ import {
 } from "../../shared/priorities/ranker.ts";
 import type { SnapshotItem } from "../../shared/priorities/snapshot.ts";
 import { closeWeek, type WeekCharge } from "../../shared/priorities/week.ts";
-import { dump } from "../../shared/yaml.ts";
 import {
   input,
   item,
   objectiveWork,
 } from "../../shared/__tests__/priorities-fixtures.ts";
-import type { ItemClass } from "../lib/allocation-store.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
 import { priorityLines } from "../lib/priorities-lines.ts";
-import type { ApplyState } from "../lib/actions/launch.ts";
-import { pickupSequence } from "../lib/actions/pickup.ts";
 import { enforcePickupOrder } from "../lib/priorities-order.ts";
+import { preparePriorities, rankPriorities } from "../lib/tick-priorities.ts";
+import type { Action } from "../lib/types.ts";
 import {
-  preparePriorities,
-  type PrioritiesReport,
-  rankPriorities,
-} from "../lib/tick-priorities.ts";
-import type { Action, RepoReport } from "../lib/types.ts";
-import { git, scratchDir } from "./git-fixtures.ts";
+  NOW,
+  SLUG,
+  classesOf,
+  cleanupScratch,
+  host,
+  part,
+  targets,
+  tick,
+  writeWeights,
+} from "./priorities-enforce-fixtures.ts";
 import { PICKUPS, pickup, wanted } from "./priorities-pickup-fixtures.ts";
 import { report } from "./line-fixtures.ts";
 
-const SLUG = "example-org/web";
-const NOW = Date.parse("2026-11-18T08:00:00Z");
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0))
-    rmSync(dir, { recursive: true, force: true });
-});
-
-function scratch(): string {
-  return scratchDir("jig-priorities-enforce-", dirs);
-}
-
-/** A checkout whose `origin/main` holds a record with one objective per class, each selecting a label. */
-function checkout(): string {
-  const dir = scratch();
-  git(dir, "init", "-q", "-b", "main");
-  mkdirSync(join(dir, ".config"));
-  const objective = (id: string, cls: string) => ({
-    id,
-    class: cls,
-    purpose: `the ${id} purpose`,
-    endState: `the ${id} end state`,
-    owner: "maintainers",
-    epics: [{ scope: SLUG, labels: [id] }],
-  });
-  writeFileSync(
-    join(dir, PRIORITIES_FILE),
-    dump({
-      level: "repository",
-      scope: SLUG,
-      revision: 1,
-      objectives: [
-        objective("core-goal", "core"),
-        objective("tactical-goal", "tactical"),
-        objective("peripheral-goal", "peripheral"),
-      ],
-    }),
-  );
-  git(dir, "add", PRIORITIES_FILE);
-  git(dir, "commit", "-q", "-m", "record");
-  git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
-  return dir;
-}
-
-interface Host {
-  repo: string;
-  home: string;
-  state: string;
-}
-
-function host(): Host {
-  const home = scratch();
-  mkdirSync(join(home, ".jig"), { recursive: true });
-  return { repo: checkout(), home, state: scratch() };
-}
-
-function writeWeights(h: Host, text: string): void {
-  writeFileSync(join(h.home, ".jig", "weights.local.yaml"), text);
-}
-
-/** One tick's ranking over the pickups, as the tick runs it, with or without the opt-in; `over` replaces the plan's parts. */
-function tick(
-  h: Host,
-  enforce: boolean,
-  over: Partial<RepoReport> = {},
-): RepoReport {
-  const r = report({
-    path: h.repo,
-    slug: SLUG,
-    actions: [
-      { ...pickup("PR #7"), stage: "rearm" },
-      ...PICKUPS.map(([k]) => pickup(k)),
-    ],
-    ...over,
-  });
-  const prepared = preparePriorities(r, {
-    slug: SLUG,
-    path: h.repo,
-    defaultBranch: "main",
-    scope: SLUG,
-    pickups: PICKUPS.map(([k, l]) => wanted(k, l)),
-    unplaced: [],
-    trackerComplete: true,
-    nowMs: NOW,
-    env: { JIG_HOME: join(h.home, ".jig") },
-    stateRoot: h.state,
-    enforce,
-  });
-  if (prepared === null) throw new Error(JSON.stringify(r.priorities));
-  rankPriorities([prepared], NOW, true, enforce);
-  return r;
-}
-
-function part(r: RepoReport): PrioritiesReport {
-  const p = r.priorities;
-  if (p === undefined || "failed" in p)
-    throw new Error(`no priorities part: ${JSON.stringify(p)}`);
-  return p;
-}
-
-const targets = (r: RepoReport) => r.actions.map((a) => a.target);
+afterEach(cleanupScratch);
 
 describe("the host's priorities.enforce setting", () => {
   it("is off unless the machine file says true, and refuses anything else", () => {
@@ -294,20 +193,6 @@ const WEEK: Array<[number, string]> = [
   [16, "peripheral"],
 ];
 
-function classesOf(
-  items: SnapshotItem[],
-  records: ReturnType<typeof input>["records"],
-): Record<string, ItemClass> {
-  const out: Record<string, ItemClass> = {};
-  for (const c of classify(items, records, null))
-    out[c.item.key] = {
-      lane: c.lane,
-      objective: c.placement?.objective ?? null,
-      owners: c.owners as Record<string, string>,
-    };
-  return out;
-}
-
 describe("the enforced order over the design's sample week", () => {
   it("starts each launch's pickup in the sample week's lane, ending core 7, tactical 3, peripheral 2, bug-other 2", () => {
     const previous: WeekCharge[] = Array.from({ length: 16 }, (_, i) => ({
@@ -419,6 +304,7 @@ describe("a batch under the enforced order", () => {
     evidence: {
       batchItems: JSON.stringify(keys.map((key) => ({ key, person: "p" }))),
     },
+    batchParts: keys.map((key) => pickup(key)),
   });
 
   it("leaves a paused-lane member out of the batch and withholds it", () => {
@@ -450,22 +336,26 @@ describe("a batch under the enforced order", () => {
     expect(actions[0]?.target).toBe("#101");
   });
 
-  it("withholds the whole batch when its lead's lane is paused", () => {
+  it("promotes an active member when the batch lead's lane is paused", () => {
     const { ranking: out, classes } = ranking({ peripheral: 0 });
     const { actions, order } = enforcePickupOrder(
       [batch("#301", ["#301", "#101"])],
       out,
       classes,
     );
-    expect(actions).toEqual([]);
-    expect(order.withheld.map((w) => w.target)).toEqual(["#301", "#101"]);
-    // A member keeps its own lane; the paused lead's lane is only the reason.
-    expect(order.withheld.map((w) => w.lane)).toEqual(["peripheral", "core"]);
+    expect(actions.map((a) => a.target)).toEqual(["#101"]);
+    expect(actions[0]?.evidence.batchItems).toBeUndefined();
+    expect(order.starts.map((s) => [s.target, s.lane])).toEqual([
+      ["#101", "core"],
+    ]);
+    expect(order.withheld.map((w) => [w.target, w.lane])).toEqual([
+      ["#301", "peripheral"],
+    ]);
   });
 
-  it("reports a withheld member's own classification, a High bug or unallocated work included", () => {
+  it("splits active members across lanes when a paused lead leaves a batch, and reports each withheld member's own classification", () => {
     const { ranking: out, classes } = ranking({ peripheral: 0 });
-    const { order } = enforcePickupOrder(
+    const { actions, order } = enforcePickupOrder(
       [batch("#301", ["#301", "#101", "#102"])],
       out,
       {
@@ -473,118 +363,106 @@ describe("a batch under the enforced order", () => {
         "#101": { lane: "bug-high", objective: null, owners: {} },
         "#102": { lane: "unallocated", objective: null, owners: {} },
       },
+      "hold",
+      [item("#102")],
     );
+    expect(actions.map((a) => a.target)).toEqual(["#101"]);
+    expect(actions[0]?.evidence.batchItems).toBeUndefined();
     expect(order.withheld.map((w) => [w.target, w.lane])).toEqual([
       ["#301", "peripheral"],
-      ["#101", "bug-high"],
       ["#102", "unallocated"],
     ]);
   });
-});
 
-describe("no lane keeps a start free", () => {
-  it("puts every ready pickup of every lane in rotation in the order, the floor owed with no peripheral work ready", () => {
-    const items = [
-      ...objectiveWork(2, ["core", "tactical"]),
-      item("#401", { type: "bug", priority: 3 }),
-      item("#700"),
-      item("#800", { isEpic: true, state: "ready" }),
-    ];
-    const base = input({
-      snapshot: { readAt: "now", items },
-      capacity: { starts: items.length },
-      // Owed more than a whole start: the floor would pick peripheral work, and none is ready.
-      week: { week: "2026-11-16", d0: 3, d0Reason: null, charges: [] },
-    });
-    const ranking = rank(base);
-    expect(ranking.floor.owed).toBeGreaterThanOrEqual(1);
-    const plan = items
-      .filter((i) => i.key.startsWith("#") && !["#100", "#200"].includes(i.key))
-      .map((i) => pickup(i.key));
+  it("splits a pre-batched cross-lane action so one lane never pulls another ahead of intervening work", () => {
+    const { ranking: out, classes } = ranking({});
     const { actions, order } = enforcePickupOrder(
-      plan,
-      ranking,
-      classesOf(items, base.records),
+      [batch("#101", ["#101", "#301"])],
+      out,
+      classes,
     );
-    expect(order.withheld).toEqual([]);
-    expect(actions.map((a) => a.target).sort()).toEqual(
-      plan.map((a) => a.target).sort(),
+    expect(actions.map((a) => a.target)).toEqual(["#101", "#301"]);
+    expect(actions.every((a) => a.evidence.batchItems === undefined)).toBe(
+      true,
     );
-    // Lent while no peripheral work is ready; the unallocated item and the epic follow the ranked work.
-    expect(order.starts.map((s) => s.lane).slice(-2)).toEqual([
-      "unallocated",
-      "unallocated",
+    expect(order.starts.map((s) => [s.target, s.lane])).toEqual([
+      ["#101", "core"],
+      ["#301", "peripheral"],
     ]);
-    expect(order.starts.at(-1)?.why).toContain("not ranked: an epic");
   });
 
-  it("names a pickup that did not start and why", () => {
-    const r = report({
-      priorities: {
-        record: { source: "x", blocked: null, lastValid: null, revision: 1 },
-        weights: { source: "defaults", problems: [] },
-        ranking: rank(input()),
-        enforced: {
-          starts: [
-            {
-              target: "#1",
-              orderedBy: "#1",
-              lane: "core",
-              objective: "o",
-              why: "position 1",
-            },
-            {
-              target: "#2",
-              orderedBy: "#2",
-              lane: "tactical",
-              objective: null,
-              why: "position 2",
-            },
-          ],
-          withheld: [],
-        },
-      },
-      launches: [
-        {
-          target: "#1",
-          action: "pickup",
-          outcome: "waits",
-          account: null,
-          record: null,
-          detail: "the epic is at its width",
-        },
-        {
-          target: "#2",
-          action: "pickup",
-          outcome: "launched",
-          account: "a",
-          record: "r",
-          detail: "launched",
-        },
-      ],
-    });
-    const lines = priorityLines(r, "wants");
-    expect(lines).toContainEqual(
-      "  waits    #1 [core o]: did not start, and the next in the order may take the start: the epic is at its width",
+  it("keeps a split's extra pickup at its ranked slot, before the actions that follow the pickups", () => {
+    const { ranking: out, classes } = ranking({});
+    const notify: Action = {
+      stage: "notify",
+      target: "PR #9",
+      record: "runtime",
+      reason: "merged",
+      evidence: {},
+    };
+    const { actions } = enforcePickupOrder(
+      [batch("#101", ["#101", "#301"]), notify],
+      out,
+      classes,
     );
-    expect(lines).toContainEqual("  started  #2 [tactical]: position 2");
-  });
-});
-
-describe("the launch sequence of an applied tick", () => {
-  const wanted = ["#4", "#3", "#5", "#2"].map(pickup);
-  const state = { tick: 12, repos: 1 } as ApplyState;
-  const enforced = {
-    enforced: { starts: [], withheld: [] },
-  } as unknown as NonNullable<RepoReport["priorities"]>;
-
-  it("keeps the ranking's order under a nonzero rotation cursor when the host opted in", () => {
-    const seq = pickupSequence(state, { priorities: enforced }, wanted);
-    expect(seq.map((a) => a.target)).toEqual(["#4", "#3", "#5", "#2"]);
+    expect(actions.map((a) => a.target)).toEqual(["#101", "#301", "PR #9"]);
   });
 
-  it("rotates the unranked factory pickups when the host did not opt in", () => {
-    const seq = pickupSequence(state, {}, wanted);
-    expect(seq.map((a) => a.target)).toEqual(["#2", "#4", "#3", "#5"]);
+  it("keeps a promoted member's own evidence and reason", () => {
+    const { ranking: out, classes } = ranking({ peripheral: 0 });
+    const leadAction = pickup("#301");
+    const memberAction: Action = {
+      ...pickup("#101"),
+      reason: "assigned to alex by writer, in Todo, with no running session",
+      evidence: {
+        title: "task #101",
+        state: "Todo",
+        assignee: "alex",
+        assignedBy: "writer",
+        servedPerson: "alex",
+        blockingFor: "#900",
+      },
+    };
+    const batched: Action = {
+      ...leadAction,
+      reason: "assigned; one work-batch pickup for #301, #101",
+      evidence: {
+        batchItems: JSON.stringify([
+          { key: "#301", person: "p" },
+          { key: "#101", person: "p" },
+        ]),
+      },
+      batchParts: [leadAction, memberAction],
+    };
+    const { actions } = enforcePickupOrder([batched], out, classes);
+    expect(actions.map((a) => a.target)).toEqual(["#101"]);
+    expect(actions[0]?.evidence).toMatchObject({
+      title: "task #101",
+      state: "Todo",
+      assignee: "alex",
+      assignedBy: "writer",
+      servedPerson: "alex",
+      blockingFor: "#900",
+    });
+    expect(actions[0]?.reason).toContain("assigned to alex by writer");
+    expect(actions[0]?.reason).toContain("#301");
+  });
+
+  it("withholds a batched target the member list omits when its own lane is paused", () => {
+    const { ranking: out, classes } = ranking({ peripheral: 0 });
+    const batched: Action = {
+      ...pickup("#301"),
+      evidence: {
+        batchItems: JSON.stringify([{ key: "#101", person: "p" }]),
+      },
+    };
+    const { actions, order } = enforcePickupOrder([batched], out, classes);
+    // A batch without each member's own pickup cannot start one safely: the
+    // target's own lane is still checked, and the batch is held.
+    expect(actions).toEqual([]);
+    expect(order.withheld.map((w) => [w.target, w.lane])).toEqual([
+      ["#301", "peripheral"],
+      ["#101", "core"],
+    ]);
   });
 });

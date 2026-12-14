@@ -4,7 +4,11 @@ import { holdsBefore } from "../load.ts";
 import type { Action, LaunchOutcome } from "../types.ts";
 import { currentMs } from "../../../shared/time.ts";
 import { admission } from "./admission.ts";
-import { type ApplyState, loadKindOf, waits } from "./launch.ts";
+import { accountPassDeadlineSec } from "./launch-deadline.ts";
+import { type ApplyState, waits } from "./launch.ts";
+import { loadKindOf } from "./load-kind.ts";
+import { allowListOf } from "./provider-check.ts";
+import { isRepairAction } from "../repair-routing.ts";
 
 /**
  * Why a launch waits on what this host can tell without asking anyone: no
@@ -19,16 +23,36 @@ export function localHold(
   action: Action,
   pickupDeadlineSec = 0,
 ): LaunchOutcome | null {
-  refreshWalls(state.table, state.records, currentMs(), state.root);
-  const admitted = admission(state, action, new Set(), pickupDeadlineSec);
+  refreshWalls(
+    state.table,
+    state.records,
+    currentMs(),
+    state.root,
+    state.machine.wallBackoffMs,
+  );
+  const admitted = admission(
+    state,
+    action,
+    new Set(),
+    pickupDeadlineSec,
+    undefined,
+    // Where a repair re-drive may run depends on the repository's allow list.
+    isRepairAction(action) ? allowListOf(state, repo) : undefined,
+  );
   if ("waits" in admitted) return waits(action, admitted.waits);
   if (state.load === undefined) return null;
+  const kind = loadKindOf(action);
   const held = holdsBefore(
     state.load,
-    loadKindOf(action),
+    kind,
     repo,
     action.target,
     pickupDeadlineSec * 1000,
+    // A drive pass runs under its account's own deadline, so the validation
+    // forecast must use that window, not the tick's global one.
+    kind === "drive"
+      ? accountPassDeadlineSec(admitted.admitted.account, state) * 1000
+      : undefined,
   );
   return held === null
     ? null

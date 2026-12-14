@@ -28,11 +28,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { gitIdentityEnv } from "../scripts/lib/proc.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
+import { copyEmptyRepo } from "./scratch-repo-templates.ts";
 import { commitPolicyBase } from "../../../../lib/test-helpers/policy-base.ts";
 
 export const SCRIPTS = join(import.meta.dir, "..", "scripts");
@@ -63,11 +63,27 @@ if (args[0] === "repo" && args[1] === "view") {
 if (args[0] === "pr" && args[1] === "view") {
   const n = args[2];
   if (!has("pr-" + n + ".json")) { process.stderr.write("no pull request " + n + "\\n"); process.exit(1); }
-  out(read("pr-" + n + ".json"));
+  const pr = JSON.parse(read("pr-" + n + ".json"));
+  if (args.includes("--jq")) out(String(pr.headRefOid ?? "") + "\\n");
+  out(JSON.stringify(pr));
 }
 if (args[0] === "api" && args[1] === "user") {
   if (!has("login")) process.exit(1);
   out(read("login").trim() + "\\n");
+}
+const permissionPath = args.find((a) => a.includes("/collaborators/") && a.endsWith("/permission"));
+if (permissionPath !== undefined) {
+  const author = permissionPath.split("/").at(-2);
+  const writers = ["operator", "lead", "alice", "bob"];
+  out(JSON.stringify({ permission: writers.includes(author) ? "write" : "read" }));
+}
+if (joined.includes("pullRequest{number repository")) {
+  const id = value("id=") || value("threadId=");
+  const target = has("thread-" + id + "-pr.json")
+    ? JSON.parse(read("thread-" + id + "-pr.json"))
+    : { number: 12, repository: { nameWithOwner: "example-org/example-repo" } };
+  const comments = JSON.parse(read("thread-" + id + ".json"));
+  out(JSON.stringify({ data: { node: { __typename: "PullRequestReviewThread", id, isResolved: has("resolved.txt") && read("resolved.txt").split("\\n").includes(id), pullRequest: target, comments: { pageInfo: { hasNextPage: has("more-" + id) }, nodes: comments } } } }));
 }
 if (joined.includes("pullRequest { number state }"))
   out(JSON.stringify({ data: { node: { __typename: "PullRequestReviewThread", id: value("threadId="), pullRequest: { number: 12, state: "OPEN" } } } }));
@@ -79,7 +95,7 @@ if (joined.includes("viewer { login }")) {
   for (const r of replies) {
     comments.push({ author: { login: r.author, __typename: "User" }, authorAssociation: "MEMBER", body: r.body, createdAt: r.createdAt });
   }
-  out(JSON.stringify({ data: { viewer: { login }, node: { id, comments: { nodes: comments, pageInfo: { hasNextPage: false, endCursor: null } } } } }));
+  out(JSON.stringify({ data: { viewer: { login }, node: { id, repository: { nameWithOwner: "example-org/example-repo" }, comments: { nodes: comments, pageInfo: { hasNextPage: false, endCursor: null } } } } }));
 }
 if (joined.includes("addPullRequestReviewThreadReply")) {
   const req = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -105,7 +121,7 @@ if (joined.includes("node(id:$id)") || joined.includes("node(id:")) {
   const id = value("id=");
   if (!has("thread-" + id + ".json")) { process.stderr.write("no thread " + id + "\\n"); process.exit(1); }
   const comments = JSON.parse(read("thread-" + id + ".json"));
-  out(JSON.stringify({ data: { node: { isResolved: has("resolved.txt") && read("resolved.txt").split("\\n").includes(id), comments: { pageInfo: { hasNextPage: has("more-" + id) }, nodes: comments } } } }));
+  out(JSON.stringify({ data: { node: { repository: { nameWithOwner: "example-org/example-repo" }, isResolved: has("resolved.txt") && read("resolved.txt").split("\\n").includes(id), comments: { pageInfo: { hasNextPage: has("more-" + id) }, nodes: comments } } } }));
 }
 const issue = joined.match(/issues\\/(\\d+)\\/comments/);
 if (issue && has("fail-comments-after")) {
@@ -186,6 +202,15 @@ export interface Forge {
   calls(): string[];
 }
 
+let sharedProvisionalBin: string | null = null;
+function provisionalBinDir(): string {
+  if (sharedProvisionalBin === null) {
+    sharedProvisionalBin = mkdtempSync(join(tmpdir(), "provisional-bin-"));
+    writeFakeProgram(join(sharedProvisionalBin, "gh"), FAKE_GH);
+  }
+  return sharedProvisionalBin;
+}
+
 /**
  * A fake forge, a scratch tree and a state directory; `overlay` is the
  * repository's configuration, on its base branch as in its working tree.
@@ -193,17 +218,12 @@ export interface Forge {
 export function fakeForge(overlay = ""): Forge {
   const root = mkdtempSync(join(tmpdir(), "provisional-"));
   const dir = join(root, "forge");
-  const bin = join(root, "bin");
+  const localBin = join(root, "bin");
+  const bin = provisionalBinDir();
   const tree = join(root, "tree");
-  for (const d of [dir, bin, tree]) mkdirSync(d, { recursive: true });
-  const init = Bun.spawnSync(["git", "init", "-q"], {
-    cwd: tree,
-    env: gitIdentityEnv(),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expectSpawnExit(init, 0);
-  writeFakeProgram(join(bin, "gh"), FAKE_GH);
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(localBin, { recursive: true });
+  copyEmptyRepo(tree, gitIdentityEnv(), false);
   writeFileSync(
     join(dir, "pr-12.json"),
     JSON.stringify({ author: { login: "pr-author" } }),
@@ -216,7 +236,7 @@ export function fakeForge(overlay = ""): Forge {
     if (v !== undefined && !k.startsWith("GIT_") && !k.startsWith("DRIVE_PR_"))
       env[k] = v;
   Object.assign(env, {
-    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    PATH: `${localBin}${delimiter}${bin}${delimiter}${process.env.PATH ?? ""}`,
     PROV_FAKE_DIR: dir,
     DRIVE_PR_STATE_DIR: stateDir,
     DRIVE_PR_STATE_DIR_IDENTITY: stateDirIdentityToken(stateDir),

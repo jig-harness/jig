@@ -1,5 +1,6 @@
 import type { LineLinks } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import type { ReactNode } from "react";
+import { HostStamp } from "./host-stamp.tsx";
 import { RepoLink } from "./pr.tsx";
 import { WorkLead } from "./work.tsx";
 
@@ -39,6 +40,7 @@ export function BoardCardLead({
   links,
   age,
   action,
+  host,
   children,
 }: {
   repo: string;
@@ -48,6 +50,7 @@ export function BoardCardLead({
   links?: LineLinks | undefined;
   age: string;
   action: string | null;
+  host?: string | undefined;
   children?: ReactNode;
 }) {
   return (
@@ -63,6 +66,7 @@ export function BoardCardLead({
       <span className="m sm mut end nowrap">{age}</span>
       <span className="br" />
       <RepoLink repo={repo} url={url} />
+      <HostStamp host={host} />
       {action === null ? null : <span className="chip">{action}</span>}
     </div>
   );

@@ -586,6 +586,47 @@ describe("what a reader is shown", () => {
     );
   });
 
+  it("shows elapsed windows as reset while keeping the active monthly window", async () => {
+    const root = temp();
+    const acct = account(root);
+    const now = currentMs();
+    const usage = windows(now, {
+      rolling: { resetsAt: isoFromMs(now + HOUR), percent: 99 },
+      weekly: {
+        resetsAt: isoFromMs(now + 2 * HOUR),
+        status: "rate-limited",
+        percent: 100,
+      },
+    });
+    await gate(
+      root,
+      acct,
+      answering(() => json({ usage })),
+      now,
+    );
+    const resetAt = parseMs(usage.weekly.resetsAt);
+    expect(lineUsage(acct, root, resetAt)?.windows).toEqual([
+      {
+        name: "rolling",
+        resetsAt: usage.rolling.resetsAt,
+        status: "reset",
+        percent: null,
+      },
+      {
+        name: "weekly",
+        resetsAt: usage.weekly.resetsAt,
+        status: "reset",
+        percent: null,
+      },
+      { name: "monthly", ...usage.monthly },
+    ]);
+    const text = usageSummary(readUsageReading(acct, root), resetAt);
+    expect(text).toContain("rolling reset (awaiting next read)");
+    expect(text).toContain("weekly reset (awaiting next read)");
+    expect(text).toContain("monthly 40%");
+    expect(text).not.toMatch(/99%|100%|spent/);
+  });
+
   it("is nothing for an account never read", () => {
     const root = temp();
     expect(lineUsage(account(root), root)).toBeNull();

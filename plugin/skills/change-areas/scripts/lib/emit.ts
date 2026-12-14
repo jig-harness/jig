@@ -18,6 +18,7 @@
  * The validation plan's building blocks are exported so a composer can
  * rebuild its own policy from them, in its own order.
  */
+import { formatJson } from "../../../../shared/json-out.ts";
 import { dump } from "../../../../shared/yaml.ts";
 import {
   type Catalog,
@@ -75,8 +76,8 @@ export interface ResolutionJson {
   seedAreas: string[];
   /** The seed areas and what the `impliedBy` closure adds. */
   areas: string[];
-  /** Every area, affected or not: the GitHub outputs as an object. */
-  flags: Record<string, boolean>;
+  /** Affected areas (`true` only; omitted areas are unaffected). */
+  flags: Record<string, true>;
   /** Post-deploy actions of the affected areas. */
   postDeploy: Array<{ area: string; action: PostDeployAction }>;
   /** Mandatory review skills by affected area. */
@@ -456,11 +457,11 @@ export function toResolution(
       postDeploy.push({ area: key, action });
   }
   return {
-    changedFiles: [...ctx.changedFiles].sort(),
-    seedAreas: [...seed].sort(),
-    areas: [...resolved].sort(),
+    changedFiles: [...ctx.changedFiles].sort(byCodeUnit),
+    seedAreas: [...seed].sort(byCodeUnit),
+    areas: [...resolved].sort(byCodeUnit),
     flags: Object.fromEntries(
-      areaKeys(catalog).map((key) => [key, resolved.has(key)]),
+      [...resolved].sort(byCodeUnit).map((key) => [key, true as const]),
     ),
     postDeploy,
     review,
@@ -471,10 +472,16 @@ export function toResolution(
   };
 }
 
-/** The resolution as indented JSON. */
+/** Code-unit order: the same on every host, whatever its locale. */
+function byCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** The resolution as JSON (compact by default; pass `pretty: true` to indent). */
 export function toJson(
   ctx: ResolutionContext,
   validation?: ((ctx: ResolutionContext) => ValidationPlan) | null,
+  pretty = false,
 ): string {
-  return JSON.stringify(toResolution(ctx, validation), null, 2);
+  return formatJson(toResolution(ctx, validation), pretty);
 }

@@ -79,6 +79,7 @@
  * shebang only carries the POSIX direct-execution path.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { join } from "node:path";
 import { fail, isDigits, isSafeDigits, runMain } from "../../../shared/cli.ts";
 import {
@@ -391,7 +392,7 @@ async function main(): Promise<number> {
         saved.stderr,
       );
   }
-  console.log(JSON.stringify(verdict, null, 2));
+  console.log(formatJson(verdict));
   return 0;
 }
 

@@ -11,7 +11,7 @@ import {
 } from "./forge.ts";
 import { type EventRow, insertRow } from "./log.ts";
 import type { MergeAdmission } from "./merge-policy.ts";
-import { pickupReads } from "./pickup-reads.ts";
+import { MERGE_JOURNAL_KEY_PREFIX, pickupReads } from "./pickup-reads.ts";
 import { ended, secondsLeft, type TickBound } from "./sources/bounded.ts";
 import { stateDb } from "./state.ts";
 import type { TickComments } from "./tick-comments.ts";
@@ -36,7 +36,7 @@ interface Attempt {
 }
 
 function prefix(slug: string): string {
-  return `delegated-merge:${slug.toLowerCase()}:`;
+  return `${MERGE_JOURNAL_KEY_PREFIX}:${slug.toLowerCase()}:`;
 }
 
 function attemptPrefix(
@@ -109,6 +109,15 @@ function hasState(intentKey: string, state: string): boolean {
   );
 }
 
+/** Whether this attempt already recorded `state`, found by its own key. */
+function attemptHasState(
+  slug: string,
+  attempt: Attempt,
+  state: string,
+): boolean {
+  return hasState(`${keyOf(slug, attempt)}:intent`, state);
+}
+
 /**
  * Sent and uncertain attempts stay fenced forever. Only a history made
  * entirely of definite unsent refusals earns one of the bounded retries.
@@ -123,7 +132,7 @@ export function previouslyAttempted(
   const unsentOnly = keys.every(
     (key) =>
       hasState(key, "refused") &&
-      !["closed", "merged", "audited", "exhausted"].some((state) =>
+      !["closed", "merged", "audited", "exhausted", "mismatch"].some((state) =>
         hasState(key, state),
       ),
   );
@@ -158,7 +167,7 @@ function recordMergeIntent(
   return save(slug, attempt, "intent") ? attempt : null;
 }
 
-const VERIFICATION_KEY = "delegated-merge-verification";
+const VERIFICATION_KEY = `${MERGE_JOURNAL_KEY_PREFIX}-verification`;
 
 interface PendingVerification {
   slug: string;
@@ -277,7 +286,7 @@ interface PendingIntent {
 type SettlementKind = "reconcile" | "audit";
 
 function cadencePrefix(kind: SettlementKind): string {
-  return `delegated-merge-cadence:${kind}:`;
+  return `${MERGE_JOURNAL_KEY_PREFIX}-cadence:${kind}:`;
 }
 
 function cadenceKey(
@@ -334,7 +343,12 @@ export function recordMergeRefusal(
 ): void {
   stateDb().transaction(() => {
     save(slug, attempt, "refused", reason);
-    clearVerification(slug, attempt);
+    // A refusal is the definite unsent outcome, so it releases the host's own
+    // interlock. An attempt a mismatch already fenced was sent, though, and its
+    // pending record is the only host-wide stop the later tick can replay when
+    // the pause write failed: keep it, or another target could arm in between.
+    if (!attemptHasState(slug, attempt, "mismatch"))
+      clearVerification(slug, attempt);
   })();
 }
 
@@ -616,7 +630,7 @@ export async function settleMergeJournal(
   // Advance before the remote read so an unreadable oldest row cannot block later rows.
   for (const merged of [tick % 2 === 0, tick % 2 !== 0]) {
     const kind: SettlementKind = merged ? "audit" : "reconcile";
-    const cursor = `delegated-merge-cursor:${slug}:${kind}`;
+    const cursor = `${MERGE_JOURNAL_KEY_PREFIX}-cursor:${slug}:${kind}`;
     const after = pickupReads.get<string>(cursor) ?? "";
     for (const { key, attempt } of pending(slug, merged, after, nowMs)) {
       if (ended(io.bound)) return;

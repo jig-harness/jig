@@ -27,9 +27,31 @@ nothing, and a host whose hub is unreachable works as it does today, bar
 the owner duties that wait for the hub's lease
 ([Owner duties](#owner-duties)).
 
-This is the design of [plan.md](plan.md) item 49. Nothing of it is built,
-and building its first wave waits on a measurement of what hosts spend
-today ([Before the first wave](#before-the-first-wave-a-measurement)). It answers the conditions on which
+This is the design of [plan.md](plan.md) item 49. The first wave is built
+and documented in [plugin/hub/README.md](../plugin/hub/README.md): the
+portable core (`plugin/hub/core/`), partitioned Drizzle SQLite storage
+(`plugin/hub/storage/`), the process adapter (`jig hub serve`,
+`jig install hub`, `jig doctor hub`, `jig hub backup`, and the container
+image), host enrollment with pinned identity and credential rotation, the
+`/v1/{join,join-status,join-redeem,hello,report,read,changes,health}` host
+protocol (`plugin/hub/core/host-routes.ts`), signed GitHub and Linear
+webhook intake with redrive, the world view with active re-validation and
+the hourly reconciliation sweep, the change feed for dispatchers and
+waiting drive passes, observability, and the multi-host source feed for the
+dispatch dashboard. Remaining first-wave work is the live acceptance week
+([#1471](https://github.com/jig-harness/jig/issues/1471)) and its
+correctness and scope tails: stale open pull-request listings
+([#3090](https://github.com/jig-harness/jig/issues/3090)), enrolled
+change-probe wake-up on the change feed
+([#1899](https://github.com/jig-harness/jig/issues/1899)), trimming closed
+and departed tracker issues
+([#2438](https://github.com/jig-harness/jig/issues/2438)), and settling
+remaining integration permissions and scope
+([#2460](https://github.com/jig-harness/jig/issues/2460)). Later waves
+(claims, owner leases and silent-host notice; work offers; the chat bridge
+inside the hub; the Cloudflare adapter; and PostgreSQL on demand) are
+planned, with claims and owner leases next ([Build order](#build-order)).
+It answers the conditions on which
 [ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md#when-to-reopen)
 reopens, and its decision record is
 [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md).
@@ -106,15 +128,18 @@ The adapters designed so far are:
   always-on host that already dispatches, in that container under an OS
   user of its own ([Apart from the sessions](#apart-from-the-sessions-on-a-shared-machine)),
   or on a small server or a team's machine.
-- **A serverless adapter**, built second: Cloudflare Workers, with the
-  hub's state in Durable Objects' SQLite storage, one object per
-  partition ([The size it is built for](#the-size-it-is-built-for)), and
-  its scheduled work on alarms and cron triggers. It is second because a
-  team with no always-on machine of its own has nowhere else to run a hub,
-  and because the core's portability is cheapest to hold while a second
-  adapter follows the first; the claims wave comes after it. It is one
-  implementation of a serverless adapter; another platform is another
-  adapter, with no change to the core.
+- **A serverless adapter**, planned after the claims and owner-leases wave:
+  Cloudflare Workers, with the hub's state in Durable Objects' SQLite
+  storage, one object per partition
+  ([The size it is built for](#the-size-it-is-built-for)), and its
+  scheduled work on alarms and cron triggers. It serves a team with no
+  always-on machine of its own; until it is built,
+  [`scripts/check-portability.ts`](../scripts/check-portability.ts) and
+  single-partition Drizzle SQLite discipline hold the core's portability
+  throughout
+  ([ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)).
+  It is one implementation of a serverless adapter; another platform is
+  another adapter, with no change to the core.
 
 Whatever the adapter, the hub opens no connection to a host: hosts call
 it, and it calls the forge and the tracker. A host enrolls in at most one
@@ -137,7 +162,7 @@ it:
 
 | Measure | Target | Proven by |
 | --- | --- | --- |
-| Enrolled hosts | about 50 | about 5 in real use in the first wave; 50 simulated hosts in the claims wave's load test, on the process adapter, repeated on the Cloudflare adapter's partitions |
+| Enrolled hosts | about 50 | about 5 in real use in the first wave; 50 simulated hosts in the claims wave's load test on the process adapter, repeated on the Cloudflare adapter's partitions when that adapter is built |
 | Repositories served | about 30 | the same load test |
 | Open pull requests and tracker items | about 500 | the same load test, and the sweep's own timings in use |
 | Webhook deliveries | about 10,000 a day, in bursts of up to 20 a second for a minute after a push to a pull request with a large check matrix | a replay of recorded deliveries at that rate |
@@ -315,8 +340,9 @@ The hub serves several kinds of caller, and only one of them is public:
   reachable from the internet, because those systems call from it. Every
   delivery's signature is checked before anything else is read
   ([The world view](#the-world-view-events-first-reconciled)). The listener
-  refuses a body over 25 MiB (GitHub's own cap on a payload) and admits at
-  most 100 deliveries a second per source, answering 429 above it; a
+  refuses a body over 25 MiB (GitHub's own cap on a payload) and admits, per
+  source, at most 500 deliveries in one second and at most 100 a second on
+  average over 10 seconds, answering 429 above either; a
   GitHub delivery refused that way is redriven from the delivery log
   ([The world view](#the-world-view-events-first-reconciled)).
 - **The host protocol, `/v1/`**, is reached by enrolled hosts only, with
@@ -426,7 +452,10 @@ the file modes are not.
   the records a report changed, so a snapshot reads projections rather than
   folding every host's history on every read; the projection is a cache of
   the fold, never a state of its own, and is rebuilt from records when its
-  fold library changes.
+  fold library changes. A projection holds the newest rows of each kind
+  (the limits are in `plugin/hub/core/feed-fold.ts`), not the whole
+  retained history, so its size and the cost of rebuilding it stay the same
+  however long a host has reported.
   Its world view holds the forge's and the tracker's facts as they were
   last told or read, each with its version, never a state the hub decided.
 - **No server timer rewrites a host's work.** A lapsed lease releases the
@@ -472,9 +501,10 @@ the file modes are not.
 | --- | --- | --- |
 | The change log of target versions | 24 hours | A subscriber away longer resyncs with conditional reads ([The change feed](#the-change-feed)) |
 | Admitted delivery ids | 7 days | Longer than GitHub keeps a delivery for redelivery (3 days) and Linear retries one, so a late duplicate is still recognized |
-| A delivery's body | Until it is applied, then 24 hours | Each partition budgets 100 MiB for bodies awaiting application. A new body that would exceed that budget is admitted by id and marked for an authoritative re-read. Applying a delivery frees budget immediately. An unapplied delivery keeps its rows, and a delivery's row stays as long as its body |
+| A delivery's body | Until it is applied, when it is cleared; the row without its body ages out 24 hours after it was applied or 7 days after it arrived, whichever ends first, so a delivery applied after seven days goes at the next trim | Each partition budgets 100 MiB for bodies awaiting application. A new body that would exceed that budget is admitted by id and marked for an authoritative re-read. Applying a delivery clears its body and frees budget immediately. An unapplied delivery keeps its rows, and a delivery's row stays as long as its body |
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
 | World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view, and the 7 days every host looks back for merges that want a follow-up, so the copy's listing can cover that look-back |
+| A split line's part whose generation was never published | 6 hours after the hub accepted it, reclaimed when the line is next written and by the trimming job | A host sends a generation within a few ticks; one it abandoned would otherwise hold the line's staging quota. A host whose generation expired stages the line again |
 | Host tick receipts | 7 days after the hub accepted them | The dashboard's recent receipts and a full week of acceptance measurements |
 | A host's outbox of records waiting for the hub (`hub-report.sqlite` on the host) | Tick receipts 7 days after the tick, the hub's receipt retention; other records 30 days after they were observed | The host's own cutoff is a separate policy from the hub's: the hub keeps a receipt 7 days after it accepts it, so a late receipt would stay longer, but the host does not send a receipt observed more than 7 days ago. The outbox's receipts are also bounded in bytes: over 256 MiB of live pages, it drops the oldest receipts the hub already acknowledged, then the oldest receipts still waiting, and the tick receipt's `hubReport.dropped` counts the receipts dropped unsent — a count a drain stopped before its receipt keeps in the outbox, naming the run whose receipt was handed it, until that run's receipt file is written and the next report clears it. Current-state records are never dropped for bytes, since staging writes them again from their source, so a host whose current-state records and database overhead alone exceed the bound stays above it: the tick warns and records the bytes still over as `hubReport.overbound`. A dropped or oversized receipt is remembered per repository and run, so a file whose one repository's row was dropped still takes an amendment to its surviving rows and, once the hub lost its state, replays the dropped row from its file |
 | Copies of host records, correspondence and comment text included | 30 days after their work closed; a retired incarnation's rows 7 days after its host's next incarnation first reports | As long as a dashboard shows closed work |
@@ -500,9 +530,9 @@ adapter leaves those pages in the database file so the hourly job can
 trim in small transactions without rebuilding the file. The file can
 retain its previous high-water size after the shorter window takes effect.
 
-The pending body budget bounds one part of a partition's size. To size
-the database, also allow for the volume of applied bodies retained over
-24 hours and the other retained rows. The trimming job runs hourly
+The pending body budget bounds the bodies a partition holds, since an
+applied body is cleared at once. To size the database, also allow for the
+other retained rows. The trimming job runs hourly
 through the scheduling port.
 - **No relationship store.** Links between items live in the tracker
   ([ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)),
@@ -558,8 +588,9 @@ through the scheduling port.
   installation, and the hub's reads count against the installation's own
   limits, not any person's. The App asks for these permissions and no
   others: Metadata, Pull requests, Issues, Checks, Commit statuses and
-  Actions, each read-only. Contents is excluded, so the App cannot read
-  repository files through Contents endpoints. Pull requests read can still
+  Actions, each read-only. The App has no Contents or organization
+  Projects permission. The host reads repository files in its clone and
+  reads project-board queues directly. Pull requests read can still
   expose changed code through a pull request's diff or patch, so a leaked App
   key exposes the metadata and changed code those endpoints permit, but not
   general repository-file access. What a host needs from a repository's own
@@ -574,7 +605,8 @@ through the scheduling port.
   then it is admitted, the move out of every queue is applied as a
   departure, and the issue's content is purged. On Jira it is a service account with
   read access to the served projects only, which the change probe's small
-  question reads with; an Atlassian OAuth application replaces it if
+  question reads with. Provision the account when a team asks the hub to
+  serve its Jira queue. An Atlassian OAuth application replaces it if
   Jira's webhooks become verifiable and the hub takes them. The hub writes nothing on the forge or the tracker:
   the forge claim and the tracker claim are written by the hosts, as
   today. A hub that is later given a write (a notice on the forge, say)
@@ -640,9 +672,20 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   capabilities and the repositories its machine file lists. The hub
   answers with its own capabilities, the repositories it serves for this
   host and, for each, the host that owns it
-  ([Owner duties](#owner-duties)), and, for each budget the host shares
-  with other enrolled hosts (one tracker user's keys, say), how many
-  hosts share it, which sets the host's share while it reads for itself.
+  ([Owner duties](#owner-duties)), and how many enrolled hosts share the
+  budgets it reads (`budget-counts-v1`): for the forge, the hosts
+  approved for a repository; for the tracker, the hosts approved for a
+  repository or a queue, since a repository names its own tracker; and, for
+  each forge owner and tracker queue in the host's approved scope, the
+  hosts approved for it. The hub counts from the approved scopes alone:
+  `hello` carries no login, key, token or hash of one
+  ([ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)),
+  and every host that reads with one key or account must be approved for
+  what it reads, so each count is an upper bound on the hosts sharing any
+  one quota inside it. The service's count sets the host's share while
+  it reads for itself, since one quota can span scopes (a GitHub user's
+  limit covers every owner that user's tokens read, a Linear user's
+  every team).
   A tick calls `hello` first; a failed `hello` sends the whole tick to the
   level below.
 - **`changes(cursor, subscriptions)`**: the [change feed](#the-change-feed),
@@ -673,7 +716,9 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   expires returns the held copy with a failure entry. A read
   marked `copyOnly` is answered from the copy alone, whatever its age and
   for a target the copy never confirmed or does not hold: nothing is read
-  through. A host may cause at most 30 read-throughs a minute. The host decides whether to use the
+  through. A host may cause at most 30 read-throughs a minute, and its
+  drive passes, under its watch credential, which reads pull requests
+  only, 10 more among them. The host decides whether to use the
   held copy based on its confirmation time. When the hub's own budget is
   spent it says so with the time it resets, and the host reads for itself
   only within its share. A target no event feed covers (a tracker whose
@@ -713,7 +758,16 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   split lines receives bounded parts and a final record describing them.
   The host keeps sending those parts across ticks until the hub acknowledges
   that record. The hub's storage reader returns the last complete line
-  while the parts arrive, then returns the new line with all its needs. A host logs an
+  while the parts arrive, then returns the new line with all its needs.
+  Per line (one repository of one host incarnation) the hub stages at most
+  one generation's worth of parts outside the published one, 16 parts and
+  16 MiB; it refuses the whole generation of a part past either bound, and
+  a final record its parts do not complete. A refused generation is
+  acknowledged, discarded and named in the answer's `refused` list, and the
+  host drops it and stages the line again on its next tick. A host whose
+  report answer was lost cannot tell what was refused, so when `hello`
+  acknowledges a final record the host heard no answer for, it stages that
+  line again. A host logs an
   unsendable record's repository, kind and encoded size and sends the other
   records. Older hubs still receive lines that fit in a single report.
   The hub never asks a host for anything, since hosts accept no connection
@@ -738,17 +792,12 @@ hub serves the copies the hosts reported.
 
 ### The world view: events first, reconciled
 
-- **The hub is the only reader for enrolled dispatchers.** While its hub
-  answers, an enrolled host's tick and change probe make no forge or
-  tracker read of their own for what they observe: the observe phase and
-  the change probe go to the hub. Three kinds of read stay with the host:
-  the read-back that is part of a fence (the forge claim and the tracker
-  claim, which the host writes), the check of a fact that gates a write,
-  made at use ([How fresh each fact is](#how-fresh-each-fact-is)), and
-  every read a session makes, which a drive pass on an enrolled host makes
-  when the [change feed](#the-change-feed) says its pull request moved
-  rather than on a timer. When the hub does not answer, the host reads
-  for itself, as without a hub.
+- **The hub serves enrolled dispatchers.** The observe phase and change
+  probe use the hub for what its world view holds. The host keeps the
+  direct reads named in [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16).
+  Drive passes read their own pull request through `read` under their
+  host's watch credential when the [change feed](#the-change-feed) says it
+  moved, and with their host's credentials where the hub cannot serve it.
 - **Events are the main feed.** The forge and the tracker tell the hub of
   each change by webhook: GitHub through the hub's App, Linear through the
   hub's application's signed webhook. The hub turns each delivery into a
@@ -763,7 +812,11 @@ hub serves the copies the hosts reported.
 - **Deliveries for one target collapse into one read.** A target marked to
   be read is read 10 seconds after the first mark, once, whatever else
   arrived for it meanwhile, and at most 3 times a minute; a mark that
-  arrives past the cap waits for the next minute. A push to a pull request
+  arrives past the cap waits for the next minute, and a mark for a target
+  already marked, claimed or deferred moves its read no earlier. A host's
+  read-through leaves such a target to that read instead of starting
+  another it cannot finish, so a stale copy cannot spend the forge's calls
+  on every tick. A push to a pull request
   whose checks run as a matrix of tens of jobs sends tens of deliveries
   over some minutes, and costs the hub a handful of reads of that pull
   request, where a host polling on its own every few minutes spent one a
@@ -778,8 +831,9 @@ hub serves the copies the hosts reported.
   read, so it never leaves a sweep unconfirmed. A marked read whose
   upstream request times out, or whose target the forge does not find,
   retries after one minute, doubling the delay for that target up to 15
-  minutes, while the job reads the other due targets. A new mark resets
-  the delay.
+  minutes, while the job reads the other due targets. A read the forge
+  rate-limits waits for the reset time it names, backing off like a
+  timeout when it names none. A new mark resets the delay.
 - **Every delivery is verified, then admitted, then applied.** The hub
   checks the delivery's signature with the secret its configuration holds
   (GitHub's and Linear's both sign the body with a shared secret) and
@@ -856,12 +910,30 @@ hub serves the copies the hosts reported.
 - **Hosts that fall back share what is shared.** When the hub stops, its
   hosts read for themselves, and a budget that belongs to one person or
   one organization (a tracker user's keys) is read by all of them at once.
-  So a host reading for itself spends at most its share of such a budget,
-  the remaining balance divided by the number of hosts `hello` last said
-  share it, and its change probes run again within that share and pause
-  while it is spent; its ticks still read at their interval, from the same
-  share. The App's budget is the hub's alone, so no host
-  falls back onto it.
+  So a host reading for itself spends at most its share of such a budget:
+  the dispatcher's share of each window, and the change probes' share,
+  divided by the count of the service's hosts that `hello` last gave.
+  Its change probes run within that share and pause while it is spent;
+  its ticks still read at their interval, from the same share, and pause
+  the same way. The host keeps the last count beside its retry record and
+  applies it while the hub does not answer; a host that never received a
+  count, or whose hub answered without one, reads with its whole share,
+  and so does a host whose hub answers `hello` but fails its reads. By the
+  count it was given, a host may get a smaller share than it needs, never
+  a larger one: hosts with quotas of their own pause earlier than they
+  must, and hosts on one quota whose answers report the quota's own
+  balance all stop at the divided floor together. The count is as old as
+  the host's last `hello`: a host that enrolled since then is not in it
+  until the next one, so a hub that stops in between leaves the earlier
+  hosts with the larger share. A revoked host is not counted, and
+  revoking it does not stop its dispatcher, so the person who revokes it
+  stops that dispatcher first (`jig uninstall dispatch --machine --yes` on
+  the host). One left running reads for itself with the last count it was
+  given, beside hosts whose count no longer includes it, so together they
+  can spend more than one share. Leaving the hub does not stop it either: a
+  host with no hub reads with its whole share. A host whose credential
+  expired is counted until it is revoked, since it still reads for itself.
+  The App's budget is the hub's alone, so no host falls back onto it.
 
 ### How fresh each fact is
 
@@ -901,18 +973,29 @@ instead, and read the forge only when their target moved.
 - **Signals, not data.** An answer names targets, their new versions and
   the kinds that moved, and carries none of the facts. A woken dispatcher
   reads the changed facts through the hub's `read`, as its tick does, and
-  reads the forge only for a fence's read-back and a check at use. A woken
-  drive pass reads its own pull request's facts from the forge, with its
-  host's credentials and conditional requests, for the kinds that moved and
-  no others, as a session's facts never pass through the hub. A subscriber
-  that is not woken makes no forge call, but for one: a drive pass whose
-  wait reaches its backoff's ceiling (`review.reviewer_poll_max_seconds`,
-  5 minutes by default) polls once, as an unchanged pull request is polled
-  without a hub, since a reviewer's run that stalls moves nothing the feed
-  carries. So the hub's rules hold as they
-  are: it holds no person's credential, sessions read and write the forge
-  themselves, the hub stays the enrolled dispatchers' one reader, and a
-  fact that gates a write is still confirmed on the forge at use.
+  keeps the direct reads allowed by ADR-0016. A woken drive pass reads its
+  own pull request through the hub's `read` too, under the watch
+  credential, confirmed within the active bound (10 minutes): it takes each
+  family the copy holds whole and current (the header with its
+  mergeability, the head's check runs and statuses, the reviews and the
+  conversation comments) and reads the rest from the forge, with its host's
+  credentials and conditional requests, for the kinds that moved where its
+  waiting cache can reuse the report it held. A copy the hub held at its
+  limits, older than the bound or absent, and a hub that does not answer or
+  refuses, send the whole evaluation to the forge. An evaluation served
+  from the copy answers only a wait for the reviewer that the feed can end:
+  one that would end the wait, or that waits for the forge to show a push,
+  is gathered again from the forge, and every read that guards a write is a
+  forge read, so a hub that lies can make a pass wait but never end its
+  wait. A subscriber that is not woken makes no forge call, but for
+  one: a drive pass whose wait reaches its backoff's ceiling
+  (`review.reviewer_poll_max_seconds`, 5 minutes by default) reads once, as
+  an unchanged pull request is polled without a hub, since a reviewer's run
+  that stalls moves nothing the feed carries. So the hub's rules hold as
+  they are: it holds no person's credential, sessions write the forge
+  themselves, the hub stays the enrolled dispatchers' one reader and the
+  passes' first, and a fact that gates a write is still confirmed on the
+  forge at use.
 - **Two forms of subscription.** A host subscribes to its scope, every
   repository and queue its approved scope covers; this is what the
   dispatcher's change probe and tick use, through `changes`. A drive pass
@@ -927,8 +1010,9 @@ instead, and read the forge only when their target moved.
   key, or naming a partition that was purged, is answered `cursor-expired`
   with a fresh cursor: the subscriber then treats every subscribed target
   as moved in every kind once, reads them (a dispatcher through the hub's
-  `read`, a drive pass from the forge with its conditional requests, nearly
-  all answered "not modified" at no cost against GitHub's hourly limit),
+  `read`, a drive pass through it too, or from the forge with its
+  conditional requests where it cannot serve, nearly all answered "not
+  modified" at no cost against GitHub's hourly limit),
   and carries on from the fresh cursor. A first call names no
   cursor, and is answered at once with the current one and the same
   resynchronization as `cursor-expired`: the subscriber treats every
@@ -967,8 +1051,9 @@ instead, and read the forge only when their target moved.
   every call is bound to the host's credential, and a subscription outside
   its approved scope is refused with a coded failure. A drive pass uses a
   [watch credential](../GLOSSARY.md#watch-credential) the host receives at
-  enrollment, which can call `changes` within the host's scope and nothing else, so a
-  session that reads it can neither report, claim nor renew for its host.
+  enrollment, which can call `changes` and `read` (of pull requests only)
+  within the host's scope and nothing else, so a session that reads it can
+  neither report, claim nor renew for its host.
   Answers are signed like every other.
 - **Transport.** A long poll over HTTPS is the baseline, since it passes
   every proxy, tunnel and serverless platform. Server-sent events and
@@ -986,7 +1071,10 @@ instead, and read the forge only when their target moved.
   waits on the feed with its own 25-second deadline; when a call fails it
   polls the forge one poll interval after it sent that call, and waits as
   without a hub for a minute before it asks the feed again, so a hub that
-  stops costs a drive at most one poll interval.
+  stops costs a drive at most one poll interval. A read of its pull request
+  that the hub does not answer, or refuses, sends that evaluation to the
+  forge, and the pass reads the forge for a minute before it asks the hub's
+  `read` again.
 
 **What it saves.** Its value is mainly the dispatchers'. Each host's
 change probe asks the forge and the tracker about every repository and
@@ -998,11 +1086,15 @@ requests per pull request per active hour (once conditional reads
 land most are answered "not modified" and spend no hourly limit, yet each
 is a call with its latency); woken by the feed it would make a few dozen,
 the reads of the kinds that moved per push, per check suite that ends and
-per review. Drive passes wait on the feed whatever their share of the
-spend: the measurement before the first wave
-([Before the first wave](#before-the-first-wave-a-measurement)) records
-that share as a number to track. Each host counts the polls its drive
-passes did not make while the feed held their wait, per repository and
+per review. Reading its waits from the hub's copy, it makes fewer still:
+each waiting evaluation is one request to the hub where it was about four
+to the forge (the pull request, its head's check runs and statuses, its
+conversation), and the forge is read for a verdict that ends a wait and
+where the hub cannot serve a copy. Drive passes wait on the feed whatever
+their share of the spend: the acceptance baseline
+([What it spends](#what-it-spends-and-how-that-is-checked)) tracks that
+share alongside each host's count of polls the feed spared its drive
+passes, per repository and
 day, against the drive's base poll interval rather than what its backoff
 without a hub would have made, and sends the count in its `report`, so the saving shows on the
 hosts' ledgers, apart from the hub's own spend.
@@ -1033,9 +1125,12 @@ monitor sets it, and a setting that names one is checked to be wired.
 - **What telemetry may carry.** An event, span or log line carries codes,
   ids, counts, durations, target names and versions. It never carries a
   request's or a delivery's body, a header, a token, a URL's credentials or
-  comment text, and a failure's `cause` is exported as its class and code
-  only. A test runs the core over fixtures that hold a token and comment
-  text and fails when either reaches an exported line.
+  comment text. An export carries a failure as its code and class only.
+  The local structured log may also keep a failure's reason, the sentence
+  the hub writes for the person who runs it, with any secret in it
+  replaced; that reason never leaves the machine. A test runs the core over
+  fixtures that hold a token and comment text, a failure reason among
+  them, and fails when either reaches an exported line.
 - **One registry.** The hub's events are declared once and checked by M11's
   event-schema lint, and its metrics are declared in a metric registry
   with their source; M11's no-dark-instruments check fails the gates for a
@@ -1062,12 +1157,18 @@ monitor sets it, and a setting that names one is checked to be wired.
     drift, the changes found that no delivery brought, which is the
     measure of whether events can stay the main feed;
   - reads: the share of `read` answered from the hub's copy, read-throughs
-    per host, and coalesced deliveries per read;
+    per host and per caller (the host, or its drive passes), and coalesced
+    deliveries per read;
   - the change feed: subscribers held, per kind of subscriber, wake-ups,
     cursors expired, and the polls subscribers did not make, which each
     host counts and reports;
-  - change-to-host latency: from a delivery's admission to the first
-    host answer that names the change;
+  - change-to-host latency: from the change-log bump a delivery's apply or
+    a read made to an answer to a host that names it. A host's cursor
+    names each bump once, but an answer can name a bump an earlier answer
+    already named (a replayed cursor, a second subscription on the same
+    host), so each answer that names bumps records one sample, the age of
+    the oldest bump it names, replay included; the apply lag before the
+    bump is its own signal;
   - quota spent per credential, per repository and per named operation,
     from the cost ledger of [outbound calls](outbound-calls.md), kept
     through the storage port;
@@ -1090,10 +1191,14 @@ monitor sets it, and a setting that names one is checked to be wired.
 | Change-feed wake latency, excluding the intentional hold, 95th percentile over 10 minutes | over 500 milliseconds | over 2 seconds |
 | Change-to-host latency, 95th percentile over 1 hour | over 2 minutes | over 10 minutes |
 | Share of `read` answered by a read-through, over 1 hour | over 20% | over 50% |
-| Drift, share of a sweep's targets | over 2% | over 10% |
+| Drift, share of the targets the sweep read over the last hour (one sweep's cadence) found changed | over 2% | over 10% |
 | A budget's remaining share | under 20% | under 5% |
 | The hub's GitHub spend for a repository, against one host's baseline, trailing 24 hours | over 1.2 times | over 2 times |
 | A sweep or re-validation run | late by half its cadence | late by a whole cadence |
+
+The spend row is judged against one host's daily requests per repository
+as `observability.spend_baseline` sets them; without that setting, or for a
+repository it does not name, the row is not judged.
 
 ### What it spends, and how that is checked
 
@@ -1107,9 +1212,9 @@ number of hosts:
   dispatcher, both from the cost ledger. The expected figure is 0.3 to 0.5
   times, from webhooks replacing polls.
 - **Must pass:** enrolled hosts' own dispatcher reads that spend a forge
-  limit are about zero: what remains is the fences' read-backs and the
-  checks at use, which conditional requests answer "not modified" for
-  free when nothing changed.
+  limit are about zero beyond the direct reads allowed by ADR-0016.
+  Conditional requests for checks at use spend no quota when the forge
+  answers "not modified".
 - **Tracked:** change-to-host latency, the share of reads served from the
   hub's copy, and drive passes' forge requests per pull request per active hour,
   about 120 per active hour when they poll and a few dozen if they wait on
@@ -1209,8 +1314,9 @@ unfinished work and the lapse of its leases.
 ### Owner duties
 
 Today each host's machine file says whether it owns a repository's
-notices, labels, board, serialization holds, steward and reflection
-findings, and two hosts that both claim a repository are only reported.
+notices, labels, board, serialization holds, steward, reflection
+findings and `epic-accept` passes, and two hosts that both claim a
+repository are only reported.
 From the wave that brings owner leases, `hello` names the owner of each
 repository: the host that claimed it first, until that host goes silent,
 then the next. Until then the machine file decides, as today. Two hosts
@@ -1218,7 +1324,8 @@ must never hold a duty at once, since a host cut off from the hub alone
 would otherwise keep its duty while the hub names another. So the owner
 holds its duty under a lease of its own, renewed with each call, and a
 host does an owner's effects (notices, label and board writes, the
-steward, reflection findings) only while its lease is current. A host
+steward, reflection findings and `epic-accept`) only while its lease is
+current. A host
 starts an effect only when at least a drain margin of the lease remains,
 a margin longer than the effect's own deadline, and stops starting
 effects when renewal fails. The hub names a new owner only after the old
@@ -1272,8 +1379,8 @@ No duty comes back on its own after a timeout, because a host that cannot
 reach the hub cannot tell a hub that stopped from a partition in which the
 hub has named another owner; a timed fall-back would make two owners in
 the second case. What waits is bounded in kind: notices, label and board
-writes, the steward and reflection findings pause, while drives and
-pickups go on. So the hub is assumed available as a single machine is,
+writes, the steward, reflection findings and `epic-accept` pause, while
+drives and pickups go on. So the hub is assumed available as a single machine is,
 not more: a host that has not reached the hub for 30 minutes, owner or
 not and from the first wave, which has no owner leases, raises a
 [need](../GLOSSARY.md#need-class) on its own receipt and dashboard, so the person who
@@ -1414,14 +1521,14 @@ for a team without a private network, is left out until a team needs it.
 | Part of Jig | Without a hub | With a hub |
 | --- | --- | --- |
 | `do-item`, `drive-pr`, `work-batch` and the review skills | Their own fences | Unchanged: they never call the hub, except an enrolled host's drive pass making the optional watch call below |
-| The dispatcher's tick | Reads the forge and the tracker itself | Reads only the hub's world view, bar a fence's read-back; asks it before each claim; reports its records; falls back to reading itself |
+| The dispatcher's tick | Reads the forge and the tracker itself | Reads the hub's world view, keeping the direct reads allowed by ADR-0016; asks the hub before each claim and reports its records |
 | The change probes (one per service, each on its own interval) | Ask the forge, Linear and Jira ([refresh cadences](dark-factory-dispatch.md#refresh-cadences)) | Replaced by the hub's change feed while it answers, which the events move; run again when it does not |
 | The dispatcher's local loop | Reads the host's gauges, processes and sessions, and calls nothing outside | Unchanged: the hub cannot see this host's processes |
 | A drive pass waiting for checks | Polls its pull request every 30 seconds | Waits on the change feed and reads only the kinds that moved where its waiting cache can reuse the report it held; polls as without a hub when the feed does not answer |
 | `jig ask`, `jig send`, `/jig:operator` | Read this machine's records and the forge | `ask` may read another host's records from the hub; `send` still writes as the person, never through the hub |
 | The dispatch dashboard | Shows its own machine | May read the hub's feed and show every host, and the hub's health |
 | The Jig plugin for Orca | Reads this machine's line | Unchanged; reading the hub's feed is a later step of its own |
-| The steward, notices, labels, reflection | On the host whose machine file owns the repository | On the host the hub names owner |
+| The steward, notices, labels, reflection, `epic-accept` | On the host whose machine file owns the repository | On the host the hub names owner |
 | `jig gc` | Cleans the host | Unchanged; the running hub's own worker trims its database |
 | The records registry | The machine, the working tree, the forge and tracker | One more medium, the hub, for its enrollments, leases, world view and copies |
 
@@ -1479,141 +1586,51 @@ hosts announce ([Owner duties](#owner-duties)). The routine work:
 
 ## Build order
 
-One pull request per step, each shippable alone. The seams come first and
-are worth building for themselves: each makes the dispatcher easier to test
-and closes a gap it has today, and none of them adds a write or a read to
-a host that dispatches its repositories alone. Each wave after the first is
-planned in detail, and built or not, by the person who asked for the hub,
-once the wave before it is in use.
+One pull request per step, each shippable alone. Waves after the next one
+are listed at one line each and planned in detail only once the wave before
+is in use.
 
-### Before the first wave: a measurement
+### First wave: built, with live acceptance and tails open
 
-Design and planning go on now, and the seams may be built, but building
-the first wave waits on evidence that hosts spend what the hub would save:
+The pre-wave spend measurement
+([#1459](https://github.com/jig-harness/jig/issues/1459)), the world-view
+and GraphQL-budget seams (seams 2 and 4), and the first wave's
+implementation have landed under `plugin/hub/` and are documented in
+[plugin/hub/README.md](../plugin/hub/README.md): the portable core and
+portability gate
+([`scripts/check-portability.ts`](../scripts/check-portability.ts)),
+partitioned Drizzle SQLite storage and migrations, the process adapter
+(`jig hub serve`, `jig install hub`, `jig doctor hub`, `jig hub backup`,
+and the container image), host enrollment with pinned identity and
+credential rotation, the
+`/v1/{join,join-status,join-redeem,hello,report,read,changes,health}` host
+protocol (`plugin/hub/core/host-routes.ts`), signed GitHub and Linear
+webhook intake with redrive, the world view with active re-validation and
+hourly reconciliation sweep, the change feed for dispatchers and waiting
+drive passes, observability (`health` and signals), and the multi-host
+source feed for the dispatch dashboard.
 
-- **A week of the cost ledger**, taken after the drive's conditional reads
-  ([#1432](https://github.com/jig-harness/jig/pull/1432)) and the tick's
-  re-reads of waiting items ([#1436](https://github.com/jig-harness/jig/issues/1436))
-  have landed, so it measures what remains once each host reads as cheaply
-  as it can alone. It splits the dispatcher's reads from the sessions'
-  reads per credential and per repository, and records drive passes'
-  polling, its requests per pull request per day and its share of each
-  shared credential's spend, a number tracked beside the hosts' counts of
-  the polls the change feed spared their drive passes.
-- **A count of real deployments** that dispatch the same repositories from
-  more than one host, and of the hosts in each.
+In this wave `hello` names no owner and no lease exists: each repository's
+owner is the host its machine file names. Remaining first-wave work is the
+live acceptance week
+([#1471](https://github.com/jig-harness/jig/issues/1471)) and its
+correctness and scope tails: stale open pull-request listings
+([#3090](https://github.com/jig-harness/jig/issues/3090)), enrolled
+change-probe wake-up on the change feed
+([#1899](https://github.com/jig-harness/jig/issues/1899)), trimming closed
+and departed tracker issues
+([#2438](https://github.com/jig-harness/jig/issues/2438)), and settling
+remaining integration permissions and scope
+([#2460](https://github.com/jig-harness/jig/issues/2460)).
 
-The first wave is built when the week shows the dispatcher's reads and
-drive passes' polling together are at least a third of a shared
-credential's spend. Otherwise the hub waits, and per-host fixes come
-first: conditional reads in the tick, and each host's own heartbeat to an
-external monitor for the stopped-host notice.
-
-### Seams, inside the dispatcher
-
-1. **One shared records implementation, chosen by setting.** The tick, the
-   follow-up marker, `jig ask` and the comment listing reach claims only
-   through `SharedRecords`, chosen by `records.shared`, rather than calling
-   the forge's implementation and parsing comments directly.
-2. **The world view apart from the machine view.** The tick's reads of
-   the forge and the tracker go through one interface its caller can
-   supply, with each fact's class bound, and the observe phase stops
-   rewriting forge facts with this host's launch records. The check of a
-   fact that gates a write stays a read of the forge at use.
-3. **A pickup claim.** The shared target gains a work key, and a pickup
-   publishes a claim before its workspace opens, on the forge and tracker
-   medium that already exists. Only a repository that more than one host
-   dispatches writes it; a repository one host dispatches alone pays no
-   extra write.
-4. **The GraphQL budget gated.** The tick reads GitHub's GraphQL bucket
-   and stops reading it before it is spent, as it already does for REST.
-
-### First wave: the portable hub, fed by events, read by every host
-
-1. The core's ports and the portability gate; the outbound library's
-   portable parts split from its machine stores, with a forge transport
-   over `fetch`; the cost ledger keyed by repository as well.
-2. The storage port through Drizzle, its partitioned schema, its migrations
-   and the vendored bundle; the scheduling port and the job helper.
-3. The process adapter, `jig hub serve`, `jig install hub` and the
-   container image, installed under the hub's own OS user on a machine
-   that runs sessions.
-4. Enrollment with the pinned identity, `hello` and `report` with paging,
-   the audit trail, and `jig hub status`.
-5. Webhook intake from the hub's GitHub App and from Linear's application,
-   with signatures verified, served-queue filtering, redrive from the
-   delivery log, and the webhook-only listener a tunnel publishes.
-6. The world view from events, with payload facts, per-target coalescing
-   and single reads; the active targets' re-validation; the reconciliation
-   sweep in chunks.
-7. The change feed: `changes` from per-target versions and the kinds that
-   moved, each repository partition's change log, the cursor and its
-   expiry, the long poll and the cap on held calls, callable with the
-   host's credential and with the watch credential.
-8. The dispatcher reading through the hub: `read` for the tick and
-   `changes` with the host's scope for the change probe, with the world
-   view widened to what the observe phase reads and the fall-back to
-   reading itself
-   ([#2405](https://github.com/jig-harness/jig/issues/2405)). The tick
-   reads which repository a checkout is and the open pull requests with
-   their ledgers through the hub, and its configuration file in its clone
-   after fetching the default branch. A pull request's comments it lists
-   itself when one is by a person the copy's association does not trust,
-   since the App may see a private member as a contributor. The merges and
-   their follow-up markers it reads through the hub: every host, with a
-   hub or without, looks back 7 days for merges, the closed-work
-   retention (one constant), so the copy's merge listing, kept with each
-   merge's time and the retention's start it covers, covers the window
-   unless the copy was read after the tick's window began or the window
-   reaches back further (the first tick after an upgrade, or of a checkout
-   with an earlier stage start), where the
-   merges are listed on the forge. The listing is as current as the
-   repository's last read: a merge whose event was lost is planned once a
-   later read names it, inside the 7 days. The sweep re-reads every pull request the copy holds that
-   is open or merged, so a merge's copy stays inside its bound. The tick
-   asks for the window's merges in the open pull requests' round, under the same deadline, from the copy alone (`copyOnly`), in pages of 10 and within the tick's own bound, so no merge spends the host's read-throughs, and checks the bound itself; a
-   merges read that fails or runs out of time sends only the merges to the
-   forge, and leaves the open pull requests' reads and the receipt's hub
-   status alone. A merge from
-   before the window whose follow-up the host has seen and still owes stays
-   in view from the host's own list of owed merges, and is read on the
-   forge, since the copy no longer holds it. A busy repository's merge
-   listing reads up to 1,000 closed pull requests updated in the
-   retention and past that is kept partial (`mergesCapped`), covering the
-   merges after the last one it read. Up to 5 open pull requests the copy
-   holds no copy of inside their bound (a read-through the hub could not
-   finish inside the call marks its target for a background read) are read
-   on their own on the forge and the rest from the copy; past that the
-   repository's query reads the whole forge part. The receipt names each
-   part the hub did not serve and why (`hubNotServed`).
-   Still its own: the tracker's queues, which the copy does not hold as the
-   tracker adapters read them (a GitHub Issues queue's fields, types and
-   board status, a Linear queue's relations, parents and labels, any Jira
-   queue); the forge's login; and the fall-back share, since `hello` names
-   no shared budget yet.
-9. Drive passes on the change feed, built whatever drive polling's share
-   of the busiest shared credential's spend (the measurement before the
-   first wave tracks that share; it does not gate this step): the drive's
-   wait for its checks calls `changes` for its pull request with the watch
-   credential in place of its sleep between polls, reads only the kinds
-   that moved where its waiting cache can reuse the report it held, and
-   polls as today when the call fails; each host counts
-   the polls its drive passes did not make and sends the count in its
-   `report`.
-10. The observability port, its signals and thresholds, `health` and
-    `jig doctor hub`; the collector and the external heartbeat as settings,
-    each checked when set.
-11. The source feed served from the hosts' reports, and the dashboard
-    reading it: one dashboard across hosts, the hub's health on it.
-
-Done when, on about 5 hosts dispatching the same repositories through one
-hub:
+First-wave acceptance holds when, on about 5 hosts dispatching the same
+repositories through one hub:
 
 - over 7 days, per repository per day, the hub's GitHub spend, REST
   requests and GraphQL points apart, is at most 1.2 times what one host
   spent reading those repositories alone for the dispatcher;
 - the enrolled hosts' own dispatcher reads that spend a forge limit are
-  about zero, the fences' read-backs and the checks at use aside;
+  about zero beyond the direct reads allowed by ADR-0016;
 - change-to-host latency, the share of reads served from the hub's copy
   and drive passes' requests per pull request per day are reported against
   the measured baseline;
@@ -1624,47 +1641,85 @@ hub:
 - the portability gate passes; and one dashboard shows every host and the
   hub's health.
 
-In this wave `hello` names no owner and no lease exists: each repository's
-owner is the host its machine file names, as today.
+### Second wave: claims, owner leases, and silent-host notice
 
-### Second wave: the Cloudflare adapter
+Built next on the portable core (`plugin/hub/core/`) and partitioned
+Drizzle SQLite storage (`plugin/hub/storage/`), run by the process adapter
+(`jig hub serve`) ahead of the Cloudflare adapter
+([ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)).
+Every step stays inside
+[`scripts/check-portability.ts`](../scripts/check-portability.ts) and
+single-partition SQLite discipline, and proceeds in parallel with the first
+wave's live acceptance week
+([#1471](https://github.com/jig-harness/jig/issues/1471)) while first-wave
+correctness tails ([#3090](https://github.com/jig-harness/jig/issues/3090),
+[#1899](https://github.com/jig-harness/jig/issues/1899)) are fixed
+alongside.
 
-The core run on Workers, with one Durable Object per partition, alarms and
-cron triggers, hibernatable WebSockets for the change feed, and an
-identity-checking front before every path but `/webhooks/` whose signed
-token the Worker validates itself, with the platform's own subdomain and
-preview addresses turned off and a service token per host. Its plan states
-the hub's monthly cost at the target load from a load test before it is
-built.
+1. **Seams 1 & 3 — `records.shared` factory and pickup work keys.** Wire a
+   `records.shared` factory returning `SharedRecords` across the tick,
+   follow-up marker and `jig ask` so callers stop calling the forge
+   implementation and parsing claim comments directly. Widen
+   `SharedTarget` and `SharedStage` in `plugin/shared/records/shared.ts` to
+   support pickup work keys (opt-in for multi-host repositories; a
+   single-host repository pays no extra write).
+2. **Hub claims, leases, and startup quarantine.** Add partitioned `claims`
+   and `quarantine` tables in `plugin/hub/storage/schema.ts` with their
+   `drizzle-kit` migration and storage contract tests, implement
+   `plugin/hub/core/claims.ts`, and expose `/v1/claim`, `/v1/check`,
+   `/v1/renew` and `/v1/end` plus `hello` claim replay behind a capability
+   flag. Enforce the 6-minute startup and restore quarantine before
+   granting any new claim or owner lease, and cap each host's grants to the
+   free slots its `hello` declared.
+3. **Host hub-fronted `SharedRecords`.** Add a hub-first `SharedRecords`
+   implementation in `plugin/hub/host/` wired through `records.shared`,
+   plus batched `renew` in the dispatcher tick and change probe. Keep the
+   forge and tracker claim fences authoritative and keep the 2-second
+   ordinary-call fallback to direct claims when the hub fails, unlocking
+   shared multi-host pickups on the same repository.
+4. **Owner leases and `DisableRecordPort`.** Add `DisableRecordPort` in
+   `plugin/hub/core/ports.ts` (implemented in `plugin/hub/process/` outside
+   `jig hub backup` and restore), add `owner_leases` in the `repo:`
+   partition, return repository owners with their lease and 60-second drain
+   margin in `hello`, add `jig hub release-owner [--undo]`, and suspend
+   non-repeatable owner duties (notices, labels, board writes, steward,
+   reflection findings and `epic-accept`) on hub outage so two hosts never
+   hold a duty at once.
+5. **Silent-host job and 50-host load test.** Add the `silent-host`
+   scheduled job in `plugin/hub/core/` with its cadence in
+   `plugin/hub/telemetry/scheduled-jobs.yaml`, emit its feed card and
+   operator notice listing unfinished follow-ups, and run the 50-host /
+   30-repository load test (500 open targets and 10,000 deliveries a day)
+   on the process adapter against
+   [The size it is built for](#the-size-it-is-built-for).
+
+Done when no two hosts run a non-repeatable owner duty at once through a
+partition, a backup restore and a restart of the hub; multi-host pickups
+and drive launches coordinate through hub claims while the forge and
+tracker fences hold; a silent host is reported with its unfinished
+follow-ups and its claims lapse after 6 minutes; the portability gate
+passes; and the 50-host load test meets its targets on the process adapter.
 
 ### Later waves, each planned when the one before is in use
 
-- **Claims and owner leases, and a silent host noticed.** Grants and
-  owner leases coordinate hosts, which
-  [ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md) declines and
-  [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
-  decides for enrolled hosts. The
-  hub's implementation of `SharedRecords` in front of the fences, pickup
-  claims, leases and their renewal, the replay after an outage, the owner
-  named by `hello` with its lease, the restart quarantine, and the
-  silent-host notice. Done when no two hosts do an owner's effects at once
-  through a partition and a restart of the hub, and when a load test of 50
-  simulated hosts, 30 repositories, 500 open targets and 10,000 deliveries
-  a day meets [The size it is built for](#the-size-it-is-built-for) on the
-  process adapter and on the Cloudflare adapter's partitions. This is the
-  wave that proves 50 hosts, since lease renewals are the load that grows
-  with hosts.
-- **The chat bridge inside the hub** ([chat.md](chat.md)), where the
-  chat tool's events may come to the hub's webhook path in place of a
-  connection the bridge holds open; that choice is made, and recorded in
-  [ADR-0022](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md),
-  in that wave, with the chat source's signature scheme.
-- **Handing out work.** `offers` and the tick's plan taking them as input,
-  with the default policy alone and `jig hub offers --explain`; then the
-  policy language (named policies, `weighted`), then the `command` ranker,
-  each a step of its own; then each further built-in ranker, one at a time,
-  when a team asks for it.
-- **The PostgreSQL adapter**, when a team needs a managed database.
+- **Work offers:** default policy, `/v1/offers`, and `jig hub offers --explain`.
+- **Chat bridge inside the hub:** run the chat bridge
+  ([chat.md](chat.md)) inside the hub, recording its webhook choice in
+  [ADR-0022](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md).
+- **Cloudflare Workers + Durable Objects adapter:** portable core on
+  Workers and Durable Object SQLite, stating monthly cost from its load
+  test before building.
+- **PostgreSQL adapter:** Drizzle PostgreSQL schema and storage
+  implementation on demand.
+
+Future work kept as separate designs (not bundled into the claims and
+owner-leases wave):
+
+- **Cross-host account quota and wall pacing:** requires its own amendment
+  to [ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)
+  with opaque pool identifiers so no login or credential leaves a host.
+- **Fleet drain-for-upgrade:** coordinated draining of enrolled hosts ahead
+  of a hub or plugin upgrade.
 
 ## Left out
 
@@ -1694,9 +1749,7 @@ built.
 - **A dashboard that reads each host over SSH, or merges the source feeds
   of hosts it can reach.** Either would be a second way to build one view
   across hosts, with none of the hub's single read, its notice of a
-  stopped host or its view on a phone. A dashboard that merges several
-  hosts' feeds over a private network is reconsidered, as the dashboard's
-  own design item, if the measurement before the first wave stops the hub.
+  stopped host or its view on a phone.
 - **A hub with no webhooks.** Feeding the world view from the sweep and
   the active targets' re-validation alone would spare the smallest form
   its App webhook and tunnel, at the cost of staleness up to each class's

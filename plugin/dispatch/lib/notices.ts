@@ -31,6 +31,7 @@ import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-st
 import { formatAddress } from "../../shared/address.ts";
 import { shellQuote } from "../../shared/cli.ts";
 import { decisionOf } from "./line-decision.ts";
+import { isCircuitPark } from "./sources/circuit-parks.ts";
 import type { DrivenPr, Notice, RepoReport, WaitingPark } from "./types.ts";
 
 const TAG = "[jig dispatch: ";
@@ -233,6 +234,30 @@ export function parkNotice(slug: string, pr: DrivenPr): Notice {
   };
 }
 
+/** What a park's notice says of its pull request's conflict with its base. */
+function parkConflict(
+  pr: DrivenPr,
+  waiting: readonly WaitingPark[],
+): { key: string; lines: string[] } {
+  const { headSha, mergeable, prioritiesPark } = pr.evidence;
+  if (prioritiesPark === true)
+    return {
+      key: `, priorities hold ${headSha ?? "unknown"}`,
+      lines: [`It conflicts with its base and is ${pr.why}.`, ""],
+    };
+  if (mergeable !== "CONFLICTING") return { key: "", lines: [] };
+  const circuit = waiting.find((p) => isCircuitPark(p.key));
+  return {
+    key: `, conflicting head ${headSha ?? "unknown"}`,
+    lines: [
+      circuit === undefined
+        ? `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`
+        : `It also conflicts with its base. Nothing re-drives it while the ${circuit.key} park waits: the drive settles the conflict once a person answers that park, or a person merges its base in.`,
+      "",
+    ],
+  };
+}
+
 /** A park's key and text. */
 function parkText(slug: string, pr: DrivenPr): Notice {
   const waiting = pr.waiting ?? [];
@@ -265,21 +290,14 @@ function parkText(slug: string, pr: DrivenPr): Notice {
     pr.evidence.rearm === true
       ? `, refused rearm request ${String(pr.evidence.rearmRequestId ?? "unknown")}`
       : "";
-  // A park is read beside its base only while its pull request conflicts.
-  const conflict =
-    pr.evidence.mergeable === "CONFLICTING"
-      ? [
-          `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`,
-          "",
-        ]
-      : [];
+  const conflict = parkConflict(pr, waiting);
   return notice(
-    `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.length === 0 ? "" : `, conflicting head ${pr.evidence.headSha ?? "unknown"}, base ${pr.evidence.baseSha ?? "unknown"}`}`,
+    `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.key}`,
     [
       `PR #${pr.number} (${pr.title}) is parked: ${waiting.length === 1 ? "one decision waits" : `${waiting.length} decisions wait`} for a person.`,
       ...(pr.evidence.rearm === true ? [`${pr.why}.`] : []),
       "",
-      ...conflict,
+      ...conflict.lines,
       ...waiting.flatMap((p) => [
         ...(p.person === undefined ? [] : [`Waiting on @${p.person}:`]),
         ...((p.disputed ?? []).length === 0
@@ -480,8 +498,8 @@ export function followupUnreportedNotice(
   // A replay is the dispatcher's own pending claim: a manual follow-up run
   // cannot take that claim over, so it only asks for the terminals to be settled.
   const remedy = replay
-    ? `Close the terminals in ${shown} that run no agent (an idle shell, an editor), and the next tick replays the pending follow-up under its existing claim, once the claim, hold label, account and deadline allow it.`
-    : `Close the terminals in ${shown} that run no agent (an idle shell, an editor), and the next tick starts the follow-up; or run \`${command} ${pr.number}\` there yourself.`;
+    ? `Close the terminals in ${shown} that run no agent (an idle shell, an editor), and the next tick replays the pending follow-up under its existing claim, once the claim, hold label, account and deadline allow it. Or answer the need with \`jig send\` to ignore them.`
+    : `Close the terminals in ${shown} that run no agent (an idle shell, an editor), and the next tick starts the follow-up; or run \`${command} ${pr.number}\` there yourself; or answer the need with \`jig send\` to ignore them.`;
   return notice(
     `${slug} PR #${pr.number} follow-up waits on workspace ${workspaceKey(workspace)} unreportable`,
     [

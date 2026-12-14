@@ -43,6 +43,11 @@ import {
   type M0Tier,
 } from "../../../../shared/model-families.ts";
 import {
+  canonicalStage,
+  repeatedStage,
+  STAGE_ALIASES,
+} from "../../../../shared/stage-aliases.ts";
+import {
   declarationToken,
   LEGACY_TIERS,
   mapping,
@@ -53,6 +58,7 @@ import {
   TIERS,
   type Tier,
   token,
+  tierNamed,
 } from "./routing-fields.ts";
 
 export type ModelRow = Record<Tier, string>;
@@ -72,7 +78,13 @@ export interface FamilyTier {
 export type FamilyTiers = Record<string, Record<string, FamilyTier>>;
 
 /** The dispatcher's launch stages, which a `routing.stages` row names. */
-export const STAGES = ["pickup", "rearm", "followup", "steward"] as const;
+export const STAGES = [
+  "pickup",
+  "rearm",
+  "followup",
+  "steward",
+  "work_batch",
+] as const;
 export type Stage = (typeof STAGES)[number];
 
 /** Stage → runtime → the cells the stage's row sets. */
@@ -317,6 +329,7 @@ function familyTier(
   name: string,
   field: string,
   familyTiers: FamilyTiers,
+  allowScout = false,
 ): M0Tier | undefined {
   const byAlias = familyOf(runtime, name);
   const family = byAlias ?? familyOfModel(runtime, name);
@@ -327,7 +340,7 @@ function familyTier(
     field,
     family !== undefined || own !== undefined,
   );
-  if (family?.tier === "scout" || own === "scout")
+  if (!allowScout && (family?.tier === "scout" || own === "scout"))
     throw new RoutingError(
       `${field}: ${formatDisplayValue(name)} is a Scout family, which M0 keeps read-only, so it is never a pickup's route and no routing.model_tiers or routing.family_tiers entry changes that (ADR-0009); an implementer may still hand it simple sub-steps`,
     );
@@ -391,10 +404,47 @@ function checkRow(
   );
 }
 
+export const SUBAGENT_ROLES = [
+  "scout",
+  "review_standard",
+  "review_high_risk",
+  "ci_repair",
+] as const;
+export type SubagentRole = (typeof SUBAGENT_ROLES)[number];
+type SubagentModels = Partial<Record<SubagentRole, Record<string, string>>>;
+
+function parseSubagents(
+  raw: unknown,
+  familyTiers: FamilyTiers,
+): SubagentModels {
+  const subagents: SubagentModels = Object.create(null);
+  if (raw === undefined) return subagents;
+  const section = mapping(raw, "routing.subagents", "map roles to runtimes");
+  refuseUnknownKeys(section, SUBAGENT_ROLES, "routing.subagents");
+  for (const role of SUBAGENT_ROLES) {
+    if (!Object.hasOwn(section, role)) continue;
+    const field = `routing.subagents.${role}`;
+    const models: Record<string, string> = Object.create(null);
+    for (const [runtime, value] of Object.entries(
+      mapping(section[role], field, "map runtimes to tiers or models"),
+    )) {
+      runtimeKey(runtime, field);
+      const at = `${field}.${formatField([runtime])}`;
+      const model = token(value, at, "a complexity tier or model");
+      if (tierNamed(model) === undefined)
+        familyTier(runtime, model, at, familyTiers, role === "scout");
+      models[runtime] = model;
+    }
+    subagents[role] = models;
+  }
+  return subagents;
+}
+
 /** The parsed table: each runtime's row, the stages' rows, and what the audit reports of them. */
 export interface ParsedModels {
   models: Record<string, ModelRow>;
   stages: StageModels;
+  subagents: SubagentModels;
   reported: string[];
 }
 
@@ -421,7 +471,9 @@ function stageRow(entry: unknown, at: string): Partial<ModelRow> {
  * `routing.stages`: for each launch stage, the model each runtime's tiers run
  * on there. A stage's cell is more specific than the all-stages cell of
  * `routing.models` and replaces it for that stage, so a cell it leaves out
- * falls through to the all-stages row.
+ * falls through to the all-stages row. A `drive` row is the `rearm` stage's,
+ * under its configuration-only name (`shared/stage-aliases.ts`), and is
+ * stored as `rearm`; a mapping that names both is refused.
  */
 export function parseStages(raw: unknown): StageModels {
   const out: StageModels = Object.create(null);
@@ -435,9 +487,19 @@ export function parseStages(raw: unknown): StageModels {
     "routing.stages",
     `map a stage (${STAGES.join(", ")}) to its models`,
   );
-  refuseUnknownKeys(section, STAGES, "routing.stages");
-  for (const [stage, entry] of Object.entries(section)) {
-    const at = `routing.stages.${stage}`;
+  refuseUnknownKeys(
+    section,
+    [...STAGES, ...Object.keys(STAGE_ALIASES)],
+    "routing.stages",
+  );
+  const written = new Map<string, string>();
+  for (const [name, entry] of Object.entries(section)) {
+    const stage = canonicalStage(name);
+    const earlier = written.get(stage);
+    if (earlier !== undefined)
+      throw new RoutingError(repeatedStage("routing.stages", earlier, name));
+    written.set(stage, name);
+    const at = `routing.stages.${name}`;
     const fields = mapping(entry, at, "be a mapping with a models field");
     refuseUnknownKeys(fields, STAGE_FIELDS, at);
     if (fields.models === null)
@@ -465,6 +527,24 @@ export function parseStages(raw: unknown): StageModels {
 }
 
 /**
+ * The name each stage was written under in `routing.stages`, by the stage it
+ * stands for. `parseStages` stores a row under its canonical stage, but a
+ * cell error should name the field as the configuration wrote it, so a row
+ * written as `drive` is reported as `routing.stages.drive…`, not the `rearm`
+ * it is stored as.
+ */
+function writtenStageNames(raw: unknown): Map<string, string> {
+  const names = new Map<string, string>();
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+    return names;
+  for (const name of Object.keys(raw)) {
+    const stage = canonicalStage(name);
+    if (!names.has(stage)) names.set(stage, name);
+  }
+  return names;
+}
+
+/**
  * `routing.models` over the defaults, every row (the defaults' included)
  * checked against the known families and the declared tiers, and each
  * stage's cells checked beside the all-stages row they replace.
@@ -473,6 +553,7 @@ export function parseModels(
   raw: unknown,
   familyTiers: FamilyTiers,
   stagesRaw?: unknown,
+  subagentsRaw?: unknown,
 ): ParsedModels {
   const models: Record<string, ModelRow> = Object.create(null);
   for (const [runtime, row] of Object.entries(DEFAULT_MODELS))
@@ -492,10 +573,12 @@ export function parseModels(
     checkRow(runtime, row, familyTiers),
   );
   const stages = parseStages(stagesRaw);
-  for (const [stage, runtimes] of Object.entries(stages))
+  const written = writtenStageNames(stagesRaw);
+  for (const [stage, runtimes] of Object.entries(stages)) {
+    const writtenName = written.get(stage) ?? stage;
     for (const [runtime, cells] of Object.entries(runtimes)) {
       const at = (tier: Tier) =>
-        `routing.stages.${stage}.models.${formatField([runtime])}.${tier}`;
+        `routing.stages.${writtenName}.models.${formatField([runtime])}.${tier}`;
       // The row the stage runs on: its cells over the all-stages row.
       const effective = { ...models[runtime], ...cells };
       reported.push(
@@ -504,12 +587,38 @@ export function parseModels(
         ),
       );
     }
+  }
   for (const [runtime, families] of Object.entries(familyTiers))
     for (const [family, { tier, reason, key }] of Object.entries(families))
       reported.push(
         `routing.${key}.${formatField([runtime])}.${formatField([family])} reads ${formatField([family])} as a ${tier} family: ${formatDisplayValue(reason)}`,
       );
-  return { models, stages, reported };
+  const subagents = parseSubagents(subagentsRaw, familyTiers);
+  validateSubagentTierModels(subagents, models, stages);
+  return {
+    models,
+    stages,
+    subagents,
+    reported,
+  };
+}
+
+function validateSubagentTierModels(
+  subagents: SubagentModels,
+  models: Record<string, ModelRow>,
+  stages: StageModels,
+): void {
+  for (const [role, runtimes] of Object.entries(subagents))
+    for (const [runtime, model] of Object.entries(runtimes)) {
+      const tier = tierNamed(model);
+      if (
+        tier !== undefined &&
+        modelCell({ models, stages }, runtime, tier) === undefined
+      )
+        throw new RoutingError(
+          `routing.subagents.${role}.${runtime}: no model is configured for the ${tier} tier on ${runtime}`,
+        );
+    }
 }
 
 /** A model a tier runs on, and the field that named it. */

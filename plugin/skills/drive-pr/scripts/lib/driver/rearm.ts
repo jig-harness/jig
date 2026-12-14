@@ -19,8 +19,7 @@
  *     here can see, and a pass still refused meets the refusal at once,
  *     before any work or billed call, and parks again uncharged.
  *   - HITL_PARKED. An answer is a comment by an
- *     author GitHub vouches for as an owner, member or collaborator
- *     (`TRUSTED_ASSOCIATIONS`, the summary-finding guard's rule), later than
+ *     author GitHub verifies as a repository writer or the signed-in viewer, later than
  *     the park, on the item's thread or as a pull-request comment with a line
  *     `answer <key>: …` — the re-arm keeps the answers in the state directory,
  *     unparks every item in one state mutation, and hands the answers to
@@ -40,7 +39,7 @@ import type { ProbeStop } from "../status/probe-stop.ts";
 import type { StallReasons, StopFinish } from "../state/events.ts";
 import { fail, shellQuote } from "./../cli.ts";
 
-import { helperTimeoutSeconds, run, tsArgv } from "./../proc.ts";
+import { helperTimeoutSeconds } from "./../proc.ts";
 
 import {
   accountHash,
@@ -76,7 +75,8 @@ import { pinsEmptyPassArgs } from "./../pass-args.ts";
 import { passPrompt } from "./../pass-command.ts";
 import { defaultHarness } from "../../../../../shared/agent-harness/index.ts";
 
-import { driveState, driveTs } from "./paths.ts";
+import { driveTs } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { QUOTA_PARKED_EXIT } from "./settings.ts";
 
@@ -142,7 +142,7 @@ export async function readDriveState(
   pr: string,
   report = false,
 ): Promise<DriveState | null> {
-  const res = await run(tsArgv(driveState, ["get", pr]), {
+  const res = await runDriveState(["get", pr], {
     stderr: "pipe",
     timeoutSec: helperTimeoutSeconds(),
   });
@@ -439,8 +439,8 @@ export async function admitAnsweredParks(
   // The consumed verdicts on stdin become each human-answer receipt;
   // resolved review threads are checked separately and leave no handoff.
   const parkedAt = new Map(state.parked.map((p) => [p.key, p.at ?? ""]));
-  const res = await run(
-    tsArgv(driveState, [
+  const res = await runDriveState(
+    [
       "unpark",
       pr,
       "--every",
@@ -451,7 +451,7 @@ export async function admitAnsweredParks(
         "--parked-at",
         parkedAt.get(v.key) ?? "",
       ]),
-    ]),
+    ],
     {
       stdin: JSON.stringify([
         ...found.verdicts.map(consumedOf),
@@ -593,7 +593,7 @@ export async function recordDriveEvent(
   finish: StopFinish | null = null,
   reasons: StallReasons | null = null,
 ): Promise<boolean> {
-  const res = await run(tsArgv(driveState, ["record-event", pr]), {
+  const res = await runDriveState(["record-event", pr], {
     stdin: JSON.stringify({
       kind,
       cause,

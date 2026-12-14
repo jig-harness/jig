@@ -18,6 +18,7 @@ import { join } from "node:path";
 import {
   removeUnwritten,
   unwrittenExitWitness,
+  unwrittenIndex,
   unwrittenOf,
   writeUnwritten,
 } from "../lib/unwritten-result.ts";
@@ -115,5 +116,32 @@ describe("jig dispatch result's guard", () => {
     });
     expect(unwrittenExitWitness(dir, ID, "the-token")).toBe(true);
     expect(files(dir)).toHaveLength(2);
+  });
+
+  it("unwrittenIndex handles absent directory, regular file, and populated files identically to unindexed checks", () => {
+    const empty = root();
+    const emptyIdx = unwrittenIndex(empty);
+    expect(emptyIdx?.size).toBe(0);
+    expect(unwrittenOf(empty, ID, "the-token", emptyIdx)).toEqual({});
+    expect(unwrittenExitWitness(empty, ID, "the-token", emptyIdx)).toBe(false);
+
+    const fileDir = root();
+    writeFileSync(join(fileDir, "unwritten"), "not a directory");
+    const fileIdx = unwrittenIndex(fileDir);
+    expect(fileIdx?.size).toBe(0);
+    expect(unwrittenOf(fileDir, ID, "the-token", fileIdx)).toEqual({});
+
+    const populated = root();
+    writeUnwritten(populated, ID, "the-token", "result", "refused result");
+    writeUnwritten(populated, ID, "the-token", "exit", "refused exit");
+    const idx = unwrittenIndex(populated);
+    expect(unwrittenOf(populated, ID, "the-token", idx)).toEqual(
+      unwrittenOf(populated, ID, "the-token"),
+    );
+    expect(unwrittenExitWitness(populated, ID, "the-token", idx)).toBe(true);
+    expect(unwrittenExitWitness(populated, ID, "wrong-token", idx)).toBe(false);
+    expect(
+      unwrittenOf(populated, "20261114T110000Z-bbbbbbbb", "the-token", idx),
+    ).toEqual({});
   });
 });

@@ -42,10 +42,17 @@ it("reports a failed scope once across repositories, retaining ages and distinct
 it("gives a transport failure during an online walk a scoped notice and reading age", async () => {
   const fake = new FakeLinear();
   fake.add({ identifier: "ENG-1", assignee: "person@example.com" });
+  const base = fake.tracker();
+  const source = base.dispatchSource;
+  if (source === undefined)
+    throw new Error("the Linear tracker has no native dispatch source");
   const tracker = {
-    ...fake.tracker(),
-    assignedBy: async () => {
-      throw new LinearApiError("connection unavailable", null, "unreachable");
+    ...base,
+    dispatchSource: {
+      ...source,
+      assignmentActor: async () => {
+        throw new LinearApiError("connection unavailable", null, "unreachable");
+      },
     },
   };
   const saved = new Map<string, unknown>();

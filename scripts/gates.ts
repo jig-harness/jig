@@ -23,6 +23,7 @@ import {
 } from "./dispatch-gates.ts";
 import { cli } from "../lib/cli.ts";
 import { couldNotCheck } from "../lib/findings.ts";
+import { checkWebsiteSyncRecord } from "./check-website-sync-record.ts";
 import { checkLinks } from "./check-md-links.ts";
 import { checkInstructionPaths } from "./check-instruction-paths.ts";
 import { checkTables } from "./check-md-tables.ts";
@@ -39,10 +40,12 @@ import { checkGeneratedFiles } from "./check-generated-files.ts";
 import { checkWorkflowSafety } from "./check-workflow-safety.ts";
 import { checkWorkflowConventions } from "./check-workflow-conventions.ts";
 import { checkSchedulesDeclared } from "./check-schedules-declared.ts";
+import { checkHubTelemetry } from "./check-hub-telemetry.ts";
 import { checkNightlyBaseline } from "./check-nightly-baseline.ts";
 import { checkLifecycleMap } from "./check-lifecycle-map.ts";
-import { checkReviewRisk } from "./review-risk.ts";
 import { checkRoadmap } from "./check-roadmap.ts";
+import { checkReviewRisk } from "./review-risk.ts";
+import { runStagesConcurrent } from "./gates-runner.ts";
 import { checkContextBudget } from "./check-context-budget.ts";
 import { checkSupplyChainLockstep } from "./check-supply-chain-lockstep.ts";
 import { checkPlugin } from "./check-plugin.ts";
@@ -64,7 +67,8 @@ const root = join(import.meta.dir, "..");
  * it, which read `/proc` or `ps`; and the dispatcher's, whose session runtime
  * is Orca, which runs only on POSIX hosts; and the gates workflow's mirror
  * step's, which runs that step's script under bash as GitHub's Linux runner
- * does; and the hub's process adapter's, which checks file modes and owners
+ * does; the worker CLI's, which spawns POSIX shell stubs and process-group
+ * signals; and the hub's process adapter's, which checks file modes and owners
  * and serves a Unix socket. Windows runs every other suite; a test
  * inside one that needs POSIX skips itself on win32 and names the work that
  * lifts the skip.
@@ -74,6 +78,7 @@ export const POSIX_ONLY_SUITES = [
   "tools/herdr/**",
   "tools/orca/**",
   "plugin/dispatch/**",
+  "plugin/worker/**",
   "plugin/hub/process/**",
   "scripts/gates-mirror.test.ts",
 ];
@@ -223,6 +228,7 @@ export const CHECKS: Stage[] = [
   // a package run install scripts is judged before any script can run.
   check("check-supply-chain-lockstep.ts", checkSupplyChainLockstep),
   check("check-md-links.ts", checkLinks),
+  check("check-website-sync-record.ts", checkWebsiteSyncRecord),
   check("check-instruction-paths.ts", checkInstructionPaths),
   check("check-skill-fallbacks.ts", checkSkillFallbacks),
   check("check-md-tables.ts", checkTables),
@@ -236,12 +242,15 @@ export const CHECKS: Stage[] = [
   check("check-workflow-safety.ts", checkWorkflowSafety),
   check("check-workflow-conventions.ts", checkWorkflowConventions),
   check("check-schedules-declared.ts", checkSchedulesDeclared),
+  check("check-hub-telemetry.ts", checkHubTelemetry),
   check("check-nightly-baseline.ts", checkNightlyBaseline),
   check("check-lifecycle-map.ts", checkLifecycleMap),
   check("check-changelog.ts", checkChangelog),
   check("check-audit-fit.ts", checkAuditFit),
   check("change-areas.ts --check", checkChangeAreas),
   check("check-generated-files.ts", checkGeneratedFiles),
+  // Independent of the catalog binding: the fast gate runs no tests, so a
+  // catalog edit must not be the only thing that keeps this control plane.
   check("review-risk.ts --check", checkReviewRisk),
   check("check-roadmap.ts", checkRoadmap),
   check("check-plugin.ts", checkPlugin),
@@ -352,42 +361,15 @@ export interface Outcome {
   status: number;
 }
 
-/** One stage's status: a command's exit code, or a check's return value. */
-async function runStage(stage: Stage, root: string): Promise<number> {
-  if (!("command" in stage)) return stage.check(root);
-  const child = Bun.spawn([process.execPath, ...stage.command], {
-    cwd: root,
-    env: stage.env ?? process.env,
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  return child.exited;
-}
-
 /**
- * Run every stage in order, whatever the earlier ones reported, and return
- * each stage's status. A stage that throws (a check that cannot read its
- * input, a command that cannot be started) could not check (2), with the
- * error reported as the shared helper reports one.
+ * Run every stage (independent stages with bounded concurrency under one
+ * shared `repoFiles()` snapshot, test stages alone with inherited stdio),
+ * whatever earlier ones reported, and return each stage's status in
+ * declaration order. A stage that throws could not check (2), with the error
+ * reported as the shared helper reports one.
  */
-export async function runStages(
-  stages: Stage[],
-  root: string,
-): Promise<Outcome[]> {
-  const outcomes: Outcome[] = [];
-  for (const stage of stages) {
-    let status: number;
-    try {
-      status = await runStage(stage, root);
-    } catch (error: unknown) {
-      status = couldNotCheck(
-        stage.name,
-        error instanceof Error ? error.message : String(error),
-      );
-    }
-    outcomes.push({ name: stage.name, status });
-  }
-  return outcomes;
+export function runStages(stages: Stage[], root: string): Promise<Outcome[]> {
+  return runStagesConcurrent(stages, root);
 }
 
 /**

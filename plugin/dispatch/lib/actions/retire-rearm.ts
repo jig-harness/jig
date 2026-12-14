@@ -1,9 +1,18 @@
+import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
+import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 /** Retire requests that can no longer launch, and surface undelivered requests as needs. */
+import { checkedCoordinationListing } from "../tick-comments.ts";
+import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { listCommentsKept } from "../../../shared/records/comment-pages.ts";
 import { KILL_ESCALATE_MS } from "../../../skills/drive-pr/scripts/lib/proc.ts";
 import { snapshotFromListing } from "../../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import type { Failure } from "../../../shared/outcome.ts";
-import { closedWithLabel, editLabels, pullStateLabels } from "../forge.ts";
+import {
+  branchHead,
+  closedWithLabel,
+  editLabels,
+  pullStateLabels,
+} from "../forge.ts";
 import { commandLabel, hasCommand, type LabelConfig } from "../labels.ts";
 import {
   latestRearmBinding,
@@ -225,6 +234,36 @@ function endedBinding(
   };
 }
 
+/** Whether the request a retirement just ended is still the newest one, over a listing whose records all verify. */
+async function stillNewest(
+  run: Retirement,
+  pr: number,
+  requestId: number,
+): Promise<boolean> {
+  const { state, slug, label, login } = run;
+  const target = { repo: slug, number: pr };
+  const source = `PR #${pr} rearm request`;
+  const room = deadline(state);
+  if (room === null) return false;
+  const comments = await listCommentsKept(target, room);
+  if (!comments.ok) {
+    recordFault(run, source, comments.failure);
+    return false;
+  }
+  const checked = checkedCoordinationListing(
+    slug,
+    pr,
+    await verifyGitHubListing(slug, comments.value, login, room),
+  );
+  if (!checked.ok) {
+    recordFault(run, source, checked.failure);
+    return false;
+  }
+  return (
+    latestRearmBinding(target, login, checked.value, label)?.id === requestId
+  );
+}
+
 /** End this exact request before removing its shared label. */
 async function retire(
   run: Retirement,
@@ -250,17 +289,7 @@ async function retire(
       recordFault(run, source, ended.failure);
       return;
     }
-    room = deadline(state);
-    if (room === null) return;
-    const comments = await listCommentsKept(target, room);
-    if (!comments.ok) {
-      recordFault(run, source, comments.failure);
-      return;
-    }
-    if (
-      latestRearmBinding(target, login, comments.value, label)?.id !== requestId
-    )
-      return;
+    if (!(await stillNewest(run, pr, requestId))) return;
   }
   room = deadline(state);
   if (room === null) return;
@@ -286,7 +315,7 @@ async function readRequest(
   open: boolean,
   tick: Evidence = {},
 ) {
-  const { state, slug, label } = run;
+  const { state, slug, label, login } = run;
   const source = `PR #${pr} rearm request`;
   const viewRoom = deadline(state);
   if (viewRoom === null) return null;
@@ -297,6 +326,8 @@ async function readRequest(
   }
   const { state: prState, labels } = view.value;
   if ((prState === "OPEN") !== open || !labels.includes(label)) return null;
+  if (!(await retirementBaseMatches(run, source, tick, view.value)))
+    return null;
   const commentsRoom = deadline(state);
   if (commentsRoom === null) return null;
   const target = { repo: slug, number: pr };
@@ -305,15 +336,43 @@ async function readRequest(
     recordFault(run, source, comments.failure);
     return null;
   }
-  const binding = readBinding(
-    run,
+  const checked = checkedCoordinationListing(
+    slug,
     pr,
-    comments.value,
-    open,
-    view.value.head,
-    tick,
+    await verifyGitHubListing(slug, comments.value, login, commentsRoom),
   );
+  if (!checked.ok) {
+    recordFault(run, source, checked.failure);
+    return null;
+  }
+  const binding = readBinding(run, pr, checked.value, open, view.value, tick);
   return binding === null ? null : { prState, evidence: binding };
+}
+
+/** A retirement decided for a conflict pair waits if the base changed or could not be read. */
+async function retirementBaseMatches(
+  run: Retirement,
+  source: string,
+  tick: Evidence,
+  view: { mergeable?: string; baseRef?: string },
+): Promise<boolean> {
+  if (tick.staleConverged !== true || view.mergeable !== "CONFLICTING")
+    return true;
+  const room = deadline(run.state);
+  if (room === null) return false;
+  if (!view.baseRef) {
+    recordFault(run, source, {
+      code: "unreadable",
+      reason: "the pull request base branch could not be read again",
+    });
+    return false;
+  }
+  const base = await branchHead(run.slug, view.baseRef, room.timeoutSec);
+  if (!base.ok) {
+    recordFault(run, source, base.failure);
+    return false;
+  }
+  return base.value === tick.baseSha;
 }
 
 /** Recheck the request against the live ledger stop or the head it asked to arm. */
@@ -322,7 +381,7 @@ function readBinding(
   pr: number,
   comments: readonly unknown[],
   open: boolean,
-  head: string | undefined,
+  view: { head?: string; mergeable?: string },
   tick: Evidence,
 ): Evidence | null {
   const { slug, label, login } = run;
@@ -331,7 +390,8 @@ function readBinding(
   if (!open) return rearmBinding(target, login, comments, label, null);
   const { canonical, malformed } = snapshotFromListing(comments, login);
   if (canonical === null && malformed.length === 0) {
-    if (head) return rearmBinding(target, login, comments, label, null, head);
+    if (view.head)
+      return rearmBinding(target, login, comments, label, null, view.head);
     recordFault(run, source, {
       code: "unreadable",
       reason: "the pull request head could not be read again",
@@ -345,13 +405,30 @@ function readBinding(
     });
     return null;
   }
+  const ledger = canonical.parsed.ledger;
+  if (!sameConvergedFacts(ledger, view, tick)) return null;
   // The tick's own reading of the driver of a running ledger stands for this re-read.
   const stop = rearmStopOf(
-    canonical.parsed.ledger,
+    ledger,
     canonical.comment.id,
     tickPresence(tick),
+    tick.staleConverged === true,
   );
   return rearmBinding(target, login, comments, label, stop);
+}
+
+/** A changed or undecided forge read cannot retire a matching converged request. */
+function sameConvergedFacts(
+  ledger: Ledger,
+  view: { head?: string; mergeable?: string },
+  tick: Evidence,
+): boolean {
+  return (
+    ledger.driver.exit !== DRIVE_EXIT.CONVERGED ||
+    (view.head === tick.headSha &&
+      view.mergeable === tick.mergeable &&
+      (ledger.verifiedSha || null) === tick.verifiedSha)
+  );
 }
 
 /** What the tick showed of a running ledger's driver, as its request evidence carries it; `null` when it read none. */

@@ -25,11 +25,14 @@ import {
   isRecord,
   isString,
 } from "../../../shared/guards.ts";
+import { swallow } from "../../../shared/errors.ts";
 import { layeredConfig } from "../../../shared/consumer.ts";
 import { run, type RunOptions, type RunResult } from "../../../shared/proc.ts";
 import { withoutTracePropagation } from "../../../shared/trace.ts";
+import { readCatalogFile } from "../../change-areas/scripts/lib/catalog.ts";
 import {
   changedPaths,
+  DEFAULT_EXCLUDED_DIFF_PATTERNS,
   effectiveDiff,
   type Git,
   gitVersionProblem,
@@ -51,6 +54,8 @@ interface Session {
   baseTree: string;
   files: string;
   diff: string;
+  /** The complete diff, uncapped, for lens selection's line evidence. */
+  fullDiff: string;
   bunfig: string;
 }
 function inside(root: string, path: string): boolean {
@@ -231,6 +236,10 @@ function readState(file: string): Session {
     baseTree: field(value, "baseTree", isString),
     files: field(value, "files", isString),
     diff: field(value, "diff", isString),
+    fullDiff:
+      value.fullDiff === undefined
+        ? field(value, "diff", isString)
+        : field(value, "fullDiff", isString),
     bunfig: field(value, "bunfig", isString),
   };
 }
@@ -288,6 +297,8 @@ interface SessionFiles {
   baseTree: string;
   files: string;
   diff: string;
+  fullDiff: string;
+  omitted: string;
   emptyConfig: string;
 }
 const SETUP_USAGE =
@@ -340,6 +351,8 @@ function createSessionFiles(root: string): SessionFiles {
     baseTree: join(directory, "base"),
     files: join(directory, "effective-files.nul"),
     diff: join(directory, "effective.diff"),
+    fullDiff: join(directory, "full.diff"),
+    omitted: join(directory, "effective-omitted.txt"),
     emptyConfig: join(directory, "empty-bunfig.toml"),
   };
   writeFileSync(files.emptyConfig, "");
@@ -461,6 +474,47 @@ interface EffectiveChange {
 function distinctSorted(paths: readonly string[]): string[] {
   return [...new Set(paths)].sort(byCodeUnit);
 }
+function areaGeneratedOutputs(area: unknown): string[] {
+  if (!isRecord(area) || !Array.isArray(area.generated)) return [];
+  return area.generated.flatMap((gen) =>
+    isRecord(gen) && Array.isArray(gen.outputs)
+      ? gen.outputs.filter(
+          (out): out is string => typeof out === "string" && out !== "",
+        )
+      : [],
+  );
+}
+
+/** Generated outputs declared by the base snapshot's change-area catalog, if any. */
+function baseGeneratedOutputs(baseTree: string, root: string): string[] {
+  try {
+    const config = layeredConfig(baseTree, {
+      ...checkedHostEnvironment(root),
+      JIG_CONSUMER_ROOT: baseTree,
+      JIG_OVERLAY: join(baseTree, ".config/jig.yaml"),
+      JIG_USER_LAYER: "off",
+    }).values;
+    const catalogRel = isRecord(config.drive)
+      ? config.drive.change_areas_catalog
+      : undefined;
+    if (typeof catalogRel !== "string") return [];
+    const catalogPath = resolve(baseTree, catalogRel);
+    // A catalog link may resolve outside the base snapshot, so containment is
+    // checked after every link is followed, as the base-policy resolver does.
+    if (!inside(baseTree, catalogPath) || !realInside(baseTree, catalogPath))
+      return [];
+    const doc = readCatalogFile(catalogPath);
+    const areas = isRecord(doc) && isRecord(doc.areas) ? doc.areas : {};
+    return Object.values(areas).flatMap(areaGeneratedOutputs);
+  } catch (error) {
+    swallow(
+      error,
+      "optional base catalog generated outputs could not be read; using default diff exclusions only",
+    );
+    return [];
+  }
+}
+
 /**
  * The effective file list and diff. Explicit files are each compared with
  * nothing, so every line counts as added; otherwise every change since the
@@ -471,6 +525,7 @@ async function collectChange(
   remote: string,
   base: string,
   explicit: string[] | undefined,
+  files: SessionFiles,
 ): Promise<EffectiveChange> {
   const mergeBase = (
     await git(root, "merge-base", `${remote}/${base}`, "HEAD")
@@ -481,14 +536,26 @@ async function collectChange(
     const list = distinctSorted(explicit);
     return {
       list,
-      diff: await effectiveDiff(gitIn(root), mergeBase, [], list),
+      // `--files` asks for those files' evidence: an explicit read is never
+      // capped, since the caller named it.
+      diff: await effectiveDiff(gitIn(root), mergeBase, [], list, {
+        exclude: [],
+        maxBytes: Number.POSITIVE_INFINITY,
+        fullDiffPath: files.fullDiff,
+        omittedListPath: files.omitted,
+      }),
     };
   }
   const { tracked, untracked } = await changedPaths(gitIn(root), mergeBase);
   for (const path of [...tracked, ...untracked]) validatePath(root, path);
   return {
     list: distinctSorted([...tracked, ...untracked]),
-    diff: await effectiveDiff(gitIn(root), mergeBase, tracked, untracked),
+    diff: await effectiveDiff(gitIn(root), mergeBase, tracked, untracked, {
+      exclude: DEFAULT_EXCLUDED_DIFF_PATTERNS,
+      generated: baseGeneratedOutputs(files.baseTree, root),
+      fullDiffPath: files.fullDiff,
+      omittedListPath: files.omitted,
+    }),
   };
 }
 function saveSession(
@@ -508,6 +575,7 @@ function saveSession(
     baseTree: files.baseTree,
     files: files.files,
     diff: files.diff,
+    fullDiff: files.fullDiff,
     bunfig: existsSync(join(files.baseTree, "bunfig.toml"))
       ? join(files.baseTree, "bunfig.toml")
       : files.emptyConfig,
@@ -547,7 +615,7 @@ async function setup(args: string[]): Promise<void> {
       remote,
       base,
       files,
-      await collectChange(root, remote, base, options.files),
+      await collectChange(root, remote, base, options.files, files),
     );
   } catch (error) {
     if (attached)
@@ -580,6 +648,16 @@ async function configuration(state: Session, args: string[]): Promise<void> {
         import.meta.dir,
         "../../resolve-review-comments/scripts/jig-config.ts",
       ),
+      args,
+    ),
+  );
+}
+/** Read reviewer routing from the same base snapshot as the other policy. */
+async function reviewRole(state: Session, args: string[]): Promise<void> {
+  process.stdout.write(
+    await policy(
+      state,
+      resolve(import.meta.dir, "../../do-item/scripts/resolve-role.ts"),
       args,
     ),
   );
@@ -708,7 +786,7 @@ async function selectLenses(state: Session, args: string[]): Promise<void> {
     throw new ReviewError("lenses accepts only --lens=<id>");
   const json = await policy(state, join(import.meta.dir, "select-lenses.ts"), [
     state.files,
-    state.diff,
+    state.fullDiff,
     "--json",
     ...args,
   ]);
@@ -748,6 +826,7 @@ function writeBrief(state: Session, args: string[]): void {
       .filter((path) => existsSync(path) && realInside(state.root, path)),
     instructions: instructionFiles(state.baseTree, list),
     diff: readFileSync(state.diff, "utf8"),
+    completeDiff: state.fullDiff,
     earlier: args[1] === undefined ? null : readFileSync(args[1], "utf8"),
   });
   const path = join(dirname(state.files), `brief-${lens.id}.md`);
@@ -784,6 +863,7 @@ const operations: Record<
   files: printFiles,
   locate: locateRules,
   config: configuration,
+  role: reviewRole,
   check: checkRules,
   run: runScript,
   catalog: resolveCatalog,
@@ -798,7 +878,7 @@ async function main(): Promise<void> {
   const operation = operations[command ?? ""];
   if (!operation)
     throw new ReviewError(
-      "expected setup, files, locate, config, check, run, catalog, patterns, trailers, lenses, brief, agent or cleanup",
+      "expected setup, files, locate, config, role, check, run, catalog, patterns, trailers, lenses, brief, agent or cleanup",
     );
   await operation(state, operationArgs);
 }

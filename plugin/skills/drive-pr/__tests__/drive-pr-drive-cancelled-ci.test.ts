@@ -6,7 +6,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,11 +31,8 @@ import {
   useDrivePrSuite,
   writeFixture as rawFixture,
 } from "./drive-pr-harness.ts";
-import {
-  runDriveIn,
-  skipLongDriveFixture,
-  state,
-} from "./drive-loop-harness.ts";
+import { skipLongDriveFixture, state } from "./drive-loop-harness.ts";
+import { runDriveIn } from "./scratch-policy.ts";
 
 const exits = (r: { stderr: string; exitCode: number }, code: number) =>
   expectSpawnExit({ ...r, stdout: null }, code);
@@ -55,6 +52,15 @@ const writeFixture = (
 };
 
 useDrivePrSuite();
+
+// Every driver case here spawns one or more real drivers, each running
+// several gate, repair and pass round-trips with real git subprocesses. The
+// suite's 30s per-test default (scripts/test.ts) is a machine-speed
+// assumption these cases cannot make: they need 10-17s on an idle laptop, and
+// a shared CI runner running four of this suite's files at once takes them
+// past it. This is the same end-to-end budget the drive-lock cases declare
+// per test.
+setDefaultTimeout(120_000);
 
 // Echoes the whole repair channel, so a test can assert that the pass ran, what
 // it was told, and, on a run that must spend no pass, that it did not.
@@ -98,6 +104,10 @@ const check = (
   check_suite: { id: suite },
 });
 
+// The drivers below read a trusted base snapshot (./scratch-policy.ts), which
+// grants the once-per-head failed-job retry by default. These cases are about
+// what a repair pass is told, so each overlay turns that retry off.
+
 /** The consumer configuration of a repository with required checks and no hold. */
 function noHoldOverlay(dir: string): string {
   const overlay = join(dir, "no-hold.yaml");
@@ -113,9 +123,27 @@ function noHoldOverlay(dir: string): string {
       "  person: drive-user",
       "ci:",
       "  required_checks: [code-quality-and-build, tests, Schema gate]",
+      "  rerun_failed_once: false",
       "",
     ].join("\n"),
   );
+  return overlay;
+}
+
+/** The suite's fixture configuration, whose last section is `ci:`, without the retry. */
+function noRetryFixtureOverlay(dir: string): string {
+  const fixture = readFileSync(
+    join(import.meta.dir, "fixtures", "overlay.yaml"),
+    "utf8",
+  );
+  expect(
+    fixture
+      .trimEnd()
+      .split("\n")
+      .findLast((line) => !line.startsWith(" ")),
+  ).toBe("ci:");
+  const overlay = join(dir, "no-retry.yaml");
+  writeFileSync(overlay, `${fixture.trimEnd()}\n  rerun_failed_once: false\n`);
   return overlay;
 }
 
@@ -844,7 +872,12 @@ describe.skipIf(skipLongDriveFixture)("the CI hold", () => {
       stateDir,
       ["--keep-draft", "--no-head-sync", "--", ...PASS_RUNS],
       undefined,
-      { env: { DRIVE_PR_CI_REPAIR_ROUNDS: "1" } },
+      {
+        env: {
+          JIG_OVERLAY: noRetryFixtureOverlay(dir),
+          DRIVE_PR_CI_REPAIR_ROUNDS: "1",
+        },
+      },
     );
     expect(r.stderr).toContain("TASK=ci-repair RUNS=[42]");
   });

@@ -36,7 +36,20 @@ import { failureText } from "../text.ts";
 import { verifyPullRequestWorkspace } from "./orca-pr-workspace.ts";
 import { orcaEndRun } from "./orca-end-run.ts";
 import { orcaCommandOrInstalled } from "../../../shared/orca.ts";
-import { marksIn, type AgentSession, type SessionRuntime } from "./port.ts";
+import {
+  listingOnce,
+  orcaOwned,
+  orcaVerdict,
+  orcaWorktreeListing,
+  type OrcaListing,
+} from "./process-orca.ts";
+import {
+  marksIn,
+  type AgentSession,
+  type SessionRuntime,
+  type SessionsReader,
+  type SessionsReport,
+} from "./port.ts";
 import { retireProcessJob } from "./process-service.ts";
 import { branchTargets } from "./branch-targets.ts";
 import { launchProcess } from "./process-launch.ts";
@@ -220,15 +233,27 @@ function carrierProbe(
  * under `HOOK_WORKTREE_ENV`, the dispatcher's own preparation of it. A
  * process with a terminal, or one that did not keep the environment it
  * started with, still counts. A listing that does not read counts as one.
+ *
+ * A process Orca's terminal host or chat-session host owns (`orcaOwned`) is
+ * judged by Orca's row for the tree instead, when Orca lists it whole: the
+ * row's terminal count stands in for those processes and its agents join the
+ * workspace's. With no usable row they count as any other process does.
  */
 async function unaccounted(
   run: CarrierProbe,
   scan: CwdScan,
   tree: string,
   known: Set<number>,
-): Promise<{ count: number; reason: string | null }> {
+  rows: ProcessRow[] | null,
+  orcaRead: () => Promise<Record<string, unknown> | string>,
+): Promise<{
+  count: number;
+  reason: string | null;
+  agents: AgentSession[];
+}> {
   const holders = holdersIn(scan, tree);
-  if ("unknown" in holders) return { count: 1, reason: holders.unknown };
+  if ("unknown" in holders)
+    return { count: 1, reason: holders.unknown, agents: [] };
   const unknown = holders.pids.filter((pid) => !known.has(Number(pid)));
   const prepared = await detachedCarriers(
     run,
@@ -236,9 +261,27 @@ async function unaccounted(
     `${HOOK_WORKTREE_ENV}=${realPath(tree)}`,
     preparationEndsAt(tree),
   );
+  const left = unknown.filter((pid) => !prepared.has(pid));
+  const carrierReason = run.unavailableReason();
+  const owned =
+    rows === null
+      ? new Set<number>()
+      : orcaOwned(rows, left.map(Number), new Set(holders.pids.map(Number)));
+  if (owned.size === 0)
+    return { count: left.length, reason: carrierReason, agents: [] };
+  const verdict = orcaVerdict(await orcaRead(), tree);
+  if (!verdict.ok)
+    return {
+      count: left.length,
+      reason: [carrierReason, verdict.reason]
+        .filter((value): value is string => value !== null)
+        .join("; "),
+      agents: [],
+    };
   return {
-    count: unknown.filter((pid) => !prepared.has(pid)).length,
-    reason: run.unavailableReason(),
+    count: left.length - owned.size + verdict.unverifiable,
+    reason: carrierReason,
+    agents: verdict.agents,
   };
 }
 
@@ -249,6 +292,8 @@ async function describeWorkspace(
   join: Parameters<SessionRuntime["sessions"]>[1],
   carriers: CarrierProbe,
   scan: CwdScan,
+  orcaRead: () => Promise<Record<string, unknown> | string>,
+  signal: AbortSignal | undefined,
 ) {
   const inTree = records.filter(
     ({ record }) =>
@@ -256,8 +301,16 @@ async function describeWorkspace(
       resolve(record.workspace.path) === resolve(tree.path),
   );
   const act = activity(inTree, rows);
-  const unknown = await unaccounted(carriers, scan, tree.path, act.known);
+  const unknown = await unaccounted(
+    carriers,
+    scan,
+    tree.path,
+    act.known,
+    rows,
+    orcaRead,
+  );
   const branch = tree.branch ?? "";
+  const targets = await branchTargets(branch, join, tree.path, signal);
   const comment = inTree
     .map(({ record }) => record.mark ?? "")
     .filter(Boolean)
@@ -266,10 +319,22 @@ async function describeWorkspace(
     id: tree.path,
     path: tree.path,
     branch,
-    ...branchTargets(branch, join),
-    agents: act.agents,
-    unverifiableTerminals: unknown.count + (act.uncertain ? 1 : 0),
-    ...(unknown.reason === null ? {} : { unverifiableReason: unknown.reason }),
+    prs: targets.prs,
+    items: targets.items,
+    agents: [...act.agents, ...unknown.agents],
+    unverifiableTerminals:
+      unknown.count +
+      (act.uncertain ? 1 : 0) +
+      (targets.unverifiableReason === undefined ? 0 : 1),
+    ...(unknown.reason === null && targets.unverifiableReason === undefined
+      ? {}
+      : {
+          unverifiableReason: [unknown.reason, targets.unverifiableReason]
+            .filter(
+              (value): value is string => value !== null && value !== undefined,
+            )
+            .join("; "),
+        }),
     comment,
     unread: null,
     name: marksIn(comment).at(-1)?.name ?? branch,
@@ -278,7 +343,47 @@ async function describeWorkspace(
 
 export { localProbe };
 
-/** `probe` is the process scan, replaceable where a test counts it. */
+interface HostSnapshot {
+  launches(): Promise<Awaited<ReturnType<typeof readLaunches>>>;
+  rows(): Promise<ProcessRow[] | null>;
+  scan(signal?: AbortSignal): Promise<CwdScan>;
+  orca(signal?: AbortSignal): () => Promise<Record<string, unknown> | string>;
+}
+
+function memo<T>(read: () => Promise<T>): () => Promise<T> {
+  let once: Promise<T> | null = null;
+  return () => {
+    once ??= read();
+    return once;
+  };
+}
+
+/** Await a shared host-wide promise while letting one caller's abort return without failing siblings. */
+async function raceAbort<T>(
+  read: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<{ aborted: true } | { aborted: false; value: T }> {
+  if (signal?.aborted) return { aborted: true };
+  const pending = read();
+  if (signal === undefined) return { aborted: false, value: await pending };
+  void pending.catch(() => undefined);
+  let onAbort: () => void = () => undefined;
+  const stopped = new Promise<{ aborted: true }>((done) => {
+    onAbort = () => done({ aborted: true });
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([
+      pending.then((value) => ({ aborted: false as const, value })),
+      stopped,
+    ]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/** `probe` is the process scan and `orcaListing` Orca's workspace listing, both replaceable where a test counts them. */
 export function processRuntime(
   machine: {
     process?: ProcessSettings;
@@ -289,64 +394,104 @@ export function processRuntime(
   probe: AsyncProbeRun = localProbe(
     Math.max(1, Math.ceil(machine.runtimeTimeoutMs / 1000)),
   ),
+  orcaListing: OrcaListing = orcaWorktreeListing,
 ): SessionRuntime {
   const timeoutSec = Math.max(1, Math.ceil(machine.runtimeTimeoutMs / 1000));
+  const sessionsFrom = async (
+    host: HostSnapshot,
+    repo: Parameters<SessionRuntime["sessions"]>[0],
+    join: Parameters<SessionRuntime["sessions"]>[1],
+    signal?: AbortSignal,
+  ): Promise<SessionsReport> => {
+    const no = (reason: string) => ({
+      ok: false as const,
+      source: SOURCE,
+      reason,
+    });
+    if (signal?.aborted) return no("the session listing was stopped");
+    try {
+      const listed = await run(
+        ["git", "-C", repo.path, "worktree", "list", "--porcelain", "-z"],
+        { timeoutSec, ...(signal === undefined ? {} : { signal }) },
+      );
+      if (signal?.aborted) return no("the session listing was stopped");
+      if (listed.code !== 0) return no("git could not list the worktrees");
+      const worktrees = parseGitWorktreeList(listed.stdout);
+      if (worktrees.length === 0)
+        return no("git listed no worktrees for the clone");
+      const [launchesResult, rowsResult] = await Promise.all([
+        raceAbort(host.launches, signal),
+        raceAbort(host.rows, signal),
+      ]);
+      if (launchesResult.aborted || rowsResult.aborted)
+        return no("the session listing was stopped");
+      const launches = launchesResult.value;
+      const rows = rowsResult.value;
+      if (launches.unreadable.length > 0)
+        return no(`a launch record does not read: ${launches.unreadable[0]}`);
+      const records = launches.records.filter(
+        ({ record }) =>
+          record.runtime === "process" && record.repo === repo.slug,
+      );
+      // One scan answers every worktree: a scan per worktree would block
+      // the event loop for as many spawns as the host has worktrees.
+      const deadline = currentMs() + machine.runtimeTimeoutMs;
+      const carriers = carrierProbe(probe, deadline, signal);
+      const scanResult = await raceAbort(() => host.scan(signal), signal);
+      if (scanResult.aborted) return no("the session listing was stopped");
+      const scan = scanResult.value;
+      const orcaRead = host.orca(signal);
+      const workspaces = [];
+      for (const tree of worktrees) {
+        if (signal?.aborted) return no("the session listing was stopped");
+        const workspace = await describeWorkspace(
+          tree,
+          records,
+          rows,
+          join,
+          carriers,
+          scan,
+          orcaRead,
+          signal,
+        );
+        if (signal?.aborted) return no("the session listing was stopped");
+        workspaces.push(workspace);
+      }
+      return { ok: true, source: SOURCE, workspaces };
+    } catch (error) {
+      return no(failureText(error));
+    }
+  };
+  const singleShotHost = (): HostSnapshot => ({
+    launches: () => readLaunches(),
+    rows: () => processTable(),
+    scan: (signal) =>
+      scanCwds(probe, { signal, deadlineMs: machine.runtimeTimeoutMs }),
+    orca: (signal) => listingOnce(orcaListing, timeoutSec, signal),
+  });
   return {
     name: "process",
     interactiveBinding: BINDING,
-    async sessions(repo, join, signal) {
-      const no = (reason: string) => ({
-        ok: false as const,
-        source: SOURCE,
-        reason,
-      });
-      if (signal?.aborted) return no("the session listing was stopped");
-      try {
-        const listed = await run(
-          ["git", "-C", repo.path, "worktree", "list", "--porcelain", "-z"],
-          { timeoutSec },
-        );
-        if (listed.code !== 0) return no("git could not list the worktrees");
-        if (signal?.aborted) return no("the session listing was stopped");
-        const worktrees = parseGitWorktreeList(listed.stdout);
-        if (worktrees.length === 0)
-          return no("git listed no worktrees for the clone");
-        const [launches, rows] = await Promise.all([
-          readLaunches(),
-          processTable(),
-        ]);
-        if (launches.unreadable.length > 0)
-          return no(`a launch record does not read: ${launches.unreadable[0]}`);
-        const records = launches.records.filter(
-          ({ record }) =>
-            record.runtime === "process" && record.repo === repo.slug,
-        );
-        // One scan answers every worktree: a scan per worktree would block
-        // the event loop for as many spawns as the host has worktrees.
-        const deadline = currentMs() + machine.runtimeTimeoutMs;
-        const carriers = carrierProbe(probe, deadline, signal);
-        const scan = await scanCwds(probe, {
-          signal,
-          deadlineMs: machine.runtimeTimeoutMs,
-        });
-        const workspaces = [];
-        for (const tree of worktrees) {
-          if (signal?.aborted) return no("the session listing was stopped");
-          const workspace = await describeWorkspace(
-            tree,
-            records,
-            rows,
-            join,
-            carriers,
-            scan,
-          );
-          if (signal?.aborted) return no("the session listing was stopped");
-          workspaces.push(workspace);
-        }
-        return { ok: true, source: SOURCE, workspaces };
-      } catch (error) {
-        return no(failureText(error));
-      }
+    sessions: (repo, join, signal) =>
+      sessionsFrom(singleShotHost(), repo, join, signal),
+    sessionsOnce(): SessionsReader {
+      const sharedLaunches = memo(() => readLaunches());
+      const sharedRows = memo(() => processTable());
+      const sharedScan = memo(() =>
+        scanCwds(probe, { deadlineMs: machine.runtimeTimeoutMs }),
+      );
+      const sharedOrca = listingOnce(orcaListing, timeoutSec);
+      const sharedHost: HostSnapshot = {
+        launches: sharedLaunches,
+        rows: sharedRows,
+        scan: () => sharedScan(),
+        orca: (signal) => async () => {
+          const result = await raceAbort(sharedOrca, signal);
+          return result.aborted ? "orca worktree ps was stopped" : result.value;
+        },
+      };
+      return (repo, join, signal) =>
+        sessionsFrom(sharedHost, repo, join, signal);
     },
     openWorkspace: (repo, target) =>
       processOpen(repo, target, machine.workspaceTimeoutMs, machine.holders),

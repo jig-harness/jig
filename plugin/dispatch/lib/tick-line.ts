@@ -6,7 +6,9 @@
  * the next tick writes both again.
  */
 import { accountStartupNeeds } from "./account-startup.ts";
+import { narrowing } from "./account-tiers.ts";
 import { creditNeeds } from "./provider-park.ts";
+import { sharedAccountQuotaNeeds } from "./shared-account-needs.ts";
 import { weightReport } from "./account-report.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
@@ -63,6 +65,7 @@ import {
   withoutUnreadParts,
 } from "./line-merge.ts";
 import { hostTimeZone } from "./host-time.ts";
+import { keepFollowupNeeds } from "./line-followup-kept.ts";
 import { keepTrackerPart } from "./line-keyless.ts";
 import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
@@ -188,13 +191,14 @@ function storedFor(slug: string): RepoStored {
   };
 }
 
-function accountsOf(
-  machine: MachineConfig,
+export function accountsOf(
+  machine: Pick<MachineConfig, "accounts" | "wallBackoffMs">,
   records: ReadRecord[],
   nowMs: number,
   codexOptIn: CodexOptIn,
   weights?: import("./local-weights.ts").AccountWeights,
   drivers: readonly HostDriver[] = [],
+  root?: string,
 ): LineAccount[] {
   const refused = notAdmitted(
     machine.accounts,
@@ -205,9 +209,10 @@ function accountsOf(
     machine.accounts,
     records,
     nowMs,
-    undefined,
+    root,
     weights,
     drivers,
+    machine.wallBackoffMs,
   ).map((slots) => ({
     name: slots.account.name,
     weight: weightReport(
@@ -217,9 +222,13 @@ function accountsOf(
     vendor: slots.account.vendor,
     cap: slots.account.maxPerAccount,
     held: slots.held,
-    ...(slots.account.stages === undefined
+    ...narrowing(slots.account),
+    ...(slots.account.outsideConsumers === undefined
       ? {}
-      : { stages: [...slots.account.stages] }),
+      : { outsideConsumers: [...slots.account.outsideConsumers] }),
+    ...(slots.account.reserve === undefined
+      ? {}
+      : { reserve: { ...slots.account.reserve } }),
     wall:
       slots.wall === null
         ? null
@@ -227,16 +236,18 @@ function accountsOf(
     wallUnrecorded: slots.wallUnrecorded,
     notAdmitted:
       refused.find((r) => r.account === slots.account.name)?.reason ?? null,
-    ...usagePart(slots.account),
+    ...usagePart(slots.account, nowMs, root),
   }));
 }
 
 /** An account's usage windows as last read, for a plan whose windows are read; nothing otherwise. */
 function usagePart(
   account: MachineAccount,
+  nowMs: number,
+  root?: string,
 ): { usage: LineUsage } | Record<never, never> {
   try {
-    const usage = lineUsage(account);
+    const usage = lineUsage(account, root, nowMs);
     return usage === null ? {} : { usage };
   } catch (error) {
     swallow(error, `the usage windows of ${account.name} were not read`);
@@ -317,6 +328,21 @@ function writeWithParks(
       receipt,
     );
   });
+}
+
+/** The slugs of the repositories the tick `runId` read whose pull requests did not read (`RepoLineInput.open` is null). */
+function pullRequestsUnread(
+  line: LineSnapshot,
+  runId: string,
+  inputs: ReadonlyMap<string, RepoLineInput>,
+): Set<string> {
+  return new Set(
+    line.repos.flatMap((r) =>
+      r.slug !== null && r.runId === runId && inputs.get(r.path)?.open === null
+        ? [r.slug]
+        : [],
+    ),
+  );
 }
 
 /** What the tick did to each target and which pull requests the forge listed open, for the needs that left. */
@@ -421,6 +447,19 @@ function addTickLocked(receipt: TickReceipt, sweep: boolean): Outcome<void> {
   );
 }
 
+/** A partial tick can keep the earlier machine snapshot and still report its own load. */
+function withCurrentLoadSettings<T>(
+  previous: Record<string, T> | undefined,
+  current: Record<string, T> | undefined,
+): Record<string, T> {
+  return Object.fromEntries([
+    ...Object.entries(previous ?? {}).filter(
+      ([key]) => !key.startsWith("load."),
+    ),
+    ...Object.entries(current ?? {}).filter(([key]) => key.startsWith("load.")),
+  ]);
+}
+
 /** Explain the local settings that shaped this tick's reported decisions. */
 function withSettingReasons(
   line: LineSnapshot,
@@ -437,20 +476,25 @@ function withSettingReasons(
         };
   const load = receipt.load;
   if (load === undefined) return withPriorities;
-  const localSources = { ...withPriorities.localSources };
-  for (const key of ["load.enforce", "load.load_per_core"])
-    delete localSources[key];
-  for (const [key, source] of Object.entries(machine.localSources ?? {}))
-    if (key === "load.enforce" || key === "load.load_per_core")
-      localSources[key] = source;
-  const { localSources: _previousSources, ...withoutPreviousSources } =
-    withPriorities;
-  // A partial tick can keep the earlier machine snapshot and still report its own load.
+  const {
+    localSources: previousSources,
+    localValues: previousValues,
+    ...withoutPreviousSettings
+  } = withPriorities;
+  const localSources = withCurrentLoadSettings(
+    previousSources,
+    machine.localSources,
+  );
+  const localValues = withCurrentLoadSettings(
+    previousValues,
+    machine.localValues,
+  );
   const threshold = machine.localSources?.["load.load_per_core"];
   const enforce = machine.localSources?.["load.enforce"];
   return {
-    ...withoutPreviousSources,
+    ...withoutPreviousSettings,
     ...(Object.keys(localSources).length === 0 ? {} : { localSources }),
+    ...(Object.keys(localValues).length === 0 ? {} : { localValues }),
     load: {
       ...load,
       ...(enforce === undefined
@@ -599,6 +643,28 @@ function updateHostHealthNeeds(
   });
 }
 
+/** Notification outcomes for shared-account quota needs from this tick's reports. */
+function sharedAccountNotified(
+  reports: readonly RepoReport[],
+  finishedAt: string,
+): Map<string, import("./dashboard-contract.ts").LineNotified> {
+  const map = new Map<string, import("./dashboard-contract.ts").LineNotified>();
+  for (const report of reports) {
+    for (const n of report.notifications) {
+      if (n.cause !== "shared-account-quota") continue;
+      map.set(n.key, {
+        at: n.outcome === "sent" || n.outcome === "already" ? finishedAt : null,
+        outcome: n.outcome,
+        workspace: n.workspace,
+        ...(n.outcome === "waits" || n.outcome === "lost"
+          ? { detail: n.detail }
+          : {}),
+      });
+    }
+  }
+  return map;
+}
+
 /** The merge of the line before with this tick's, read and written under the line's write lock. */
 function writeKept(
   receipt: TickReceipt,
@@ -661,11 +727,18 @@ function writeKept(
       fresh.needs.push(
         ...accountStartupNeeds(machine.accounts),
         ...creditNeeds(machine.accounts),
+        ...sharedAccountQuotaNeeds(
+          machine.accounts,
+          parseMs(receipt.finishedAt),
+          machine.wallBackoffMs,
+          undefined,
+          sharedAccountNotified(reports, receipt.finishedAt),
+        ),
       );
       // Even a whole tick merges: another tick may have written a newer part since this one read.
       // A first write leaves the part of a report that brought nothing out: there is no earlier part to keep.
       // A tracker the tick had no credential for leaves its repositories' tracker part as last read with one.
-      const line = keepTrackerPart(
+      const trackerKept = keepTrackerPart(
         withLastSlugs(
           before === null
             ? withoutUnreadParts(fresh)
@@ -683,6 +756,12 @@ function writeKept(
           systems: keylessSystems(receipt),
           only: keylessRepos(receipt),
         },
+      );
+      // A repository whose pull requests did not read keeps the follow-up needs the line before held.
+      const line = keepFollowupNeeds(
+        trackerKept,
+        before,
+        pullRequestsUnread(trackerKept, receipt.runId, tick.inputs),
       );
       if (receiptText === null)
         updateHostHealthNeeds(line, before?.needs ?? [], storage, receipt);

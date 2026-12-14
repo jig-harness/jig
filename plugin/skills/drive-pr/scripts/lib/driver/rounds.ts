@@ -42,6 +42,8 @@ interface DriverRoundOptions {
   keepDraft: boolean;
   dryRun: boolean;
   agent: string[];
+  routingStage: DriveRoundContext["routingStage"];
+  passModelOverride: boolean;
   held: DriveLock[];
   maxRoundsN: number;
   /** The passes allowed on one head: the base budget, which a re-arm resets rather than raises. */
@@ -56,6 +58,7 @@ interface DriverRoundOptions {
   /** What the first pass is told: a takeover, the answers a re-arm read, the stop it was armed after. */
   firstPassNotice: string;
   settleWorktree?: boolean;
+  escalateConflicts?: boolean;
   /** The tree's edits at arm are a stalled or deadline-stopped drive's, which this drive finishes (`stop-pickup.ts`). */
   inheritsEdits?: boolean;
 }
@@ -67,6 +70,8 @@ export async function runDriverRounds({
   keepDraft,
   dryRun,
   agent,
+  routingStage,
+  passModelOverride,
   held,
   maxRoundsN,
   maxAttemptsN,
@@ -77,6 +82,7 @@ export async function runDriverRounds({
   deadlineRetryBudget,
   firstPassNotice,
   settleWorktree = false,
+  escalateConflicts = false,
   inheritsEdits = false,
 }: DriverRoundOptions): Promise<number> {
   const passes = 0;
@@ -180,11 +186,12 @@ export async function runDriverRounds({
   }): Promise<"clear" | "resumed" | number> => {
     const outcome = await mailboxOnly();
     if (outcome !== "clear" || opts?.beforePass !== true) return outcome;
-    return (await standDownOnNewerClaim(pr)) ?? outcome;
+    return (await standDownOnNewerClaim(pr, { beforePass: true })) ?? outcome;
   };
   const context: DriveRoundContext = {
     backlogVerificationHeads: new Set(),
     settleWorktree,
+    escalateConflicts,
     prevFingerprint,
     noopRounds,
     readyMarkFailures,
@@ -206,6 +213,8 @@ export async function runDriverRounds({
     ciInfra,
     dryRun,
     agent,
+    routingStage,
+    passModelOverride,
     passIdentity: null,
     mailboxCheckpoint,
     roundBoundaryTakeoverCheck: roundBoundaryTakeoverCheck(pr),

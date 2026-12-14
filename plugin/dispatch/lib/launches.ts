@@ -44,7 +44,6 @@ import {
   asClaim,
   claimState,
   malformedLiveWrapper,
-  processFacts,
   uncertainCleanupState,
   type StageSupervision,
 } from "./launch-supervision.ts";
@@ -53,6 +52,7 @@ import {
   isHarnessName,
 } from "../../shared/agent-harness/index.ts";
 import { ordinalAnchors } from "./account-ordinal.ts";
+import { persistRotationCursors } from "./account-cursor.ts";
 import { relaunchAnchors } from "./pickup-relaunch.ts";
 import {
   stampStarter,
@@ -61,6 +61,7 @@ import {
   isWorkspace,
   namesTarget,
   optionalLaunchFields,
+  type RelaunchFields,
 } from "./launch-record-options.ts";
 import { readNext, type NextOwner } from "./next-owner.ts";
 import { type FramedResult, framedOf } from "./framed-result.ts";
@@ -89,7 +90,7 @@ import {
 import { type ProcessRow, processTable } from "../../shared/process-table.ts";
 import { LAUNCH_RECORD_ID } from "../../shared/records/launch-claims.ts";
 import { pendingRearm } from "./rearm-state.ts";
-import { pickupClaims } from "./pickup-claim-table.ts";
+import { allPickupClaims, pickupClaims } from "./pickup-claim-table.ts";
 import { DRIVER_REFUSAL_EXITS } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { stateRoot } from "../receipts.ts";
 import { upsertLaunchRecord } from "./launch-record-write.ts";
@@ -105,14 +106,28 @@ import {
   latestDrives,
 } from "./launch-keep.ts";
 import { latestPickups } from "./launch-pickups.ts";
-import { removeUnwritten, unwrittenOf } from "./unwritten-result.ts";
-import { latestDeaths, witnessedState, witnessed } from "./launch-recovery.ts";
+import {
+  removeUnwritten,
+  unwrittenIndex,
+  unwrittenOf,
+  type UnwrittenIndex,
+} from "./unwritten-result.ts";
+import {
+  latestDeaths,
+  NO_PROCESS,
+  wallUnrecordedState,
+  witnessed,
+  witnessedState,
+} from "./launch-recovery.ts";
 import { hostWitness, witnessDriveDeaths } from "./launch-drive-gone.ts";
 import { rowResult } from "./launch-result.ts";
 import { isDrive } from "./launch-kind.ts";
+export { targetOf } from "./launch-target.ts";
 import type { SessionResult } from "./session-result-types.ts";
 import { type ControlRows, controlRows, EMPTY } from "./launch-control-rows.ts";
 import { settleStewardRequestInTx } from "./steward-requests.ts";
+import { matchesLaunchIdentity, type LaunchRow } from "./launch-identity.ts";
+export type { LaunchRow } from "./launch-identity.ts";
 import { isoOf, parseMs } from "../../shared/time.ts";
 
 /** What a launch starts: a re-arm of a stopped drive, a takeover of a wedged one, a pickup's `do-item` session, or a merge's follow-up pass. */
@@ -139,22 +154,13 @@ export interface LaunchAttempt {
   detail: string;
 }
 /** The tick's part of a record. */
-export interface LaunchRecord extends RoutineFields {
+export interface LaunchRecord extends RoutineFields, RelaunchFields {
   /** The last attributable test-lock wait this host observed, retained after it ends. */
   testLockWait?: import("./test-lock-waits.ts").TestLockWait;
   stewardResume?: string;
   stewardDecision?: number;
   stewardContext?: string;
   stewardRequest?: string;
-  /** The source pickup and the head of its original tree (`pickup-relaunch.ts`). */
-  relaunchOf?: string;
-  relaunchHead?: string;
-  /** For the relaunch of a pickup stopped on a fault of its host: that fault, which the relaunch's prompt names (`pickup-host-fault.ts`). */
-  relaunchFault?: string;
-  relaunchDependency?: string;
-  /** For the relaunch of a claimed pickup whose push the host's test lock held past its wait (`pickup-lock-wait.ts`): its prompt is to push and go on. */
-  relaunchLockWait?: true;
-  relaunchFailedPickup?: true;
   version: 1;
   id: string;
   /** The plugin release that launched it (`release.ts`), stamped when the record is first written; absent on a record written before releases were named. */
@@ -192,6 +198,8 @@ export interface LaunchRecord extends RoutineFields {
   passTimeoutSec?: number | null;
   /** For a pickup: it runs as a headless pass of `do-item` through the wrapper. Absent on an interactive pickup an earlier release started. */
   headless?: boolean;
+  /** The pickup qualified for expedited admission when it started. */
+  expeditedPickup?: boolean;
   servedPerson?: string;
   ancestorEpic?: string;
   /** Factory-assigned epic whose authority an unassigned child inherits. */
@@ -202,6 +210,8 @@ export interface LaunchRecord extends RoutineFields {
   /** For a pickup from the ready pool: the launch re-reads it as one, so a later assignment cannot move it to the assigned lane. */
   pooled?: boolean;
   batchItems?: import("./queue-batch.ts").BatchItem[];
+  /** The recorded model belongs to the batch pass rather than its anchor's implementer. */
+  batchStageRoute?: boolean;
   /** For a batch: the default branch's `dispatch.missing_priority` the tick read, which the pass decides with instead of its workspace's file. */
   missingPriority?: import("./types.ts").MissingPriority;
   /** For a headless pass: whether the tick admitted it on a host opted in to Codex's bypass (a Codex pass carries the bypass only when this is `true`), and the host's `drive.codex_pass_args` read with it, which a Codex pass carries before its prompt (absent for none); the wrapper reads neither setting itself, since it can read another user layer from the tick's. */
@@ -221,6 +231,8 @@ export interface LaunchRecord extends RoutineFields {
   /** A pickup's route: the model and effort its implementer delegate is to run on (an interactive pickup's session itself ran on them); `null` when the route named none. */
   model: string | null;
   effort: string | null;
+  /** For a pickup: the derived complexity tier it was admitted under, preserved for relaunches and steward resumes. */
+  tier?: import("./account-tiers.ts").Tier;
   /** A pickup's ended record no longer holds its item: the item left the dispatch states since; `releasedItems` lists the batch members a person's answer released alone. */
   released: boolean;
   releasedItems?: string[];
@@ -246,6 +258,8 @@ export interface LaunchRecord extends RoutineFields {
   launchCalled?: boolean;
   /** Explicit re-arm request consumed after a successful launch. */
   rearmLabel?: string | null;
+  /** For a drive on an account that escalates repairs while a non-escalating one could take its conflict re-drive: its conflict phase leaves the merge to that re-drive (`--escalate-conflicts`, `repair-routing.ts`). */
+  escalateConflicts?: true;
   rearmRequestId?: number;
   /** The request label was successfully removed after this launch was accepted. */
   rearmConsumed?: boolean;
@@ -321,6 +335,12 @@ export interface LaunchExit {
   usage?: string; // a drive's exit on drive.ts's usage error: the end of its message, one line
   /** For a Codex pass: the session id it printed at its start, which finds its transcript (`transcript-copy.ts`). */
   session?: string;
+  /**
+   * The model the stage's command line names, as the wrapper resolved or read
+   * it; `null` when it names none. Absent on an exit written before this was
+   * recorded, or one the wrapper could not learn it for.
+   */
+  model?: string | null;
 }
 
 export type LaunchState =
@@ -503,15 +523,6 @@ function followupFields(
   return { command: value.command ?? null, marker: value.marker ?? null };
 }
 
-/** What a record acts on, as the plan names it: the item, else `PR #<n>`. */
-export function targetOf(
-  record: Pick<LaunchRecord, "item" | "pr"> &
-    Partial<Pick<LaunchRecord, "action">>,
-): string {
-  if (record.action === "steward") return "the steward";
-  return record.item ?? `PR #${String(record.pr)}`;
-}
-
 function isExit(value: unknown): value is LaunchExit {
   return (
     isMapping(value) &&
@@ -521,45 +532,39 @@ function isExit(value: unknown): value is LaunchExit {
   );
 }
 
-/** One record's row as the table holds it. */
-export interface LaunchRow {
-  id: string;
-  record: string;
-  claim: string | null;
-  exit: string | null;
-  result: string | null;
-  result_next?: string | null;
-  /** A pickup that waits on a tracker's rate limit: when it may start again. */
-  result_until?: string | null;
-  /** What a `waits` result waits for, as JSON (`wait-for.ts`). */
-  result_wait?: string | null;
-  refusal?: string | null;
-  /** A pass's framed decision, kept beside its `failed` result, which reads as `parked` (`framed-result.ts`). */
-  result_decision?: string | null;
-  report?: string | null;
-  sessions?: string | null;
-}
-
 /** The tick's part of a row, with its samples and episodes; `null` when it does not read as a record. */
 export function recordOf(
   row: LaunchRow,
   root: string,
   control?: Map<string, ControlRows>,
   db: Database = stateDb(root),
+  onIdentityMismatch?: () => void,
+  claims?: ReadonlyMap<string, readonly string[]>,
 ): LaunchRecord | null {
   const value = parseJson(row.record, `launch record ${row.id}`);
-  // A record whose embedded id names another row would read that row's claim and exit.
-  if (!isLaunchRecord(value) || value.id !== row.id) return null;
+  // The indexed identity is written with the record and remains fixed on rewrites.
+  // Disagreement means a reader cannot trust either representation of its target,
+  // and it is answered before the record's own validity: an edit to the action or
+  // the creation time leaves a record that no longer validates, and naming that
+  // as plain invalidity would hide the identity edit it actually is.
+  if (isMapping(value) && !matchesLaunchIdentity(row, value)) {
+    onIdentityMismatch?.();
+    return null;
+  }
+  if (!isLaunchRecord(value)) return null;
   // A supplied map is authoritative: a launch it lacks has no samples or episodes.
   const rows =
     control === undefined
       ? controlRows(root, row.id).get(row.id)
       : control.get(row.id);
   const record = normalized(value);
-  const claims = pickupClaims(row.id, db);
-  if (claims.length > 0)
+  const claimed =
+    claims === undefined
+      ? pickupClaims(row.id, db)
+      : (claims.get(row.id) ?? []);
+  if (claimed.length > 0)
     record.claimedItems = [
-      ...new Set([...(record.claimedItems ?? []), ...claims]),
+      ...new Set([...(record.claimedItems ?? []), ...claimed]),
     ];
   return { ...record, ...(rows ?? EMPTY) };
 }
@@ -600,6 +605,7 @@ function answerOf(
   row: LaunchRow,
   record: LaunchRecord,
   root: string,
+  unwritten?: UnwrittenIndex,
 ): Omit<ReadRecord, "record" | "state"> {
   return {
     result: rowResult(row),
@@ -607,7 +613,7 @@ function answerOf(
     ...waitsOf(row),
     refusal: readRefusal(row.refusal),
     ...framedOf(row.result_decision),
-    ...unwrittenOf(root, row.id, record.token),
+    ...unwrittenOf(root, row.id, record.token, unwritten),
     report: readKeptReport(row.report),
     sessions: readRoundSessions(row.sessions),
   };
@@ -670,33 +676,6 @@ export function unrecordedWalls(ids: string[], root = stateRoot()): string[] {
       if (exitOf(r)?.wallUnrecorded === true) found.push(r.id);
   }
   return found;
-}
-
-const NO_PROCESS: LaunchClaim = {
-  hostId: "",
-  host: "",
-  bootId: "",
-  pid: 0,
-  start: "",
-  claimedAt: "",
-};
-
-/** The state of a launch that ended on its account's wall, which was never written: the account stays held until a person clears the record. */
-function wallUnrecordedState(
-  claim: LaunchClaim | null | undefined,
-  rows: ProcessRow[] | null,
-  here: HostIdentity,
-): LaunchState {
-  return {
-    kind: "unknown",
-    reason: "it ended on its account's wall, which could not be recorded",
-    wallUnrecorded: true,
-    process: claim ?? NO_PROCESS,
-    // Only a judged process table proves the stage's processes gone.
-    ...(claim == null
-      ? { unjudged: true as const }
-      : processFacts(claim, rows, here)),
-  };
 }
 
 /** One record's state, read from its row and `rows` (one process-table read per tick). */
@@ -771,18 +750,33 @@ export async function readLaunches(
     .all() as LaunchRow[];
   const rows = all.length === 0 ? [] : await processTable();
   const control = controlRows(root, undefined, db);
+  const claims =
+    all.length === 0 ? new Map<string, string[]>() : allPickupClaims(db);
+  const unwritten = all.length === 0 ? undefined : unwrittenIndex(root);
   const records: ReadRecord[] = [];
   const unreadable: string[] = [];
   for (const row of all) {
-    const record = recordOf(row, root, control, db);
+    let identityMismatch = false;
+    const record = recordOf(
+      row,
+      root,
+      control,
+      db,
+      () => {
+        identityMismatch = true;
+      },
+      claims,
+    );
     if (record === null) {
-      unreadable.push(`launch record ${row.id} in ${statePath(root)}`);
+      unreadable.push(
+        `launch record ${row.id} in ${statePath(root)}${identityMismatch ? ": indexed identity does not match" : ""}`,
+      );
       continue;
     }
     records.push({
       record,
-      state: witnessedState(stateOf(row, rows, here), record, root),
-      ...answerOf(row, record, root),
+      state: witnessedState(stateOf(row, rows, here), record, root, unwritten),
+      ...answerOf(row, record, root, unwritten),
     });
   }
   return { records: await witnessDriveDeaths(records, witness), unreadable };
@@ -831,7 +825,7 @@ function finishedAt(record: LaunchRecord, state: LaunchState): number | null {
   return state.kind === "died" ? parseMs(record.createdAt) : null;
 }
 
-/** Remove the rows of ended or died records older than the retention, in one transaction. */
+/** Remove the rows of ended or died records older than the retention, saving each equal-weight rotation cursor in the same transaction. */
 export function pruneLaunches(
   records: ReadRecord[],
   nowMs: number,
@@ -867,10 +861,12 @@ export function pruneLaunches(
   const remove = db.query("DELETE FROM launches WHERE id = ?");
   const removeNudges = db.query("DELETE FROM nudges WHERE record = ?");
   const removeSettled = db.query("DELETE FROM settled_ends WHERE record = ?");
+  const removeUsage = db.query("DELETE FROM pass_usage WHERE launch = ?");
   const preserveProcessCompletion = db.query(
     "INSERT OR REPLACE INTO process_worktree_completions (id, record, claim, exit) VALUES (?, ?, ?, ?)",
   );
   inTransaction(db, () => {
+    persistRotationCursors(db, records);
     for (const { record, state } of removed) {
       if (
         record.workspace !== null &&
@@ -888,6 +884,7 @@ export function pruneLaunches(
       remove.run(record.id);
       removeNudges.run(record.id);
       removeSettled.run(record.id);
+      removeUsage.run(record.id);
     }
   });
   const ids = removed.map(({ record }) => record.id);
@@ -925,6 +922,7 @@ export function removeRecord(id: string, root = stateRoot()): void {
   inTransaction(db, () => {
     db.query("DELETE FROM launches WHERE id = ?").run(id);
     db.query("DELETE FROM settled_ends WHERE record = ?").run(id);
+    db.query("DELETE FROM pass_usage WHERE launch = ?").run(id);
   });
   removeUnwritten(root, [id]);
 }
@@ -945,10 +943,12 @@ export async function inspectRow(
   root = stateRoot(),
   timeoutSec = 5,
   witness = hostWitness,
+  snapshot?: ProcessRow[] | null,
 ): Promise<InspectedRow | null> {
   const row = launchRow(id, root);
   if (row === null) return null;
-  const rows = await processTable(timeoutSec);
+  const rows =
+    snapshot === undefined ? await processTable(timeoutSec) : snapshot;
   const record = recordOf(row, root);
   const state = stateOf(row, rows, thisHost());
   return {
@@ -987,6 +987,7 @@ export function removeRecordIf(
     if (seen.record != null && seen.state !== undefined)
       settleStewardRequestInTx(db, seen.record, seen.state);
     db.query("DELETE FROM nudges WHERE record = ?").run(id);
+    db.query("DELETE FROM pass_usage WHERE launch = ?").run(id);
     removeUnwritten(root, [id]);
     return true;
   });

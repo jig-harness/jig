@@ -1,7 +1,8 @@
 ---
 name: audit
-description: "Audit repositories against Jig's practice modules: check configuration, score maturity against a target profile with file-path evidence, compare the committed audit and recommend priorities in HTML. Record pasted decisions. Read-only unless asked to apply recommendations. Use for standing, drift or comparisons."
+description: "Audit a repository against Jig's practice modules: validate configuration, score maturity with evidence, compare against the committed audit, and recommend priorities in HTML. Writes its audit record; changes nothing else unless applying."
 argument-hint: "[apply <ref> ...] | [portfolio <name>=<record> ...] | (paste an audit_feedback block)"
+disable-model-invocation: true
 allowed-tools: "Read Write Edit Grep Glob Agent Bash(bun *) Bash(git *) Bash(gh *)"
 ---
 
@@ -165,18 +166,18 @@ show branch protection and the other host settings as unchecked.
 
 ## 2. Surveys and stack
 
-Write the draft record first (step 3): the surveys
-score into copies of it. Run the survey prompts in
+Write the draft record first (step 3) and slice it by survey so each
+subagent reads only its own modules' criteria and never writes the draft
+([survey workers](references/survey-workers.md)). Run the survey prompts in
 `${CLAUDE_SKILL_DIR}/references/survey-prompts/` as read-only surveys, each
 with `00-shared-preamble.md` prepended and given `<scratch>/fit.json` (the
-host facts step 1 read, so no survey queries the host again) and the draft.
-Each returns its synthesis and answers for its own modules' open criteria,
-in the format `record.ts`’s `fill` operation reads. Run them in parallel subagents where
-the harness has them; otherwise one after another, with the same evidence
-rules. A repository of under about 300 tracked files needs no subagents:
-survey it yourself, prompt by prompt. Parallel surveys of a mature
-repository take a few hundred thousand tokens in all; say so before
-starting when the user may not expect it.
+host facts step 1 read, so no survey queries the host again) and its own
+module-sliced draft. Each returns its synthesis and answers for its own
+modules' open criteria, in the format `record.ts`’s `fill` operation reads.
+Run them in parallel subagents where the harness has them; otherwise one
+after another, with the same evidence rules. Under about 300 tracked files,
+survey it yourself, prompt by prompt. A mature repository's parallel
+surveys take a few hundred thousand tokens: say so before starting.
 
 For M12's merge-conflict evidence where work runs in parallel, run the
 sibling skill's read-only replay once from the target repository:
@@ -505,6 +506,5 @@ and follow `${CLAUDE_SKILL_DIR}/references/portfolio-methodology.md` with
 - No finding without file-path evidence, or the search that found nothing.
 - A setting you could not read is **unchecked**, never assumed.
 - Do not repeat a declined recommendation while it is held.
-- Read-only: the audit writes `.config/jig-audit.yaml` and nothing else in
-  the repository; the sheet and its text go to the scratch folder unless the
-  user names a folder.
+- Read-only: the audit writes only `.config/jig-audit.yaml` in the repo;
+  the sheet and its text go to the scratch folder unless a folder is named.

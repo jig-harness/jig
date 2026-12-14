@@ -343,6 +343,18 @@ function prepared(
     },
     trackerComplete: true,
     weights: DEFAULTS,
+    hostWeights: DEFAULTS,
+    policy: {
+      unallocated: "start" as const,
+      holdOtherBugs: false,
+      objectiveBugs: false,
+      sources: {
+        unallocated: "default",
+        holdOtherBugs: "default",
+        objectiveBugs: "default",
+      },
+    },
+    objectiveBugs: false,
     snapshot: { readAt: "2026-11-18T08:00:00.000Z", items },
     records: [],
     allocationBlocked: null,

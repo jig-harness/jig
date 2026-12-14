@@ -32,6 +32,7 @@ import type { DrivenPr } from "../lib/types.ts";
 import { dispatchJobSpec } from "../install.ts";
 import { duration } from "../lib/machine-config.ts";
 import { settledRecords } from "../lib/shared-launches.ts";
+import { launchRecord } from "./launch-record-fixture.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -56,43 +57,14 @@ const WHO: LaunchClaim = {
   claimedAt: "2026-01-01T00:00:00.000Z",
 };
 
-function record(id: string, over: Partial<LaunchRecord> = {}): LaunchRecord {
-  return {
-    version: 1,
-    id,
-    token: "t",
-    action: "rearm",
-    repo: "o/a",
-    repoPath: "/r",
-    pr: 7,
-    account: "a",
-    vendor: "claude",
-    configDir: "/c",
-    wallBackoffMs: 1,
-    replaces: null,
-    facts: "generation 1, exit 8, heartbeat x",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    workspace: null,
-    attempts: [],
-    item: null,
-    agentId: null,
-    model: null,
-    effort: null,
-    released: false,
-    command: null,
-    marker: null,
-    ...over,
-  };
-}
-
 it("marks a stored record as reading only when the reader's validator accepts it", () => {
   const dir = root();
-  const good = record("20260101T000000Z-cccccccc", {
+  const good = launchRecord("20260101T000000Z-cccccccc", {
     action: "pickup",
     pr: null,
     item: "#1",
   });
-  const bad = record("20260101T000000Z-dddddddd", {
+  const bad = launchRecord("20260101T000000Z-dddddddd", {
     pr: null,
     item: "#1",
     action: "pickup",
@@ -110,6 +82,12 @@ it("marks a stored record as reading only when the reader's validator accepts it
   expect(reads(bad.id)).toBe(0);
   writeRecord({ ...bad, version: 1 }, dir);
   expect(reads(bad.id)).toBe(1);
+  // A rewrite of a record whose indexed identity was edited leaves it unverified.
+  stateDb(dir)
+    .query("UPDATE launches SET item = '#2' WHERE id = ?")
+    .run(bad.id);
+  writeRecord({ ...bad, version: 1, facts: "rewritten" }, dir);
+  expect(reads(bad.id)).toBe(0);
   // A write by anything else (an older plugin) clears the marker.
   stateDb(dir)
     .query("UPDATE launches SET record = ? WHERE id = ?")
@@ -120,7 +98,7 @@ it("marks a stored record as reading only when the reader's validator accepts it
 it("records a new launch after the greatest ordinal, even when a resume copied an old ordinal", () => {
   const dir = root();
   const previous = ended(
-    record("20260101T000000Z-aaaaaaaa", { accountLaunchOrdinal: 73 }),
+    launchRecord("20260101T000000Z-aaaaaaaa", { accountLaunchOrdinal: 73 }),
     0,
     "2026-01-01T00:00:00.000Z",
   );
@@ -130,7 +108,7 @@ it("records a new launch after the greatest ordinal, even when a resume copied a
     last: null,
     runtime: orcaRuntime(),
   } as ApplyState;
-  const copied = record("20260201T000000Z-bbbbbbbb", {
+  const copied = launchRecord("20260201T000000Z-bbbbbbbb", {
     accountLaunchOrdinal: 2,
   });
   holdRecord(state, copied, {
@@ -151,7 +129,7 @@ it("records a new launch after the greatest ordinal, even when a resume copied a
 });
 
 it("reads legacy launch records but rejects invalid account launch ordinals", () => {
-  const original = record("ordinal-validation");
+  const original = launchRecord("ordinal-validation");
   expect(isLaunchRecord(original)).toBe(true);
   expect(isLaunchRecord({ ...original, credentialEnv: ["VAULT_TOKEN"] })).toBe(
     true,
@@ -171,7 +149,7 @@ it("reads legacy launch records but rejects invalid account launch ordinals", ()
 });
 
 it("reads a batch's missing-priority policy only as hold or start", () => {
-  const original = record("missing-priority");
+  const original = launchRecord("missing-priority");
   for (const policy of ["hold", "start"])
     expect(isLaunchRecord({ ...original, missingPriority: policy })).toBe(true);
   for (const bad of [null, "", "later", 1])
@@ -179,7 +157,7 @@ it("reads a batch's missing-priority policy only as hold or start", () => {
 });
 
 it("reads host-driver replacement metadata with an advisory start string", () => {
-  const original = record("host-driver-replacement");
+  const original = launchRecord("host-driver-replacement");
   const replacement = {
     clone: "clone@host",
     pr: 7,
@@ -210,12 +188,12 @@ it("reads host-driver replacement metadata with an advisory start string", () =>
 it("retains one ordinal anchor per account when old records are collected", () => {
   const dir = root();
   const anchor = ended(
-    record("20260101T000000Z-aaaaaaaa", { accountLaunchOrdinal: 73 }),
+    launchRecord("20260101T000000Z-aaaaaaaa", { accountLaunchOrdinal: 73 }),
     0,
     "2026-01-01T00:00:00.000Z",
   );
   const later = ended(
-    record("20260201T000000Z-bbbbbbbb", {
+    launchRecord("20260201T000000Z-bbbbbbbb", {
       account: "b",
       configDir: "/b",
       accountLaunchOrdinal: 21,
@@ -230,7 +208,7 @@ it("retains one ordinal anchor per account when old records are collected", () =
 });
 
 it("refuses malformed stored test-lock observations while reading older records", () => {
-  const original = record("wait-observation");
+  const original = launchRecord("wait-observation");
   const wait = {
     pid: 12,
     workspace: "/work/w",
@@ -278,7 +256,7 @@ it("holds a delivered rearm only until its label removal is acknowledged, then p
     class: "re-armable",
     evidence: { generation: 1, exit: 8, heartbeat: "x", rearm: true },
   };
-  const sent = record("20260101T000000Z-aaaaaaaa", {
+  const sent = launchRecord("20260101T000000Z-aaaaaaaa", {
     rearmLabel: "jig:rearm",
     attempts: [
       { at: "2026-01-01T00:00:00.000Z", outcome: "sent", detail: "accepted" },
@@ -295,7 +273,7 @@ it("holds a delivered rearm only until its label removal is acknowledged, then p
 
 it("keeps a refused request-label removal pending, then durably acknowledges its retry", async () => {
   const dir = root();
-  const sent = record("20260101T000000Z-aaaaaaaa", {
+  const sent = launchRecord("20260101T000000Z-aaaaaaaa", {
     rearmLabel: "jig:rearm",
     attempts: [
       { at: "2026-01-01T00:00:00.000Z", outcome: "sent", detail: "accepted" },
@@ -315,7 +293,7 @@ it("keeps a refused request-label removal pending, then durably acknowledges its
 
 it("acknowledges a lost runtime receipt from the wrapper claim and retains it until acknowledgment", async () => {
   const dir = root();
-  const lost = record("20260101T000000Z-aaaaaaaa", {
+  const lost = launchRecord("20260101T000000Z-aaaaaaaa", {
     rearmLabel: "jig:rearm",
     attempts: [{ at: WHO.claimedAt, outcome: "lost", detail: "response lost" }],
   });
@@ -353,7 +331,7 @@ it("acknowledges a lost runtime receipt from the wrapper claim and retains it un
 
 it("retains a delivered rearm acknowledgment past retention even after a non-refusal exit", () => {
   const dir = root();
-  const sent = record("20260101T000000Z-aaaaaaaa", {
+  const sent = launchRecord("20260101T000000Z-aaaaaaaa", {
     rearmLabel: "jig:rearm",
     attempts: [{ at: WHO.claimedAt, outcome: "sent", detail: "accepted" }],
   });
@@ -368,8 +346,12 @@ it("retains a delivered rearm acknowledgment past retention even after a non-ref
 
 it("retains a pull request's latest re-arm that recorded its heads past retention, and prunes the older ones", () => {
   const dir = root();
-  const older = record("20260101T000000Z-aaaaaaaa", { heads: "PR head a" });
-  const latest = record("20260102T000000Z-bbbbbbbb", { heads: "PR head b" });
+  const older = launchRecord("20260101T000000Z-aaaaaaaa", {
+    heads: "PR head a",
+  });
+  const latest = launchRecord("20260102T000000Z-bbbbbbbb", {
+    heads: "PR head b",
+  });
   const reads = [older, latest].map((r) => {
     writeRecord(r, dir);
     return ended(r, 1, r.createdAt);
@@ -381,7 +363,9 @@ it("retains a pull request's latest re-arm that recorded its heads past retentio
 
 it("prunes a latest re-arm that ended with exit 0, which can never hold its drive", () => {
   const dir = root();
-  const done = record("20260101T000000Z-aaaaaaaa", { heads: "PR head a" });
+  const done = launchRecord("20260101T000000Z-aaaaaaaa", {
+    heads: "PR head a",
+  });
   writeRecord(done, dir);
   expect(
     pruneLaunches(
@@ -398,10 +382,10 @@ it("keeps completion evidence only while its process-owned checkout exists", () 
   const existing = join(dir, "existing");
   mkdirSync(existing);
   const gone = join(dir, "gone");
-  const current = record("20260101T000000Z-aaaaaaaa", {
+  const current = launchRecord("20260101T000000Z-aaaaaaaa", {
     workspace: { id: existing, path: existing },
   });
-  const removed = record("20260102T000000Z-bbbbbbbb", {
+  const removed = launchRecord("20260102T000000Z-bbbbbbbb", {
     workspace: { id: gone, path: gone },
   });
   writeRecord(current, dir);
@@ -427,8 +411,10 @@ it("keeps completion evidence only while its process-owned checkout exists", () 
 
 it("keeps nothing of an older failed re-arm that a newer ended record without heads supersedes", () => {
   const dir = root();
-  const older = record("20260101T000000Z-aaaaaaaa", { heads: "PR head a" });
-  const newer = record("20260102T000000Z-bbbbbbbb");
+  const older = launchRecord("20260101T000000Z-aaaaaaaa", {
+    heads: "PR head a",
+  });
+  const newer = launchRecord("20260102T000000Z-bbbbbbbb");
   const reads = [older, newer].map((r) => {
     writeRecord(r, dir);
     return ended(r, 1, r.createdAt);
@@ -441,8 +427,10 @@ it("keeps nothing of an older failed re-arm that a newer ended record without he
 
 it("keeps the older failed re-arm when only a newer cancelled record follows it", () => {
   const dir = root();
-  const older = record("20260101T000000Z-aaaaaaaa", { heads: "PR head a" });
-  const newer = record("20260102T000000Z-bbbbbbbb", {
+  const older = launchRecord("20260101T000000Z-aaaaaaaa", {
+    heads: "PR head a",
+  });
+  const newer = launchRecord("20260102T000000Z-bbbbbbbb", {
     heads: "PR head b",
     cancelledAt: "2026-01-02T00:00:00.000Z",
   });
@@ -497,12 +485,12 @@ describe("the heads a re-arm launches at", () => {
 describe("a takeover behind a refusal", () => {
   it("is not planned again on the facts the refusal answered", () => {
     const owner = ended(
-      record("20260101T000000Z-aaaaaaaa"),
+      launchRecord("20260101T000000Z-aaaaaaaa"),
       0,
       "2026-01-01T02:00:00.000Z",
     );
     const refusal = ended(
-      record("20260101T010000Z-bbbbbbbb", {
+      launchRecord("20260101T010000Z-bbbbbbbb", {
         action: "takeover",
         createdAt: "2026-01-01T01:00:00.000Z",
       }),
@@ -520,7 +508,7 @@ describe("a takeover behind a refusal", () => {
 describe("settled claim ends", () => {
   const HOST = "sha256:aaaa";
   const rec = ended(
-    record("20260101T000000Z-aaaaaaaa"),
+    launchRecord("20260101T000000Z-aaaaaaaa"),
     0,
     "2026-01-01T00:00:00.000Z",
   );
@@ -582,7 +570,7 @@ describe("settled claim ends", () => {
 describe("retention", () => {
   it("keeps cancellation proof until every shared end is confirmed", async () => {
     const dir = root();
-    const cancelled = record("20260101T000000Z-aaaaaaaa", {
+    const cancelled = launchRecord("20260101T000000Z-aaaaaaaa", {
       createdAt: "2026-01-01T00:00:00.000Z",
       cancelledAt: "2026-01-01T00:00:00.000Z",
       endedAt: "2026-01-01T00:00:00.000Z",
@@ -599,7 +587,7 @@ describe("retention", () => {
   it("remembers a settled claim end until its record is pruned", () => {
     const dir = root();
     const a = ended(
-      record("20260101T000000Z-aaaaaaaa"),
+      launchRecord("20260101T000000Z-aaaaaaaa"),
       0,
       "2026-01-01T00:00:00.000Z",
     );
@@ -615,7 +603,7 @@ describe("retention", () => {
   it("forgets a settled claim end when its record is removed", () => {
     const dir = root();
     const a = ended(
-      record("20260101T000000Z-aaaaaaaa"),
+      launchRecord("20260101T000000Z-aaaaaaaa"),
       0,
       "2026-01-01T00:00:00.000Z",
     );
@@ -628,12 +616,12 @@ describe("retention", () => {
   it("keys the standing refusal by repository as well as number", () => {
     const dir = root();
     const a = ended(
-      record("20260101T000000Z-aaaaaaaa"),
+      launchRecord("20260101T000000Z-aaaaaaaa"),
       13,
       "2026-01-01T00:00:00.000Z",
     );
     const b = ended(
-      record("20260102T000000Z-bbbbbbbb", {
+      launchRecord("20260102T000000Z-bbbbbbbb", {
         repo: "o/b",
         createdAt: "2026-01-02T00:00:00.000Z",
       }),
@@ -647,7 +635,7 @@ describe("retention", () => {
     const dir = root();
     const redrive = (id: string, change: string, at: string) =>
       ended(
-        record(id, {
+        launchRecord(id, {
           createdAt: at,
           redrive: { cause: "conflicting", change },
         }),
@@ -685,7 +673,7 @@ describe("retention", () => {
       earlier?: string[],
     ) =>
       ended(
-        record(id, {
+        launchRecord(id, {
           createdAt: at,
           redrive: {
             cause: "conflicting",
@@ -717,7 +705,7 @@ describe("retention", () => {
     const dir = root();
     const arm = (id: string, head: string, at: string) =>
       ended(
-        record(id, { createdAt: at, facts: `no ledger, head ${head}` }),
+        launchRecord(id, { createdAt: at, facts: `no ledger, head ${head}` }),
         0,
         at,
       );
@@ -741,7 +729,7 @@ describe("retention", () => {
     const dir = root();
     const pickup = (released: boolean) =>
       ended(
-        record("20260101T000000Z-aaaaaaaa", {
+        launchRecord("20260101T000000Z-aaaaaaaa", {
           action: "pickup",
           pr: null,
           item: "#12",
@@ -760,7 +748,7 @@ describe("retention", () => {
   it("keeps a batch pickup for its claimed secondary member after a newer primary pickup", () => {
     const dir = root();
     const batch = ended(
-      record("20260101T000000Z-aaaaaaaa", {
+      launchRecord("20260101T000000Z-aaaaaaaa", {
         action: "pickup",
         pr: null,
         item: "#1",
@@ -774,7 +762,7 @@ describe("retention", () => {
       "2026-01-01T00:00:00.000Z",
     );
     const laterPrimary = ended(
-      record("20260201T000000Z-bbbbbbbb", {
+      launchRecord("20260201T000000Z-bbbbbbbb", {
         action: "pickup",
         pr: null,
         item: "#1",
@@ -792,10 +780,13 @@ describe("retention", () => {
 describe("reading records", () => {
   it("leaves out a record that is incomplete or names another row", async () => {
     const dir = root();
-    const good = record("20260101T000000Z-aaaaaaaa");
+    const good = launchRecord("20260101T000000Z-aaaaaaaa");
     writeRecord(good, dir);
-    writeRecord(record("20260101T000001Z-bbbbbbbb", { createdAt: "x" }), dir);
-    const { createdAt: _drop, ...partial } = record(
+    writeRecord(
+      launchRecord("20260101T000001Z-bbbbbbbb", { createdAt: "x" }),
+      dir,
+    );
+    const { createdAt: _drop, ...partial } = launchRecord(
       "20260101T000002Z-cccccccc",
     );
     const raw = stateDb(dir).query(
@@ -805,7 +796,7 @@ describe("reading records", () => {
     raw.run("20260101T000002Z-cccccccc", JSON.stringify(partial));
     raw.run(
       "20260101T000003Z-dddddddd",
-      JSON.stringify(record("20260101T000000Z-aaaaaaaa")),
+      JSON.stringify(launchRecord("20260101T000000Z-aaaaaaaa")),
     );
     const read = await readLaunches(dir);
     expect(read.records.map((r) => r.record.id)).toEqual([good.id]);
@@ -820,7 +811,7 @@ describe("reading records", () => {
         `INSERT INTO launches (id, repo, action, pr, item, created_at, record)
          VALUES (?, 'o/a', 'rearm', 7, NULL, '2026-01-01T00:00:00.000Z', ?)`,
       )
-      .run(id, JSON.stringify({ ...record(id), launchCalled: "true" }));
+      .run(id, JSON.stringify({ ...launchRecord(id), launchCalled: "true" }));
     const read = await readLaunches(dir);
     expect(read.records).toEqual([]);
     expect(read.unreadable).toHaveLength(1);
@@ -861,8 +852,8 @@ it("refuses a delayed wrapper claim after the launch was cancelled or ended", ()
   const cancelled = "20260101T000000Z-aaaaaaaa";
   const ended = "20260101T000001Z-bbbbbbbb";
   const at = "2026-01-01T00:01:00.000Z";
-  writeRecord(record(cancelled, { cancelledAt: at }), dir);
-  writeRecord(record(ended), dir);
+  writeRecord(launchRecord(cancelled, { cancelledAt: at }), dir);
+  writeRecord(launchRecord(ended), dir);
   recordExit(ended, { at, code: null, signal: null }, dir);
   expect(claimRecord(cancelled, WHO, dir)).toBe(false);
   expect(claimRecord(ended, WHO, dir)).toBe(false);
@@ -879,28 +870,28 @@ describe("the marked records a report reads", () => {
   it("holds every marked record of the window, each with how its launch went", () => {
     const dir = root();
     writeRecord(
-      record("20260101T000000Z-aaaaaaaa", { mark, attempts: [sent] }),
+      launchRecord("20260101T000000Z-aaaaaaaa", { mark, attempts: [sent] }),
       dir,
     );
     // Claimed by its wrapper, though the tick never saved the launch's answer.
-    writeRecord(record("20260101T000001Z-bbbbbbbb", { mark }), dir);
+    writeRecord(launchRecord("20260101T000001Z-bbbbbbbb", { mark }), dir);
     expect(claimRecord("20260101T000001Z-bbbbbbbb", WHO, dir)).toBe(true);
     writeRecord(
-      record("20260101T000002Z-cccccccc", {
+      launchRecord("20260101T000002Z-cccccccc", {
         mark,
         attempts: [{ ...sent, outcome: "lost" }],
       }),
       dir,
     );
     writeRecord(
-      record("20260101T000003Z-dddddddd", {
+      launchRecord("20260101T000003Z-dddddddd", {
         mark,
         attempts: [{ ...sent, outcome: "failed" }],
       }),
       dir,
     );
     // Ended before any launch, as a follow-up whose marker could not be given back.
-    writeRecord(record("20260101T000004Z-eeeeeeee", { mark }), dir);
+    writeRecord(launchRecord("20260101T000004Z-eeeeeeee", { mark }), dir);
     recordExit(
       "20260101T000004Z-eeeeeeee",
       { at: "2026-01-01T00:00:00.000Z", code: null, signal: null },
@@ -908,7 +899,7 @@ describe("the marked records a report reads", () => {
     );
     // Outside the window, and written before records kept the mark.
     writeRecord(
-      record("20250101T000000Z-ffffffff", {
+      launchRecord("20250101T000000Z-ffffffff", {
         mark,
         attempts: [sent],
         createdAt: "2025-01-01T00:00:00.000Z",
@@ -916,7 +907,10 @@ describe("the marked records a report reads", () => {
       dir,
     );
     writeRecord(
-      record("20260101T000005Z-abababab", { mark: null, attempts: [sent] }),
+      launchRecord("20260101T000005Z-abababab", {
+        mark: null,
+        attempts: [sent],
+      }),
       dir,
     );
     const { records, unreadable } = markedSince(
@@ -936,7 +930,7 @@ describe("the marked records a report reads", () => {
   it("lists a launch by the night it was recorded, not by when it was replayed", () => {
     const dir = root();
     writeRecord(
-      record("20251231T000000Z-99999999", {
+      launchRecord("20251231T000000Z-99999999", {
         mark,
         createdAt: "2025-12-31T00:00:00.000Z",
         attempts: [
@@ -959,7 +953,7 @@ describe("the marked records a report reads", () => {
 
   it("does not take a claim that does not read as proof of a launch, and names it", () => {
     const dir = root();
-    writeRecord(record("20260101T000000Z-aaaaaaaa", { mark }), dir);
+    writeRecord(launchRecord("20260101T000000Z-aaaaaaaa", { mark }), dir);
     stateDb(dir)
       .query("UPDATE launches SET claim = '{}' WHERE id = ?")
       .run("20260101T000000Z-aaaaaaaa");

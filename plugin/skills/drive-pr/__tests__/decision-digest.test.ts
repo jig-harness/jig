@@ -61,6 +61,7 @@ const comment = (body: string, at = "2026-11-10T11:00:00Z") => ({
   body,
   author: "alice",
   association: "OWNER",
+  authorRepositoryWriter: true,
   at,
   url: "https://example.test/answer",
 });
@@ -70,6 +71,7 @@ const listing = (body: string, at?: string) => {
     body,
     user: { login: c.author },
     author_association: c.association,
+    authorRepositoryWriter: c.authorRepositoryWriter,
     created_at: c.at,
     html_url: c.url,
   };
@@ -282,6 +284,7 @@ test("published-ledger diagnostics distinguish absent, damaged, and unsupported 
       duplicates: [],
       malformed: [],
       untrusted: [],
+      unreadable: [],
       claims: [],
       maxGeneration: 0,
       ...overrides,

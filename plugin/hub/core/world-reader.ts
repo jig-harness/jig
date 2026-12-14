@@ -1,11 +1,18 @@
 /** Authoritative reads for the hub's copy, through the governed outbound port. */
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
+import {
+  LEDGER_MARKER,
+  opensWith,
+} from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
 import type { OutboundAnswer, OutboundOutcome } from "./outbound.ts";
 import { parsePartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import type { UnitContext } from "./unit.ts";
 import {
+  DRIVE_ACTIVITY,
+  DRIVE_ACTIVITY_ALL_AUTHORS,
+  DRIVE_ACTIVITY_OBSERVED,
   issueTarget,
   PULL_READ_INCOMPLETE,
   type FactWrite,
@@ -13,7 +20,22 @@ import {
   type TargetKind,
   type TargetWrite,
 } from "./world-operations.ts";
+import {
+  inventoryFacts,
+  threadInventory,
+  wantsDetails,
+} from "./world-details.ts";
+import { filesFact, sameComparison } from "./world-files.ts";
 import { readGitHubIssue, repositoryExtras } from "./world-repository.ts";
+import {
+  connection,
+  LINEAR_ISSUE,
+  type LinearRead,
+  linearRowWrite,
+  readRowsPage,
+  readStates,
+  readTeams,
+} from "./world-linear.ts";
 import {
   checkFact,
   commentFact,
@@ -33,6 +55,7 @@ export interface WorldReadTarget {
   readonly kind: TargetKind;
   readonly active: boolean;
   readonly held?: HeldTarget | null;
+  readonly swept?: boolean;
 }
 
 export interface WorldReadAnswer {
@@ -55,13 +78,25 @@ export interface WorldReader {
     team: string,
     after: string | null,
   ): Promise<OutboundOutcome<WorldInventoryPage>>;
+  /** One page of a served team's open issues, each with its queue row (`world-linear.ts`). */
+  rows(
+    context: UnitContext,
+    team: string,
+    after: string | null,
+  ): Promise<OutboundOutcome<WorldInventoryPage>>;
+  /** A served team's workflow states, each name with its category; null when they do not fit one page. */
+  states(
+    context: UnitContext,
+    team: string,
+  ): Promise<OutboundOutcome<Record<string, string> | null>>;
+  /** The ids of every team the hub's Linear application sees; null when they are not known whole. */
+  teams(context: UnitContext): Promise<OutboundOutcome<string[] | null>>;
 }
 
 const MAX_PAGES = 100;
 const MAX_TARGET_FACTS = 500;
 const PAGE = 50;
 const LINEAR_FIELDS = `id identifier title updatedAt priority archivedAt state { id } assignee { id } team { key }`;
-const LINEAR_ISSUE = `query HubWorldIssue($id: String!) { issue(id: $id) { ${LINEAR_FIELDS} } }`;
 const LINEAR_INVENTORY = `query HubWorldInventory($team: String!, $after: String) {
   issues(first: ${PAGE}, after: $after, includeArchived: true, orderBy: createdAt, filter: { team: { key: { eq: $team } } }) {
     pageInfo { hasNextPage endCursor }
@@ -110,26 +145,6 @@ function pageCap(
   return partial === true
     ? ok({ items, notModified, capped: true })
     : tooMany("the hub's REST read exceeded its page cap");
-}
-
-function connection(
-  value: unknown,
-): OutboundOutcome<{ nodes: unknown[]; next: string | null }> {
-  const page = record(value);
-  const info = record(page?.pageInfo);
-  if (!Array.isArray(page?.nodes) || typeof info?.hasNextPage !== "boolean")
-    return invalid(
-      "the hub's GraphQL answer lacks a connection or page information",
-    );
-  if (
-    info.hasNextPage &&
-    (typeof info.endCursor !== "string" || info.endCursor === "")
-  )
-    return invalid("the hub's GraphQL answer lacks its next cursor");
-  return ok({
-    nodes: page.nodes,
-    next: info.hasNextPage ? String(info.endCursor) : null,
-  });
 }
 
 /**
@@ -189,22 +204,14 @@ function threadPage(
   return ok({ facts, next: result.value.next });
 }
 
-/** Fingerprint the REST observations on which the last thread inventory was based. */
-function restFingerprint(resources: readonly unknown[]): string {
-  const serialized = JSON.stringify(resources);
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < serialized.length; index++)
-    hash = Math.imul(hash ^ serialized.charCodeAt(index), 0x01000193);
-  return (hash >>> 0).toString(16);
-}
-
 type PullResource =
   | "checks"
   | "labels"
   | "statuses"
   | "reviews"
   | "comments"
-  | "issueComments";
+  | "issueComments"
+  | "files";
 
 interface PullReading {
   readonly answer: OutboundAnswer;
@@ -214,7 +221,18 @@ interface PullReading {
   readonly family: {
     readonly items: Record<PullResource, unknown[]>;
     readonly notModified: boolean;
+    /** Why the changed files were not read, which fails no other fact. */
+    readonly filesUnread?: string | undefined;
   };
+}
+
+/**
+ * Whether a failed files listing leaves the rest of its pull request's read
+ * standing: a spent quota or budget would stop the later calls too, so that
+ * one fails the read, which is then tried again whole.
+ */
+function filesAlone(code: string): boolean {
+  return code !== "rate-limited" && code !== "local-contention";
 }
 
 function keepNewest(facts: Map<string, FactWrite>, fact: FactWrite): void {
@@ -279,6 +297,25 @@ function withComments(
   return ok(undefined);
 }
 
+/** Adds an open pull request's changed files, listed at its head and base. */
+function addFilesFact(
+  facts: Map<string, FactWrite>,
+  { header, family, head, startedAt }: PullReading,
+): void {
+  if (header.open?.value !== true) return;
+  const unread = family.filesUnread;
+  const files = filesFact(
+    unread === undefined ? family.items.files : { unread },
+    {
+      head,
+      baseRef: facts.get("baseRef")?.value ?? null,
+      baseHead: facts.get("baseHead")?.value ?? null,
+    },
+    startedAt,
+  );
+  facts.set(files.fact, files);
+}
+
 function pullResourceFacts(
   reading: PullReading,
 ): OutboundOutcome<Map<string, FactWrite>> {
@@ -306,61 +343,42 @@ function pullResourceFacts(
       if (fact !== "pending") keepNewest(facts, fact);
     }
   }
+  addFilesFact(facts, reading);
   return ok(facts);
 }
 
-/**
- * Whether a pull request read also reads its details (its review threads
- * and the issues it closes). An active one always does: resolving a thread
- * does not necessarily alter a REST resource. Every other one does when the
- * copy holds no thread inventory yet or a REST resource moved, as a review
- * or a comment landing does.
- */
-function wantsDetails(input: WorldReadTarget, reading: PullReading): boolean {
-  return (
-    input.active ||
-    pullReadHold(input.held ?? undefined) !== null ||
-    input.held?.facts.threadInventory === undefined ||
-    !reading.answer.notModified ||
-    !reading.family.notModified
-  );
+/** A Linear issue gone from every team the hub can see: departed, its content cleared. */
+function departedIssue(target: string, version: number): TargetWrite {
+  return {
+    target,
+    kind: "linear",
+    facts: [],
+    placement: { scope: null, departed: true, version },
+  };
 }
 
-/**
- * What a details read adds beside the threads: the fingerprint of the REST
- * observations its thread inventory was based on, and for an active one the
- * review comments' fingerprint, which moves with them, whatever else moved
- * in the same read (they have no facts of their own; only an active read
- * lists them).
- */
-function inventoryFacts(
-  input: WorldReadTarget,
-  reading: PullReading,
-  version: number,
-): FactWrite[] {
-  const { answer, family } = reading;
-  return [
-    ...(input.active
-      ? [
-          {
-            fact: "reviewComments",
-            value: restFingerprint(family.items.comments),
-            version,
-          },
-        ]
-      : []),
-    {
-      fact: "threadInventory",
-      value: restFingerprint([answer.body, family.items]),
-      version,
-    },
-  ];
+/** A Linear issue's read as its write, with its queue row; invalid when it names another issue or lacks its queue, version or row. */
+function issueRowAnswer(
+  issue: unknown,
+  id: string,
+  target: string,
+  queues: readonly string[],
+): OutboundOutcome<WorldReadAnswer> {
+  if (linearIssueId(record(issue)?.id) !== id)
+    return invalid(
+      "the hub's Linear issue answer does not match the requested issue",
+    );
+  const write = linearRowWrite(issue, queues);
+  return write === null || write.target !== target
+    ? invalid("the hub's Linear issue answer lacks its queue, version or row")
+    : ok({ writes: [write], notModified: false });
 }
 
 /** Construct a reader over the caller's ports and the configured Linear queues. */
 export function worldReader(
   ports: Pick<HubPorts, "outbound" | "clock">,
   queues: readonly string[],
+  ledgerMayBeActive = (body: string) => opensWith(body, LEDGER_MARKER),
 ): WorldReader {
   const graphql = (
     context: UnitContext,
@@ -474,6 +492,29 @@ export function worldReader(
     return tooMany("the hub's thread read exceeded its page cap");
   }
 
+  /**
+   * Why the files just listed are not kept: the pull request, read again
+   * after the last page, no longer names the comparison `document` did, or
+   * that read could not say. Nothing when they are.
+   */
+  async function movedWhileListed(
+    context: UnitContext,
+    repository: string,
+    route: string,
+    document: unknown,
+  ): Promise<OutboundOutcome<string | undefined>> {
+    const again = await rest(context, repository, route);
+    if (!again.ok)
+      return filesAlone(again.failure.code)
+        ? ok(`${again.failure.code}: ${again.failure.reason}`)
+        : again;
+    return ok(
+      sameComparison(document, again.value.body)
+        ? undefined
+        : "the pull request moved while its files were listed",
+    );
+  }
+
   async function pull(
     context: UnitContext,
     repository: string,
@@ -496,22 +537,23 @@ export function worldReader(
     )
       return invalid("the hub's pull request answer lacks its head or version");
 
-    const family = await pullResources(
+    const resources = await pullResources(
       context,
       repository,
       number,
       head,
-      input.active,
+      header,
+      answer.value.body,
     );
-    const read = family.ok
-      ? await pullFacts(context, repository, number, input, {
+    const read = resources.ok
+      ? await completePull(context, repository, number, input, {
           answer: answer.value,
           header,
           head,
           startedAt,
-          family: family.value,
+          family: resources.value,
         })
-      : family;
+      : resources;
     if (read.ok || read.failure.cause !== FIXED_CAP) return read;
     return ok({
       writes: [
@@ -531,12 +573,57 @@ export function worldReader(
     });
   }
 
+  async function completePull(
+    context: UnitContext,
+    repository: string,
+    number: number,
+    input: WorldReadTarget,
+    reading: PullReading,
+  ): Promise<OutboundOutcome<WorldReadAnswer>> {
+    const { items } = reading.family;
+    // A host may trust a ledger from a private member whose association
+    // the App sees as CONTRIBUTOR. Any ledger can tighten refreshes.
+    const ledgerActive = items.issueComments.some((row) => {
+      const body = record(row)?.body;
+      return typeof body === "string" && ledgerMayBeActive(body);
+    });
+    const active =
+      input.active ||
+      ledgerActive ||
+      items.labels.some((row) => record(row)?.name === "drive");
+    if (active) {
+      const comments = await pages(
+        context,
+        repository,
+        `/repos/${repository}/pulls/${number}/comments?per_page=100`,
+      );
+      if (!comments.ok) return comments;
+      items.comments = comments.value.items;
+      reading = {
+        ...reading,
+        family: {
+          ...reading.family,
+          notModified: reading.family.notModified && comments.value.notModified,
+        },
+      };
+    }
+    return pullFacts(
+      context,
+      repository,
+      number,
+      { ...input, active },
+      reading,
+      ledgerActive,
+    );
+  }
+
   async function pullResources(
     context: UnitContext,
     repository: string,
     number: number,
     head: string,
-    active: boolean,
+    header: TargetWrite,
+    document: unknown,
   ) {
     const api = `/repos/${repository}`;
     const route = `${api}/pulls/${number}`;
@@ -547,6 +634,7 @@ export function worldReader(
       reviews: [],
       comments: [],
       issueComments: [],
+      files: [],
     } as Record<PullResource, unknown[]>;
     const requests: Array<{
       key: PullResource;
@@ -567,13 +655,13 @@ export function worldReader(
         key: "issueComments",
         path: `${api}/issues/${number}/comments?per_page=100`,
       },
+      // An open one's changed files, which a dispatcher's serialization reads.
+      ...(header.open?.value === true
+        ? [{ key: "files" as const, path: `${route}/files?per_page=100` }]
+        : []),
     ];
-    if (active)
-      requests.push({
-        key: "comments",
-        path: `${route}/comments?per_page=100`,
-      });
     let notModified = true;
+    let filesUnread: string | undefined;
     for (const request of requests) {
       const result = await pages(
         context,
@@ -581,11 +669,55 @@ export function worldReader(
         request.path,
         request.wrapper,
       );
-      if (!result.ok) return result;
-      items[request.key] = result.value.items;
-      notModified &&= result.value.notModified;
+      if (result.ok) {
+        items[request.key] = result.value.items;
+        notModified &&= result.value.notModified;
+      } else if (request.key === "files" && filesAlone(result.failure.code)) {
+        filesUnread = `${result.failure.code}: ${result.failure.reason}`;
+        notModified = false;
+      } else return result;
     }
-    return ok({ items, notModified });
+    if (header.open?.value === true && filesUnread === undefined) {
+      const moved = await movedWhileListed(
+        context,
+        repository,
+        route,
+        document,
+      );
+      if (!moved.ok) return moved;
+      filesUnread = moved.value;
+      notModified &&= filesUnread === undefined;
+    }
+    return ok({ items, notModified, filesUnread });
+  }
+
+  /**
+   * Adds a pull request's details to `facts` when this read wants them:
+   * whether it did, and so lists the threads in full.
+   */
+  async function addDetails(
+    context: UnitContext,
+    repository: string,
+    number: number,
+    input: WorldReadTarget,
+    { answer, family, startedAt }: PullReading,
+    facts: Map<string, FactWrite>,
+  ): Promise<OutboundOutcome<boolean>> {
+    const inventory = threadInventory(answer.body, family.items);
+    const wanted = wantsDetails(input.held, {
+      active: input.active,
+      incomplete: pullReadHold(input.held ?? undefined) !== null,
+      inventory,
+      at: startedAt,
+    });
+    if (!wanted) return ok(false);
+    const threads = await readThreads(context, repository, number);
+    if (!threads.ok) return threads;
+    for (const thread of threads.value) keepNewest(facts, thread);
+    const comments = input.active ? family.items.comments : null;
+    for (const fact of inventoryFacts(inventory, comments, ports.clock.now()))
+      facts.set(fact.fact, fact);
+    return ok(true);
   }
 
   async function pullFacts(
@@ -594,6 +726,7 @@ export function worldReader(
     number: number,
     input: WorldReadTarget,
     reading: PullReading,
+    ledgerActive: boolean,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
     const { answer, header, family } = reading;
     const labelVersion = header.open?.version;
@@ -613,6 +746,21 @@ export function worldReader(
       value: labels.value.includes("drive"),
       version: labels.version,
     };
+    facts.set(DRIVE_ACTIVITY, {
+      fact: DRIVE_ACTIVITY,
+      value: ledgerActive,
+      version: reading.startedAt,
+    });
+    facts.set(DRIVE_ACTIVITY_ALL_AUTHORS, {
+      fact: DRIVE_ACTIVITY_ALL_AUTHORS,
+      value: true,
+      version: reading.startedAt,
+    });
+    facts.set(DRIVE_ACTIVITY_OBSERVED, {
+      fact: DRIVE_ACTIVITY_OBSERVED,
+      value: true,
+      version: reading.startedAt,
+    });
     facts.set(PULL_READ_INCOMPLETE, {
       fact: PULL_READ_INCOMPLETE,
       value: false,
@@ -621,14 +769,16 @@ export function worldReader(
     if (facts.size >= MAX_TARGET_FACTS)
       return tooMany("the hub's pull request read exceeded its fact cap");
     const replaces = ["check:", "status:", "review:"];
-    if (wantsDetails(input, reading)) {
-      const threads = await readThreads(context, repository, number);
-      if (!threads.ok) return threads;
-      for (const thread of threads.value) keepNewest(facts, thread);
-      for (const fact of inventoryFacts(input, reading, ports.clock.now()))
-        facts.set(fact.fact, fact);
-      replaces.push("thread:");
-    }
+    const detailed = await addDetails(
+      context,
+      repository,
+      number,
+      input,
+      reading,
+      facts,
+    );
+    if (!detailed.ok) return detailed;
+    if (detailed.value) replaces.push("thread:");
     const commented = withComments(facts, reading, replaces, ports.clock.now());
     if (!commented.ok) return commented;
     return ok({
@@ -637,10 +787,20 @@ export function worldReader(
     });
   }
 
+  const githubGraphql = (
+    context: UnitContext,
+    operation: string,
+    repository: string,
+    query: string,
+    variables: Record<string, unknown>,
+  ) => graphql(context, "github", operation, repository, query, variables);
+
   async function repo(
     context: UnitContext,
     repository: string,
     target: string,
+    held: HeldTarget["facts"] | undefined,
+    swept = false,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
     const answer = await pages(
       context,
@@ -650,10 +810,12 @@ export function worldReader(
     if (!answer.ok) return answer;
     const version = ports.clock.now();
     const extras = await repositoryExtras(
-      { rest, pages },
+      { rest, pages, graphql: githubGraphql },
       context,
       repository,
       version,
+      held,
+      swept,
     );
     if (!extras.ok) return extras;
     const writes: TargetWrite[] = [];
@@ -724,30 +886,20 @@ export function worldReader(
     );
     if (!answer.ok) return answer;
     const issue = record(answer.value.body)?.issue;
-    if (issue === null) {
-      return ok({
-        writes: [
-          {
-            target,
-            kind: "linear",
-            facts: [],
-            placement: { scope: null, departed: true, version },
-          },
-        ],
-        notModified: false,
-      });
-    }
-    if (linearIssueId(record(issue)?.id) !== id)
-      return invalid(
-        "the hub's Linear issue answer does not match the requested issue",
-      );
-    const write = linearWrite(target, issue, queues);
-    return write === null
-      ? invalid("the hub's Linear issue answer lacks its queue or version")
-      : ok({ writes: [write], notModified: false });
+    return issue === null
+      ? ok({ writes: [departedIssue(target, version)], notModified: false })
+      : issueRowAnswer(issue, id, target, queues);
   }
 
+  const linearRead: LinearRead = (context, operation, query, variables) =>
+    graphql(context, "linear", operation, null, query, variables);
   return {
+    rows: (context, team, after) =>
+      queues.includes(team)
+        ? readRowsPage(linearRead, context, team, after)
+        : Promise.resolve(invalid("the hub does not serve this Linear queue")),
+    states: (context, team) => readStates(linearRead, context, team),
+    teams: (context) => readTeams(linearRead, context),
     read: (context, input) => {
       const partition = parsePartition(input.partition);
       if (
@@ -760,10 +912,16 @@ export function worldReader(
         if (input.kind === "pull")
           return pull(context, partition.value.repository, input);
         if (input.kind === "repo")
-          return repo(context, partition.value.repository, input.target);
+          return repo(
+            context,
+            partition.value.repository,
+            input.target,
+            input.held?.facts,
+            input.swept === true,
+          );
         if (input.kind === "issue")
           return readGitHubIssue(
-            { rest, pages },
+            { rest, pages, graphql: githubGraphql },
             context,
             partition.value.repository,
             input.target,

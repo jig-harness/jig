@@ -42,11 +42,20 @@ import {
   withoutNightlyEnv,
 } from "./nightly/invocation.ts";
 
+/** A caller's argument this run cannot accept. */
+class InputError extends Error {}
+
 /** The fixed `bun test` arguments; the caller's extra ones follow them. */
 export const TEST_ARGS = ["test", "--timeout", "30000"];
 
 /** How long one run waits for another worktree's run, in seconds. */
 export const DEFAULT_LOCK_TIMEOUT = "3600";
+
+/** Optional per-file duration JSON path(s) (comma-separated) for balanced sharding and scheduling. */
+export const TIMINGS_ENV = "JIG_TEST_TIMINGS";
+
+/** Set to "1" alongside JIG_TEST_TIMINGS to write measured timings back to the first timings file. */
+export const UPDATE_TIMINGS_ENV = "JIG_TEST_UPDATE_TIMINGS";
 
 /** How many test files one run executes at once. */
 export function workers(platform = process.platform): number {
@@ -77,6 +86,7 @@ const VALUE_OPTIONS = new Set([
   "--max-concurrency",
   "--shard",
   "--seed",
+  "--timings",
 ]);
 
 /** The worker count `bun test` ends up with: the caller's own `--parallel`, else the default. */
@@ -103,13 +113,74 @@ export function effectiveWorkers(
   return count;
 }
 
+/**
+ * True when `options` carries `name` (`--name` or `--name=value`) as an option
+ * of its own: a token consumed by a value-taking option is its value, not a flag.
+ */
+function optionGiven(options: readonly string[], name: string): boolean {
+  return options.some(
+    (arg, i) =>
+      (arg === name || arg.startsWith(`${name}=`)) &&
+      !VALUE_OPTIONS.has(options[i - 1] ?? ""),
+  );
+}
+
+/** `--timings` / `--update-timings` flags derived from `env` when not already set in `extra`. */
+export function timingsArgs(
+  extra: readonly string[],
+  env: Record<string, string | undefined>,
+): string[] {
+  const end = extra.indexOf("--");
+  const options = end < 0 ? extra : extra.slice(0, end);
+  // Every shard would rewrite the timing input another shard reads, so an
+  // explicit combination is refused rather than silently accepted.
+  if (
+    optionGiven(options, "--update-timings") &&
+    optionGiven(options, "--shard")
+  )
+    throw new InputError(
+      "bun run test refuses --update-timings with --shard: shards share the timing input",
+    );
+  const hasTimings = optionGiven(options, "--timings");
+  const raw = env[TIMINGS_ENV]?.trim() ?? "";
+  const files = raw
+    ? raw
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
+  const args: string[] = [];
+  if (!hasTimings) for (const file of files) args.push(`--timings=${file}`);
+  // A sharded run rewrites the timing input every invocation, so a later
+  // shard would read one an earlier shard already changed: refuse the shared
+  // in-place update instead.
+  const update =
+    env[UPDATE_TIMINGS_ENV] === "1" &&
+    (hasTimings || files.length > 0) &&
+    !optionGiven(options, "--update-timings") &&
+    !optionGiven(options, "--shard");
+  if (update) args.push("--update-timings");
+  return args;
+}
+
 /** The command `bun run test [extra…]` runs under the lock. */
 export function testCommand(
   extra: readonly string[],
   bun = process.execPath,
   platform = process.platform,
+  env: Record<string, string | undefined> = {},
 ): string[] {
-  return [bun, ...TEST_ARGS, `--parallel=${workers(platform)}`, ...extra];
+  const split = extra.indexOf("--");
+  const options = split < 0 ? extra : extra.slice(0, split);
+  const passthrough = split < 0 ? [] : extra.slice(split);
+  return [
+    bun,
+    ...TEST_ARGS,
+    `--parallel=${workers(platform)}`,
+    ...timingsArgs(extra, env),
+    ...options,
+    ...passthrough,
+  ];
 }
 
 /** The lock's environment: the caller's, with this suite's default wait and run cost. */
@@ -141,12 +212,17 @@ if (import.meta.main)
       const split = extra.indexOf("--");
       const options = split < 0 ? extra : extra.slice(0, split);
       const passthrough = split < 0 ? [] : extra.slice(split);
-      const command = testCommand([
-        ...options,
-        "--reporter=junit",
-        `--reporter-outfile=${report}`,
-        ...passthrough,
-      ]);
+      const command = testCommand(
+        [
+          ...options,
+          "--reporter=junit",
+          `--reporter-outfile=${report}`,
+          ...passthrough,
+        ],
+        process.execPath,
+        process.platform,
+        process.env,
+      );
       const ran = await withResourceLock(
         nightly ? capturedCommand(command, tail) : command,
         lockEnv(process.env, process.platform, extra),

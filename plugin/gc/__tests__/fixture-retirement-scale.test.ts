@@ -13,8 +13,12 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { encodeIdentity, ownIdentity } from "../../shared/liveness.ts";
 import { currentIso } from "../../shared/time.ts";
 
-const INITIAL = 220_000;
-const BOUND = 200_000;
+// The store stays well past the bound, so two bounded pages cannot drain it,
+// and the bound differs from the built-in limit, so the child proves it read
+// the configured one. One page is a run's whole work: it is sized to stay
+// well inside RUN_DEADLINE_MS while a shard runs four test files at once.
+const INITIAL = 120_000;
+const BOUND = 110_000;
 const PAGE_SIZE = (INITIAL - BOUND) / 2;
 const RUN_DEADLINE_MS = 25_000;
 
@@ -88,7 +92,9 @@ test("successive collections drain a large legacy registry in bounded pages", as
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
-}, 90_000);
+  // The backstop for the setup and two bounded runs, not an assertion: the
+  // runs' own deadline is what the test holds them to.
+}, 180_000);
 
 async function runScale(base: string, store: string) {
   const index = import.meta.resolve("../../shared/fixture-registry-index.ts");

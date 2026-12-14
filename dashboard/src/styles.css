@@ -226,7 +226,7 @@ svg.unread { stroke-dasharray: 2.5 2.5; color: var(--muted); }
 .sendToggle span { overflow-wrap: anywhere; }
 .sendSettings { margin: 0 0 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; background: var(--card); border: 1px solid var(--line-strong); border-radius: var(--r); }
 .tokenForm { display: flex; flex-direction: column; gap: 4px; }
-.keptTokens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.keptTokens, .hubHosts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .keptTokens > li { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
 .sendSettings h4 { margin: 4px 0 0; font-size: 14px; }
 .reply { display: flex; flex-direction: column; gap: 2px; }
@@ -250,7 +250,7 @@ svg.unread { stroke-dasharray: 2.5 2.5; color: var(--muted); }
 .kv dd.prose { font-family: var(--sans); }
 /* a repository whose tracker part is kept from an earlier reading: the mark and that reading under its stages */
 .repoList .kv dd { flex-direction: column; justify-content: flex-start; gap: 2px; }
-.trackerKept { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.trackerKept, .shadowMerge { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .wallLine { font-size: var(--small); }
 /* Running's load: the headline, then every gauge against its own line on a bar to 150% */
 .load { container: load / inline-size; display: flex; flex-direction: column; gap: 4px; padding: 0 0 10px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
@@ -686,3 +686,25 @@ svg.unread { stroke-dasharray: 2.5 2.5; color: var(--muted); }
 /* The answer-state filter in the Needs you head. */
 .answerFilter { display: inline-flex; align-items: center; gap: 6px; min-height: var(--tap); }
 .answerFilter select { min-height: var(--tap); font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-tag); }
+
+/* Multi-host stamp and hub health beside enrolled hosts. */
+.hostStamp { display: inline-flex; align-items: center; gap: 4px; border: 1px dashed var(--line-strong); }
+.hostStamp .ic, .hubState .ic, .hubHostName .ic { width: 13px; height: 13px; flex: none; }
+.hubOverview { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.hubHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+.hubHead h3 { margin: 0; }
+.hubState { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.hubState-degraded, .hubState-stale { border-color: var(--hl-line); color: var(--hl-line); }
+.hubState-red { border-color: var(--bad); color: var(--bad); }
+.hubHostRow { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card); }
+.hubHostHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hubHostName { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.hubHostRepos { margin-top: 4px; overflow-wrap: anywhere; }
+.repoLink, .repoName { display: inline-flex; align-items: center; gap: 5px; }
+.repoIcon { flex: none; display: inline-block; border-radius: 3px; object-fit: contain; vertical-align: -2px; margin-right: 5px; }
+.repoLink .repoIcon, .repoName .repoIcon, .facetChip .repoIcon { margin-right: 0; vertical-align: middle; }
+.hubDetails { display: flex; flex-direction: column; gap: 8px; }
+.hubGroup h4 { margin: 0 0 4px; }
+@media (forced-colors: active) {
+  .hostStamp, .hubState, .hubHostRow { border-color: CanvasText; color: CanvasText; }
+}

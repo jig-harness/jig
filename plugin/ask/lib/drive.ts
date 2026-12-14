@@ -1,20 +1,9 @@
 import { readsBaseHead } from "../../dispatch/lib/sources/ledger-stop-evidence.ts";
 import { derivedNext } from "../../dispatch/lib/next-owner.ts";
 /**
- * The `drive` station of a pull request: who drives it, the state of its
- * drive, what that waits on and how its last launch ended, from the records
- * the drive and the dispatcher keep. The pull request and its comments are
- * read once, and the comments shared by the drive ledger, the launch claims,
- * the merge-ready announcements and the answers. The ledger's stop is placed
- * by the dispatcher's own classifier (`dispatch/lib/sources/ledgers.ts`),
- * with the exit named from the drive's terminal-state registry, so a drive's
- * state means here what it means to the tick.
- *
- * Here, this machine's launch records name the account, the session and
- * whether the process runs; elsewhere the forge's launch claims say which
- * host holds a launch and how the last one ended. A drive nobody dispatched
- * is read from its listing in a checkout, with the doctor's verdict and its
- * recovery command, printed and never run.
+ * The drive station shares a pull request's comments across the ledger,
+ * launch claims, merge-ready announcements and answers. It uses the same
+ * stop classifier as the dispatcher and reports local and remote launches.
  */
 import {
   DRIVE_EXIT,
@@ -74,12 +63,18 @@ import {
   type WaitsOn,
 } from "./answer.ts";
 import { type HoldFacts, heldStopWait } from "./hold-wait.ts";
-import { placeLedger, readyFailureCiHoldDetail } from "./drive-placement.ts";
+import {
+  placeLedger,
+  readyFailureCiHoldDetail,
+  staleConvergedWait,
+  staleReason,
+} from "./drive-placement.ts";
 import { actOfLineNeed } from "../../shared/acts.ts";
 import { busyHolderNeed } from "./line-needs.ts";
 import { personAct } from "./waiting.ts";
 import { lineParkOf, parkedWait } from "./park-wait.ts";
 import {
+  type ParkContext,
   parkReading,
   readParkAnswers,
   parkAnswerEntries,
@@ -91,6 +86,7 @@ import { keptAnswerEntries } from "./kept-answers.ts";
 import {
   type CommentFields,
   commentFields,
+  commentTrust,
   type PullDoc,
   readBranchHead,
   readComments,
@@ -127,13 +123,13 @@ import {
 import type { LogRow } from "../../dispatch/lib/log.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 
-/** What the drive's reads found. */
 interface DriveReads {
   keptAnswers: ThreadEntry[];
   parks: ParkAnswers | null;
   pull: PullDoc;
   comments: CommentFields[] | null;
   snapshot: LedgerSnapshot | null;
+  rawComments: unknown[] | null;
   claims: SharedClaim[];
   records: ReadRecord[];
   rows: LogRow[];
@@ -143,6 +139,8 @@ interface DriveReads {
 /** The ledger a snapshot holds, or why it holds none this reader reads; `null` reason when it holds none at all. */
 function ledgerOf(snapshot: LedgerSnapshot | null): Ledger | string | null {
   if (snapshot === null) return "the pull request's comments were not read";
+  if (snapshot.unreadable.length > 0)
+    return "a drive ledger or claim author's repository permission could not be verified";
   const canonical = snapshot.canonical;
   if (canonical === null)
     return snapshot.malformed.length > 0
@@ -270,13 +268,6 @@ function conflictSettled(
   return settled?.class === "needs-person" ? settled.why : null;
 }
 
-/** A stall bound to its tree is re-driven only there, and whether an open workspace holds it is the dispatcher's read of its runtime, not this one's. */
-function staleWhy(placed: { why: string; stale?: { tree?: unknown } }): string {
-  return placed.stale?.tree === undefined
-    ? placed.why
-    : `${placed.why}; the dispatcher refuses it, and a person recovers the work, where no open workspace on its host holds that tree`;
-}
-
 /** Whether a running launch answers for the drive: it says nothing of a park, a stale ledger or a silent one. */
 function runningLaunchSpeaks(holder: Holder | "none", cls: string): boolean {
   const alive = holder !== "none" && holder.process === "alive";
@@ -290,7 +281,6 @@ function rearmWait(dispatched: boolean, why: string): WaitsOn {
     : personWait("re-arm", `${why}; no dispatcher is known to re-arm it`);
 }
 
-/** What the hold diagnosis reads of this machine's launch records. */
 function holdFactsOf(dispatched: boolean, r: DriveReads): HoldFacts {
   return {
     dispatched,
@@ -323,12 +313,14 @@ function waitsOnOf(
     return personWait(personAct(busy.cause), busy.reason, {
       act: actOfLineNeed(busy),
     });
-  const placed = placeLedger(ledger, r, base);
-  const settled = conflictSettled(placed, ledger, r, ctx.host);
-  if (settled !== null) return personWait("re-arm", settled);
   // A dispatcher re-arms what settles by itself: this machine's, or one whose launch claims are on the pull request.
   const dispatched = ctx.dispatches || current(r.claims) !== null;
   const rearm = (why: string): WaitsOn => rearmWait(dispatched, why);
+  const placed = placeLedger(ledger, r, base);
+  const staleWait = staleConvergedWait(placed, r, ctx);
+  const settled =
+    staleWait === null ? conflictSettled(placed, ledger, r, ctx.host) : null;
+  if (settled !== null) return personWait("re-arm", settled);
   const onHold = heldStopWait(
     holder,
     placed.class,
@@ -353,7 +345,7 @@ function waitsOnOf(
     case "re-armable":
       return rearm(placed.why);
     case "stale":
-      return rearm(staleWhy(placed));
+      return staleWait ?? rearm(staleReason(placed));
     case "refused":
     case "unplaced":
       return { waiting: placed.why };
@@ -426,6 +418,35 @@ function ledgerOnly(r: DriveReads): boolean {
 }
 
 /** The holder: this machine's launch, else an open launch claim, else a live driver nobody dispatched. */
+const UNVERIFIED_CLAIM =
+  "a drive launch claim author's repository permission could not be verified";
+
+/** Whether a launch claim's author could not be verified, so the claim may hold the drive. */
+function launchClaimUnverified(r: DriveReads): boolean {
+  return r.claims.some((claim) => claim.authorityUnverified === true);
+}
+
+/** The holder the records name, or none once the running driver died. */
+function liveHolder(
+  r: DriveReads,
+  ledger: Ledger | null,
+  ctx: AskContext,
+  died: ReturnType<typeof diedOf>,
+): Holder | "none" {
+  return died === null ? holderOf(r, ledger, ctx) : "none";
+}
+
+/** A holder that cannot be ruled out: a launch claim whose author's repository permission did not read. */
+function unverifiedHolder(r: DriveReads): Holder {
+  return {
+    stage: "rearm",
+    host: "unknown",
+    generation: r.row?.generation ?? null,
+    process: "unknown",
+    why: UNVERIFIED_CLAIM,
+  };
+}
+
 function holderOf(
   r: DriveReads,
   ledger: Ledger | null,
@@ -558,20 +579,20 @@ function recordEntries(
     ...claimEntries(r.claims, name, url, loggedRecords(r.rows)),
     ...localLaunchEntries(r.records, name, claimed, path),
     ...logEntries(r.rows, name, path),
-    ...answerEntries(comments, name, url).filter(
-      (e) =>
-        !ledger?.parked.some((p) =>
-          e.text.toLowerCase().startsWith(`answer ${p.key}:`.toLowerCase()),
-        ) &&
-        !r.keptAnswers.some((k) => {
-          const key = /^answer (\S+):/i.exec(e.text)?.[1];
-          return (
-            key !== undefined &&
+    ...answerEntries(comments, name, url).filter((e) => {
+      // Every entry here came from `ANSWER_LINE`, so its text starts `answer `,
+      // and every kept answer carries its key.
+      const rest = /^answer\s+(.*)$/i.exec(e.text)?.[1] ?? "";
+      return (
+        !ledger?.parked.some((p) => rest.startsWith(`${p.key}:`)) &&
+        !r.keptAnswers.some(
+          (k) =>
             k.record.url === e.record.url &&
-            k.text.toLowerCase().startsWith(`${key.toLowerCase()}:`)
-          );
-        }),
-    ),
+            k.key !== undefined &&
+            rest.startsWith(`${k.key}:`),
+        )
+      );
+    }),
     ...r.keptAnswers,
     ...parkAnswerEntries(r.parks, name),
     ...ledgerEntries(
@@ -638,6 +659,7 @@ function rawComment(c: CommentFields): Record<string, unknown> {
     body: c.body,
     user: { login: c.login },
     author_association: c.association,
+    authorRepositoryWriter: c.authorRepositoryWriter,
     created_at: c.createdAt,
     updated_at: c.updatedAt,
   };
@@ -645,11 +667,11 @@ function rawComment(c: CommentFields): Record<string, unknown> {
 
 /** The comments of the pull request, read once and shared by every record the answer reads from them. */
 async function commentsOf(
-  ctx: AskContext,
+  ctx: ParkContext,
   pr: number,
 ): Promise<{ raw: unknown[] | null; comments: CommentFields[] | null }> {
-  const { reading, address } = ctx;
-  const listed = await readComments(reading, address.repo, pr);
+  const { reading, address, login, trust } = ctx;
+  const listed = await readComments(reading, address.repo, pr, login, trust);
   for (const record of [
     "drive-ledger",
     "dispatch-launch-claim",
@@ -669,10 +691,7 @@ async function commentsOf(
   };
 }
 
-/**
- * What one reading of a drive found, beside its answer: for `jig send`,
- * which checks a request against the same records before it writes.
- */
+/** The answer and the records that `jig send` checks before writing. */
 export interface DriveReading {
   parks: ParkAnswers | null;
   answer: StationAnswer;
@@ -685,6 +704,7 @@ export interface DriveReading {
   ledgerCommentId: number | null;
   /** Why the current head of a pull request with no ledger is held from arming. */
   armHold: UnarmedHold | null;
+  base: PrFacts["base"];
   /** The drive as its own listing in a checkout here reads it. */
   row: DriveRow | null;
   /** This machine's launch records of the drive. */
@@ -696,6 +716,18 @@ export interface DriveReading {
 /** The operator action for a spent initial arm. */
 export function armRecovery(hold: string, address: string): string {
   return `${hold}. After fixing the launch problem, run jig send ${address} rearm to request another attempt at this head`;
+}
+
+async function readHistory(
+  ctx: ParkContext,
+  ledger: Ledger | null,
+  reads: DriveReads,
+) {
+  const pr = reads.pull.number;
+  const raw = reads.rawComments;
+  if (ledger !== null)
+    reads.parks = await readParkAnswers(ctx, pr, ledger, raw);
+  reads.keptAnswers = await keptAnswerEntries(ctx, pr, ledger, raw);
 }
 
 /** The `drive` station's answer. */
@@ -718,13 +750,15 @@ export async function readDrive(
       ledger: null,
       ledgerCommentId: null,
       armHold: null,
+      base: undefined,
       row: null,
       records: [],
       presence: null,
     };
   const { doc } = pull;
   const pr = doc.number;
-  const { raw, comments } = await commentsOf(ctx, pr);
+  const reader = { ...ctx, trust: commentTrust(ctx.reading, ctx.address.repo) };
+  const { raw, comments } = await commentsOf(reader, pr);
   const local = await dispatcherReads(
     ctx,
     (r) => isDrive(r.record) && r.record.pr === pr,
@@ -736,6 +770,7 @@ export async function readDrive(
     pull: doc,
     comments,
     snapshot: comments === null ? null : snapshotFrom(comments, ctx.login),
+    rawComments: raw,
     claims:
       raw === null
         ? []
@@ -750,11 +785,13 @@ export async function readDrive(
     row: await localDriveRow(ctx.reading, ctx.checkout, pr, mode),
   };
   const ledger = ledgerOf(reads.snapshot);
-  const read = typeof ledger === "string" ? null : ledger;
-  if (read !== null) reads.parks = await readParkAnswers(ctx, pr, read, raw);
-  reads.keptAnswers = await keptAnswerEntries(ctx, pr, read, raw);
+  const claimAuthorityUnreadable = launchClaimUnverified(reads);
+  const coordination = claimAuthorityUnreadable ? UNVERIFIED_CLAIM : ledger;
+  const read = typeof coordination === "string" ? null : coordination;
+  // Label commands need the lock and ledger. Leave time for worktree identity.
+  if (mode === "diagnose") await readHistory(reader, read, reads);
   const { state, detail } = pull.read
-    ? stateOf(ledger, doc, reads.row)
+    ? stateOf(coordination, doc, reads.row)
     : {
         state: "unknown",
         detail:
@@ -762,9 +799,14 @@ export async function readDrive(
       };
   const presence = await runningPresence(read, doc, ledgerOnly(reads));
   const died = diedOf(presence);
-  const holder = died === null ? holderOf(reads, read, ctx) : "none";
+  const holder = claimAuthorityUnreadable
+    ? unverifiedHolder(reads)
+    : liveHolder(reads, read, ctx, died);
   const armHold =
-    pull.read && doc.state === "OPEN" && ledger === null && holder === "none"
+    pull.read &&
+    doc.state === "OPEN" &&
+    coordination === null &&
+    holder === "none"
       ? unarmedHold(pr, doc.head, reads.records, reads.claims, ctx.host ?? "")
       : null;
   const base = await baseHeadOf(ctx, read, doc);
@@ -796,9 +838,10 @@ export async function readDrive(
     parks: reads.parks,
     pull: { doc, read: pull.read },
     comments,
-    ledger,
+    ledger: coordination,
     ledgerCommentId: reads.snapshot?.canonical?.comment.id ?? null,
     armHold,
+    base,
     row: reads.row,
     records: reads.records,
     presence,
@@ -830,7 +873,7 @@ function shownState(
 }
 
 /** The head of the pull request's base branch, which the classifier reads only for a ledger whose stop a conflict re-drives; noted in the sources. */
-async function baseHeadOf(
+export async function baseHeadOf(
   ctx: AskContext,
   ledger: Ledger | null,
   doc: PullDoc,

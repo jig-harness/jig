@@ -170,7 +170,9 @@ async function revoke(
   if (!revoked.ok) return revoked;
   if (!revoked.value)
     return failed("host-unavailable", "the host is absent or already revoked");
-  console.log("Host revoked.");
+  console.log(
+    "Host revoked. This does not stop its dispatcher: if it still runs, run `jig uninstall dispatch --machine --yes` on that host, or it keeps reading shared budgets uncounted.",
+  );
   return ok(undefined);
 }
 
