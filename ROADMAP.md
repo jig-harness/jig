@@ -293,6 +293,29 @@ agent's. On a machine that does run passes, the two look alike. Merging stays a 
 forge unless the repository opted into
 [delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
 
+### 62. Event-driven reactive remediation
+
+Periodic checks and branch builds can fail without opening a pull request. A
+repository names its watched workflows on its default branch, and the
+[hub](GLOSSARY.md) tracks them through read-only [webhooks](GLOSSARY.md),
+storing run links and never raw logs. The repository's owner host confirms each
+failure on the forge and scrubs every log excerpt before any model or tracker
+reads it, keeping stored evidence only until it expires. It keeps one tracker
+item for each distinct cause, using a
+[cause fingerprint](GLOSSARY.md). A transient runner fault gets at most one
+rerun within a cap, repeated failures mute noisy comments, and a later complete
+pass covering the failing job closes the item.
+
+An enrolled [dispatcher](GLOSSARY.md) host with a free slot claims that item
+and runs a bounded debugging pass. A code regression opens a draft pull request
+with a failing-first test, and a person merges it. An environment or operations
+fault opens no pull request and posts a [framed decision](GLOSSARY.md) with the
+manual steps for a person. A flake records evidence and escalates only past a
+rate cap. An unclear cause stops at the budget and posts its
+[hypothesis ledger](GLOSSARY.md) for a person. Later, the same framing turns
+silent-host health signals into operations cards for a person, with no remote
+host changes.
+
 ### 26. `init`: setting a repository up for Jig
 
 One command in a fresh clone that derives the values the repository already
