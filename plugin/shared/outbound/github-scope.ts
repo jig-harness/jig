@@ -365,16 +365,17 @@ function resolvedRemote(resolved: string): {
   remote: string;
 } {
   let remote = "origin";
+  let repo: string | null = null;
   for (const line of resolved.split("\n")) {
     const match = /^remote\.(.+)\.gh-resolved\s+(\S+)/.exec(line);
     if (match === null) continue;
-    if (match[2] === "base") remote = match[1] ?? remote;
-    else {
-      const named = repoOfName(match[2]);
-      if (named !== null) return { repo: named, remote };
-    }
+    // `git config --get-regexp` lists a key once per layer, lowest
+    // precedence first, and its effective value is the last one: a
+    // checkout's own `gh-resolved` overrides the global layer's.
+    remote = match[1] ?? remote;
+    repo = match[2] === "base" ? null : repoOfName(match[2]);
   }
-  return { repo: null, remote };
+  return { repo, remote };
 }
 
 /**

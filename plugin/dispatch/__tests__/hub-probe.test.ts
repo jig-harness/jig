@@ -20,6 +20,7 @@ import {
   liveHubProbe,
   probeHub,
 } from "../lib/hub-probe.ts";
+import { entryName } from "../lib/linear-scopes.ts";
 import { LOAD_DEFAULTS } from "../lib/load-config.ts";
 import type { MachineConfig } from "../lib/machine-config.ts";
 import { probeMain } from "../probe-command.ts";
@@ -442,11 +443,11 @@ describe("hub change-feed probe timing and fallback", () => {
     expect(other.wakes).toEqual([]);
   });
 
-  it("holds the page when the Linear register dropped an entry, so a queue's checkout is not skipped", async () => {
+  it("holds the page when the Linear register dropped a dispatched checkout's entry, so a queue's checkout is not skipped", async () => {
     // A register that reads with an unreadable entry leaves the queue-to-
     // checkout mapping incomplete: the dropped entry's checkout may be the one
     // the queue names, so the page is held and the next probe reads it again.
-    const dropped = "a1b2c3d4e5f60718.json";
+    const dropped = entryName(API);
     const h = harness({ serveDefaults: { "linear:eng": API } });
     h.hub.read = async (_cursor, holdMs) => {
       h.clock.at += holdMs;
@@ -471,6 +472,35 @@ describe("hub change-feed probe timing and fallback", () => {
     expect((await h.run()).code).toBe(0);
     expect((await h.run()).code).toBe(0);
     expect(h.seen.map(([cursor]) => cursor)).toEqual([null, null, null, "c-3"]);
+  });
+
+  it("acknowledges the page when the register dropped only an entry no dispatched checkout names", async () => {
+    // A corrupt entry for a checkout this machine has since removed can
+    // never be a queue's checkout, so it does not hold the cursor: holding
+    // would re-read the same page on every probe, forever, and the later
+    // changes behind it would never be woken.
+    const h = harness({ serveDefaults: { "linear:eng": API } });
+    h.hub.read = async (_cursor, holdMs) => {
+      h.clock.at += holdMs;
+      return ok({
+        cursor: `c-${h.seen.length}`,
+        changes: [{ queue: "ENG", kinds: ["linear"] }],
+      });
+    };
+    h.hubDeps.linearScopes = () =>
+      ok({
+        v: 1,
+        repositories: {},
+        dropped: [entryName("/home/person/dev/gone")],
+      });
+
+    const first = await h.run();
+    expect(first.code).toBe(0);
+    expect(first.report?.unkept).toBeUndefined();
+    expect(first.report?.paths).toEqual([API]);
+    h.clock.at += 90_000;
+    expect((await h.run()).code).toBe(0);
+    expect(h.seen.map(([cursor]) => cursor)).toEqual([null, "c-1"]);
   });
 
   it("reads a Jira job with the hosts' divided share, which no feed answer covers", async () => {

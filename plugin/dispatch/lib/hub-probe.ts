@@ -23,7 +23,7 @@ import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { originRepoOutcome } from "../../shared/outbound/github-scope.ts";
 import { inProbe } from "../../shared/outbound/probe-share.ts";
 import { stateRoot } from "../receipts.ts";
-import { probeScopes, readLinearScopes } from "./linear-scopes.ts";
+import { entryName, probeScopes, readLinearScopes } from "./linear-scopes.ts";
 import type { MachineConfig, MachineHub } from "./machine-config.ts";
 import { forgeProbeMs, jiraProbeMs, linearProbeMs } from "./probe-config.ts";
 import { readProbeFile, writeProbeFile } from "./probe-file.ts";
@@ -305,11 +305,17 @@ function addQueuePaths(
     queues.has(scope.team.toLowerCase()),
   ))
     for (const path of scope.paths) matches.add(path);
-  // A register that reads but dropped entries is an incomplete mapping:
-  // the checkout a dropped entry reads may be the one the queue names.
-  return register.value.dropped.length === 0
+  // A dropped entry that a dispatched checkout names is an incomplete
+  // mapping: its change may be the one the queue names. One that names no
+  // dispatched checkout cannot be — its file is named by a digest of the
+  // path it was written for, so a register's corrupt file for a checkout
+  // this machine has since removed would otherwise hold the cursor on
+  // every page, forever.
+  const named = new Set([...active].map(entryName));
+  const dropped = register.value.dropped.filter((name) => named.has(name));
+  return dropped.length === 0
     ? undefined
-    : `the Linear scope entries ${register.value.dropped.join(", ")} could not be read, so a queue's checkout could not be matched and the hub cursor was held for the next probe`;
+    : `the Linear scope entries ${dropped.join(", ")} could not be read, so a queue's checkout could not be matched and the hub cursor was held for the next probe`;
 }
 
 /**

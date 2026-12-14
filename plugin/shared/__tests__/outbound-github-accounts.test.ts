@@ -22,6 +22,7 @@ import {
   apiRepo,
   ghRunScope,
   originRepo,
+  originRepoFresh,
   originRepoOutcome,
   repoFlag,
   repoOfName,
@@ -561,6 +562,58 @@ describe("the repository a run addresses", () => {
     expect(originRepoOutcome(fork)).toMatchObject({
       ok: true,
       value: "example-org/one",
+    });
+  });
+
+  it("resolves a duplicated gh-resolved key by Git's precedence, not its first value", async () => {
+    // The global layer and the checkout's own configuration can both name
+    // `gh-resolved`; `git config --get-regexp` lists them lowest precedence
+    // first and `git config --get` answers the last. Taking the first named
+    // repository enrolls, and matches changes for, the repository the
+    // checkout overrode.
+    const home = join(scratch(), "home");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(
+      join(home, ".gitconfig"),
+      '[remote "origin"]\n\tgh-resolved = old-owner/old-repo\n',
+    );
+    const repo = repository("git@github.com:Example-Org/One.git");
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+    ) as Record<string, string>;
+    env.HOME = home;
+    env.XDG_CONFIG_HOME = join(home, ".config");
+    for (const argv of [
+      [
+        "git",
+        "-C",
+        repo,
+        "config",
+        "remote.origin.gh-resolved",
+        "new-owner/new-repo",
+      ],
+    ])
+      expectSpawnExit(
+        Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" }),
+        0,
+        argv.join(" "),
+      );
+    expect(await originRepoFresh(repo, env)).toBe("new-owner/new-repo");
+
+    // A second value in the checkout's own configuration is the last one the
+    // synchronous read resolves too.
+    const later = ["git", "-C", repo, "config", "--add"];
+    expectSpawnExit(
+      Bun.spawnSync([...later, "remote.origin.gh-resolved", "added/owner"], {
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+      0,
+      later.join(" "),
+    );
+    expect(originRepoOutcome(repo)).toMatchObject({
+      ok: true,
+      value: "added/owner",
     });
   });
 
