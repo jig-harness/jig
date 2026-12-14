@@ -11,6 +11,7 @@ import { planArms } from "../scripts/lib/arms.ts";
 import type { Facts } from "../scripts/lib/facts.ts";
 import {
   type ItemInput,
+  issueOf,
   planItem,
   planItems,
   withItemPlans,
@@ -57,6 +58,27 @@ function openItemsFor(plans: ReturnType<typeof planItems>): string[] {
 }
 
 describe("a merged item's plan", () => {
+  test("only a writable manual-operations item can host the steps", () => {
+    const plans = planItems([
+      input({ labels: ["manual-ops"], archived: true }),
+      input({ key: "ENG-13", labels: ["manual-ops"] }),
+    ]);
+    expect(plans).toMatchObject([
+      {
+        key: "ENG-12",
+        stepsHome: "none",
+        fileSteps: false,
+        archivedChecklist: true,
+      },
+      {
+        key: "ENG-13",
+        stepsHome: "item",
+        fileSteps: false,
+        waitsOn: [LIVE_CHECK],
+      },
+    ]);
+  });
+
   test("an unchecked out-of-tree step is filed on its own and the closed item stays done, never reopened", () => {
     const plan = planItem(input());
     expect(plan).toMatchObject({
@@ -307,7 +329,12 @@ describe("followup.ts item", () => {
     const path = join(root, "issue.json");
     writeFileSync(
       path,
-      JSON.stringify({ found: true, identifier: "ENG-12", labels }),
+      JSON.stringify({
+        found: true,
+        identifier: "ENG-12",
+        labels,
+        archivedAt: null,
+      }),
     );
     return path;
   }
@@ -348,4 +375,19 @@ describe("followup.ts item", () => {
     expectSpawnExit(run, 2);
     expect(run.stderr).toContain("no readable label list");
   });
+});
+
+test("accepts adapters without archive status and rejects malformed archive times", () => {
+  expect(issueOf({ identifier: "ENG-12", labels: [] }, "item.json")).toEqual({
+    ok: true,
+    value: { key: "ENG-12", labels: [] },
+  });
+  for (const archivedAt of [true, "unknown", ""]) {
+    const read = issueOf(
+      { identifier: "ENG-12", labels: [], archivedAt },
+      "item.json",
+    );
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.failure.reason).toContain("ENG-12.archivedAt");
+  }
 });

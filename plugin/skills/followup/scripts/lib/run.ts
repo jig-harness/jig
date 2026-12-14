@@ -20,6 +20,7 @@ import { currentIso } from "../../../../shared/time.ts";
 import { type ArmPlan, repoArmOf } from "./arms.ts";
 import type { Facts } from "./facts.ts";
 import type { ItemPlan } from "./item-status.ts";
+import type { ArchiveReferenceFailure } from "./item-status.ts";
 
 /** The verdicts, the same list a repository arm's check command prints from. */
 export const VERDICTS = FOLLOWUP_VERDICTS;
@@ -52,6 +53,10 @@ export interface RunFile {
   marker: number | null;
   /** Where each merged item ends, as `item` planned it; absent until it has. */
   items?: Partial<Record<string, ItemPlan>>;
+  /** Read-only contributions found by the latest references check. */
+  archivedReferences?: string[];
+  /** Contributions whose latest archive-status read failed. */
+  archiveReferenceFailures?: ArchiveReferenceFailure[];
 }
 
 /** The folder the ledgers live in, under the repository's scratch space. */
@@ -227,16 +232,23 @@ export function recordVerdict(
   // returned; it never replaces them.
   const kept =
     by === "agent" && check !== undefined ? (previous?.items ?? []) : [];
-  const named = [...new Set([...kept, ...items].map((i) => i.trim()))].filter(
-    (i) => i !== "",
-  );
+  const archived = id === "tracker" ? (run.archivedReferences ?? []) : [];
+  const named = [
+    ...new Set([...kept, ...items, ...archived].map((i) => i.trim())),
+  ].filter((i) => i !== "");
   return ok({
     ...run,
     verdicts: {
       ...run.verdicts,
       [id]: {
         verdict,
-        evidence: text,
+        evidence: [
+          text,
+          ...archived.map(
+            (key) =>
+              `${key} is archived (read-only), so no reference comment was posted.`,
+          ),
+        ].join(" "),
         items: named,
         at: currentIso(),
         by,

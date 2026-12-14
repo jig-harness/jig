@@ -168,6 +168,7 @@ export class FakeLinear {
       description: issue.description,
       url: `https://linear.example/eng/issue/${issue.identifier}`,
       updatedAt: "2026-01-02T00:00:00.000Z",
+      archivedAt: null,
       priority: issue.priority,
       state: (({ name, type }) => ({ name, type }))(this.stateOf(issue)),
       labels: this.labelConn(issue),

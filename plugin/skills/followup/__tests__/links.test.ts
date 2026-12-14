@@ -4,7 +4,7 @@ import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
 import { issueKeysOf } from "../../do-item/scripts/lib/tracker/keys.ts";
 import * as facts from "../scripts/lib/facts.ts";
 import * as itemStatus from "../scripts/lib/item-status.ts";
-import type { RunFile } from "../scripts/lib/run.ts";
+import { recordVerdict, type RunFile } from "../scripts/lib/run.ts";
 import { settle } from "../scripts/lib/settle.ts";
 import { factsOf } from "./helpers.ts";
 
@@ -76,6 +76,126 @@ describe("only a closing link moves an item the merge names", () => {
     });
     expect(referenced?.comment).toContain(MERGE);
     expect(referenced?.comment).toContain("#7");
+  });
+
+  test("an archived Linear reference settles with evidence and no comment", async () => {
+    const read = facts.itemOf(
+      linear(),
+      "References ABC-123 and ABC-124",
+      BRANCH,
+    );
+    const merged = mergeFacts(read);
+    const archived = await itemStatus.archivedReferences(
+      merged,
+      async (key) => ({
+        archivedAt: key === "ABC-123" ? "2026-01-15T00:00:00Z" : null,
+      }),
+    );
+    expect(archived).toEqual({ archived: ["ABC-123"], failures: [] });
+    const refs = itemStatus.referencedItems(
+      merged,
+      archived.archived,
+      archived.failures,
+    );
+    expect(refs[0]).toMatchObject({
+      key: "ABC-123",
+      comment: null,
+      marker: null,
+    });
+    expect(refs[1]?.comment).toContain(MERGE);
+    const recorded = recordVerdict(
+      {
+        schema: 1,
+        pr: merged.pr,
+        startedAt: "2026-12-09T00:00:00.000Z",
+        facts: merged,
+        arms: { apply: ["tracker"], skipped: [] },
+        verdicts: {},
+        marker: 1,
+        archivedReferences: archived.archived,
+      },
+      "tracker",
+      "owed",
+      "Commented on ABC-124",
+      ["ABC-124"],
+    );
+    expect(recorded.ok).toBe(true);
+    if (!recorded.ok) return;
+    const settled = settle(recorded.value);
+    expect(settled.ok && settled.value.ending).toBe("done");
+    expect(settled.ok && settled.value.referenced).toEqual(refs);
+    expect(settled.ok && settled.value.rows[0]?.evidence).toContain(
+      "ABC-123 is archived",
+    );
+    expect(settled.ok && settled.value.rows[0]?.items).toContain("ABC-123");
+  });
+
+  test("checks every merged contribution and preserves each unread status", async () => {
+    const merged = mergeFacts(
+      facts.itemOf(
+        linear(),
+        "Closes ABC-123. References ABC-124 and ABC-125",
+        BRANCH,
+      ),
+    );
+    const calls: string[] = [];
+    const lookup = async (key: string) => {
+      calls.push(key);
+      return key === "ABC-124" ? null : { archivedAt: "2026-01-15" };
+    };
+    await itemStatus.archivedReferences({ ...merged, mode: "preview" }, lookup);
+    await expect(
+      itemStatus.archivedReferences(merged, lookup),
+    ).rejects.toMatchObject({
+      code: "not-found",
+      check: {
+        archived: ["ABC-125"],
+        failures: [
+          {
+            key: "ABC-124",
+            code: "not-found",
+            reason: "Issue ABC-124 not found",
+          },
+        ],
+      },
+    });
+    expect(calls).toEqual(["ABC-124", "ABC-125"]);
+  });
+
+  test("records an unclassified lookup throw and continues the scan", async () => {
+    const merged = mergeFacts(
+      facts.itemOf(
+        linear(),
+        "Closes ABC-123. References ABC-124 and ABC-125",
+        BRANCH,
+      ),
+    );
+    const calls: string[] = [];
+    const lookup = async (key: string) => {
+      calls.push(key);
+      if (key === "ABC-124") {
+        const error = new Error("lookup timed out");
+        error.name = "TimeoutError";
+        throw error;
+      }
+      return { archivedAt: "2026-01-15" };
+    };
+    await expect(
+      itemStatus.archivedReferences(merged, lookup),
+    ).rejects.toMatchObject({
+      code: "unreachable",
+      check: {
+        archived: ["ABC-125"],
+        failures: [
+          {
+            key: "ABC-124",
+            code: "unreachable",
+            reason: "lookup timed out",
+          },
+        ],
+      },
+    });
+    expect(calls).toEqual(["ABC-124", "ABC-125"]);
   });
 
   test("the same branch with a closing keyword still plans the post-merge state", () => {
