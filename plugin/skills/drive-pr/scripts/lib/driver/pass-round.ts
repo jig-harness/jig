@@ -268,6 +268,22 @@ export async function runRoundPass(
     prepared.env ?? options.env ?? process.env,
     options.cwd ?? process.cwd(),
   );
+  if (!guardShims.ok) {
+    // Fail closed: a guarded POSIX pass whose process-boundary shims cannot
+    // be installed is never spawned with the guard silently disarmed — no
+    // signal says whether the pass's runtime armed a pre-tool hook.
+    return {
+      code: 2,
+      stdout: "",
+      stderr: `drive pass guard: refusing to spawn the pass — ${guardShims.reason}\n`,
+      stderrTail: "",
+      timedOut: false,
+      spawnFailed: true,
+      bufferExceeded: false,
+      providerWall: null,
+      permissionRequest: null,
+    };
+  }
   let result: RunResult;
   try {
     result = await runObservedPass(passArgv, {

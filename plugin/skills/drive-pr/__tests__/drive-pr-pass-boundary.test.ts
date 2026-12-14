@@ -9,10 +9,12 @@ import {
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
+import { PASS_GUARD_ENV } from "../../../shared/drive-pass-guard.ts";
 import {
   spawnSync,
   withoutLeakyGitEnv,
 } from "../../../shared/guarded-git-spawn.ts";
+import { runRoundPass } from "../scripts/lib/driver/pass-round.ts";
 import {
   makeScratchRepo,
   SCRIPTS,
@@ -224,9 +226,12 @@ exit 1
     expect(gitOut(repo.remote, "rev-parse", "refs/heads/main")).toBe(repo.head);
   }, 120_000);
 
-  it("allows start-merge.ts inside a guarded pass while refusing raw git merge, and leaves a person's session unaffected", async () => {
+  it("allows start-merge.ts inside a guarded pass only for the pull request's verified base, while refusing raw git merge, and leaves a person's session unaffected", async () => {
     const repo = repoWithRemote("start-merge-allowed");
-    gitOut(repo.dir, "push", "-q", "origin", "side:refs/heads/side");
+    // The fixture's pull request 999 is based on `develop`, so the exempt
+    // entry point is exercised through that verified base; `side` stays a
+    // caller-chosen branch it must refuse.
+    gitOut(repo.dir, "push", "-q", "origin", "side:refs/heads/develop");
     gitOut(repo.dir, "fetch", "-q", "origin");
     const { dir, stateDir } = writeFixture(
       { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }], head: repo.head },
@@ -243,10 +248,12 @@ exit 1
     const probeLog = join(tmpRoot, "start-merge-probe.log");
     const passBody = `
 : pass for 999
-git merge origin/side 2>"$PROBE_LOG.raw"
+git merge origin/develop 2>"$PROBE_LOG.raw"
 printf 'raw_merge=%s\\n' "$?" >> "$PROBE_LOG"
-bun '${startMergeScript}' --base side --remote origin --pr 999 2>"$PROBE_LOG.start"
+bun '${startMergeScript}' --base develop --remote origin --pr 999 2>"$PROBE_LOG.start"
 printf 'start_merge=%s\\n' "$?" >> "$PROBE_LOG"
+bun '${startMergeScript}' --base side --remote origin --pr 999 2>"$PROBE_LOG.noverify"
+printf 'unverified_merge=%s\\n' "$?" >> "$PROBE_LOG"
 exit 1
 `;
     const r = await runDriveIn(
@@ -262,8 +269,14 @@ exit 1
     expect(readFileSync(`${probeLog}.raw`, "utf8")).toContain(
       "refusing direct git merge",
     );
+    // The exempt entry point merges the verifier's own base branch only.
     expect(log).toContain("start_merge=0");
     expect(existsSync(join(repo.dir, "side.txt"))).toBe(true);
+    expect(log).toContain("unverified_merge=3");
+    expect(readFileSync(`${probeLog}.noverify`, "utf8")).not.toBe("");
+    expect(readFileSync(`${probeLog}.noverify`, "utf8")).toContain(
+      "--base side is not #999's base branch (develop)",
+    );
 
     // A person's own session outside drive.ts can push normally.
     const personPush = spawnSync("git", ["push", "-q", "origin", "HEAD:main"], {
@@ -277,4 +290,36 @@ exit 1
       "person git push",
     );
   }, 120_000);
+
+  it("refuses to spawn a guarded pass whose process-boundary shims cannot be installed", async () => {
+    const marker = join(tmpRoot, "spawn-refused-marker.txt");
+    // The install resolves its temp root (and its shim directory) from the
+    // process's TMPDIR, so the test points that at a missing directory the
+    // same way an unwritable or absent temp directory would look on a host.
+    const previous = process.env.TMPDIR;
+    process.env.TMPDIR = join(tmpRoot, "missing-tmpdir");
+    try {
+      const result = await runRoundPass(
+        [
+          process.execPath,
+          "-e",
+          `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "spawned");`,
+          "a pass prompt for 999",
+        ],
+        { pr: "999", round: 1, session: null },
+        { env: { ...process.env, [PASS_GUARD_ENV]: "1" }, timeoutSec: 60 },
+      );
+      expect(result.code).toBe(2);
+      expect(result.spawnFailed).toBe(true);
+      expect(result.stderr).toContain("refusing to spawn the pass");
+      expect(result.stderr).toContain(
+        "a pass cannot run with the process-boundary guard disarmed",
+      );
+      // Nothing ran: the refusal preceded any spawn.
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previous;
+    }
+  }, 60_000);
 });

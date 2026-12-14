@@ -18,19 +18,26 @@
  * merge commit keeps. Otherwise it runs git's own merge, as
  * `git merge <remote>/<base>` would. Either way conflicts are written with a
  * base section (`merge.conflictStyle=zdiff3`). A forge that cannot be read
- * leaves git's own merge, and the report says why.
+ * leaves git's own merge, and the report says why — inside a guarded drive
+ * pass, however, that answer also refuses the merge: this script's merge is
+ * the pass guard's exempt entry point, so it runs only for a pull request's
+ * forge-verified base branch, never a caller-chosen one.
  *
  * Exit codes: 0 merged and committed; 9 stopped on conflicts, the merge left
  * open for resolution; 3 refused before touching anything (an operation
- * already open, staged changes, or local changes git would overwrite); 1 a
- * step failed (the report names it); 2 usage, or not inside a git work tree.
- * `--json` prints the report on stdout; the prose goes to stderr either way.
+ * already open, staged changes, local changes git would overwrite, or a
+ * guarded pass whose `--base` the forge does not confirm as the pull
+ * request's base); 1 a step failed (the report names it); 2 usage, or not
+ * inside a git work tree. `--json` prints the report on stdout; the prose
+ * goes to stderr either way.
  */
 import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { readRemoteName } from "../../../shared/consumer.ts";
-import { withoutPassGuardShim } from "../../../shared/drive-pass-shim.ts";
+import { PASS_GUARD_ENV } from "../../../shared/drive-pass-guard.ts";
+import { realBinaryForAuthorizedCall } from "../../../shared/drive-pass-shim.ts";
+import { isRecord, isString, valueAt } from "../../../shared/guards.ts";
 import { resolvePr } from "../../drive-pr/scripts/lib/proc.ts";
 import {
   askForge,
@@ -191,6 +198,45 @@ function preparedMessage(
 /** Longest a merge or its commit may run, as the documented command deadline. */
 const MERGE_TIMEOUT_MS = 3600 * 1000;
 
+/**
+ * The real git binary this script's own merge invokes by absolute path inside
+ * a guarded drive pass: that one call bypasses the pass-guard `PATH` shims
+ * while its hooks (and what they launch) keep resolving `git` through them.
+ * Falls back to plain `git`, as a person's unguarded session uses it.
+ */
+function authorizedMergeProgram(): string {
+  return realBinaryForAuthorizedCall("git", process.env) ?? "git";
+}
+
+/**
+ * Why the guarded-pass exemption this script's merge carries is refused, or
+ * null when it may run. The pass guard refuses a pass's direct merges; this
+ * script's own merge is exempt, so the exemption must be bound to a pull
+ * request's verified base: a caller-chosen `--base` (and a forge that cannot
+ * say which base the pull request targets) is refused rather than merged
+ * through the exempt path. Outside a guarded pass nothing changes: a person
+ * runs this script directly, and their merges were never refused.
+ */
+async function refusedAuthorizedBase(
+  input: StartMergeInput,
+): Promise<string | null> {
+  if (process.env[PASS_GUARD_ENV] !== "1") return null;
+  if (input.pr === null)
+    return "no pull request was named, and none could be read for this branch, so its base branch cannot be verified";
+  const answer = await input.ask("retarget", { number: input.pr });
+  if (!answer.ok)
+    return `the forge could not verify #${input.pr}'s base branch (${answer.failure.reason}), so the merge is refused rather than run unverified`;
+  const shape = valueAt(answer.value, "data", "repository", "pullRequest");
+  if (!isRecord(shape))
+    return `the forge's answer names no pull request #${input.pr}, so its base branch cannot be verified`;
+  const baseRefName = shape.baseRefName;
+  if (!isString(baseRefName) || baseRefName === "")
+    return `the forge's answer for #${input.pr} names no base branch, so the merge is refused rather than run unverified`;
+  if (baseRefName !== input.base)
+    return `--base ${input.base} is not #${input.pr}'s base branch (${baseRefName}); this script merges only the pull request's verified base`;
+  return null;
+}
+
 /** Run git's own merge of `ref`. */
 function gitMerge(
   root: string,
@@ -204,8 +250,9 @@ function gitMerge(
     root,
     ["-c", "merge.conflictStyle=zdiff3", "merge", "--no-edit", ref],
     undefined,
-    withoutPassGuardShim({ ...process.env, GIT_MERGE_AUTOEDIT: "no" }),
+    { ...process.env, GIT_MERGE_AUTOEDIT: "no" },
     MERGE_TIMEOUT_MS,
+    authorizedMergeProgram(),
   );
   const fields = { head, theirs, detection, earlierBase: landing };
   if (r.timedOut)
@@ -343,6 +390,8 @@ export async function startMerge(
   input: StartMergeInput,
 ): Promise<StartMergeReport> {
   const { root, remote, base } = input;
+  const refusal = await refusedAuthorizedBase(input);
+  if (refusal !== null) return report({ outcome: "refused", reason: refusal });
   const ref = `${remote}/${base}`;
   const open = openOperation(root);
   if (open !== null)

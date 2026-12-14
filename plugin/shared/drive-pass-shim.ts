@@ -10,11 +10,16 @@
  * Each shim forwards non-guarded invocations directly on a shell fast path
  * and invokes this module only when argv carries a guarded git or forge
  * subcommand, reusing `refusalForArgv` from `drive-pass-guard.ts`.
- * `guarded-push.ts` and `start-merge.ts` strip the shim directory from
- * `PATH` via `withoutPassGuardShim` for their own authorized `git` calls;
- * a `base-sync.ts` base merge reaches that same stripped merge through
- * `prepared-merge.ts`, which calls `start-merge.ts`. A person's own session
- * never receives a shim directory.
+ * `guarded-push.ts` and `start-merge.ts` make their own authorized `git`
+ * calls by invoking the real binary `realBinaryForAuthorizedCall` resolves —
+ * absolutely, so that one call bypasses the shims while its hooks and
+ * helpers still resolve `git` through them; a `base-sync.ts` base merge
+ * reaches that same merge through `prepared-merge.ts`, which calls
+ * `start-merge.ts`. A person's own session never receives a shim directory.
+ *
+ * Installing the shims is load-bearing: `installPassGuardShims` refuses
+ * rather than degrades, and `runRoundPass` does not spawn the pass without
+ * them.
  *
  * Native Windows is skipped here: batch `.cmd` wrappers cannot forward
  * multiline arguments safely and `windows-command.ts` refuses them.
@@ -41,10 +46,16 @@ import { isRecord } from "./guards.ts";
 export const PASS_GUARD_SHIM_DIR_ENV = "JIG_DRIVE_PASS_SHIM_DIR";
 
 const GUARDED_TOOLS = [
-  { name: "git", trigger: "push|merge|pull|alias.*" },
+  {
+    name: "git",
+    trigger: "push|merge|pull|alias.*|-calias.*|--config-env=alias.*",
+  },
   { name: "gh", trigger: "merge|api" },
   { name: "glab", trigger: "merge" },
-  { name: "hub", trigger: "push|merge|pull|alias.*" },
+  {
+    name: "hub",
+    trigger: "push|merge|pull|alias.*|-calias.*|--config-env=alias.*",
+  },
 ] as const;
 
 type GuardedTool = (typeof GUARDED_TOOLS)[number]["name"];
@@ -54,13 +65,28 @@ interface ShimConfig {
   drivenCommonDir: string | null;
   drivenWorktree: string | null;
   drivenRemotes: string[];
+  /**
+   * The OS temporary directory as the install-time process resolves it: the
+   * only root a positively identified scratch repository may live in.
+   */
+  tempRoot: string | null;
 }
 
-export interface InstalledPassGuardShims {
-  env: Record<string, string | undefined>;
-  shimDir: string | null;
-  cleanup: () => void;
-}
+/**
+ * The pass-guard shims the caller may spawn a pass with, or why none can be:
+ * a guarded POSIX pass that cannot install the `PATH` shims is never spawned
+ * with the boundary silently disabled — `runRoundPass` fails the round with
+ * the reason instead (`ok: false`). The non-guarded and native-Windows no-op
+ * results (`shimDir: null`) are unchanged: there the guard never arms.
+ */
+export type InstalledPassGuardShims =
+  | {
+      ok: true;
+      env: Record<string, string | undefined>;
+      shimDir: string | null;
+      cleanup: () => void;
+    }
+  | { ok: false; reason: string };
 
 const GIT_PREFIX_OPTIONS_WITH_VALUE = new Set([
   "-C",
@@ -77,11 +103,15 @@ const GIT_PUSH_OPTIONS_WITH_VALUE = new Set([
   "--push-option",
   "--receive-pack",
   "--exec",
-  "--signed",
-  "--force-with-lease",
-  "--recurse-submodules",
-  "--negotiation-tip",
 ]);
+
+// `--force-with-lease`, `--signed`, `--recurse-submodules` and
+// `--negotiation-tip` take an OPTIONAL value, and only one ATTACHED with `=`;
+// written detached (`--force-with-lease <ref>`) the next argument is a refspec
+// or a destination, never the option's value, so consuming it as one would let
+// a push destination past `parsePushTargets` by mistaking it for an option
+// value. Their attached spellings are single arguments either way, which the
+// one-step default below already handles.
 
 function pathEnvKey(env: Record<string, string | undefined>): string {
   for (const key of Object.keys(env)) {
@@ -118,24 +148,23 @@ function stripDirFromPath(pathValue: string, dirToRemove: string): string {
 }
 
 /**
- * Return a copy of `env` without the pass-guard shim directory on `PATH`.
- * Used by `guarded-push.ts` and `start-merge.ts` for their own authorized
- * `git push` / `git merge` calls, and so by a `base-sync.ts` base merge
- * through `prepared-merge.ts`'s call into `start-merge.ts`.
+ * The absolute path of the real `name` binary for an authorized pass-side
+ * git call (`guarded-push.ts`'s push, `start-merge.ts`'s base merge).
+ * Invoking the real binary by absolute path exempts exactly ONE invocation
+ * from the `PATH` shims — the shim directory stays on the child's `PATH`, so
+ * everything the authorized git itself launches (a pre-push or merge hook, a
+ * credential helper, anything they spawn) still resolves `git` through the
+ * shims and stays refused. Null when no shim directory is active or no real
+ * binary is on `PATH`; the caller falls back to plain `name` there, exactly
+ * as a person's session does (it carries no shim directory).
  */
-export function withoutPassGuardShim(
+export function realBinaryForAuthorizedCall(
+  name: string,
   env: Record<string, string | undefined>,
-): Record<string, string | undefined> {
+): string | null {
   const shimDir = env[PASS_GUARD_SHIM_DIR_ENV];
-  if (typeof shimDir !== "string" || shimDir === "") return { ...env };
-  const next: Record<string, string | undefined> = { ...env };
-  delete next[PASS_GUARD_SHIM_DIR_ENV];
-  const key = pathEnvKey(next);
-  const current = next[key];
-  if (typeof current === "string") {
-    next[key] = stripDirFromPath(current, shimDir);
-  }
-  return next;
+  if (typeof shimDir !== "string" || shimDir === "") return null;
+  return findRealBinary(name, env, shimDir);
 }
 
 function shellQuote(value: string): string {
@@ -334,7 +363,14 @@ function writeShimDirectory(
     const realGit = findRealBinary("git", baseEnv, existingShimDir);
     const worktree = baseEnv.DRIVE_PR_WORKTREE || cwd;
     const repoInfo = readDrivenRepoInfo(realGit, worktree, baseEnv);
-    const config: ShimConfig = { shimDir, ...repoInfo };
+    // The temp root is resolved from the INSTALL-TIME environment — which
+    // the pass cannot rewrite without also rewriting the shim's own config.
+    const envTempDir = baseEnv.TMPDIR ?? "";
+    const config: ShimConfig = {
+      shimDir,
+      tempRoot: safeRealpath(envTempDir === "" ? tmpdir() : envTempDir),
+      ...repoInfo,
+    };
     writeFileSync(configPath, `${JSON.stringify(config)}\n`, "utf8");
 
     for (const { name, trigger } of GUARDED_TOOLS) {
@@ -370,29 +406,29 @@ function writeShimDirectory(
  * Create a per-pass POSIX `PATH` shim directory guarding `git`, `gh`, `glab`,
  * and `hub` for any pass spawned with `JIG_DRIVE_PASS_GUARD=1`.
  *
- * Returns a no-op outside guarded drive passes and on native Windows. When
- * the shims cannot be installed — a runtime path the shim script cannot
- * embed, or a filesystem failure — the pass still runs with the shims
- * disabled and the reason is written to stderr; the pre-tool hook, where
- * the runtime loads one, stays armed either way.
+ * Returns the no-op result outside guarded drive passes and on native
+ * Windows. When the shims cannot be installed — a runtime path the shim
+ * script cannot embed, or a filesystem failure — the result is a refusal
+ * (`ok: false` with the reason) and `runRoundPass` refuses to spawn the pass
+ * rather than start it with the guard disarmed: no signal says whether the
+ * pass's runtime armed a pre-tool hook, so a silent disarm cannot fall back
+ * to one.
  */
 export function installPassGuardShims(
   baseEnv: Record<string, string | undefined>,
   cwd: string,
 ): InstalledPassGuardShims {
   if (process.platform === "win32" || baseEnv[PASS_GUARD_ENV] !== "1") {
-    return { env: baseEnv, shimDir: null, cleanup: noop };
+    return { ok: true, env: baseEnv, shimDir: null, cleanup: noop };
   }
-  const degrade = (reason: string): InstalledPassGuardShims => {
-    process.stderr.write(
-      `drive pass guard: ${reason}; the pass runs with the process-boundary PATH shims disabled\n`,
-    );
-    return { env: baseEnv, shimDir: null, cleanup: noop };
-  };
+  const refuse = (detail: string): InstalledPassGuardShims => ({
+    ok: false,
+    reason: `${detail}; a pass cannot run with the process-boundary guard disarmed`,
+  });
   const bunPath = process.execPath;
   const shimEntrypoint = resolve(import.meta.filename);
   if (/[\r\n\0]/.test(bunPath) || /[\r\n\0]/.test(shimEntrypoint)) {
-    return degrade(
+    return refuse(
       "the runtime path cannot be embedded in a shim script (it contains a newline or NUL byte)",
     );
   }
@@ -408,14 +444,14 @@ export function installPassGuardShims(
     );
   } catch (error) {
     // writeShimDirectory removed its own partial directory, so nothing leaks:
-    // degrade to the unshimmed environment, with the reason told.
+    // refuse to arm the pass, with the reason told.
     swallow(error, "installing the pass-guard shims failed");
     const message = error instanceof Error ? error.message : String(error);
-    return degrade(`installing the PATH shims failed (${message})`);
+    return refuse(`installing the PATH shims failed (${message})`);
   }
 
-  // Every installation failure returned through degrade(), so the directory
-  // exists from here on; a const so the cleanup closure sees a string.
+  // Every installation failure returned refuse(), so the directory exists
+  // from here on; a const so the cleanup closure sees a string.
   const installedDir: string = shimDir;
 
   const key = pathEnvKey(baseEnv);
@@ -441,6 +477,7 @@ export function installPassGuardShims(
   };
 
   return {
+    ok: true,
     env: {
       ...baseEnv,
       [key]: nextPath,
@@ -491,28 +528,25 @@ function stepPushOption(
   subArgs: string[],
   index: number,
   explicit: string[],
-): { nextIndex: number; allRemotes: boolean } {
+): number {
   const arg = subArgs[index] ?? "";
-  if (arg === "--all" || arg === "--mirror") {
-    return { nextIndex: index + 1, allRemotes: true };
-  }
   if (arg.startsWith("--repo=")) {
     explicit.push(arg.slice("--repo=".length));
-    return { nextIndex: index + 1, allRemotes: false };
+    return index + 1;
   }
   if (arg === "--repo" && index + 1 < subArgs.length) {
     explicit.push(subArgs[index + 1] ?? "");
-    return { nextIndex: index + 2, allRemotes: false };
+    return index + 2;
   }
-  const step = GIT_PUSH_OPTIONS_WITH_VALUE.has(arg) ? 2 : 1;
-  return { nextIndex: index + step, allRemotes: false };
+  return index + (GIT_PUSH_OPTIONS_WITH_VALUE.has(arg) ? 2 : 1);
 }
 
+/** The destinations `git push` names: `--all` and `--mirror` select refs,
+ * never remotes, so the first positional is the destination even beside
+ * them; without one, git pushes to the default remote. */
 function parsePushTargets(subArgs: string[]): {
-  allRemotes: boolean;
   explicit: string[];
 } {
-  let allRemotes = false;
   const explicit: string[] = [];
   let sawFirstPositional = false;
   let afterDoubleDash = false;
@@ -524,9 +558,7 @@ function parsePushTargets(subArgs: string[]): {
       continue;
     }
     if (!afterDoubleDash && arg.startsWith("-")) {
-      const step = stepPushOption(subArgs, i, explicit);
-      allRemotes ||= step.allRemotes;
-      i = step.nextIndex;
+      i = stepPushOption(subArgs, i, explicit);
       continue;
     }
     if (!sawFirstPositional) {
@@ -535,7 +567,7 @@ function parsePushTargets(subArgs: string[]): {
     }
     i++;
   }
-  return { allRemotes, explicit };
+  return { explicit };
 }
 
 function remotePushUrls(
@@ -552,6 +584,9 @@ function remotePushUrls(
   return result.ok ? nonEmptyLines(result.stdout) : null;
 }
 
+/** Every push URL of every configured remote — without a positional, git
+ * pushes to the default remote, so every remote's push URLs are checked: a
+ * conservative superset of a name git could resolve another way. */
 function allRemotePushUrls(
   realGit: string,
   prefixArgs: string[],
@@ -574,20 +609,112 @@ function allRemotePushUrls(
   return urls.length > 0 ? urls : null;
 }
 
+/** One `url.<base>.insteadOf` (or pushInsteadOf) rewrite, as git config lists it. */
+interface UrlRewrite {
+  /** The `<base>` git substitutes for a matched prefix. */
+  replacement: string;
+  /** The prefix the candidate destination must start with. */
+  prefix: string;
+  /** True for `pushInsteadOf`, which outranks `insteadOf` while pushing. */
+  push: boolean;
+}
+
+function urlRewrites(realGit: string, prefixArgs: string[]): UrlRewrite[] {
+  const result = runGitProbe(
+    realGit,
+    [
+      ...prefixArgs,
+      "config",
+      "--null",
+      // POSIX ERE, and git downcases the variable name: match either case.
+      "--get-regexp",
+      "^url\\..*\\.([pP]ush)?[iI]nstead[oO]f$",
+    ],
+    process.cwd(),
+    process.env,
+  );
+  if (!result.ok) return [];
+  const rewrites: UrlRewrite[] = [];
+  // `git config --null` writes one `key\nvalue\0` record per match; a key's
+  // value may repeat, and each value is its own rewrite. The section and
+  // the variable name are case-folded by git; the subsection — the `<base>`
+  // URL — keeps its case.
+  for (const record of result.stdout.split("\0")) {
+    if (record === "") continue;
+    const newline = record.indexOf("\n");
+    if (newline < 0) continue;
+    const key = record.slice(0, newline);
+    const folded = key.toLowerCase();
+    const pushSuffix = ".pushinsteadof";
+    const suffix = folded.endsWith(pushSuffix)
+      ? ".pushinsteadof"
+      : folded.endsWith(".insteadof")
+        ? ".insteadof"
+        : null;
+    if (suffix === null || !folded.startsWith("url.")) continue;
+    rewrites.push({
+      replacement: key.slice("url.".length, key.length - suffix.length),
+      prefix: record.slice(newline + 1),
+      push: suffix === ".pushinsteadof",
+    });
+  }
+  return rewrites;
+}
+
+/**
+ * The destination git actually writes to for an explicit URL or path: the
+ * longest matching `url.*.pushInsteadOf` prefix — or, when none matches, the
+ * longest `insteadOf` one — replaced by its base, exactly as `git
+ * remote get-url` expands a named remote. A local-looking spelling that a
+ * rewrite turns into a network URL is therefore checked as what it is.
+ */
+function applyUrlRewrites(rewrites: UrlRewrite[], target: string): string {
+  let winner: UrlRewrite | null = null;
+  for (const rewrite of rewrites) {
+    if (!target.startsWith(rewrite.prefix)) continue;
+    if (
+      winner === null ||
+      (rewrite.push && !winner.push) ||
+      (rewrite.push === winner.push &&
+        rewrite.prefix.length > winner.prefix.length)
+    ) {
+      winner = rewrite;
+    }
+  }
+  return winner === null
+    ? target
+    : winner.replacement + target.slice(winner.prefix.length);
+}
+
 function resolvePushUrls(
   realGit: string,
   prefixArgs: string[],
   subArgs: string[],
 ): string[] | null {
-  const { allRemotes, explicit } = parsePushTargets(subArgs);
-  if (allRemotes || explicit.length === 0) {
-    return allRemotePushUrls(realGit, prefixArgs);
-  }
+  const { explicit } = parsePushTargets(subArgs);
+  if (explicit.length === 0) return allRemotePushUrls(realGit, prefixArgs);
+  const rewrites = urlRewrites(realGit, prefixArgs);
   const urls = explicit.flatMap((target) => {
     const resolved = remotePushUrls(realGit, prefixArgs, target);
-    return resolved?.length ? resolved : [target];
+    if (resolved?.length) return resolved;
+    // Not a named remote: the target is an explicit URL or path, whose
+    // spelling git itself rewrites before sending — approve the rewritten
+    // destination, never its unreadable local spelling.
+    return [applyUrlRewrites(rewrites, target)];
   });
   return urls.length > 0 ? urls : null;
+}
+
+/** A positively identified scratch location: rooted inside the temp
+ * directory the install-time process resolved, where a pass's own test
+ * fixtures live and a person's real checkouts do not. Anything else —
+ * another real checkout, a bare repo elsewhere — is not scratch, whatever
+ * it is called. */
+function isWithinTempRoot(path: string, config: ShimConfig): boolean {
+  if (config.tempRoot === null) return false;
+  const resolved = normalizePathEntry(path);
+  const root = normalizePathEntry(config.tempRoot);
+  return resolved === root || resolved.startsWith(`${root}/`);
 }
 
 function isSafeScratchDestination(
@@ -597,6 +724,9 @@ function isSafeScratchDestination(
 ): boolean {
   const localPath = localPathFromUrl(url, effectiveCwd);
   if (localPath === null || config.drivenCommonDir === null) return false;
+  // Only a positively identified scratch destination may be written: a
+  // local-looking path outside the temp root is some other repository.
+  if (!isWithinTempRoot(localPath, config)) return false;
   if (isSameOrNested(localPath, config.drivenCommonDir)) return false;
   if (
     config.drivenWorktree !== null &&
@@ -625,9 +755,10 @@ function resolveTargetCommonDir(
 }
 
 /**
- * Permit `git merge` and local-only `git push` inside an isolated scratch
- * repository (such as a unit test's temporary repo) that is neither the
- * driven repository nor pushing to a network or driven-repository remote.
+ * Permit `git merge` and local-only `git push` inside a positively
+ * identified scratch repository (such as a unit test's temporary repo,
+ * rooted inside the OS temp directory) that is neither the driven
+ * repository nor pushing to a network or driven-repository remote.
  */
 function isIsolatedScratchGitOp(
   realGit: string,
@@ -648,6 +779,10 @@ function isIsolatedScratchGitOp(
   ) {
     return false;
   }
+  // Not every other repository is scratch: only one rooted inside the OS
+  // temp directory is, so a pass cannot merge into or pull from some other
+  // real checkout by pointing git at it.
+  if (!isWithinTempRoot(targetCommonDir, config)) return false;
   if (subcommand === "merge" || subcommand === "pull") return true;
   if (subcommand !== "push") return false;
   const urls = resolvePushUrls(realGit, prefixArgs, subArgs);
@@ -668,7 +803,8 @@ function readConfig(path: string): ShimConfig | null {
       (parsed.drivenWorktree !== null &&
         typeof parsed.drivenWorktree !== "string") ||
       !Array.isArray(parsed.drivenRemotes) ||
-      !parsed.drivenRemotes.every((item) => typeof item === "string")
+      !parsed.drivenRemotes.every((item) => typeof item === "string") ||
+      (parsed.tempRoot !== null && typeof parsed.tempRoot !== "string")
     ) {
       return null;
     }
@@ -677,6 +813,7 @@ function readConfig(path: string): ShimConfig | null {
       drivenCommonDir: parsed.drivenCommonDir,
       drivenWorktree: parsed.drivenWorktree,
       drivenRemotes: parsed.drivenRemotes,
+      tempRoot: parsed.tempRoot,
     };
   } catch (error) {
     swallow(error, "the pass-guard shim configuration could not be parsed");

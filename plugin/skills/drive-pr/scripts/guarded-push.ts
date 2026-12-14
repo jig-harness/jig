@@ -68,7 +68,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRemoteName } from "../../../shared/consumer.ts";
-import { withoutPassGuardShim } from "../../../shared/drive-pass-shim.ts";
+import { realBinaryForAuthorizedCall } from "../../../shared/drive-pass-shim.ts";
 import { fail, isDigits, isGitSha, runMain, sleep } from "./lib/cli.ts";
 import { ghCall, git, readTimeoutEnv, resolvePr } from "./lib/proc.ts";
 import { repoOfUrl } from "./lib/repo-url.ts";
@@ -655,27 +655,31 @@ async function main(): Promise<number> {
       ["push", ...extra, remote, `${localSha}:refs/heads/${headRef}`],
       {
         timeoutSec: pushTimeout.seconds,
+        // The authorized push runs the REAL binary by absolute path
+        // (`realBinaryForAuthorizedCall`), so this one call bypasses the
+        // pass-guard PATH shims while its shimmed `PATH` is kept for the
+        // child: the pre-push chains this arms, and anything they launch,
+        // still resolve `git` through the shims and stay refused.
+        gitProgram: realBinaryForAuthorizedCall("git", process.env) ?? "git",
         // `opts.env` REPLACES the child's environment, so extend
         // `process.env` rather than pass the variables alone. They arm
         // `push-hold-recheck.ts` in the pre-push chain (see above); a
         // dry run pushes nothing, so it arms nothing — and must also strip
         // any arming the CALLER's own environment already carries, or the
         // lefthook entry would treat the rehearsal as armed.
-        env: withoutPassGuardShim(
-          dryRun
-            ? withoutHoldRecheckEnv(process.env)
-            : holdRecheckDir === null
-              ? process.env
-              : {
-                  ...process.env,
-                  DRIVE_PR_HOLD_RECHECK_PR: pr,
-                  DRIVE_PR_MAILBOX_DIR: holdRecheckDir,
-                  ...(holdAbortFile === null
-                    ? {}
-                    : { DRIVE_PR_HOLD_RECHECK_ABORT_FILE: holdAbortFile }),
-                  DRIVE_PR_HOLD_RECHECK_NONCE: holdNonce,
-                },
-        ),
+        env: dryRun
+          ? withoutHoldRecheckEnv(process.env)
+          : holdRecheckDir === null
+            ? process.env
+            : {
+                ...process.env,
+                DRIVE_PR_HOLD_RECHECK_PR: pr,
+                DRIVE_PR_MAILBOX_DIR: holdRecheckDir,
+                ...(holdAbortFile === null
+                  ? {}
+                  : { DRIVE_PR_HOLD_RECHECK_ABORT_FILE: holdAbortFile }),
+                DRIVE_PR_HOLD_RECHECK_NONCE: holdNonce,
+              },
       },
     );
   } finally {

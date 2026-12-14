@@ -1114,12 +1114,25 @@ stops a model. A team that runs passes unattended should know which:
   spawned pass — covering OpenCode passes, custom pass commands, Codex
   passes whose hook is not loaded, and commands executed from script files
   inside a pass — reusing the same Git and forge refusal rules while
-  allowing isolated scratch-repository test operations. The guarded push
-  (`skills/drive-pr/scripts/guarded-push.ts`) owns its own Git subprocess
-  (stripping the shim directory for that push) and arms the mailbox's
-  `hold-push` recheck; `start-merge.ts` strips the shim directory for its
-  own authorized local base merge, and `base-sync.ts` reaches that same
-  stripped merge through `prepared-merge.ts`.
+  allowing test operations only in positively identified scratch
+  repositories, those rooted in the OS temp directory. A push destination
+  is validated for the one `git push` writes to — the first positional,
+  also beside `--all` and `--mirror` (they select refs, never remotes),
+  resolved through `url.*.pushInsteadOf` / `insteadOf` rewrites exactly as
+  git applies them, never in its unreadable local spelling — and
+  optional-value options (`--force-with-lease`, `--signed` and their kind)
+  never consume the following argument. Installing the shims is
+  load-bearing: when they cannot be installed, the driver refuses to spawn
+  the pass rather than run it with the boundary silently disarmed. The
+  guarded push (`skills/drive-pr/scripts/guarded-push.ts`) owns its own Git
+  subprocess — invoking the real binary by absolute path
+  (`realBinaryForAuthorizedCall`), so that one call bypasses the shims
+  while each child it launches keeps the shimmed `PATH` — and arms the
+  mailbox's `hold-push` recheck; `start-merge.ts` merges only the pull
+  request's validated base: inside a guarded pass the forge must confirm
+  `--base` as the pull request's actual base branch (a caller-chosen
+  branch, or a forge that cannot answer, is refused), and
+  `base-sync.ts` reaches that same merge through `prepared-merge.ts`.
   **Accepted risks:** a pass still runs as the same operating-system user
   with the host's forge and Git credentials, so an unrestricted pass that
   bypasses `PATH` (invoking an executable by absolute path, rewriting
@@ -1129,8 +1142,15 @@ stops a model. A team that runs passes unattended should know which:
   file, `gh alias set`) and shell functions or wrappers defined outside
   the pass resolve to commands whose names never appear in the arguments,
   so both layers refuse the literal subcommands and the inline alias
-  definitions they can read and treat pre-arranged aliases like every
-  other same-user escape; on native Windows,
+  definitions they can read — attached spellings included
+  (`-c<alias.…>=…`, `--config-env=<alias.…>=…`) — and treat pre-arranged
+  aliases like every other same-user escape; git prepends its own
+  exec-path directory ahead of `PATH` for every child it spawns, so a
+  hook that an authorized Git call launches resolves a bare `git` name
+  through that exec path, outside the `PATH` shims — the shims still hold
+  every other name the hook invokes (`gh`, `glab`, `hub`, script files,
+  everything they spawn), and a hook that wants a direct push must be
+  written into the repository, a loud and lasting artifact; on native Windows,
   passes outside the Claude Code and Codex pre-tool hook rely on pass
   instructions because batch `.cmd` shims cannot forward multiline
   arguments safely. Revisit these boundaries only when a pass runs under a

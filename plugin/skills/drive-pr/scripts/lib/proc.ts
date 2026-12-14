@@ -1035,8 +1035,12 @@ export const ghCall = traceGhRunner<RunResult, RunOptions>(
  * connection accepted and never completed parks an unattended driver past
  * every advertised deadline.
  */
-export function git(args: string[], opts: RunOptions = {}): Promise<RunResult> {
-  return run(["git", ...args], opts);
+export function git(
+  args: string[],
+  opts: RunOptions & { gitProgram?: string } = {},
+): Promise<RunResult> {
+  const { gitProgram = "git", ...rest } = opts;
+  return run([gitProgram, ...args], rest);
 }
 
 const PROBE_FLAGS = [

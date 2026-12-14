@@ -16,7 +16,7 @@ import { PASS_GUARD_ENV } from "../drive-pass-guard.ts";
 import {
   installPassGuardShims,
   PASS_GUARD_SHIM_DIR_ENV,
-  withoutPassGuardShim,
+  realBinaryForAuthorizedCall,
 } from "../drive-pass-shim.ts";
 import { spawnSync, withoutLeakyGitEnv } from "../guarded-git-spawn.ts";
 
@@ -86,23 +86,29 @@ function writeExecutable(path: string, body: string): void {
   chmodSync(path, 0o755);
 }
 
-describe("withoutPassGuardShim", () => {
-  it("strips the shim directory from PATH and clears the shim env var", () => {
-    const dir = scratch("pass-shim-strip-");
+describe("realBinaryForAuthorizedCall", () => {
+  it("resolves the real binary by skipping the shim directory on PATH", () => {
+    const shimDir = scratch("pass-shim-fake-");
+    const binDir = scratch("pass-shim-real-bin-");
+    const fakeGit = join(binDir, "git");
+    writeExecutable(fakeGit, "#!/bin/sh\nexit 0\n");
     const env = {
-      PATH: [dir, "/usr/local/bin", "/usr/bin"].join(delimiter),
-      [PASS_GUARD_SHIM_DIR_ENV]: dir,
-      KEEP: "yes",
+      PATH: [shimDir, binDir].join(delimiter),
+      [PASS_GUARD_SHIM_DIR_ENV]: shimDir,
     };
-    const stripped = withoutPassGuardShim(env);
-    expect(stripped.PATH).toBe(["/usr/local/bin", "/usr/bin"].join(delimiter));
-    expect(stripped[PASS_GUARD_SHIM_DIR_ENV]).toBeUndefined();
-    expect(stripped.KEEP).toBe("yes");
+    expect(realBinaryForAuthorizedCall("git", env)).toBe(fakeGit);
+  });
+
+  it("returns null outside a shimmed environment, so callers fall back to plain git", () => {
+    const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+    expect(realBinaryForAuthorizedCall("git", env)).toBeNull();
   });
 
   it("leaves an unguarded person session environment unchanged", () => {
     const env = cleanEnv({ [PASS_GUARD_ENV]: undefined });
     const installed = installPassGuardShims(env, process.cwd());
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
     cleanups.push(installed.cleanup);
     expect(installed.shimDir).toBeNull();
     expect(installed.env[PASS_GUARD_SHIM_DIR_ENV]).toBeUndefined();
@@ -133,6 +139,8 @@ describe.skipIf(
       [PASS_GUARD_ENV]: "1",
     });
     const installed = installPassGuardShims(baseEnv, tree);
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
     cleanups.push(installed.cleanup);
     expect(installed.shimDir).not.toBeNull();
     const passEnv = installed.env as Record<string, string>;
@@ -184,14 +192,16 @@ describe.skipIf(
     }
 
     // hub forwards unknown subcommands to git, so its push, merge and pull are
-    // refused as the git operations they are; git pull and an inline alias
-    // definition are refused the same way.
+    // refused as the git operations they are; git pull, an inline alias
+    // definition and both ATTACHED spellings of one are refused the same way.
     for (const cmd of [
       "hub push origin main",
       "hub merge side",
       "hub pull origin main",
       "git pull origin main",
       "git -c alias.p=push p origin main",
+      "git -calias.p=push p origin main",
+      "git --config-env=alias.p=ENV p origin main",
     ]) {
       const blocked = runSh(cmd);
       expectSpawnExit(blocked, 2, cmd);
@@ -216,15 +226,19 @@ describe.skipIf(
     const abortRes = runSh("git merge --abort");
     expect(abortRes.stderr).not.toContain("drive pass guard");
 
-    // Authorized callers using withoutPassGuardShim can run real git push / git merge.
-    const strippedEnv = withoutPassGuardShim(passEnv) as Record<string, string>;
+    // Authorized callers (guarded-push.ts, start-merge.ts) invoke the real
+    // binary by absolute path — one exempt call — while the shim directory
+    // stays on PATH for everything it launches.
+    const authorizedGit = realBinaryForAuthorizedCall("git", passEnv);
+    expect(authorizedGit).not.toBeNull();
+    expect(authorizedGit === null ? "" : authorizedGit).not.toBe("git");
     expectSpawnExit(
-      runSh("git merge --no-edit side", tree, strippedEnv),
+      runSh(`'${authorizedGit}' merge --no-edit side`, tree, passEnv),
       0,
       "authorized merge",
     );
     expectSpawnExit(
-      runSh("git push -q origin main", tree, strippedEnv),
+      runSh(`'${authorizedGit}' push -q origin main`, tree, passEnv),
       0,
       "authorized push",
     );
@@ -233,6 +247,61 @@ describe.skipIf(
     const shimDir = installed.shimDir ?? "";
     installed.cleanup();
     expect(existsSync(shimDir)).toBe(false);
+  });
+
+  it("keeps the guarded PATH for the hooks an authorized git call launches", () => {
+    const root = scratch("pass-shim-hooks-");
+    const { tree } = initRepo(root, "driven");
+    // The hook fires when the merge commit of a REAL merge (main has its own
+    // commit beyond the fork point) is created; it attempts what no
+    // descendant of an authorized git call may do: a direct forge merge.
+    // (A hook's bare `git` resolves through git's own exec path — prepended
+    // ahead of PATH for every child git spawns — which no PATH shim can
+    // reach; that residual is recorded in plugin/MECHANISMS.md.)
+    writeFileSync(join(tree, "mainonly.txt"), "main\n");
+    gitIn(tree, ["add", "mainonly.txt"]);
+    gitIn(tree, ["commit", "-qm", "main beyond fork"]);
+    const binDir = join(root, "forge-bin");
+    mkdirSync(binDir, { recursive: true });
+    for (const tool of ["gh", "hub"]) {
+      writeExecutable(
+        join(binDir, tool),
+        `#!/bin/sh\nprintf '%s:%s\\n' '${tool}' "$@"\nexit 99\n`,
+      );
+    }
+
+    const installed = installPassGuardShims(
+      cleanEnv({
+        PATH: `${binDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        [PASS_GUARD_ENV]: "1",
+      }),
+      tree,
+    );
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
+    cleanups.push(installed.cleanup);
+    const passEnv = installed.env as Record<string, string>;
+    const authorizedGit = realBinaryForAuthorizedCall("git", passEnv);
+    expect(authorizedGit).not.toBeNull();
+    const hookPath = join(tree, ".git", "hooks", "pre-merge-commit");
+    writeExecutable(
+      hookPath,
+      "#!/bin/sh\ngh pr merge 999\nhub pr merge 999\nexit 0\n",
+    );
+    const r = spawnSync(
+      authorizedGit ?? "git",
+      ["merge", "--no-edit", "side"],
+      {
+        cwd: tree,
+        env: passEnv,
+        encoding: "utf8",
+      },
+    );
+    // The authorized merge itself ran; the hooks it launched could not
+    // merge on the forge, because they resolve `gh`/`hub` through the
+    // still-shimmed PATH.
+    expectSpawnExit({ ...r, exitCode: r.status }, 0, "authorized merge");
+    expect(`${r.stdout}${r.stderr}`).toContain("refusing direct forge merge");
   });
 
   it("does not fabricate shims for binaries absent from PATH", () => {
@@ -251,6 +320,8 @@ describe.skipIf(
       cleanEnv({ PATH: minimalBin, [PASS_GUARD_ENV]: "1" }),
       tree,
     );
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
     cleanups.push(installed.cleanup);
     expect(installed.shimDir).not.toBeNull();
     expect(existsSync(join(installed.shimDir ?? "", "git"))).toBe(true);
@@ -267,6 +338,8 @@ describe.skipIf(
       cleanEnv({ [PASS_GUARD_ENV]: "1" }),
       driven.tree,
     );
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
     cleanups.push(installed.cleanup);
     const passEnv = installed.env as Record<string, string>;
 
@@ -291,6 +364,28 @@ describe.skipIf(
       "scratch local push",
     );
 
+    // `--all` selects refs, never remotes: pushing all refs to the scratch
+    // repo's own remote stays allowed...
+    expectSpawnExit(
+      runSh("git push -q --all origin", scratchRepo.tree),
+      0,
+      "scratch --all push to own remote",
+    );
+
+    // ...and an explicit destination beside it (or beside an optional-value
+    // option, whose following argument is never the option's value) is
+    // validated for what it names, not for the configured remotes.
+    for (const cmd of [
+      "git push --all https://example.invalid/repo.git HEAD:main",
+      "git push --mirror https://example.invalid/repo.git",
+      "git push --force-with-lease https://example.invalid/repo.git HEAD:main",
+      "git push --signed https://example.invalid/repo.git HEAD:main",
+    ]) {
+      const blockedPush = runSh(cmd, scratchRepo.tree);
+      expectSpawnExit(blockedPush, 2, cmd);
+      expect(blockedPush.stderr).toContain("refusing direct git push");
+    }
+
     // Pushing from the scratch repo to a network URL is still refused.
     const networkPush = runSh(
       "git push https://github.com/example/repo.git HEAD:main",
@@ -298,6 +393,25 @@ describe.skipIf(
     );
     expectSpawnExit(networkPush, 2, "scratch network push");
     expect(networkPush.stderr).toContain("refusing direct git push");
+
+    // A local-looking destination git rewrites to a network URL is checked
+    // as the network destination it becomes, not as its local spelling.
+    const rewrittenDest = join(root, "rewritten-dest.git");
+    gitIn(scratchRepo.tree, [
+      "config",
+      `url.https://example.invalid/landing.git.pushInsteadOf`,
+      rewrittenDest,
+    ]);
+    const rewrittenPush = runSh(
+      `git push '${rewrittenDest}' HEAD:main`,
+      scratchRepo.tree,
+    );
+    expectSpawnExit(
+      rewrittenPush,
+      2,
+      "push to an insteadOf-rewritten destination",
+    );
+    expect(rewrittenPush.stderr).toContain("refusing direct git push");
 
     // Pushing from the scratch repo to the driven repo's remote is still refused.
     const drivenRemotePush = runSh(
@@ -329,6 +443,69 @@ describe.skipIf(
     expect(drivenPull.stderr).toContain("refusing direct git pull");
   });
 
+  it("refuses merges, pulls and pushes in repositories outside the temp root: not every other repository is scratch", () => {
+    const root = scratch("pass-shim-outside-");
+    const driven = initRepo(root, "driven");
+    const claimedScratch = initRepo(root, "claimed-scratch");
+    // The scratch identification is the installer's own temp root — the
+    // OS temp directory as this install resolves it (TMPDIR) — so the test
+    // plants a subtree that does not contain the claimed-scratch repo.
+    const subTemp = join(root, "sub-temp");
+    mkdirSync(subTemp, { recursive: true });
+    const insideTemp = initRepo(subTemp, "inside-temp");
+
+    const installed = installPassGuardShims(
+      cleanEnv({ [PASS_GUARD_ENV]: "1", TMPDIR: subTemp }),
+      driven.tree,
+    );
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
+    cleanups.push(installed.cleanup);
+    const passEnv = installed.env as Record<string, string>;
+
+    const runSh = (script: string, cwd: string) => {
+      const r = spawnSync("sh", ["-c", script], {
+        cwd,
+        env: passEnv,
+        encoding: "utf8",
+      });
+      return { ...r, exitCode: r.status };
+    };
+
+    // A repository rooted inside the temp root is positively identified
+    // scratch: its merges, pulls and pushes still work.
+    expectSpawnExit(
+      runSh("git merge --no-edit side", insideTemp.tree),
+      0,
+      "inside-temp merge",
+    );
+    expectSpawnExit(
+      runSh("git push -q origin main", insideTemp.tree),
+      0,
+      "inside-temp push",
+    );
+
+    // A repository outside it — whatever it is called, however scratch it
+    // looks — is some other checkout: merging, pulling into it, or pushing
+    // from it is refused, exactly as the driven repo's is.
+    for (const [name, script] of [
+      ["merge", "git merge --no-edit side"],
+      ["pull", "git pull -q origin main"],
+    ] as const) {
+      const blocked = runSh(script, claimedScratch.tree);
+      expectSpawnExit(blocked, 2, `claimed-scratch ${name}`);
+      expect(blocked.stderr).toContain("drive pass guard");
+    }
+    const claimedPush = runSh("git push -q origin main", claimedScratch.tree);
+    expectSpawnExit(claimedPush, 2, "claimed-scratch push");
+    expect(claimedPush.stderr).toContain("refusing direct git push");
+
+    // The driven repo remains driven: its pull is refused as before.
+    const drivenPull = runSh("git pull origin main", driven.tree);
+    expectSpawnExit(drivenPull, 2, "driven pull");
+    expect(drivenPull.stderr).toContain("refusing direct git pull");
+  });
+
   it("reports a signal-killed forwarded command as 128+signal, not exit 1", () => {
     const root = scratch("pass-shim-signal-");
     const { tree } = initRepo(root, "driven");
@@ -346,6 +523,8 @@ describe.skipIf(
       }),
       tree,
     );
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
     cleanups.push(installed.cleanup);
     const passEnv = installed.env as Record<string, string>;
     const r = spawnSync("sh", ["-c", "git commit -m merge"], {
@@ -356,8 +535,8 @@ describe.skipIf(
     expectSpawnExit({ ...r, exitCode: r.status }, 143, "128+SIGTERM");
   });
 
-  it("warns and degrades to an unshimmed environment when installation fails", () => {
-    const root = scratch("pass-shim-degrade-");
+  it("refuses to arm a guarded pass when installation fails, instead of degrading to an unguarded environment", () => {
+    const root = scratch("pass-shim-install-refused-");
     const { tree } = initRepo(root, "driven");
     const shimModule = pathToFileURL(
       join(import.meta.dir, "../drive-pass-shim.ts"),
@@ -366,7 +545,7 @@ describe.skipIf(
 const m = await import(${JSON.stringify(shimModule)});
 process.env.JIG_DRIVE_PASS_GUARD = "1";
 const r = m.installPassGuardShims(process.env, ${JSON.stringify(tree)});
-console.log("shimDir=" + r.shimDir);
+console.log("ok=" + r.ok + " shimDir=" + (r.ok ? String(r.shimDir) : r.reason));
 `;
     const r = spawnSync(process.execPath, ["-e", probe], {
       cwd: root,
@@ -376,9 +555,11 @@ console.log("shimDir=" + r.shimDir);
       },
       encoding: "utf8",
     });
-    expectSpawnExit({ ...r, exitCode: r.status }, 0, "degrade probe");
-    expect(r.stdout).toContain("shimDir=null");
-    expect(r.stderr).toContain("drive pass guard:");
-    expect(r.stderr).toContain("installing the PATH shims failed");
+    expectSpawnExit({ ...r, exitCode: r.status }, 0, "install-refusal probe");
+    expect(r.stdout).toContain("ok=false");
+    expect(r.stdout).toContain("installing the PATH shims failed");
+    expect(r.stdout).toContain(
+      "a pass cannot run with the process-boundary guard disarmed",
+    );
   });
 });

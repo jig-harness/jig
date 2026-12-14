@@ -567,6 +567,17 @@ test("refusalForArgv refuses git pull, inline git aliases, and hub's git-forward
   expect(
     refusalForArgv(["git", "--config-env", "alias.p=ENV", "p"], pass),
   ).toContain("refusing a git alias.* configuration");
+  // Attached spellings of the same configuration options, as git accepts both:
+  // the alias definition never appears as a standalone `alias.*` argument.
+  expect(refusalForArgv(["git", "-calias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(
+    refusalForArgv(["git", "--config-env=alias.p=ENV", "p"], pass),
+  ).toContain("refusing a git alias.* configuration");
+  expect(refusalForArgv(["hub", "-calias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
   // `hub` forwards unknown subcommands to git, so the git rules apply to it.
   expect(refusalForArgv(["hub", "push", "origin", "HEAD"], pass)).toContain(
     "refusing direct git push",

@@ -35,9 +35,10 @@ function spawnGit(
   input?: string,
   env?: NodeJS.ProcessEnv,
   timeoutMs?: number,
+  program?: string,
 ) {
   const full = [...STABLE, ...(root === null ? [] : ["-C", root]), ...args];
-  const r = spawnSync("git", full, {
+  const r = spawnSync(program ?? "git", full, {
     encoding,
     maxBuffer: MAX_BUFFER,
     input,
@@ -62,8 +63,9 @@ export function gitRaw(
   input?: string,
   env?: NodeJS.ProcessEnv,
   timeoutMs?: number,
+  program?: string,
 ): GitResult {
-  const r = spawnGit(root, args, "utf8", input, env, timeoutMs);
+  const r = spawnGit(root, args, "utf8", input, env, timeoutMs, program);
   const timedOut = "timedOut" in r;
   return {
     code: r.status ?? -1,

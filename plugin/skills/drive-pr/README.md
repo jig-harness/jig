@@ -432,14 +432,21 @@ On POSIX hosts, the driver also prepends a per-pass `PATH` shim directory
 for `git`, `gh`, `glab` and `hub` around every spawned pass. Those shims
 enforce the same Git and forge refusal rules — direct pushes, direct
 merges (other than `--abort` and `--quit`), `git pull` (it fetches and
-merges), inline `alias.*` definitions, and `hub`'s git-forwarded push,
-merge and pull — for OpenCode passes, custom pass commands, Codex passes
-whose hook is not loaded, and commands invoked from script files inside a
-pass, while still allowing isolated scratch-repository operations during
-tests. The guarded push updates the pull request's head branch after
+merges), inline `alias.*` definitions in both their detached and attached
+spellings, and `hub`'s git-forwarded push, merge and pull — for OpenCode
+passes, custom pass commands, Codex passes whose hook is not loaded, and
+commands invoked from script files inside a pass, while still allowing
+test operations in positively identified scratch repositories, those
+rooted in the OS temp directory. A guarded POSIX pass whose shims cannot
+be installed is never spawned: the driver refuses the spawn with the
+reason instead of running the pass with the boundary silently disarmed.
+The guarded push updates the pull request's head branch after
 checking its target and the push hold, and the local base merge
 (`base-sync.ts` through `start-merge.ts`) still runs its own authorized
-`git merge`. Commands from a person's own session are outside both layers.
+`git merge` — inside a pass, for the pull request's forge-verified base
+branch only, and by invoking the real binary by absolute path so the
+children it launches keep the shimmed `PATH`. Commands from a person's
+own session are outside both layers.
 Claude Code uses the plugin hook; Codex loads the registered hook according
 to its [hook trust settings](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass).
 Same-user bypasses outside `PATH` (absolute executable paths, modifying
