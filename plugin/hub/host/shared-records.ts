@@ -474,16 +474,15 @@ export function hubFronted(
       const answer = await forge.end(target, stage, own, ended, host);
       // The hub grant is settled only once the forge's own claim has ended:
       // the forge is the fence, so a failed write leaves the grant in place.
-      if (!answer.ok) return answer;
-      const lease = leaseOf(target, stage, own);
+      const lease = answer.ok ? leaseOf(target, stage, own) : undefined;
       if (lease !== undefined) await settle(lease, ended, "end", target);
       return answer;
     },
 
     async release(target, own, within) {
       const answer = await forge.release(target, own, within);
-      if (!answer.ok) return answer;
-      const lease = leaseOf(target, null, own);
+      // The same fence as an end: a refused release leaves the grant in place.
+      const lease = answer.ok ? leaseOf(target, null, own) : undefined;
       if (lease !== undefined)
         await settle(lease, "released", "release", target);
       return answer;

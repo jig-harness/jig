@@ -168,7 +168,10 @@ export function heldLeases(root: string, hub?: string): HeldLease[] {
     return [];
   }
   const leases: HeldLease[] = [];
-  for (const name of names.filter((n) => n.endsWith(".json")).sort()) {
+  const files = names
+    .filter((name) => name.endsWith(".json"))
+    .sort((left, right) => left.localeCompare(right));
+  for (const name of files) {
     try {
       const lease = readLease(
         JSON.parse(readFileSync(join(leasesDir(root), name), "utf8")),
