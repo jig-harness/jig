@@ -15,11 +15,14 @@
  *
  * A CI-repair pass follows the same decision, except that a pass running on
  * a provider account whose harness cannot name a model on that provider
- * keeps an own `--model` as written (`ciRepairPassModel`): the dispatcher
- * pinned the account's model there, and a consumer's
+ * keeps a model the command named as written (`ciRepairPassModel`): the
+ * dispatcher pinned the account's model there, and a consumer's
  * `routing.subagents.ci_repair` alias is subscription-oriented. A harness
  * that names a model on a provider still validates the role's model against
- * the account's provider and may replace the pin.
+ * the account's provider and may replace the pin. The kept model is the one
+ * the command as given to `drive.ts` named, not the configured default the
+ * driver adds to a command that named none, and the trusted routing table is
+ * validated either way.
  *
  * A value is a model id, a Claude Code alias (`sonnet` follows the latest
  * Sonnet) or a complexity tier (`simple`, `standard`, `complex`; the legacy
@@ -339,18 +342,43 @@ export function withHarnessModel(
 }
 
 /**
+ * Whether `argv` names a usable model: a model option whose value is one
+ * word (`PASS_MODEL_PATTERN`). The dispatcher's pin and the driver's own
+ * default both reach a decided pass command as `--model`, so the model
+ * option alone cannot say which one a caller is looking at.
+ */
+export function passCommandNamesModel(argv: readonly string[]): boolean {
+  const own = modelOption(argv);
+  return own !== null && PASS_MODEL_PATTERN.test(own.value);
+}
+
+/**
  * Apply an explicit CI-repair role to a registered pass command, keeping the
  * provider account's pinned `--model` (see the module header).
+ * `commandNamesModel` says whether the pass command as given to `drive.ts`
+ * named one: only a dispatcher's pin counts, not the model the driver's own
+ * default adds to a command that named none.
  */
 export function ciRepairPassModel(
   argv: string[],
   overlay = readOptionalOverlay,
   stage?: Stage,
   provider = pinnedProvider(),
+  commandNamesModel = true,
 ): string[] {
   const harness = harnessOfProgram(argv[0]);
   if (harness === null) return argv;
   const own = modelOption(argv);
+  // Read the trusted routing table before any early return, so a malformed
+  // `routing.subagents` entry is still refused while the pin stands
+  // (`subagentModelCell` validates the whole table). The cell itself is only
+  // applied below.
+  const cell = subagentModelCell(
+    overlay(),
+    harness.runtime,
+    "ci_repair",
+    stage,
+  );
   // A provider account pins its launch's model on the pass command (the
   // dispatcher's `driveCommand()` passes it to `withHarnessModel`), and a
   // harness that cannot name a model on a provider has no way to check a
@@ -359,7 +387,9 @@ export function ciRepairPassModel(
   // alias or refused for a declared context window. A provider-aware harness
   // still validates the role's model against the account below.
   if (
+    commandNamesModel &&
     own !== null &&
+    PASS_MODEL_PATTERN.test(own.value) &&
     provider !== undefined &&
     harness.parseProviderModel === undefined
   ) {
@@ -368,12 +398,6 @@ export function ciRepairPassModel(
     );
     return argv;
   }
-  const cell = subagentModelCell(
-    overlay(),
-    harness.runtime,
-    "ci_repair",
-    stage,
-  );
   if (cell === undefined) return argv;
   const model = runtimeModel(harness.runtime, cell.model);
   if (harness.parseProviderModel !== undefined) {
