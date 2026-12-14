@@ -286,6 +286,17 @@ function readDrivenRepoInfo(
   const drivenCommonDir = safeRealpath(resolve(worktree, rawCommon));
   const drivenWorktree = safeRealpath(worktree);
   const drivenRemotes = collectRemoteTargets(realGit, [], worktree, clean);
+  if (drivenRemotes === null) {
+    // The driven remote set could not be established, so the scratch-push
+    // exception cannot rule out a driven remote: refuse it, as for an
+    // unidentified repository.
+    return {
+      drivenCommonDir: null,
+      drivenWorktree: null,
+      drivenPr: drivenPr === "" ? null : drivenPr,
+      drivenRemotes: [],
+    };
+  }
   return {
     drivenCommonDir,
     drivenWorktree,
@@ -299,9 +310,9 @@ function collectRemoteTargets(
   prefixArgs: string[],
   cwd: string,
   env: Record<string, string | undefined>,
-): string[] {
+): string[] | null {
   const list = runGitProbe(realGit, [...prefixArgs, "remote"], cwd, env);
-  if (!list.ok) return [];
+  if (!list.ok) return null;
   const targets = new Set<string>();
   for (const remote of nonEmptyLines(list.stdout)) {
     const urls = runGitProbe(
@@ -310,7 +321,7 @@ function collectRemoteTargets(
       cwd,
       env,
     );
-    if (!urls.ok) continue;
+    if (!urls.ok) return null;
     for (const trimmed of nonEmptyLines(urls.stdout)) {
       targets.add(localPathFromUrl(trimmed, cwd) ?? trimmed);
     }

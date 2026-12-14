@@ -399,6 +399,41 @@ describe.skipIf(
     expect(existsSync(join(installed.shimDir ?? "", "hub"))).toBe(false);
   });
 
+  it("refuses the scratch-push exception when the driven remote set cannot be established", () => {
+    const root = scratch("pass-shim-remote-probe-");
+    const driven = initRepo(root, "driven");
+    const scratchRepo = initRepo(root, "scratch");
+    const realGit = spawnSync("sh", ["-c", "command -v git"], {
+      env: cleanEnv(),
+      encoding: "utf8",
+    }).stdout.trim();
+    const binDir = scratch("pass-shim-failing-remote-");
+    writeExecutable(
+      join(binDir, "git"),
+      `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = remote ]; then exit 1; fi\ndone\nexec '${realGit}' "$@"\n`,
+    );
+    const env = cleanEnv({ [PASS_GUARD_ENV]: "1" });
+    env.PATH = [binDir, env.PATH ?? ""].join(delimiter);
+
+    const installed = installPassGuardShims(env, driven.tree);
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
+    cleanups.push(installed.cleanup);
+    const passEnv = installed.env as Record<string, string>;
+
+    const push = spawnSync("sh", ["-c", "git push -q origin main"], {
+      cwd: scratchRepo.tree,
+      env: passEnv,
+      encoding: "utf8",
+    });
+    expectSpawnExit(
+      { ...push, exitCode: push.status },
+      2,
+      "scratch push with an unreadable remote set",
+    );
+    expect(push.stderr).toContain("refusing direct git push");
+  });
+
   it("allows local scratch-repo merges and local pushes during tests, while refusing remote or driven-repo pushes", () => {
     const root = scratch("pass-shim-scratch-");
     const driven = initRepo(root, "driven");
