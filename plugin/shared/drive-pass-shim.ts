@@ -21,8 +21,10 @@
  * rather than degrades, and `runRoundPass` does not spawn the pass without
  * them.
  *
- * Native Windows is skipped here: batch `.cmd` wrappers cannot forward
- * multiline arguments safely and `windows-command.ts` refuses them.
+ * Native Windows installs no wrapper scripts: batch `.cmd` wrappers cannot
+ * forward multiline arguments safely and `windows-command.ts` refuses them.
+ * The recorded identity is written on every platform all the same, so the
+ * exempt entries bind to it there too.
  */
 
 import {
@@ -89,8 +91,11 @@ export interface ShimConfig {
   /**
    * The pull request the driver drives, as the driver's own environment
    * names it at install time (`$DRIVE_PR_TARGET`): recorded identity for
-   * the exempt entries to bind to, rather than a value the pass can
-   * rewrite. Null when the install-time environment named none.
+   * the exempt entries to bind to, so the pass's rewritable environment
+   * cannot substitute another. A pass that rewrites the record's own file
+   * is the same operating-system user, which no check here can refuse
+   * (an accepted same-user bypass). Null when the install-time
+   * environment named none.
    */
   drivenPr: string | null;
   drivenRemotes: string[];
@@ -102,11 +107,14 @@ export interface ShimConfig {
 }
 
 /**
- * The pass-guard shims the caller may spawn a pass with, or why none can be:
- * a guarded POSIX pass that cannot install the `PATH` shims is never spawned
- * with the boundary silently disabled — `runRoundPass` fails the round with
- * the reason instead (`ok: false`). The non-guarded and native-Windows no-op
- * results (`shimDir: null`) are unchanged: there the guard never arms.
+ * The pass-guard identity directory the caller may spawn a pass with, or why
+ * none can be: a guarded POSIX pass that cannot install the `PATH` shims is
+ * never spawned with the boundary silently disabled — `runRoundPass` fails
+ * the round with the reason instead (`ok: false`). The non-guarded no-op
+ * result (`shimDir: null`) is unchanged: there the guard never arms. On
+ * native Windows no shims can be installed, so the directory holds the
+ * recorded identity without wrapper scripts (`shimDir` names it there too):
+ * the exempt entries bind to the same record on every platform.
  */
 export type InstalledPassGuardShims =
   | {
@@ -455,15 +463,14 @@ function writeShimDirectory(
   baseEnv: Record<string, string | undefined>,
   cwd: string,
   existingShimDir: string | null,
-  bunPath: string,
-  shimEntrypoint: string,
+  bunPath: string | null,
+  shimEntrypoint: string | null,
 ): string {
   const shimDir = safeRealpath(mkdtempSync(join(tmpdir(), "jig-pass-guard-")));
   try {
     chmodSync(shimDir, 0o700);
     const bunfigPath = join(shimDir, "bunfig.toml");
     const configPath = join(shimDir, "config.json");
-    writeFileSync(bunfigPath, "", "utf8");
 
     const realGit = findRealBinary("git", baseEnv, existingShimDir);
     const worktree = baseEnv.DRIVE_PR_WORKTREE || cwd;
@@ -478,6 +485,11 @@ function writeShimDirectory(
     };
     writeFileSync(configPath, `${JSON.stringify(config)}\n`, "utf8");
 
+    // No wrapper scripts where none can be installed (native Windows):
+    // the directory still holds the recorded identity, so the exempt
+    // entries bind to it there as they do everywhere else.
+    if (bunPath === null || shimEntrypoint === null) return shimDir;
+    writeFileSync(bunfigPath, "", "utf8");
     for (const { name, trigger, envConfigExpandsSubcommand } of GUARDED_TOOLS) {
       if (findRealBinary(name, baseEnv, existingShimDir) === null) continue;
       const target = join(shimDir, name);
@@ -509,31 +521,42 @@ function writeShimDirectory(
 }
 
 /**
- * Create a per-pass POSIX `PATH` shim directory guarding `git`, `gh`, `glab`,
- * and `hub` for any pass spawned with `JIG_DRIVE_PASS_GUARD=1`.
+ * Create the per-pass pass-guard directory for any pass spawned with
+ * `JIG_DRIVE_PASS_GUARD=1`: on POSIX hosts a `PATH` shim directory
+ * guarding `git`, `gh`, `glab`, and `hub`, and on every platform the
+ * recorded identity the exempt entries bind to.
  *
- * Returns the no-op result outside guarded drive passes and on native
- * Windows. When the shims cannot be installed — a runtime path the shim
- * script cannot embed, or a filesystem failure — the result is a refusal
- * (`ok: false` with the reason) and `runRoundPass` refuses to spawn the pass
- * rather than start it with the guard disarmed: no signal says whether the
- * pass's runtime armed a pre-tool hook, so a silent disarm cannot fall back
- * to one.
+ * Returns the no-op result outside guarded drive passes. When the shims
+ * cannot be installed — a runtime path the shim script cannot embed, or a
+ * filesystem failure — the result is a refusal (`ok: false` with the
+ * reason) and `runRoundPass` refuses to spawn the pass rather than start it
+ * with the guard disarmed: no signal says whether the pass's runtime armed
+ * a pre-tool hook, so a silent disarm cannot fall back to one. Native
+ * Windows installs no shims (`windows-command.ts` refuses batch wrappers),
+ * and there the directory holds the recorded identity alone: the exempt
+ * merge keeps its binding on every platform, rather than refusing every
+ * guarded base merge because POSIX shims cannot exist.
  */
 export function installPassGuardShims(
   baseEnv: Record<string, string | undefined>,
   cwd: string,
 ): InstalledPassGuardShims {
-  if (process.platform === "win32" || baseEnv[PASS_GUARD_ENV] !== "1") {
+  if (baseEnv[PASS_GUARD_ENV] !== "1") {
     return { ok: true, env: baseEnv, shimDir: null, cleanup: noop };
   }
   const refuse = (detail: string): InstalledPassGuardShims => ({
     ok: false,
     reason: `${detail}; a pass cannot run with the process-boundary guard disarmed`,
   });
-  const bunPath = process.execPath;
-  const shimEntrypoint = resolve(import.meta.filename);
-  if (/[\r\n\0]/.test(bunPath) || /[\r\n\0]/.test(shimEntrypoint)) {
+  // Only a POSIX host installs wrapper scripts; every platform records
+  // the identity.
+  const wraps = process.platform !== "win32";
+  const bunPath = wraps ? process.execPath : null;
+  const shimEntrypoint = wraps ? resolve(import.meta.filename) : null;
+  if (
+    bunPath !== null &&
+    (/[\r\n\0]/.test(bunPath) || /[\r\n\0]/.test(shimEntrypoint ?? ""))
+  ) {
     return refuse(
       "the runtime path cannot be embedded in a shim script (it contains a newline or NUL byte)",
     );
@@ -586,7 +609,10 @@ export function installPassGuardShims(
     ok: true,
     env: {
       ...baseEnv,
-      [key]: nextPath,
+      // A host with no wrapper scripts keeps its own `PATH`: the
+      // directory is the recorded identity alone, and putting it in front
+      // of the real binaries would shadow nothing but answer nothing.
+      ...(wraps ? { [key]: nextPath } : {}),
       [PASS_GUARD_SHIM_DIR_ENV]: installedDir,
     },
     shimDir: installedDir,
@@ -1020,10 +1046,12 @@ function readConfig(path: string): ShimConfig | null {
  * drives (worktree, common dir, remotes), the pull request the driver's own
  * environment named, and the temp root then in effect. The exempt entries a
  * pass may invoke (`start-merge.ts`) re-read this recorded identity instead
- * of trusting the pass's rewritable environment: a value only the
- * installation could write is the binding, and an unreadable configuration
- * is a refusal, never a weaker check. Null when the directory's
- * configuration cannot be read.
+ * of trusting the pass's rewritable environment, so the pass's `$DRIVE_PR_*`
+ * variables cannot substitute another. The record is a file the same
+ * operating-system user can rewrite, so it is an accepted same-user
+ * bypass rather than a boundary this check enforces; an unreadable
+ * configuration is a refusal all the same, never a weaker check. Null when
+ * the directory's configuration cannot be read.
  */
 export function readPassGuardShimConfig(shimDir: string): ShimConfig | null {
   return readConfig(join(shimDir, "config.json"));

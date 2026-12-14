@@ -57,7 +57,13 @@ import {
   readLanding,
 } from "./lib/earlier-base.ts";
 import { MERGE_BASE_RECORD } from "./lib/operation.ts";
-import { gitPath, gitRaw, resolveCommit, topLevel } from "./lib/git.ts";
+import {
+  boundGitEnv,
+  gitPath,
+  gitRaw,
+  resolveCommit,
+  topLevel,
+} from "./lib/git.ts";
 
 export const START_MERGE_SCHEMA = "start-merge/v1";
 
@@ -218,8 +224,25 @@ function authorizedMergeProgram(): string {
   return realBinaryForAuthorizedCall("git", process.env) ?? "git";
 }
 
-/** Whether two worktree paths name the same directory, however each was written. */
-function sameWorktree(left: string, right: string): boolean {
+/** The common git directory of the repository at `root`, or null when git cannot tell. */
+function commonGitDir(root: string): string | null {
+  const r = gitRaw(root, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
+  if (r.code !== 0) return null;
+  const said = r.stdout.trim();
+  if (said === "") return null;
+  try {
+    return realpathSync(said);
+  } catch {
+    return resolve(said);
+  }
+}
+
+/** Whether two repository directories name the same one, however each was written. */
+function sameDirectory(left: string, right: string): boolean {
   const real = (path: string) => {
     try {
       return realpathSync(path);
@@ -236,15 +259,23 @@ function sameWorktree(left: string, right: string): boolean {
 
 /**
  * Why the exempt merge cannot be bound to the identity the driver drives:
- * the pull request the pass drives and its worktree come from the recorded
- * pass-guard configuration — values the driver's install-time process
- * wrote, which the pass's rewritable environment (the `$DRIVE_PR_*`
- * variables included) cannot change, so removing or rewriting those
- * weakens nothing — and the merge must run in that worktree, on `--pr`
- * naming that pull request, in the repository whose configured remote the
- * forge resolves the pull request in. An unreadable or incomplete recorded
- * identity is a refusal, never a weaker check. Null when every binding
- * holds.
+ * the pull request the pass drives, its worktree and its common git
+ * directory come from the recorded pass-guard configuration, the merge must
+ * run in that worktree, on `--pr` naming that pull request, in the
+ * repository whose configured remote the forge resolves the pull request
+ * in, and that worktree's own common git directory must be the recorded
+ * one — read through the bound environment, so a leaked `GIT_DIR` cannot
+ * make the comparison pass while the merge reads another repository. An
+ * unreadable or incomplete recorded identity is a refusal, never a weaker
+ * check. Null when every binding holds.
+ *
+ * The record belongs to the driver's installation, so it bounds what the
+ * pass's *environment* can substitute (`$DRIVE_PR_*` included). A pass
+ * that rewrites the record's own file instead is the same operating-system
+ * user rewriting its own configuration, which nothing inside this process
+ * can refuse — an accepted same-user bypass, not an enforced trust
+ * boundary (the plugin's mechanism map lists it among the accepted
+ * risks).
  */
 function drivenIdentityRefusal(input: StartMergeInput): string | null {
   const shimDir = process.env[PASS_GUARD_SHIM_DIR_ENV] ?? "";
@@ -260,8 +291,16 @@ function drivenIdentityRefusal(input: StartMergeInput): string | null {
   const drivenWorktree = config.drivenWorktree;
   if (drivenWorktree === null)
     return "the recorded pass-guard identity names no driven worktree, so the exempt merge cannot be bound to the driven worktree";
-  if (!sameWorktree(drivenWorktree, input.root))
+  if (!sameDirectory(drivenWorktree, input.root))
     return `this worktree (${input.root}) is not the driven one (${drivenWorktree}); the exempt merge is bound to the driven worktree`;
+  const drivenCommonDir = config.drivenCommonDir;
+  if (drivenCommonDir === null)
+    return "the recorded pass-guard identity names no driven repository, so the exempt merge cannot be bound to its common git directory";
+  const commonDirNow = commonGitDir(input.root);
+  if (commonDirNow === null)
+    return `this worktree's common git directory could not be read, so the exempt merge cannot be bound to the driven repository's (${drivenCommonDir})`;
+  if (!sameDirectory(drivenCommonDir, commonDirNow))
+    return `this worktree's common git directory (${commonDirNow}) is not the driven repository's (${drivenCommonDir}); the exempt merge is bound to the driven repository`;
   const configured = readRemoteName(input.root);
   if ("error" in configured)
     return `the repository's configured remote could not be read (${configured.error}), so the merge's remote cannot be bound to it`;
@@ -388,7 +427,7 @@ function gitMerge(
       mergeTarget,
     ],
     undefined,
-    { ...process.env, GIT_MERGE_AUTOEDIT: "no" },
+    boundGitEnv({ GIT_MERGE_AUTOEDIT: "no" }),
     MERGE_TIMEOUT_MS,
     authorizedMergeProgram(),
   );
@@ -463,7 +502,9 @@ function mergeWithBase(
       theirs,
     ],
     undefined,
-    { ...process.env, [`GITHEAD_${theirs}`]: ref },
+    boundGitEnv({
+      [`GITHEAD_${theirs}`]: ref,
+    }),
     MERGE_TIMEOUT_MS,
   );
   if (r.timedOut)
@@ -513,7 +554,7 @@ function mergeWithBase(
     root,
     ["commit", "--quiet", "--no-edit"],
     undefined,
-    { ...process.env, GIT_MERGE_AUTOEDIT: "no" },
+    boundGitEnv({ GIT_MERGE_AUTOEDIT: "no" }),
     MERGE_TIMEOUT_MS,
   );
   if (commit.code === 0)

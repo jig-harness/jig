@@ -471,6 +471,26 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     s.git("checkout", "-q", "feature");
   }
 
+  /**
+   * A preload module that sets `vars` in the script's own process, as a
+   * hook that exports git's location variables does. The suite's own spawns
+   * carry none of them: the guard helper refuses a spawn whose environment
+   * does.
+   */
+  function writeLeakPreload(vars: Record<string, string>): string {
+    const path = join(s.home, "leak-preload.ts");
+    writeFileSync(
+      path,
+      `${Object.entries(vars)
+        .map(
+          ([key, value]) =>
+            `process.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
+        )
+        .join("\n")}\n`,
+    );
+    return path;
+  }
+
   interface GuardedArgs {
     base?: string;
     pr?: string;
@@ -491,7 +511,12 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     args: GuardedArgs = {},
     forgeBase: string | undefined = undefined,
     env: Record<string, string | undefined> = {},
-    identity: { pr?: string | null; worktree?: string } = {},
+    identity: {
+      pr?: string | null;
+      worktree?: string;
+      commonDir?: string;
+    } = {},
+    leak?: Record<string, string>,
   ): Report {
     s.env.JIG_DRIVE_PASS_GUARD = "1";
     s.env.DRIVE_PR_TARGET = "7";
@@ -507,7 +532,7 @@ describe("the exempt entry point inside a guarded drive pass", () => {
       join(shimDir, "config.json"),
       `${JSON.stringify({
         shimDir,
-        drivenCommonDir: join(s.root, ".git"),
+        drivenCommonDir: identity.commonDir ?? join(s.root, ".git"),
         drivenWorktree: identity.worktree ?? s.root,
         drivenPr: identity.pr === undefined ? "7" : identity.pr,
         drivenRemotes: [],
@@ -519,7 +544,7 @@ describe("the exempt entry point inside a guarded drive pass", () => {
       landings: [],
       ...(forgeBase === undefined ? {} : { baseOid: forgeBase }),
     });
-    const r = s.script("start-merge.ts", [
+    const argv = [
       "--base",
       args.base ?? "main",
       "--remote",
@@ -527,7 +552,23 @@ describe("the exempt entry point inside a guarded drive pass", () => {
       "--pr",
       args.pr ?? "7",
       "--json",
-    ]);
+    ];
+    // `leak` sets git's location variables inside the script's own
+    // process, as a hook that exports them does — through a preload
+    // module, since the suite's own spawns never carry them.
+    const r =
+      leak === undefined
+        ? s.script("start-merge.ts", argv)
+        : s.run(
+            process.execPath,
+            [
+              "--preload",
+              writeLeakPreload(leak),
+              join(import.meta.dir, "..", "scripts", "start-merge.ts"),
+              ...argv,
+            ],
+            s.root,
+          );
     expectSpawnExit({ ...r, exitCode: r.code }, code);
     return JSON.parse(r.stdout);
   }
@@ -660,5 +701,65 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     expect(r.outcome).toBe("refused");
     expect(r.reason).toContain("no driven pull request");
     expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("refuses a worktree whose common git directory is not the driven repository's", () => {
+    guardedFixture();
+    const r = guardedRun(
+      3,
+      {},
+      rev("main"),
+      {},
+      { commonDir: join(s.home, "elsewhere", ".git") },
+    );
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain("is not the driven repository's");
+    expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("merges the driven base however the environment redirects git", () => {
+    guardedFixture();
+    const feature = rev("HEAD");
+    const base = rev("main");
+    // A hook that exports git's location variables points every `-C` call
+    // at another checkout — whose top level git would still report as the
+    // current directory — so the merge would read refs from there.
+    const elsewhere = join(s.home, "elsewhere");
+    mkdirSync(elsewhere);
+    s.run("git", ["init", "-q"], elsewhere);
+    s.run(
+      "git",
+      ["commit", "-q", "--allow-empty", "-m", "elsewhere"],
+      elsewhere,
+    );
+    const r = guardedRun(
+      0,
+      {},
+      base,
+      {},
+      {},
+      { GIT_DIR: join(elsewhere, ".git"), GIT_WORK_TREE: elsewhere },
+    );
+    expect(r.outcome).toBe("merged");
+    expect(s.git("log", "-1", "--format=%P").trim()).toBe(`${feature} ${base}`);
+    expect(s.read("f.txt")).toBe("base\nmain\n");
+  });
+
+  it("merges the verified base commit, not one a replacement ref substitutes", () => {
+    guardedFixture();
+    const feature = rev("HEAD");
+    const base = rev("main");
+    // A replacement ref maps the verified base commit onto another one:
+    // read through it, the merge would carry that commit's content.
+    s.git("checkout", "-q", "-b", "decoy", "main");
+    const decoy = s.commit("Decoy", { "f.txt": "base\ndecoy\n" });
+    s.git("checkout", "-q", "feature");
+    s.git("replace", base, decoy);
+
+    const r = guardedRun(0, {}, base);
+
+    expect(r.outcome).toBe("merged");
+    expect(s.git("log", "-1", "--format=%P").trim()).toBe(`${feature} ${base}`);
+    expect(s.read("f.txt")).toBe("base\nmain\n");
   });
 });

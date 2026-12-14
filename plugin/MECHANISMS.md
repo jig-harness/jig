@@ -1146,17 +1146,32 @@ stops a model. A team that runs passes unattended should know which:
   shim directory is active — unsetting the marker alone leaves the exempt
   absolute-path merge resolving the real binary, so the shim demands the
   same verification) the merge is bound to the driven pull request
-  (`--pr` must name `$DRIVE_PR_TARGET`), its worktree, the repository's
-  configured remote, and the forge-confirmed base branch whose head commit
-  the local remote ref must carry (a caller-chosen pull request, remote or
-  `--base`, a forge that cannot answer, or a fetched base ref that is not
-  the pull request's base head, is refused), and
-  `base-sync.ts` reaches that same merge through `prepared-merge.ts`.
+  (`--pr` must name `$DRIVE_PR_TARGET`), its worktree, that worktree's
+  common git directory, the repository's configured remote, and the
+  forge-confirmed base branch whose head commit the local remote ref must
+  carry (a caller-chosen pull request, remote or `--base`, a forge that
+  cannot answer, a fetched base ref that is not the pull request's base
+  head, or a worktree of another repository, is refused). Every git call
+  that merge makes runs under an environment that cannot re-point it or
+  substitute its commits: git's location overrides are scrubbed, so a
+  hook's `GIT_DIR` cannot make a `-C <root>` read answer for another
+  repository while `rev-parse --show-toplevel` still reports this one, and
+  replacement objects are off, so a `git replace` ref cannot make the
+  verified commit read as another one's content. The recorded identity
+  itself is installed on every platform, so a native Windows pass binds
+  its exempt merge to the same record rather than refusing every base
+  merge for want of POSIX shims. `base-sync.ts` reaches that same merge
+  through `prepared-merge.ts`.
   **Accepted risks:** a pass still runs as the same operating-system user
   with the host's forge and Git credentials, so an unrestricted pass that
   bypasses `PATH` (invoking an executable by absolute path, rewriting
   `PATH`, or sending HTTP or Git requests directly with another client)
-  still holds the account's access outside both layers; command aliases
+  still holds the account's access outside both layers; the pass-guard
+  installation's own recorded identity is a file in the pass's temporary
+  directory that the same operating-system user can rewrite, so it bounds
+  what the pass's environment can substitute rather than enforcing a
+  boundary against the pass itself, and the exempt entries bind to
+  whatever that record says; command aliases
   pre-arranged in Git or forge configuration (`alias.*` in a gitconfig
   file, `gh alias set`) and shell functions or wrappers defined outside
   the pass resolve to commands whose names never appear in the arguments,
@@ -1173,7 +1188,7 @@ stops a model. A team that runs passes unattended should know which:
   written into the repository, a loud and lasting artifact; on native Windows,
   passes outside the Claude Code and Codex pre-tool hook rely on pass
   instructions because batch `.cmd` shims cannot forward multiline
-  arguments safely. Revisit these boundaries only when a pass runs under a
+  arguments safely, and the guard records its identity there all the same. Revisit these boundaries only when a pass runs under a
   separate forge credential that cannot push directly or merge.
   A pass bypasses permission prompts only on the host's say. The
   configuration reader refuses the setting in a repository's file
