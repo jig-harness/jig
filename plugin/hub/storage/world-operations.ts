@@ -458,30 +458,66 @@ function heldTarget(
   };
 }
 
+/** Where the next page of open pull rows starts, newest version first. */
+interface OpenPullCursor {
+  readonly openVersion: number;
+  readonly target: string;
+}
+
+/** The pull numbers a `repo` target's `openPulls` listing names; null when it lists none. */
+function listedPulls(repo: HeldTarget): Set<number> | null {
+  const value = repo.facts.openPulls?.value;
+  if (!Array.isArray(value)) return null;
+  const listed = new Set<number>();
+  for (const item of value)
+    if (typeof item === "number" && Number.isSafeInteger(item) && item > 0)
+      listed.add(item);
+  return listed;
+}
+
+/** Whether `row` is an open pull the listing does not name. */
+function unlistedPull(
+  row: { readonly target: string },
+  listed: ReadonlySet<number>,
+): boolean {
+  const number = Number(row.target.slice("pull:".length));
+  return Number.isSafeInteger(number) && number >= 1 && !listed.has(number);
+}
+
 /**
  * Whether a `repo` target's `openPulls` listing omits an open pull request
  * the partition holds. A delivery or read that applied the pull's open state
  * knows it is open, so the listing stays behind until it names the pull or a
  * later applied close removes the row from the open set: a refresh that still
  * returns the old listing must not pass for current just because the pull's
- * confirmation or version predates that refresh.
+ * confirmation or version predates that refresh. `page` reads the open rows
+ * from `after` on, so a partition with more open pull requests than one page
+ * is checked in full rather than judged from an arbitrary sample.
  */
 function repoOpenPullsBehind(
   repo: HeldTarget,
-  openPulls: readonly { readonly target: string }[],
+  page: (
+    after: OpenPullCursor,
+  ) => readonly { readonly target: string; readonly openVersion: number }[],
 ): boolean {
-  const listedValue = repo.facts.openPulls?.value;
-  if (!Array.isArray(listedValue)) return false;
-  const listed = new Set<number>();
-  for (const item of listedValue)
-    if (typeof item === "number" && Number.isSafeInteger(item) && item > 0)
-      listed.add(item);
-  for (const row of openPulls) {
-    const number = Number(row.target.slice("pull:".length));
-    if (!Number.isSafeInteger(number) || number < 1) continue;
-    if (!listed.has(number)) return true;
+  const listed = listedPulls(repo);
+  if (listed === null) return false;
+  let after: OpenPullCursor = {
+    openVersion: Number.MAX_SAFE_INTEGER,
+    target: "",
+  };
+  let rows = page(after);
+  while (
+    rows.length > 0 &&
+    !rows.some((row) => unlistedPull(row, listed)) &&
+    rows.length === MOST
+  ) {
+    const last = rows[rows.length - 1];
+    if (last === undefined) return false;
+    after = { openVersion: last.openVersion, target: last.target };
+    rows = page(after);
   }
-  return false;
+  return rows.some((row) => unlistedPull(row, listed));
 }
 
 const readWorldTargetsImpl = implement(
@@ -510,12 +546,13 @@ const readWorldTargetsImpl = implement(
         ),
       )
       .prepare();
+    const openPullVersion = sql.placeholder("openVersion");
+    const openPullTarget = sql.placeholder("target");
     const openPullRows = targets.includes("repo")
       ? db
           .select({
             target: worldTargets.target,
             openVersion: worldTargets.openVersion,
-            confirmedAt: worldTargets.confirmedAt,
           })
           .from(worldTargets)
           .where(
@@ -524,10 +561,11 @@ const readWorldTargetsImpl = implement(
               eq(worldTargets.kind, "pull"),
               eq(worldTargets.open, 1),
               gt(worldTargets.openVersion, 0),
+              sql`(${worldTargets.openVersion} < ${openPullVersion} or (${worldTargets.openVersion} = ${openPullVersion} and ${worldTargets.target} > ${openPullTarget}))`,
             ),
           )
-          .orderBy(sql`${worldTargets.openVersion} desc`)
-          .limit(MOST + 1)
+          .orderBy(sql`${worldTargets.openVersion} desc`, worldTargets.target)
+          .limit(MOST)
           .prepare()
       : null;
     const queues = new Set(
@@ -584,16 +622,16 @@ const readWorldTargetsImpl = implement(
             confirmedAt: fact.confirmedAt,
           };
         }
-        const openPulls = openPullRows?.all() ?? [];
-        // More open rows than the check reads cannot prove the listing names
-        // them all, so the copy stays behind until a listing does.
-        const openPullsOverflow = openPulls.length > MOST;
+        const openPullsPage = (after: OpenPullCursor) =>
+          openPullRows?.all({
+            openVersion: after.openVersion,
+            target: after.target,
+          }) ?? [];
         return targets.flatMap((target) => {
           const found = held.get(target);
           if (found === undefined) return [];
           const withRepoFreshness =
-            found.target === "repo" &&
-            (openPullsOverflow || repoOpenPullsBehind(found, openPulls))
+            found.target === "repo" && repoOpenPullsBehind(found, openPullsPage)
               ? { ...found, openPullsBehind: true as const }
               : found;
           return [

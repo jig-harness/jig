@@ -15,7 +15,8 @@ import { admitDelivery } from "../../core/webhook-operations.ts";
 import { APPLY_JOB } from "../../core/webhooks.ts";
 import { hostWorldReader } from "../../core/world-host-read.ts";
 import { MARKED_JOB, markedHandler } from "../../core/world-marked.ts";
-import { writeWorld } from "../../core/world-operations.ts";
+import { type TargetWrite, writeWorld } from "../../core/world-operations.ts";
+import { MOST } from "../world-write.ts";
 import { fixture, host, REPO, upstream } from "./world-host-read-fixtures.ts";
 
 const PARTITION = repositoryPartition(REPO);
@@ -52,6 +53,48 @@ async function confirmRepo(
     applied: [],
   });
   expect(saved.ok).toBe(true);
+}
+
+/**
+ * `confirmRepo` past one write's cap: the listing in one write, the pulls in
+ * batches. `listed` is what the listing names, when it differs from the pulls
+ * the partition holds.
+ */
+async function confirmRepoInBatches(
+  ports: ReturnType<typeof fixture>["ports"],
+  context: UnitContext,
+  openPulls: readonly number[],
+  at: number,
+  listed: readonly number[] = openPulls,
+) {
+  const save = (writes: readonly TargetWrite[]) =>
+    ports.storage.run(context, PARTITION, writeWorld, {
+      writes,
+      read: { at, swept: false },
+      now: at,
+      applied: [],
+    });
+  const listing: TargetWrite = {
+    target: "repo",
+    kind: "repo",
+    facts: [
+      { fact: "slug", value: REPO, version: at },
+      { fact: "defaultBranch", value: "main", version: at },
+      { fact: "openPulls", value: [...listed], version: at },
+    ],
+  };
+  expect((await save([listing])).ok).toBe(true);
+  for (let index = 0; index < openPulls.length; index += MOST) {
+    const batch = openPulls.slice(index, index + MOST).map(
+      (number): TargetWrite => ({
+        target: `pull:${number}`,
+        kind: "pull",
+        open: { value: true, version: at },
+        facts: [{ fact: "state", value: "open", version: at }],
+      }),
+    );
+    expect((await save(batch)).ok).toBe(true);
+  }
 }
 
 async function applyPullDelivery(
@@ -444,6 +487,88 @@ test("a copy-only read reports a lagging repository listing as stale instead of 
       { index: 0, code: "unreachable", cause: "refresh-late" },
     ]);
     expect(body.targets[0]).not.toHaveProperty("readDueAt");
+    expect(body.targets[0]).not.toHaveProperty("openPullsBehind");
+  } finally {
+    close();
+  }
+});
+
+test("a repository listing every open pull past one page of open rows is current", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = ports.clock.now();
+    const openPulls = Array.from({ length: MOST + 1 }, (_, index) => index + 1);
+    await confirmRepoInBatches(ports, context, openPulls, at);
+
+    let upstreamCalls = 0;
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        upstreamCalls++;
+        return ok({ writes: [], notModified: true });
+      }),
+    );
+    const answer = await read(
+      { ...context, deadlineAt: at + 1_500 },
+      host("a"),
+      {
+        targets: [REPO_TARGET],
+        notOlderThan: at - 15 * MINUTE,
+        copyOnly: true,
+      },
+    );
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    const body = JSON.parse(answer.value.body);
+    // Past the first page of open rows the listing is still checked in full,
+    // so a listing that names every open pull stays current.
+    expect(upstreamCalls).toBe(0);
+    expect(body.failures).toBeUndefined();
+    expect(body.targets[0]).not.toHaveProperty("openPullsBehind");
+    expect(body.targets[0]?.facts?.openPulls?.value).toHaveLength(MOST + 1);
+  } finally {
+    close();
+  }
+});
+
+test("an open pull the listing omits on its last page keeps the repo copy stale", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = ports.clock.now();
+    const openPulls = Array.from({ length: MOST + 1 }, (_, index) => index + 1);
+    // The listing omits the pull whose target sorts last, so the page that
+    // holds it is not the first.
+    const last = openPulls
+      .map((number) => `pull:${number}`)
+      .sort()
+      .at(-1);
+    await confirmRepoInBatches(
+      ports,
+      context,
+      openPulls,
+      at,
+      openPulls.filter((number) => `pull:${number}` !== last),
+    );
+
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => ok({ writes: [], notModified: true })),
+    );
+    const answer = await read(
+      { ...context, deadlineAt: at + 1_500 },
+      host("a"),
+      {
+        targets: [REPO_TARGET],
+        notOlderThan: at - 15 * MINUTE,
+        copyOnly: true,
+      },
+    );
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    const body = JSON.parse(answer.value.body);
+    expect(body.failures).toEqual([
+      { index: 0, code: "unreachable", cause: "refresh-late" },
+    ]);
     expect(body.targets[0]).not.toHaveProperty("openPullsBehind");
   } finally {
     close();
