@@ -1773,15 +1773,16 @@ make, use the entry's term instead.
   to its limits rather than relying on its instructions alone: refusing direct
   pushes and merges (the *drive pass guard* and remaining runtimes outside the
   hook), checking review-thread resolution, verifying launch records and the
-  installed plugin copy, and validating the site's sync record. It
-  distinguishes those mechanism-backed boundaries from the two accepted
-  shared-login risks in the
-  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions):
-  a pass's shared login does not establish that a trusted comment (such as a
-  park answer, drive ledger entry, takeover claim, or follow-up marker) or a
-  `Ratchet-Loosen` trailer came from a person. Without a separate pass
-  identity, an act from the dashboard's page is trusted as `jig send` from the
-  person's terminal is
+  installed plugin copy, and validating the site's sync record — each with the
+  residual bypass the
+  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
+  records, whether as open work or an accepted risk. It distinguishes those
+  mechanism-backed boundaries from the two accepted shared-login risks no
+  mechanism narrows: a pass's shared login does not establish that a trusted
+  comment (such as a park answer, drive ledger entry, takeover claim, or
+  follow-up marker) or a `Ratchet-Loosen` trailer came from a person. Without
+  a separate pass identity, an act from the dashboard's page is trusted as
+  `jig send` from the person's terminal is
   ([plan item 40](design/plan.md#40-the-pass-trust-boundary-as-mechanisms)).
 - <a id="drive-pass-guard"></a>**Drive pass guard** — the pre-tool
   *agent-runtime hook* check that the driver's pass marker switches on for an
