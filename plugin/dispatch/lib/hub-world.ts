@@ -59,7 +59,7 @@ import { cloneReadSeconds } from "./clone-reads.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
-import { ok } from "../../shared/outcome.ts";
+import { type Outcome, ok } from "../../shared/outcome.ts";
 import { originRepo, repoOfName } from "../../shared/outbound/github-scope.ts";
 import { currentMs } from "../../shared/time.ts";
 import { followupWindow } from "./followup-window.ts";
@@ -72,6 +72,7 @@ import {
   MERGE_READ_CONCURRENCY,
   readHubMerges,
   readHubPulls,
+  withWokenPulls,
 } from "./hub-forge.ts";
 import { wrapGitHubTracker } from "./hub-github-tracker.ts";
 import { serveLinearQueues } from "./hub-tracker.ts";
@@ -89,6 +90,7 @@ import {
   FRESHNESS_BOUND_MS,
   OPEN_PULLS_FRESHNESS_BOUND_MS,
   type Fact,
+  type ForgeFacts,
   type ForgeRequest,
   forgeFacts,
   type WorldView,
@@ -191,6 +193,43 @@ function repositoryUnheld(
           reason: `the hub holds no copy of the repository inside its bound: ${why}`,
         },
       };
+}
+
+/**
+ * The forge part read directly when the hub does not serve it, with each pull
+ * request a wake named read on its own and added to the listing: the forge's
+ * own listing can omit one while it is eventually consistent, and losing it
+ * here loses the wake with the copy that could not serve it.
+ */
+async function wakeAwareFallback(
+  hub: HubReads,
+  own: HubViewReads,
+  request: ForgeRequest,
+  wakePulls: readonly WakePull[],
+  direct: WorldView,
+  served: Outcome<ForgeReads, "not-held" | "malformed"> | null,
+): Promise<ForgeFacts> {
+  const failure =
+    served === null ? repositoryUnheld(hub, request.repo.slug) : served;
+  if (failure !== null && !failure.ok)
+    notServed(request.repo.slug, failure.failure, request.report);
+  const name = request.repo.slug.toLowerCase();
+  const woken = wakePulls
+    .filter((one) => one.repository === name)
+    .map((one) => one.pull);
+  if (woken.length === 0) return direct.forge(request);
+  return forgeFacts(
+    await readForge(
+      request.repo,
+      request.report,
+      request.section,
+      request.labels,
+      request.nowMs,
+      request.shared,
+      withWokenPulls(own.reads, request.repo.slug, woken),
+      request.pickupArms,
+    ),
+  );
 }
 
 /** Where `opened`'s follow-up window starts, when its forge part reads merges (`tick-observe.ts` asks for them under the same condition); null when it reads none. */
@@ -478,13 +517,8 @@ export function hubWorldView(
         login === undefined || copies === null
           ? null
           : await hubForgeReads(copies, request, own.reads, login, currentMs());
-      if (served === null || !served.ok) {
-        const failure =
-          served === null ? repositoryUnheld(hub, request.repo.slug) : served;
-        if (failure !== null && !failure.ok)
-          notServed(request.repo.slug, failure.failure, request.report);
-        return direct.forge(request);
-      }
+      if (served === null || !served.ok)
+        return wakeAwareFallback(hub, own, request, wakePulls, direct, served);
       return forgeFacts(
         withHeld(
           await readForge(

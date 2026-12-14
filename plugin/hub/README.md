@@ -154,14 +154,22 @@ requests: their drive ledgers, and what the pickup arms, adoption and work
 links read of them. Each repository uses one read for its facts, asked at a 15-minute freshness
 bound (`OPEN_PULLS_FRESHNESS_BOUND_MS`, shorter than the 75-minute
 `background` class because a new pull request's first drive waits for
-`openPulls`: 15 minutes bounds the lag of a lost opening webhook or an
-eventually-consistent re-read to at most three five-minute ticks while
-keeping a quiet repository on the copy across ticks between refreshes).
+`openPulls`). That is an acceptance bound, not a delivery guarantee: a
+listing confirmed inside it is accepted, one at or past it is refreshed, and
+a refresh whose upstream listing still omits an applied open pull request
+leaves the copy stale (`refresh-late`), so a lost opening webhook or an
+eventually-consistent re-read waits for the next refresh rather than a fixed
+number of ticks. Ticks may be configured slower than five minutes.
 Then, in one round, it asks one page per 50 open pull requests and, where
 it reads follow-ups, one per page of up to 10 of its window's merges. A
-tick woken by `jig send` for a drive address also asks for that pull
-request at the 10-minute `active` bound whether or not `openPulls` names it
-yet, reading it on its own on the forge when the hub cannot serve it fresh.
+tick woken by `jig send` for a drive address also asks the hub to confirm
+that pull request at or after the wake's own request, whether or not
+`openPulls` names it yet: the wake is recorded after the send's label write,
+so an older copy may predate it. When the hub cannot serve it that fresh,
+the tick reads it on its own on the forge; when the hub cannot serve the
+repository's forge part at all, the fallback's forge listing is augmented
+with the woken pull requests read on their own, so a wake is not lost to an
+eventually-consistent listing there either.
 The tick allows up to two seconds per call and four seconds for the facts and these
 first pages together: a round's pages are sent together and share its
 deadline. A separate four-second window serves the continuation pages a

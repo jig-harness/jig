@@ -112,7 +112,7 @@ import {
 } from "./followup-window.ts";
 import { type ForgeReads, listOwed, type MergedRead } from "./tick-forge.ts";
 import { type Pool, pool } from "./pool.ts";
-import type { TickReads } from "./tick-reads.ts";
+import type { RepositoryOutcome, TickReads } from "./tick-reads.ts";
 import type { MergedPr } from "./types.ts";
 import {
   FRESHNESS_BOUND_MS,
@@ -154,7 +154,7 @@ interface PullCopies {
   unheld: Map<number, string>;
   /** Why the hub answered a held copy stale, for those it says so of. */
   notes: Map<number, string>;
-  /** Pull requests named by a `jig send` wake, held to the `active` bound. */
+  /** Pull requests named by a `jig send` wake, confirmed at or after the tick began. */
   wakePulls?: ReadonlySet<number>;
 }
 
@@ -313,10 +313,12 @@ function mergePullCopies(
 /**
  * A repository's open pulls, requested in parallel pages within the tick's
  * shared read deadline. Any pull request named in `wakePulls` (from a
- * `jig send` wake) is also asked at the `active` bound whether or not
- * `openPulls` lists it yet. A page costs one hub request and zero GraphQL
- * points on the host. A missing answer or one that names another target fails
- * this repository's forge part; a missing copy is named in `unheld`.
+ * `jig send` wake) is asked for a confirmation at or after this tick began,
+ * whether or not `openPulls` lists it yet: the wake's request follows the
+ * send's write, so an older copy may predate it. A page costs one hub request
+ * and zero GraphQL points on the host. A missing answer or one that names
+ * another target fails this repository's forge part; a missing copy is named
+ * in `unheld`.
  */
 export async function readHubPulls(
   hub: HubReads,
@@ -329,15 +331,16 @@ export async function readHubPulls(
   const pulls = numbers(openPulls?.value);
   if (pulls === null)
     return failed("not-held", "the hub holds no open pull request listing");
-  if (repo.confirmedAt === null || openPulls?.confirmedAt === null)
+  const listingConfirmedAt = openPulls?.confirmedAt;
+  if (listingConfirmedAt === null || listingConfirmedAt === undefined)
     return failed(
       "not-held",
       "the hub holds no confirmed open pull request listing",
     );
-  if (repo.confirmedAt < now - OPEN_PULLS_FRESHNESS_BOUND_MS)
+  if (listingConfirmedAt < now - OPEN_PULLS_FRESHNESS_BOUND_MS)
     return failed(
       "not-held",
-      `the hub's open pull request listing was confirmed at ${isoFromMs(repo.confirmedAt)}, outside the bound`,
+      `the hub's open pull request listing was confirmed at ${isoFromMs(listingConfirmedAt)}, outside the bound`,
     );
   const woken = new Set(wakePulls);
   if (woken.size === 0)
@@ -346,15 +349,18 @@ export async function readHubPulls(
       activeNotOlderThan: now - FRESHNESS_BOUND_MS.active,
     });
   const listed = pulls.filter((pull) => !woken.has(pull));
-  const activeBound = now - FRESHNESS_BOUND_MS.active;
   const [background, active] = await Promise.all([
     readPages(hub, repository, listed, {
       notOlderThan: now - FRESHNESS_BOUND_MS.background,
-      activeNotOlderThan: activeBound,
+      activeNotOlderThan: now - FRESHNESS_BOUND_MS.active,
     }),
+    // The wake's request is recorded after the send's own write, so a copy
+    // confirmed before this tick began may predate that write. Ask for one
+    // confirmed at or after it; a pull request the hub cannot serve that
+    // fresh is named `unheld` and read on its own on the forge.
     readPages(hub, repository, [...woken], {
-      notOlderThan: activeBound,
-      activeNotOlderThan: activeBound,
+      notOlderThan: now,
+      activeNotOlderThan: now,
     }),
   ]);
   if (!background.ok) return background;
@@ -981,6 +987,73 @@ async function readOnTheirOwn(
     }
   }
   return ok({ nodes, overflow, cost });
+}
+
+/** The pull request's number a repository query's node names, or null when it does not read as one. */
+function nodeNumber(node: unknown): number | null {
+  if (typeof node !== "object" || node === null) return null;
+  const number = (node as { number?: unknown }).number;
+  return typeof number === "number" &&
+    Number.isSafeInteger(number) &&
+    number > 0
+    ? number
+    : null;
+}
+
+/**
+ * `reads` with each of `pulls` read on the forge on its own and added to the
+ * repository query's listing, so a wake still names a pull request the
+ * forge's listing may omit while it is eventually consistent. A pull request
+ * the forge does not show open is left out, and a failed read forgoes only
+ * that pull request.
+ */
+export function withWokenPulls(
+  reads: TickReads,
+  slug: string,
+  pulls: readonly number[],
+): TickReads {
+  if (pulls.length === 0) return reads;
+  let merged: Promise<RepositoryOutcome> | null = null;
+  const merge = async (path: string): Promise<RepositoryOutcome> => {
+    const base = await reads.repository(path);
+    if (!base.ok) return base;
+    const listed = new Set(
+      base.value.open
+        .map(nodeNumber)
+        .filter((pull): pull is number => pull !== null),
+    );
+    const answers = await Promise.all(
+      pulls
+        .filter((pull) => !listed.has(pull))
+        .map(async (pull) => ({
+          pull,
+          answer: await reads.pool.run(() =>
+            readOpenPull(slug, pull, reads.bound),
+          ),
+        })),
+    );
+    const open = [...base.value.open];
+    for (const { pull, answer } of answers) {
+      if (!answer.ok) {
+        log.warn("a pull request named by a wake did not read on the forge", {
+          repository: slug,
+          pull,
+          failure: outboundOf(answer.failure)?.code ?? answer.failure.code,
+          reason: answer.failure.reason,
+        });
+        continue;
+      }
+      if (answer.value.node !== null) open.push(answer.value.node);
+    }
+    return ok({ ...base.value, open });
+  };
+  return {
+    ...reads,
+    repository: (path) => {
+      merged ??= merge(path);
+      return merged;
+    },
+  };
 }
 
 /** The merges `request` reads, from `copies` when they were requested; null where it reads none. */

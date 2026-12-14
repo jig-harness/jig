@@ -85,10 +85,13 @@ export const FRESHNESS_BOUND_MS: Readonly<Record<FreshnessClass, number>> = {
  * stale when an enrolled tick takes it from a copy, in milliseconds.
  *
  * Shorter than `FRESHNESS_BOUND_MS.background` (75 minutes) because a new pull
- * request's first drive waits for this listing: 15 minutes bounds the lag of a
- * lost opening webhook or an eventually-consistent re-read to at most three
- * five-minute ticks while letting a quiet repository be served from the copy
- * across multiple ticks between refreshes.
+ * request's first drive waits for this listing. It is an acceptance bound,
+ * not a delivery guarantee: a listing confirmed inside it is accepted, and one
+ * at or past it is refreshed, but a refresh whose upstream listing still omits
+ * an applied open pull request leaves the copy stale (`refresh-late`), so a
+ * lost opening webhook waits for the next refresh rather than for a fixed
+ * number of ticks. Ticks may be configured slower than five minutes, so the
+ * bound bounds acceptance, not the wall-clock delay.
  */
 export const OPEN_PULLS_FRESHNESS_BOUND_MS = 15 * 60_000;
 

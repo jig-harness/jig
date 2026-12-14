@@ -450,6 +450,13 @@ export const worldTargets = sqliteTable(
       table.scope,
       table.sweptAt,
     ),
+    // An open pull request listing is checked against every open pull row, in
+    // `openVersion` order, to tell a current listing from one that lags an
+    // applied delivery. Partial on `open`, so only a query that looks for open
+    // rows can use it and other reads keep the index they planned before.
+    index("world_targets_open_pulls")
+      .on(table.partition, table.kind, table.openVersion)
+      .where(sql`${table.open} = 1`),
     index("world_targets_closed")
       .on(table.partition, table.closedAt)
       .where(isNotNull(table.closedAt)),

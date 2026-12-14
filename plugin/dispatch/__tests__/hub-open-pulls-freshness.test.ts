@@ -69,7 +69,8 @@ function withNewDrivePr(w: World) {
 }
 
 describe("open pull request listing freshness on an enrolled tick", () => {
-  it("states a bound for openPulls shorter than the background class", () => {
+  it("states the intended bound for openPulls, shorter than the background class", () => {
+    expect(OPEN_PULLS_FRESHNESS_BOUND_MS).toBe(15 * MINUTE_MS);
     expect(OPEN_PULLS_FRESHNESS_BOUND_MS).toBeGreaterThan(0);
     expect(OPEN_PULLS_FRESHNESS_BOUND_MS).toBeLessThan(
       FRESHNESS_BOUND_MS.background,
@@ -95,6 +96,16 @@ describe("open pull request listing freshness on an enrolled tick", () => {
     const env: NodeJS.ProcessEnv = { [WAKE_PULLS_ENV]: encoded };
     expect(takeWakePulls(env)).toEqual(pulls);
     expect(env[WAKE_PULLS_ENV]).toBeUndefined();
+
+    // A batch larger than one hub read page still names every pull request:
+    // the waiter removes every request its run took, so none may be dropped.
+    const many = Array.from(
+      { length: 120 },
+      (_, index) => `send: drive drive@${SLUG}#${index + 1}`,
+    );
+    const manyPulls = wakePullsFromReasons(many);
+    expect(manyPulls).toHaveLength(120);
+    expect(parseWakePulls(formatWakePulls(manyPulls))).toHaveLength(120);
   });
 
   it("reads open pull requests on the forge and names the cause in hubNotServed when the hub answers a marked repo copy stale inside the bound", async () => {
@@ -196,18 +207,20 @@ describe("open pull request listing freshness on an enrolled tick", () => {
     ]);
   }, 120_000);
 
-  it("serves a pull request named by a jig send wake from the hub copy at the active bound when the hub holds it fresh even though openPulls lacks it", async () => {
+  it("reads a pull request named by a jig send wake on the forge when the hub's copy predates the wake's request", async () => {
+    const copyConfirmedAt = currentMs() - MINUTE_MS;
     const { receipt, hub, calls } = await hubTick(
       (copy: Copy): ReadAnswer => {
         const repo = copy.get("repo") as CopyTarget;
-        repo.confirmedAt = currentMs() - MINUTE_MS;
+        repo.confirmedAt = copyConfirmedAt;
         repo.facts.openPulls = {
           value: [7, 8],
           confirmedAt: repo.confirmedAt,
         };
-        // pull:19 is held fresh in the hub copy (confirmed 1 minute ago) with jig:drive.
+        // pull:19 is held in the hub copy with jig:drive, but its confirmation
+        // predates the send's label write that asked for this wake.
         const pull19 = copy.get("pull:19") as CopyTarget;
-        pull19.confirmedAt = currentMs() - MINUTE_MS;
+        pull19.confirmedAt = copyConfirmedAt;
         return fromCopy(copy);
       },
       withNewDrivePr,
@@ -217,11 +230,18 @@ describe("open pull request listing freshness on an enrolled tick", () => {
       },
     );
 
-    expect(asked(hub, 19)).toBe(true);
-    expect(making(calls, FORGE_PART)).toEqual([]);
-    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual(
-      [],
+    const readIndex = hub.reads.findIndex((targets) =>
+      targets.some((target) => (target as { pull?: number }).pull === 19),
     );
+    expect(readIndex).toBeGreaterThanOrEqual(0);
+    // The wake is recorded after the send's write, so its read must ask for a
+    // copy confirmed no earlier than the ticket that started this test. The
+    // fixture's only copy is older, so that pull is read on the forge instead.
+    expect(hub.bounds[readIndex]).toBeGreaterThan(copyConfirmedAt);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=19"),
+    ]);
     expect(outcome(receipt).actions).toContainEqual([
       "rearm",
       "PR #19",

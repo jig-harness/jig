@@ -458,15 +458,18 @@ function heldTarget(
   };
 }
 
+/**
+ * Whether a `repo` target's `openPulls` listing omits an open pull request
+ * the partition holds. A delivery or read that applied the pull's open state
+ * knows it is open, so the listing stays behind until it names the pull or a
+ * later applied close removes the row from the open set: a refresh that still
+ * returns the old listing must not pass for current just because the pull's
+ * confirmation or version predates that refresh.
+ */
 function repoOpenPullsBehind(
   repo: HeldTarget,
-  openPulls: readonly {
-    readonly target: string;
-    readonly openVersion: number;
-    readonly confirmedAt: number | null;
-  }[],
+  openPulls: readonly { readonly target: string }[],
 ): boolean {
-  if (repo.confirmedAt === null) return false;
   const listedValue = repo.facts.openPulls?.value;
   if (!Array.isArray(listedValue)) return false;
   const listed = new Set<number>();
@@ -475,14 +478,8 @@ function repoOpenPullsBehind(
       listed.add(item);
   for (const row of openPulls) {
     const number = Number(row.target.slice("pull:".length));
-    if (!Number.isSafeInteger(number) || number < 1 || listed.has(number))
-      continue;
-    if (
-      row.confirmedAt === null ||
-      row.confirmedAt >= repo.confirmedAt ||
-      row.openVersion >= repo.confirmedAt
-    )
-      return true;
+    if (!Number.isSafeInteger(number) || number < 1) continue;
+    if (!listed.has(number)) return true;
   }
   return false;
 }
@@ -530,7 +527,7 @@ const readWorldTargetsImpl = implement(
             ),
           )
           .orderBy(sql`${worldTargets.openVersion} desc`)
-          .limit(MOST)
+          .limit(MOST + 1)
           .prepare()
       : null;
     const queues = new Set(
@@ -588,11 +585,15 @@ const readWorldTargetsImpl = implement(
           };
         }
         const openPulls = openPullRows?.all() ?? [];
+        // More open rows than the check reads cannot prove the listing names
+        // them all, so the copy stays behind until a listing does.
+        const openPullsOverflow = openPulls.length > MOST;
         return targets.flatMap((target) => {
           const found = held.get(target);
           if (found === undefined) return [];
           const withRepoFreshness =
-            found.target === "repo" && repoOpenPullsBehind(found, openPulls)
+            found.target === "repo" &&
+            (openPullsOverflow || repoOpenPullsBehind(found, openPulls))
               ? { ...found, openPullsBehind: true as const }
               : found;
           return [

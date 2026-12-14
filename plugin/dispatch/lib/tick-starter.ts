@@ -150,9 +150,6 @@ export function upgradeField(): Pick<TickReceipt, "upgrade"> {
 /** The variable the wake waiter names pull requests from `jig send` requests in. */
 export const WAKE_PULLS_ENV = "JIG_WAKE_PULLS";
 
-/** Most pull requests carried from one wake batch into a tick. */
-const MAX_WAKE_PULLS = 50;
-
 /** A pull request named by a `jig send` wake request for one repository. */
 export interface WakePull {
   readonly repository: string;
@@ -163,6 +160,12 @@ const SEND_DRIVE_REASON =
   /^send:\s+\S+\s+drive@([\w.-]+\/[\w.-]+)#([1-9]\d*)(?:\s|$)/u;
 const WAKE_PULL_TOKEN = /^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/u;
 
+/**
+ * `pulls`, one per repository and number. Every named pull request is kept:
+ * the reads that use them page by the hub's own target limit, and a wake
+ * batch that drops one here loses that send, because the waiter removes every
+ * request its run took.
+ */
 function dedupeWakePulls(pulls: readonly WakePull[]): WakePull[] {
   const seen = new Set<string>();
   const out: WakePull[] = [];
@@ -172,7 +175,6 @@ function dedupeWakePulls(pulls: readonly WakePull[]): WakePull[] {
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ repository, pull: one.pull });
-    if (out.length >= MAX_WAKE_PULLS) break;
   }
   return out;
 }

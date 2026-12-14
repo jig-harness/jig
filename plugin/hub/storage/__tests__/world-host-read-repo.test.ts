@@ -15,7 +15,7 @@ import { admitDelivery } from "../../core/webhook-operations.ts";
 import { APPLY_JOB } from "../../core/webhooks.ts";
 import { hostWorldReader } from "../../core/world-host-read.ts";
 import { MARKED_JOB, markedHandler } from "../../core/world-marked.ts";
-import { readWorldTargets, writeWorld } from "../../core/world-operations.ts";
+import { writeWorld } from "../../core/world-operations.ts";
 import { fixture, host, REPO, upstream } from "./world-host-read-fixtures.ts";
 
 const PARTITION = repositoryPartition(REPO);
@@ -289,12 +289,14 @@ test("a labeled delivery on an open pull request missing from openPulls refreshe
   }
 });
 
-test("a previously confirmed open pull request dropped by a later repo read does not keep the repo copy stale", async () => {
+test("a previously confirmed open pull request dropped by a later repo read keeps the repo copy stale until a close supersedes it", async () => {
   const { ports, context, close } = fixture();
   try {
     const firstAt = ports.clock.now();
     await confirmRepo(ports, context, [1, 2], firstAt);
-    // Later repo read confirms only [1] (PR #2 closed without a webhook).
+    // Later repo read confirms only [1]: PR #2 is missing from the listing,
+    // though its own copy still says open. Its confirmation predates the
+    // later repo read, which does not make the omission current.
     ports.advance(2 * MINUTE);
     const secondAt = ports.clock.now();
     await confirmRepo(ports, context, [1], secondAt);
@@ -316,18 +318,133 @@ test("a previously confirmed open pull request dropped by a later repo read does
     expect(answer.ok).toBe(true);
     if (!answer.ok) return;
     const body = JSON.parse(answer.value.body);
-    expect(upstreamCalls).toBe(0);
-    expect(body.failures).toBeUndefined();
-    expect(body.targets[0]?.facts?.openPulls?.value).toEqual([1]);
+    expect(upstreamCalls).toBe(1);
+    expect(body.failures).toEqual([
+      { index: 0, code: "unreachable", cause: "refresh-late" },
+    ]);
+    expect(body.targets[0]).not.toHaveProperty("openPullsBehind");
 
-    // Sanity check: readWorldTargets still holds pull:2 open until sweep closes it.
-    const pulls = await ports.storage.run(
-      context,
-      PARTITION,
-      readWorldTargets,
-      { targets: ["pull:2"] },
+    // A close delivery supersedes the outstanding mismatch: the row leaves the
+    // open set, and the listing serves as current again.
+    await applyPullDelivery(ports, context, "pr-2-closed", "closed", 2);
+    ports.advance(MINUTE);
+    const closedAt = ports.clock.now();
+    const closedReader = upstream(async () =>
+      ok({
+        writes: [
+          {
+            target: "repo",
+            kind: "repo",
+            facts: [
+              { fact: "slug", value: REPO, version: closedAt },
+              { fact: "defaultBranch", value: "main", version: closedAt },
+              { fact: "openPulls", value: [1], version: closedAt },
+            ],
+          },
+        ],
+        notModified: false,
+      }),
     );
-    expect(pulls.ok && pulls.value[0]?.open).toBe(true);
+    expect(
+      await markedHandler(ports, closedReader, () => ok([REPO]))(
+        {
+          unit: "marked",
+          signal: new AbortController().signal,
+          deadlineAt: closedAt + 60_000,
+        },
+        { job: MARKED_JOB, dueAt: closedAt },
+      ),
+    ).toEqual(ok(undefined));
+
+    const stillCurrent = await hostWorldReader(ports, closedReader)(
+      { ...context, deadlineAt: closedAt + 1_500 },
+      host("a"),
+      { targets: [REPO_TARGET], notOlderThan: closedAt - 15 * MINUTE },
+    );
+    expect(stillCurrent.ok).toBe(true);
+    if (!stillCurrent.ok) return;
+    const closedBody = JSON.parse(stillCurrent.value.body);
+    expect(closedBody.failures).toBeUndefined();
+    expect(closedBody.targets[0]?.facts?.openPulls?.value).toEqual([1]);
+  } finally {
+    close();
+  }
+});
+
+test("a delivery that marks the repo while its inline refresh runs answers stale with the pending mark", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const confirmedAt = ports.clock.now();
+    await confirmRepo(ports, context, [1], confirmedAt);
+    ports.advance(MINUTE);
+    const now = ports.clock.now();
+    let applied = false;
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        if (!applied) {
+          applied = true;
+          // A delivery lands after the marked repo's copy was fetched but
+          // while its inline refresh is running.
+          await applyPullDelivery(ports, context, "pr-2-opened", "opened", 2);
+        }
+        return ok({ writes: [], notModified: true });
+      }),
+    );
+    const answer = await read(
+      { ...context, deadlineAt: now + 1_500 },
+      host("a"),
+      { targets: [REPO_TARGET], notOlderThan: now },
+    );
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    const body = JSON.parse(answer.value.body);
+    expect(body.failures).toEqual([
+      { index: 0, code: "unreachable", cause: "refresh-pending" },
+    ]);
+    expect(body.targets[0]).not.toHaveProperty("readDueAt");
+    expect(body.targets[0]).not.toHaveProperty("openPullsBehind");
+  } finally {
+    close();
+  }
+});
+
+test("a copy-only read reports a lagging repository listing as stale instead of current", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    await confirmRepo(ports, context, [1, 2], ports.clock.now());
+    // The later repo read drops PR #2 while its own copy still says open.
+    ports.advance(2 * MINUTE);
+    await confirmRepo(ports, context, [1], ports.clock.now());
+    let upstreamCalls = 0;
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        upstreamCalls++;
+        return ok({ writes: [], notModified: true });
+      }),
+    );
+    const now = ports.clock.now();
+    const answer = await read(
+      { ...context, deadlineAt: now + 1_500 },
+      host("a"),
+      {
+        targets: [REPO_TARGET],
+        notOlderThan: now - 15 * MINUTE,
+        copyOnly: true,
+      },
+    );
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    const body = JSON.parse(answer.value.body);
+    // Copy-only never reads upstream, but it still answers the copy stale and
+    // schedules the background read the lag needs.
+    expect(upstreamCalls).toBe(0);
+    expect(body.failures).toEqual([
+      { index: 0, code: "unreachable", cause: "refresh-late" },
+    ]);
+    expect(body.targets[0]).not.toHaveProperty("readDueAt");
+    expect(body.targets[0]).not.toHaveProperty("openPullsBehind");
   } finally {
     close();
   }

@@ -131,7 +131,16 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
       "world_targets USING INDEX world_targets_scope (partition=? AND kind=? AND scope=?)",
     ),
   ]),
-  readWorldTargets: sample({ targets: ["pull:1"] }, [TARGET_KEY, FACTS_KEY]),
+  readWorldTargets: [
+    ...sample({ targets: ["pull:1"] }, [TARGET_KEY, FACTS_KEY]),
+    // A `repo` read also checks every open pull in the partition, in
+    // `openVersion` order, for one its listing omits.
+    ...sample({ targets: ["repo"] }, [
+      TARGET_KEY,
+      FACTS_KEY,
+      "world_targets USING INDEX world_targets_open_pulls (partition=? AND kind=? AND open_version>?)",
+    ]),
+  ],
   takeWorldRate: sample({ key: "host", windowAt: T0, cap: 30 }, []),
   clearUnseenRows: sample({ scope: "ENG", before: T0, now: T0 }, [
     ...BUMP_SEARCHES,

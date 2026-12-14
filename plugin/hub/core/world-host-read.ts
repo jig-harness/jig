@@ -533,7 +533,34 @@ const repoCurrent = (target: ReadTarget, held: HeldTarget) =>
   target.kind !== "repo" ||
   (held.readDueAt === undefined && held.openPullsBehind !== true);
 
-/** Settle a refreshed copy: answer stale if a `repo` listing is still behind an applied open pull. */
+/** Why a copy-only `repo` copy is stale: a pending mark first, then a lagging listing. */
+const repoStaleStatus = (held: HeldTarget): ReadStatus => ({
+  ...refreshFailed({ code: "unreachable" }),
+  cause: held.readDueAt !== undefined ? "refresh-pending" : "refresh-late",
+});
+
+/**
+ * The answer a read can give without reading upstream, or null when it must
+ * refresh: the copy as held, or — for a copy-only `repo` copy a pending mark
+ * or a lagging listing makes stale — the copy with its stale status.
+ */
+function withoutRefresh(
+  target: ReadTarget,
+  held: HeldTarget | undefined,
+  copyOnly: boolean,
+  copied: (held: HeldTarget | undefined) => { copy: HeldTarget | null },
+  fresh: (held: HeldTarget | undefined) => boolean,
+): ReadResult | null {
+  if (!copyOnly && pullReadHold(held) === null && !fresh(held)) return null;
+  if (copyOnly && target.kind === "repo" && held !== undefined)
+    return {
+      ...copied(held),
+      ...(repoCurrent(target, held) ? {} : repoStaleStatus(held)),
+    };
+  return copied(held);
+}
+
+/** Settle a refreshed copy: answer stale if a `repo` listing is still behind an applied open pull or a delivery marked it again while the read ran. */
 function settledRefresh(
   target: ReadTarget,
   reloaded: Outcome<HeldTarget[]>,
@@ -542,12 +569,20 @@ function settledRefresh(
 ): Outcome<ReadResult> {
   if (!reloaded.ok) return reloaded;
   const updated = reloaded.value[0];
-  if (target.kind === "repo" && updated?.openPullsBehind === true)
-    return ok({
-      ...copied(updated),
-      ...refreshFailed({ code: "unreachable" }),
-      cause: "refresh-late",
-    });
+  if (target.kind === "repo" && updated !== undefined) {
+    if (updated.readDueAt !== undefined)
+      return ok({
+        ...copied(updated),
+        ...refreshFailed({ code: "unreachable" }),
+        cause: "refresh-pending",
+      });
+    if (updated.openPullsBehind === true)
+      return ok({
+        ...copied(updated),
+        ...refreshFailed({ code: "unreachable" }),
+        cause: "refresh-late",
+      });
+  }
   trace.through = true;
   return ok(copied(updated));
 }
@@ -647,8 +682,8 @@ export function hostWorldReader(
       return initial;
     }
     const held = initial.value;
-    if (copyOnly || pullReadHold(held) !== null || fresh(held))
-      return ok(copied(held));
+    const early = withoutRefresh(target, held, copyOnly, copied, fresh);
+    if (early !== null) return ok(early);
     // A background read is already scheduled for it (a pending mark, a claim
     // or a deferral), and that read is the one that refreshes it: another
     // inline refresh would spend the forge's calls only to abort before it
