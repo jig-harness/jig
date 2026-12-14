@@ -364,7 +364,7 @@ export function ciRepairPassModel(
     harness.parseProviderModel === undefined
   ) {
     console.error(
-      `  CI repair pass model: ${own.value} (the provider account's pinned --model).`,
+      `  CI repair pass model: ${own.value} (the pass command's own model, kept on a provider account).`,
     );
     return argv;
   }
