@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { closeDatabase, openDatabase } from "../../shared/records/db.ts";
+import { failed } from "../../shared/outcome.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import { serveDashboard } from "../dashboard.ts";
 import { type PassUsageRow, recordPassUsage } from "../lib/pass-usage.ts";
@@ -454,9 +455,19 @@ it("reports local capacity unavailable while serving a hub or database snapshot"
   for (const source of [
     { hub: { socket: join(w.home, "not-a-hub.sock") } },
     { snapshot: true },
+    {
+      source: {
+        state: () => failed("viewer-refused", "no viewer"),
+        rows: () => failed("viewer-refused", "no viewer"),
+        scoreboard: () => failed("viewer-refused", "no viewer"),
+        receipt: () => failed("viewer-refused", "no viewer"),
+        readPr: () => Promise.resolve(null),
+      },
+    },
   ]) {
-    // A supplied reader is not viewer-scoped, so it must not override the hub
-    // or snapshot isolation: the dashboard still answers `capacity-unavailable`.
+    // A supplied reader is not viewer-scoped, so it must not override a hub,
+    // snapshot or supplied source's isolation: the dashboard still answers
+    // `capacity-unavailable`.
     let reads = 0;
     const dashboard = serveDashboard({
       listen: LISTEN,

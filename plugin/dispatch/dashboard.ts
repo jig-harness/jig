@@ -418,10 +418,11 @@ function capacityUnavailable(): Outcome<never, string> {
 }
 
 /**
- * The capacity reader a dashboard answers with. A hub or snapshot dashboard
- * answers no host telemetry, and neither does a supplied source: a supplied
- * reader is not viewer-scoped, so it answers only a dashboard that reads its
- * own source, never over a hub's per-viewer grants or a snapshot's isolation.
+ * The capacity reader a dashboard answers with. Only a dashboard that reads
+ * its own source answers host telemetry: a hub, snapshot or supplied source
+ * dashboard answers none, whatever reader a caller supplies, because a supplied
+ * reader is not viewer-scoped and would answer every viewer over that source's
+ * per-viewer grants or the snapshot's isolation.
  */
 function capacityReaderFor(options: {
   snapshot: boolean;
@@ -431,9 +432,13 @@ function capacityReaderFor(options: {
   root: string;
   signal: AbortSignal;
 }): CapacityReader {
-  if (options.snapshot || options.hub !== undefined) return capacityUnavailable;
+  if (
+    options.snapshot ||
+    options.hub !== undefined ||
+    options.source !== undefined
+  )
+    return capacityUnavailable;
   if (options.readCapacity !== undefined) return options.readCapacity;
-  if (options.source !== undefined) return capacityUnavailable;
   return localCapacityReader(options.root, options.signal);
 }
 
@@ -470,6 +475,12 @@ export function serveDashboard(options: {
   now?: () => number;
   /** A forge reader; fixtures provide their own instead of reaching a live account. */
   readPr?: ReturnType<typeof prReader>;
+  /**
+   * Whether the local source reads the workers beside `root`; a fixture that
+   * pins a recorded line stops the overlay, so it answers the line as a
+   * snapshot with its own capacity.
+   */
+  liveWorkers?: boolean;
   /** The live-check report; until one is supplied `GET /checks` answers `checks-unavailable`. */
   readChecks?: ChecksReader;
   /** The local capacity report; fixtures supply one instead of reading host telemetry. */
@@ -485,7 +496,7 @@ export function serveDashboard(options: {
   snapshot?: boolean;
   /** Hub source configuration (`dashboard.hub`); when set, the dashboard reads every enrolled host through the hub's `/feed`. */
   hub?: DashboardHub;
-  /** Custom data source (overrides `hub` and local SQLite; primarily for tests). */
+  /** Custom data source (overrides `hub` and local SQLite; primarily for tests); such a dashboard answers no capacity. */
   source?: DashboardSource;
 }): Dashboard {
   const token =
@@ -506,7 +517,7 @@ export function serveDashboard(options: {
     options.source,
     options.hub,
     options.readPr,
-    snapshot === null,
+    options.liveWorkers ?? snapshot === null,
   );
   const capacitySignal = new AbortController();
   const readCapacity = capacityReaderFor({
