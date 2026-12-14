@@ -18,6 +18,11 @@
  * report; nothing here throws.
  */
 import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import {
+  OWNER_EFFECT_MS,
+  OWNER_WAIT,
+  type OwnerPermit,
+} from "../owner-effects.ts";
 import { isRateLimited } from "../../../shared/outbound/budget.ts";
 import { holding } from "../holding.ts";
 import type { SessionsReport } from "../runtime/port.ts";
@@ -39,6 +44,7 @@ export interface MoveRoom {
   left: () => number | null;
   /** The runtime's sessions, read now. */
   sessions: () => Promise<SessionsReport>;
+  ownerPermit?: OwnerPermit;
 }
 
 /** How long the next call may take: `CALL_MS`, or what the tick has left when that is less; `null` when none is left. */
@@ -128,9 +134,13 @@ async function moveOne(
   try {
     const why = await changed(tracker, move, room);
     if (why !== null) return done(move, "waits", why);
+    if (room.ownerPermit !== undefined && !(await room.ownerPermit("board")))
+      return done(move, "waits", OWNER_WAIT);
     const ms = allowance(room);
     if (ms === null) return done(move, "waits", OUT_OF_TIME);
-    signal = AbortSignal.timeout(ms);
+    signal = AbortSignal.timeout(
+      room.ownerPermit === undefined ? ms : Math.min(ms, OWNER_EFFECT_MS),
+    );
     await tracker.transition(move.target, "pr_open", signal);
   } catch (error) {
     // An adapter wraps a cancelled call in its own error type, so the signal's
@@ -142,6 +152,12 @@ async function moveOne(
       `the issue service did not move ${move.target} to ${move.to}: ${failureText(error)}`,
     );
   }
+  if (room.ownerPermit !== undefined && !(await room.ownerPermit("board")))
+    return done(
+      move,
+      "moved",
+      `moved ${move.target} to ${move.to}, but its comment waits for owner permission`,
+    );
   const ms = allowance(room);
   if (ms === null)
     return done(
@@ -153,7 +169,9 @@ async function moveOne(
     await tracker.postComment(
       move.target,
       prOpenComment(move),
-      AbortSignal.timeout(ms),
+      AbortSignal.timeout(
+        room.ownerPermit === undefined ? ms : Math.min(ms, OWNER_EFFECT_MS),
+      ),
     );
   } catch (error) {
     return done(

@@ -224,6 +224,8 @@ export type LaunchDraft = PullLaunchDraft | PickupLaunchDraft;
 export interface ReadBackRule {
   retries?: number;
   delayMs?: number;
+  /** A shorter deadline for this claim's publication and its read-back calls. */
+  timeoutSec?: number;
 }
 
 /**
@@ -305,7 +307,17 @@ export interface SharedRecords {
     own: number,
     end: LaunchEnd,
     host?: string,
-  ): Promise<Outcome<void, "unreadable" | "not-own" | "not-written">>;
+    admission?: {
+      /** Recheck a caller's permission after reading the claim, immediately before amending it. */
+      beforeWrite: () => Promise<Outcome<void, "admission-refused">>;
+      timeoutSec: number;
+    },
+  ): Promise<
+    Outcome<
+      void,
+      "unreadable" | "not-own" | "not-written" | "admission-refused"
+    >
+  >;
   /** Withdraw the caller's own claim `own`. */
   release(
     target: SharedTarget,

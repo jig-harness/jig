@@ -841,9 +841,7 @@ adapter
 proceeding in parallel with first-wave acceptance: the `records.shared`
 factory and pickup work keys (seams 1 and 3), partitioned hub claims and
 renewable leases with 6-minute startup/restore quarantine, hub-fronted
-`SharedRecords` with batched renewal, repository owner leases and
-`DisableRecordPort` with `jig hub release-owner [--undo]` (gating
-non-repeatable owner duties including `epic-accept`), silent-host detection
+`SharedRecords` with batched renewal, silent-host detection
 and notice, and the 50-host load test. Later waves, each planned when the
 one before is in use: work offers, the chat bridge inside the hub, the
 Cloudflare Workers and Durable Objects adapter (portability held throughout

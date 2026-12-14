@@ -89,6 +89,8 @@ event_types:
   # restored from the enrollment backup, and grants no new claim until it ends.
   - type: hub.claims.quarantine-started
     required: [database, until]
+  - type: hub.owner.control
+    required: [outcome]
 
   # Health, the optional sinks, and what the hub drops or fails on.
   - type: hub.health.sources-unreadable

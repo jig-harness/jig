@@ -110,6 +110,7 @@ import type {
 import { currentMs } from "../../shared/time.ts";
 import { redriveAllowanceOf } from "./redrive-config.ts";
 import { tagPrefixOf } from "./release-needs.ts";
+import { type OwnerPermit, runOwnerEffect } from "./owner-effects.ts";
 
 /**
  * The apply state of a tick run with `--apply` and a machine file; why it was
@@ -201,6 +202,10 @@ export async function actObserved(
   if (apply === null) return;
   const { opened, forge, ctx, claims } = observation;
   const { repo, section, report } = opened;
+  if (opened.ownerPermit !== undefined) {
+    apply.ownerPermits ??= new Map();
+    apply.ownerPermits.set(repo.slug, opened.ownerPermit);
+  }
   // The tracker stages of this repository, a steward's resume of one included, are checked against its tracker.
   const tracker = trackerTargetOf(opened, observation.tracked);
   if (tracker !== null) apply.preflight?.targets.set(repo.slug, tracker);
@@ -267,6 +272,7 @@ export async function actObserved(
       context.nowMs,
       apply.root ?? stateRoot(),
     ),
+    ownerPermit: opened.ownerPermit,
     forge,
     repo,
     runtime: context.runtime,
@@ -318,6 +324,7 @@ export async function actObserved(
           tagPrefix: tagPrefixOf(opened.values),
           links: lineInput?.links,
           sessions: () => readSessions(context.runtime, repo, observation.join),
+          ownerPermit: opened.ownerPermit,
         }),
       );
     },
@@ -373,6 +380,7 @@ export function withheldFromReplay(
 
 /** What `--apply` acts on for one repository, as its tick read it. */
 interface ApplyInputs {
+  ownerPermit: OwnerPermit | undefined;
   forge: ForgeRead;
   pickupArms: PickupArms;
   repo: RepoTarget;
@@ -648,6 +656,9 @@ async function applyStages(
       await applyPrOpenMoves(report, tracked.tracker, {
         left: () => timeLeftMs(apply),
         sessions: fresh,
+        ...(inputs.ownerPermit === undefined
+          ? {}
+          : { ownerPermit: inputs.ownerPermit }),
       });
   });
   // The nudges first: a nudge that went unanswered is notified in the same tick.
@@ -664,7 +675,8 @@ async function applyStages(
     // A launch a busy holder refused is notified in the same tick, as a nudge left unanswered is.
     report.actions.push(...holderActions(repo.slug, report.launches));
     // A person's answer to a need's decision is acted on by the host that owns the repository, before it is notified again.
-    if (inputs.shared.owner) await inputs.answers();
+    if (inputs.shared.owner)
+      await runOwnerEffect(inputs.ownerPermit, "board", inputs.answers);
     // A host that does not own the repository never notifies for it: the owner does, once.
     if (enabled.has("notify") && inputs.shared.owner)
       await applyNotices(apply, repo, report, inputs.sessions, {
@@ -674,6 +686,9 @@ async function applyStages(
         book: inputs.book,
         about: inputs.about,
         hostStanding: inputs.hostStanding,
+        ...(inputs.ownerPermit === undefined
+          ? {}
+          : { ownerPermit: inputs.ownerPermit }),
         ...noticeOutlets(apply.machine),
       });
   });

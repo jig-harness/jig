@@ -1,12 +1,27 @@
 /** The faults of a tick's notification channels (names that break the port's rule, channels that cannot be reached), the receipt of a channel's start, and which causes last. */
 import {
   channelNameFault,
+  type Delivery,
   type NotificationChannel,
 } from "../../../chat/channel.ts";
 import type { ActionBook } from "../failures.ts";
 import type { RepoReport } from "../types.ts";
 import type { ApplyState } from "./launch.ts";
 import type { Cause } from "./notify.ts";
+
+export function validDelivery(value: unknown): value is Delivery {
+  if (typeof value !== "object" || value === null) return false;
+  const delivery = value as Partial<Delivery>;
+  return (
+    typeof delivery.key === "string" &&
+    (delivery.outcome === "sent" ||
+      delivery.outcome === "already" ||
+      delivery.outcome === "lost" ||
+      delivery.outcome === "waits") &&
+    (typeof delivery.place === "string" || delivery.place === null) &&
+    typeof delivery.detail === "string"
+  );
+}
 
 /**
  * Report each named channel that cannot be reached (its address unset or

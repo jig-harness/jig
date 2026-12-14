@@ -147,6 +147,8 @@ export interface NotifyTarget {
   dispatcherOnly?: boolean;
   /** Aborted when the sender gives up: the adapter writes nothing further once it is. */
   signal?: AbortSignal;
+  /** Checked under the card lock before a dispatcher owner write. */
+  ownerWrite?: () => Promise<boolean>;
   /** Exact dispatcher-owned read comment that may be replaced; rechecked under the lock. */
   replaceReadComment?: string;
   /**
@@ -308,6 +310,7 @@ export interface SessionRuntime {
     account: string,
     key: string,
     sessionId?: string,
+    timeoutMs?: number,
   ): Promise<RuntimeReceipt>;
   /**
    * A message that reaches a person through the workspace `target`: in

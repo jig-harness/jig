@@ -65,7 +65,8 @@ export function noticesReadRow(
   const state = readState(sessions, branch ?? NOTICES_BRANCH);
   return {
     kind: "event",
-    key: `${NOTICES_READ} ${repo} ${at}`,
+    // Two ticks can observe the workspace in the same millisecond.
+    key: `${NOTICES_READ} ${repo} ${at} ${crypto.randomUUID()}`,
     at,
     repo,
     stage: "notify",

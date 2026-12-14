@@ -71,7 +71,7 @@ const { useFallbackCountsFor, hubRetryPath } = await import(${module("../lib/hub
 const { currentFallbackCounts, setFallbackCounts } = await import(${module("../../shared/outbound/fallback-share.ts")});
 const { stateRoot } = await import(${module("../receipts.ts")});
 const held = writeHubCredentials({
-  host: "fictional-test-host",
+  host: "a".repeat(32),
   credential: "h".repeat(43),
   watchCredential: "w".repeat(43),
   expiresAt: ${currentMs() + 60_000},
@@ -127,13 +127,20 @@ describe("the hosts that share a budget", () => {
       expect(Object.keys(body).sort()).toEqual([
         "capabilities",
         "incarnation",
+        "ownerClaims",
         "queues",
         "releaseAt",
         "repositories",
         "version",
       ]);
+      expect(body.ownerClaims).toMatchObject({
+        repositories: [],
+        complete: true,
+        challenges: [],
+        releaseEpoch: expect.stringMatching(/^[0-9a-f]{32}$/),
+      });
       const wire = JSON.stringify(body);
-      for (const secret of [TOKEN, LINEAR]) {
+      for (const secret of [TOKEN, LINEAR, "h".repeat(43), "w".repeat(43)]) {
         expect(wire).not.toContain(secret);
         const hash = createHash("sha256").update(secret).digest("hex");
         expect(wire).not.toContain(hash.slice(0, 16));

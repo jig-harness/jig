@@ -29,6 +29,11 @@ import {
   stateOf,
 } from "../labels.ts";
 import type { BlockedWrite, DrivenPr } from "../types.ts";
+import {
+  OWNER_EFFECT_MS,
+  OWNER_WAIT,
+  type OwnerPermit,
+} from "../owner-effects.ts";
 
 export interface BlockedInput {
   config: LabelConfig;
@@ -54,6 +59,7 @@ export interface BlockedMode {
   late: () => string | null;
   /** Just before a write, why it waits (its ledger changed since the tick read it); `null` to write. */
   current?: (change: LabelChange) => Promise<string | null>;
+  ownerPermit?: OwnerPermit;
 }
 
 /** Whether the tick projects this pull request: open, read for a ledger, not merged, and not one serialization holds or cannot place. */
@@ -141,6 +147,15 @@ export async function writeBlocked(
       keys,
       input.config,
       blockedPr(drive, pr, projected),
+      undefined,
+      undefined,
+      mode.ownerPermit === undefined
+        ? undefined
+        : {
+            permit: async () =>
+              (await mode.ownerPermit?.("board")) === true ? null : OWNER_WAIT,
+            timeoutMs: OWNER_EFFECT_MS,
+          },
     );
     out.push(...receiptLines(target, moved));
   }

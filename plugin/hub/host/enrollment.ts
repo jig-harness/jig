@@ -13,13 +13,19 @@ import { userInfo } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
+  keepOwnerMode,
+  ownerModeKnown,
+} from "../../dispatch/lib/hub-owner-mode.ts";
+import {
   type MachineConfig,
   machineConfigPath,
   parseMachineConfigText,
 } from "../../dispatch/lib/machine-config.ts";
+import { stateRoot } from "../../dispatch/receipts.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { errnoCode } from "../../shared/errors.ts";
 import { thisHost } from "../../shared/liveness.ts";
+import { log } from "../../shared/log.ts";
 import { originRepo } from "../../shared/outbound/github-scope.ts";
 import { type Outcome, attempt, failed, ok } from "../../shared/outcome.ts";
 import { currentMs } from "../../shared/time.ts";
@@ -36,7 +42,6 @@ import {
   readHubCredentials,
   removeHubCredentials,
   replaceFile,
-  withEnrollmentLock,
   withJoinLock,
   writeHubCredentials,
 } from "./credentials.ts";
@@ -251,7 +256,7 @@ function saveEnrollment(
 }
 
 /** What this host is asking to use, as named by its configured checkouts and queues. */
-export function hubScope(machine: MachineConfig): {
+function hubScope(machine: MachineConfig): {
   repositories: string[];
   queues: string[];
 } {
@@ -538,22 +543,80 @@ async function join(
   return 0;
 }
 
-export function leaveHub(): number {
-  const cleared = withEnrollmentLock(() => {
+const CLEAR_OWNERS =
+  "set owner: false for every repository in the dispatch machine file before leaving the hub";
+
+async function checkLeave(machine: MachineConfig): Promise<Outcome<void>> {
+  if (!machine.repositories.some(({ owner }) => owner)) return ok(undefined);
+  const credentials = readHubCredentials();
+  if (!credentials.ok) return failed("invalid", CLEAR_OWNERS);
+  const target = machine.hub ?? credentials.value;
+  if (target === null) return ok(undefined);
+  const root = stateRoot();
+  const current = credentials.value;
+  if (
+    ownerModeKnown(root, target.fingerprint) ||
+    current === null ||
+    current.fingerprint !== target.fingerprint ||
+    current.url !== target.url
+  )
+    return failed("invalid", CLEAR_OWNERS);
+
+  // Empty renew verifies support without changing leases or offering a credential rotation.
+  const renewed = await callHub<unknown>(
+    target,
+    "renew",
+    { leases: [], ownerRepositories: [] },
+    { credential: current.credential },
+  );
+  const answer = renewed.ok ? renewed.value.body : null;
+  return legacyRenewal(answer, root, target.fingerprint)
+    ? ok(undefined)
+    : failed("invalid", CLEAR_OWNERS);
+}
+
+function legacyRenewal(
+  answer: unknown,
+  root: string,
+  fingerprint: string,
+): boolean {
+  if (
+    !isMapping(answer) ||
+    !Array.isArray(answer.leases) ||
+    answer.leases.length !== 0
+  )
+    return false;
+  if (
+    Object.hasOwn(answer, "ownerAt") ||
+    Object.hasOwn(answer, "ownerLeases")
+  ) {
+    const saved = keepOwnerMode(root, fingerprint);
+    if (!saved.ok) log.warn(saved.failure.reason);
+    return false;
+  }
+  return !ownerModeKnown(root, fingerprint);
+}
+
+export async function leaveHub(): Promise<number> {
+  const left = await withJoinLock(async () => {
     const file = readMachine(machineConfigPath());
     if (!file.ok) {
       const { code, reason } = file.failure;
-      return code === "not-found"
-        ? removeHubCredentials()
-        : failed(code, reason);
+      if (code !== "not-found") return refuse(reason);
+      const removed = removeHubCredentials();
+      return removed.ok ? 0 : refuse(removed.failure.reason);
     }
+    const permitted = await checkLeave(file.value.machine);
+    if (!permitted.ok) return refuse(permitted.failure.reason);
     const text = machineText(file.value, null);
-    if (!text.ok) return text;
+    if (!text.ok) return refuse(text.failure.reason);
     const configured = setHub(file.value, text.value);
-    if (!configured.ok) return configured;
-    return removeHubCredentials();
+    if (!configured.ok) return refuse(configured.failure.reason);
+    const removed = removeHubCredentials();
+    return removed.ok ? 0 : refuse(removed.failure.reason);
   });
-  if (!cleared.ok) return refuse(cleared.failure.reason);
-  console.log("The host's local hub enrollment was removed.");
-  return 0;
+  if (!left.ok) return refuse(left.failure.reason);
+  if (left.value === 0)
+    console.log("The host's local hub enrollment was removed.");
+  return left.value;
 }

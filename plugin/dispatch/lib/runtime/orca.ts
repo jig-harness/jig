@@ -55,6 +55,7 @@ import { branchTargets, verifiedLinks } from "./branch-targets.ts";
 import { isRecord } from "../../../shared/guards.ts";
 import { run } from "../../../shared/proc.ts";
 import type { RepoTarget } from "../types.ts";
+import { OWNER_EFFECT_MS } from "../owner-effects.ts";
 import { orcaLaunch } from "./orca-launch.ts";
 import { orcaNotify } from "./orca-notify.ts";
 import {
@@ -475,13 +476,27 @@ export function orcaRuntime(
         ),
         repo.slug,
       ),
-    async launch(workspace, stage, _account, key) {
+    async launch(workspace, stage, _account, key, _sessionId, timeoutMs) {
       if (stage.kind === "interactive" && !binding.ok)
         return { ok: false, detail: binding.reason };
-      return orcaLaunch(workspace, stage, key, deadlines.runtimeTimeoutMs);
+      return orcaLaunch(
+        workspace,
+        stage,
+        key,
+        Math.min(
+          timeoutMs ?? deadlines.runtimeTimeoutMs,
+          deadlines.runtimeTimeoutMs,
+        ),
+      );
     },
     notify: (target, message) =>
-      orcaNotify(target, message, deadlines.runtimeTimeoutMs),
+      orcaNotify(
+        target,
+        message,
+        target.ownerWrite === undefined
+          ? deadlines.runtimeTimeoutMs
+          : Math.min(deadlines.runtimeTimeoutMs, OWNER_EFFECT_MS),
+      ),
     steer: (session, nudge) =>
       orcaSteer(session, NUDGES[nudge], deadlines.runtimeTimeoutMs),
     retire: (workspace, expected, timeoutMs) =>

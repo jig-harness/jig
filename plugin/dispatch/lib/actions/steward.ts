@@ -12,6 +12,7 @@ import {
   targetOf,
 } from "../launches.ts";
 import { loadReport, markSpent } from "../load.ts";
+import { ownerLaunchDeadline } from "../owner-effects.ts";
 import { durableSummary, passOutput } from "../pass-output.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { questionIn, sessionIdFor } from "../session.ts";
@@ -91,6 +92,18 @@ import { currentIso, currentMs } from "../../../shared/time.ts";
  * (`stage-model.ts`); the agent's own model where none names one.
  */
 const STEWARD_TIER = "standard";
+
+function stewardPassLimit(
+  state: ApplyState,
+  repository: string,
+  configured = STEWARD_DEADLINE_SEC,
+): number {
+  const limit = ownerLaunchDeadline(
+    state.ownerPermits?.get(repository),
+    "steward",
+  );
+  return limit === undefined ? configured : Math.min(configured, limit / 1_000);
+}
 
 /** A refusal no pass was shown is owed one, though no backlog member stands for it. */
 function triggerWithRefusals(
@@ -205,7 +218,12 @@ export async function applySteward(
   // the tick's lock, wasted on a pass the accounts or the host's load would
   // refuse. The reads that tell whether a pass is due come before it.
   const giveBackLoad = state.load && markSpent(state.load);
-  const admitted = await admit(state, repo.slug, action, STEWARD_DEADLINE_SEC);
+  const admitted = await admit(
+    state,
+    repo.slug,
+    action,
+    stewardPassLimit(state, repo.slug),
+  );
   if ("outcome" in admitted) {
     report.launches.push(admitted.outcome);
     return skip(admitted.outcome.detail);
@@ -543,7 +561,7 @@ function stewardRecord(
     ...(state.machine.failures?.startupThreshold === undefined
       ? {}
       : { startupFailureThreshold: state.machine.failures.startupThreshold }),
-    passTimeoutSec: STEWARD_DEADLINE_SEC,
+    passTimeoutSec: stewardPassLimit(state, repo.slug),
     ...codexLaunchFields(state.codexOptIn),
     replaces: null,
     facts: launch.facts,
@@ -641,6 +659,12 @@ async function replayPending(
       reason: "retry the pending steward launch under its existing token",
       evidence: {},
     };
+    if (state.ownerPermits?.has(slug))
+      record.passTimeoutSec = stewardPassLimit(
+        state,
+        slug,
+        record.passTimeoutSec ?? STEWARD_DEADLINE_SEC,
+      );
     const launch = await replay(
       state,
       record,

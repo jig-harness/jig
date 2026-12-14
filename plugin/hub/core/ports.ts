@@ -15,12 +15,22 @@
  * package, no runtime global (`Bun`, `process`, `Deno`).
  */
 import type { Clock } from "../../shared/clock.ts";
+import type { Outcome } from "../../shared/outcome.ts";
 import type { ChangeWaitPort } from "./change-wait.ts";
 import type { ObservabilityPort } from "./observability.ts";
 import type { OutboundPort } from "./outbound.ts";
 import type { SchedulingPort } from "./scheduling.ts";
 import type { ServingPort } from "./serving.ts";
 import type { StoragePort } from "./storage.ts";
+import type { OwnerDisable } from "./owner-operations.ts";
+import type { UnitContext } from "./unit.ts";
+
+/** Generation-versioned owner state kept outside the hub's backup and restore. */
+export interface DisableRecordPort {
+  read(context: UnitContext): Promise<Outcome<readonly OwnerDisable[]>>;
+  /** Durably records a new generation or fences release retries when undo starts. */
+  write(context: UnitContext, record: OwnerDisable): Promise<Outcome<void>>;
+}
 
 export interface HubPorts {
   readonly storage: StoragePort;
@@ -30,6 +40,7 @@ export interface HubPorts {
   readonly observability: ObservabilityPort;
   /** Wakes the change feed's held calls when a bump commits. */
   readonly changes: ChangeWaitPort;
+  readonly disableRecords: DisableRecordPort;
   /** Epoch milliseconds; the adapter's clock, a test's pinned one. */
   readonly clock: Pick<Clock, "now">;
 }
