@@ -33,6 +33,7 @@ import { apiRoute, VALUED } from "./gh-route.ts";
 import { githubToken } from "./github-credential.ts";
 import { gitConfigEnvOverride, gitIdentityEnv } from "../git-env.ts";
 import { swallow } from "../errors.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
 import { currentMs } from "../time.ts";
 
 type Env = Record<string, string | undefined>;
@@ -290,12 +291,25 @@ function gitConfigAsync(
  * A successful read is reused for a short while; a failed one is not kept.
  */
 export function originRepo(dir: string): string | null {
+  const repo = originRepoOutcome(dir);
+  return repo.ok ? repo.value : null;
+}
+
+/**
+ * `originRepo` that keeps its two nulls apart: `null` for a checkout with
+ * no remote, and `unreadable` for a local read that failed or ran out of
+ * time. A caller that wakes what a change names asks which, so a read it
+ * could not make never reads as a checkout that addresses nothing.
+ */
+export function originRepoOutcome(
+  dir: string,
+): Outcome<string | null, "unreadable"> {
   const at = resolve(dir);
   const known = origins.get(at);
   if (known !== undefined && currentMs() - known.at < ORIGIN_TTL_MS)
-    return known.repo;
-  const repo = readOriginRepo(at);
-  return repo === null ? null : keep(at, repo);
+    return ok(known.repo);
+  const repo = readOriginRepoOutcome(at);
+  return repo.ok ? ok(keep(at, repo.value)) : repo;
 }
 
 /**
@@ -344,24 +358,33 @@ function resolvedRemote(resolved: string): {
   return { repo: null, remote };
 }
 
-/** One uncached read of the repository `dir` addresses: the resolved remote, else `origin`. */
-function readOriginRepo(
+/**
+ * One uncached read of the repository `dir` addresses — the resolved
+ * remote, else `origin` — that says which of its two nulls it is: `null`
+ * for a checkout with no remote, and `unreadable` for a local read that
+ * failed, timed out or could not start. A caller that must not drop what
+ * it could not match asks which.
+ */
+function readOriginRepoOutcome(
   at: string,
   env: Record<string, string | undefined> = process.env,
-): string | null {
+): Outcome<string | null, "unreadable"> {
   const resolved = gitConfig(
     at,
     ["--get-regexp", "^remote\\..*\\.gh-resolved$"],
     env,
   );
-  if (resolved === null) return null;
+  if (resolved === null)
+    return failed("unreadable", `${at}: the remote could not be read`);
   const { repo, remote } = resolvedRemote(resolved);
-  if (repo !== null) return repo;
+  if (repo !== null) return ok(repo);
   const url = gitConfig(at, ["--get", `remote.${remote}.url`], env);
-  return url === null ? null : repoOfRemote(url);
+  return url === null
+    ? failed("unreadable", `${at}: the remote could not be read`)
+    : ok(repoOfRemote(url));
 }
 
-/** The asynchronous twin of `readOriginRepo`, sharing its parsing and bounds. */
+/** The asynchronous twin of `readOriginRepoOutcome`, sharing its parsing and bounds. */
 async function readOriginRepoAsync(
   at: string,
   env: Record<string, string | undefined>,

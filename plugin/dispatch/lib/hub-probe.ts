@@ -2,7 +2,10 @@
  * An enrolled dispatcher's service probe jobs share one scope subscription.
  * One job holds the outbound call and wakes the changes it names. Sibling
  * jobs reuse the answer, including a failure, so each due service can fall
- * back on its own budget and interval in the same cycle.
+ * back on its own budget and interval in the same cycle. The feed carries
+ * forge and Linear changes, never Jira's, so the Jira probe keeps its own
+ * service. A checkout whose repository cannot be read is reported and the
+ * cursor holds, rather than reading as a checkout no change names.
  */
 import { join } from "node:path";
 import {
@@ -16,7 +19,7 @@ import { type Clock, systemClock } from "../../shared/clock.ts";
 import { withFileLock } from "../../shared/file-lock.ts";
 import { isRecord, isString, isStringArray } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { originRepo } from "../../shared/outbound/github-scope.ts";
+import { originRepoOutcome } from "../../shared/outbound/github-scope.ts";
 import { inProbe } from "../../shared/outbound/probe-share.ts";
 import { stateRoot } from "../receipts.ts";
 import { probeScopes, readLinearScopes } from "./linear-scopes.ts";
@@ -41,7 +44,12 @@ export const HUB_PROBE_WINDOW_MS = HUB_PROBE_DEADLINE_MS + 1_000;
 
 const INVALID_CURSOR_CODE = "invalid-cursor";
 
-const HUB_PROBE_SERVICES = ["forge", "linear", "jira"] as const;
+/**
+ * The services the feed carries. The hub supplies forge and Linear changes
+ * and has no Jira partition, so a Jira probe keeps its own service beside
+ * the feed.
+ */
+const HUB_PROBE_SERVICES = ["forge", "linear"] as const;
 export type HubProbeService = (typeof HUB_PROBE_SERVICES)[number];
 
 type FeedOutcome =
@@ -60,7 +68,7 @@ export interface HubProbeDeps {
   dir?: string;
   clock: Pick<Clock, "now">;
   open(target: MachineHub): Outcome<Feed | null>;
-  slug(path: string): string | null;
+  slug(path: string): Outcome<string | null, "unreadable">;
   linearScopes: typeof readLinearScopes;
   requestWake(
     path: string,
@@ -291,7 +299,12 @@ function addQueuePaths(
   return undefined;
 }
 
-/** Only configured checkouts with a stage can be woken, each path at most once. */
+/**
+ * Only configured checkouts with a stage can be woken, each path at most
+ * once. A checkout whose repository cannot be read is reported, not
+ * skipped: the change might be its own, and the caller holds the cursor so
+ * the next probe reads that page again.
+ */
 function wakePaths(
   names: FeedNames,
   machine: MachineConfig,
@@ -301,18 +314,30 @@ function wakePaths(
     machine.repositories.filter((r) => r.stages.length > 0).map((r) => r.path),
   );
   const matches = new Set<string>();
+  const unreadable: string[] = [];
   if (names.repositories.size > 0)
     for (const path of active) {
       const repo = deps.slug(path);
-      if (repo !== null && names.repositories.has(repo.toLowerCase()))
+      if (!repo.ok) unreadable.push(path);
+      else if (
+        repo.value !== null &&
+        names.repositories.has(repo.value.toLowerCase())
+      )
         matches.add(path);
     }
-  const unkept =
+  const queueError =
     names.queues.size === 0
       ? undefined
       : addQueuePaths(names.queues, active, machine, deps, matches);
   const paths = [...matches].sort((a, b) => a.localeCompare(b));
-  return unkept === undefined ? { paths } : { paths, unkept };
+  const unreadableError =
+    unreadable.length === 0
+      ? undefined
+      : `the repository of ${unreadable.join(", ")} could not be read, so the hub cursor was held for the next probe`;
+  const unkept = [unreadableError, queueError]
+    .filter((reason): reason is string => reason !== undefined)
+    .join("; ");
+  return unkept === "" ? { paths } : { paths, unkept };
 }
 
 interface FeedCycle {
@@ -510,6 +535,6 @@ export async function probeHub(
 export const liveHubProbe: Omit<HubProbeDeps, "requestWake"> = {
   clock: systemClock,
   open: openFeed,
-  slug: originRepo,
+  slug: originRepoOutcome,
   linearScopes: readLinearScopes,
 };

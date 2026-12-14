@@ -266,7 +266,7 @@ function hubWorld(w = world()) {
         },
       }),
     linearScopes: () => readLinearScopes(linearDir),
-    slug: (path) => SLUGS[path] ?? null,
+    slug: (path) => ok(SLUGS[path] ?? null),
     requestWake: (path, _reason, by) => {
       wakes.push([path, by]);
       return ok(() => hub.wait());
@@ -650,13 +650,9 @@ describe("the change probe in the budget", () => {
 
   it("wakes only the checkouts named by the hub, without calling the forge or tracker", async () => {
     const h = hubWorld();
-    expect(
-      await Promise.all([
-        h.run(),
-        h.run({ service: "linear" }),
-        h.run({ jira: true }),
-      ]),
-    ).toEqual([0, 0, 0]);
+    expect(await Promise.all([h.run(), h.run({ service: "linear" })])).toEqual([
+      0, 0,
+    ]);
     expect(h.seen).toEqual([[null, 0]]);
     expect(h.w.forge.callers).toEqual([]);
     expect(h.tracker.opened).toEqual([]);

@@ -6,7 +6,8 @@
  * recorded once and wakes every repository of a scope that changed, each
  * on its own timer. An enrolled host reads its hub's change feed first.
  * Its scheduled probes share that answer and fall back to their own
- * service when the feed fails. Without `--apply` the command says which
+ * service when the feed fails. The feed carries forge and Linear changes,
+ * so a Jira probe always runs its own. Without `--apply` the command says which
  * repositories it would wake and writes nothing. With it, it wakes each
  * changed repository's tick and keeps what it saw for the next probe: the
  * probe's own timer runs it once a minute (`install.ts`).
@@ -450,18 +451,22 @@ function formatHubProbe(
   ].join("\n");
 }
 
+/**
+ * Whether the feed can answer this job. It carries forge and Linear
+ * changes and no Jira partition, so a Jira probe never reads it and keeps
+ * its own service instead.
+ */
 function hubProbeEnabled(
   options: ProbeOptions,
   machine: MachineConfig,
 ): boolean {
-  if (options.jira === true) return jiraProbeMs(machine) !== null;
+  if (options.jira === true) return false;
   if (options.service === "linear") return linearProbeMs(machine) !== null;
   if (forgeProbeMs(machine) !== null) return true;
   return !options.apply && jiraProbeMs(machine) !== null;
 }
 
 function hubProbeService(options: ProbeOptions): HubProbeService {
-  if (options.jira === true) return "jira";
   if (options.service === "linear") return "linear";
   return "forge";
 }

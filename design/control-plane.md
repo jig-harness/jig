@@ -1038,13 +1038,15 @@ instead, and read the forge only when their target moved.
   the same service always asks the hub fresh. The probe maps the answer's
   repository names and Linear queues to the machine's configured
   checkouts, requests one wake per matching checkout as `probe:hub`, and
-  advances the cursor after the wakes record. When the hub does not
-  answer, each due service probe immediately applies the hub's last
-  shared-budget host counts (`budget-counts-v1`) and runs within its own
+  advances the cursor after the wakes record. A configured checkout whose
+  repository cannot be read is reported as unread, never skipped, and the
+  cursor stays where it was so the next run reads that page again. When the
+  hub does not answer, each due service probe immediately applies the hub's
+  last shared-budget host counts (`budget-counts-v1`) and runs within its own
   divided budget; a cursor the hub rejects as `invalid-cursor` is cleared
   so the next run resynchronizes. The hub currently supplies forge and
-  Linear changes. A Jira change can wake the host through the feed when
-  the hub supplies Jira changes. The timer sweep continues. A drive pass's
+  Linear changes, never Jira's: a Jira probe keeps its own job and service
+  beside the feed. The timer sweep continues. A drive pass's
   subscription asks 20 seconds and has
   a 25-second deadline, inside its 30-second poll interval. A host holds at most one call for its scope
   and one per running drive pass, 32 in all. A call takes its place with

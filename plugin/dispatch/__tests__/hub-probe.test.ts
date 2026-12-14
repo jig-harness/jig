@@ -103,7 +103,7 @@ function harness(machineOverrides: Partial<MachineConfig> = {}) {
         },
       }),
     slug: (path) =>
-      path === WEB ? "acme/web" : path === API ? "acme/api" : null,
+      ok(path === WEB ? "acme/web" : path === API ? "acme/api" : null),
     linearScopes: () => ok({ v: 1, repositories: {}, dropped: [] }),
     requestWake: (path, _reason, by) => {
       wakes.push([path, by]);
@@ -272,13 +272,13 @@ describe("hub change-feed probe timing and fallback", () => {
     expect((await twoMin.run()).code).toBe(0);
     expect(twoMin.seen[1]?.[1]).toBe(55_000);
 
-    // Mixed intervals (1m forge + 5m jira) still bound the shared hold to the 1m job.
+    // Mixed intervals (1m forge + 5m Linear) still bound the shared hold to the 1m job.
     const mixed = harness({
-      probeIntervals: { forge: 60_000, linear: null, jira: 300_000 },
+      probeIntervals: { forge: 60_000, linear: 300_000, jira: 300_000 },
     });
     expect((await mixed.run()).code).toBe(0);
     mixed.clock.at = T0 + 300_000;
-    expect((await mixed.run({ jira: true })).code).toBe(0);
+    expect((await mixed.run({ service: "linear" })).code).toBe(0);
     expect(mixed.seen[1]?.[1]).toBe(45_000);
   });
 
@@ -360,5 +360,50 @@ describe("hub change-feed probe timing and fallback", () => {
     const resynced = await h.run();
     expect(resynced.code).toBe(0);
     expect(h.seen.at(-1)).toEqual([null, 0]);
+  });
+
+  it("leaves a Jira probe to its own service, which the feed does not carry", async () => {
+    // The hub supplies forge and Linear changes; it has no Jira partition.
+    const h = harness({
+      probeIntervals: { forge: 60_000, linear: null, jira: 300_000 },
+    });
+    const res = await h.run({ jira: true });
+    // A Jira job never reads the feed, so its own probe is what answers.
+    expect(res.report?.service).toBe("jira");
+    expect(h.seen).toHaveLength(0);
+  });
+
+  it("reports a checkout whose repository cannot be read and holds the cursor for the next probe", async () => {
+    const h = harness();
+    let readable = true;
+    h.hub.read = async (_cursor, holdMs) => {
+      h.clock.at += holdMs;
+      return ok({
+        cursor: `c-${h.seen.length}`,
+        changes: [{ repository: "acme/api", kinds: ["pull-request"] }],
+      });
+    };
+    h.hubDeps.slug = (path) =>
+      path === API && !readable
+        ? failed("unreadable", "the remote could not be read")
+        : ok(path === API ? "acme/api" : "acme/web");
+
+    expect((await h.run()).code).toBe(0);
+    // A failed read must not read as a checkout no change names: it holds the page.
+    readable = false;
+    h.clock.at += 90_000;
+    const unread = await h.run();
+    expect(unread.code).toBe(3);
+    expect(unread.report?.unkept).toContain(API);
+    expect(unread.report?.paths).toEqual([]);
+    // The next probe re-reads the held page, and its wake lands once the read does.
+    readable = true;
+    h.clock.at += 90_000;
+    expect((await h.run()).code).toBe(0);
+    expect(h.seen.map(([cursor]) => cursor)).toEqual([null, "c-1", "c-1"]);
+    expect(h.wakes).toEqual([
+      [API, "probe:hub"],
+      [API, "probe:hub"],
+    ]);
   });
 });
