@@ -73,11 +73,15 @@ whatever login posted it, so two drivers signed in as different accounts
 still see each other's. A comment whose author the read cannot settle fails
 the whole read closed, since ignoring it could let a competing claim win
 while its authority is unknown. A GitHub App bot is the exception: its
-permission cannot be read by any credential other than its own, so its
-claim counts for no other reader and stays in the listing with its
+permission cannot be read by any credential other than its own, so it is
+never a claim the reader acts on, and it stays in the listing with its
 authority unverified, never failing the read that no other credential
-could ever settle. Of the trusted claims on one key and generation, the
-earliest comment wins:
+could ever settle. Its record still holds the key and generation it names
+against a claim the reader posts, since ignoring it would let the reader
+post and then act on what the app holds, until the lapse window replaces
+it; a one-key kind's claim is never weighed, since nothing would replace
+it. Of the claims weighed on one key and generation, the earliest comment
+wins:
 
 - **Takeover**: the key is `takeover:<generation>`, the ledger generation the
   claimant read. A driver that finds a claim in force from another clone,
@@ -86,10 +90,11 @@ earliest comment wins:
   lease window after the winner's claim replaces it, so an abandoned claim
   never holds the drive for good.
 - **Launch**: the key is `drive` and the generation is the attempt. A host
-  claims the attempt after the latest; a claim that loses its attempt is
-  withdrawn. The latest attempt's winner with no end holds the pull
-  request's launches for every host, and past it only a takeover claims.
-  Only the host that made a claim writes its end, onto the same comment.
+  claims the attempt after the latest any claim that reads names, an app
+  bot's included; a claim that loses its attempt is withdrawn. The latest
+  attempt's winner with no end holds the pull request's launches for every
+  host, and past it only a takeover claims. Only the host that made a claim
+  writes its end, onto the same comment.
 - **Merge-ready**: the key is `merge-ready:<head>`. Of the announcements of
   one head the earliest stands and the others are withdrawn, and an
   announcement of a head the pull request moved past is withdrawn too.

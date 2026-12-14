@@ -21,7 +21,7 @@
  * which round of it. A claim in a form written before this one (no envelope,
  * or an older version of the kind) is read through its kind's `legacy` reader.
  *
- * One rule decides between claims: of the trusted claims on one key and
+ * One rule decides between claims: of the claims weighed on one key and
  * generation, the earliest comment (the lowest id) wins. A rule may name a
  * lapse window, past which a later claim on the same key and generation
  * replaces a winner whose owner never acted on it (the takeover's lease
@@ -31,9 +31,11 @@
  * relevant claim whose author the read cannot settle fails the read closed,
  * since ignoring it could let a competing claim win while its authority is
  * unknown — except a GitHub App bot's, whose permission no other credential
- * can ever read: its claim is listed with its authority unverified, so it
- * counts for no reader without making every later read of the pull request
- * fail.
+ * can ever read: its claim is listed with its authority unverified and
+ * never fails a later read of the pull request, so the reader never acts
+ * on it as its own claim. Its record still holds the key and generation it
+ * names against a competing claim until the lapse window replaces it. A
+ * one-key kind's claim is never weighed, since nothing would replace it.
  *
  * The forge offers no conditional create for a comment, and its listing can
  * lag behind a post, so a claim is a post followed by a read-back. When the
@@ -354,9 +356,21 @@ function lapsed(winner: Arbitrable, later: Arbitrable, lapseMs?: number) {
   );
 }
 
-/** A listed comment as the rule weighs it, or `null` when it does not claim anything it can weigh. */
+/**
+ * A listed comment as the rule weighs it, or `null` when it does not claim
+ * anything it can weigh. A claim whose author's authority the read could not
+ * settle is weighed where its own record names the key it claims: ignoring
+ * it would let a competing credential post and then act on the key and
+ * generation an app bot already holds. A one-key kind's is not weighed,
+ * since nothing would ever replace it and a competing credential would
+ * then never act again.
+ */
 function weighed(kind: ClaimKind, c: ListedClaim): Claim | null {
-  if (!c.trusted) return null;
+  if (
+    !c.trusted &&
+    !(c.authorityUnverified === true && kind.onlyKey === undefined)
+  )
+    return null;
   const who = { id: c.id, login: c.login, createdAt: c.createdAt };
   if (c.record.ok) return { ...c.record.value, ...who };
   if (kind.onlyKey === undefined) return null;
@@ -370,7 +384,7 @@ function weighed(kind: ClaimKind, c: ListedClaim): Claim | null {
   };
 }
 
-/** The trusted claims of a listing on `key` (and `generation`, where given), earliest first. */
+/** The weighed claims of a listing on `key` (and `generation`, where given), earliest first. */
 function claimsOn(
   kind: ClaimKind,
   listing: readonly ListedClaim[],

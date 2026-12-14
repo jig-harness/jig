@@ -348,9 +348,20 @@ export function current(claims: readonly SharedClaim[]): ReadClaim | null {
   return winners(claims).at(-1) ?? null;
 }
 
-/** The attempt a new launch claims: the one after the latest any trusted claim names. */
+/**
+ * The attempt a new launch claims: the one after the latest any claim that
+ * reads names, whether the medium vouches for its author or could not settle
+ * one (`authorityUnverified`). An app bot's attempt is counted, so a
+ * competing launch takes the one after it rather than colliding with an
+ * attempt it cannot see.
+ */
 export function nextAttempt(claims: readonly SharedClaim[]): number {
-  return Math.max(0, ...readable(claims).map((c) => c.says.value.attempt)) + 1;
+  const counted = claims.flatMap((c) =>
+    c.says.ok && (c.trusted || c.authorityUnverified === true)
+      ? [c.says.value.attempt]
+      : [],
+  );
+  return Math.max(0, ...counted) + 1;
 }
 
 /** Whether a refusal still applies to the change a re-drive targets. Older launches may name only the ledger. */
