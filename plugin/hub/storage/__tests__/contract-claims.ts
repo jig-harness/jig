@@ -114,6 +114,7 @@ export const CLAIM_SAMPLES: Record<string, readonly ClaimSample[]> = {
   takeSlot: [{ partition: HOST, input: {}, searches: [SLOTS_KEY] }],
   returnSlot: [
     { partition: HOST, input: { grantedAt: T0 }, searches: [SLOTS_KEY] },
+    { partition: HOST, input: { declaration: T0 }, searches: [SLOTS_KEY] },
   ],
   startQuarantine: [
     {
@@ -224,7 +225,17 @@ export function claimsContract(
             leaseUntil: renewedAt + LEASE_MS,
           }),
         ),
-      ).toBe(true);
+      ).toBe(renewedAt + LEASE_MS);
+      // An older renewal that reaches the row last never shortens the lease
+      // the host was already told it held.
+      expect(
+        value(
+          await storage.run(context(), P, renewClaim, {
+            ...held,
+            leaseUntil: renewedAt - 1,
+          }),
+        ),
+      ).toBe(renewedAt + LEASE_MS);
       const lapseAt = renewedAt + LEASE_MS + DRAIN_MS;
       expect(lapseAt - renewedAt).toBe(360_000);
       expect(value(await grantAt(storage, "b", lapseAt - 1)).granted).toBe(
@@ -243,8 +254,8 @@ export function claimsContract(
           attempt,
           leaseUntil: T0 + 2 * LEASE_MS,
         });
-      expect(value(await renew("b", 1))).toBe(false);
-      expect(value(await renew("a", 2))).toBe(false);
+      expect(value(await renew("b", 1))).toBe(null);
+      expect(value(await renew("a", 2))).toBe(null);
       const endBy = (host: string, attempt: number) =>
         storage.run(context(), P, endClaim, {
           ...held,
@@ -259,7 +270,7 @@ export function claimsContract(
         claim: JSON.stringify({ record: "a" }),
       });
       expect(value(await endBy("a", 1))).toBeNull();
-      expect(value(await renew("a", 1))).toBe(false);
+      expect(value(await renew("a", 1))).toBeNull();
       // An ended claim frees its target at once, for the attempt after it.
       expect(value(await grantAt(storage, "b", T0 + 11))).toMatchObject({
         granted: true,
@@ -315,7 +326,7 @@ export function claimsContract(
             renew("pull:2"),
           ]),
         ),
-      ).toEqual([true, false, true]);
+      ).toEqual([T0 + 2 * LEASE_MS, null, T0 + 2 * LEASE_MS]);
       for (const target of ["pull:1", "pull:2"])
         expect(
           value(
@@ -485,42 +496,45 @@ export function claimsContract(
   });
 
   describe("the claim slots", () => {
-    test("a host takes at most the slots it declared, and gets back those of claims granted since", async () => {
+    test("a host takes at most the slots it declared, and gets back the slots of the declaration they were taken under", async () => {
       const { storage } = store();
       const take = () => storage.run(context(), HOST, takeSlot, {});
-      expect(value(await take())).toBe(false);
+      const give = (
+        reservation: { declaration: number } | { grantedAt: number },
+      ) => storage.run(context(), HOST, returnSlot, reservation);
+      expect(value(await take())).toBe(null);
       value(
         await storage.run(context(), HOST, declareSlots, {
           declared: 2,
           now: T0,
         }),
       );
-      expect(value(await take())).toBe(true);
-      expect(value(await take())).toBe(true);
-      expect(value(await take())).toBe(false);
+      expect(value(await take())).toEqual({ declaredAt: T0 });
+      expect(value(await take())).toEqual({ declaredAt: T0 });
+      expect(value(await take())).toBe(null);
       // A claim granted before the slots were declared, or in the same
       // millisecond, gives nothing back.
       for (const grantedAt of [T0 - 1, T0])
-        expect(
-          value(await storage.run(context(), HOST, returnSlot, { grantedAt })),
-        ).toBe(false);
-      expect(
-        value(
-          await storage.run(context(), HOST, returnSlot, {
-            grantedAt: T0 + 1,
-          }),
-        ),
-      ).toBe(true);
-      expect(value(await take())).toBe(true);
-      // A new declaration starts the count again.
+        expect(value(await give({ grantedAt }))).toBe(false);
+      expect(value(await give({ grantedAt: T0 + 1 }))).toBe(true);
+      expect(value(await give({ declaration: T0 }))).toBe(true);
+      expect(value(await take())).toEqual({ declaredAt: T0 });
+      expect(value(await take())).toEqual({ declaredAt: T0 });
+      expect(value(await take())).toBe(null);
+      // A new declaration starts the count again: a slot taken under the
+      // declaration it replaced is given back to no count.
       value(
         await storage.run(context(), HOST, declareSlots, {
           declared: 1,
           now: T0 + 5,
         }),
       );
-      expect(value(await take())).toBe(true);
-      expect(value(await take())).toBe(false);
+      expect(value(await take())).toEqual({ declaredAt: T0 + 5 });
+      expect(value(await take())).toBe(null);
+      expect(value(await give({ declaration: T0 }))).toBe(false);
+      expect(value(await take())).toBe(null);
+      expect(value(await give({ declaration: T0 + 5 }))).toBe(true);
+      expect(value(await take())).toEqual({ declaredAt: T0 + 5 });
     });
   });
 

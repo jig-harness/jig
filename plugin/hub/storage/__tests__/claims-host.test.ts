@@ -358,6 +358,19 @@ describe("the claim calls", () => {
     expect((await call("claim", drive(3), a.credential)).status).toBe(200);
   });
 
+  test("launch metadata that is the hub's own replay marker is refused", async () => {
+    const { call, a } = await hub();
+    const marker = await call(
+      "claim",
+      { ...drive(1), claim: { replayed: true } },
+      a.credential,
+    );
+    expect({ status: marker.status, error: marker.body.error?.code }).toEqual({
+      status: 400,
+      error: "invalid-claim",
+    });
+  });
+
   test("a grant whose answer was lost keeps its slot, since it may have been made", async () => {
     let lose = true;
     const { ports, call, hello, a } = await hub((storage) => ({
@@ -605,6 +618,29 @@ describe("a claim replayed on hello", () => {
         })
       ).body.claims,
     ).toEqual([{ ...drive(12), attempt: 4, outcome: "foreign-incarnation" }]);
+  });
+
+  test("is restored under its own incarnation however many the hub recorded", async () => {
+    const { call, hello, a, comment } = await hub();
+    for (let index = 0; index < 100; index += 1)
+      expect(
+        (await call("report", report(`instance-${index}`), a.credential))
+          .status,
+      ).toBe(200);
+    // The hundred-and-first, which a bounded page of the host's incarnations
+    // need not hold.
+    expect(
+      (await call("report", report("zz-instance"), a.credential)).status,
+    ).toBe(200);
+    await comment(5, launchBody(claimHostOf("zz-instance"), 3));
+    expect(
+      (
+        await hello(a.credential, {
+          incarnation: "zz-instance",
+          claims: [{ ...drive(12), attempt: 3 }],
+        })
+      ).body.claims,
+    ).toEqual([{ ...drive(12), attempt: 3, outcome: "restored" }]);
   });
 
   test("a restored claim's end gives back no slot, since it took none", async () => {

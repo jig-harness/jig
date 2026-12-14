@@ -10,6 +10,7 @@ import {
   CLAIM_STAGES,
   type ClaimStage,
   MAX_ATTEMPT,
+  REPLAYED_CLAIM,
 } from "./claim-operations.ts";
 import { asObject, repoSlug } from "./host-wire.ts";
 
@@ -110,12 +111,18 @@ export interface ClaimRequest {
   readonly claim: string;
 }
 
+/**
+ * What one `claim` call asks, or null. The launch metadata may not be the
+ * hub's own replay marker: only a restore writes that, and a grant that
+ * carried it would take a slot its end never gives back.
+ */
 export function readClaimRequest(
   input: Record<string, unknown>,
 ): ClaimRequest | null {
   const target = readClaimTarget(input);
   const claim = boundedJson(input.claim);
-  if (target === null || claim === null) return null;
+  if (target === null || claim === null || claim === REPLAYED_CLAIM)
+    return null;
   if (input.attempt === undefined) return { target, claim };
   return attempt(input.attempt)
     ? { target, attempt: input.attempt, claim }

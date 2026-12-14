@@ -175,16 +175,25 @@ export type GrantAnswer =
       readonly until: number;
     };
 
-/** Gives back the slot `host` took for a grant that did not use it; a failure leaves it taken until the next `hello`. */
+/**
+ * Gives back the slot `host` took for a grant that did not use it, naming
+ * the reservation the way the caller knows it; a failure leaves it taken
+ * until the next `hello`.
+ */
 async function giveBack(
   storage: Storage,
   context: UnitContext,
   host: string,
-  grantedAt: number,
+  reservation:
+    | { readonly declaration: number }
+    | { readonly grantedAt: number },
 ): Promise<void> {
-  const given = await storage.run(context, hostPartition(host), returnSlot, {
-    grantedAt,
-  });
+  const given = await storage.run(
+    context,
+    hostPartition(host),
+    returnSlot,
+    reservation,
+  );
   if (!given.ok)
     dropped(
       given.failure.cause ?? given.failure,
@@ -219,7 +228,7 @@ export async function grant(
     });
   const slot = await storage.run(context, hostPartition(host), takeSlot, {});
   if (!slot.ok) return slot;
-  if (!slot.value) return ok({ granted: false, code: "slots-full" });
+  if (slot.value === null) return ok({ granted: false, code: "slots-full" });
   const granted = await storage.run(
     context,
     repositoryPartition(target.repository),
@@ -240,7 +249,10 @@ export async function grant(
   const refused = granted.ok
     ? !granted.value.granted
     : granted.failure.code === "refused";
-  if (refused) await giveBack(storage, context, host, now);
+  if (refused)
+    await giveBack(storage, context, host, {
+      declaration: slot.value.declaredAt,
+    });
   if (!granted.ok) return granted;
   if (granted.value.granted) return ok(granted.value);
   const holder = holderOf(granted.value.holder, now);
@@ -338,11 +350,14 @@ export async function renewAll(
         `${indexes.length} lease renewals in ${partition} were not made`,
       );
     indexes.forEach((index, position) => {
+      // The lease the store kept, which may be later than this call's: a
+      // renewal never shortens one the host was already told it held.
+      const kept = renewed.ok ? renewed.value[position] : null;
       outcomes[index] = !renewed.ok
         ? { outcome: renewed.failure.code }
-        : renewed.value[position] === true
-          ? { outcome: "renewed", leaseUntil }
-          : { outcome: "lost" };
+        : kept === null || kept === undefined
+          ? { outcome: "lost" }
+          : { outcome: "renewed", leaseUntil: kept };
     });
   }
   return outcomes;
@@ -381,7 +396,9 @@ export async function end(
   if (ended.value === null) return ok(false);
   // A claim a hello restored took no slot, so it gives none back.
   if (ended.value.claim !== REPLAYED_CLAIM)
-    await giveBack(storage, context, host, ended.value.grantedAt);
+    await giveBack(storage, context, host, {
+      grantedAt: ended.value.grantedAt,
+    });
   return ok(true);
 }
 
@@ -408,9 +425,6 @@ export type ReplayOutcome =
   | "foreign-incarnation"
   | StorageFailureCode;
 
-/** The most incarnations the hub reads of one host's when it binds a replay. */
-const INCARNATIONS_READ = 100;
-
 /**
  * Whether `incarnation` may be `host`'s as far as the hub recorded: none of
  * another enrolled host's reports were acknowledged under it, and, where
@@ -418,6 +432,10 @@ const INCARNATIONS_READ = 100;
  * recorded no incarnation for anyone (a new database, or a restored
  * backup, which keeps no acknowledgements) takes the first `hello`'s word
  * for it.
+ *
+ * The host's own incarnations are asked one by one: any of them, and the
+ * one presented. Reading a bounded page of them instead would refuse an
+ * incarnation past its bound as another host's.
  */
 async function incarnationBound(
   storage: Storage,
@@ -425,20 +443,31 @@ async function incarnationBound(
   host: string,
   incarnation: string,
 ): Promise<true | "foreign-incarnation" | StorageFailureCode> {
-  const own = await storage.run(
+  const any = await storage.run(
     context,
     hostPartition(host),
     knownIncarnations,
     {
-      limit: INCARNATIONS_READ,
+      limit: 1,
     },
   );
-  if (!own.ok) {
-    reportFailure(own.failure, `the incarnations of ${host} did not read`);
-    return own.failure.code;
+  if (!any.ok) {
+    reportFailure(any.failure, `the incarnations of ${host} did not read`);
+    return any.failure.code;
   }
-  if (own.value.length > 0 && !own.value.includes(incarnation))
-    return "foreign-incarnation";
+  if (any.value.length > 0) {
+    const own = await storage.run(
+      context,
+      hostPartition(host),
+      readCheckpoint,
+      { incarnation },
+    );
+    if (!own.ok) {
+      reportFailure(own.failure, `the incarnations of ${host} did not read`);
+      return own.failure.code;
+    }
+    if (own.value === null) return "foreign-incarnation";
+  }
   const hosts = await storage.run(
     context,
     DIRECTORY_PARTITION,

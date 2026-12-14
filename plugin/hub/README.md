@@ -382,8 +382,9 @@ answered 401) and each for a repository in the host's approved scope only
 (any other is answered 403 `outside-scope`):
 
 - `POST /v1/claim` grants the claim, with the host's launch metadata in
-  `claim` (a JSON object of at most 4 KiB) and, optionally, the `attempt`
-  it wants at the least, as the forge numbers a drive's launches. A grant
+  `claim` (a JSON object of at most 4 KiB, which may not be the hub's own
+  replay marker) and, optionally, the `attempt` it wants at the least, as
+  the forge numbers a drive's launches. A grant
   answers the `attempt` it took (the one after the latest, or the asked
   one when that is later) and `leaseUntil`. A target another host holds
   is answered 409 `held`, naming the `holder` (its host id, attempt,

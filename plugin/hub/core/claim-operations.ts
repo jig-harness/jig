@@ -92,10 +92,15 @@ export const readClaim = operation<ClaimKey, ClaimRow | null>(
   "read",
 );
 
-/** Moves the lease of `host`'s claim at `attempt` to `leaseUntil`, where the row still names both and has no end. */
+/**
+ * Moves the lease of `host`'s claim at `attempt` to `leaseUntil`, where the
+ * row still names both and has no end; answers the lease it ended up with,
+ * never an earlier one than it already held, or null where the row did not
+ * move.
+ */
 export const renewClaim = operation<
   HeldKey & { readonly leaseUntil: number },
-  boolean
+  number | null
 >("renewClaim", "change");
 
 /**
@@ -129,22 +134,32 @@ export const declareSlots = operation<
   null
 >("declareSlots", "change");
 
-/** Takes one of the host's free claim slots, where one is free; false when none is (or none was declared). */
-export const takeSlot = operation<Record<string, never>, boolean>(
-  "takeSlot",
-  "change",
-);
+/**
+ * Takes one of the host's free claim slots, where one is free: answers the
+ * declaration the slot was taken under, which `returnSlot` names; null when
+ * none is (or none was declared).
+ */
+export const takeSlot = operation<
+  Record<string, never>,
+  { readonly declaredAt: number } | null
+>("takeSlot", "change");
 
 /**
  * Gives a slot back to the host: one a grant took and did not use, or one
- * an ended claim held, where that claim was granted after the slots were
- * declared (`grantedAt` later than the declaration, so a claim granted in
- * the same millisecond as a `hello` gives nothing back).
+ * an ended claim held. The reservation is named the way its caller knows
+ * it, and gives back only a slot its declaration still counts:
+ *
+ * - `declaration`, the one `takeSlot` answered: a grant that took its
+ *   slot under a declaration a later `hello` replaced gives none back,
+ *   since the new declaration started the count again.
+ * - `grantedAt`, the grant time an ended claim names: a claim granted
+ *   before the latest declaration gives none back, nor one granted in the
+ *   same millisecond as a `hello`.
  */
-export const returnSlot = operation<{ readonly grantedAt: number }, boolean>(
-  "returnSlot",
-  "change",
-);
+export const returnSlot = operation<
+  { readonly declaration: number } | { readonly grantedAt: number },
+  boolean
+>("returnSlot", "change");
 
 /**
  * The incarnations a host's reports were acknowledged under, in that host's

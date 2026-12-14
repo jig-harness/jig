@@ -195,13 +195,15 @@ const renewClaimImpl = implement(renewClaim, (db, partition, input) => {
     return refuse(renewClaim.name, "leaseUntil must be whole milliseconds");
   const renew = db
     .update(claims)
-    .set({ leaseUntil })
+    // A renewal keeps the longest lease the host was told it held, whatever
+    // order the requests reached this update in.
+    .set({ leaseUntil: sql`max(${claims.leaseUntil}, ${leaseUntil})` })
     .where(heldBy(partition, input))
-    .returning({ attempt: claims.attempt })
+    .returning({ attempt: claims.attempt, leaseUntil: claims.leaseUntil })
     .prepare();
   return ok({
     statements: [renew],
-    run: () => renew.all().length > 0,
+    run: () => renew.all()[0]?.leaseUntil ?? null,
   });
 });
 
@@ -329,15 +331,19 @@ const takeSlotImpl = implement(takeSlot, (db, partition) => {
         lt(claimSlots.taken, claimSlots.declared),
       ),
     )
-    .returning({ taken: claimSlots.taken })
+    .returning({ declaredAt: claimSlots.declaredAt })
     .prepare();
-  return ok({ statements: [take], run: () => take.all().length > 0 });
+  return ok({ statements: [take], run: () => take.all()[0] ?? null });
 });
 
-const returnSlotImpl = implement(returnSlot, (db, partition, { grantedAt }) => {
+const returnSlotImpl = implement(returnSlot, (db, partition, input) => {
   const wrong = hostOnly(returnSlot.name, partition);
   if (wrong !== null) return wrong;
-  if (!time(grantedAt))
+  const declaration = "declaration" in input ? input.declaration : null;
+  const grantedAt = "grantedAt" in input ? input.grantedAt : null;
+  if (declaration !== null && !time(declaration))
+    return refuse(returnSlot.name, "declaration must be whole milliseconds");
+  if (grantedAt !== null && !time(grantedAt))
     return refuse(returnSlot.name, "grantedAt must be whole milliseconds");
   const give = db
     .update(claimSlots)
@@ -346,7 +352,12 @@ const returnSlotImpl = implement(returnSlot, (db, partition, { grantedAt }) => {
       and(
         eq(claimSlots.partition, partition),
         gt(claimSlots.taken, 0),
-        lt(claimSlots.declaredAt, grantedAt),
+        // The reservation's own declaration still counts it: a declaration
+        // made since started the count again, and one made in the same
+        // millisecond as the grant gives nothing back.
+        declaration !== null
+          ? eq(claimSlots.declaredAt, declaration)
+          : lt(claimSlots.declaredAt, grantedAt as number),
       ),
     )
     .returning({ taken: claimSlots.taken })
