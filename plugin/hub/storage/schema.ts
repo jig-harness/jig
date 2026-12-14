@@ -577,7 +577,7 @@ export const changeHolds = sqliteTable(
  * passes; another grant then takes the next attempt over the same row.
  */
 export const claims = sqliteTable(
-  "claims",
+  "hub_claims",
   {
     partition: text("partition").notNull(),
     stage: text("stage").notNull(),
@@ -603,7 +603,7 @@ export const claims = sqliteTable(
  * since that `hello`.
  */
 export const claimSlots = sqliteTable(
-  "claim_slots",
+  "hub_claim_slots",
   {
     partition: text("partition").notNull(),
     declared: integer("declared").notNull(),

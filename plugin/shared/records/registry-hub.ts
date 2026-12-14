@@ -143,12 +143,12 @@ export const HUB: RecordKind[] = [
   ),
   hubTable(
     "hub-claim",
-    "claims",
+    "hub_claims",
     "The claim on one target of a repository for one stage (a pull request's drive or follow-up, or a tracker item's pickup): its latest attempt, the enrolled host it was granted to and that host's launch metadata, when it was granted, the lease the host renews, and the end the host wrote onto it. A claim with no end holds its target until its lease and the drain margin after it pass.",
   ),
   hubTable(
     "hub-claim-slots",
-    "claim_slots",
+    "hub_claim_slots",
     "The free claim slots a host declared in its latest hello, how many grants since took one, and when it declared them; the hub grants a host no claim past them.",
   ),
   hubTable(

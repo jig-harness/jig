@@ -38,9 +38,9 @@ const HOST = hostPartition("sample-host");
 const T0 = 1_800_000_000_000;
 
 const CLAIM_KEY =
-  "claims USING INDEX sqlite_autoindex_claims_1 (partition=? AND stage=? AND target=?)";
+  "hub_claims USING INDEX sqlite_autoindex_hub_claims_1 (partition=? AND stage=? AND target=?)";
 const SLOTS_KEY =
-  "claim_slots USING INDEX sqlite_autoindex_claim_slots_1 (partition=?)";
+  "hub_claim_slots USING INDEX sqlite_autoindex_hub_claim_slots_1 (partition=?)";
 const QUARANTINE_KEY =
   "quarantine USING INDEX sqlite_autoindex_quarantine_1 (partition=?)";
 const IDENTITY_KEY =

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "637c29a2-bd04-473f-a8c9-87928ecc5c2f",
+  "id": "afe51b09-ee93-4101-8558-22b5bb014af3",
   "prevId": "1627b357-14ae-42e4-98a2-5739cfda9d88",
   "tables": {
     "admitted_deliveries": {
@@ -220,8 +220,8 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "claim_slots": {
-      "name": "claim_slots",
+    "hub_claim_slots": {
+      "name": "hub_claim_slots",
       "columns": {
         "partition": {
           "name": "partition",
@@ -258,8 +258,8 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "claims": {
-      "name": "claims",
+    "hub_claims": {
+      "name": "hub_claims",
       "columns": {
         "partition": {
           "name": "partition",
@@ -335,9 +335,9 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "claims_partition_stage_target_pk": {
+        "hub_claims_partition_stage_target_pk": {
           "columns": ["partition", "stage", "target"],
-          "name": "claims_partition_stage_target_pk"
+          "name": "hub_claims_partition_stage_target_pk"
         }
       },
       "uniqueConstraints": {},

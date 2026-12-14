@@ -1,11 +1,11 @@
-CREATE TABLE `claim_slots` (
+CREATE TABLE `hub_claim_slots` (
 	`partition` text PRIMARY KEY NOT NULL,
 	`declared` integer NOT NULL,
 	`taken` integer NOT NULL,
 	`declared_at` integer NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE `claims` (
+CREATE TABLE `hub_claims` (
 	`partition` text NOT NULL,
 	`stage` text NOT NULL,
 	`target` text NOT NULL,
