@@ -69,6 +69,8 @@ export interface CapacityOptions {
   workersDir?: string;
   /** The machine file as read; read from its place when absent. */
   machine?: MachineConfig | null;
+  /** Read the inputs for stage and worker consumption. Account details from ticks, walls and separate usage readings are omitted. */
+  consumptionOnly?: boolean;
   nowMs?: number;
   /** Handed each input left out, with its path and cause; the report counts them only. */
   onUnread?: (item: UnreadItem) => void;
@@ -159,6 +161,28 @@ function usageOf(
   return readings;
 }
 
+function readAccountQuota(
+  accounts: readonly MachineAccount[],
+  names: ReadonlyMap<string, string>,
+  root: string,
+  window: CapacityWindow,
+  nowMs: number,
+  consumptionOnly = false,
+): Outcome<
+  { walls: Map<string, StandingWall>; usage: Map<string, QuotaReading> },
+  "unreadable"
+> {
+  if (consumptionOnly) return ok({ walls: new Map(), usage: new Map() });
+  const walls = attempt("unreadable", "the account walls did not read", () =>
+    wallsOf(accounts, names, root, nowMs),
+  );
+  if (!walls.ok) return walls;
+  const usage = attempt("unreadable", "the usage windows did not read", () =>
+    usageOf(accounts, names, root, window, nowMs),
+  );
+  return usage.ok ? ok({ walls: walls.value, usage: usage.value }) : usage;
+}
+
 /** A path as the file it names, so one export given twice is read once. */
 function sameFile(path: string): string {
   const real = attempt("unreadable", "its real path did not read", () =>
@@ -222,28 +246,38 @@ export function collectCapacity(
   const reviews = readReviews(options.reviewDatabases ?? [], window);
   if (!reviews.ok) return reviews;
   const unread = new UnreadLog(options.onUnread);
-  const state = readState(root, window, accounts, names, unread);
+  const state = readState(
+    root,
+    window,
+    accounts,
+    names,
+    unread,
+    options.consumptionOnly,
+  );
   if (!state.ok)
     return failed(
       "unreadable",
       state.failure.reason,
       state.failure.cause ?? state.failure,
     );
-  const ticks = attempt("unreadable", "the tick receipts did not read", () =>
-    readTicks(root, window, names, unread),
-  );
+  const ticks = options.consumptionOnly
+    ? ok([])
+    : attempt("unreadable", "the tick receipts did not read", () =>
+        readTicks(root, window, names, unread),
+      );
   if (!ticks.ok) return ticks;
   const listed = listSessionFiles(accounts, names, window, unread);
   const sessions = readSessions(listed.files, window, unread, listed.partial);
   const gaps = listed.gaps;
-  const walls = attempt("unreadable", "the account walls did not read", () =>
-    wallsOf(accounts, names, root, nowMs),
+  const quota = readAccountQuota(
+    accounts,
+    names,
+    root,
+    window,
+    nowMs,
+    options.consumptionOnly,
   );
-  if (!walls.ok) return walls;
-  const usage = attempt("unreadable", "the usage windows did not read", () =>
-    usageOf(accounts, names, root, window, nowMs),
-  );
-  if (!usage.ok) return usage;
+  if (!quota.ok) return quota;
   const workerFile = workerTelemetryPath(
     options.workersDir ?? join(dirname(root), "workers"),
   );
@@ -262,13 +296,13 @@ export function collectCapacity(
         harness: NAME_SHAPE.test(a.vendor) ? a.vendor : "unknown",
         gap: gaps.get(name) ?? null,
         partial: listed.partial.has(name),
-        usage: usage.value.get(name) ?? null,
+        usage: quota.value.usage.get(name) ?? null,
       };
     }),
     launches: state.value.launches,
     ticks: ticks.value,
     startup: state.value.startup,
-    walls: walls.value,
+    walls: quota.value.walls,
     sessions,
     reviews: reviews.value.rows,
     reviewSources: reviews.value.sources,

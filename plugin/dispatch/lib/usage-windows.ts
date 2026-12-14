@@ -46,6 +46,7 @@ import {
   parseUsage,
   readUsage,
   USAGE_PROVIDER,
+  USAGE_WINDOW_DURATION_SEC,
   USAGE_WINDOWS,
   type UsageWindows,
   windowCapped,
@@ -411,14 +412,27 @@ export function lineUsage(
   const reading = readUsageReading(account, root);
   if (reading === null) return null;
   const windows = reading.windows;
+  const readAtMs =
+    reading.readAt === null ? Number.NaN : parseMs(reading.readAt);
   return {
     readAt: reading.readAt,
+    ...(Number.isFinite(readAtMs)
+      ? { expiresAt: isoFromMs(readAtMs + USAGE_TTL_MS) }
+      : {}),
     windows:
       windows === null
         ? []
-        : USAGE_WINDOWS.map((name) =>
-            displayUsageWindow({ name, ...windows[name] }, nowMs),
-          ),
+        : USAGE_WINDOWS.map((name) => {
+            const durationSec = USAGE_WINDOW_DURATION_SEC[name];
+            return displayUsageWindow(
+              {
+                name,
+                ...windows[name],
+                ...(durationSec === undefined ? {} : { durationSec }),
+              },
+              nowMs,
+            );
+          }),
     failure: reading.failure,
   };
 }

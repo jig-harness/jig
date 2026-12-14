@@ -5,8 +5,10 @@
  * coded failure, or the answer.
  */
 import { isRecord } from "../../plugin/shared/guards.ts";
+import { CAPACITY_SCHEMA } from "../../plugin/shared/capacity/snapshot.ts";
 import { isSpan, isTime, isZone } from "../../plugin/shared/time-guards.ts";
 import type {
+  DashboardCapacity,
   RowsAnswer,
   StateAnswer,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
@@ -147,6 +149,93 @@ export function isRowsAnswer(value: unknown): value is RowsAnswer {
   );
 }
 
+function count(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function counts(value: unknown, fields: string[], nullable = false): boolean {
+  return (
+    isRecord(value) &&
+    fields.every(
+      (field) => count(value[field]) || (nullable && value[field] === null),
+    )
+  );
+}
+
+function stageUsage(value: unknown): boolean {
+  const anatomy = [
+    "uncached",
+    "cacheWrite",
+    "cacheRead",
+    "output",
+    "reasoning",
+  ];
+  return (
+    isRecord(value) &&
+    typeof value.stage === "string" &&
+    (value.launches === null || count(value.launches)) &&
+    counts(value, ["sessions", "launchesWithoutUsage"]) &&
+    counts(value.tokens, anatomy) &&
+    Array.isArray(value.models) &&
+    value.models.every(
+      (model) =>
+        isRecord(model) &&
+        typeof model.model === "string" &&
+        counts(model.tokens, anatomy),
+    )
+  );
+}
+
+function workerSpend(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    counts(value, ["briefs", "pricedBriefs"]) &&
+    counts(value, ["costMicros"], true) &&
+    counts(value.usage, ["partial", "unavailable"]) &&
+    counts(value.tokens, ["input", "cacheWrite", "cacheRead", "output"], true)
+  );
+}
+
+function workerUsage(value: unknown): boolean {
+  if (value === undefined) return true;
+  return (
+    isRecord(value) &&
+    (value.telemetry === "unreadable" ||
+      (value.telemetry === "read" &&
+        count(value.recordsLeftOut) &&
+        workerSpend(value.total) &&
+        Array.isArray(value.roles) &&
+        value.roles.every(
+          (r) => isRecord(r) && typeof r.role === "string" && workerSpend(r),
+        ) &&
+        Array.isArray(value.models) &&
+        value.models.every(
+          (m) =>
+            isRecord(m) &&
+            typeof m.model === "string" &&
+            (m.account === null || typeof m.account === "string") &&
+            (m.provider === null || typeof m.provider === "string") &&
+            workerSpend(m),
+        )))
+  );
+}
+
+function isCapacityAnswer(value: unknown): value is DashboardCapacity {
+  return (
+    isRecord(value) &&
+    value.schema === CAPACITY_SCHEMA &&
+    isTime(value.generatedAt) &&
+    isRecord(value.window) &&
+    isTime(value.window.since) &&
+    isTime(value.window.until) &&
+    count(value.window.days) &&
+    counts(value.unread, ["sessionFiles", "launchRecords"]) &&
+    Array.isArray(value.stages) &&
+    value.stages.every(stageUsage) &&
+    workerUsage(value.workers)
+  );
+}
+
 /** What a response's status and body mean, once the body has been read. */
 export function resultOf<T>(
   status: number,
@@ -172,8 +261,9 @@ async function read<T>(
   url: string,
   reads: (value: unknown) => value is T,
   signal?: AbortSignal,
+  deadlineMs = READ_DEADLINE_MS,
 ): Promise<ReadResult<T>> {
-  const deadline = AbortSignal.timeout(READ_DEADLINE_MS);
+  const deadline = AbortSignal.timeout(deadlineMs);
   try {
     const response = await fetch(url, {
       cache: "no-store",
@@ -186,6 +276,19 @@ async function read<T>(
     // the connection ending, or the deadline passing, before an answer arrived.
     return cause instanceof SyntaxError ? UNREADABLE : { kind: "gone" };
   }
+}
+
+/** `GET /capacity` allows for the server's deadline on reading local telemetry. */
+export function readCapacity(
+  token: string,
+  signal?: AbortSignal,
+): Promise<ReadResult<DashboardCapacity>> {
+  return read(
+    `/capacity?token=${encodeURIComponent(token)}`,
+    isCapacityAnswer,
+    signal,
+    25_000,
+  );
 }
 
 /** `GET /state`. */

@@ -33,6 +33,7 @@ import {
   nextDayStartMs,
 } from "../../shared/outbound/provider-money.ts";
 import { isoFromMs } from "../../shared/time.ts";
+import type { LineSpendCap } from "./dashboard-contract.ts";
 import type { LaunchRecord } from "./launches.ts";
 import type { MachineAccount } from "./machine-config.ts";
 
@@ -42,6 +43,9 @@ export interface SpendReading {
   day: string;
   zone: string;
   capMicros: number;
+  perRunMicros: number | null;
+  spentMicros: number;
+  reservedMicros: number;
   /** Everything the day counts: known costs, running reservations, kept reservations. */
   usedMicros: number;
   /** What the next launch reserves. */
@@ -94,11 +98,30 @@ export function spendOf(
     day,
     zone: cap.zone,
     capMicros: cap.daily,
+    perRunMicros: cap.perRun,
+    spentMicros: spend.spentMicros,
+    reservedMicros: spend.runningMicros + spend.retainedMicros,
     usedMicros: usedMicros(spend),
     reservationMicros: reservationOf(account, cap),
     resetAt: isoFromMs(nextDayStartMs(nowMs, cap.zone)),
     unknown: spend.unknown,
     unavailable: spend.unavailable,
+  };
+}
+
+/** The tick's budget reading for the line, preserving unknown totals. */
+export function lineSpendCap(reading: SpendReading): LineSpendCap {
+  const { capMicros, perRunMicros, day, zone, resetAt, unavailable } = reading;
+  return {
+    capMicros,
+    perRunMicros,
+    day,
+    zone,
+    resetAt,
+    unavailable,
+    spentMicros: unavailable ? null : reading.spentMicros,
+    reservedMicros: unavailable ? null : reading.reservedMicros,
+    usedMicros: unavailable ? null : reading.usedMicros,
   };
 }
 
@@ -168,6 +191,7 @@ export function reserveLaunch(
   });
   if (slots.spend !== null && slots.spend !== undefined) {
     slots.spend.usedMicros += reserved;
+    slots.spend.reservedMicros += reserved;
     // A reservation that was not kept leaves the day unknown: the cap refuses the account's next launch this tick.
     if (!written && cap !== null) slots.spend.unavailable = true;
   }

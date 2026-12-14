@@ -3,7 +3,7 @@ import { StandingSource, useCurrentLine } from "./pr.tsx";
 /**
  * The page's views, one per question: Merge, Needs you, Running, Queue and
  * History, each one column of full-width cards and each tab with its count,
- * then Help. The page opens on Merge while merge now holds a pull request,
+ * beside Capacity and Help. The page opens on Merge while merge now holds a pull request,
  * else on Needs you, and while merge now holds one every other view flashes
  * it. Keys and the palette reach every card (`keys.ts`, `palette.tsx`).
  */
@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { RowsAnswer } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { receiptUrl } from "./api.ts";
 import { PanelBoundary } from "./boundary.tsx";
+import { CapacityView } from "./capacity.tsx";
 import { ReadyBadge } from "./badge.ts";
 import { tabCounts } from "./cards.ts";
 import { ClipParts, CopyButton, KeyToast } from "./copy.tsx";
@@ -404,6 +405,7 @@ function Page({
             />
             <ViewBody
               tab={tab}
+              token={token}
               view={view}
               log={rows.data}
               filter={filter}
@@ -501,9 +503,10 @@ function ViewTop({
   );
 }
 
-/** The view the tab names: Help, History, or one of the card views. */
+/** The view the tab names. */
 function ViewBody({
   tab,
+  token,
   view,
   log,
   filter,
@@ -514,6 +517,7 @@ function ViewBody({
   grouping,
 }: {
   tab: ViewId;
+  token: string;
   view: PageView;
   log: RowsAnswer | null;
   filter: LogFilter;
@@ -531,6 +535,8 @@ function ViewBody({
   );
   const forges = useMemo(() => forgesOf(line), [line]);
   if (tab === "help") return <HelpView Fold={Fold} />;
+  if (tab === "capacity")
+    return <CapacityView line={line} clock={clock} token={token} />;
   // The needs view mounts without an answer: the token settings it holds must stay reachable when the first state read fails.
   if (view.answer === null && tab !== "needs") return null;
   if (tab !== "history")

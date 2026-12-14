@@ -27,13 +27,14 @@ export type Preset = (typeof PRESETS)[number]["id"];
 
 /**
  * The page's views, one per question, each with the key that goes to it after
- * `g`: what is safe to merge, what needs a person, what is running, what is
- * coming, how it went, and how to read the page.
+ * `g`: what is safe to merge, what needs a person, what is running, account
+ * capacity, what is coming, how it went, and how to read the page.
  */
 export const VIEWS = [
   { id: "merge", label: "Merge", key: "m" },
   { id: "needs", label: "Needs you", key: "n" },
   { id: "running", label: "Running", key: "r" },
+  { id: "capacity", label: "Capacity", key: "c" },
   { id: "queue", label: "Queue", key: "q" },
   { id: "history", label: "History", key: "h" },
   { id: "help", label: "Help", key: null },

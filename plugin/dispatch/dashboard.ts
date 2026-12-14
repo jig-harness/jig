@@ -5,7 +5,8 @@
  * the newest tick wrote (`GET /state`, `lib/line-store.ts`) and the outcome log
  * (`GET /rows`, `lib/dashboard-log.ts`), a scoreboard by release over that
  * log (`GET /scoreboard`, `lib/scoreboard.ts`) and the live checks
- * (`GET /checks`). Current PR state is read separately
+ * (`GET /checks`). `GET /capacity` reads local dispatch and worker consumption.
+ * Current PR state is read separately
  * through `GET /pr`, cached for a minute with bounded forge concurrency.
  * Each snapshot or log read answers with its value or a
  * coded failure; the one catch around them is the defect boundary, so a bug
@@ -46,6 +47,10 @@ import { join } from "node:path";
 import { ExitError } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
 import { attempt, failed, type Outcome } from "../shared/outcome.ts";
+import {
+  type CapacityReader,
+  localCapacityReader,
+} from "./lib/dashboard-capacity.ts";
 import type { Answer, RowsAnswer } from "./lib/dashboard-contract.ts";
 import type { DashboardHub } from "./lib/dashboard-config.ts";
 import { hubDashboardSource } from "./lib/dashboard-hub-source.ts";
@@ -117,6 +122,7 @@ const NO_CHECKS: ChecksReader = () =>
 function readsOf(
   source: DashboardSource,
   now: () => number,
+  readCapacity: CapacityReader,
   readChecks: ChecksReader = NO_CHECKS,
 ): Record<
   string,
@@ -131,6 +137,7 @@ function readsOf(
     "/scoreboard": (url, viewer) =>
       source.scoreboard(url.searchParams, now(), viewer),
     "/checks": () => readChecks(),
+    "/capacity": () => readCapacity(now()),
   };
 }
 
@@ -395,10 +402,11 @@ function resolveDashboardSource(
   source: DashboardSource | undefined,
   hub: DashboardHub | undefined,
   readPr: ReturnType<typeof prReader> | undefined,
+  liveWorkers: boolean,
 ): DashboardSource {
   if (source !== undefined) return source;
   if (hub !== undefined) return hubDashboardSource(hub);
-  return localDashboardSource(root, readPr);
+  return localDashboardSource(root, readPr, liveWorkers);
 }
 
 function checkDashboardTokenPolicy(
@@ -436,6 +444,8 @@ export function serveDashboard(options: {
   readPr?: ReturnType<typeof prReader>;
   /** The live-check report; until one is supplied `GET /checks` answers `checks-unavailable`. */
   readChecks?: ChecksReader;
+  /** The local capacity report; fixtures supply one instead of reading host telemetry. */
+  readCapacity?: CapacityReader;
   /** Who may act through the private socket (`dashboard.acts`) and the front's address; no act route when absent. */
   acts?: Omit<ActsOptions, "root" | "now">;
   /**
@@ -468,8 +478,21 @@ export function serveDashboard(options: {
     options.source,
     options.hub,
     options.readPr,
+    snapshot === null,
   );
-  const reads = readsOf(source, now, options.readChecks);
+  const capacitySignal = new AbortController();
+  const readCapacity =
+    snapshot !== null ||
+    options.hub !== undefined ||
+    options.source !== undefined
+      ? () =>
+          failed(
+            "capacity-unavailable",
+            "capacity is available on the dispatcher host's live dashboard",
+          )
+      : (options.readCapacity ??
+        localCapacityReader(root, capacitySignal.signal));
+  const reads = readsOf(source, now, readCapacity, options.readChecks);
   const acts =
     options.acts !== undefined &&
     options.socket !== undefined &&
@@ -613,6 +636,7 @@ export function serveDashboard(options: {
   return {
     url: `http://${host}:${server.port}/${token === null ? "" : `?token=${token}`}`,
     stop: () => {
+      capacitySignal.abort();
       stopActChildren();
       server.stop(true);
       inPlace();

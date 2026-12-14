@@ -63,10 +63,11 @@ function shownTimeZone(root: string): string {
 export function localDashboardSource(
   root: string,
   readPrImpl?: ReturnType<typeof prReader>,
+  liveWorkers = true,
 ): DashboardSource {
   const fetchPr = readPrImpl ?? prReader(root);
   return {
-    state: (nowMs) => stateAnswer(nowMs, root),
+    state: (nowMs) => stateAnswer(nowMs, root, liveWorkers ? undefined : null),
     rows: (params, nowMs) =>
       attempt("log-unreadable", "the outcome log cannot be read", () =>
         queryLog(params, nowMs, root, shownTimeZone(root)),

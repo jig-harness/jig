@@ -17,6 +17,8 @@ import { writeLine } from "../plugin/dispatch/lib/line-store.ts";
 import { insertRow } from "../plugin/dispatch/lib/log.ts";
 import { writeLocalView } from "../plugin/dispatch/lib/local-view-store.ts";
 import { closeStateDb, stateDb } from "../plugin/dispatch/lib/state.ts";
+import { ok } from "../plugin/shared/outcome.ts";
+import { emptyCapacity } from "./fixture-capacity.ts";
 import { fixture, SCENARIOS, type ScenarioId } from "./fixtures.ts";
 
 const USAGE =
@@ -65,6 +67,7 @@ async function main(): Promise<number> {
     token: FIXTURE_TOKEN,
     now: () => fixed,
     readPr: async () => null,
+    readCapacity: () => ok(chosen.capacity ?? emptyCapacity(chosen.now)),
   });
   // The handler is in place before the address is printed: a reader that
   // stops the server the moment it sees the address must not meet a process

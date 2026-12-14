@@ -8,10 +8,10 @@
  * without a readable start time or whose account weights are not a list of
  * weights with a name and a reason.
  */
-import { join } from "node:path";
+import { realpathSync, statSync } from "node:fs";
 import type { AccountTelemetry } from "../../shared/capacity/snapshot.ts";
 import { isMapping } from "../../shared/config-layers.ts";
-import { attempt, ok } from "../../shared/outcome.ts";
+import { attempt, failed, ok } from "../../shared/outcome.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { receiptOrWhy, receiptPathsSince } from "../receipts.ts";
 import type {
@@ -21,7 +21,7 @@ import type {
 } from "./capacity-core.ts";
 import type { UnreadLog } from "./capacity-unread.ts";
 import type { MachineAccount } from "./machine-config.ts";
-import { readOnlyStateDb } from "./state.ts";
+import { readOnlyStateDb, statePath } from "./state.ts";
 
 const DAY_MS = 86_400_000;
 /** How far before the window a launch with no recorded end may have started and still count as running into it. */
@@ -156,6 +156,26 @@ function startupOf(row: StartupRow): AccountTelemetry["startup"] | null {
   };
 }
 
+/** Whether the database needs its active WAL or can be read in place with no sidecars. */
+function stateFiles(path: string) {
+  return attempt("unreadable", "the state files did not read", () => {
+    const main = statSync(path, { throwIfNoEntry: false, bigint: true });
+    if (main === undefined) return { mode: "immutable", stamp: null } as const;
+    const actual = realpathSync(path);
+    const wal = statSync(`${actual}-wal`, { throwIfNoEntry: false });
+    if (wal !== undefined && wal.size > 0) {
+      const shm = statSync(`${actual}-shm`, { throwIfNoEntry: false });
+      return { mode: shm === undefined ? "incomplete" : "live" } as const;
+    }
+    if (statSync(`${actual}-journal`, { throwIfNoEntry: false }) !== undefined)
+      return { mode: "incomplete" } as const;
+    return {
+      mode: "immutable",
+      stamp: `${main.dev}:${main.ino}:${main.size}:${main.mtimeNs}:${main.ctimeNs}`,
+    } as const;
+  });
+}
+
 /** The launches and startup rows the state database holds; none when there is no database yet. */
 export function readState(
   root: string,
@@ -163,14 +183,55 @@ export function readState(
   accounts: readonly MachineAccount[],
   names: ReadonlyMap<string, string>,
   unread: UnreadLog,
+  preserveFiles = false,
 ) {
-  const opened = readOnlyStateDb(root);
+  const where = statePath(root);
+  const before = preserveFiles
+    ? stateFiles(where)
+    : ok({ mode: "live" } as const);
+  if (!before.ok) return before;
+  if (before.value.mode === "incomplete")
+    return failed(
+      "unreadable",
+      "the state database's journal is still being recovered",
+    );
+  const result = readStateRows(
+    root,
+    window,
+    accounts,
+    names,
+    unread,
+    before.value.mode,
+  );
+  if (!result.ok || before.value.mode === "live") return result;
+
+  // An immutable reader ignores WAL. Refuse a read that raced a new writer
+  // or a checkpoint instead of returning contents that may be stale or torn.
+  const after = stateFiles(where);
+  if (!after.ok) return after;
+  if (
+    after.value.mode !== "immutable" ||
+    after.value.stamp !== before.value.stamp
+  )
+    return failed("unreadable", "the state database changed during the read");
+  return result;
+}
+
+function readStateRows(
+  root: string,
+  window: CapacityWindow,
+  accounts: readonly MachineAccount[],
+  names: ReadonlyMap<string, string>,
+  unread: UnreadLog,
+  mode: "live" | "immutable",
+) {
+  const opened = readOnlyStateDb(root, mode);
   if (!opened.ok) return opened;
   const startup = new Map<string, AccountTelemetry["startup"]>();
   if (opened.value === null)
     return ok({ launches: [] as LaunchFacts[], startup });
   const { db } = opened.value;
-  const where = join(root, "state.sqlite");
+  const where = statePath(root);
   try {
     return attempt("unreadable", "the state database did not read", () => {
       // Times are stored in one ISO form, so a text comparison selects by time.
