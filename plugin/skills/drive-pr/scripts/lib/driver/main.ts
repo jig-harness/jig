@@ -104,6 +104,7 @@ import {
   PassModelUsageError,
   passStage,
   ROUTING_STAGE_ENV,
+  passCommandNamesModel,
   passModelLine,
   withoutModel,
 } from "./../pass-model.ts";
@@ -236,6 +237,11 @@ async function drive(ctx: DriveContext): Promise<number> {
   // re-arm or takeover command printed for a person — carries both.
   const pass = decidePass(options.agent, options.passModel, options.passArgs);
   const agent = pass.argv;
+  // Whether the command as given named a model (the dispatcher's provider
+  // pin). The decided command always carries one — `effectivePassAt` adds the
+  // configured default to a command that named none — so a CI-repair pass
+  // reads this, not the decided command, to tell a pin from that default.
+  const commandNamesModel = passCommandNamesModel(options.agent);
   // The wrapper records it on the launch's exit (a dispatched drive): it is
   // the model the pass command line names, which no launch-record field carries.
   driverRuntime.passModel = pass.model;
@@ -633,6 +639,7 @@ async function drive(ctx: DriveContext): Promise<number> {
           agent,
           routingStage: pass.stage,
           passModelOverride: options.passModel !== undefined,
+          passCommandNamesModel: commandNamesModel,
           held,
           maxRoundsN: budget.rounds,
           maxAttemptsN: budget.attempts,
