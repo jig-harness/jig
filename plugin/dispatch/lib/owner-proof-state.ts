@@ -76,10 +76,10 @@ function read(file: string): Outcome<ProofState | null> {
   );
   if (!opened.ok)
     return errnoCode(opened.failure.cause) === "ENOENT" ? ok(null) : opened;
-  return attempt(
+  const checked = attempt(
     "unreadable",
     "cannot read the host's owner proof state",
-    () => {
+    (): Outcome<ProofState> => {
       try {
         const info = fstatSync(opened.value);
         if (
@@ -87,15 +87,20 @@ function read(file: string): Outcome<ProofState | null> {
           !privateOwner(info.uid, info.mode) ||
           info.size > MAX_BYTES
         )
-          throw new Error("owner proof state is not a private regular file");
+          return failed(
+            "invalid",
+            "owner proof state must be a private regular file",
+          );
         const state = parse(JSON.parse(readFileSync(opened.value, "utf8")));
-        if (state === null) throw new Error("invalid owner proof state");
-        return state;
+        return state === null
+          ? failed("invalid", "invalid owner proof state")
+          : ok(state);
       } finally {
         closeSync(opened.value);
       }
     },
   );
+  return checked.ok ? checked.value : checked;
 }
 
 function save(file: string, value: ProofState): void {

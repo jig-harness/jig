@@ -561,6 +561,7 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     own: number,
     ended: LaunchEnd,
     host?: string,
+    admission?: Parameters<SharedRecords["end"]>[5],
   ): Promise<Outcome<void, "unreadable" | "not-own" | "not-written">> {
     if (stage === "pickup")
       return isPickupTarget(target)
@@ -582,6 +583,18 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
         "not-own",
         `comment ${own} is not a trusted ${kindOf(stage).name} claim that reads on ${named(target)}`,
       );
+    const permitted = await admission?.beforeWrite();
+    if (permitted?.ok === false) return permitted;
+    const editDeadline =
+      admission === undefined
+        ? deadline
+        : {
+            ...deadline,
+            timeoutSec: Math.min(
+              deadline.timeoutSec ?? Infinity,
+              admission.timeoutSec,
+            ),
+          };
     const r = await amend(
       targetOf(target),
       kindOf(stage),
@@ -594,7 +607,7 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
         localWriter("forge", self),
         host,
       ),
-      deadline,
+      editDeadline,
     );
     note("end", named(target), r.ok);
     return r.ok ? ok(undefined) : failed("not-written", r.failure.reason);

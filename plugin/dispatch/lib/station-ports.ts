@@ -192,11 +192,18 @@ async function release(
   inputs: StationInputs,
   pr: number,
   marker: number,
-): Promise<Outcome<void, "refused">> {
-  const released = await inputs.shared.records.release(
-    { repo: inputs.repo.slug, pr },
-    marker,
+): Promise<Outcome<void, StepFailure>> {
+  const permit = inputs.ownerPermit;
+  const released = await runOwnerEffect(permit, "board", () =>
+    inputs.shared.records.release(
+      { repo: inputs.repo.slug, pr },
+      marker,
+      permit === undefined
+        ? undefined
+        : { timeoutSec: OWNER_EFFECT_MS / 1_000 },
+    ),
   );
+  if (released === undefined) return failed("waiting", OWNER_WAIT);
   return released.ok
     ? ok(undefined)
     : refused(
@@ -209,7 +216,7 @@ async function checkedRelease(
   inputs: StationInputs,
   pr: number,
   marker: number,
-): Promise<Outcome<void, "refused">> {
+): Promise<Outcome<void, StepFailure>> {
   const fault = await followupFault(inputs, pr, marker);
   return fault === null ? release(inputs, pr, marker) : refused(fault);
 }
@@ -218,7 +225,7 @@ async function rerunFollowup(
   inputs: StationInputs,
   pr: number,
   marker: number,
-): Promise<Outcome<string, "refused">> {
+): Promise<Outcome<string, StepFailure>> {
   const released = await checkedRelease(inputs, pr, marker);
   return released.ok
     ? ok(
@@ -268,9 +275,10 @@ async function doneFollowup(
   inputs: StationInputs,
   pr: number,
   marker: number,
-): Promise<Outcome<string, "refused">> {
+): Promise<Outcome<string, StepFailure>> {
   const fault = await followupFault(inputs, pr, marker);
   if (fault !== null) return refused(fault);
+  const permit = inputs.ownerPermit;
   // The marker is marked done where it stands, so it blocks a new run throughout and is never missing between steps.
   const ended = await inputs.shared.records.end(
     { repo: inputs.repo.slug, pr },
@@ -282,7 +290,19 @@ async function doneFollowup(
       exit: null,
       outcome: "done",
     },
+    undefined,
+    permit === undefined
+      ? undefined
+      : {
+          timeoutSec: OWNER_EFFECT_MS / 1_000,
+          beforeWrite: async () =>
+            (await permit("board"))
+              ? ok(undefined)
+              : failed("not-written", OWNER_WAIT),
+        },
   );
+  if (!ended.ok && ended.failure.reason === OWNER_WAIT)
+    return failed("waiting", OWNER_WAIT);
   return ended.ok
     ? ok(`marked marker comment ${marker} of PR #${pr} done`)
     : refused(
@@ -936,6 +956,7 @@ export function stationPorts(inputs: StationInputs): StationPorts {
             inputs.root,
             inputs.rerunBound?.() ?? inputs.bound,
             inputs.tagPrefix ?? "",
+            inputs.ownerPermit,
           )
         : Promise.resolve(refused(off));
     },
