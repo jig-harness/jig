@@ -12,8 +12,8 @@ against the epic's acceptance criteria and records one of three
 
 | Verdict | Means | What follows |
 | --- | --- | --- |
-| `ACCEPT` | Every criterion is met, no child or tail is left, the status pages no longer list the epic, and no operator check is owed | A person closes the epic through `epic-sweep.ts --close-accepted` |
-| `ACCEPT-WITH-FOLLOWUPS` | The designed scope is delivered; tails, operator steps, status-page cleanup or follow-ups remain | A pull request cleans up the status pages, a person settles the tails through `epic-sweep.ts --settle-followups`, and a fresh review closes it |
+| `ACCEPT` | Every criterion is met, no child or tail is left, the status pages no longer list the epic, and no operator check is owed | A person closes the epic through the epic sweep's `--close-accepted` mode |
+| `ACCEPT-WITH-FOLLOWUPS` | The designed scope is delivered; tails, operator steps, status-page cleanup or follow-ups remain | A pull request cleans up the status pages, a person settles the tails through its `--settle-followups` mode, and a fresh review closes it |
 | `REJECT` | A criterion is unmet, unmerged or contradicted | A person approves the proposed gap issues or revises the criteria |
 
 ## What it does and does not do
@@ -48,8 +48,7 @@ snapshot that went stale while the review ran is refused before anything is
 posted. Commands, inputs and exit codes are in [SKILL.md](SKILL.md).
 
 Closing is do-item's [epic sweep](../do-item/references/epic-sweep.md): run
-`epic-sweep.ts --close-accepted` without `--reply` to print the confirmation
-line, post that line on the epic, then run it again with the reply's link.
+its `--close-accepted` mode without `--reply` to print the confirmation line, post that line on the epic, then run it again with the reply's link.
 
 ## Configuration
 

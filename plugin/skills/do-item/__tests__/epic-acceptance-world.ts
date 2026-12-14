@@ -18,8 +18,8 @@ import type {
   IssueRelation,
 } from "../scripts/lib/tracker/port.ts";
 
-export const REPO = "https://github.com/example/project";
-export const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const REPO = "https://github.com/example/project";
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
 const STATES: Record<string, { name: string; type: string }> = {
   done: { name: "Done", type: "completed" },
@@ -59,7 +59,7 @@ export interface WorldOptions {
 }
 
 /** A person's reply, posted on `key` by a trusted writer. */
-export type Reply = (
+type Reply = (
   key: string,
   body: string,
   fields?: Partial<CommentFact>,

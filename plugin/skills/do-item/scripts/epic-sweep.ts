@@ -183,14 +183,22 @@ async function accept(
   return 0;
 }
 
+/** The values each mode needs and refuses. */
+const MODE_VALUES: Record<string, { need: string[]; forbid: string[] }> = {
+  propose: { need: ["input"], forbid: ["proposal", "reply", "epic"] },
+  accept: { need: ["input", "proposal", "reply"], forbid: ["epic"] },
+  "close-accepted": { need: ["input", "epic"], forbid: ["proposal"] },
+  "settle-followups": { need: ["input", "epic"], forbid: ["proposal"] },
+};
+
 /** The usage is valid for the one mode named. */
 function validUsage(mode: string, values: Map<string, string>): boolean {
-  const has = (name: string) => values.has(name);
-  if (!has("input")) return false;
-  if (mode === "propose")
-    return !has("proposal") && !has("reply") && !has("epic");
-  if (mode === "accept") return has("proposal") && has("reply") && !has("epic");
-  return has("epic") && !has("proposal");
+  const rule = MODE_VALUES[mode];
+  return (
+    rule !== undefined &&
+    rule.need.every((name) => values.has(name)) &&
+    rule.forbid.every((name) => !values.has(name))
+  );
 }
 
 function contextFor(
@@ -211,19 +219,23 @@ function contextFor(
   };
 }
 
+/** The epic's key as the tracker writes it, and its entry in the scope input. */
+function scopeOf(context: Context, epicKey: string) {
+  const normalized = issueKeysOf(context.config)?.normalize(epicKey) ?? epicKey;
+  const scope = context.scopes.get(normalized.toUpperCase());
+  if (scope === undefined)
+    throw new EpicSweepError(`Missing scope assessment for ${epicKey}`);
+  return { normalized, scope };
+}
+
 async function verdictMode(
   context: Context,
   mode: (typeof VERDICT_MODES)[number],
   epicKey: string,
   replyUrl: string | undefined,
 ): Promise<number> {
-  const { config, root, tracker, vocabulary, scopes } = context;
-  const normalized = issueKeysOf(config)?.normalize(epicKey) ?? null;
-  if (normalized === null)
-    throw new EpicSweepError(`${epicKey} is not an issue key of this tracker`);
-  const scope = scopes.get(normalized.toUpperCase());
-  if (!scope)
-    throw new EpicSweepError(`Missing scope assessment for ${normalized}`);
+  const { config, root, tracker, vocabulary } = context;
+  const { normalized, scope } = scopeOf(context, epicKey);
   const accepted = {
     tracker,
     vocabulary,

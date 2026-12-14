@@ -10,10 +10,9 @@ import {
   type EpicVerdict,
   newestEpicAcceptance,
 } from "../../../../shared/epic-closure.ts";
-import { isRecord } from "../../../../shared/guards.ts";
+import { type Infer, matches, s } from "../../../../shared/shapes.ts";
 import type { Writer } from "../../../../shared/records/writer-shape.ts";
 import {
-  type AcceptanceSnapshot,
   type AcceptanceTracker,
   formatVerdictComment,
   readAcceptance,
@@ -55,22 +54,24 @@ export interface Posted {
   baseHead: string;
 }
 
-type Reviewed = Pick<
-  AcceptanceSnapshot,
-  "epicDescHash" | "childWatermark" | "statusEntries"
-> & { epic: { key: string } };
+const ENTRY = s.nullable(
+  s.object({ path: s.string(), heading: s.string(), present: s.boolean() }),
+);
+
+/** The fields of a printed snapshot a verdict is checked against. */
+const REVIEWED_SHAPE = s.object({
+  schema: s.enum(["epic-acceptance-snapshot/v1"]),
+  epic: s.object({ key: s.string() }),
+  epicDescHash: s.string(),
+  childWatermark: s.string(),
+  statusEntries: s.object({ plan: ENTRY, roadmap: ENTRY }),
+});
+
+type Reviewed = Infer<typeof REVIEWED_SHAPE>;
 
 /** The reviewed snapshot, refused when it is not one `snapshot` printed for this epic. */
 function reviewedSnapshot(raw: unknown, key: string): Reviewed {
-  if (
-    !isRecord(raw) ||
-    raw.schema !== "epic-acceptance-snapshot/v1" ||
-    !isRecord(raw.epic) ||
-    typeof raw.epic.key !== "string" ||
-    typeof raw.epicDescHash !== "string" ||
-    typeof raw.childWatermark !== "string" ||
-    !isRecord(raw.statusEntries)
-  )
+  if (!matches(REVIEWED_SHAPE, raw))
     throw new EpicSweepError(
       "--snapshot must be the JSON `accept-epic.ts snapshot` printed",
     );
@@ -78,17 +79,7 @@ function reviewedSnapshot(raw: unknown, key: string): Reviewed {
     throw new EpicSweepError(
       `the reviewed snapshot is of ${raw.epic.key}, not ${key}`,
     );
-  return {
-    epic: { key: raw.epic.key },
-    epicDescHash: raw.epicDescHash,
-    childWatermark: raw.childWatermark,
-    statusEntries: {
-      plan: (raw.statusEntries.plan ??
-        null) as AcceptanceSnapshot["statusEntries"]["plan"],
-      roadmap: (raw.statusEntries.roadmap ??
-        null) as AcceptanceSnapshot["statusEntries"]["roadmap"],
-    },
-  };
+  return raw;
 }
 
 /** Post the verdict and read it back; throws without posting on any refusal. */

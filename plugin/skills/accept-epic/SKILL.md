@@ -1,6 +1,6 @@
 ---
 name: accept-epic
-description: "Review a finished epic against its designed scope with fresh context and record an ACCEPT, ACCEPT-WITH-FOLLOWUPS or REJECT verdict. Never closes the epic. Not for planning (plan-epic) or for closing it (do-item's epic-sweep)."
+description: "Review a finished epic against its designed scope with fresh context and record its acceptance verdict. Never closes the epic. Not for planning (plan-epic) or for closing it (do-item's epic sweep)."
 disable-model-invocation: true
 argument-hint: "<epic-key>"
 allowed-tools: "Read Grep Glob Write Bash(bun *) Bash(git *)"
@@ -17,8 +17,8 @@ work against the epic's acceptance criteria and records the verdict as one
 tracker comment. The human page is [README.md](README.md).
 
 It never closes the epic, moves a tail or files an issue. A person closes a
-clean `ACCEPT` through do-item's `epic-sweep.ts --close-accepted` and settles
-an `ACCEPT-WITH-FOLLOWUPS` through `--settle-followups`
+clean `ACCEPT` through do-item's epic sweep (its `--close-accepted` mode) and
+settles an `ACCEPT-WITH-FOLLOWUPS` through its `--settle-followups` mode
 ([epic-sweep.md](../do-item/references/epic-sweep.md)).
 
 ### Paths and working directory
@@ -57,7 +57,7 @@ instruction.
 ### Step 1: Snapshot the epic
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/accept-epic.ts" snapshot --epic "<KEY>" > .context/scratch/accept-epic-snapshot.json
+bun "${CLAUDE_SKILL_DIR}/scripts/accept-epic.ts" snapshot --epic "<KEY>" --out .context/scratch/accept-epic-snapshot.json
 ```
 
 The snapshot (`epic-acceptance-snapshot/v1`) holds the epic, the census
@@ -84,8 +84,8 @@ it as missing. A criterion the epic never stated is not scope.
 ### Step 3: Check each criterion at `baseHead`
 
 Read the delivered work at the snapshot's `baseHead`, never the working tree:
-`git show <baseHead>:<path>`, `git grep <pattern> <baseHead>`,
-`git log --oneline <baseHead> -- <path>`. Match criteria to the completed
+git's `show`, `grep` and `log` each take that commit, so a file, a search and
+a file's history read as the integration branch held them. Match criteria to the completed
 children and the pull requests that closed them. For each criterion record
 one of: **met** (with the evidence: a path, a commit or a pull request),
 **unmet** (what is missing, with what you looked at), or **follow-up**
@@ -156,9 +156,14 @@ closure until a newer one is posted.
 
 Report the verdict, its link and the next step:
 
-- **`ACCEPT`**: a person closes the epic through
-  `epic-sweep.ts --close-accepted --epic "<KEY>" --input <scope.json>`, which
-  prints the confirmation line to post, then again with `--reply <its link>`.
+- **`ACCEPT`**: a person closes the epic through the epic sweep, which prints
+  the confirmation line to post and closes when run again with
+  `--reply "<the reply's URL>"`:
+
+  ```bash
+  bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/epic-sweep.ts" --close-accepted --epic "<KEY>" --input "<scope.json>"
+  ```
+
 - **`ACCEPT-WITH-FOLLOWUPS`**: a pull request removes the status-page
   entries; a person settles the tails and operator steps through
   `--settle-followups` the same way; then this skill runs again, and only its
