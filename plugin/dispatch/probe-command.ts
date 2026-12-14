@@ -7,7 +7,8 @@
  * on its own timer. An enrolled host reads its hub's change feed first.
  * Its scheduled probes share that answer and fall back to their own
  * service when the feed fails. The feed carries forge and Linear changes,
- * so a Jira probe always runs its own. Without `--apply` the command says which
+ * so a Jira probe always runs its own, with the host's divided share.
+ * Without `--apply` the command says which
  * repositories it would wake and writes nothing. With it, it wakes each
  * changed repository's tick and keeps what it saw for the next probe: the
  * probe's own timer runs it once a minute (`install.ts`).
@@ -41,6 +42,7 @@ import { probe, type ProbeDeps, type ProbeReport } from "./lib/change-probe.ts";
 import { githubProbeForge } from "./lib/change-probe-github.ts";
 import { useFallbackCountsFor } from "./lib/hub-budget-counts.ts";
 import {
+  type JiraProbeDeps,
   type JiraProbeReport,
   liveJiraProbe,
   probeJira,
@@ -471,6 +473,16 @@ function hubProbeService(options: ProbeOptions): HubProbeService {
   return "forge";
 }
 
+/**
+ * Whether this job may read Jira, the one service the feed never carries.
+ * Its answer is always the host's own, so it spends the divided share of
+ * the hosts' budget whether or not the hub answers — a dry run's preview
+ * reads it beside the forge's, and `--jira` reads it as its whole job.
+ */
+function readsJira(options: ProbeOptions, machine: MachineConfig): boolean {
+  return options.jira === true || jiraProbeMs(machine) !== null;
+}
+
 /** Print the feed's result. A missing result leaves this job to its own service. */
 async function hubProbeMain(
   options: ProbeOptions,
@@ -536,6 +548,7 @@ export async function probeMain(
   deps: Partial<ProbeDeps> = {},
   linearDeps: Partial<LinearProbeDeps> = {},
   hubDeps: Partial<HubProbeDeps> = {},
+  jiraDeps: Partial<JiraProbeDeps> = {},
 ): Promise<number> {
   if (machine === null)
     throw new ExitError(
@@ -545,13 +558,17 @@ export async function probeMain(
   // The probe's requests are the dispatcher's, as the tick's are, and the probes'.
   setDispatcherShare(machine.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
   setProbeShare(machine.probeShare ?? null);
-  useFallbackCountsFor(machine);
+  // A Jira read is never the feed's, so it is always the host's own; the rest
+  // of the job falls back only while the hub does not answer.
+  const ownService = readsJira(options, machine);
+  useFallbackCountsFor(machine, ownService ? true : undefined);
   const hubExit = await hubProbeMain(options, machine, hubDeps);
   if (hubExit !== null) return hubExit;
   const jira = () =>
     probeJira(machine, options.apply, {
       ...liveJiraProbe,
       wake: (path, reason) => wakeHere(path, reason, "probe:jira"),
+      ...jiraDeps,
     });
   if (options.jira === true) {
     const report = await jira();

@@ -153,6 +153,9 @@ function harness(machineOverrides: Partial<MachineConfig> = {}) {
           wake: async () => ok("woken"),
         },
         hubDeps,
+        // The Jira job reads no scope it did not discover in a spawned tick, so
+        // the case supplies them instead of reading the developer's state.
+        { dir: join(dir, "jira"), clock, scopes: async () => ok([]) },
       );
       return {
         code,
@@ -405,5 +408,57 @@ describe("hub change-feed probe timing and fallback", () => {
       [API, "probe:hub"],
       [API, "probe:hub"],
     ]);
+  });
+
+  it("wakes the checkout a feed queue's default names, by the Linear team's namespace", async () => {
+    // A serve_defaults key is a tracker namespace (`linear:eng`), and the feed
+    // names the team itself (`ENG`).
+    const named = harness({ serveDefaults: { "linear:eng": API } });
+    named.hub.read = async (_cursor, holdMs) => {
+      named.clock.at += holdMs;
+      return ok({
+        cursor: `c-${named.seen.length}`,
+        changes: [{ queue: "ENG", kinds: ["linear"] }],
+      });
+    };
+    const woken = await named.run();
+    expect(woken.code).toBe(0);
+    expect(woken.report?.paths).toEqual([API]);
+    expect(named.wakes).toEqual([[API, "probe:hub"]]);
+
+    // Another tracker's namespace can share the key: a Jira project named ENG is
+    // never the feed's Linear queue.
+    const other = harness({ serveDefaults: { "jira:https://x.net:eng": API } });
+    other.hub.read = async (_cursor, holdMs) => {
+      other.clock.at += holdMs;
+      return ok({
+        cursor: `c-${other.seen.length}`,
+        changes: [{ queue: "ENG", kinds: ["linear"] }],
+      });
+    };
+    const unwoken = await other.run();
+    expect(unwoken.code).toBe(0);
+    expect(unwoken.report?.paths).toEqual([]);
+    expect(other.wakes).toEqual([]);
+  });
+
+  it("reads a Jira job with the hosts' divided share, which no feed answer covers", async () => {
+    const fingerprint = `jira-share-${randomUUID()}`;
+    const root = stateRoot();
+    keepFallbackCounts(root, fingerprint, { forge: 3, tracker: 2 });
+    const budgetsFile = join(root, `hub-budgets-${fingerprint}.json`);
+    try {
+      const h = harness({
+        hub: { url: "https://hub.example", fingerprint },
+        probeIntervals: { forge: null, linear: null, jira: 300_000 },
+      });
+      const res = await h.run({ jira: true });
+      expect(res.report?.service).toBe("jira");
+      // The hub has no Jira partition, so the job reads for itself even while
+      // the hub answers: it spends the divided share, never the whole one.
+      expect(currentFallbackCounts()).toEqual({ forge: 3, tracker: 2 });
+    } finally {
+      rmSync(budgetsFile, { force: true });
+    }
   });
 });

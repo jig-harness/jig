@@ -296,10 +296,12 @@ export function originRepo(dir: string): string | null {
 }
 
 /**
- * `originRepo` that keeps its two nulls apart: `null` for a checkout with
- * no remote, and `unreadable` for a local read that failed or ran out of
- * time. A caller that wakes what a change names asks which, so a read it
- * could not make never reads as a checkout that addresses nothing.
+ * `originRepo` that keeps its two nulls apart: `null` for a checkout whose
+ * remote names no repository (a checkout that names no remote at all
+ * included), and `unreadable` for a local read that failed, ran out of
+ * time, or found a directory that is not a repository. A caller that wakes
+ * what a change names asks which, so a read it could not make never reads
+ * as a checkout that addresses nothing.
  */
 export function originRepoOutcome(
   dir: string,
@@ -361,9 +363,16 @@ function resolvedRemote(resolved: string): {
 /**
  * One uncached read of the repository `dir` addresses — the resolved
  * remote, else `origin` — that says which of its two nulls it is: `null`
- * for a checkout with no remote, and `unreadable` for a local read that
- * failed, timed out or could not start. A caller that must not drop what
+ * for a checkout whose remote names no repository, and `unreadable` for a
+ * local read that failed, timed out or could not start, including one from
+ * a directory that is not a repository. A caller that must not drop what
  * it could not match asks which.
+ *
+ * The read is of the checkout's own configuration (`--local`, with the
+ * `include`s it declares), so a directory that is not a repository makes
+ * `git` fail rather than answer from the global configuration: a checkout
+ * that was moved, unmounted or replaced is a read that could not be made,
+ * not one that names nothing.
  */
 function readOriginRepoOutcome(
   at: string,
@@ -371,20 +380,29 @@ function readOriginRepoOutcome(
 ): Outcome<string | null, "unreadable"> {
   const resolved = gitConfig(
     at,
-    ["--get-regexp", "^remote\\..*\\.gh-resolved$"],
+    ["--local", "--includes", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
     env,
   );
   if (resolved === null)
     return failed("unreadable", `${at}: the remote could not be read`);
   const { repo, remote } = resolvedRemote(resolved);
   if (repo !== null) return ok(repo);
-  const url = gitConfig(at, ["--get", `remote.${remote}.url`], env);
+  const url = gitConfig(
+    at,
+    ["--local", "--includes", "--get", `remote.${remote}.url`],
+    env,
+  );
   return url === null
     ? failed("unreadable", `${at}: the remote could not be read`)
     : ok(repoOfRemote(url));
 }
 
-/** The asynchronous twin of `readOriginRepoOutcome`, sharing its parsing and bounds. */
+/**
+ * The asynchronous twin of `readOriginRepoOutcome`, sharing its parsing and
+ * bounds but reading the invocation's whole configuration — the global
+ * layer included, as `gh` itself reads it — since it answers for the run,
+ * not for the checkout's own repository.
+ */
 async function readOriginRepoAsync(
   at: string,
   env: Record<string, string | undefined>,

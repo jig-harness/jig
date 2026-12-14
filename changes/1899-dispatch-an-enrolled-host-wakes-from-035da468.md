@@ -10,6 +10,8 @@ release: minor
   answer, each due service probe immediately activates the hub’s shared-budget
   host counts and falls back within its divided request budget, and a probe that
   cannot keep its record says on stderr what it saw was not kept. The feed carries
-  forge and Linear changes only, so a Jira probe keeps its own job; a configured
-  checkout whose repository cannot be read is reported unread and the cursor holds
-  for the next run.
+  forge and Linear changes only, so a Jira probe keeps its own job and reads with
+  the host's divided share of the budget the hosts share, and a Linear queue wakes
+  the checkout its `serve_defaults` namespace names it for. A configured checkout
+  whose repository cannot be read, or that is no longer a repository, is reported
+  unread and the cursor holds for the next run.

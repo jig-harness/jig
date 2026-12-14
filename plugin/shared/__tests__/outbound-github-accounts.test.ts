@@ -22,6 +22,7 @@ import {
   apiRepo,
   ghRunScope,
   originRepo,
+  originRepoOutcome,
   repoFlag,
   repoOfName,
   repoOfRemote,
@@ -91,6 +92,18 @@ function repository(url: string): string {
     const result = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" });
     expectSpawnExit(result, 0, argv.join(" "));
   }
+  return dir;
+}
+
+/** A checkout that is a repository and names no remote. */
+function remoteLess(): string {
+  const dir = join(scratch(), "work");
+  mkdirSync(dir);
+  const result = Bun.spawnSync(["git", "init", "--quiet", dir], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(result, 0, `git init ${dir}`);
   return dir;
 }
 
@@ -479,6 +492,24 @@ describe("the repository a run addresses", () => {
     const one = repository("git@github.com:Example-Org/One.git");
     expect(originRepo(one)).toBe("example-org/one");
     expect(originRepo(scratch())).toBeNull();
+  });
+
+  it("keeps a directory that is no longer a repository apart from one that names no remote", () => {
+    // A configured checkout that is no longer a repository is a read that could
+    // not be made, not one that names nothing: a restored checkout can be read again.
+    const gone = scratch();
+    expect(originRepoOutcome(gone)).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+    // A repository that does name no remote addresses no repository at all.
+    const none = remoteLess();
+    expect(originRepoOutcome(none)).toMatchObject({ ok: true, value: null });
+    const one = repository("git@github.com:Example-Org/One.git");
+    expect(originRepoOutcome(one)).toMatchObject({
+      ok: true,
+      value: "example-org/one",
+    });
   });
 
   it("follows the default repository gh chose over origin", () => {

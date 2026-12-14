@@ -4,15 +4,16 @@
  * jobs reuse the answer, including a failure, so each due service can fall
  * back on its own budget and interval in the same cycle. The feed carries
  * forge and Linear changes, never Jira's, so the Jira probe keeps its own
- * service. A checkout whose repository cannot be read is reported and the
- * cursor holds, rather than reading as a checkout no change names.
+ * service. A queue's team is matched to the checkouts a tracker namespace
+ * names it for. A checkout whose repository cannot be read is reported and
+ * the cursor holds, rather than reading as a checkout no change names.
  */
 import { join } from "node:path";
 import {
   CHANGES_DEADLINE_MS,
   MAX_HOLD_MS,
 } from "../../hub/core/change-request.ts";
-import { CHANGES_BUSY_CODE } from "../../hub/core/host-wire.ts";
+import { CHANGES_BUSY_CODE, linearTeamOf } from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
 import { readHubCredentials } from "../../hub/host/credentials.ts";
 import { type Clock, systemClock } from "../../shared/clock.ts";
@@ -279,7 +280,12 @@ function shared(
     : unavailable(state.unavailable);
 }
 
-/** Match Linear queues to dispatching checkouts using their defaults and tick records. */
+/**
+ * Match Linear queues to dispatching checkouts using their defaults and tick
+ * records. A `serve_defaults` key names a tracker namespace (`linear:eng`)
+ * and the feed names the team itself (`ENG`), so both are read as the team
+ * the hub compares; another tracker's namespace names none.
+ */
 function addQueuePaths(
   queues: Set<string>,
   active: Set<string>,
@@ -287,8 +293,11 @@ function addQueuePaths(
   deps: HubProbeDeps,
   matches: Set<string>,
 ): string | undefined {
-  for (const [queue, path] of Object.entries(machine.serveDefaults ?? {}))
-    if (active.has(path) && queues.has(queue.toLowerCase())) matches.add(path);
+  for (const [namespace, path] of Object.entries(machine.serveDefaults ?? {})) {
+    const team = linearTeamOf(namespace);
+    if (team !== null && active.has(path) && queues.has(team.toLowerCase()))
+      matches.add(path);
+  }
   const register = deps.linearScopes();
   if (!register.ok) return register.failure.reason;
   const scopes = probeScopes(register.value, [...active], deps.clock.now());

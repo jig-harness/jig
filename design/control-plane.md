@@ -1046,7 +1046,8 @@ instead, and read the forge only when their target moved.
   divided budget; a cursor the hub rejects as `invalid-cursor` is cleared
   so the next run resynchronizes. The hub currently supplies forge and
   Linear changes, never Jira's: a Jira probe keeps its own job and service
-  beside the feed. The timer sweep continues. A drive pass's
+  beside the feed, and reads with the hosts' divided share whether or not
+  the hub answers. The timer sweep continues. A drive pass's
   subscription asks 20 seconds and has
   a 25-second deadline, inside its 30-second poll interval. A host holds at most one call for its scope
   and one per running drive pass, 32 in all. A call takes its place with
