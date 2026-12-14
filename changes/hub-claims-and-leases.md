@@ -1,0 +1,26 @@
+---
+release: minor
+---
+
+### Added
+
+- The hub keeps claims and leases that the hosts dispatching one
+  repository can take, so no two of them launch the same pull request's
+  drive or follow-up, or the same tracker item's pickup. A hub whose `hello` answer names
+  `claims-v1` serves `POST /v1/claim`, `/v1/check`, `/v1/renew` and
+  `/v1/end` with the host credential only (the watch credential is refused)
+  and for the host's approved repositories only. A lease lasts 5 minutes;
+  a target whose host stopped renewing goes to another host 6 minutes after
+  the last renewal, and `renew` takes every lease a host holds in one call.
+  A host declares its free slots in `hello` and is granted no more claims
+  than that, the next answered `slots-full`. After an outage a host replays
+  its claims in `hello`; the hub restores one only where its world view
+  holds the forge's own claim naming that host and no other host was
+  granted the target since. See
+  [the hub's README](../plugin/hub/README.md#claims-and-leases).
+  **Consumer action:** none.
+- A hub that starts on a new database, or on a copy of its enrollment
+  backup, grants no new claim for its first 6 minutes (answered
+  `quarantine`, with the time it ends), while every other call keeps
+  working. Hosts on earlier releases, which take no claims, are unaffected.
+  **Consumer action:** none.

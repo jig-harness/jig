@@ -365,6 +365,71 @@ dispatcher's share and the probe share of each GitHub, Linear or Jira
 budget by the service's count. A hub on an earlier release sends no
 `budgets`, and the host then reads with its whole share.
 
+## Claims and leases
+
+A hub whose `hello` answer names `claims-v1` keeps claims for its hosts, so
+two hosts dispatching one repository never both launch the same work. A
+claim is held on one target of a repository for one stage: a pull
+request's `drive` or `followup` (`{repository, stage, pr}`), or a tracker
+item's `pickup` (`{repository, stage: "pickup", item}`, the item's work
+key). Four calls serve it, each with the host credential only (the watch
+credential is answered 401) and each for a repository in the host's
+approved scope only (any other is answered 403 `outside-scope`):
+
+- `POST /v1/claim` grants the claim, with the host's launch metadata in
+  `claim` (a JSON object of at most 4 KiB) and, optionally, the `attempt`
+  it wants at the least, as the forge numbers a drive's launches. A grant
+  answers the `attempt` it took (the one after the latest, or the asked
+  one when that is later) and `leaseUntil`. A target another host holds
+  is answered 409 `held`, naming the `holder` (its host id, attempt,
+  lease and state).
+- `POST /v1/check` says whether the host still holds its claim at an
+  attempt: `held: true` while its lease runs, else `unclaimed`, `ended`,
+  `lapsed` (its lease passed: renew before acting again) or `superseded`
+  (another grant took the target).
+- `POST /v1/renew` takes every lease the host holds, at most 500, as
+  `leases: [{repository, stage, pr | item, attempt}]`, and answers each:
+  `renewed` with its new `leaseUntil`, `lost`, `outside-scope`, or the
+  store's failure (`busy`, `unavailable`) to retry. The hub renews all of
+  one repository's leases together.
+- `POST /v1/end` writes the stage's end (`end`, a JSON object of at most
+  4 KiB) onto the host's claim at its attempt; a claim the host no longer
+  holds is answered 409 `not-held`.
+
+A lease lasts 5 minutes from its grant or last renewal. A claim whose host
+stopped renewing it stays that host's for a 60-second drain margin after
+its lease passes, so that host stops before another starts: the target is
+granted to another host only 6 minutes after the last renewal. Nothing on
+the hub ends a host's session; a lapse is read from the lease whenever a
+claim is read or granted.
+
+A host declares its free slots in `hello` (`slots`, at most 1,000). From
+that `hello` on, the hub grants it at most that many claims and answers
+the next 409 `slots-full`; ending a claim granted since gives its slot
+back, and the host's next `hello` declares its slots again. A host that
+declared none is granted none.
+
+After an outage a host replays the claims it holds in `hello` (`claims`, at
+most 100, each with its attempt). The answer names each one's `outcome`.
+The hub restores a claim (`restored`) only where the forge's own claim, as
+the hub's world view holds it from a vouched author (an owner, member or
+collaborator), names the replaying host at that attempt with no end, and
+no other host was granted the target since (`held` otherwise). A drive's
+launch claim and a merge's follow-up marker name their host by a digest
+of the dispatcher database's instance, which is the incarnation its
+`hello` presents. A pickup's tracker claim names no host the world view
+can attribute, so a replayed pickup is answered `unbacked`, as is any claim
+the world view does not back: a host's word alone restores nothing.
+
+When the hub starts on a new database, or on a copy of its enrollment
+backup (which keeps no claims), it enters a 6-minute quarantine, the
+length of a lease and its drain margin: it grants no new claim until then
+and answers 503 `quarantine` with `until` and `retryMs`. Every other call
+keeps working, and so do `check`, `renew`, `end` and a replay, so hosts
+that held claims before the restore have restored them by the time the
+quarantine ends. A restart on the same database keeps the quarantine it
+recorded and starts no other.
+
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining
@@ -931,7 +996,8 @@ active copies whose bodies have stayed the same. A host's previous
 incarnation's report rows expire 7 days after its replacement begins
 reporting. The hub keeps each incarnation's acknowledgement and the
 latest revisions of other active records for replay handling. A restored
-hub requests a replay of retained records.
+hub requests a replay of retained records, and grants no new claim for 6
+minutes after it starts ([Claims and leases](#claims-and-leases)).
 
 ## Rotation
 

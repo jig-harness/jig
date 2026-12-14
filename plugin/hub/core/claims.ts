@@ -119,7 +119,7 @@ export async function beginQuarantine(
     ports.observability.event(context, {
       name: "hub.claims.quarantine-started",
       at: now,
-      fields: { reason: recorded.reason, until: recorded.until },
+      fields: { database: recorded.reason, until: recorded.until },
     });
   return ok(statusOf(recorded, now));
 }
