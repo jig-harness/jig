@@ -421,6 +421,9 @@ function parseShellInvocation(args: string[]): ShellInvocation {
 const FORGE_MERGE_REFUSAL =
   "drive pass guard: refusing direct forge merge; a person merges the pull request";
 
+const THREAD_RESOLUTION_REFUSAL =
+  "drive pass guard: refusing direct review-thread resolution; resolve threads only through resolve-thread.ts";
+
 const UNREADABLE_QUERY_REFUSAL =
   "drive pass guard: refusing a GraphQL query built by an expansion; pass it as literal, single-quoted text";
 
@@ -528,11 +531,14 @@ function expandedQuery(args: string[]): boolean {
   );
 }
 
-function graphqlRefusal(args: string[]): string | null {
-  const isGraphql = args.some((arg) =>
-    /^(?:https?:\/\/[^/]+)?\/?graphql(?:[?#].*)?$/i.test(arg),
+function isGraphqlEndpoint(args: string[]): boolean {
+  return args.some((arg) =>
+    /^(?:https?:\/\/[^/]+\/|\/)?(?:api\/)?graphql(?:[?#].*)?$/i.test(arg),
   );
-  if (!isGraphql) return null;
+}
+
+function graphqlRefusal(args: string[]): string | null {
+  if (!isGraphqlEndpoint(args)) return null;
   const merges = args.some((arg) =>
     /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/i.test(arg),
   );
@@ -541,6 +547,39 @@ function graphqlRefusal(args: string[]): string | null {
     apiValues(args, FIELD_OPTION).some((text) => /^query=@/i.test(text));
   if (merges || fromFile) return FORGE_MERGE_REFUSAL;
   return expandedQuery(args) ? UNREADABLE_QUERY_REFUSAL : null;
+}
+
+/**
+ * Refuse direct `gh api graphql` `resolveReviewThread` calls from a pass's
+ * shell tool so thread resolution goes through `resolve-thread.ts`. Kept at
+ * the hook command layer so `resolve-thread.ts` itself can still run its own
+ * `gh api graphql` subprocess once the reply check passes.
+ */
+function stripGraphqlLiterals(query: string): string {
+  // One pass in source order, so a quote inside a comment (or a comment
+  // marker inside a string) cannot hide executable text.
+  return query.replace(
+    /"""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\n])*"|#[^\r\n]*/g,
+    " ",
+  );
+}
+
+function threadResolutionRefusal(name: string, args: string[]): string | null {
+  if (name !== "gh" || args[0] !== "api" || !isGraphqlEndpoint(args)) {
+    return null;
+  }
+  let placeholder = false;
+  const resolvesThread = apiValues(args, FIELD_OPTION).some((text) => {
+    const eq = text.indexOf("=");
+    if (eq < 0 || text.slice(0, eq) !== "query") return false;
+    const code = stripGraphqlLiterals(text.slice(eq + 1));
+    // `gh` expands {owner}, {repo} and {branch} in typed field values before
+    // sending, so such a placeholder can become a mutation name.
+    if (/\{(?:owner|repo|branch)\}/.test(code)) placeholder = true;
+    return /\bresolveReviewThread\b/i.test(code);
+  });
+  if (placeholder) return UNREADABLE_QUERY_REFUSAL;
+  return resolvesThread ? THREAD_RESOLUTION_REFUSAL : null;
 }
 
 /** The arguments of `gh api` that no option takes; the endpoint is the first. */
@@ -694,6 +733,21 @@ function unwrapCommandStep(
   };
 }
 
+function inspectShell(
+  name: string,
+  args: string[],
+  depth: number,
+  stdin: CommandInput,
+): string | null {
+  return name === "eval"
+    ? inspectScript(args.join(" "), depth)
+    : inspectShellCommand(args, depth, stdin);
+}
+
+function directActionRefusal(name: string, args: string[]): string | null {
+  return forgeRefusal(name, args) ?? threadResolutionRefusal(name, args);
+}
+
 function refusalForCommand(
   argv: string[],
   depth: number,
@@ -706,10 +760,10 @@ function refusalForCommand(
     const [program = "", ...args] = current;
     const name = programName(program);
     if (name === "git") return refuseGit(args);
-    const forge = forgeRefusal(name, args);
-    if (forge !== null) return forge;
-    if (SHELL_EXECUTABLES.has(name))
-      return inspectShellCommand(args, depth, stdin);
+    const direct = directActionRefusal(name, args);
+    if (direct !== null) return direct;
+    if (name === "eval" || SHELL_EXECUTABLES.has(name))
+      return inspectShell(name, args, depth, stdin);
     const next = unwrapCommandStep(name, args, current, stdin);
     if (next === null) return null;
     if (next.kind === "depth-limit") return DEPTH_LIMIT_REFUSAL;
