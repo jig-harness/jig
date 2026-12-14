@@ -148,7 +148,7 @@ export function contextFor(
     window: { since: null, all: false },
   },
 ): AskContext {
-  const { address, choices, checkout } = found;
+  const { address, machine, choices, checkout } = found;
   const dispatcher = dispatcherRoot();
   return {
     reading: r,
@@ -161,6 +161,10 @@ export function contextFor(
     checkout,
     dispatches: choices.known.some((k) => k.slug === address.repo),
     labelPrefix: labelPrefixAt(checkout),
+    sharedMedium:
+      machine.ok && machine.value !== null
+        ? machine.value.sharedRecords
+        : "forge",
   };
 }
 

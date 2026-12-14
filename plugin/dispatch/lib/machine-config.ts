@@ -220,9 +220,13 @@ export interface MachineRepository {
   owner: boolean;
 }
 
-/** Where the records another host reads are shared (`records.shared`): the forge, the only medium today. */
-const SHARED_MEDIA = ["forge"] as const;
-export type SharedMedium = (typeof SHARED_MEDIA)[number];
+import {
+  isSharedMedium,
+  SHARED_MEDIA,
+  type SharedMedium,
+} from "../../shared/records/shared.ts";
+
+export type { SharedMedium };
 
 export interface MachineHub {
   url: string;
@@ -844,11 +848,11 @@ function records(value: unknown): Checked<SharedMedium> {
   if (!known.ok) return known;
   const shared = value.shared;
   if (shared === undefined || shared === null) return ok("forge");
-  if (!(SHARED_MEDIA as readonly unknown[]).includes(shared))
+  if (!isSharedMedium(shared))
     return invalid(
       `records.shared must be one of ${SHARED_MEDIA.join(", ")}: ${String(shared)}`,
     );
-  return ok(shared as SharedMedium);
+  return ok(shared);
 }
 
 /** The machine file's `failures` settings, the defaults where it has none. */

@@ -394,9 +394,9 @@ announcement of one head is withdrawn.
 The launch claim and the follow-up marker are the dispatcher's
 [shared records](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
 what a host dispatching a repository publishes for another host dispatching
-it to read, through one interface (`shared/records/shared.ts`, on the forge
-through `shared/records/shared-forge.ts`, as the machine file's
-`records.shared: forge` names it). Through it a host claims a launch,
+it to read, through one interface (`shared/records/shared.ts`, opened by
+`shared/records/shared-factory.ts` from the machine file's `records.shared`
+setting, on the forge through `shared/records/shared-forge.ts`). Through it a host claims a launch,
 re-checks its claim before an act, writes the launch's end onto its own
 claim, lists the claims and their ends for a pull request, and releases a
 claim; each returns a failure as a value. A host's launch records stay on

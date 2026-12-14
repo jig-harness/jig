@@ -8,7 +8,11 @@ import type {
   FacetStoreReport,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { NoticeFields } from "../../chat/channel.ts";
-import type { SharedBudget, SharedOp } from "../../shared/records/shared.ts";
+import type {
+  SharedBudget,
+  SharedMedium,
+  SharedOp,
+} from "../../shared/records/shared.ts";
 import type { FailureClass, QuotaHold } from "../../shared/outbound/failure.ts";
 import type { BoardRead } from "./board.ts";
 import type { SerialReport } from "./contention.ts";
@@ -936,7 +940,7 @@ export interface BlockedWrite {
 /** One repository's shared records in a tick (`shared-launches.ts`). */
 export interface SharedReport {
   /** The medium, as the machine file's `records.shared` names it. */
-  medium: "forge";
+  medium: SharedMedium;
   /** This host, as its claims name it: a digest of its dispatcher's database. */
   host: string;
   /** Whether this host owns the repository's board, notifications and history rows (`owner` in the machine file). */

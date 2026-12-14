@@ -234,11 +234,9 @@ async function startTick(
   // The deadline counts from here, so the startup read below spends it too.
   const startedMs = currentMs();
   const now =
-    options.now === undefined
-      ? Temporal.Now.instant()
-      : options.now instanceof Date
-        ? Temporal.Instant.from(options.now.toISOString())
-        : options.now;
+    options.now instanceof Date
+      ? Temporal.Instant.from(options.now.toISOString())
+      : (options.now ?? Temporal.Now.instant());
   const machine = options.machine ?? null;
   // The tick's own calls, to the trackers and the forge, keep to their share of each credential's budget.
   setDispatcherShare(machine?.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
@@ -263,8 +261,9 @@ async function startTick(
     repos: [],
   };
   const hub = await beginHubTick(machine);
+  const medium = machine?.sharedRecords;
   // An enrolled tick reads refs and files through its checkouts' clones.
-  const reads = tickReads(runtime, options.poolSize, bound, hub !== undefined);
+  const reads = tickReads(runtime, options.poolSize, bound, !!hub, medium);
   const hubStatus = hub?.status();
   if (hubStatus !== undefined) receipt.hub = hubStatus;
   const context: TickContext = {
