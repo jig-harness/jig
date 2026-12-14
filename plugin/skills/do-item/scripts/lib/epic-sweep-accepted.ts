@@ -292,6 +292,8 @@ export async function closeAccepted(
   // Read everything again immediately before the write: a child added or
   // reopened, a label added or a newer verdict since the first read refuses.
   const again = await readFor(context, key);
+  if (alreadyDone(again))
+    return { mode, epic, closed: false, alreadyClosed: true };
   const current = requireVerdict(again, "ACCEPT");
   if (current.url !== verdict.url)
     throw new EpicSweepError(
