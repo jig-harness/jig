@@ -282,7 +282,6 @@ function buildFeedRoutes(
   ]);
 }
 
-/** Starts the hub; it runs until `options.stop` aborts. */
 /**
  * The quarantine, then the hub's identity. The quarantine is read before
  * the identity is made and before any host is served: a database with no
@@ -296,6 +295,7 @@ async function startIdentity(
   return quarantined.ok ? loadIdentity(ports.storage, context) : quarantined;
 }
 
+/** Starts the hub; it runs until `options.stop` aborts. */
 export async function startHub(
   options: HubOptions,
 ): Promise<Outcome<RunningHub, HubStartFailure>> {
