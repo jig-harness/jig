@@ -840,9 +840,14 @@ network lets it reach. So opt in after checking what that account reaches.
 Claude Code's `bypassPermissions` still honours explicit ask rules, tools that
 need a person and the checks before removing critical paths; Codex's flag runs
 with no sandbox and no approvals at all. The drive's command hook refuses
-direct pushes and merge commands when the harness runs it. Guarded pushes
+direct pushes and merge commands when the harness runs it, and on POSIX
+hosts per-pass `PATH` shims enforce the same Git and forge rules for
+OpenCode, custom pass commands, Codex passes without hook trust, and script
+files run inside a pass. Guarded pushes
 target the pull request's branch. The hook
-covers command calls the harness sends to it. A host can further restrict
+covers command calls the harness sends to it, while same-user bypasses
+outside `PATH` and native Windows passes outside the hook remain accepted
+risks ([MECHANISMS.md](MECHANISMS.md#where-the-boundary-rests-on-instructions)). A host can further restrict
 Claude Code with `permissions.deny` rules or hooks in the account's own
 settings, since a pull request can edit the checkout's.
 

@@ -20,9 +20,10 @@
  * request's number, and the line form written before the envelope, whose
  * second line is `jig dispatch follow-up · record: <id>` or
  * `jig dispatch follow-up · run: manual · outcome: running|done`. A pull
- * request has one follow-up, so a trusted marker whose record does not read
- * still claims it and holds against every later one, until a person settles
- * it.
+ * request has one follow-up, so a marker whose record does not read still
+ * claims it and holds against every later one, until a person settles it; a
+ * GitHub App bot's marker is weighed the same, though no credential can
+ * verify its author.
  *
  * **The launch claim** (`dispatch-launch-claim`) claims one launch of a pull
  * request's drive: a re-arm, a re-drive, an arm or a takeover. Its key is

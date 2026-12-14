@@ -102,6 +102,12 @@ function call(
   payload: Record<string, unknown> = {},
   env: Record<string, string> = {},
 ): Run {
+  const childEnv: Record<string, string | undefined> = { ...process.env };
+  // The budget path is under test here, not the drive-pass guard: strip the
+  // ambient guard markers a guarded pass leaks through process.env — a test
+  // that wants the guarded path sets the marker explicitly in `env`.
+  delete childEnv.JIG_DRIVE_PASS_GUARD;
+  delete childEnv.JIG_DRIVE_PASS_SHIM_DIR;
   const result = Bun.spawnSync([process.execPath, hook], {
     stdin: Buffer.from(
       JSON.stringify({
@@ -115,7 +121,7 @@ function call(
     stdout: "pipe",
     stderr: "pipe",
     env: {
-      ...process.env,
+      ...childEnv,
       JIG_TURN_BUDGET: String(BUDGET),
       JIG_TURN_BUDGET_MARGIN: String(MARGIN),
       JIG_TURN_BUDGET_REFIRE: "",
@@ -756,11 +762,21 @@ test("what it cannot check lets the call through and says so", () => {
     expect(run.stderr, label).toContain("could not check");
     expect(run.stderr, label).toContain(reason);
   }
+  // The budget path's own could-not-check reporting is under test: strip the
+  // ambient guard marker a guarded pass leaks through process.env, or the
+  // pass guard refuses the payload first (that path is covered by the test
+  // below, which sets the marker on purpose).
+  const notJsonEnv: Record<string, string | undefined> = {
+    ...process.env,
+    JIG_TURN_BUDGET_STATE_DIR: s.stateDir,
+  };
+  delete notJsonEnv.JIG_DRIVE_PASS_GUARD;
+  delete notJsonEnv.JIG_DRIVE_PASS_SHIM_DIR;
   const notJson = Bun.spawnSync([process.execPath, hook], {
     stdin: Buffer.from("not json"),
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, JIG_TURN_BUDGET_STATE_DIR: s.stateDir },
+    env: notJsonEnv,
   });
   expectSpawnExit(
     {
@@ -813,6 +829,27 @@ test("a drive pass refuses only an unreadable payload, not budget failures", () 
   expect(malformed.stderr.toString()).toContain(
     "refusing an unreadable hook payload",
   );
+
+  for (const body of ["null", "[]", '"hello"']) {
+    const nonObject = Bun.spawnSync([process.execPath, hook], {
+      stdin: Buffer.from(body),
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, JIG_DRIVE_PASS_GUARD: "1" },
+    });
+    expectSpawnExit(
+      {
+        ...nonObject,
+        stdout: nonObject.stdout.toString(),
+        stderr: nonObject.stderr.toString(),
+      },
+      2,
+      `non-object payload ${body}`,
+    );
+    expect(nonObject.stderr.toString()).toContain(
+      "refusing an unreadable hook payload",
+    );
+  }
 });
 
 test("a transcript in another format is reported once, then left alone", () => {

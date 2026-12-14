@@ -3,6 +3,20 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkedRecords } from "../../../plugin/dispatch/lib/steward.ts";
+import {
+  childWatermark,
+  encodeEpicAcceptClaim,
+  encodeEpicAcceptanceMeta,
+  encodeEpicAcceptRequest,
+  EPIC_ACCEPT_CLAIM_MARKER,
+  EPIC_ACCEPT_REQUEST_MARKER,
+  EPIC_ACCEPTANCE_META_MARKER,
+  epicDescHash,
+  newestEpicAcceptance,
+  readEpicAcceptClaim,
+  readEpicAcceptanceMeta,
+  readEpicAcceptRequest,
+} from "../../../plugin/shared/epic-closure.ts";
 import { parseRule } from "../../../plugin/shared/rule-matcher.ts";
 import { s } from "../../../plugin/shared/shapes.ts";
 import {
@@ -770,5 +784,97 @@ describe("the steward's records", () => {
       published("steward-submission"),
       Array.from({ length: 101 }, () => resume),
     );
+  });
+});
+
+describe("epic acceptance tracker records", () => {
+  const hashA = epicDescHash("Epic goal\r\n");
+  const wm = childWatermark([
+    {
+      key: "#43",
+      stateType: "completed",
+      disposition: "completed",
+      terminalAt: "2026-12-12T22:15:00.000Z",
+    },
+  ]);
+  if (!wm.ok) throw new Error(wm.failure.reason);
+  const host = `sha256:${"a".repeat(64)}`;
+  const header = { key: "#42", writer: { login: "writer", host }, at };
+
+  test("epic-acceptance-meta output fits its published schema and reads back", () => {
+    const body = `${encodeEpicAcceptanceMeta(header, {
+      verdict: "ACCEPT",
+      epicDescHash: hashA,
+      baseHead: "0123456789abcdef",
+      childWatermark: wm.value,
+      children: {
+        completed: ["#43"],
+        abandoned: [],
+        open: [],
+        personTails: [],
+        ordinaryTails: [],
+      },
+      statusEntries: {
+        plan: {
+          path: "design/plan.md",
+          heading: "61. Epic delivery",
+          present: false,
+        },
+        roadmap: {
+          path: "ROADMAP.md",
+          heading: "61. Epic delivery",
+          present: false,
+        },
+      },
+      manualOps: false,
+    })}\n<!-- epic-acceptance-verdict: ACCEPT -->`;
+    const json = markerJson(body, EPIC_ACCEPTANCE_META_MARKER);
+    expectSchemaAccepts(published("epic-acceptance-meta"), json);
+    expect(readEpicAcceptanceMeta(body, "#42").ok).toBe(true);
+    expect(
+      newestEpicAcceptance(
+        [{ body, createdAt: at, editedAt: null, trusted: true }],
+        "#42",
+      ).status,
+    ).toBe("valid");
+    expectSchemaRejects(published("epic-acceptance-meta"), {
+      ...json,
+      verdict: "MAYBE",
+    });
+  });
+
+  test("epic-accept-claim output fits its published schema and reads back", () => {
+    const body = encodeEpicAcceptClaim(header, {
+      childWatermark: wm.value,
+      epicDescHash: hashA,
+      host,
+      launchId: "launch-1",
+      leaseExpiresAt: "2026-01-01T01:00:00.000Z",
+      requestUrl: "https://github.com/acme/app/issues/42#issuecomment-5",
+      outcome: "ended",
+      endedAt: "2026-01-01T00:15:00.000Z",
+    });
+    const json = markerJson(body, EPIC_ACCEPT_CLAIM_MARKER);
+    expectSchemaAccepts(published("epic-accept-claim"), json);
+    expect(readEpicAcceptClaim(body, "#42").ok).toBe(true);
+    expectSchemaRejects(published("epic-accept-claim"), {
+      ...json,
+      outcome: "stalled",
+    });
+  });
+
+  test("epic-accept-request output fits its published schema and reads back", () => {
+    const body = encodeEpicAcceptRequest(header, {
+      childWatermark: wm.value,
+      epicDescHash: hashA,
+      reason: "Re-run after external check",
+    });
+    const json = markerJson(body, EPIC_ACCEPT_REQUEST_MARKER);
+    expectSchemaAccepts(published("epic-accept-request"), json);
+    expect(readEpicAcceptRequest(body, "#42").ok).toBe(true);
+    expectSchemaRejects(published("epic-accept-request"), {
+      ...json,
+      childWatermark: "not-a-digest",
+    });
   });
 });

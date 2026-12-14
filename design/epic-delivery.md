@@ -114,7 +114,20 @@ reply enforces the repository-writer rule:
   verdict comment, failing closed means blocking: an unverifiable author
   makes the newest verdict
   [invalid](#fail-closed-editedat-handling-in-pluginsharedepic-closurets),
-  while a verified non-writer's comment is skipped.
+  while a verified non-writer's comment is skipped. The reader's own comment
+  is measured like any other author's, since authorship is not permission: a
+  read-only credential's own verdict, waiver or sweep reply carries no
+  authority, while every kind's read-back still counts the reader's own
+  credential. A GitHub App bot's permission cannot be read at all — the
+  collaborators endpoint refuses every app bot login — so it is unreadable,
+  never a verified non-writer a verdict reader would skip, whichever
+  credential reads the comment. The adapter reads back its own app bot
+  token's writes without a lookup, marked as its own read-back: that
+  authorizes the waiver it posted (whose linked reply the sweep verifies
+  separately) and never a person's verdict, which authorship does not
+  supply. An own comment whose author GitHub names no login for is read
+  back the same way, and an author it names no login for fails closed as
+  unreadable rather than skipping.
 - **Linear and Jira:** require verified non-guest team/project write
   membership, failing closed whenever author membership cannot be established.
 
@@ -167,11 +180,29 @@ matching `commentTimes` in
 
 - A verdict comment with an unreadable timestamp or with `editedAt < createdAt`
   is rejected as invalid (never silently accepted).
+- An unreadable timestamp orders that comment after every readable one, so
+  the invalid verdict stays newest and no later verdict supersedes it: the
+  permanent-block case, where the epic stays `invalid` and cannot close until
+  the tracker returns a readable timestamp.
 - A verdict comment's effective ordering time is `editedAt ?? createdAt`. Any
   comment carrying `epic-acceptance-meta` whose tracker-owned `editedAt` is
   present is rejected as tampered/stale; the envelope's `at` is descriptive
   only and never supplies an edit boundary. An in-place edit therefore cannot
   backdate or silently rewrite a recorded verdict.
+- An edit that removes a comment's last-line verdict marker, or appends a
+  line after it, leaves the comment a verdict still: the paired
+  `epic-acceptance-meta` envelope remains, or the marker itself survives
+  off the last line. It stays in the ordering as invalid rather than
+  disappearing and letting an older `ACCEPT` become the newest verdict.
+  An appended verdict marker displaces the one the comment carried, so a
+  comment that still ends in a marker while carrying another stays invalid
+  too, rather than letting the appended marker win.
+- An edit that removes a metadata-backed verdict's `epic-acceptance-meta`
+  envelope and replaces its last-line marker with an accepting one would
+  otherwise read as a legacy acceptance. Only an unedited comment can
+  accept without an envelope, so that comment stays invalid: removing the
+  envelope cannot demote a recorded verdict to the legacy path. An edit to a
+  legacy rejection still reads as a rejection, which blocks either way.
 - **An invalid newer verdict blocks every older one.** The readers order every
   comment carrying the verdict marker, then take the newest. When that newest
   comment is invalid (edited, an unreadable or inconsistent timestamp, a
@@ -183,7 +214,8 @@ matching `commentTimes` in
   `invalid` counts as no usable verdict everywhere: `epic-sweep.ts`,
   `reconcile_parent_status.ts`, and the item-40 tick refuse closure, and the
   dispatcher treats the epic as having no verdict, so a fresh acceptance
-  pass posts a newer verdict that supersedes the invalid one. Only a comment
+  pass posts a newer verdict that supersedes an invalid one with a readable
+  timestamp. Only a comment
   whose author is verified to lack write permission carries no authority
   and is skipped, so a reader without write access cannot stall an epic. A
   transient permission-lookup failure instead remains `invalid` and defers

@@ -541,8 +541,11 @@ development and shipped as a version.
   `jig dispatch marker claim`, `check` before each act outside the pull
   request, and `done` at the end (`dispatch/marker.ts`). A marker counts only
   when the dispatcher's own login or a verified repository writer wrote
-  it. Of two trusted markers the commands stand down for the earlier
-  comment; the dispatcher instead reports a conflict, naming the earlier,
+  it. A GitHub App bot's permission cannot be read by any other credential,
+  so its marker is never the dispatcher's own and never fails the read, but it
+  is weighed like a trusted one. Of the markers the rule weighs, the commands
+  stand down for the earlier comment; the dispatcher instead reports a
+  conflict, naming the earlier,
   and plans no follow-up until a person settles the duplicate
   (`dispatch/lib/plan-followups.ts`). A claim no run will finish (a person's
   not marked done, or another host's with no answer, past
@@ -1126,16 +1129,101 @@ stops a model. A team that runs passes unattended should know which:
   Revisit the direct-mutation bypass only when a pass runs under a separate
   forge credential or server-side rule that cannot call `resolveReviewThread`
   without the reply check.
-- **The push and the merge.** The driver's pass marker switches on the
+- **The push and the merge.** The driver enforces direct push and merge
+  refusal at two layers, both scoped to unattended drive passes so a
+  person's own session is unaffected. First, the driver's pass marker
+  switches on the
   [drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard),
-  the pre-tool hook check that refuses direct Git pushes and pull-request
-  merge commands in unattended passes. The guarded push owns its own Git
-  subprocess and arms the mailbox's `hold-push` recheck for that push.
-  The hook covers direct shell commands submitted by Claude Code and
-  Codex. Codex loads the hook when its registered entry is trusted.
-  OpenCode and custom commands rely on the pass instructions. A pass that
-  holds the forge credential still has the account's access outside the
-  hook.
+  the pre-tool hook check that refuses, in unattended passes, direct Git
+  pushes, direct Git merges (other than `--abort` and `--quit`),
+  direct `git pull` (it fetches and merges), git invocations carrying an
+  `alias.*` configuration, `hub`-forwarded pushes, merges and pulls,
+  pull-request merge commands, shell scripts built by expansion or read
+  from standard input, unreadable `gh api` GraphQL queries and write
+  endpoints, and non-object JSON hook payloads for Claude Code and for
+  Codex when its registered hook is trusted (a script-file operand such as
+  `bash <script file>` is outside the hook's static check). Second, on
+  POSIX hosts the driver prepends a per-pass `PATH` shim directory for
+  `git`, `gh`, `glab` and `hub` (`shared/drive-pass-shim.ts`) around every
+  spawned pass — covering OpenCode passes, custom pass commands, Codex
+  passes whose hook is not loaded, and commands executed from script files
+  inside a pass — reusing the same Git and forge refusal rules while
+  allowing test operations only in positively identified scratch
+  repositories: both the common directory the invocation resolves and the
+  effective work tree git would write into (a `--work-tree` pointing at a
+  real checkout makes a scratch `.git` no longer scratch) must live inside
+  the OS temp directory. A git invocation whose *environment* supplies
+  configuration (`GIT_CONFIG_COUNT` with its key/value pairs, a relocated
+  `GIT_CONFIG_GLOBAL`, git's own `GIT_CONFIG_PARAMETERS`) can define an
+  alias no command-string layer sees, so the shim resolves the
+  subcommand's alias under that very environment and refuses any answer —
+  git never expands an alias over one of its own builtins, so a resolved
+  "no alias" proves the invocation safe. A push destination
+  is validated for the one `git push` writes to — the first positional,
+  also beside `--all` and `--mirror` (they select refs, never remotes),
+  resolved through `url.*.pushInsteadOf` / `insteadOf` rewrites exactly as
+  git applies them, never in its unreadable local spelling — and
+  optional-value options (`--force-with-lease`, `--signed` and their kind)
+  never consume the following argument. Git accepts unambiguous
+  abbreviations of its long options (`--rep=` for `--repo=`), so any
+  option token the destination parser cannot classify leaves the push's
+  destination unreadable and the push is refused rather than validated
+  against remotes the invocation may override. Installing the shims is
+  load-bearing: when they cannot be installed, the driver refuses to spawn
+  the pass rather than run it with the boundary silently disarmed. The
+  guarded push (`skills/drive-pr/scripts/guarded-push.ts`) owns its own Git
+  subprocess — invoking the real binary by absolute path
+  (`realBinaryForAuthorizedCall`), so that one call bypasses the shims
+  while each child it launches keeps the shimmed `PATH` — and arms the
+  mailbox's `hold-push` recheck; `start-merge.ts` merges only the pull
+  request's validated base: inside a guarded pass (or while a pass-guard
+  shim directory is active — unsetting the marker alone leaves the exempt
+  absolute-path merge resolving the real binary, so the shim demands the
+  same verification) the merge is bound to the driven pull request
+  (`--pr` must name `$DRIVE_PR_TARGET`), its worktree, that worktree's
+  common git directory, the repository's configured remote, and the
+  forge-confirmed base branch whose head commit the local remote ref must
+  carry (a caller-chosen pull request, remote or `--base`, a forge that
+  cannot answer, a fetched base ref that is not the pull request's base
+  head, or a worktree of another repository, is refused). Every git call
+  that merge makes runs under an environment that cannot re-point it or
+  substitute its commits: git's location overrides are scrubbed, so a
+  hook's `GIT_DIR` cannot make a `-C <root>` read answer for another
+  repository while `rev-parse --show-toplevel` still reports this one, and
+  replacement objects are off, so a `git replace` ref cannot make the
+  verified commit read as another one's content. The recorded identity
+  itself is installed on every platform, so a native Windows pass binds
+  its exempt merge to the same record rather than refusing every base
+  merge for want of POSIX shims. `base-sync.ts` reaches that same merge
+  through `prepared-merge.ts`.
+  **Accepted risks:** a pass still runs as the same operating-system user
+  with the host's forge and Git credentials, so an unrestricted pass that
+  bypasses `PATH` (invoking an executable by absolute path, rewriting
+  `PATH`, or sending HTTP or Git requests directly with another client)
+  still holds the account's access outside both layers; the pass-guard
+  installation's own recorded identity is a file in the pass's temporary
+  directory that the same operating-system user can rewrite, so it bounds
+  what the pass's environment can substitute rather than enforcing a
+  boundary against the pass itself, and the exempt entries bind to
+  whatever that record says; command aliases
+  pre-arranged in Git or forge configuration (`alias.*` in a gitconfig
+  file, `gh alias set`) and shell functions or wrappers defined outside
+  the pass resolve to commands whose names never appear in the arguments,
+  so both layers refuse the literal subcommands and the inline alias
+  definitions they can read — attached spellings included
+  (`-c<alias.…>=…`, `--config-env=<alias.…>=…`), in every casing git
+  accepts for the section name — and treat pre-arranged
+  aliases like every other same-user escape; git prepends its own
+  exec-path directory ahead of `PATH` for every child it spawns, so a
+  hook that an authorized Git call launches resolves a bare `git` name
+  through that exec path, outside the `PATH` shims — the shims still hold
+  every other name the hook invokes (`gh`, `glab`, `hub`, script files,
+  everything they spawn), and a hook that wants a direct push must be
+  written into the repository, a loud and lasting artifact; on native Windows,
+  passes outside the Claude Code and Codex pre-tool hook rely on pass
+  instructions because batch `.cmd` shims cannot forward multiline
+  arguments safely, and the guard records its identity there all the same. Revisit these boundaries only when a pass runs under a
+  separate forge credential that cannot push directly or merge.
   A pass bypasses permission prompts only on the host's say. The
   configuration reader refuses the setting in a repository's file
   (`shared/config-layers.ts`), and the dispatcher admits a Codex account only

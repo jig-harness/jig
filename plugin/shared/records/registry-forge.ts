@@ -235,6 +235,9 @@ export const FORGE: RecordKind[] = [
   },
 ];
 
+/** A tracker item key: GitHub `#<n>` or team-prefixed `<TEAM>-<n>`. */
+const TRACKER_ITEM_KEY = /^(?:#[1-9]\d*|[A-Za-z][A-Za-z0-9]*-[1-9]\d*)$/;
+
 export const TRACKER: RecordKind[] = [
   {
     name: "tracker-footprint",
@@ -243,7 +246,7 @@ export const TRACKER: RecordKind[] = [
     at: "a marked comment on a tracker item, read from trusted authors only",
     markers: ["jig:footprint"],
     version: 1,
-    key: /^(?:#[1-9]\d*|[A-Za-z][A-Za-z0-9]*-[1-9]\d*)$/,
+    key: TRACKER_ITEM_KEY,
     meaning:
       "An item's predicted repository paths and change areas, its source and base commit. The running pickup's newest prediction stands; otherwise the newest trusted record stands, with labels or unknown when absent.",
   },
@@ -429,7 +432,7 @@ export const TRACKER: RecordKind[] = [
     markers: ["epic-acceptance-verdict"],
     version: 0,
     meaning:
-      "A person's verdict on an epic, `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`, on the comment's last line. The fleet-health sensor counts an epic accepted when its newest verdict from a trusted author accepts it.",
+      "A person's verdict on an epic, `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`, on the comment's last line. The fleet-health sensor counts an epic accepted when its newest verdict from a write-verified author accepts it.",
   },
   {
     name: "epic-sweep",
@@ -449,6 +452,39 @@ export const TRACKER: RecordKind[] = [
     markers: ["jig:epic-waiver"],
     version: 0,
     meaning:
-      "Records a person's acceptance of an epic closure proposal. An epic may close with this waiver when its newest trusted acceptance verdict is absent or accepting.",
+      "Records a person's acceptance of an epic closure proposal. An epic may close with this waiver when its newest write-verified acceptance verdict is absent or accepting.",
+  },
+  {
+    name: "epic-acceptance-meta",
+    medium: "tracker",
+    owner: "shared/epic-closure.ts",
+    at: "a comment on an epic paired with the last-line `epic-acceptance-verdict` marker, read from write-verified unedited comments only",
+    markers: ["jig-epic-acceptance"],
+    version: 1,
+    key: TRACKER_ITEM_KEY,
+    meaning:
+      "Structured acceptance metadata paired with the last-line verdict marker in the same unedited, write-verified epic comment: the verdict, normalized description hash, integration-branch commit, deterministic child watermark, child census buckets, status-page checks and manual-ops flag. Any tracker edit, mismatch or unverifiable author makes the newest verdict invalid.",
+  },
+  {
+    name: "epic-accept-claim",
+    medium: "tracker",
+    owner: "shared/epic-closure.ts",
+    at: "a claim comment on an epic per acceptance-pass launch, read from write-verified authors only",
+    markers: ["jig-epic-accept-claim"],
+    version: 1,
+    key: TRACKER_ITEM_KEY,
+    meaning:
+      "The owner host's shared claim to launch one epic acceptance pass for a child watermark and description hash, recording its host digest, launch record id, lease expiry, the URL of any `epic-accept-request` comment it consumes before launch, and its settlement outcome (`ended` or `died`). Of concurrent active write-verified claims for one watermark, the earliest wins.",
+  },
+  {
+    name: "epic-accept-request",
+    medium: "tracker",
+    owner: "shared/epic-closure.ts",
+    at: "a comment on an epic requesting a fresh acceptance pass, read from write-verified authors only",
+    markers: ["jig-epic-accept-request"],
+    version: 1,
+    key: TRACKER_ITEM_KEY,
+    meaning:
+      "An explicit request from a write-verified author to run a fresh epic acceptance pass, bound to the epic's current child watermark and description hash, superseding a prior verdict for that watermark until consumed.",
   },
 ];

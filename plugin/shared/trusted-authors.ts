@@ -72,9 +72,10 @@ interface TrustOptions extends PermissionRead {
 
 /**
  * Whether `login` is a GitHub App's bot account. The collaborators endpoint
- * refuses every such login as no user, so it can never write.
+ * refuses every such login as no user, so its repository write permission
+ * cannot be read, and only the adapter's own read-back can attest its writes.
  */
-function isAppBotLogin(login: string): boolean {
+export function isAppBotLogin(login: string): boolean {
   return login.toLowerCase().endsWith("[bot]");
 }
 
@@ -92,7 +93,9 @@ export async function readGitHubRepositoryPermission(
   login: string,
   options: PermissionRead,
 ): Promise<string | null> {
-  if (isAppBotLogin(login)) return "none";
+  // The collaborators endpoint refuses every app bot login, so its permission
+  // cannot be read: an unreadable answer, never a settled "cannot write".
+  if (isAppBotLogin(login)) return null;
   const env = permissionEnv(repo, options.env);
   const result = await ghCall(
     [
@@ -119,8 +122,9 @@ export async function readGitHubRepositoryPermission(
 }
 
 /**
- * Whether a refused permission read says the login is no user account, as an
- * app's bot is. That is a settled "cannot write", not an unreadable answer.
+ * Whether a refused permission read says the login is no user account, as a
+ * deleted user is. That is a settled "cannot write", not an unreadable answer;
+ * an app bot never reaches this read, since its permission cannot be read.
  */
 export function namesNoUser(body: string): boolean {
   try {
@@ -172,7 +176,8 @@ export type RepositoryAuthorTrust = (
  * held no longer than `PERMISSION_TTL_MS` from when it was read, however long
  * the read lasts. A permission kept from an
  * earlier read of the repository under the same credential key is reused while it
- * is fresh (`permission-cache.ts`); an app's bot is no writer without asking.
+ * is fresh (`permission-cache.ts`); an app's bot permission cannot be read
+ * at all, so it answers unreadable without asking.
  * Each other lookup reads a single permission through the governed forge
  * transport under a short deadline, and keeps what GitHub answered.
  */
@@ -240,7 +245,11 @@ export function repositoryAuthorTrust(
   }
   return async (login, association, self = null) => {
     if (isTrustedAuthor(login, association, self)) return true;
-    if (login === "" || isAppBotLogin(login)) return false;
+    if (login === "") return false;
+    // An app bot's permission cannot be read, whichever credential reads it:
+    // answering `false` would call the same comment a verified non-writer here
+    // and unreadable through the adapter's own read-back.
+    if (isAppBotLogin(login)) return null;
     const normalized = login.toLowerCase();
     const known = writerByLogin.get(normalized);
     const held =
