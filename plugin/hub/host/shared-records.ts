@@ -31,14 +31,19 @@
  * tick and the change probe, and replayed on the first `hello` after an
  * outage.
  */
-import { failed, ok } from "../../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { currentMs } from "../../shared/time.ts";
 import {
+  type ClaimAnswer,
+  type ClaimCode,
   type ClaimSays,
+  HUB_HOLDER,
   isPickupTarget,
   isPullTarget,
   type LaunchDraft,
   type LaunchEnd,
   nextAttempt,
+  type ReadBackRule,
   type SharedClaim,
   type SharedOp,
   type SharedRecords,
@@ -46,7 +51,7 @@ import {
   type SharedTarget,
   sharedTargetName,
 } from "../../shared/records/shared.ts";
-import type { HubClaims, HubClaimTarget } from "./claim-session.ts";
+import type { HubClaims, HubClaimTarget, HubLease } from "./claim-session.ts";
 import {
   dropLease,
   fronts,
@@ -65,6 +70,8 @@ export interface HubFrontOptions {
   record?: (op: SharedOp) => void;
   /** Whether the hub serves `repo` for this host (its `hello` answer); every repository when absent. */
   serves?: (repo: string) => boolean;
+  /** The claims a listing the caller already read holds, for the attempt a drive asks for; the forge's own `list` when absent. */
+  list?: SharedRecords["list"];
 }
 
 /** A real `owner/name`, not the checkout's own placeholder. */
@@ -128,7 +135,7 @@ function heldClaim(
   return {
     id: 0,
     stage,
-    login: "",
+    login: HUB_HOLDER,
     createdAt: "",
     trusted: true,
     says: ok(says),
@@ -215,8 +222,46 @@ export function hubFronted(
     draft: LaunchDraft,
   ): Promise<number | undefined> {
     if (draft.stage !== "drive") return undefined;
-    const listed = await forge.list(target, "drive");
+    const listed = await (options.list ?? forge.list)(target, "drive");
     return listed.ok ? nextAttempt(listed.value) : undefined;
+  }
+
+  /**
+   * The forge's claim behind the grant `lease`: kept while the forge awards
+   * the launch to this claim, else ended, since the forge is the fence.
+   */
+  async function fenced(
+    target: SharedTarget,
+    draft: LaunchDraft,
+    rule: ReadBackRule | undefined,
+    lease: HubLease,
+    name: string,
+  ): Promise<Outcome<ClaimAnswer, ClaimCode>> {
+    const answer = await forge.claim(target, draft, rule);
+    if (answer.ok && answer.value.kind === "holds") {
+      keepLease(root, {
+        ...lease,
+        record: draft.record,
+        own: draft.stage === "pickup" ? null : answer.value.id,
+        at: currentMs(),
+      });
+      return answer;
+    }
+    dropLease(root, lease);
+    if (hub === null) return answer;
+    const ended = await hub.end(
+      lease,
+      answer.ok && answer.value.kind === "done"
+        ? { state: "ended" }
+        : { state: "died", reason: "the forge awarded the launch elsewhere" },
+    );
+    note({
+      op: "end",
+      target: name,
+      ok: ended.kind !== "unreachable",
+      via: ended.kind === "unreachable" ? "fallback" : "hub",
+    });
+    return answer;
   }
 
   const records: SharedRecords = {
@@ -231,6 +276,13 @@ export function hubFronted(
       if (named === null || hub === null)
         return forge.claim(target, draft, rule);
       const name = sharedTargetName(target);
+      // The hub refuses a new grant while any claim on the target is live,
+      // its own host's too: a launch replayed under a grant this host still
+      // holds goes on under that grant.
+      const kept = heldLeases(root).find(
+        (lease) => lease.stage === draft.stage && fronts(lease, named, null),
+      );
+      if (kept !== undefined) return fenced(target, draft, rule, kept, name);
       const grant = await hub.grant(
         named,
         launchOf(draft),
@@ -251,30 +303,13 @@ export function hubFronted(
           "not-posted",
           `the hub grants no claim on ${name} (${grant.code}): ${grant.reason}`,
         );
-      const lease = { ...named, attempt: grant.attempt };
-      const answer = await forge.claim(target, draft, rule);
-      if (answer.ok && answer.value.kind === "holds") {
-        keepLease(root, {
-          ...lease,
-          record: draft.record,
-          own: draft.stage === "pickup" ? null : answer.value.id,
-        });
-        return answer;
-      }
-      // The forge is the fence: a claim it did not award ends its grant.
-      const ended = await hub.end(
-        lease,
-        answer.ok && answer.value.kind === "done"
-          ? { state: "ended" }
-          : { state: "died", reason: "the forge awarded the launch elsewhere" },
+      return fenced(
+        target,
+        draft,
+        rule,
+        { ...named, attempt: grant.attempt },
+        name,
       );
-      note({
-        op: "end",
-        target: name,
-        ok: ended.kind !== "unreachable",
-        via: ended.kind === "unreachable" ? "fallback" : "hub",
-      });
-      return answer;
     },
 
     async check(target, stage, own) {

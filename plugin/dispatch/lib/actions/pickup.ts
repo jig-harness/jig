@@ -464,15 +464,14 @@ async function launchOne(
   if ("outcome" in admitted) return admitted.outcome;
   const slots = admitted.slots;
   const id = newRecordId();
-  const claimed = await ctx.claimPickup?.(action.target, id);
-  if (typeof claimed === "string")
-    return waits(action, claimed, slots.account.name);
   const named = dispatched("pickup", action.target, id);
-  const opened = await openedFor(
-    state,
-    action,
-    slots,
-    workspaceFor(state, repo, ctx, before.issue, named),
+  const opened = await claimedThenOpened(ctx, action, id, slots, () =>
+    openedFor(
+      state,
+      action,
+      slots,
+      workspaceFor(state, repo, ctx, before.issue, named),
+    ),
   );
   if ("outcome" in opened) return opened.outcome;
   const { workspace } = opened;
@@ -783,6 +782,26 @@ export async function retryClaimChanged(
   } catch (error) {
     return `the current claim could not be checked: ${failureText(error)}`;
   }
+}
+
+/**
+ * The pickup's workspace, opened once the hub claim on its item's work key
+ * holds (`ctx.claimPickup`, for a repository more than one host
+ * dispatches); another host's claim makes the launch wait, before anything
+ * is opened.
+ */
+async function claimedThenOpened(
+  ctx: PickupContext,
+  action: Action,
+  id: string,
+  slots: Parameters<typeof openedFor>[2],
+  open: () => ReturnType<typeof openedFor>,
+): ReturnType<typeof openedFor> {
+  if (ctx.claimPickup === undefined) return open();
+  const held = await ctx.claimPickup(action.target, id);
+  return held === null
+    ? open()
+    : { outcome: waits(action, held, slots.account.name) };
 }
 
 /** `--apply` for one repository's pickups. */

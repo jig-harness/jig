@@ -12,10 +12,22 @@ import type { HubClaims, HubLease } from "./claim-session.ts";
 import { dropLease, type HeldLease, heldLeases } from "./leases.ts";
 
 /** The most claims one `hello` replays (`plugin/hub/core/claim-wire.ts`). */
-export const REPLAY_LIMIT = 100;
+const REPLAY_LIMIT = 100;
 
-/** Whether a launch record still runs, or waits to: its grant is kept. */
-export type ActiveRecord = (record: string) => boolean;
+/**
+ * How a launch record stands, as the tick read the records: `running` (or
+ * waiting to), `ended`, or `unknown` when the tick read no such record (a
+ * launch another tick writes meanwhile, one that never started, one pruned).
+ */
+export type RecordState = "running" | "ended" | "unknown";
+
+/** Judges a lease's launch record, with how long a launch may take to write its record. */
+export interface RecordJudge {
+  state(record: string): RecordState;
+  /** How long after its grant a lease whose record the tick never read is still kept (milliseconds). */
+  graceMs: number;
+  now: number;
+}
 
 /** What one renewal cycle did, for the tick's receipt. */
 export interface RenewSummary {
@@ -24,31 +36,39 @@ export interface RenewSummary {
   lost: number;
   /** Grants ended because their launch record has ended or gone. */
   ended: number;
+  /** Leases whose renewal the hub answered with a failure of its own (busy, unavailable), kept for the next cycle. */
+  unsettled: number;
   /** Why the hub did not answer the cycle, which then renewed nothing more. */
   unreachable?: string;
 }
 
-function finished(lease: HeldLease, active: ActiveRecord | undefined): boolean {
-  return active !== undefined && lease.record !== null && !active(lease.record);
+/** Whether `lease`'s launch has ended, or never wrote its record within the grace. */
+function finished(lease: HeldLease, judge: RecordJudge | undefined): boolean {
+  if (judge === undefined || lease.record === null) return false;
+  const state = judge.state(lease.record);
+  return (
+    state === "ended" ||
+    (state === "unknown" && judge.now - lease.at > judge.graceMs)
+  );
 }
 
 /**
  * Renew every lease `root`'s book holds through `hub`, ending first the
- * grants of the launches `active` says have ended (the change probe, which
+ * grants of the launches `judge` says have ended (the change probe, which
  * reads no launch records, renews them all). A lease the hub answers lost is
  * forgotten; one whose renewal did not settle is kept for the next cycle.
  */
 export async function renewHeld(
   hub: HubClaims,
   root: string,
-  active?: ActiveRecord,
+  judge?: RecordJudge,
 ): Promise<RenewSummary> {
-  const summary: RenewSummary = { renewed: 0, lost: 0, ended: 0 };
+  const summary: RenewSummary = { renewed: 0, lost: 0, ended: 0, unsettled: 0 };
   const leases = heldLeases(root);
   if (leases.length === 0) return summary;
   const live: HeldLease[] = [];
   for (const lease of leases) {
-    if (!finished(lease, active)) {
+    if (!finished(lease, judge)) {
       live.push(lease);
       continue;
     }
@@ -73,7 +93,7 @@ export async function renewHeld(
     else if (result === "lost") {
       dropLease(root, lease);
       summary.lost++;
-    }
+    } else summary.unsettled++;
   }
   return summary;
 }
@@ -86,10 +106,10 @@ export async function renewHeld(
  */
 export function replayed(
   root: string,
-  active?: ActiveRecord,
+  judge?: RecordJudge,
 ): Record<string, unknown>[] {
   return heldLeases(root)
-    .filter((lease) => !finished(lease, active))
+    .filter((lease) => !finished(lease, judge))
     .slice(0, REPLAY_LIMIT)
     .map(wire);
 }

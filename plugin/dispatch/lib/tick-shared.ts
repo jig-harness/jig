@@ -101,7 +101,9 @@ export function openShared(
       const opened = openSharedRecords(medium, {
         login,
         record: note,
-        ...(hub === undefined ? {} : { hub }),
+        ...(hub === undefined
+          ? {}
+          : { hub: { ...hub, list: cachedList(comments, login, note) } }),
       });
       if (!opened.ok) throw new Defect(opened.failure.reason);
       ctx = {
@@ -120,6 +122,24 @@ export function openShared(
     return reader;
   };
   return { records, context, ops };
+}
+
+/**
+ * The forge's claims as the tick's comment listings hold them, so the hub's
+ * grant asks for a drive's next attempt without another forge read.
+ */
+function cachedList(
+  comments: TickComments,
+  login: string | null,
+  note: (op: SharedOp) => void,
+): SharedRecords["list"] {
+  const opened = openSharedRecords("forge", {
+    login,
+    record: note,
+    readComments: (target) => comments.read(target.repo, target.pr),
+  });
+  if (!opened.ok) throw new Defect(opened.failure.reason);
+  return opened.value.list;
 }
 
 /**

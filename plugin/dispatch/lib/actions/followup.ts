@@ -43,10 +43,11 @@
  * safe (`retryMarked`); one it disproves is stuck, for a person
  * (`stuck-launches.ts`).
  */
-import type {
-  ClaimAnswer,
-  SharedClaim,
-  SharedTarget,
+import {
+  type ClaimAnswer,
+  hubHolder,
+  type SharedClaim,
+  type SharedTarget,
 } from "../../../shared/records/shared.ts";
 import { localWriter } from "../../../shared/records/writer.ts";
 import { carried, returnCarried } from "../station-answer-store.ts";
@@ -298,7 +299,10 @@ export async function claim(
   const seen = claimed.value;
   if (seen.kind === "held") {
     dropRecord(state, record);
-    return `marker comment ${seen.by.id} holds the follow-up`;
+    const granted = hubHolder(seen.by);
+    return granted === null
+      ? `marker comment ${seen.by.id} holds the follow-up`
+      : `the hub grants the follow-up to host ${granted}`;
   }
   const posted = seen.id;
   record.marker = posted;

@@ -33,10 +33,14 @@ export interface RecordsSettings {
 
 /**
  * The `records` section, `forge` and no pickup claims where the file names
- * none; a medium this version does not know, or pickup claims without the
- * hub in front, is refused.
+ * none; a medium this version does not know, the hub without the machine
+ * file's hub enrollment (`enrolled`), or pickup claims without the hub in
+ * front, is refused.
  */
-export function recordsSettings(value: unknown): Checked<RecordsSettings> {
+export function recordsSettings(
+  value: unknown,
+  enrolled: boolean,
+): Checked<RecordsSettings> {
   if (value === undefined || value === null)
     return ok({ sharedRecords: "forge", pickupClaims: [] });
   if (!isMapping(value)) return invalid("records must be a mapping");
@@ -47,6 +51,8 @@ export function recordsSettings(value: unknown): Checked<RecordsSettings> {
     return invalid(
       `records.shared must be one of ${SHARED_MEDIA.join(", ")}: ${String(shared)}`,
     );
+  if (shared === "hub" && !enrolled)
+    return invalid("records.shared: hub needs the hub enrollment (hub)");
   const raw = value.pickup_claims ?? [];
   if (
     !Array.isArray(raw) ||

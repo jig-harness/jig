@@ -78,7 +78,7 @@ const held = writeHubCredentials({
 }, join(stateRoot(), "hub", "credentials.json"));
 if (!held.ok) throw new Error(held.failure.reason);
 const lease = (pr, record) => keepLease(stateRoot(), {
-  repository: "acme/web", stage: "drive", pr, attempt: 1, record, own: 100 + pr,
+  repository: "acme/web", stage: "drive", pr, attempt: 1, record, own: 100 + pr, at: ${currentMs()},
 });
 lease(7, "running");
 lease(8, "finished");
@@ -149,6 +149,7 @@ describe("a tick's hub claims", () => {
       renewed: 1,
       lost: 0,
       ended: 1,
+      unsettled: 0,
     });
     expect(seen.claims[0]).toBe(true);
   });

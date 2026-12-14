@@ -325,6 +325,20 @@ export interface SharedRecords {
   budget(): Promise<Outcome<SharedBudget, "unreadable">>;
 }
 
+/**
+ * The login a claim carries when the hub, not a forge comment, holds the
+ * launch: a `held` answer of the `hub` medium, whose `id` is 0 and whose
+ * `says.host` names the host the hub granted it to.
+ */
+export const HUB_HOLDER = "jig-hub";
+
+/** The host the hub granted a launch to, when `claim` is a hub's `held` answer; `null` for a forge claim. */
+export function hubHolder(claim: SharedClaim): string | null {
+  if (claim.id !== 0 || claim.login !== HUB_HOLDER || !claim.says.ok)
+    return null;
+  return claim.says.value.host ?? "another host";
+}
+
 /** A trusted claim that reads, with what it says. */
 export type ReadClaim = SharedClaim & { says: { ok: true; value: ClaimSays } };
 

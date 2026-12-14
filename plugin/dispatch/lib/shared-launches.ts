@@ -46,6 +46,7 @@ import { settlesWithPerson } from "./redrive-settle.ts";
 import { databaseInstance } from "../../shared/records/db.ts";
 import { openConfiguredSharedRecordsWithLogin } from "./shared-records-config.ts";
 import {
+  hubHolder,
   type ClaimAnswer,
   type ClaimSays,
   changesOf,
@@ -137,6 +138,9 @@ const short = (host: string | null) => host ?? "(no host named)";
 /** A claim, in words: whose, which launch and on what. */
 function claimWords(c: ReadClaim): string {
   const s = c.says.value;
+  const granted = hubHolder(c);
+  if (granted !== null)
+    return `host ${short(granted)}'s hub grant (attempt ${s.attempt})`;
   return `host ${short(s.host)}'s launch claim (comment ${c.id}, attempt ${s.attempt}: a ${s.action} under its launch record ${String(s.record)})`;
 }
 

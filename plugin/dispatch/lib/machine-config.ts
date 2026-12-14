@@ -567,10 +567,6 @@ function parseValues(values: unknown, where: string): Checked<MachineConfig> {
   if (!timing.ok) return timing;
   const shared = surfaces(top);
   if (!shared.ok) return shared;
-  if (shared.value.sharedRecords === "hub" && hub.value === undefined)
-    return invalid(
-      `${where}: records.shared: hub needs the hub enrollment (hub)`,
-    );
   const policy = hostPolicies(top);
   if (!policy.ok) return policy;
   return ok({
@@ -822,7 +818,7 @@ function surfaces(
   if (!failureSettings.ok) return failureSettings;
   const dash = dashboardSettings(top.dashboard);
   if (!dash.ok) return dash;
-  const records = recordsSettings(top.records);
+  const records = recordsSettings(top.records, top.hub !== undefined);
   if (!records.ok) return records;
   const send = flag(top.send, "send", true);
   if (!send.ok) return send;

@@ -31,12 +31,14 @@ export interface HeldLease extends HubLease {
   readonly record: string | null;
   /** The forge claim the grant fronts (a comment id); `null` for a pickup, whose fence is the tracker's claim. */
   readonly own: number | null;
+  /** When it was kept (epoch milliseconds): a launch whose record is not yet written is given time before its grant is ended. */
+  readonly at: number;
 }
 
 const STAGES: readonly SharedStage[] = ["drive", "followup", "pickup"];
 
 /** Where the leases are kept under the dispatcher's state root. */
-export function leasesDir(root: string): string {
+function leasesDir(root: string): string {
   return join(root, "hub", "leases");
 }
 
@@ -88,6 +90,10 @@ export function dropLease(root: string, lease: HubLease): void {
 function readLease(value: unknown): HeldLease | null {
   if (!isMapping(value)) return null;
   const { repository, stage, pr, item, attempt, record, own } = value;
+  const at =
+    typeof value.at === "number" && Number.isSafeInteger(value.at)
+      ? value.at
+      : 0;
   if (
     typeof repository !== "string" ||
     !(STAGES as readonly unknown[]).includes(stage) ||
@@ -107,6 +113,7 @@ function readLease(value: unknown): HeldLease | null {
       attempt,
       record: record as string | null,
       own: own as number | null,
+      at,
     };
   }
   if (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr < 1)
@@ -118,6 +125,7 @@ function readLease(value: unknown): HeldLease | null {
     attempt,
     record: record as string | null,
     own: own as number | null,
+    at,
   };
 }
 

@@ -78,7 +78,8 @@ export function fakeHub(host = "this-host"): FakeHub {
       if (call === "claim") {
         const key = keyOf(body);
         const row = rows.get(key);
-        if (row !== undefined && !row.ended && row.host !== host)
+        // As the hub's store: a live claim holds, even against its own host.
+        if (row !== undefined && !row.ended)
           return {
             ok: false,
             code: "invalid",

@@ -139,7 +139,7 @@ export interface HubClaims {
 const GRANT_REFUSALS = new Set(["held", "slots-full", "attempt-limit"]);
 
 /** How `target` is named on the wire. */
-export function wireTarget(target: HubClaimTarget): Record<string, unknown> {
+function wireTarget(target: HubClaimTarget): Record<string, unknown> {
   return {
     repository: target.repository,
     stage: target.stage,
@@ -157,19 +157,20 @@ function count(value: unknown): value is number {
 
 /**
  * The claim calls over `send`, within `budget`. `onUnreachable` is told
- * once, with the code, when the session first marks the hub unreachable.
+ * once, with the code and the reason, when the session first marks the hub
+ * unreachable.
  */
 export function hubClaims(
   send: HubCaller,
   budget: HubCallBudget,
-  onUnreachable: (code: string) => void = () => undefined,
+  onUnreachable: (code: string, reason: string) => void = () => undefined,
 ): HubClaims {
   let down: string | null = null;
 
   const markDown = (code: string, reason: string): string => {
     if (down === null) {
       down = reason;
-      onUnreachable(code);
+      onUnreachable(code, reason);
     }
     return down;
   };

@@ -3,11 +3,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { failed, ok } from "../../../shared/outcome.ts";
-import type { PullLaunchDraft } from "../../../shared/records/shared.ts";
+import {
+  hubHolder,
+  type PullLaunchDraft,
+} from "../../../shared/records/shared.ts";
 import { openSharedRecords } from "../../../shared/records/shared-factory.ts";
 import { hubClaims } from "../claim-session.ts";
 import { heldLeases } from "../leases.ts";
-import { renewHeld, replayed } from "../renew.ts";
+import { type RecordJudge, renewHeld, replayed } from "../renew.ts";
+import { currentMs } from "../../../shared/time.ts";
 import { hubFronted } from "../shared-records.ts";
 import { fakeForge, fakeHub, notes } from "./fake-claims.ts";
 
@@ -31,6 +35,10 @@ const draft: PullLaunchDraft = {
   owner: true,
   writer,
 };
+
+/** Every launch record ended, or every one still running, as the tick read them. */
+const ended: RecordJudge = { state: () => "ended", graceMs: 0, now: 0 };
+const running: RecordJudge = { state: () => "running", graceMs: 0, now: 0 };
 
 const budget = () => {
   let spent = 0;
@@ -70,6 +78,7 @@ describe("shared records with the hub in front of the forge", () => {
         attempt: 1,
         record: draft.record,
         own: 101,
+        at: expect.any(Number),
       },
     ]);
     expect(ops).toEqual([
@@ -108,6 +117,30 @@ describe("shared records with the hub in front of the forge", () => {
     expect(forge.lists).toBe(1);
     expect(hub.rows.get("acme/web drive 7")?.attempt).toBe(5);
     expect(heldLeases(root)[0]?.attempt).toBe(5);
+  });
+
+  test("a launch replayed under a grant this host still holds goes on under it, with no new grant", async () => {
+    const { hub, forge, records } = fronted();
+    await records.claim(target, draft);
+    // The hub refuses a second grant on a live claim, its own host's too.
+    const replay = await records.claim(target, { ...draft, replay: true });
+    expect(replay).toEqual(ok({ kind: "holds", id: 101, attempt: 1 }));
+    expect(hub.calls).toEqual(["claim acme/web drive 7"]);
+    expect(forge.calls).toEqual(["claim drive", "claim drive"]);
+    expect(heldLeases(root)).toHaveLength(1);
+  });
+
+  test("a hub-held answer names the hub's holder, never a comment", async () => {
+    const { hub, records } = fronted();
+    hub.rows.set("acme/web drive 7", {
+      host: "other-host",
+      attempt: 2,
+      ended: false,
+    });
+    const answer = await records.claim(target, draft);
+    expect(answer.ok && answer.value.kind === "held").toBe(true);
+    if (answer.ok && answer.value.kind === "held")
+      expect(hubHolder(answer.value.by)).toBe("other-host");
   });
 
   test("another host's grant stops the launch at once: nothing is written to the forge", async () => {
@@ -238,8 +271,8 @@ describe("shared records with the hub in front of the forge", () => {
     expect(forge.calls).toEqual(["end drive 101"]);
     expect(heldLeases(root)).toHaveLength(1);
     // The tick ends the grant of a launch that has ended.
-    const summary = await renewHeld(first.claims, root, () => false);
-    expect(summary).toEqual({ renewed: 0, lost: 0, ended: 1 });
+    const summary = await renewHeld(first.claims, root, ended);
+    expect(summary).toEqual({ renewed: 0, lost: 0, ended: 1, unsettled: 0 });
     expect(heldLeases(root)).toEqual([]);
   });
 
@@ -316,16 +349,48 @@ describe("renewal and replay", () => {
       attempt: 5,
       ended: false,
     });
-    const summary = await renewHeld(claims, root, () => true);
-    expect(summary).toEqual({ renewed: 1, lost: 1, ended: 0 });
+    const summary = await renewHeld(claims, root, running);
+    expect(summary).toEqual({ renewed: 1, lost: 1, ended: 0, unsettled: 0 });
     expect(hub.calls.filter((c) => c.startsWith("renew"))).toEqual(["renew 2"]);
     expect(heldLeases(root).map((lease) => lease.pr)).toEqual([7]);
+  });
+
+  test("a lease whose record the tick did not read is kept within the grace, then ended", async () => {
+    const { hub, records, claims } = fronted();
+    await records.claim(target, draft);
+    const unread = (now: number): RecordJudge => ({
+      state: () => "unknown",
+      graceMs: 60_000,
+      now,
+    });
+    const kept = await renewHeld(claims, root, unread(currentMs()));
+    expect(kept).toMatchObject({ renewed: 1, ended: 0 });
+    const late = await renewHeld(claims, root, unread(currentMs() + 120_000));
+    expect(late).toMatchObject({ renewed: 0, ended: 1 });
+    expect(hub.calls.at(-1)).toBe("end acme/web drive 7");
+    expect(heldLeases(root)).toEqual([]);
+  });
+
+  test("a renewal the hub answers with a failure of its own counts unsettled and keeps the lease", async () => {
+    const hub = fakeHub();
+    const claims = hubClaims(
+      async (call, body, timeoutMs) =>
+        call === "renew"
+          ? { ok: true, body: { leases: [{ outcome: "busy" }] } }
+          : hub.send(call, body, timeoutMs),
+      budget(),
+    );
+    const records = hubFronted(fakeForge().records, { hub: claims, root });
+    await records.claim(target, draft);
+    const summary = await renewHeld(claims, root, running);
+    expect(summary).toEqual({ renewed: 0, lost: 0, ended: 0, unsettled: 1 });
+    expect(heldLeases(root)).toHaveLength(1);
   });
 
   test("a host with no lease makes no call", async () => {
     const hub = fakeHub();
     const summary = await renewHeld(hubClaims(hub.send, budget()), root);
-    expect(summary).toEqual({ renewed: 0, lost: 0, ended: 0 });
+    expect(summary).toEqual({ renewed: 0, lost: 0, ended: 0, unsettled: 0 });
     expect(hub.calls).toEqual([]);
   });
 
@@ -345,7 +410,12 @@ describe("renewal and replay", () => {
       { repo: "acme/web", pr: 8 },
       { ...draft, pr: 8, record: "20261214T000000Z-cccccccc" },
     );
-    expect(replayed(root, (record) => record === draft.record)).toEqual([
+    const judge: RecordJudge = {
+      state: (record) => (record === draft.record ? "running" : "ended"),
+      graceMs: 60_000,
+      now: currentMs(),
+    };
+    expect(replayed(root, judge)).toEqual([
       { repository: "acme/web", stage: "drive", pr: 7, attempt: 1 },
     ]);
   });

@@ -30,6 +30,8 @@ export interface SharedHubSession {
   root: string;
   /** Whether the hub serves `repo` for this host. */
   serves?: (repo: string) => boolean;
+  /** The claims a listing the caller already read holds, for the attempt a drive asks the hub for; the forge's own read when absent. */
+  list?: SharedRecords["list"];
 }
 
 /** Options accepted by the `records.shared` factory. */
@@ -91,6 +93,7 @@ function buildSharedRecords(
         ...(options.hub.serves === undefined
           ? {}
           : { serves: options.hub.serves }),
+        ...(options.hub.list === undefined ? {} : { list: options.hub.list }),
       });
     }
   }

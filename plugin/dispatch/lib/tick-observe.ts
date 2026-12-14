@@ -156,7 +156,7 @@ export interface ObserveContext {
   /** The tick's bound: when it must have ended, less its receipt's time, and the signal that fires then; absent for a tick no launcher bounds. */
   bound?: TickBound;
   /** The tick's hub claim session, for `records.shared: hub` (`hub-tick.ts`); absent otherwise. */
-  hubClaims?: import("./hub-tick.ts").TickClaims;
+  hubClaims?: import("./hub-tick-claims.ts").TickClaims;
 }
 
 /** A repository opened for its tick: its target, its dispatch section, its machine-file entry and the report the tick fills. */
