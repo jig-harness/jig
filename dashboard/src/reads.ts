@@ -7,6 +7,7 @@
 import { focusManager, QueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type {
+  DashboardCapacity,
   RowsAnswer,
   StateAnswer,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
@@ -14,6 +15,7 @@ import {
   answerOf,
   type ReadFailure,
   ReadRejected,
+  readCapacity,
   readRows,
   readState,
 } from "./api.ts";
@@ -90,6 +92,29 @@ export function useStateRead(token: string): Read<StateRead> {
   return {
     data: query.data ?? null,
     failure: failureOf(query.error),
+  };
+}
+
+/** The report is collected when Capacity opens or when the person asks for another read. */
+export function useCapacityRead(
+  token: string,
+  enabled = true,
+): Read<DashboardCapacity> & {
+  fetching: boolean;
+  refresh: () => void;
+} {
+  const query = useQuery({
+    queryKey: ["capacity", token],
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    enabled,
+    queryFn: async ({ signal }) => answerOf(await readCapacity(token, signal)),
+  });
+  return {
+    data: query.data ?? null,
+    failure: failureOf(query.error),
+    fetching: query.isFetching,
+    refresh: () => void query.refetch(),
   };
 }
 
