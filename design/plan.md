@@ -901,6 +901,63 @@ to merge, and `/jig ask` on the pull request answers with `jig ask`'s card;
 and, through a hub, an answer clicked in the chat is read by the host's
 re-arm as the linked person's.
 
+### 62. Event-driven reactive remediation: watched workflow failures to draft fix or framed runbook
+
+Periodic verification workflows, runtime canaries and branch-health CI builds
+fail silently or create duplicate noise on every recurrence, waiting on a
+person to read raw logs, distinguish code regressions from flakes or
+environment faults, and open a fix or write a manual runbook.
+[design/reactive-remediation.md](reactive-remediation.md) has how it works,
+sequenced after Hub Wave 2 ([#3216](https://github.com/jig-harness/jig/issues/3216)
+to [#3220](https://github.com/jig-harness/jig/issues/3220), of which `#3216` is
+merged) and preserving
+[ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md),
+[ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md) and
+[ADR-0003](../docs/adr/ADR-0003-a-person-merges.md). What it will build, one
+pull request per step:
+
+- **Hub `workflow` world-view target**: parse signed non-PR `workflow_run`
+  deliveries using the App's existing read-only `Actions` permission, store
+  references-only run facts (`workflow:<workflowId>:<branch>`, never raw logs)
+  in the repository partition, emit `workflows` on `changes`, and run
+  conditional `GET /actions/workflows/{workflow_id}/runs` sweeps within
+  `scripts/check-portability.ts` and single-partition Drizzle SQLite.
+- **Shared cause fingerprint and fail-closed sanitizer**: versioned
+  normalization (`plugin/shared/remediation-fingerprint.ts`) stripping run IDs,
+  SHAs, timestamps and transient IDs, plus a fail-closed consumer sanitizer
+  (`plugin/shared/remediation-sanitizer.ts`) so raw or unsanitized output never
+  reaches durable state, model prompts or tracker comments.
+- **Owner-leased M11 canonical-issue reconciler** (after `#3219`): read
+  `ci.watch_workflows` strictly from the repository's default branch, confirm
+  failed runs on the forge at use, run `plugin/shared/ci-infra.ts` with at most
+  one capped rerun on verified infrastructure faults, keep one creator-verified
+  canonical tracker issue per cause with flood-breaker suppression after `N`
+  consecutive failures, close automatically on a complete passing run, and
+  suspend on hub outage or lapsed owner lease.
+- **Bounded investigation pickup** (after `#3217`, `#3218` and `#240`): claim
+  the canonical issue through hub-fronted `SharedRecords` and the tracker
+  fence, inspect bounded redacted logs via `parse-ci-log.ts` and
+  `probe-base.ts` under hypothesis, time and ADR-0021 outbound budgets, and
+  exit in a closed outcome: `code-regression` (draft pull request with a
+  seen-to-fail test and `## Evidence`; ordinary `drive-pr` loop; a person
+  merges), `ops-or-env` (no pull request; `parked-decision/v1` `Do` card on
+  `pickup@owner/name#KEY` with manual steps, never mutating operations),
+  `flake` (evidence plus capped rerun and flake-rate escalation), or
+  `uncertain` (sanitized hypothesis ledger framed as `Investigate`).
+- **Host-health read-only ops framing** (after `#3220`): turn silent-host and
+  host-health hub telemetry into deduplicated framed `Do` or `Investigate` ops
+  cards naming affected hosts, unfinished follow-ups and local recovery
+  commands, with no cross-host SSH or remote mutation.
+
+Done when a watched non-PR workflow failure wakes an enrolled owner host
+through the hub's `changes` feed without adding App permissions or storing raw
+logs on the hub, a missing or failing sanitizer fails visibly without leaking
+output, the reconciler maintains one canonical issue per cause across
+recurrences and closes it on a complete passing run, a claimed investigation
+pickup terminates cleanly in each closed exit outcome with draft-only
+pull requests and framed `Do`/`Investigate` cards, and silent-host telemetry
+produces a framed ops card without remote host access.
+
 ### 26. `init`: setting a repository up for Jig
 
 A repository adopts Jig by hand today: read the configuration reference,
