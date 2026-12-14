@@ -592,10 +592,23 @@ function githubApiMerge(args: string[]): string | null {
   return path.includes(EXPANDED) ? UNREADABLE_ENDPOINT_REFUSAL : null;
 }
 
+/**
+ * An argument naming a git `alias.*` configuration key, whether it defines one
+ * inline (`git -c alias.p=push p`, `git --config-env alias.p=V p`) or writes
+ * one (`git config alias.p push`): the guarded subcommand hides behind a name
+ * the guard cannot resolve, so any such invocation is refused.
+ */
+const GIT_ALIAS_ARG = /^alias\./;
+
 function refuseGit(args: string[]): string | null {
+  if (args.some((arg) => GIT_ALIAS_ARG.test(arg))) {
+    return "drive pass guard: refusing a git alias.* configuration; run the literal subcommand instead";
+  }
   const [subcommand, ...parameters] = gitSubcommand(args);
   if (subcommand === "push")
     return "drive pass guard: refusing direct git push; push only through guarded-push.ts";
+  if (subcommand === "pull")
+    return "drive pass guard: refusing direct git pull (it fetches and merges); use base-sync.ts for the local base merge";
   const cleanup =
     parameters.length === 1 &&
     ["--abort", "--quit"].includes(parameters[0] ?? "");
@@ -620,15 +633,30 @@ function forgeSubcommands(args: string[]): string[] {
   return words;
 }
 
-function forgeRefusal(name: string, args: string[]): string | null {
-  if (name !== "gh" && name !== "glab" && name !== "hub") return null;
-  if (name === "gh" && args[0] === "api") {
-    return graphqlRefusal(args) ?? githubApiMerge(args);
-  }
+function prMrMergeRefusal(args: string[]): string | null {
   const [group, action] = forgeSubcommands(args);
   return (group === "pr" || group === "mr") && action === "merge"
     ? FORGE_MERGE_REFUSAL
     : null;
+}
+
+/**
+ * `hub` forwards unknown subcommands to git, so `hub push`, `hub merge` and
+ * `hub pull` reach git under a program name the git rule never sees; its own
+ * `merge` is a local pull-request merge, refused the same way.
+ */
+function hubRefusal(args: string[]): string | null {
+  const forwarded = refuseGit(args);
+  return forwarded !== null ? forwarded : prMrMergeRefusal(args);
+}
+
+function forgeRefusal(name: string, args: string[]): string | null {
+  if (name === "hub") return hubRefusal(args);
+  if (name !== "gh" && name !== "glab") return null;
+  if (name === "gh" && args[0] === "api") {
+    return graphqlRefusal(args) ?? githubApiMerge(args);
+  }
+  return prMrMergeRefusal(args);
 }
 
 const FILE_INPUT: CommandInput = {

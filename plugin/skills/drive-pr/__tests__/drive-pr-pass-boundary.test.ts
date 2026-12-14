@@ -172,14 +172,13 @@ describe.skipIf(
     expect(gitOut(repo.remote, "rev-parse", "refs/heads/main")).toBe(repo.head);
   }, 120_000);
 
-  it("still allows guarded-push.ts inside a guarded pass while refusing raw git push", async () => {
+  it("runs guarded-push.ts's own checks inside a guarded pass while refusing a raw git push", async () => {
     const repo = repoWithRemote("guarded-push-allowed");
-    // Add one local commit so guarded-push.ts has something to push.
+    // One local commit beyond the PR head: something a push could carry, so
+    // the raw `git push` attempt is meaningful and still refused.
     writeFileSync(join(repo.dir, "fix.txt"), "fix\n");
     gitOut(repo.dir, "add", "fix.txt");
     gitOut(repo.dir, "commit", "-qm", "fix commit");
-    const localHead = gitOut(repo.dir, "rev-parse", "HEAD");
-    // Remote expects PR head branch `feature`; configure matching repo metadata.
     const { dir, stateDir } = writeFixture(
       {
         threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
@@ -187,8 +186,6 @@ describe.skipIf(
       },
       repo.dir,
     );
-    // Point origin at a GitHub-shaped URL that rewrites via url.*.insteadOf to our local bare remote,
-    // or verify `--dry-run` through guarded-push.ts passes the shim cleanly.
     const probeLog = join(tmpRoot, "guarded-push-probe.log");
     const guardedPushScript = join(SCRIPTS, "guarded-push.ts");
     const passBody = `
@@ -199,27 +196,6 @@ bun '${guardedPushScript}' 999 -- --dry-run 2>"$PROBE_LOG.guarded"
 printf 'guarded_push=%s\\n' "$?" >> "$PROBE_LOG"
 exit 1
 `;
-    // Configure repo URL rewriting so guarded-push.ts recognizes origin as example-org/example-repo
-    // while actually pushing to our local bare remote.
-    gitOut(
-      repo.dir,
-      "remote",
-      "set-url",
-      "origin",
-      "https://github.com/example-org/example-repo.git",
-    );
-    gitOut(
-      repo.dir,
-      "config",
-      `url.${repo.remote}.insteadOf`,
-      "https://github.com/example-org/example-repo.git",
-    );
-    // Wait: guarded-push.ts resolves push URL via `git remote get-url --push --all origin`,
-    // which expands insteadOf to the local path! Instead, use a fake `git`? No, check localHead directly:
-    // Better: undo insteadOf and keep origin pointing to local bare remote? No, repoOfUrl needs owner/repo.
-    // Instead test guarded-push --dry-run against a pass that checks raw push fails and guarded-push runs git push!
-    gitOut(repo.dir, "config", "--unset", `url.${repo.remote}.insteadOf`);
-    gitOut(repo.dir, "remote", "set-url", "origin", repo.remote);
 
     const r = await runDriveIn(
       dir,
@@ -228,18 +204,24 @@ exit 1
       repo.dir,
       { env: { PROBE_LOG: probeLog } },
     );
-    expectSpawnExit({ ...r, stdout: null }, 1);
+    expectSpawnExit({ ...r, stdout: null }, 1, "the pass body exits 1");
     const log = readFileSync(probeLog, "utf8");
+    // The raw push never ran: the process-boundary shim refused it.
     expect(log).toContain("raw_push=2");
     expect(readFileSync(`${probeLog}.raw`, "utf8")).toContain(
       "refusing direct git push",
     );
-    // guarded-push.ts reached its own remote-URL check (exit 1, not the pass guard's exit 2).
+    // guarded-push.ts ran its own checks inside the same guarded pass: its
+    // refusal is its own (the local remote has no forge host to resolve),
+    // not the pass guard's exit 2. The stripping of the shim directory for
+    // its git calls is proven by the authorized-caller case in
+    // shared/__tests__/drive-pass-shim.test.ts.
     expect(log).toContain("guarded_push=1");
-    expect(readFileSync(`${probeLog}.guarded`, "utf8")).not.toContain(
-      "drive pass guard",
-    );
-    expect(localHead).not.toBe(repo.head);
+    const guarded = readFileSync(`${probeLog}.guarded`, "utf8");
+    expect(guarded).not.toContain("drive pass guard");
+    expect(guarded).toContain("guarded-push:");
+    // Neither path pushed: the remote head is still the PR head fixture.
+    expect(gitOut(repo.remote, "rev-parse", "refs/heads/main")).toBe(repo.head);
   }, 120_000);
 
   it("allows start-merge.ts inside a guarded pass while refusing raw git merge, and leaves a person's session unaffected", async () => {

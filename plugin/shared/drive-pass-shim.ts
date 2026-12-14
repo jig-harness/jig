@@ -10,9 +10,11 @@
  * Each shim forwards non-guarded invocations directly on a shell fast path
  * and invokes this module only when argv carries a guarded git or forge
  * subcommand, reusing `refusalForArgv` from `drive-pass-guard.ts`.
- * `guarded-push.ts`, `base-sync.ts` and `start-merge.ts` strip the shim
- * directory from `PATH` via `withoutPassGuardShim` for their own authorized
- * `git` calls. A person's own session never receives a shim directory.
+ * `guarded-push.ts` and `start-merge.ts` strip the shim directory from
+ * `PATH` via `withoutPassGuardShim` for their own authorized `git` calls;
+ * a `base-sync.ts` base merge reaches that same stripped merge through
+ * `prepared-merge.ts`, which calls `start-merge.ts`. A person's own session
+ * never receives a shim directory.
  *
  * Native Windows is skipped here: batch `.cmd` wrappers cannot forward
  * multiline arguments safely and `windows-command.ts` refuses them.
@@ -39,10 +41,10 @@ import { isRecord } from "./guards.ts";
 export const PASS_GUARD_SHIM_DIR_ENV = "JIG_DRIVE_PASS_SHIM_DIR";
 
 const GUARDED_TOOLS = [
-  { name: "git", trigger: "push|merge" },
+  { name: "git", trigger: "push|merge|pull|alias.*" },
   { name: "gh", trigger: "merge|api" },
   { name: "glab", trigger: "merge" },
-  { name: "hub", trigger: "merge" },
+  { name: "hub", trigger: "push|merge|pull|alias.*" },
 ] as const;
 
 type GuardedTool = (typeof GUARDED_TOOLS)[number]["name"];
@@ -117,8 +119,9 @@ function stripDirFromPath(pathValue: string, dirToRemove: string): string {
 
 /**
  * Return a copy of `env` without the pass-guard shim directory on `PATH`.
- * Used by `guarded-push.ts`, `base-sync.ts` and `start-merge.ts` for their
- * own authorized `git push` / `git merge` calls.
+ * Used by `guarded-push.ts` and `start-merge.ts` for their own authorized
+ * `git push` / `git merge` calls, and so by a `base-sync.ts` base merge
+ * through `prepared-merge.ts`'s call into `start-merge.ts`.
  */
 export function withoutPassGuardShim(
   env: Record<string, string | undefined>,
@@ -310,10 +313,68 @@ function posixShimScript(
 }
 
 /**
+ * Create the per-pass shim directory and write its config and wrapper
+ * scripts; throws on any filesystem failure after removing the partial
+ * directory it created.
+ */
+function writeShimDirectory(
+  baseEnv: Record<string, string | undefined>,
+  cwd: string,
+  existingShimDir: string | null,
+  bunPath: string,
+  shimEntrypoint: string,
+): string {
+  const shimDir = safeRealpath(mkdtempSync(join(tmpdir(), "jig-pass-guard-")));
+  try {
+    chmodSync(shimDir, 0o700);
+    const bunfigPath = join(shimDir, "bunfig.toml");
+    const configPath = join(shimDir, "config.json");
+    writeFileSync(bunfigPath, "", "utf8");
+
+    const realGit = findRealBinary("git", baseEnv, existingShimDir);
+    const worktree = baseEnv.DRIVE_PR_WORKTREE || cwd;
+    const repoInfo = readDrivenRepoInfo(realGit, worktree, baseEnv);
+    const config: ShimConfig = { shimDir, ...repoInfo };
+    writeFileSync(configPath, `${JSON.stringify(config)}\n`, "utf8");
+
+    for (const { name, trigger } of GUARDED_TOOLS) {
+      if (findRealBinary(name, baseEnv, existingShimDir) === null) continue;
+      const target = join(shimDir, name);
+      writeFileSync(
+        target,
+        posixShimScript(
+          name,
+          trigger,
+          bunPath,
+          bunfigPath,
+          shimEntrypoint,
+          configPath,
+          shimDir,
+        ),
+        "utf8",
+      );
+      chmodSync(target, 0o755);
+    }
+    return shimDir;
+  } catch (error) {
+    try {
+      rmSync(shimDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort removal of a partially installed shim directory.
+    }
+    throw error;
+  }
+}
+
+/**
  * Create a per-pass POSIX `PATH` shim directory guarding `git`, `gh`, `glab`,
  * and `hub` for any pass spawned with `JIG_DRIVE_PASS_GUARD=1`.
  *
- * Returns a no-op outside guarded drive passes and on native Windows.
+ * Returns a no-op outside guarded drive passes and on native Windows. When
+ * the shims cannot be installed — a runtime path the shim script cannot
+ * embed, or a filesystem failure — the pass still runs with the shims
+ * disabled and the reason is written to stderr; the pre-tool hook, where
+ * the runtime loads one, stays armed either way.
  */
 export function installPassGuardShims(
   baseEnv: Record<string, string | undefined>,
@@ -322,42 +383,40 @@ export function installPassGuardShims(
   if (process.platform === "win32" || baseEnv[PASS_GUARD_ENV] !== "1") {
     return { env: baseEnv, shimDir: null, cleanup: noop };
   }
-  const existingShimDir = baseEnv[PASS_GUARD_SHIM_DIR_ENV] ?? null;
+  const degrade = (reason: string): InstalledPassGuardShims => {
+    process.stderr.write(
+      `drive pass guard: ${reason}; the pass runs with the process-boundary PATH shims disabled\n`,
+    );
+    return { env: baseEnv, shimDir: null, cleanup: noop };
+  };
   const bunPath = process.execPath;
   const shimEntrypoint = resolve(import.meta.filename);
   if (/[\r\n\0]/.test(bunPath) || /[\r\n\0]/.test(shimEntrypoint)) {
-    return { env: baseEnv, shimDir: null, cleanup: noop };
-  }
-  const shimDir = safeRealpath(mkdtempSync(join(tmpdir(), "jig-pass-guard-")));
-  chmodSync(shimDir, 0o700);
-  const bunfigPath = join(shimDir, "bunfig.toml");
-  const configPath = join(shimDir, "config.json");
-  writeFileSync(bunfigPath, "", "utf8");
-
-  const realGit = findRealBinary("git", baseEnv, existingShimDir);
-  const worktree = baseEnv.DRIVE_PR_WORKTREE || cwd;
-  const repoInfo = readDrivenRepoInfo(realGit, worktree, baseEnv);
-  const config: ShimConfig = { shimDir, ...repoInfo };
-  writeFileSync(configPath, `${JSON.stringify(config)}\n`, "utf8");
-
-  for (const { name, trigger } of GUARDED_TOOLS) {
-    if (findRealBinary(name, baseEnv, existingShimDir) === null) continue;
-    const target = join(shimDir, name);
-    writeFileSync(
-      target,
-      posixShimScript(
-        name,
-        trigger,
-        bunPath,
-        bunfigPath,
-        shimEntrypoint,
-        configPath,
-        shimDir,
-      ),
-      "utf8",
+    return degrade(
+      "the runtime path cannot be embedded in a shim script (it contains a newline or NUL byte)",
     );
-    chmodSync(target, 0o755);
   }
+  const existingShimDir = baseEnv[PASS_GUARD_SHIM_DIR_ENV] ?? null;
+  let shimDir: string | null = null;
+  try {
+    shimDir = writeShimDirectory(
+      baseEnv,
+      cwd,
+      existingShimDir,
+      bunPath,
+      shimEntrypoint,
+    );
+  } catch (error) {
+    // writeShimDirectory removed its own partial directory, so nothing leaks:
+    // degrade to the unshimmed environment, with the reason told.
+    swallow(error, "installing the pass-guard shims failed");
+    const message = error instanceof Error ? error.message : String(error);
+    return degrade(`installing the PATH shims failed (${message})`);
+  }
+
+  // Every installation failure returned through degrade(), so the directory
+  // exists from here on; a const so the cleanup closure sees a string.
+  const installedDir: string = shimDir;
 
   const key = pathEnvKey(baseEnv);
   const existingPath = baseEnv[key] ?? "";
@@ -366,14 +425,16 @@ export function installPassGuardShims(
       ? existingPath
       : stripDirFromPath(existingPath, existingShimDir);
   const nextPath =
-    cleanedPath === "" ? shimDir : `${shimDir}${delimiter}${cleanedPath}`;
+    cleanedPath === ""
+      ? installedDir
+      : `${installedDir}${delimiter}${cleanedPath}`;
 
   let removed = false;
   const cleanup = () => {
     if (removed) return;
     removed = true;
     try {
-      rmSync(shimDir, { recursive: true, force: true });
+      rmSync(installedDir, { recursive: true, force: true });
     } catch {
       // Best-effort cleanup of a temporary directory.
     }
@@ -383,9 +444,9 @@ export function installPassGuardShims(
     env: {
       ...baseEnv,
       [key]: nextPath,
-      [PASS_GUARD_SHIM_DIR_ENV]: shimDir,
+      [PASS_GUARD_SHIM_DIR_ENV]: installedDir,
     },
-    shimDir,
+    shimDir: installedDir,
     cleanup,
   };
 }
@@ -587,7 +648,7 @@ function isIsolatedScratchGitOp(
   ) {
     return false;
   }
-  if (subcommand === "merge") return true;
+  if (subcommand === "merge" || subcommand === "pull") return true;
   if (subcommand !== "push") return false;
   const urls = resolvePushUrls(realGit, prefixArgs, subArgs);
   return (
@@ -623,6 +684,29 @@ function readConfig(path: string): ShimConfig | null {
   }
 }
 
+/**
+ * The shell-convention exit status for a signal name, so a caller can tell a
+ * killed child from an ordinary failure; an unmapped signal still reads as
+ * "killed by a signal" (128) rather than as success or failure.
+ */
+const SIGNAL_NUMBERS: Record<string, number> = {
+  SIGHUP: 1,
+  SIGINT: 2,
+  SIGQUIT: 3,
+  SIGILL: 4,
+  SIGTRAP: 5,
+  SIGABRT: 6,
+  SIGBUS: 7,
+  SIGFPE: 8,
+  SIGKILL: 9,
+  SIGUSR1: 10,
+  SIGSEGV: 11,
+  SIGUSR2: 12,
+  SIGPIPE: 13,
+  SIGALRM: 14,
+  SIGTERM: 15,
+};
+
 function forwardToReal(realBinary: string, args: string[]): number {
   const result = Bun.spawnSync([realBinary, ...args], {
     stdin: "inherit",
@@ -631,6 +715,8 @@ function forwardToReal(realBinary: string, args: string[]): number {
     env: process.env,
   });
   if (result.exitCode !== null) return result.exitCode;
+  const signal = result.signalCode;
+  if (signal != null) return 128 + (SIGNAL_NUMBERS[signal] ?? 0);
   return 1;
 }
 

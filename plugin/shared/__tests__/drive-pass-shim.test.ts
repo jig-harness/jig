@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { PASS_GUARD_ENV } from "../drive-pass-guard.ts";
@@ -182,6 +183,21 @@ describe.skipIf(
       expect(blocked.stderr).toContain("refusing direct forge merge");
     }
 
+    // hub forwards unknown subcommands to git, so its push, merge and pull are
+    // refused as the git operations they are; git pull and an inline alias
+    // definition are refused the same way.
+    for (const cmd of [
+      "hub push origin main",
+      "hub merge side",
+      "hub pull origin main",
+      "git pull origin main",
+      "git -c alias.p=push p origin main",
+    ]) {
+      const blocked = runSh(cmd);
+      expectSpawnExit(blocked, 2, cmd);
+      expect(blocked.stderr).toContain("drive pass guard");
+    }
+
     // Safe git and forge reads still run and reach the real tools.
     expectSpawnExit(runSh("git status --short"), 0, "git status");
     const ghView = runSh("gh pr view 42");
@@ -298,5 +314,71 @@ describe.skipIf(
     );
     expectSpawnExit(drivenTreePush, 2, "scratch push to driven tree");
     expect(drivenTreePush.stderr).toContain("refusing direct git push");
+
+    // A scratch repo may also pull: the merge the pull performs stays local.
+    expectSpawnExit(
+      runSh("git pull -q origin main", scratchRepo.tree),
+      0,
+      "scratch pull",
+    );
+
+    // The driven repo's own pull is refused: it would merge the base
+    // directly, outside base-sync.ts's prepared merge.
+    const drivenPull = runSh("git pull origin main", driven.tree);
+    expectSpawnExit(drivenPull, 2, "driven pull");
+    expect(drivenPull.stderr).toContain("refusing direct git pull");
+  });
+
+  it("reports a signal-killed forwarded command as 128+signal, not exit 1", () => {
+    const root = scratch("pass-shim-signal-");
+    const { tree } = initRepo(root, "driven");
+    const bin = join(root, "signal-bin");
+    mkdirSync(bin, { recursive: true });
+    // A git stand-in that dies by signal; the `merge` argument routes the
+    // invocation through the module (not the fast path) without being a
+    // refused subcommand, so the guard forwards it to this binary.
+    writeExecutable(join(bin, "git"), "#!/bin/sh\nkill -TERM $$\n");
+
+    const installed = installPassGuardShims(
+      cleanEnv({
+        PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        [PASS_GUARD_ENV]: "1",
+      }),
+      tree,
+    );
+    cleanups.push(installed.cleanup);
+    const passEnv = installed.env as Record<string, string>;
+    const r = spawnSync("sh", ["-c", "git commit -m merge"], {
+      cwd: root,
+      env: passEnv,
+      encoding: "utf8",
+    });
+    expectSpawnExit({ ...r, exitCode: r.status }, 143, "128+SIGTERM");
+  });
+
+  it("warns and degrades to an unshimmed environment when installation fails", () => {
+    const root = scratch("pass-shim-degrade-");
+    const { tree } = initRepo(root, "driven");
+    const shimModule = pathToFileURL(
+      join(import.meta.dir, "../drive-pass-shim.ts"),
+    ).href;
+    const probe = `
+const m = await import(${JSON.stringify(shimModule)});
+process.env.JIG_DRIVE_PASS_GUARD = "1";
+const r = m.installPassGuardShims(process.env, ${JSON.stringify(tree)});
+console.log("shimDir=" + r.shimDir);
+`;
+    const r = spawnSync(process.execPath, ["-e", probe], {
+      cwd: root,
+      env: {
+        ...withoutLeakyGitEnv(process.env),
+        TMPDIR: join(root, "missing"),
+      },
+      encoding: "utf8",
+    });
+    expectSpawnExit({ ...r, exitCode: r.status }, 0, "degrade probe");
+    expect(r.stdout).toContain("shimDir=null");
+    expect(r.stderr).toContain("drive pass guard:");
+    expect(r.stderr).toContain("installing the PATH shims failed");
   });
 });

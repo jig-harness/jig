@@ -547,3 +547,42 @@ test("refusalForArgv enforces the same git and forge rules on direct invocations
   ).toBeNull();
   expect(refusalForArgv(["git", "push", "origin", "HEAD"], {})).toBeNull();
 });
+
+test("refusalForArgv refuses git pull, inline git aliases, and hub's git-forwarded subcommands", () => {
+  expect(refusalForArgv(["git", "pull"], pass)).toContain(
+    "refusing direct git pull",
+  );
+  expect(
+    refusalForArgv(["git", "-C", "/tmp/tree", "pull", "origin", "main"], pass),
+  ).toContain("refusing direct git pull");
+  expect(refusalForArgv(["git", "pull", "--rebase"], pass)).toContain(
+    "refusing direct git pull",
+  );
+  expect(refusalForArgv(["git", "-c", "alias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["git", "config", "alias.m", "merge"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(
+    refusalForArgv(["git", "--config-env", "alias.p=ENV", "p"], pass),
+  ).toContain("refusing a git alias.* configuration");
+  // `hub` forwards unknown subcommands to git, so the git rules apply to it.
+  expect(refusalForArgv(["hub", "push", "origin", "HEAD"], pass)).toContain(
+    "refusing direct git push",
+  );
+  expect(refusalForArgv(["hub", "merge", "main"], pass)).toContain(
+    "refusing direct git merge",
+  );
+  expect(refusalForArgv(["hub", "pull", "origin", "main"], pass)).toContain(
+    "refusing direct git pull",
+  );
+  expect(refusalForArgv(["hub", "-C", "/tmp/tree", "push"], pass)).toContain(
+    "refusing direct git push",
+  );
+  // The escape hatch and safe calls are unchanged.
+  expect(refusalForArgv(["git", "merge", "--abort"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "status"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "config", "user.name"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "pull"], {})).toBeNull();
+});

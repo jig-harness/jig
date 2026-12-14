@@ -1100,6 +1100,8 @@ stops a model. A team that runs passes unattended should know which:
   person's own session is unaffected. First, the driver's pass marker
   scopes the pre-tool hook to unattended passes: the hook refuses direct
   Git pushes, direct Git merges (other than `--abort` and `--quit`),
+  direct `git pull` (it fetches and merges), git invocations carrying an
+  `alias.*` configuration, `hub`-forwarded pushes, merges and pulls,
   pull-request merge commands, shell scripts built by expansion or read
   from standard input, unreadable `gh api` GraphQL queries and write
   endpoints, and non-object JSON hook payloads for Claude Code and for
@@ -1113,13 +1115,20 @@ stops a model. A team that runs passes unattended should know which:
   allowing isolated scratch-repository test operations. The guarded push
   (`skills/drive-pr/scripts/guarded-push.ts`) owns its own Git subprocess
   (stripping the shim directory for that push) and arms the mailbox's
-  `hold-push` recheck; `base-sync.ts` and `start-merge.ts` strip the shim
-  directory for their own authorized local base merge.
+  `hold-push` recheck; `start-merge.ts` strips the shim directory for its
+  own authorized local base merge, and `base-sync.ts` reaches that same
+  stripped merge through `prepared-merge.ts`.
   **Accepted risks:** a pass still runs as the same operating-system user
   with the host's forge and Git credentials, so an unrestricted pass that
   bypasses `PATH` (invoking an executable by absolute path, rewriting
   `PATH`, or sending HTTP or Git requests directly with another client)
-  still holds the account's access outside both layers; on native Windows,
+  still holds the account's access outside both layers; command aliases
+  pre-arranged in Git or forge configuration (`alias.*` in a gitconfig
+  file, `gh alias set`) and shell functions or wrappers defined outside
+  the pass resolve to commands whose names never appear in the arguments,
+  so both layers refuse the literal subcommands and the inline alias
+  definitions they can read and treat pre-arranged aliases like every
+  other same-user escape; on native Windows,
   passes outside the Claude Code and Codex pre-tool hook rely on pass
   instructions because batch `.cmd` shims cannot forward multiline
   arguments safely. Revisit these boundaries only when a pass runs under a

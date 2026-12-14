@@ -428,17 +428,21 @@ may be expanded.
 
 On POSIX hosts, the driver also prepends a per-pass `PATH` shim directory
 for `git`, `gh`, `glab` and `hub` around every spawned pass. Those shims
-enforce the same Git and forge refusal rules for OpenCode passes, custom
-pass commands, Codex passes whose hook is not loaded, and commands invoked
-from script files inside a pass, while still allowing isolated
-scratch-repository operations during tests. The guarded push updates the
-pull request's head branch after checking its target and the push hold, and
-`base-sync.ts` and `start-merge.ts` still synchronize the local branch with
-its base. Commands from a person's own session are outside both layers.
+enforce the same Git and forge refusal rules — direct pushes, direct
+merges (other than `--abort` and `--quit`), `git pull` (it fetches and
+merges), inline `alias.*` definitions, and `hub`'s git-forwarded push,
+merge and pull — for OpenCode passes, custom pass commands, Codex passes
+whose hook is not loaded, and commands invoked from script files inside a
+pass, while still allowing isolated scratch-repository operations during
+tests. The guarded push updates the pull request's head branch after
+checking its target and the push hold, and the local base merge
+(`base-sync.ts` through `start-merge.ts`) still runs its own authorized
+`git merge`. Commands from a person's own session are outside both layers.
 Claude Code uses the plugin hook; Codex loads the registered hook according
 to its [hook trust settings](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass).
 Same-user bypasses outside `PATH` (absolute executable paths, modifying
-`PATH`, or direct HTTP/Git clients using the account's credential) and
+`PATH`, direct HTTP/Git clients using the account's credential), command
+aliases pre-arranged in gitconfig files or forge CLI configuration, and
 native Windows passes outside the Claude Code and Codex pre-tool hook are
 recorded as accepted risks in the
 [mechanism map](../../MECHANISMS.md#where-the-boundary-rests-on-instructions).
