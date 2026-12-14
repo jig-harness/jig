@@ -81,7 +81,7 @@ function statusOf(row: QuarantineRow | null, now: number): QuarantineStatus {
 
 /**
  * Whether the hub is in its quarantine at `now`, during which it grants no
- * new claim (and no owner lease): the one window every grant reads.
+ * new claim: the one window every grant the hub makes reads.
  */
 export async function quarantineStatus(
   storage: Pick<StoragePort, "run">,
@@ -385,7 +385,10 @@ export type ReplayOutcome =
  * incarnation, at the replayed attempt and with no end; and only where no
  * other host was granted the target since (`restoreClaim`'s condition).
  * A pickup's tracker claim names no host the world view can attribute, so a
- * replayed pickup is refused: a host's word alone restores nothing.
+ * replayed pickup is refused: a host's word alone restores nothing. The
+ * world view is read before the restore: a forge claim that gains its end
+ * between the two leaves a restored claim its own host ends, never a grant
+ * to another host, since the restore's condition alone decides that.
  */
 export async function replay(
   storage: Storage,

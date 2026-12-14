@@ -428,7 +428,8 @@ and answers 503 `quarantine` with `until` and `retryMs`. Every other call
 keeps working, and so do `check`, `renew`, `end` and a replay, so hosts
 that held claims before the restore have restored them by the time the
 quarantine ends. A restart on the same database keeps the quarantine it
-recorded and starts no other.
+recorded and starts no other; the first start after an upgrade from a
+release without claims records one too.
 
 ## Enrolling a dispatcher
 
