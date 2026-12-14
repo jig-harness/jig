@@ -13,11 +13,14 @@
  * once per tick.
  */
 import { applyDelegatedMerge } from "./tick-merge.ts";
-import { standingWeightsKeys } from "./failure-notices.ts";
+import { type TierReader, tierReader } from "./pickup-tier.ts";
+import { standingHostNoticeKeys } from "./failure-notices.ts";
 import { serialUndecided } from "./serial-pickups.ts";
 import type { Contention } from "./contention.ts";
 import { passTimeoutSeconds } from "../../skills/drive-pr/scripts/lib/driver/settings.ts";
 import { hostCodexOptIn, lastAccount, slotTable } from "./accounts.ts";
+import { readRotationCursors } from "./account-cursor.ts";
+import { stateDb } from "./state.ts";
 import { driversOf, type HostDrivers } from "./host-drivers.ts";
 import {
   type ApplyState,
@@ -40,7 +43,13 @@ import { applySteward } from "./actions/steward.ts";
 import { applyStewardRecords } from "./steward-apply.ts";
 import { stewardRedriveAllowed } from "./steward-redrive.ts";
 import { applySteers, retireSteers } from "./actions/steer.ts";
-import { adoptionOf, ownAuthors, trustedBot } from "./adopt.ts";
+import {
+  type Adoption,
+  adoptionOf,
+  assignedToServed,
+  ownAuthors,
+  trustedBot,
+} from "./adopt.ts";
 import { type LaunchGroup, launchStageOrder } from "./apply-order.ts";
 import { readOutcomes } from "./followup-outcomes.ts";
 import { holderActions } from "./holder-notices.ts";
@@ -60,7 +69,7 @@ import {
   hasCommand,
   type LabelConfig,
 } from "./labels.ts";
-import { nextTickIndex } from "../receipts.ts";
+import { nextTickIndex, stateRoot } from "../receipts.ts";
 import { pickupArms, pickupAsked, type PickupArms } from "./pickup-arms.ts";
 import type { ReadRecord } from "./launches.ts";
 import type {
@@ -88,6 +97,7 @@ import { stationContextOf } from "./line-station.ts";
 import { releaseStationOn, settleReleaseHandoff } from "./release-handoff.ts";
 import { settleStationAnswers } from "./station-answers.ts";
 import { stationPorts } from "./station-ports.ts";
+import { readTerminalWaivers, waivedFor } from "./followup-waivers.ts";
 import type { ActionBook } from "./failures.ts";
 import type {
   ApplyStage,
@@ -98,6 +108,8 @@ import type {
   RepoTarget,
 } from "./types.ts";
 import { currentMs } from "../../shared/time.ts";
+import { redriveAllowanceOf } from "./redrive-config.ts";
+import { tagPrefixOf } from "./release-needs.ts";
 
 /**
  * The apply state of a tick run with `--apply` and a machine file; why it was
@@ -142,9 +154,11 @@ export function applyState(
       undefined,
       weights,
       driversOf(drivers),
+      machine.wallBackoffMs,
     ),
     weights,
     last: lastAccount(records),
+    rotationCursors: readRotationCursors(stateDb()),
     passDeadlineSec: passTimeoutSeconds(),
     codexOptIn: hostCodexOptIn(),
     ...(drivers === undefined ? {} : { drivers }),
@@ -193,6 +207,14 @@ export async function actObserved(
   // Every launch for this repository is checked against its own allow list, as its default branch holds it.
   apply.allowedProviders ??= new Map();
   apply.allowedProviders.set(repo.slug, section.allowedProviders ?? null);
+  // A drive's conflict handoff applies only while a conflict re-drive can follow it.
+  apply.conflictRedrives ??= new Map();
+  apply.conflictRedrives.set(
+    repo.slug,
+    redriveAllowanceOf(section, context.options.machine).conflict,
+  );
+  apply.conflictClaims ??= new Map();
+  apply.conflictClaims.set(repo.slug, { claims, host: ctx.host });
   // A steward resume can launch a pickup before the ordinary pickup stage, so
   // it meets the same unreadable-serialization boundary; its other records
   // (follow-ups, needs, facets, causes, re-arms) do not launch pickups.
@@ -239,7 +261,12 @@ export async function actObserved(
         }),
     );
   const inputs: ApplyInputs = {
-    hostStanding: standingWeightsKeys(context.weights, context.options.machine),
+    hostStanding: standingHostNoticeKeys(
+      context.weights,
+      context.options.machine,
+      context.nowMs,
+      apply.root ?? stateRoot(),
+    ),
     forge,
     repo,
     runtime: context.runtime,
@@ -259,6 +286,12 @@ export async function actObserved(
     unplaced: withheldFromReplay(afterWait(context, observation.serialized)),
     book,
     values: opened.values,
+    tiers: tierReader({
+      values: opened.values,
+      root: repo.path,
+      defaultBranch: repo.defaultBranch,
+      catalog: observation.overlap?.catalog ?? null,
+    }),
     stewardRedrive: opened.owner && opened.stages.has("steward"),
     about: aboutTargets(
       repo.slug,
@@ -278,9 +311,11 @@ export async function actObserved(
           shared: ctx,
           login: forge.login,
           tracker: observation.tracked.tracker,
+          trackerView: observation.tracked.view,
           issueRepository: observation.tracked.issueRepository,
           bound: tickBound(context),
           rerunBound: () => rerunBound(context),
+          tagPrefix: tagPrefixOf(opened.values),
           links: lineInput?.links,
           sessions: () => readSessions(context.runtime, repo, observation.join),
         }),
@@ -360,6 +395,8 @@ interface ApplyInputs {
   book: ActionBook | null;
   /** The repository's configuration as the tick read it. */
   values: Record<string, unknown>;
+  /** The pickup tier derivation, over the default-branch catalog observe read. */
+  tiers: TierReader;
   stewardRedrive: boolean;
   /** A target's title and link as this tick's reads gave them (`aboutTargets`). */
   about: (target: string) => { title: string | null; url: string | null };
@@ -396,13 +433,15 @@ async function withThreads(
   return ok({ ...pr, unresolvedThreads: threads.value });
 }
 
-/** Whether the pickup or a person's label asks for a drive. */
+/** Whether the pickup, a served assignment or a person's label asks for a drive. */
 function asksForDrive(
   pickupArms: PickupArms,
   labels: LabelConfig | null,
+  adoption: Adoption | null,
   pr: ListedPr,
 ): boolean {
   if (pickupAsked(pickupArms, pr)) return true;
+  if (assignedToServed(pr, adoption, labels) !== null) return true;
   return (
     labels !== null &&
     (hasCommand(labels, pr.labels, "drive") ||
@@ -514,6 +553,8 @@ async function applyStages(
           await applyPickups(apply, repo, report, {
             admit: inputs.admitPickups,
             section,
+            values: inputs.values,
+            tiers: inputs.tiers,
             tracker,
             keys,
             branchPattern: join.branchPattern,
@@ -561,7 +602,8 @@ async function applyStages(
     [
       "followup",
       async () => {
-        if (enabled.has("followup"))
+        if (enabled.has("followup")) {
+          const waivers = readTerminalWaivers(repo.slug, apply.root);
           await applyFollowups(apply, repo, report, {
             section,
             values: inputs.values,
@@ -570,6 +612,7 @@ async function applyStages(
             sessions: fresh,
             shared: inputs.shared,
             ...closeTabsOf(runtime, apply),
+            waived: (pr: number) => waivedFor(waivers, pr),
             ...(labels === null
               ? {}
               : {
@@ -587,6 +630,7 @@ async function applyStages(
                   },
                 }),
           });
+        }
       },
     ],
   ];
@@ -659,7 +703,7 @@ async function freshDriveReading(
     ownAuthors(adoption, login),
     // A same-repository trusted bot is adopted while healthy, so its launch
     // does not wait on the trouble count, as adoption and idleness read it.
-    asksForDrive(inputs.pickupArms, labels, listed) ||
+    asksForDrive(inputs.pickupArms, labels, adoption, listed) ||
       (listed.isCrossRepository === false &&
         trustedBot(listed.author, adoption)),
   );

@@ -70,6 +70,8 @@ export interface GeneratedEntry {
   command: string;
   /** Exits non-zero when the outputs are stale. */
   check: string;
+  /** Runs concurrently with other checks that declare it; absent, alone. */
+  parallel?: boolean;
   notes?: string;
 }
 
@@ -307,7 +309,14 @@ const listOf =
 // M2's inventory entry, with the wording of M2's own runner, plus what the
 // resolver relies on: an output is one literal file (a hand edit to it must
 // resolve back to its area), and a source glob compiles.
-const GENERATED_FIELDS = ["outputs", "source", "command", "check", "notes"];
+const GENERATED_FIELDS = [
+  "outputs",
+  "source",
+  "command",
+  "check",
+  "parallel",
+  "notes",
+];
 
 /** One generated entry's problems; `at` names it. */
 function generatedEntryProblems(
@@ -335,6 +344,8 @@ function generatedEntryProblems(
   for (const field of ["command", "check"])
     if (!isFilled(entry[field]))
       problems.push(`${at}.${field}: must be a command`);
+  if (entry.parallel !== undefined && typeof entry.parallel !== "boolean")
+    problems.push(`${at}.parallel: must be true or false`);
   if (entry.notes !== undefined && !isText(entry.notes))
     problems.push(`${at}.notes: not text`);
   return problems;

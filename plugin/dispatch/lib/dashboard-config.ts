@@ -4,6 +4,8 @@
  * tokenless front forwards under, the front's own address, the private
  * Unix socket the dashboard also listens on, and who may act through it.
  */
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { FRONT_RULES, shownFront } from "./dashboard-front.ts";
@@ -30,7 +32,20 @@ const DASHBOARD_KEYS = [
   "front",
   "socket",
   "acts",
+  "hub",
 ];
+
+/** Where a hub-sourced dashboard reads `/feed` (`dashboard.hub`). */
+export interface DashboardHub {
+  /** Unix socket path of the hub's feed listener (`socket`). */
+  socket?: string;
+  /** Feed URL (`https://.../feed` or loopback `http://127.0.0.1:.../feed`). */
+  url?: string;
+  /** Path to the file holding `x-jig-front-secret` for a loopback `url`. */
+  secretFile?: string;
+  /** Default viewer identity for loopback requests when no front header is present. */
+  viewer?: string;
+}
 
 /** The tailnet logins the act route on the private socket answers (`dashboard.acts`). */
 export interface DashboardActs {
@@ -179,7 +194,121 @@ function dashboardActs(
   });
 }
 
-/** The dashboard's address, token rule, front host names, front address, private socket and act logins. */
+function expandPath(raw: string): string {
+  return raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
+}
+
+function parseOptionalViewer(
+  given: Record<string, unknown>,
+): Checked<string | undefined> {
+  if (given.viewer === undefined || given.viewer === null) return ok(undefined);
+  const v = text(given.viewer, "dashboard.hub.viewer");
+  return v.ok ? ok(v.value.trim().toLowerCase()) : v;
+}
+
+function parseHubSocket(
+  given: Record<string, unknown>,
+  viewer: string | undefined,
+): Checked<DashboardHub> {
+  if (given.secret_file !== undefined && given.secret_file !== null)
+    return invalid(
+      "dashboard.hub.secret_file goes with dashboard.hub.url, not socket",
+    );
+  const sock = text(given.socket, "dashboard.hub.socket");
+  if (!sock.ok) return sock;
+  const expanded = expandPath(sock.value);
+  const problem = socketPathProblem(expanded);
+  if (problem !== null) return invalid(`dashboard.hub.socket ${problem}`);
+  return ok({
+    socket: expanded,
+    ...(viewer === undefined ? {} : { viewer }),
+  });
+}
+
+function validateHubUrl(raw: string): Checked<URL> {
+  if (raw.includes("?") || raw.includes("#"))
+    return invalid(
+      "dashboard.hub.url must not carry credentials, query parameters or a fragment",
+    );
+  if (!URL.canParse(raw))
+    return invalid("dashboard.hub.url must be an absolute URL");
+  const parsed = new URL(raw);
+  if (parsed.username || parsed.password || parsed.search || parsed.hash)
+    return invalid(
+      "dashboard.hub.url must not carry credentials, query parameters or a fragment",
+    );
+  if (parsed.protocol === "https:") return ok(parsed);
+  if (parsed.protocol !== "http:")
+    return invalid("dashboard.hub.url must use https (or loopback http)");
+  const port = parsed.port === "" ? 80 : Number(parsed.port);
+  if (!isLoopback({ host: parsed.hostname.replace(/^\[|\]$/g, ""), port }))
+    return invalid(
+      "dashboard.hub.url allows plain http only on a loopback address; use https over a private network",
+    );
+  return ok(parsed);
+}
+
+function parseHubUrl(
+  given: Record<string, unknown>,
+  viewer: string | undefined,
+): Checked<DashboardHub> {
+  const rawUrl = text(given.url, "dashboard.hub.url");
+  if (!rawUrl.ok) return rawUrl;
+  const parsed = validateHubUrl(rawUrl.value);
+  if (!parsed.ok) return parsed;
+  let secretFile: string | undefined;
+  if (given.secret_file !== undefined && given.secret_file !== null) {
+    const sf = text(given.secret_file, "dashboard.hub.secret_file");
+    if (!sf.ok) return sf;
+    secretFile = expandPath(sf.value);
+  }
+  return ok({
+    url: parsed.value.href,
+    ...(secretFile === undefined ? {} : { secretFile }),
+    ...(viewer === undefined ? {} : { viewer }),
+  });
+}
+
+/**
+ * The hub feed source (`dashboard.hub`): either `socket` (the hub's feed Unix
+ * socket) or `url` (`https:` or loopback `http:`), with optional `secret_file`
+ * (for a loopback port) and `viewer` (for loopback requests without a front).
+ */
+function dashboardHub(
+  value: unknown,
+  acts: DashboardActs | null,
+  requireToken: boolean,
+): Checked<DashboardHub | null> {
+  const given = isMapping(value) ? value.hub : undefined;
+  if (given === undefined || given === null) return ok(null);
+  if (!isMapping(given))
+    return invalid("dashboard.hub must be a mapping with socket or url");
+  const known = only(
+    given,
+    ["socket", "url", "secret_file", "viewer"],
+    "dashboard.hub",
+  );
+  if (!known.ok) return known;
+  if (acts !== null)
+    return invalid(
+      "dashboard.acts cannot be combined with dashboard.hub: a hub dashboard stays read-only on the server",
+    );
+  const hasSocket = given.socket !== undefined && given.socket !== null;
+  const hasUrl = given.url !== undefined && given.url !== null;
+  if (hasSocket === hasUrl)
+    return invalid("dashboard.hub needs exactly one of socket or url");
+  const viewer = parseOptionalViewer(given);
+  if (!viewer.ok) return viewer;
+  if (viewer.value !== undefined && !requireToken)
+    return invalid(
+      "dashboard.hub.viewer requires dashboard.require_token: true; use dashboard.socket for per-viewer front access",
+    );
+  return hasSocket
+    ? parseHubSocket(given, viewer.value)
+    : parseHubUrl(given, viewer.value);
+}
+
+/** The dashboard's address, token rule, front host names, front address, private socket, act logins and optional hub source. */
 export function dashboardSettings(
   value: unknown,
 ): Checked<
@@ -191,6 +320,7 @@ export function dashboardSettings(
     | "dashboardFront"
     | "dashboardSocket"
     | "dashboardActs"
+    | "dashboardHub"
   >
 > {
   const listen = dashboard(value);
@@ -209,6 +339,8 @@ export function dashboardSettings(
   if (!front.ok) return front;
   const acts = dashboardActs(value, socket.value, front.value);
   if (!acts.ok) return acts;
+  const hub = dashboardHub(value, acts.value, requireToken.value);
+  if (!hub.ok) return hub;
   return ok({
     dashboardListen: listen.value,
     dashboardRequireToken: requireToken.value,
@@ -216,5 +348,6 @@ export function dashboardSettings(
     dashboardFront: front.value,
     dashboardSocket: socket.value,
     dashboardActs: acts.value,
+    ...(hub.value === null ? {} : { dashboardHub: hub.value }),
   });
 }

@@ -1,3 +1,4 @@
+import { HostStamp } from "./host-stamp.tsx";
 import { ItemTitle, RepoLink } from "./pr.tsx";
 import { LinkedDetail, WorkLead } from "./work.tsx";
 /**
@@ -62,6 +63,7 @@ const columns = helper.columns([
           links={row.original.links}
         />
         <RepoLink repo={row.original.repo} url={row.original.url} />
+        <HostStamp host={row.original.host} />
         <StageChip
           stage={row.original.stage}
           title={stageMeaning(row.original.stage)}

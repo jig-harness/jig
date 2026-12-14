@@ -42,11 +42,11 @@ import type {
   DispatchSection,
 } from "../types.ts";
 import { admittedVendor, codexLaunchFields } from "../accounts.ts";
+import { loadKindOf } from "./load-kind.ts";
 import {
   accountBlock,
   admitAccount,
   type ApplyState,
-  loadKindOf,
   outOfTime,
   replay,
   replayable,
@@ -310,7 +310,7 @@ async function relaunchOne(
   const admitted = await admitAccount(
     state,
     repo.slug,
-    action,
+    { ...action, tier: source.tier ?? "complex" },
     source.passTimeoutSec ?? ctx.deadlineSec,
   );
   if ("outcome" in admitted) return admitted.outcome;

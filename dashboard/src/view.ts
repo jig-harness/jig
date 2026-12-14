@@ -152,6 +152,7 @@ function staleReading(
   if (nowMs <= read + line.intervalMs + line.longestTickMs) return [];
   const name = retainedSlug(repo) ?? repo.path;
   const lastRead = stamp(read, hostDay(nowMs, timeZone), timeZone);
+  const key = repo.host ? `${repo.host}:${repo.path}` : repo.path;
   const brief =
     repo.refused === null ? null : refusalLine(repo, read, timeZone);
   if (brief !== null && repo.refused !== null) {
@@ -161,12 +162,12 @@ function staleReading(
         read,
         refusal: repo.refusal?.failure === undefined ? undefined : repo.refusal,
         own: {
-          key: repo.path,
+          key,
           title: `${name}: ${brief}.`,
           body: `Its needs, queue and sessions below are as of the ${lastRead} tick, ${ago(read, nowMs)} ago.`,
           detail,
         },
-        entry: { key: repo.path, name, lastRead, detail },
+        entry: { key, name, lastRead, detail },
       },
     ];
   }
@@ -185,11 +186,11 @@ function staleReading(
       read,
       refusal: undefined,
       own: {
-        key: repo.path,
+        key,
         title: `${name} has not been read since ${lastRead}, ${ago(read, nowMs)} ago.`,
         body: `${why} Its needs, queue and sessions below are as of the ${lastRead} tick.`,
       },
-      entry: { key: repo.path, name, lastRead, detail: why },
+      entry: { key, name, lastRead, detail: why },
     },
   ];
 }
@@ -411,6 +412,7 @@ export interface SlotView {
   noLink: string | null;
   /** The work the line links it to; absent when the line does not say. */
   links?: LineLinks;
+  host?: string;
   stage: string;
   role: Role;
   fact: string;
@@ -618,6 +620,7 @@ export function slotView(
       ? []
       : [{ k: "workspace", v: s.workspace, copy: s.workspace }]),
   ];
+  const host = s.hostName ?? s.host;
   return {
     record: s.record,
     account: s.account,
@@ -630,6 +633,7 @@ export function slotView(
         ? noLinkText(s.repo, s.target, trackerOf(line, s.repo))
         : null,
     ...(s.links === undefined ? {} : { links: s.links }),
+    ...(host === undefined ? {} : { host }),
     stage: s.stage,
     role: roleFor(s, kind),
     fact: factOf(s, kind, clockNow, Date.parse(line.startedAt)),
@@ -658,6 +662,8 @@ export interface AccountView {
   weightText: string;
   /** The stages it serves, when the machine file narrows them; `null` when it serves every one. */
   stagesText: string | null;
+  /** The pickup complexity tiers it serves, when the machine file narrows them; `null` when it serves every one. */
+  tiersText: string | null;
   /** One entry per slot: whether it is held. */
   pips: boolean[];
   state: AccountState | null;
@@ -692,6 +698,7 @@ function usageText(
   clockNow: Clock,
 ): string | null {
   if (usage === undefined) return null;
+  if (usage.unread !== undefined) return `Usage unread: ${usage.unread}`;
   const { nowMs, timeZone } = clockNow;
   const today = hostDay(nowMs, timeZone);
   const read =
@@ -699,8 +706,18 @@ function usageText(
       ? "Usage windows not read yet"
       : `Usage read ${ago(parseMs(usage.readAt), nowMs)} ago: ${usage.windows
           .map((w) => {
+            const resetAt = parseMs(w.resetsAt);
+            if (w.percent === null || resetAt <= nowMs)
+              return `${w.name} reset, awaiting next read`;
             const spent = w.status === "rate-limited" || w.percent >= 100;
-            return `${w.name} ${w.percent}%${spent ? ", spent" : ""}, resets ${stamp(parseMs(w.resetsAt), today, timeZone)}`;
+            const stateTag = spent
+              ? ", spent"
+              : w.status === "reserved"
+                ? ", at reserve"
+                : "";
+            const reserveTag =
+              w.reserve === undefined ? "" : ` (reserve ${w.reserve}%)`;
+            return `${w.name} ${w.percent}%${stateTag}${reserveTag}, resets ${stamp(resetAt, today, timeZone)}`;
           })
           .join("; ")}`;
   return `${read}${usageFailureText(usage.failure, nowMs)}`;
@@ -752,6 +769,8 @@ export function accountView(a: LineAccount, clockNow: Clock): AccountView {
     weightText: accountWeightText(a, walled, atCap),
     stagesText:
       a.stages === undefined ? null : `serves only ${a.stages.join(", ")}`,
+    tiersText:
+      a.tiers === undefined ? null : `pickup tiers: ${a.tiers.join(", ")}`,
     pips: Array.from({ length: a.cap }, (_, i) => i < a.held),
     state,
     wall,
@@ -820,19 +839,22 @@ function trackerKeptNote(
   return `Its item cards and the needs about items are as of the ${stamp(read, hostDay(nowMs, timeZone), timeZone)} reading, ${ago(read, nowMs)} ago (${kept.reason}).`;
 }
 
-/** A repository's line in the fold: its stages, then what was refused, failed or noted, and what its kept tracker part is from. */
+/** A repository's line in the fold: its stages, then what was refused, failed or noted, what its kept tracker part is from, and what its delegated merge policy in shadow mode would have done. */
 export function repoRow(
   r: LineRepo,
   clockNow: Clock,
-): { slug: string; note: string; kept: string | null } {
+): { slug: string; note: string; kept: string | null; shadow: string[] } {
   const details = [
     ...(r.refused === null ? [] : [r.refused]),
-    ...r.failedReads.map((f) => f.detail),
+    ...r.failedReads.map((f) =>
+      f.shadow === true ? `shadow merge: ${f.detail}` : f.detail,
+    ),
     ...r.notes,
   ];
   return {
     slug: r.slug ?? retainedSlug(r) ?? r.path,
     note: [r.stages.join(", "), ...details].filter((x) => x !== "").join(". "),
     kept: trackerKeptNote(r, clockNow),
+    shadow: (r.shadowMerges ?? []).map((v) => v.detail),
   };
 }

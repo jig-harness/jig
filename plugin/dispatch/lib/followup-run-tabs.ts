@@ -56,12 +56,13 @@ export async function holdingAfterTabs(
   pr: number,
   close: CloseTabs | undefined,
   observed?: SessionsReport,
+  settled?: (w: Workspace) => boolean,
 ): Promise<HoldingAfterTabs> {
   const joined = (w: Workspace): boolean => w.prs.includes(pr);
   const first =
     observed === undefined
-      ? await holdingAgain(read, joined)
-      : { sessions: observed, held: holding(observed, joined) };
+      ? await holdingAgain(read, joined, settled)
+      : { sessions: observed, held: holding(observed, joined, settled) };
   const { sessions, held } = first;
   if (
     close === undefined ||
@@ -74,7 +75,7 @@ export async function holdingAfterTabs(
   let closed = 0;
   const lines: string[] = [];
   for (const w of sessions.workspaces.filter(
-    (w) => joined(w) && w.unverifiableTerminals > 0,
+    (w) => joined(w) && w.unverifiableTerminals > 0 && settled?.(w) !== true,
   )) {
     // A workspace joined to other pull requests too holds items that need
     // not be this pull request's pickup: only a workspace joined to this
@@ -94,7 +95,11 @@ export async function holdingAfterTabs(
     }
   }
   if (closed === 0) return { ...first, lines, reread: false };
-  return { ...(await holdingAgain(read, joined)), lines, reread: true };
+  return {
+    ...(await holdingAgain(read, joined, settled)),
+    lines,
+    reread: true,
+  };
 }
 
 /** What a fresh read that still holds the follow-up back found. */
@@ -109,6 +114,8 @@ function heldNow(held: Holding): string {
 export interface Release {
   /** Why the follow-up must stand down now (a hold label, a claim); `null` when nothing does. Read before any tab closes. */
   standsDown(pr: number): Promise<string | null>;
+  /** The workspaces of `pr` whose unreportable terminals a person waived; absent when none is. */
+  waived?(pr: number): ((w: Workspace) => boolean) | undefined;
   /** The need for the workspace a fresh read found holding the follow-up, built from that read. */
   need(launch: Action, workspace: string, reason: string): Action;
 }
@@ -137,7 +144,13 @@ export async function releaseHeldFollowups(
     if (late() !== null) return;
     const pr = Number(launch.target.replace(/\D/g, ""));
     if ((await release.standsDown(pr)) !== null) continue;
-    const after = await holdingAfterTabs(read, pr, close);
+    const after = await holdingAfterTabs(
+      read,
+      pr,
+      close,
+      undefined,
+      release.waived?.(pr),
+    );
     if (
       after.lines.length === 0 &&
       after.held.kind !== "free" &&

@@ -7,12 +7,17 @@ import type { CommentLike } from "../../skills/drive-pr/scripts/lib/answer-forms
 import { stateDirOfClone } from "../../skills/drive-pr/scripts/lib/state/store.ts";
 import type { Ledger } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import type { ThreadEntry } from "./answer.ts";
-import type { AskContext } from "./station.ts";
-import { answerFields, answerText, readParkThread } from "./park-reading.ts";
+
+import {
+  answerFields,
+  answerText,
+  type ParkContext,
+  readParkThreads,
+} from "./park-reading.ts";
 
 /** Read only this host's kept file, then compare comment bodies by their retained hash. */
 export async function keptAnswerEntries(
-  ctx: AskContext,
+  ctx: ParkContext,
   pr: number,
   ledger: Ledger | null,
   listing: readonly unknown[] | null,
@@ -32,33 +37,30 @@ export async function keptAnswerEntries(
   if (kept.length === 0) return [];
   ctx.reading.note({ record: "kept-park-answers", read: true, local: true });
   const conversation = listing === null ? [] : conversationOf(listing);
-  const entries: ThreadEntry[] = [];
-  for (const verdict of kept) {
-    if (
-      ledger?.parked.some(
-        (p) => p.key.toLowerCase() === verdict.key.toLowerCase(),
-      )
+  const retained = kept.filter(
+    (v) => !ledger?.parked.some((p) => p.key === v.key),
+  );
+  const urls = new Set(conversation.map((c) => c.url));
+  const keys = retained
+    .filter(
+      (v) => v.kind === "thread" && v.answers.some((a) => !urls.has(a.url)),
     )
-      continue;
-    entries.push(...(await verdictEntries(ctx, verdict, conversation)));
-  }
-  return entries;
+    .map((v) => v.key);
+  const threads = await readParkThreads(ctx, pr, keys);
+  return retained.flatMap((verdict) =>
+    verdictEntries(ctx, verdict, [
+      ...conversation,
+      ...(threads.get(verdict.key)?.comments ?? []),
+    ]),
+  );
 }
 
-/** Read a missing source thread, then describe the retained choice beside any later edit. */
-async function verdictEntries(
-  ctx: AskContext,
+/** Describe the retained choice beside any later edit. */
+function verdictEntries(
+  ctx: ParkContext,
   verdict: PendingVerdict,
-  conversation: CommentLike[],
-): Promise<ThreadEntry[]> {
-  const missing = verdict.answers.some(
-    (a) => !conversation.some((c) => c.url === a.url),
-  );
-  const thread =
-    verdict.kind === "thread" && missing
-      ? await readParkThread(ctx, verdict.key)
-      : null;
-  const comments = [...conversation, ...(thread?.comments ?? [])];
+  comments: CommentLike[],
+): ThreadEntry[] {
   return verdict.answers.map((answer) => {
     const current = comments.find((c) => c.url !== "" && c.url === answer.url);
     const edited =

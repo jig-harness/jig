@@ -148,7 +148,12 @@ function stable(links: readonly Link[]): boolean {
  * environment lacks the pass token. The latter is the test the scan already
  * applies to every readable process, and what it starts inherits that
  * environment. A recorded ancestor of the driver could have adopted a pass
- * descendant, so reaching one first proves nothing. The links are re-read
+ * descendant, so reaching one first proves nothing. A different cgroup or a
+ * PID namespace below this scan's is not that proof either: a helper the
+ * pass starts can move itself or its child between cgroups and create a PID
+ * namespace for its own children, so neither identifies the pass, and a
+ * container's same-user process stays unknown without ancestry evidence.
+ * The links are re-read
  * at the end so a recycled PID or a reparent during the walk cannot supply
  * the proof.
  */

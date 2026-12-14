@@ -47,6 +47,7 @@
  * anything; 2 usage.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, basename, resolve } from "node:path";
 import { swallow } from "../../../shared/errors.ts";
@@ -112,7 +113,7 @@ function usage(message: string): never {
 
 /** Print a report as JSON or as its lines. */
 function print(json: boolean, report: unknown, lines: string[]): void {
-  console.log(json ? JSON.stringify(report, null, 2) : lines.join("\n"));
+  console.log(json ? formatJson(report) : lines.join("\n"));
 }
 
 /**

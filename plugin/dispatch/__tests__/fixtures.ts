@@ -43,7 +43,10 @@ import {
   ledgerFromState,
 } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { freshState } from "../../skills/drive-pr/scripts/lib/state/schema.ts";
-import { releaseTrackerAnswer } from "./fixtures/release-fake.ts";
+import {
+  issuesByNumber,
+  releaseTrackerAnswer,
+} from "./fixtures/release-fake.ts";
 import { orcaInstalledName } from "../../shared/orca.ts";
 import { currentIso } from "../../shared/time.ts";
 import { FAKE_CLAUDE } from "./claude-fake.ts";
@@ -265,7 +268,10 @@ export function world(): World {
   const bin = join(root, "bin");
   mkdirSync(home, { recursive: true });
   mkdirSync(bin, { recursive: true });
-  writeFakeProgram(join(bin, "gh"), WRAPPER(join(dir, "..", "bin", "gh")));
+  writeFakeProgram(
+    join(bin, "gh"),
+    WRAPPER(join((forge.env.PATH ?? "").split(delimiter)[0] ?? "", "gh")),
+  );
   writeFakeProgram(join(bin, "git"), GIT_SHIM(Bun.which("git") ?? "git"));
   writeFakeProgram(join(bin, orcaInstalledName()), FAKE_ORCA);
   writeFakeProgram(join(bin, "claude"), FAKE_CLAUDE);
@@ -323,7 +329,9 @@ export function world(): World {
         ? { repository: noFacetStores(query) }
         : op === "TrackerRepository"
           ? { repository: { id: "R_repo" } }
-          : answer(op, variables);
+          : op === "TrackerIssuesByNumber"
+            ? issuesByNumber(query, issues)
+            : answer(op, variables);
       return Response.json(
         data === undefined
           ? { errors: [{ message: `unhandled ${op}` }] }
@@ -461,6 +469,7 @@ export function world(): World {
     env,
     setIssues: (nodes) => {
       issues = nodes;
+      write("issues.json", nodes);
     },
     setIssuesAfter: (after, nodes) => {
       later = { after: listings + after, nodes };
@@ -469,7 +478,33 @@ export function world(): World {
     setAssigner: (number, login, permission) => {
       assigners.set(number, { login, permission });
     },
-    setPrs: (state, prs) => write(`prs-${state}.json`, prs),
+    setPrs: (state, prs) => {
+      if (state !== "merged") {
+        write(`prs-${state}.json`, prs);
+        return;
+      }
+      const head = Bun.spawnSync(
+        ["git", "-C", forge.repo, "rev-parse", "HEAD"],
+        {
+          env,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expectSpawnExit(head, 0);
+      const oid = head.stdout.toString().trim();
+      write(
+        `prs-${state}.json`,
+        prs.map((pr) =>
+          typeof pr === "object" &&
+          pr !== null &&
+          "headRefOid" in pr &&
+          pr.headRefOid === HEAD_SHA
+            ? { ...pr, headRefOid: oid }
+            : pr,
+        ),
+      );
+    },
     setComments: (pr, comments) => write(`comments-${pr}.json`, comments),
     failCall: (match, stderr) => {
       const file = join(dir, "forge-fails.json");

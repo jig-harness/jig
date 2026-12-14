@@ -15,10 +15,13 @@ function pausePath(): string {
   return join(jigHome(), "merge.pause");
 }
 
-export function pauseReason(): string | null {
+/** The host's stop: `read` is false when the stop file could not be read, which stops merges too. */
+export function hostStop(): { reason: string; read: boolean } | null {
   const local = readHostLocalFile(pausePath());
-  if (!local.ok) return local.failure.reason;
-  return local.value === null ? null : "host-local merge.pause is present";
+  if (!local.ok) return { reason: local.failure.reason, read: false };
+  return local.value === null
+    ? null
+    : { reason: "host-local merge.pause is present", read: true };
 }
 
 function writeMergePause(reason: string): { reason: string; stopped: boolean } {
@@ -115,7 +118,7 @@ export function recoverMergeVerification(
 ): { detail: string; action?: Action } | null {
   const pending = pendingMergeVerification();
   if (pending === null) return null;
-  if (pending.stopped && pauseReason() === null) {
+  if (pending.stopped && hostStop() === null) {
     releaseMergeVerification(pending);
     return null;
   }

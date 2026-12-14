@@ -9,13 +9,12 @@ import {
   fixRemote,
 } from "./settings.ts";
 
-import { run, tsArgv } from "./../proc.ts";
-
-import { driveStatus } from "./paths.ts";
+import { runDriveStatus } from "../run-drive-status.ts";
 
 import { measureUnpushed } from "./unpushed.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { driverRuntime } from "./runtime.ts";
+import { escalatedConflictNote } from "./conflict.ts";
 
 async function previewConflictingRound(
   status: Record<string, unknown>,
@@ -55,7 +54,11 @@ async function previewConflictingRound(
     // run a conflict-resolution pass" even though the real,
     // non-dry-run path takes the manual exit-9 stop instead.
     const conflictBudget = conflictRepairRounds();
-    if (base === "") {
+    if (context.escalateConflicts === true) {
+      // The live path prints the escalated note before it reads the base at
+      // all (`conflict.ts`), so an unreadable base must not hide it here.
+      console.error(`(dry-run) ${escalatedConflictNote(context.pr)}`);
+    } else if (base === "") {
       console.error(
         "(dry-run) PR is conflicting with nothing left to work, but the base ref could not be read",
       );
@@ -97,15 +100,15 @@ export async function readRoundStatus(
       : ["--inherited-head", context.inheritedHead];
   // Refresh the base branch policy before the gate evaluates the round.
   await announcePolicyBase(context.pr);
-  const statusRes = await run(
-    tsArgv(driveStatus, [
+  const statusRes = await runDriveStatus(
+    [
       context.pr,
       "--json",
       ...forward,
       ...probeFlags,
       ...backlogVerificationFlags(context),
       ...inherited,
-    ]),
+    ],
     { stderr: "inherit" },
   );
   const code = statusRes.code;

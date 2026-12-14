@@ -8,7 +8,12 @@ export function seedAcceptedLadder(
   key: string,
   pr = "999",
 ): void {
-  const state = readState(stateDir, pr) ?? freshState(Number(pr));
+  let state: unknown;
+  try {
+    state = readState(stateDir, pr) ?? freshState(Number(pr));
+  } catch {
+    return;
+  }
   if (!isUsableState(state, Number(pr))) return;
   const drive = driveDb(stateDir);
   const row = drive.db

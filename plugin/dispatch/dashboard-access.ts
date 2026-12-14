@@ -150,6 +150,8 @@ export function accessReport(
             config.dashboardRequireToken,
             config.dashboardAllowedHosts,
             config.dashboardSocket,
+            null,
+            config.dashboardHub ?? null,
           )));
   if (config?.dashboardFront != null)
     return frontReport(

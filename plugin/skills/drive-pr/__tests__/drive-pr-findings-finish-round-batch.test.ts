@@ -37,6 +37,7 @@ describe("finish-round.ts", () => {
       {
         author: "example-user-2",
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
         body: "**accepted** — fixed.",
       },
     ],
@@ -286,7 +287,9 @@ describe("finish-round.ts", () => {
           : "";
       expect(body).toContain(`<!-- drive-pr-addressed: ${key}${suffix} -->`);
     }
-    const sources = [{ body, authorAssociation: "OWNER" }];
+    const sources = [
+      { body, authorAssociation: "OWNER", authorRepositoryWriter: true },
+    ];
     expect(
       collectAddressed(sources, { reviewerPosition: () => "behind" }),
     ).toEqual(new Set(decisions.map(([key]) => key)));
@@ -298,7 +301,10 @@ describe("finish-round.ts", () => {
       ),
     ).toEqual(new Set(["fp-rejected", "fp-wont-fix", "fp-deferred"]));
     expect(
-      deferredReplies([{ body, association: "OWNER", url: commentUrl }], prUrl),
+      deferredReplies(
+        [{ body, association: "OWNER", trustedAuthor: true, url: commentUrl }],
+        prUrl,
+      ),
     ).toEqual([{ fingerprint: "fp-deferred", reply: commentUrl }]);
   });
 

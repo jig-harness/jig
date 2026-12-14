@@ -81,6 +81,12 @@ export interface TargetWrite {
    * on the pull request, whose text the hub keeps no copy of.
    */
   readonly moved?: readonly ChangeKind[];
+  /**
+   * Confirm this target with the enclosing authoritative read's timestamp
+   * even when it is not the read's primary target (for example an issue read
+   * whole by a repository's bulk GraphQL listing).
+   */
+  readonly confirmed?: boolean;
 }
 
 /** One delivery's body row, applied or not. */
@@ -179,17 +185,31 @@ export const takeDueRead = operation<
   { readonly target: string; readonly kind: TargetKind } | null
 >("takeDueRead", "change");
 
-/** Clears a completed mark, or postpones a timed-out read, preserving a newer mark. */
+/**
+ * Clears a completed mark, postpones a timed-out read by its next backoff,
+ * or defers a rate-limited one to the system's reset time, preserving a
+ * newer mark.
+ */
 export const completeDueRead = operation<
   {
     readonly target: string;
     readonly recoverAt: number;
     readonly retryFrom?: number;
+    /** Apply a rate-limit backoff even if a delivery marked this claim. */
+    readonly rateLimited?: boolean;
+    /** A `rate-limited` read's reset time, which it is next due at. */
+    readonly notBefore?: number;
   },
   { readonly completed: boolean }
 >("completeDueRead", "change");
 
 /** The reason a pull request is held in part, or false after a complete read. */
+/** Whether the last complete forge listing held a possibly active drive ledger. */
+export const DRIVE_ACTIVITY = "driveLedgerMayBeActive";
+export const DRIVE_ACTIVITY_ALL_AUTHORS = "driveLedgerAllAuthors";
+/** The newest conversation observation the drive activity assessment covers. */
+export const DRIVE_ACTIVITY_OBSERVED = "driveLedgerActivityObserved";
+
 export const PULL_READ_INCOMPLETE = "pullReadIncomplete";
 
 /** One target as the re-validation and the sweep list it. */
@@ -301,6 +321,11 @@ export interface HeldTarget {
   readonly copiedAt: number;
   /** When an authoritative read last confirmed it; null when none has. */
   readonly confirmedAt: number | null;
+  /**
+   * When it waits for a background read, from a pending mark, a claim or a
+   * deferral; absent when none is scheduled.
+   */
+  readonly readDueAt?: number;
   readonly facts: Readonly<Record<string, HeldFact>>;
 }
 
@@ -315,3 +340,83 @@ export const takeWorldRate = operation<
   { readonly key: string; readonly windowAt: number; readonly cap: number },
   { readonly taken: boolean }
 >("takeWorldRate", "change");
+
+/** The target that holds the teams the hub's Linear application sees. */
+export const LINEAR_TEAMS_TARGET = "linear-teams";
+
+/** The target that confirms a complete inventory of a team's queue rows. */
+export const rowsTarget = (team: string) => `rows:${team}`;
+
+/** The fact a Linear issue's queue row is kept under: the node, or null while the issue is not open. */
+export const ROW_FACT = "row";
+
+/** The fact on a team's rows target saying since when its rows lag a change too many rows carry to mark each (`markRowDependents`); the next complete rows inventory reads them. */
+export const ROWS_STALE = "rowsStale";
+
+/**
+ * Clears the queue row of every issue of team `scope` whose row a rows
+ * inventory begun at `before` did not read: one without a row, or whose row
+ * no read confirmed since `before`, that no read is owed. The cleared row
+ * keeps the newest version its issue was given, so it is current until a
+ * newer delivery. `cleared` names those whose row was a node, each of which
+ * bumps its issue's version with `state` (`bumped` counts them).
+ */
+export const clearUnseenRows = operation<
+  { readonly scope: string; readonly before: number; readonly now: number },
+  { readonly cleared: readonly string[]; readonly bumped: number }
+>("clearUnseenRows", "change");
+
+/**
+ * Marks to be read each Linear issue whose queue row names one of
+ * `embedded` (a related issue, its parent or its parent's parent, by key),
+ * and each issue whose key is one of `issues`, all but `except`; `marked`
+ * lists them. When more than `limit` would be marked (an epic with many
+ * children), none is: `over` names their teams, whose rows the next rows
+ * inventory reads instead.
+ */
+export const markRowDependents = operation<
+  {
+    readonly embedded: readonly string[];
+    readonly issues: readonly string[];
+    readonly except: string;
+    readonly now: number;
+    readonly limit: number;
+  },
+  { readonly marked: readonly string[]; readonly over: readonly string[] }
+>("markRowDependents", "change");
+
+/** What `readQueueRows` answers of one team's queue. */
+export interface QueueRows {
+  /** The rows of the open issues assigned to one of the assignees, in one of the states; at most `limit` plus one. */
+  readonly rows: readonly JsonValue[];
+  /**
+   * Whether an issue of the team is owed a read or holds a delivery newer
+   * than its row: the copy is behind the tracker there.
+   */
+  readonly behind: boolean;
+}
+
+/**
+ * Of the Linear issue keys `keys` (at most 500), those an issue of the
+ * directory holds, not departed, under that key, and those of them owed a
+ * read or holding a delivery newer than their row.
+ */
+export const readEmbeddedIssues = operation<
+  { readonly keys: readonly string[] },
+  { readonly held: readonly string[]; readonly owed: readonly string[] }
+>("readEmbeddedIssues", "read");
+
+/**
+ * The queue rows of team `scope` whose assignee is one of `assignees` (user
+ * ids) and whose state is one of `states` (names), with what says whether
+ * the copy is behind.
+ */
+export const readQueueRows = operation<
+  {
+    readonly scope: string;
+    readonly assignees: readonly string[];
+    readonly states: readonly string[];
+    readonly limit: number;
+  },
+  QueueRows
+>("readQueueRows", "read");

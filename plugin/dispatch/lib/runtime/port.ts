@@ -66,8 +66,12 @@ export interface JoinTargets {
   keys: IssueKeys | null;
   /** `pull_requests.branch_name`, the pattern an item's branch was made from. */
   branchPattern: string;
-  /** Each open pull request's head branch, which names it. */
-  pullRequests: ReadonlyArray<{ number: number; head: string }>;
+  /** A merged request's branch names it only with proof of its head commit. */
+  pullRequests: ReadonlyArray<{
+    number: number;
+    head: string;
+    merged?: { headOid?: string; mergeOid?: string };
+  }>;
 }
 
 export type SessionsReport =
@@ -200,8 +204,11 @@ export interface ItemTarget {
 export interface PullRequestTarget {
   pr: number;
   head: string;
-  /** A merged PR follow-up may recreate a deleted branch from the base. */
   purpose?: "followup";
+  /** The immutable head of the merged pull request. */
+  headOid?: string;
+  /** The result of merging, when the forge read provides it. */
+  mergeOid?: string;
   dispatched: Dispatched;
 }
 

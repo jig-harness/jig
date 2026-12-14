@@ -23,6 +23,12 @@ import { parseNewIssue, parsePatch, UsageError } from "../scripts/tracker.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import {
+  child,
+  children,
+  issueJson,
+  labels,
+} from "./fixtures/linear-issue-payload.ts";
+import {
   gitCleanEnv,
   linearApiStub,
   OVERLAY,
@@ -573,38 +579,6 @@ describe("catalog agent resolution", () => {
 
 const ISSUE_OP = "query TrackerIssue";
 const ISSUE_VARS = '{"id":"ENG-1"}';
-const labels = (...names: string[]) =>
-  JSON.stringify({
-    pageInfo: { hasNextPage: false },
-    nodes: names.map((name) => ({ name })),
-  });
-const issueJson = (over: Record<string, string> = {}) => {
-  const fields: Record<string, string> = {
-    id: '"uuid-1"',
-    identifier: '"ENG-1"',
-    title: '"t"',
-    description: "null",
-    url: '"https://tracker.example/ENG-1"',
-    updatedAt: '"2026-09-28T11:12:15.915Z"',
-    state: '{"name":"In Progress","type":"started"}',
-    labels: labels(),
-    priority: "0",
-    parent: "null",
-    children: '{"pageInfo":{"hasNextPage":false},"nodes":[]}',
-    assignee: "null",
-    project: "null",
-    ...over,
-  };
-  const body = Object.entries(fields)
-    .filter(([, v]) => v !== "")
-    .map(([k, v]) => `"${k}":${v}`)
-    .join(",");
-  return `{"data":{"issue":{${body}}}}`;
-};
-const children = (...nodes: string[]) =>
-  `{"pageInfo":{"hasNextPage":false},"nodes":[${nodes.join(",")}]}`;
-const child = (id: string, state: string, childLabels?: string) =>
-  `{"identifier":"${id}","title":"c","state":${state}${childLabels === undefined ? "" : `,"labels":${childLabels}`}}`;
 
 describe("get_issue.ts reads the issue through the tracker", () => {
   const dirs: string[] = [];
@@ -727,7 +701,7 @@ describe("get_issue.ts reads the issue through the tracker", () => {
     });
   });
 
-  it("keeps a child's labels in the { name } shape reconcile_parent_status.ts reads", () => {
+  it("keeps a child's labels in the { name } shape reconcile_parent_status.ts reads and deduplicates sub_issue_analysis to keys", () => {
     const r = run(
       issueJson({
         children: children(
@@ -739,10 +713,11 @@ describe("get_issue.ts reads the issue through the tracker", () => {
         ),
       }),
     );
+    expect((r.json.children as Array<{ labels: unknown }>)[0]?.labels).toEqual([
+      { name: "manual-ops" },
+    ]);
     const a = r.json.sub_issue_analysis as Record<string, unknown>;
-    expect(
-      (a.incomplete_issues as Array<{ labels: unknown }>)[0]?.labels,
-    ).toEqual([{ name: "manual-ops" }]);
+    expect([a.incomplete_issues, a.next_issue]).toEqual([["ENG-2"], "ENG-2"]);
   });
 
   it("treats canceled and duplicate children as terminal, not as blocking work", () => {
@@ -1003,12 +978,14 @@ describe("list_comments.ts", () => {
           createdAt: "2026-09-01T00:00:00.000Z",
           author: "maintainer",
           authorAssociation: "MEMBER",
+          trustedAuthor: true,
         },
         {
           body: "second",
           createdAt: "2026-09-02T00:00:00.000Z",
           author: "outsider",
           authorAssociation: "GUEST",
+          trustedAuthor: false,
         },
       ],
     });
@@ -1524,7 +1501,7 @@ describe("select_scout_finding.ts (CLI entrypoint)", () => {
   it("accepts its documented invocation with no positional argument", () => {
     const r = run(
       ["--current-hash", "abc1234"],
-      '[{"body":"## Scout Findings (abc1234)","createdAt":"2026-09-01T00:00:00.000Z","authorAssociation":"COLLABORATOR"}]',
+      '[{"body":"## Scout Findings (abc1234)","createdAt":"2026-09-01T00:00:00.000Z","authorAssociation":"COLLABORATOR","trustedAuthor":true}]',
     );
     expect({ status: r.status, stderr: r.stderr }).toEqual({
       status: 0,

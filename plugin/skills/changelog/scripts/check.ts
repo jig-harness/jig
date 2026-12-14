@@ -63,8 +63,11 @@ import {
   isReleasePullRequest,
 } from "./release-pr.ts";
 import {
+  fileAt,
+  GitReadError,
   isNoteFile,
   type NotesConfig,
+  readGit,
   readNotes,
   tryGit,
   workingTree,
@@ -155,7 +158,7 @@ function readBranch(
   return {
     changed: [...paths(diff), ...paths(untracked)],
     mergeBase,
-    atBase: (path) => tryGit(root, ["show", `${mergeBase}:${path}`]),
+    atBase: (path) => fileAt(root, mergeBase, path),
     now: workingTree(root),
   };
 }
@@ -398,6 +401,7 @@ function versionAtBase(options: CheckOptions, branch: Branch): string | null {
       tags: () => (tryGit(options.root, ["tag", "--list"]) ?? "").split("\n"),
     });
   } catch (error) {
+    if (error instanceof GitReadError) throw error;
     swallow(error, "the version at the base cannot be told");
     return null;
   }
@@ -417,7 +421,7 @@ function noticesAtBase(options: CheckOptions, base: string): string[] {
   ]);
   return paths(listing ?? "").flatMap((file) => {
     const text = isNoteFile(options.notes, file)
-      ? tryGit(options.root, ["show", `${base}:${file}`])
+      ? readGit(options.root, ["show", `${base}:${file}`])
       : null;
     return text !== null && parseNote(file, text, options.format).note?.lead
       ? [file]
@@ -695,9 +699,7 @@ export function checkBranch(
   const notices = proposalNotices(atBase, proposed);
   let resolved: ReturnType<typeof resolveConfig>;
   try {
-    resolved = resolveConfig(root, atBase, (path) =>
-      tryGit(root, ["show", `${base}:${path}`]),
-    );
+    resolved = resolveConfig(root, atBase, (path) => fileAt(root, base, path));
   } catch (error) {
     return notConfigured({
       findings: [
@@ -717,22 +719,33 @@ export function checkBranch(
       reproduced: reproduction.reproduced,
     };
   }
-  const result = checkNotes({
-    ...resolved,
-    releasePaths: atBase.releasePaths,
-    notePaths: atBase.notePaths,
-    authors: atBase.authors,
-    base,
-    consumerActions: atBase.consumerActions,
-    record: atBase.consumerActionsRecord,
-  });
-  return {
-    findings: [...findings, ...result.findings],
-    notices: [...notices, ...result.notices],
-    skipped: result.skipped,
-    configured: true,
-    reproduced: null,
-  };
+  try {
+    const result = checkNotes({
+      ...resolved,
+      releasePaths: atBase.releasePaths,
+      notePaths: atBase.notePaths,
+      authors: atBase.authors,
+      base,
+      consumerActions: atBase.consumerActions,
+      record: atBase.consumerActionsRecord,
+    });
+    return {
+      findings: [...findings, ...result.findings],
+      notices: [...notices, ...result.notices],
+      skipped: result.skipped,
+      configured: true,
+      reproduced: null,
+    };
+  } catch (error) {
+    if (!(error instanceof GitReadError)) throw error;
+    return {
+      findings: [...findings, error.message],
+      notices,
+      skipped: null,
+      configured: true,
+      reproduced: null,
+    };
+  }
 }
 
 /** Run the check and report it; the exit status for the command line. */

@@ -21,11 +21,11 @@
  * see.
  */
 
+import { categoryOf, severityOf } from "../summary-findings.ts";
 import {
-  categoryOf,
-  severityOf,
-  TRUSTED_ASSOCIATIONS,
-} from "../summary-findings.ts";
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+} from "../../../../shared/trusted-authors.ts";
 import { fail } from "./cli.ts";
 import { cachedRepoView } from "./gh-conditional.ts";
 import { sampleCodeScanningSeverity } from "./sample-code-scanning.ts";
@@ -474,7 +474,7 @@ query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){
           id isResolved isOutdated path line originalLine diffSide
           comments(first:100){
             pageInfo{ hasNextPage }
-            nodes{ url authorAssociation createdAt lastEditedAt author{ login __typename } body originalCommit{ oid } }
+            nodes{ url authorAssociation viewerDidAuthor createdAt lastEditedAt author{ login __typename } body originalCommit{ oid } }
           }
         }
       }
@@ -497,7 +497,7 @@ query($threadId:ID!,$endCursor:String){
     ... on PullRequestReviewThread {
       comments(first:100, after:$endCursor){
         pageInfo{ hasNextPage endCursor }
-        nodes{ url authorAssociation createdAt lastEditedAt author{ login __typename } body originalCommit{ oid } }
+        nodes{ url authorAssociation viewerDidAuthor createdAt lastEditedAt author{ login __typename } body originalCommit{ oid } }
       }
     }
   }
@@ -650,7 +650,7 @@ function settledFrom(
     body: string;
   } | null = null;
   for (const c of commentNodes) {
-    if (!TRUSTED_ASSOCIATIONS.has(String(c.authorAssociation ?? ""))) continue;
+    if (c.authorRepositoryWriter !== true) continue;
     const body = String(c.body ?? "");
     const q = qualifyingOutcome(body);
     if (q !== null) settled = { ...q, at: String(c.createdAt ?? ""), body };
@@ -951,6 +951,7 @@ export async function samplePr(
   }
 
   const threads: ThreadSample[] = [];
+  const trust = repositoryAuthorTrust(`${repo.owner}/${repo.name}`);
   for (const page of await graphqlPages(THREADS_QUERY, repo, pr)) {
     const node = pullRequestOf(page, pr);
     const nodes = ((node.reviewThreads as { nodes?: unknown[] } | undefined)
@@ -978,6 +979,13 @@ export async function samplePr(
           commentNodes = full;
           truncated = false;
         }
+      }
+      if (!truncated) {
+        commentNodes = await verifyGitHubComments(
+          commentNodes,
+          trust,
+          () => true,
+        );
       }
       const sampled = threadFrom(t, commentNodes, truncated, opts.asOf);
       if (opts.asOf === undefined)

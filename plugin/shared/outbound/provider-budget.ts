@@ -27,7 +27,8 @@
  * unavailable, which the cap refuses on.
  */
 import type { Database } from "bun:sqlite";
-import { swallow } from "../errors.ts";
+import { statSync } from "node:fs";
+import { errnoCode, swallow } from "../errors.ts";
 import { inTransaction, openDatabase, openReadOnly } from "../records/db.ts";
 import { currentLedgerPath } from "./ledger.ts";
 import { capDay } from "./provider-money.ts";
@@ -259,6 +260,30 @@ export function givePassBack(launch: string, path = currentLedgerPath()): void {
   });
 }
 
+/** Settle an open reservation whose process died before settling, keeping its reserved amount on that day only. */
+export function settleOpenReservation(
+  launch: string,
+  at: number,
+  path = currentLedgerPath(),
+): boolean {
+  try {
+    statSync(path);
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return true;
+    swallow(
+      error,
+      "provider budget ledger could not be inspected before settling",
+    );
+    return false;
+  }
+  return writing(path, "settle an abandoned reservation", (db) => {
+    db.query(
+      `UPDATE provider_pass SET source = 'unknown', ended_at = ?
+       WHERE launch = ? AND source = 'reserved'`,
+    ).run(at, launch);
+  });
+}
+
 /** What a pass's end replaces its reservation with. */
 export interface PassEnd {
   launch: string;
@@ -277,12 +302,15 @@ export function settlePass(
   end: PassEnd,
   fallback: Omit<Reservation, "at" | "zone">,
   path = currentLedgerPath(),
-): void {
-  writing(path, "record a pass's cost", (db) => {
+): boolean {
+  return writing(path, "record a pass's cost", (db) => {
     const day = capDay(end.at, end.zone);
     const known = db
-      .query("SELECT started_at FROM provider_pass WHERE launch = ?")
-      .get(end.launch) as { started_at: number } | null;
+      .query("SELECT started_at, ended_at FROM provider_pass WHERE launch = ?")
+      .get(end.launch) as {
+      started_at: number;
+      ended_at: number | null;
+    } | null;
     if (known === null)
       db.query(
         `INSERT INTO provider_pass
@@ -299,6 +327,10 @@ export function settlePass(
         Math.max(0, Math.round(fallback.reservedMicros)),
         end.at,
       );
+    // Settlement is retried after a wrapper crash. Preserve the first
+    // authoritative result rather than replacing it with a later, less
+    // complete transcript read (or moving its spend to another day).
+    else if (known.ended_at !== null) return;
     db.query(
       `UPDATE provider_pass SET day = ?, cost = ?, source = ?, model = ?,
          input_tokens = ?, output_tokens = ?, ended_at = ?

@@ -23,6 +23,24 @@ import { currentIso, parseMs } from "./time.ts";
 import { swallow } from "./errors.ts";
 import { isMapping } from "./config-layers.ts";
 
+/** The most slots a lock has, and so the slots an exclusive holder takes. */
+export const MAX_SLOTS = 64;
+
+/**
+ * Whether `candidate` names `lockName` itself (slot 0) or one of its numbered
+ * slots (`<lockName>-slot-1` through `<lockName>-slot-63`, without leading
+ * zeros).
+ */
+export function isLockSlotName(candidate: string, lockName: string): boolean {
+  if (candidate === lockName) return true;
+  const prefix = `${lockName}-slot-`;
+  if (!candidate.startsWith(prefix)) return false;
+  const suffix = candidate.slice(prefix.length);
+  if (!/^[1-9][0-9]*$/.test(suffix)) return false;
+  const slot = Number(suffix);
+  return slot >= 1 && slot < MAX_SLOTS;
+}
+
 /** The lock's root and name as `env` sets them for a run: `LOCK_ROOT`, else the temporary directory; `LOCK_NAME`, else `heavy`. */
 export function lockPlace(env: NodeJS.ProcessEnv = process.env): {
   root: string;

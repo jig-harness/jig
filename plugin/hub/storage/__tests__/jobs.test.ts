@@ -719,32 +719,14 @@ test("the process trimming listing seeks from one partition to the next, across 
       listings.push(query);
     return prepare(query);
   }) as typeof client.prepare;
-  const base = createStorage(sqlite.value.db, sqlite.value);
-  const visited: string[] = [];
-  const storage = Object.assign(Object.create(base), {
-    run: ((context, partition, op, input) => {
-      if (
-        op.name === "trimExpired" &&
-        (input as { table: string }).table === "world_rates" &&
-        partition !== DIRECTORY_PARTITION
-      )
-        visited.push(partition);
-      return base.run(context, partition, op, input);
-    }) as typeof base.run,
-  });
-  const ports = Object.assign(fakePorts(), { storage });
-  const { jobHandlers } = await import("../../process/jobs.ts");
-  const handler = jobHandlers(ports, sqlite.value).get(TRIM_JOB);
-  if (handler === undefined) throw new Error("missing process trimming job");
-  const context: UnitContext = {
-    unit: "trim",
-    signal: new AbortController().signal,
-    deadlineAt: Number.MAX_SAFE_INTEGER,
-  };
-  expect(await handler(context, { job: TRIM_JOB, dueAt: 0 })).toEqual(
-    ok(undefined),
-  );
-  expect(visited).toEqual(expected);
+  const { listTrimmingPartitions } = await import("../../process/jobs.ts");
+  const first = listTrimmingPartitions(sqlite.value, "");
+  if (!first.ok) throw new Error(first.failure.reason);
+  const after = first.value.at(-1);
+  if (after === undefined) throw new Error("the first partition page is empty");
+  const second = listTrimmingPartitions(sqlite.value, after);
+  if (!second.ok) throw new Error(second.failure.reason);
+  expect([...first.value, ...second.value]).toEqual(expected);
   const [listing] = listings;
   if (listing === undefined) throw new Error("no partition listing was seen");
   const plan = client

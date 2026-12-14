@@ -35,6 +35,8 @@ import { lockNames, readLease, readState, writeState } from "./state-rows.ts";
 
 const SCRIPTS = join(import.meta.dir, "..", "scripts");
 const DRIVE_STATE = join(SCRIPTS, "drive-state.ts");
+const STORE = join(SCRIPTS, "lib", "state", "store.ts");
+const CLI = join(import.meta.dir, "..", "..", "..", "shared", "cli.ts");
 const ASSERT_POST = join(SCRIPTS, "assert-post-allowed.ts");
 const MAILBOX = join(SCRIPTS, "mailbox.ts");
 const HEAD_A = "a".repeat(40);
@@ -150,6 +152,52 @@ describe("a drive killed inside its locked section", () => {
     expect(Date.now() - started).toBeLessThan(9_000);
     expect(next.stderr.toString()).toContain("broke a stale lock drive-pr-999");
     expect(readState(dir, "999")?.rounds).toBe(2);
+    expect(lockNames(dir)).toEqual([]);
+  });
+});
+
+describe("an in-process state mutation that outlives its deadline", () => {
+  it("cannot write the stalled mutation after the caller resumes", async () => {
+    const dir = stateDir();
+    expectSpawnExit(run(dir, ["bump-round", "999", "--head", HEAD_A]), 0);
+    expect(readState(dir, "999")?.rounds).toBe(1);
+    // The child opens the real store and calls it in-process: the call returns
+    // at its 50 ms bound while the lock's test stall still holds the mutation
+    // open. A fixed observation window inside the child then proves the write
+    // never lands behind the timed-out caller.
+    const script = `
+const { openStore } = await import(${JSON.stringify(STORE)});
+const { runCliInProcess } = await import(${JSON.stringify(CLI)});
+const store = await openStore("999");
+const timed = await runCliInProcess(async () => {
+  await store.update((state) => ({ ...state, rounds: 99 }));
+  return 0;
+}, { timeoutSec: 0.05 });
+const deadline = Date.now() + 2_500;
+let rounds = 1;
+while (Date.now() < deadline) {
+  rounds = JSON.parse(store.stored() ?? "{}").rounds ?? rounds;
+  if (rounds !== 1) break;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
+console.log(JSON.stringify({ code: timed.code, timedOut: timed.timedOut, rounds }));
+`;
+    const child = Bun.spawnSync([process.execPath, "-e", script], {
+      env: env(dir, { DRIVE_PR_UPDATE_TEST_DELAY: "1.5" }),
+      cwd: process.cwd(),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(child, 0);
+    const observed = JSON.parse(child.stdout.toString().trim()) as {
+      code: number;
+      timedOut: boolean;
+      rounds: number;
+    };
+    expect(observed.timedOut).toBe(true);
+    expect(observed.code).toBe(124);
+    expect(observed.rounds).toBe(1);
+    expect(readState(dir, "999")?.rounds).toBe(1);
     expect(lockNames(dir)).toEqual([]);
   });
 });

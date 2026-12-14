@@ -550,6 +550,7 @@ describe("from get_issue.ts to the type", () => {
           title: "fix: crash",
           description: null,
           url: null,
+          archivedAt: null,
           state: { name: "Todo", type: "unstarted" },
           labels: conn([]),
           priority: 0,

@@ -20,7 +20,10 @@ export function readLocalWeights(
   try {
     const value = load(readFileSync(path, "utf8"));
     const unknown = isMapping(value)
-      ? Object.keys(value).find((key) => key !== "accounts" && key !== "lanes")
+      ? Object.keys(value).find(
+          (key) =>
+            key !== "accounts" && key !== "lanes" && key !== "repositories",
+        )
       : undefined;
     return {
       path,

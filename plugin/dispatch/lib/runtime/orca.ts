@@ -3,7 +3,9 @@
  * find the Orca repository a checkout is, and `orca worktree ps --json` for
  * its workspaces and their agents. A workspace is joined to a pull request
  * by the pull request Orca links to it or by its branch being the pull
- * request's head, and to an item by the issue Orca links to it or by its
+ * request's head. For a merged request, a branch match also needs its
+ * head commit in the checkout's history. A workspace is joined to an item
+ * by the issue Orca links to it or by its
  * branch carrying the item's key in the repository's branch form. Both
  * listings are host-wide: `sessionsOnce` reads each at most once for a
  * tick's observe phases and answers every repository from them. A
@@ -49,7 +51,7 @@ import {
   orcaFailure,
   orcaResult,
 } from "../../../shared/orca.ts";
-import { branchTargets } from "./branch-targets.ts";
+import { branchTargets, verifiedLinks } from "./branch-targets.ts";
 import { isRecord } from "../../../shared/guards.ts";
 import { run } from "../../../shared/proc.ts";
 import type { RepoTarget } from "../types.ts";
@@ -98,7 +100,7 @@ const ORCA_BINDING: Binding = {
 const ORCA_TIMEOUT_SEC = 60;
 
 /** The most rows one listing asks for; a cut page is an unknown. */
-const ROW_LIMIT = 2000;
+export const ROW_LIMIT = 2000;
 
 async function orca(
   args: string[],
@@ -187,23 +189,30 @@ function linked(row: Record<string, unknown>, join: JoinTargets) {
   return { prs, items };
 }
 
-function joins(
+async function joins(
   row: Record<string, unknown>,
   branch: string,
   join: JoinTargets,
+  signal?: AbortSignal,
 ) {
   const links = linked(row, join);
-  const named = branchTargets(branch, join);
+  const path = text(row.path);
+  const named = await branchTargets(branch, join, path, signal);
+  const kept = await verifiedLinks(links.prs, join, path, signal);
+  const reasons = [named.unverifiableReason, kept.unverifiableReason].filter(
+    (r): r is string => r !== undefined,
+  );
   return {
-    prs: [...new Set([...links.prs, ...named.prs])].sort((a, b) => a - b),
+    prs: [...new Set([...kept.prs, ...named.prs])].sort((a, b) => a - b),
     items: [...new Set([...links.items, ...named.items])].sort((a, b) =>
       a.localeCompare(b),
     ),
+    ...(reasons.length === 0 ? {} : { unverifiableReason: reasons.join("; ") }),
   };
 }
 
 /** The agents of a row; `null` when the row does not carry a readable list, an agent without a state (or with a blank one) included. */
-function agents(row: Record<string, unknown>): AgentSession[] | null {
+export function agents(row: Record<string, unknown>): AgentSession[] | null {
   if (
     !Array.isArray(row.agents) ||
     !row.agents.every(
@@ -234,7 +243,7 @@ function hostGap(ps: Record<string, unknown>): string | null {
 }
 
 /** Why a listing cannot be read as whole; `null` when it can. */
-function partial(ps: Record<string, unknown>): string | null {
+export function partial(ps: Record<string, unknown>): string | null {
   if (!Array.isArray(ps.worktrees))
     return "orca worktree ps did not return a worktrees list";
   if (typeof ps.truncated !== "boolean")
@@ -264,25 +273,33 @@ function branchOf(row: Record<string, unknown>): string {
 }
 
 /** The terminals whose agents Orca cannot report; `null` when the row does not say. */
-function terminalCount(row: Record<string, unknown>): number | null {
+export function terminalCount(row: Record<string, unknown>): number | null {
   const n = row.unverifiableTerminalCount;
   return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 /** One `worktree ps` row as a workspace; a row it cannot read whole is an unknown. */
-function workspaceOf(
+async function workspaceOf(
   row: Record<string, unknown>,
   join: JoinTargets,
-): Workspace {
+  signal?: AbortSignal,
+): Promise<Workspace> {
   const branch = branchOf(row);
   const listed = agents(row);
+  const targets = await joins(row, branch, join, signal);
   return {
     id: String(row.worktreeId ?? row.path ?? ""),
     path: text(row.path),
     branch,
-    ...joins(row, branch, join),
+    prs: targets.prs,
+    items: targets.items,
     agents: listed ?? [],
-    unverifiableTerminals: unverifiable(row, listed),
+    unverifiableTerminals:
+      unverifiable(row, listed) +
+      (targets.unverifiableReason === undefined ? 0 : 1),
+    ...(targets.unverifiableReason === undefined
+      ? {}
+      : { unverifiableReason: targets.unverifiableReason }),
     comment: text(row.comment),
     unread: typeof row.unread === "boolean" ? row.unread : null,
     name: text(row.displayName),
@@ -391,7 +408,15 @@ async function sessionsFrom(
   const rows = all
     .filter(isRecord)
     .filter((w) => ids.includes(w.repoId as string) && w.isArchived !== true);
-  const workspaces = rows.map((row) => workspaceOf(row, join));
+  const workspaces = await Promise.all(
+    rows.map((row) => workspaceOf(row, join, signal)),
+  );
+  if (signal?.aborted)
+    return {
+      ok: false,
+      source,
+      reason: "the workspace ancestry read was stopped",
+    };
   return { ok: true, source, workspaces };
 }
 

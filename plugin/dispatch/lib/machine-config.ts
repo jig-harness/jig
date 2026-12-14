@@ -24,6 +24,8 @@
  *     identity: me@example.com
  *     max_per_account: 2
  *     # stages: [pickup, followup] # the launching stages it serves; every one when left out
+ *     # tiers: [simple, standard]  # the pickup complexity tiers it serves; every one when left out
+ *     # escalate_repairs: false    # hand conflict and CI-repair re-drives to a non-escalating account (true for a provider account)
  *   - name: router           # a provider account: provider-account.ts has every key
  *     kind: provider
  *     harness: claude-code
@@ -73,6 +75,8 @@
  *   enforce: false          # pickups start in the ranking's order: priorities-config.ts
  * progress_review:
  *   enabled: false          # the progress review trial: progress-review-config.ts
+ * workers:
+ *   max_concurrency: 4      # host-wide worker slot cap: workers-config.ts
  * ```
  *
  * An unknown key anywhere is refused, so a misspelt dial never reads as its
@@ -86,13 +90,13 @@ import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
 import { load } from "../../shared/yaml.ts";
-import { type DashboardActs, dashboardSettings } from "./dashboard-config.ts";
 import {
-  DEFAULT_STARTUP_THRESHOLD,
-  FAILURE_DEFAULTS,
-  type FailureGrouping,
-  type FailureSettings,
-} from "./failures.ts";
+  type DashboardActs,
+  type DashboardHub,
+  dashboardSettings,
+} from "./dashboard-config.ts";
+import { FAILURE_DEFAULTS, type FailureSettings } from "./failures.ts";
+import { parseFailures } from "./failures-config.ts";
 import type { Listen } from "./listen.ts";
 import { type LoadSettings, loadSettings } from "./load-config.ts";
 import {
@@ -117,7 +121,7 @@ import {
   servedPeople,
 } from "./serve-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
-import { duration } from "./duration.ts";
+import { duration, optionalDuration } from "./duration.ts";
 import {
   type ProbeIntervals,
   type ProbeService,
@@ -135,17 +139,19 @@ import {
   path,
 } from "./machine-values.ts";
 import { machineAccounts } from "./machine-accounts.ts";
-import { mergeMachineLocal } from "./machine-local.ts";
+import { readMachineLocal } from "./machine-local.ts";
 import {
   type CredentialSettings,
   credentialSettings,
   type ProviderAccount,
 } from "./provider-account.ts";
+import type { AccountReserve } from "./account-reserve.ts";
 import {
   type MachineStage,
   machineStages,
   type ServedStage,
 } from "./account-stages.ts";
+import type { Tier } from "./account-tiers.ts";
 import {
   type PrioritiesSettings,
   prioritiesSettings,
@@ -159,6 +165,7 @@ import {
   processSettings,
   type ProcessSettings,
 } from "./runtime/process-environment.ts";
+import { type WorkersSettings, workersSettings } from "./workers-config.ts";
 
 export { duration };
 
@@ -185,6 +192,16 @@ export interface MachineAccount {
   maxPerAccountSource?: string;
   /** The launching stages it serves (`account-stages.ts`); absent, every one. */
   stages?: ServedStage[];
+  /** The pickup complexity tiers it serves (`account-tiers.ts`); absent, every one. */
+  tiers?: Tier[];
+  /** The pass deadline in seconds for this account's drive and follow-up passes (`accounts[].pass_timeout`); absent, the global pass deadline. */
+  passTimeoutSec?: number;
+  /** Whether it hands repair re-drives to an account that does not (`account-escalation.ts`); absent, true for a provider account and false for a subscription account. */
+  escalateRepairs?: boolean;
+  /** Outside consumers that share this account (`accounts[].outside_consumers`); absent when unshared. */
+  outsideConsumers?: string[];
+  /** Reserved free share (percent) per usage window (`accounts[].reserve`); absent when none. */
+  reserve?: AccountReserve;
   /** A provider account's fields (`kind: provider`); absent for a subscription account, whose vendor is its provider. */
   provider?: ProviderAccount;
 }
@@ -219,6 +236,10 @@ export interface MachineConfig {
   path: string;
   /** Local overrides by setting path, with the file each came from. */
   localSources?: Record<string, string>;
+  /** Effective overrides in the machine file's units and spelling. */
+  localValues?: Record<string, unknown>;
+  /** Why the local file or its fallback snapshot needs attention. */
+  localProblem?: string;
   /** The hub identity this host enrolled with, pinned by its public-key fingerprint. */
   hub?: MachineHub;
   /** People authorized by this host, never by a repository overlay. */
@@ -260,6 +281,8 @@ export interface MachineConfig {
   dashboardSocket: string | null;
   /** The tailnet logins the act route on the private socket answers (`dashboard.acts`); `null`, and no act route, unless the file names them, which needs `socket` and `front`. */
   dashboardActs: DashboardActs | null;
+  /** Optional hub feed source (`dashboard.hub`); when set, the dashboard reads every enrolled host through the hub's `/feed`. */
+  dashboardHub?: DashboardHub | null;
   /** Where the records another host reads are shared (`records.shared`). */
   sharedRecords: SharedMedium;
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */
@@ -292,6 +315,8 @@ export interface MachineConfig {
   credentials?: CredentialSettings;
   /** What the open detaches beyond an idle holder without asking (`detach_idle_holders`, `rescue_unpushed`): `holder-config.ts`. */
   holders?: HolderPolicy;
+  /** Host worker pool defaults and role-to-account bindings (`workers`, `workers-config.ts`). */
+  workers?: WorkersSettings;
 }
 
 const DEFAULTS = {
@@ -345,15 +370,9 @@ const TOP_KEYS = [
   "credential_timeout",
   "credential_env",
   "provider_hosts",
+  "provider_profiles",
+  "workers",
   ...HOLDER_KEYS,
-];
-const FAILURES_KEYS = [
-  "backoff",
-  "backoff_max",
-  "notify_after",
-  "rerun_died",
-  "startup_threshold",
-  "group",
 ];
 const RECORDS_KEYS = ["shared"];
 const REPOSITORY_KEYS = ["path", "stages", "followup_since", "owner"];
@@ -369,16 +388,6 @@ export function machineConfigPath(
   env: Record<string, string | undefined> = process.env,
 ): string {
   return join(jigHome(env), "dispatch.yaml");
-}
-
-function optionalDuration(
-  value: unknown,
-  where: string,
-  fallback: number,
-): Checked<number> {
-  return value === undefined || value === null
-    ? ok(fallback)
-    : duration(value, where);
 }
 
 /** A share of a budget: more than 0, at most 1. */
@@ -594,9 +603,11 @@ function parseMachineHub(value: unknown): Checked<MachineHub | undefined> {
 }
 
 /** The host's credential settings and the accounts validated against them. */
-function accountSettings(
-  top: Record<string, unknown>,
-): Checked<{ accounts: MachineAccount[]; credentials: CredentialSettings }> {
+function accountSettings(top: Record<string, unknown>): Checked<{
+  accounts: MachineAccount[];
+  credentials: CredentialSettings;
+  workers?: WorkersSettings;
+}> {
   const credentials = credentialSettings(top);
   if (!credentials.ok) return credentials;
   const accounts = machineAccounts(
@@ -605,7 +616,13 @@ function accountSettings(
     DEFAULTS.maxPerAccount,
   );
   if (!accounts.ok) return accounts;
-  return ok({ accounts: accounts.value, credentials: credentials.value });
+  const workers = workersSettings(top.workers, accounts.value);
+  if (!workers.ok) return workers;
+  return ok({
+    accounts: accounts.value,
+    credentials: credentials.value,
+    ...(workers.value === undefined ? {} : { workers: workers.value }),
+  });
 }
 
 /** Host policies beyond limits and surfaces: load, steward, priorities, tracker, re-drives and holders. */
@@ -797,7 +814,7 @@ function surfaces(
     | "localLoop"
   >
 > {
-  const failureSettings = failures(top.failures);
+  const failureSettings = parseFailures(top.failures);
   if (!failureSettings.ok) return failureSettings;
   const dash = dashboardSettings(top.dashboard);
   if (!dash.ok) return dash;
@@ -834,62 +851,6 @@ function records(value: unknown): Checked<SharedMedium> {
   return ok(shared as SharedMedium);
 }
 
-/** The `failures` settings, each defaulted; a longest wait shorter than the first is refused. */
-function failures(value: unknown): Checked<FailureSettings> {
-  if (value === undefined || value === null) return ok({ ...FAILURE_DEFAULTS });
-  if (!isMapping(value)) return invalid("failures must be a mapping");
-  const known = only(value, FAILURES_KEYS, "failures");
-  if (!known.ok) return known;
-  const backoffMs = optionalDuration(
-    value.backoff,
-    "failures.backoff",
-    FAILURE_DEFAULTS.backoffMs,
-  );
-  if (!backoffMs.ok) return backoffMs;
-  const backoffMaxMs = optionalDuration(
-    value.backoff_max,
-    "failures.backoff_max",
-    FAILURE_DEFAULTS.backoffMaxMs,
-  );
-  if (!backoffMaxMs.ok) return backoffMaxMs;
-  const notifyAfter = count(
-    value.notify_after,
-    "failures.notify_after",
-    FAILURE_DEFAULTS.notifyAfter,
-  );
-  if (!notifyAfter.ok) return notifyAfter;
-  const startupThreshold = count(
-    value.startup_threshold,
-    "failures.startup_threshold",
-    DEFAULT_STARTUP_THRESHOLD,
-  );
-  if (!startupThreshold.ok) return startupThreshold;
-  const rerunDied = value.rerun_died ?? FAILURE_DEFAULTS.rerunDied;
-  // A run again never earns another, so the bound is one or none.
-  if (rerunDied !== 0 && rerunDied !== 1)
-    return invalid("failures.rerun_died must be 0 or 1");
-  if (backoffMaxMs.value < backoffMs.value)
-    return invalid("failures.backoff_max must be at least failures.backoff");
-  const group = failureGrouping(value.group);
-  if (!group.ok) return group;
-  return ok({
-    backoffMs: backoffMs.value,
-    backoffMaxMs: backoffMaxMs.value,
-    notifyAfter: notifyAfter.value,
-    rerunDied,
-    startupThreshold: startupThreshold.value,
-    group: group.value,
-  });
-}
-
-/** `failures.group`: `cause` when absent. */
-function failureGrouping(value: unknown): Checked<FailureGrouping> {
-  if (value === undefined || value === null) return ok("cause");
-  return value === "cause" || value === "scope"
-    ? ok(value)
-    : invalid(`failures.group must be cause or scope: ${String(value)}`);
-}
-
 /** The machine file's `failures` settings, the defaults where it has none. */
 export function failureSettings(
   config: Pick<MachineConfig, "failures"> | null | undefined,
@@ -922,22 +883,11 @@ export function readMachineConfig(
   // otherwise invalid shared machine file acceptable.
   const baseConfig = parseMachineConfig(decoded.value, file);
   if (!baseConfig.ok) return invalid(`${file}: ${baseConfig.failure.reason}`);
-  const merged = mergeMachineLocal(decoded.value, file);
-  if (!merged.ok) return merged;
-  const config = parseMachineConfig(merged.value.values, file);
-  if (!config.ok) return invalid(`${file}: ${config.failure.reason}`);
-  const sources = merged.value.sources;
-  const accounts = config.value.accounts.map((account) => {
-    const source = sources[`accounts.${account.name}.max_per_account`];
-    return source === undefined
-      ? account
-      : { ...account, maxPerAccountSource: source };
-  });
-  return ok({
-    ...config.value,
-    accounts,
-    ...(Object.keys(sources).length ? { localSources: sources } : {}),
-  });
+  return ok(
+    readMachineLocal(decoded.value, baseConfig.value, file, (values) =>
+      parseMachineConfig(values, file),
+    ),
+  );
 }
 
 function readMachineYaml(

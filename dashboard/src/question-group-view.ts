@@ -29,6 +29,7 @@ export interface GroupMember {
   /** The card the target is when it is not in a group. */
   rowKey: string;
   repo: string;
+  host?: string | undefined;
   target: string;
   title: string | null;
   url: string | null;
@@ -88,6 +89,7 @@ function memberOf(need: LineNeed, view: NeedView): GroupMember {
   return {
     rowKey: view.rowKey,
     repo: view.repo,
+    host: view.host,
     target: view.target,
     title: view.title,
     url: view.url,

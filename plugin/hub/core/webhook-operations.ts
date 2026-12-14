@@ -1,7 +1,7 @@
 /**
  * The storage operations of webhook intake
  * ([design/control-plane.md § The world view: events first, reconciled](../../../design/control-plane.md#the-world-view-events-first-reconciled)):
- * the per-second rate slot, the admission of one delivery, the
+ * the rate slot of a delivery, the admission of one delivery, the
  * directory's index of admitted forge delivery ids the redrive reads, and
  * the mark of how far back the redrive last read. Each is declared here
  * by its name, its kind, its input and its result; the storage
@@ -14,12 +14,22 @@ import { operation } from "./storage.ts";
 export type WebhookSource = "github" | "linear";
 
 /**
- * Takes one of `source`'s `cap` slots for the second starting at
- * `secondAt`: one statement that counts the delivery only while the
- * second's count is below the cap. `taken` says whether it was counted.
+ * Takes one of `source`'s slots for the second starting at `secondAt`: one
+ * statement that counts the delivery only while both limits hold, the
+ * second's count below `burst` and the count of every run of
+ * `windowSeconds` seconds that includes this one below `windowCap`, later
+ * seconds already counted included, so the order deliveries are counted
+ * in cannot take a window past its cap. A delivery that is not taken is
+ * not counted. `taken` says whether it was.
  */
 export const takeWebhookSlot = operation<
-  { source: string; secondAt: number; cap: number },
+  {
+    source: string;
+    secondAt: number;
+    burst: number;
+    windowSeconds: number;
+    windowCap: number;
+  },
   { taken: boolean }
 >("takeWebhookSlot", "change");
 

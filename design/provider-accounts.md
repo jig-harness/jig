@@ -33,18 +33,31 @@ so is the hardening of a provider account's launch: the routing table and
 its namespace, stream redaction of a stage's output, removal of the
 original transcripts, the withheld names read once per launch and one
 resolution of the credential per launch. Provider accounts are admitted
-for the harness and provider pairs the routing table names
-(`plugin/dispatch/lib/provider-environment.ts`); any other pair is reported
-as configured and not admitted. The spend
+for the built-in harness and provider pairs the routing table names
+(`plugin/dispatch/lib/provider-environment.ts`) and for the compatible
+provider profiles whose launch runs through Jig's per-launch
+redirect-refusing loopback forwarder (`anthropic-messages` on `claude-code`
+and `openai-responses` on `codex`); a profile whose harness has no
+redirect-guarded request path stays held, and any other pair is reported as
+configured and not admitted. The spend
 cap's admission, each pass's cost on the budget record and the ledger, and
 the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`,
 `provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`),
 and so is the read of an OpenCode Go account's [usage windows](#usage-windows)
 before each launch (`plugin/dispatch/lib/usage-windows.ts`,
-`plugin/shared/outbound/opencode-go-usage.ts`).
-The rest is not built yet: the allow list's reach over the measurement's replays
-and the repository need when no allowed account exists, redirect
-refusal (see [the routing environment](#the-routing-environment)) and a
+`plugin/shared/outbound/opencode-go-usage.ts`). Every dispatched pass, on a
+subscription account and a provider account alike, also gets one
+pass-usage row at its end (`plugin/dispatch/lib/pass-usage.ts`): its
+uncached, cache-written and cache-read input and its output, the share of
+them its subagents used, by role, where the harness files their
+transcripts apart, its stage, account, harness, model, duration and how it
+ended. A subscription pass's row carries no cost and takes no reservation,
+so a report can price its tokens from a rate card; usage that could not be
+read is kept as unavailable or partial, never as zero.
+The rest is not built yet: the allow list's reach over the measurement's replays,
+redirect refusal for Codex's built-in `openai` WebSocket route and for a
+built-in Claude Code account whose `settings.json` overrides `ANTHROPIC_BASE_URL`
+(see [the routing environment](#the-routing-environment)), and a
 minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass
 over it raises no need; Codex's provider refusals inside a drive's pass are
@@ -59,7 +72,10 @@ and estimates unpriced usage when configured model rates cover it. When
 usage may be incomplete or some usage cannot be priced, the ledger marks
 the total unknown and retains any known amount. The budget keeps the
 reservation alongside that amount. A drive's OpenCode passes do not apply
-the `routing.models` row.
+the `routing.models` row. A Claude Code or Codex pass that more than one
+model ran is priced model by model from the configured rates, and its cost is
+unknown when one of them has none. Each of a launch's cost writes is keyed by
+the launch, so a failed one is tried again without counting the pass twice.
 
 ## How it works
 
@@ -90,13 +106,14 @@ unknown key in the file is.
 | `kind` | `provider` | required for this kind | |
 | `harness` | a registered harness (`claude-code`, `codex`, `opencode`) | required | The agent harness the account's passes run in |
 | `provider` | lowercase name, `^[a-z][a-z0-9-]*$` | required | The provider the account bills, spelled as a repository's allow list spells it (`openrouter`, `gemini`, `anthropic`) |
-| `base_url` | an `https://` URL | the harness's own default, allowed only for `anthropic` on `claude-code` and `openai` on `codex`; otherwise required, and always on `opencode`, whose launch is [pinned](#the-provider-pin) to it | Where the harness sends its requests. A non-HTTPS URL is refused, except a loopback address. The path carries no percent escape and no credential-shaped value, so a URL whose path does is refused. The host must be one the provider's profile names, or be named in the machine file's `provider_hosts` for that provider. Refusing a redirect to another host is deferred ([the routing environment](#the-routing-environment)). A loopback or private-network address is admitted only when the machine file names it for the account |
+| `base_url` | an `https://` URL | the harness's own default, allowed only for `anthropic` on `claude-code` and `openai` on `codex`; otherwise required, and always on `opencode`, whose launch is [pinned](#the-provider-pin) to it | Where the harness sends its requests. A non-HTTPS URL is refused, except a loopback address. The path carries no percent escape and no credential-shaped value, so a URL whose path does is refused. The host must be one the provider's profile names, or be named in the machine file's `provider_hosts` for that provider. Guarded launches (`claude-code`, `opencode`, and Codex `openai-responses` profiles) route requests through an ephemeral per-launch loopback forwarder that refuses redirects to hosts outside the allowed list ([the routing environment](#the-routing-environment)); any compatible profile whose harness lacks that request path stays held out of admission. A loopback or private-network address is admitted only when the machine file names it for the account |
 | `credential` | a [credential reference](#the-credential-reference) | required | Never the credential itself |
 | `billing` | `pay-per-token` or `flat-rate` | `pay-per-token` | A `flat-rate` plan has no `spend_cap`: its own usage windows bound it, through the account's wall and `max_per_account` |
 | `spend_cap.daily` | decimal US dollars, as a string | required for `pay-per-token` | The day's [spend cap](#the-spend-cap) |
 | `spend_cap.per_run` | decimal US dollars, as a string | none | The ceiling of one pass |
 | `spend_cap.timezone` | a time zone name such as `Europe/Amsterdam` | `UTC` | Where the day starts |
 | `model` | string | none | Optional model for dispatched passes. For OpenCode, use `<provider>/<model>` with an optional `#<variant>`, matching the account’s provider. |
+| `context_window` | positive integer | none | Optional context window in tokens for the required `model`, for harnesses with a context-window override (`claude-code`). It is exported as `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (with `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` when `model` carries `[1m]` and the window is under 1,000,000) so gateway model IDs compact at their real window. A pass selecting a different model is refused. Ambient host values are stripped from every launch. |
 | `models` | list of `{id, price}` | none: any model the harness accepts | The models the account may run. Planned: a launch whose route names a model outside a given list is refused with that reason; today a pass on another model is priced only by its own entry and otherwise counts at its reservation. Where the provider reports no cost, `price.input` and `price.output` give what each costs in dollars per million tokens |
 | `config_dir` | absolute path | `~/.local/state/jig/harness/<name>` | The directory the harness runs with: its own state, and none of the host's configuration of that harness |
 | `max_per_account` | whole number | 2 | Slots, as today |
@@ -214,10 +231,26 @@ setting without showing its value.
 | `opencode` | `opencode-go` | `OPENCODE_API_KEY` | none | the provider pin |
 | `opencode` | `openrouter` | `OPENROUTER_API_KEY` | none | the provider pin |
 
-A pair the table lacks (`gemini` on `claude-code`, `openrouter` on `codex`)
-loads and is reported as configured and not admitted, naming the pair; a
-launch never reaches one. A new pair is a new row, with the test that proves
-its harness authenticates that way.
+Machine-file [provider profiles](../plugin/CONFIGURATION.md#compatible-provider-profiles)
+extend this table for compatible endpoints. A profile binds a new provider
+name to one protocol, one harness credential variable, and a list of pinned
+hosts. Claude Code uses `anthropic-messages` with the same bearer route as
+OpenRouter. Codex uses `openai-responses` with a dedicated Responses adapter in the account directory and
+`OPENAI_API_KEY` as its credential variable. For example, OpenScale exposes Messages at
+`https://api.openscale.so/anthropic` and Responses at
+`https://api.openscale.so/v1`. Every profile account names its base URL
+explicitly and goes through the existing URL checks. The repository's
+allow list matches the profile name. The launch record carries the protocol and allowed hosts
+so the wrapper can check them against the machine configuration before
+resolving the credential. Both `anthropic-messages` (on `claude-code`) and
+`openai-responses` (on `codex`) are admitted because Jig routes their
+launches through its per-launch redirect-refusing loopback forwarder, so the
+profile's `allowed_hosts` pin governs every request and redirect hop. Any
+compatible profile whose harness has no redirect-guarded request path stays
+configured, not admitted.
+
+A pair without a built-in route or a matching profile is held out of
+admission. OpenCode's built-in routes continue to use its provider pin.
 
 <a id="the-provider-pin"></a>**The provider pin.** A harness that is a
 vendor's own program reaches that vendor; OpenCode 2.x (`>= 2.4.4`) reaches
@@ -295,6 +328,54 @@ retired Jig definitions. A definition under a Jig skill's
 name that Jig did not write stops the launch, and is left as it is. The
 account's skills and provider policy stay across idle session sweeps.
 
+**Claude Code plugin provisioning.** A `claude-code` provider account runs
+with `CLAUDE_CONFIG_DIR` isolated to its claimed `config_dir`, so the host's
+`~/.claude` plugins and credentials never enter the pass. Before each stage
+starts (after `claimAccountDirectory` establishes ownership), the wrapper
+registers the running Jig plugin (`jig@jig`, user scope, pointing at the
+running plugin directory) in the profile's `plugins/installed_plugins.json`,
+`plugins/known_marketplaces.json`,
+`plugins/marketplaces/jig/.claude-plugin/marketplace.json` and
+`settings.json` (`enabledPlugins: { "jig@jig": true }`), recording its managed
+metadata in `.jig-provider-plugin.json`. That gives the launched session
+Claude Code's `/jig:*` slash commands, agents and hooks while making
+`claude plugin list --json` in that `CLAUDE_CONFIG_DIR` answer consumer
+plugin-discovery hooks. Re-running on subsequent launches is idempotent,
+updates the registration and prunes the cached versions it registered under
+`plugins/cache/jig/jig/` when the running Jig plugin version changes (a
+directory no managed record names is the operator's and stays), leaves
+other plugins and any operator `settings.json` that already enables `jig@jig`
+intact, replans instead of replacing a shared file another Claude Code
+session or an operator changed after it was read, refuses to overwrite
+unmanaged operator files or an unclaimed
+non-empty directory (failing closed before the stage starts), and stays
+across idle session sweeps. `settings.json` and the other shared files are
+replaced only while they still hold the text the plan read.
+
+**Claude Code workspace trust and context window.** Before a `claude-code`
+provider launch starts, the wrapper also ensures `.claude.json` in the claimed
+`config_dir` records `projects["<path>"].hasTrustDialogAccepted: true` for the
+launch's primary checkout root (and its canonical real path when symlinks
+resolve elsewhere), because Claude Code otherwise ignores
+`.claude/settings.json` `permissions.allow` in headless passes. Claude Code
+resolves a linked git worktree's trust to its primary checkout root, so a
+workspace that is a linked worktree of that checkout (Git names the same
+primary checkout for both, compared by real path) needs no entry of its own:
+every fresh dispatch worktree is trusted through the primary checkout's entry.
+A workspace that is not one of its linked worktrees, or whose primary checkout
+Git cannot name, needs its own entry as well. A missing profile is created
+exclusively and writes skip paths already trusted. Jig does not replace an
+existing `.claude.json`: Claude Code can write it without participating in
+Jig's lock, so an update that needs an existing profile fails closed and its
+paths must be provisioned before that profile is first used.
+Idle sweeps leave `.claude.json` intact. When the
+account declares `context_window`, the launch record carries it and the stage
+environment sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (plus
+`CLAUDE_CODE_DISABLE_1M_CONTEXT=1` when `model` carries `[1m]` and the window
+is under 1,000,000), after stripping ambient host values from every launch. A
+route selecting a model other than the account model is refused while a context
+window is configured.
+
 **Launch and checkout settings.** The account directory check runs at
 admission. Host-managed settings and host-supplied launch arguments are
 trusted host configuration. The harness also reads the checkout's settings
@@ -308,12 +389,46 @@ it streams, so a harness's terminal interface would lose its terminal. A
 provider account is therefore never admitted for an interactive session,
 and says so in its held reason; its stages run headless.
 
-**Redirects are not refused.** The loader holds a base URL's host to the
-provider's own or one `provider_hosts` names, but the harness, not Jig, sends
-the requests, and Jig cannot see or refuse a redirect a provider answers
-with. Refusing one needs a request path Jig controls, such as the proxy
-[left out](#left-out) below, or a harness option that refuses cross-host
-redirects; until one exists this stays deferred.
+**Redirects and compatible profiles.** The loader holds a base URL's host to
+the provider's own or one `provider_hosts` (or a profile's `allowed_hosts`)
+names, and the harness programs follow HTTP redirects by default without a
+flag to refuse cross-host targets. Rather than running a resident host-wide
+gateway ([left out](#left-out)), Jig starts an ephemeral in-process loopback
+forwarder (`plugin/dispatch/lib/provider-forwarder.ts`, bound to
+`127.0.0.1:0` with a per-launch 256-bit random path prefix and strict `Host`
+check) inside the launch's supervisor just before a guarded stage starts and
+closes it as soon as the stage exits:
+
+- **Admitted compatible profiles.** `anthropic-messages` (`claude-code`, via
+  `ANTHROPIC_BASE_URL`, with `settings.json` `env.ANTHROPIC_BASE_URL`
+  refused so it cannot override the forwarder) and `openai-responses`
+  (`codex`, keeping `$CODEX_HOME/config.toml` pinned to the profile's
+  canonical `base_url` while passing `-c model_provider="jig-profile"` and
+  `-c model_providers.jig-profile.base_url` to the ephemeral forwarder for
+  that launch, and holding accounts when `drive.codex_pass_args` carries
+  flags that override provider routing such as `-p`/`--profile`, `--oss`,
+  `--local-provider`, or `-c model_provider*`) are both admitted. Any
+  compatible profile whose harness lacks a redirect-guarded request path
+  stays held with that reason.
+- **Built-in routes.** Built-in `claude-code` (`anthropic`, `openrouter`,
+  with `settings.json` `env.ANTHROPIC_BASE_URL` refused when `base_url` is
+  explicit, and leaving a default-route `anthropic` account direct when its
+  `settings.json` sets `ANTHROPIC_BASE_URL`) and `opencode` (`melious`,
+  `opencode-go`, `openrouter`, via `OPENCODE_CONFIG_CONTENT` `baseURL`)
+  also run through the per-launch forwarder. Built-in `codex` (`openai`)
+  uses WebSocket upgrades and ignores `OPENAI_BASE_URL`, so it stays direct.
+- **What every hop enforces.** Every upstream call sends `redirect: "manual"`.
+  A `301`, `302`, `303`, `307`, or `308` response (and any other `3xx` with
+  a `Location` header) is never returned to the harness with `Location`. The
+  forwarder checks the target URL for valid syntax, no userinfo, no
+  HTTPS-to-HTTP downgrade, matching port, membership in the account's
+  allowed hosts, and a 5-hop cap; any refusal returns HTTP 502 with
+  `x-should-retry: false` before the request body or credential can reach
+  that host.
+- **A silent provider.** Each upstream request has 10 minutes to send its
+  response headers, or the harness gets HTTP 504. A response that has started
+  may stream for as long as the stage runs. A forwarder that cannot start
+  refuses the launch before its stage (`redirect-guard`).
 
 ### The credential reference
 
@@ -640,9 +755,10 @@ dispatch:
 - **A refused launch.** The launch does not start and nothing is reserved. Its
   receipt and the dashboard line give the reason `provider-not-allowed`, naming
   the provider and the repository, as any other hold does. It raises no need
-  per launch. Planned, not built: a repository that has work ready and no
-  account on the host that its list allows raises one need for the
-  repository, which clears when the list or the accounts change.
+  per launch. When the repository has work ready and no account on the host
+  that its list allows, the dispatcher shows one repository need alongside
+  the launch refusals in the dashboard. The need names the allowed providers
+  and clears when the list or the host's accounts change to admit an account.
 
 ### The harness profile of a stage
 
@@ -810,9 +926,13 @@ per-stage profiles; and the ruling on a default harness from the trial.
 
 - **A request-level budget.** Jig does not send the harness's model requests.
   Admission is per launch.
-- **A proxy or gateway** every harness's requests go through. It would count
-  requests exactly, and it is one more process to run and secure on every host,
-  which [ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md) declines.
+- **A resident proxy or gateway** every harness's requests go through. It
+  would count requests across launches, and it is one more process to run
+  and secure on every host, which
+  [ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md) declines. (The
+  redirect guard above is an ephemeral loopback forwarder inside each
+  guarded launch's supervisor that starts and exits with that one stage, not
+  a resident daemon.)
 - **Automatic failover to another provider.** A refused launch may go to
   another account of the same provider and harness that the repository's list
   allows. It never moves to another provider on its own.

@@ -68,8 +68,7 @@ claim: a person quoting one is not read as one.
 gives the envelope and the marker form; each claim's own fields are below.
 
 A claim counts only from a trusted author: the reader's own forge login, or
-an author the forge vouches for as an owner, member or collaborator of the
-repository. A driver reads an announcement by that association alone,
+an author GitHub verifies has write access to the repository. A driver reads an announcement by that association alone,
 whatever login posted it, so two drivers signed in as different accounts
 still see each other's. Of the trusted claims on one key and generation, the
 earliest comment wins:

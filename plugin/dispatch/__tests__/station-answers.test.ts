@@ -90,6 +90,7 @@ function said(
   return {
     author,
     association,
+    authorRepositoryWriter: association !== "NONE",
     at,
     editedAt: null,
     url: `https://github.com/${SLUG}/pull/12#issuecomment-${next}`,
@@ -223,6 +224,23 @@ describe("settleStationAnswers", () => {
     });
   });
 
+  it("acts on nothing while a would-be answer's author is unverified", async () => {
+    const dir = root();
+    const action = failedFollowup();
+    const digest = digestOf(action);
+    const p = ports([
+      said(`answer followup: approve [${digest}]`),
+      {
+        ...said(`answer followup: choose Something else`, "other"),
+        authorRepositoryWriter: null,
+      },
+    ]);
+    const report = reportOf({ actions: [action] });
+    await settle(report, p, dir);
+    expect(p.steps).toEqual([]);
+    expect(report.actions[0]?.answered?.unread).toContain("permission");
+  });
+
   it("acts on no answer from the dispatcher's own login or an author the forge does not vouch for", async () => {
     const dir = root();
     const action = failedFollowup();
@@ -257,16 +275,13 @@ describe("settleStationAnswers", () => {
     const digest = digestOf(failedFollowup());
     const records: SentFields[] = [
       { key: "pickup" },
+      { key: "Followup" },
       { login: "maintainer" },
       { host: "dashboard (browser)" },
     ];
     for (const record of records) {
-      const p = ports([
-        said(
-          sentAnswer("followup", digest, "Run it again", record),
-          "drive-bot",
-        ),
-      ]);
+      const body = sentAnswer("followup", digest, "Run it again", record);
+      const p = ports([said(body, "drive-bot")]);
       const report = reportOf({ actions: [failedFollowup()] });
       await settle(report, p, root());
       expect(p.steps).toEqual([]);
@@ -319,6 +334,7 @@ describe("settleStationAnswers", () => {
         {
           user: { login: comment.author },
           author_association: comment.association,
+          authorRepositoryWriter: comment.authorRepositoryWriter,
           created_at: comment.at,
           updated_at: null,
           html_url: comment.url,
@@ -537,6 +553,7 @@ describe("settleStationAnswers on an item of another tracker", () => {
     return {
       author,
       association,
+      authorRepositoryWriter: association !== "NONE",
       at,
       editedAt: null,
       url: `https://linear.app/acme/issue/ENG-12/x#comment-${n}`,

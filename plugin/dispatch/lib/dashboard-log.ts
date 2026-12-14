@@ -18,7 +18,7 @@ import { existingStateDb } from "./state.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 
 /** What the page filters the log by; an absent field filters nothing. */
-interface LogFilter {
+export interface LogFilter {
   window: WindowName;
   fromMs: number;
   toMs: number;
@@ -113,7 +113,7 @@ function windowOf(
   return { window: "today", fromMs: midnightIn(timeZone, nowMs), toMs: nowMs };
 }
 
-function parseFilter(
+export function parseFilter(
   params: URLSearchParams,
   nowMs: number,
   timeZone: string,

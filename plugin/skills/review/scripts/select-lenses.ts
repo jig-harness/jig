@@ -17,6 +17,7 @@
  * stderr, so a mistyped id or pattern stops the review instead of doing
  * nothing.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import {
   dirname,
@@ -179,9 +180,7 @@ async function main(): Promise<number> {
   const opts = options(process.argv.slice(2)) ?? fail(2, USAGE);
   const selection = selectOrFail(opts);
   process.stdout.write(
-    opts.json
-      ? `${JSON.stringify(selection, null, 2)}\n`
-      : renderSelection(selection),
+    opts.json ? `${formatJson(selection)}\n` : renderSelection(selection),
   );
   return 0;
 }

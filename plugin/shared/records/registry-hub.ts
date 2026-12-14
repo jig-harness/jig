@@ -10,7 +10,7 @@ import type { RecordKind } from "./registry-kind.ts";
 const SCHEMA = "hub/storage/schema.ts";
 const AT = "the hub's storage, every partition";
 /** The hub's schema version: the number of its migrations (`hub/storage/migrations/meta/_journal.json`). */
-export const HUB_SCHEMA = 10;
+export const HUB_SCHEMA = 13;
 
 /** A table of the hub's storage. */
 function hubTable(name: string, table: string, meaning: string): RecordKind {
@@ -62,6 +62,16 @@ export const HUB: RecordKind[] = [
     "The latest report acknowledgement in a host incarnation.",
   ),
   hubTable(
+    "hub-viewer-grant",
+    "hub_viewer_grants",
+    "A viewer identity's last-applied repository grant from the hub's settings, synced at startup so additions, edits and removals are recorded in the audit trail.",
+  ),
+  hubTable(
+    "hub-feed-projection",
+    "hub_feed_projections",
+    "A cached per-host, per-repository fold of hub_reports for the source feed (/feed), recomputed when a host reports changes and rebuilt when the fold version advances.",
+  ),
+  hubTable(
     "hub-in-flight-read",
     "in_flight_reads",
     "The one unit reading a target through to the forge or the tracker, and until when. A unit that finds it held waits for that read's result in storage instead of reading again; once its deadline passes another unit may take it over.",
@@ -84,7 +94,7 @@ export const HUB: RecordKind[] = [
   hubTable(
     "hub-webhook-body",
     "webhook_bodies",
-    "An admitted delivery's body and its size in bytes, read by the unit that applies it to the world view. A partition budgets 100 MiB for bodies awaiting application; a delivery whose body would pass that pending budget keeps none and is marked for an authoritative re-read. Applying a delivery frees its pending budget immediately, and its body stays for 24 hours after application; a body never applied stays. A tracker issue with a kept body is one the hub holds. Cleared when its tracker issue leaves every served queue. A row that holds no body goes with its delivery's row, 7 days after its arrival.",
+    "An admitted delivery's body and its size in bytes, read by the unit that applies it to the world view. A partition budgets 100 MiB for bodies awaiting application; a delivery whose body would pass that pending budget keeps none and is marked for an authoritative re-read. Applying a delivery clears its body and frees its pending budget immediately; a body never applied stays. A tracker issue with a kept body is one the hub holds. Cleared when its tracker issue leaves every served queue. A row that holds no body goes with its delivery's row, 7 days after its arrival.",
   ),
   hubTable(
     "hub-admitted-delivery",
@@ -94,7 +104,7 @@ export const HUB: RecordKind[] = [
   hubTable(
     "hub-webhook-rate",
     "webhook_rates",
-    "How many deliveries one source sent in one second, counted by one conditional statement, so the webhook listener admits at most its cap a second and answers 429 above it. Kept a minute.",
+    "How many deliveries one source sent in one second, counted by one conditional statement, so the webhook listener admits a burst in one second and a sustained rate over a short window and answers 429 above either. Kept a minute.",
   ),
   hubTable(
     "hub-redrive-mark",

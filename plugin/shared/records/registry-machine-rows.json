@@ -25,6 +25,12 @@
       "The items a dispatched pickup claimed, joined to its launch record when the claim lands, so the tick knows an item in progress is that pickup's however soon the pass ends."
     ],
     [
+      "dispatch-pickup-claim-attempt",
+      "dispatch/lib/pickup-claim.ts",
+      "pickup_claim_attempts",
+      "One dispatched launch's intent to claim an item and its outcome. An indeterminate intent persists if a tracker write fails after it may have landed."
+    ],
+    [
       "dispatch-thread-sample",
       "dispatch/lib/expectations.ts",
       "thread_samples",
@@ -142,7 +148,7 @@
       "dispatch-release-need",
       "dispatch/lib/release-needs.ts",
       "release_needs",
-      "The follow-up that reserved tracker filing for a release, the issue that carries it, the observed tag state, and whether the dispatcher claimed its one authorized rerun."
+      "The follow-up that reserved tracker filing for a release, the issue that carries it, the observed tag state, whether that issue was read closed, and whether the dispatcher claimed its one authorized rerun."
     ],
     [
       "dispatch-rearm-lock-need",
@@ -155,6 +161,12 @@
       "dispatch/lib/rearm-waits.ts",
       "rearm_waits",
       "When the tick first observed the current capacity wait or proof that a person's rearm request could no longer use its original tree or stop, keyed by repository, pull request and request."
+    ],
+    [
+      "dispatch-followup-terminal-waiver",
+      "dispatch/lib/followup-waivers.ts",
+      "followup_terminal_waivers",
+      "A person's waiver of the terminals the runtime cannot report in one workspace joined to a merged pull request, written once by the answer that chose to start its follow-up, so the follow-up reads that workspace's unreportable terminals as settled; keyed by repository, pull request and workspace."
     ],
     [
       "dispatch-overlap-wait",
@@ -175,6 +187,18 @@
       "The last unresolved startup incident and the consecutive failure count for each account, keyed by vendor and configuration directory. The tick uses it to show one need for the account until it is seen working again."
     ],
     [
+      "dispatch-account-rotation-cursor",
+      "dispatch/lib/account-cursor.ts",
+      "account_rotation_cursors",
+      "The equal-weight rotation's last admitted account and launch for each repository and launching stage. Pruning saves the latest cursors in the transaction that removes their launch rows, so a quiet scope's turn survives retention."
+    ],
+    [
+      "dispatch-pass-usage",
+      "dispatch/lib/pass-usage.ts",
+      "pass_usage",
+      "What one dispatched pass used, written once by its wrapper as the launch ends, on a subscription account and a provider account alike: its tokens by kind (uncached, cache-written and cache-read input, and output), its subagents' share of those tokens on every harness that exposes subagent transcripts (counted in them, never on top) and that share by bounded printable role key, its stage, account, harness, plugin release, optional skill variant, assigned route (agent, complexity tier, model and effort), the model the pass's own session actually ran on (read from its transcript, never filled in from the route), pickup delegation and delegated role, billing, cost (none for a subscription), duration and how it ended. Usage that was not read is kept as unavailable, never as zero, and a harness with no subagent transcripts keeps empty subagent counts."
+    ],
+    [
       "dispatch-account-credential",
       "dispatch/lib/credential-state.ts",
       "account_credentials",
@@ -190,7 +214,7 @@
       "dispatch-pickup-read",
       "dispatch/lib/pickup-reads.ts",
       "pickup_reads",
-      "What a tick's reads keep for the next tick: an item's assignment, which a changed tracker timestamp invalidates, the page size a forge query read at, and the comments of parked review threads, until their pull request closes."
+      "What a tick's reads keep for the next tick: an item's assignment, which a changed tracker timestamp invalidates, the page size a forge query read at, and the comments of parked review threads, until their pull request closes, each with the time a tick last read or wrote it; `jig gc` removes entries unused for seven days, never the delegated merge's journal."
     ],
     [
       "dispatch-load-sample",
@@ -226,7 +250,7 @@
       "dispatch-steward-run",
       "dispatch/lib/steward.ts",
       "steward_runs",
-      "A steward pass the tick launched: the digest it was handed, its hash and when it started, and whether its one submission has been made."
+      "A steward pass the tick launched: the digest it was handed, its backlog hash, the whole digest's SHA-256 and length, when it started, and whether its one submission has been made. Once a newer run of the same repository replaced it and its pass no longer runs, `jig gc` cuts the digest to its backlog, remit, refused orders and the entries its own records name."
     ],
     [
       "dispatch-steward-record",

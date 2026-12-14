@@ -13,6 +13,7 @@ import {
   type LaunchClaim,
   recordOf,
 } from "./launches.ts";
+import { allPickupClaims } from "./pickup-claim-table.ts";
 import { stateRoot } from "../receipts.ts";
 import { existingStateDb, statePath } from "./state.ts";
 import { isoFromMs } from "../../shared/time.ts";
@@ -45,7 +46,10 @@ function launchSeen(
  * Every record with a dispatched mark created at or after `since`
  * (milliseconds), oldest first, with how its launch went, for a reader that
  * never creates the database. A row that does not read, and a claim that
- * does not read, are named; the claim then proves nothing.
+ * does not read, are named; the claim then proves nothing. The window also
+ * takes in a row whose record names a creation time inside it while its
+ * indexed one is outside, so an edited index reports a disagreement instead
+ * of hiding the launch from the report.
  */
 export function markedSince(
   since: number,
@@ -58,15 +62,32 @@ export function markedSince(
   if (db === null) return { records: [], unreadable: [] };
   const all = db
     .query(
-      "SELECT id, record, claim, exit, result FROM launches WHERE created_at >= ?1 ORDER BY id",
+      `SELECT id, repo, action, pr, item, created_at, record, claim, exit, result FROM launches
+       WHERE created_at >= ?1
+          OR (json_valid(record) AND json_extract(record, '$.createdAt') >= ?1)
+       ORDER BY id`,
     )
     .all(isoFromMs(since)) as LaunchRow[];
+  const claims =
+    all.length === 0 ? new Map<string, string[]>() : allPickupClaims(db);
   const records: Array<{ record: LaunchRecord; launch: LaunchSeen }> = [];
   const unreadable: string[] = [];
   for (const row of all) {
-    const record = recordOf(row, root, new Map());
+    let identityMismatch = false;
+    const record = recordOf(
+      row,
+      root,
+      new Map(),
+      db,
+      () => {
+        identityMismatch = true;
+      },
+      claims,
+    );
     if (record === null) {
-      unreadable.push(`launch record ${row.id} in ${statePath(root)}`);
+      unreadable.push(
+        `launch record ${row.id} in ${statePath(root)}${identityMismatch ? ": indexed identity does not match" : ""}`,
+      );
       continue;
     }
     const claim = claimOf(row);

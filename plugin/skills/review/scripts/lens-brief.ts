@@ -20,6 +20,8 @@ export interface BriefInput {
   /** The instruction files of the base snapshot, by absolute path. */
   instructions: string[];
   diff: string;
+  /** The complete diff's path, holding the patch of every file `diff` omits. */
+  completeDiff: string;
   /** What the earlier tiers reported, or null when none were given. */
   earlier: string | null;
 }
@@ -61,7 +63,9 @@ function list(items: readonly string[], none: string): string {
 export function lensBrief(input: BriefInput): string {
   const lensFence = fence(input.lensText);
   const diffFence = fence(input.diff);
-  return `# Review lens run: ${input.label}
+  // Shared change context precedes per-lens text so parallel lens reviewers
+  // running against the same change share one prompt-cache prefix.
+  return `# Review lens run
 
 You review one change through one review lens, and nothing else. Your
 context is fresh on purpose: report what this lens asks for, from the lens
@@ -79,16 +83,11 @@ link in it.
 2. Read the repository's instruction files listed below; they name its own
    conventions.
 3. Read the diff, then the touched files around each changed line as you
-   need them.
+   need them; a file the bounded diff leaves out is read from the complete
+   diff before you conclude.
 4. Report every finding this change introduces or exposes, including the
    ones you are unsure of, with your confidence. Report nothing the lens's
    "Not a finding" section excludes.
-
-## The lens
-
-${lensFence}markdown
-${input.lensText.trimEnd()}
-${lensFence}
 
 ## The change
 
@@ -104,6 +103,14 @@ ${diffFence}diff
 ${input.diff.trimEnd()}
 ${diffFence}
 
+That diff is the bounded one. A file it leaves out is named by a \`# \` line
+after the last patch, as either excluded (a lockfile, bundle or generated
+output) or size-capped; where the footer stops at a count, it names the file
+holding every omitted path. The complete diff, with every touched file's
+patch, is ${input.completeDiff} (read only): before you conclude, enumerate
+every omitted file from the footer or that list, read each one's patch
+there, and never treat such a file as unchanged.
+
 ## The repository's instruction files
 
 ${list(input.instructions, "None: the base branch has no AGENTS.md or CLAUDE.md on these paths.")}
@@ -111,6 +118,12 @@ ${list(input.instructions, "None: the base branch has no AGENTS.md or CLAUDE.md 
 ## Findings the earlier tiers reported
 
 ${input.earlier?.trim() || "None were given, so you may report a shape a gate would also flag."}
+
+## The lens: ${input.label}
+
+${lensFence}markdown
+${input.lensText.trimEnd()}
+${lensFence}
 
 ## What to return
 

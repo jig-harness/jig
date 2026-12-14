@@ -404,6 +404,1662 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.420.1] - 2026-12-14
+
+### Fixed
+
+- A conflict repair pass in `/jig:drive-pr` could end without trying to merge
+  because the working tree was clean. It now attempts the merge whenever it
+  successfully fetches an advanced base, even if the round has no other edits,
+  and it makes that merge the way `/jig:resolve-conflicts` Step 1 does: the
+  branch's changelog edits are converted and committed first where the
+  repository opted in, and a pull request stacked on an earlier base that has
+  since landed is merged from where it left that base.
+- When a merged pull request mentions an archived Linear issue without closing it, `/jig:followup` now records why it skipped the reference comment and continues. Previously, Linear rejected the comment and every retry failed.
+
+## [0.420.0] - 2026-12-13
+
+### Added
+
+- `/jig:do-item` runs its read-only scouts (a route's pre-flight scouts,
+  the bug pattern pre-scout, the footprint scout and `/jig:do-item scout`)
+  on the host's `jig worker` role `scout` where the host admits it, from
+  self-contained briefs in one parallel read-only run. A refused or failing
+  role, or a scout the worker does not answer, runs on the session's own
+  subagents; a run that changes the repository's tree stops the pickup.
+- `shared/worker-delegation.ts` decides whether a skill's read-only passes
+  go to a worker role (`admit`, over `jig worker check`) and reads a
+  finished `jig worker run` into the answers to read and the briefs to run
+  natively (`settle`); a manifest that does not say the tree it read stayed
+  clean runs every brief natively, and `settle` needs the run's briefs and
+  role (`--role`, with `--model` for the model the caller resolved).
+
+### Fixed
+
+- A routine `/jig:review` now runs its lens and design reviewers on an
+  admitted `review` worker role even when the repository's
+  `routing.subagents.review_standard` resolves to a tier such as `standard`
+  or a native model name that differs from the worker's model; before, such
+  reviews always fell back to the session's own subagents. A high-risk
+  review still uses `review-high-risk` only when the host configures it on
+  the model the review resolved: a run may lease a slot from another of
+  that role's accounts, so a pass whose brief ran on another model is
+  never read and stays in the session.
+
+## [0.419.1] - 2026-12-13
+
+### Fixed
+
+- `jig dispatch` launches on a `claude-code` provider account start again in
+  fresh dispatch worktrees once the account's `.claude.json` exists. A linked
+  worktree of the repository's primary checkout is trusted through the primary
+  checkout's entry, so Jig no longer asks for a per-worktree entry it cannot
+  add to an existing profile. A profile that does not trust the primary
+  checkout, or a workspace that is not one of its linked worktrees and is not
+  trusted, is still refused before the stage starts and left unchanged.
+
+## [0.419.0] - 2026-12-13
+
+### Added
+
+- Hosts can give `jig worker` extra instructions from a text file for a role or
+  a group of models. A role's instructions take precedence when both match.
+  When a profile applies, it sets the citation rules and gets its own section
+  in the prompt. Other runs keep the default request for `file:line`
+  citations. `profile: null` in `dispatch.local.yaml` clears an inherited
+  profile.
+- A profile is read as the host's own file: Jig refuses one a checkout
+  tracks or another user may change, an empty one, invalid UTF-8, a NUL byte,
+  one over 64 KiB, and a brief whose prompt no longer fits one process
+  argument.
+
+### Changed
+
+- Host-local files (brief profiles, `priorities.local.yaml` and the other
+  files a host keeps beside its machine file) are refused when the path
+  passes through a symbolic link that Git tracks, that another user owns, or
+  that sits in a directory someone else may write, and a missing file under
+  such a link is no longer read as absent. A file Git tracks is refused when
+  any enclosing working tree tracks it, not only the nearest, and a file
+  beneath a `.git` entry Git cannot open, such as a broken nested repository,
+  is refused too. On Windows, a missing file beneath a symbolic link or
+  junction is refused.
+
+## [0.418.1] - 2026-12-13
+
+Faster gate runs, quality ratchets, and test preloads.
+
+### Changed
+
+- `scripts/gates.ts` and `scripts/gates-runner.ts`: independent non-test
+  stages run with bounded concurrency under one memoized `repoFiles()`
+  snapshot, and a stage that exceeds its command deadline is ended with its
+  descendants. One handle owns each stage's tree from its start to its end,
+  so the deadline is validated before the stage runs, a signal to the gate
+  ends the tree too, and its output is read no longer than a short grace
+  after it ends: a descendant that detached itself, outside the tree,
+  cannot hold the gate, and a stage whose output was cut off at the grace
+  could not decide rather than pass. Test stages keep running alone with
+  inherited stdio, and outcomes, output and verdicts keep their
+  declaration order. The `review-risk.ts --check` stage stays explicitly
+  wired, and a test also holds its catalog binding. **Consumer action:**
+  none.
+- [M1 quality ratchet](modules/M1-gates-enforcement-ladder/reference/ratchet/README.md):
+  subprocess counters run concurrently with a bounded pool, a shared listing
+  and file-text cache, and a per-command deadline, and each command's
+  output is read no longer than a short grace after it ends, so a command
+  whose output was cut off is a failure rather than counts; a fatal counter
+  stops scheduling and settles every active worker before the temporary
+  worktree is removed.
+- [M2 generated-artifact runner](modules/M2-generated-artifact-freshness/reference/inventory/README.md)
+  and [M3 catalog schema](modules/M3-change-area-catalog/reference/catalog/README.md):
+  a check runs concurrently only when every entry declaring it sets
+  `parallel: true`; every other check keeps the serial declaration order and
+  live output, a buffered output that lost its early bytes says so, a check
+  whose output was cut off before it ended could not decide, and the
+  canonical schema names the field. The
+  [M2 prose-facts check](modules/M2-generated-artifact-freshness/reference/prose-facts/README.md)
+  takes a command's count only from output read to its end: a count whose
+  output was cut off at the grace could not be checked.
+- `scripts/test.ts`: `--timings` / `--update-timings` follow
+  `JIG_TEST_TIMINGS` / `JIG_TEST_UPDATE_TIMINGS`, option values are never
+  read as flags, and a sharded run refuses the shared in-place update, on the
+  command line as well as from the environment.
+- Test preloads: a worker that spawns no child skips process-table polling,
+  a created worker thread keeps polling until it exits and one capture
+  interval past, so the processes it starts later, even just before it
+  exits, are captured by identity, the teardown reap still runs once for an
+  unrecorded launch, and applying a Bun shell template no longer starts it.
+- `.config/change-areas.yaml`: narrower `ownTests` areas, pruned
+  `site-sources` entries, and an edge from the steward skill to the
+  dispatcher, whose steward runtime installs a copy of the steward script.
+
+## [0.418.0] - 2026-12-13
+
+Compact and bound agent-facing script stdout payloads across the plugin's skills and dispatch commands to reduce per-turn context spend.
+
+### Added
+
+- `steward`: added `steward.ts inspect <launch-id> <token> <target-or-record-id-or-collection>` (plus `--full` and `--pretty` on `read`) so a steward pass can pull full transcript excerpts, output tails, history entries or one trimmed collection on demand after reading the bounded summary index. **Consumer action:** none.
+- `resolve-review-comments`: added `--resolved-summary` and `--raw-bodies` to `list-unresolved-threads.ts` so callers that only need resolved-thread index context (`followup`, `resolve-review-comments` reversal checks, `drive-pr` human-thread checks) avoid loading full multi-round comment history. **Consumer action:** none.
+- `audit`: added `record.ts slice <draft> --surveys <dir>` and `--modules <M0,...>` so parallel survey subagents read only their assigned modules' criteria instead of the entire draft record. **Consumer action:** none.
+
+### Changed
+
+- Agent-facing JSON scripts under `plugin/skills/` now emit compact single-line JSON by default, preserving 2-space indentation behind `--pretty` or `JIG_PRETTY_JSON=1`; `jig dispatch` commands take the environment variable only. **Consumer action:** none.
+- `steward.ts read` now prints a bounded summary index (at most 30,000 bytes of stdout, its newline included) with `inspect` pointers for bulky transcript excerpts, output tails, history rows and historical targets while keeping the authoritative full digest in the host database. **Consumer action:** none.
+- `list-unresolved-threads.ts` now strips collapsible bot walkthrough and duplicated AI-agent prompt blocks from bot-authored comments by default while preserving human comments, committable suggestions, hidden markers and a block that is the comment's only content, and carries the outcome reply's own markers and preview. **Consumer action:** none.
+- `list-unresolved-threads.ts --resolved-summary` reads an outcome with the same grammar `reply-to-thread.ts` validates a posted reply with, carries the outcome reply's leading lines within 200 characters rather than its first line alone — so the issue key a deferral filed is visible when it sits below the outcome token — adds `outcomeUnverified` when any later reply whose author permission could not be read may have superseded the trusted outcome, and marks a record its previews cannot stand for with `fullReadRequired` and the `fullReadReasons` that send the reader to the full thread. **Consumer action:** none.
+- **Breaking:** Deduplicated sibling JSON structures in `summary-findings.ts` (`unaddressed` lists fingerprints, `ignoredBacklog` omits comment prose), `get_issue.ts` (`sub_issue_analysis` references child issue keys instead of repeating child objects), and `change-areas` `emit.ts` (`flags` omits unset entries). **Consumer action:** required at instructions. Read an absent `flags` area as not set rather than unknown, and resolve a child key through `get_issue.ts` before reading the child's title or state; the shipped do-item and change-areas instructions say so. **Detect:** `text:every area: affected or not`, `text:key, title and state`.
+- `review`'s `effective-diff.ts` now excludes lockfiles, minified/vendored bundles and base-catalog generated outputs from raw patch bodies and applies a deterministic 200,000-byte (200 KiB is 204,800) file-boundary cap on raw patch text, with a bounded `# ` stat footer for omitted files whose complete list stays in the session's own artifact; a `--files` read is never capped. The session's complete diff holds every touched path's patch, and each lens brief names it for the files the bounded diff leaves out. A lens brief run on a `jig worker` gets a copy that appends the complete diff and the omitted-path list under their paths, since a worker may be refused a read outside its reviewed tree. **Consumer action:** none.
+
+## [0.417.2] - 2026-12-13
+
+### Fixed
+
+- `jig dispatch` no longer recommends **Release the claim** for a claimed item
+  whose work already sits in a pull request. A merged pull request that links
+  the item keeps it quiet past its first day once its follow-up finished (a
+  follow-up that left the item open on purpose, as for a pull request that
+  delivered part of it), for as long as the follow-up stage's 7-day look-back
+  lists the merge. A stalled or ended pickup whose own pull request is open
+  counts that pull request as carrying the item even where no link names it,
+  so its decision recommends a person's check instead of a fresh pickup.
+- A release need no longer stays open after its release is settled.
+  `jig dispatch release-owed` records a bare version (`1.2.3`) under the
+  repository's `changelog.tag_prefix` (`v1.2.3`); a release already recorded
+  by its bare version is matched against the prefixed tag on the forge and
+  leaves the line once that tag exists; and a release whose tracker item is
+  closed (done or not planned) is retired for good, read in the same
+  five-minute check as its tag, one batched tracker read for up to twenty releases
+  a repository, bounded by a deadline; a failed read of the items is reported as the tracker's.
+
+## [0.417.1] - 2026-12-13
+
+### Fixed
+
+- `jig dispatch` no longer re-drives a pull request that stopped on a merge conflict (exit `9`, or a failure or a park while it conflicts) each time its base branch takes another merge. While the forge still reports the pull request conflicting, the re-drives [`dispatch.redrive.conflict`](plugin/CONFIGURATION.md#dispatch) allows are counted at its head commit across every base, for this host's launches, another host's claims and the conflict handoff alike; once they are spent the pull request goes to a person, who is told, not again for a base that moves (a standing notice still repeats at `dispatch.renotify_after`), until its head moves, the base clears the conflict, or a person asks for a rearm.
+
+## [0.417.0] - 2026-12-13
+
+### Changed
+
+- Marked the explicit-only `audit`, `capacity`, `design-brief-builder`, `orchestrate`, `plan-epic`, and `review-reflections` skills with `disable-model-invocation: true` (removing redundant `user-invocable: true` on `design-brief-builder`) so they stay invocable by `/jig:<name>` and routable via `/jig:jig` without consuming the always-loaded session discovery listing. This is Claude Code frontmatter only; Codex keeps its own control. **Consumer action:** advised at instructions. Claude Code no longer selects these skills on its own, so invoke them explicitly with `/jig:<name>`.
+- Tightened always-loaded discovery descriptions across shipped plugin skills and the `review-arbiter` agent (cutting the aggregate skill listing from 7,688 to 4,110 characters and `review-arbiter` from 447 to 180 characters) and added explicit negative triggers to `descar`, `promote-memory`, and `work-batch`. **Consumer action:** none.
+
+## [0.416.0] - 2026-12-13
+
+### Changed
+
+- `jig worker --mode ro` on a harness with its own read-only sandbox now
+  gives the worker a shell, so a scout can answer history questions with
+  `git log`, `git blame` and `rg`. Codex is that harness today: its worker
+  runs in `--sandbox read-only` and is told it may run read commands. Claude
+  Code and OpenCode keep the read-only tool list (`Read`, `Grep`, `Glob`).
+  The clean-tree check still fails any read-only run that changed a tracked
+  or non-ignored untracked file; gitignored caches stay ignored, as they do
+  for every other mode.
+  A harness declares the sandbox through its new `readOnlySandbox`
+  capability, and only one whose worker command Jig starts in that sandbox
+  is given the shell.
+
+### Fixed
+
+- A read-only Codex worker's shell no longer inherits the worker's
+  environment, which could carry a provider credential: it gets only the
+  core variables the worker itself holds and the machine does not
+  withhold as credential-only (`HOME`, `PATH`, the user's and temporary
+  directory's names). The shell policy's whitelist is that same set and
+  each of its names is set from the worker's environment after the
+  account's own Codex configuration, so a value that configuration adds
+  there is replaced or refused. Files the user can read stay readable to
+  it, as they are to a `Read` tool.
+
+## [0.415.0] - 2026-12-13
+
+### Added
+
+- Provider accounts in `dispatch.yaml` (and host-local overrides in `dispatch.local.yaml`) now accept `accounts[].context_window` on harnesses that declare a context-window override (`claude-code`) to pass a gateway or custom model's real token window to dispatched passes via `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (plus `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` when `accounts[].model` carries a `[1m]` suffix with a declared window under 1,000,000), while stripping ambient host values from launches ([configuration reference](plugin/CONFIGURATION.md#provider-accounts)). **Consumer action:** advised at machine. Set `context_window` on Claude Code provider accounts whose gateway model ID is unrecognized by Claude Code so auto-compaction matches the model's real window.
+
+### Fixed
+
+- Dispatched `claude-code` provider launches now provision workspace trust (`projects["<path>"].hasTrustDialogAccepted: true`) in a fresh claimed profile's `.claude.json` for both the primary repository checkout and the launch workspace before starting a stage, so headless passes honour tracked `.claude/settings.json` permissions without an interactive trust prompt. Existing profiles are never replaced, because Claude Code can update them without participating in Jig's lock. **Consumer action:** advised at machine. Provision every required path before first use of a provider profile.
+- Headless subscription launches again leave model selection to their harness. Jig measures and verifies the selected model only where a provider launch needs that enforcement, including accounts that declare `context_window`.
+- A drive with a declared Claude Code context window now refuses a CI-repair routing override that would select a different model.
+
+## [0.414.1] - 2026-12-13
+
+### Fixed
+
+- When `jig worker` writes a `pass_usage` row, it uses the canonical harness name (`claude`, `codex` or `opencode`) and installed plugin release; historical Claude worker rows are read under the canonical harness name too, keeping dispatcher usage and capacity aggregations aligned across stages.
+- `jig worker` now stops a started redirect-guard forwarder and preserves resolved secrets for redaction when a parent signal arrives during launch preparation, and reports an uncleaned partial worktree when `git worktree add` fails in `patch` mode so `tree_clean` fails closed.
+- `jig worker` avoids doubling a leading one- or two-digit numeric prefix when deriving brief IDs (for example `01-smoke.md` becomes `01-smoke` instead of `01-01-smoke`).
+- Dispatcher and worker duration settings (including `workers.ttl` and `jig worker run --timeout`) now accept day units (`d`, up to `24d`) in addition to `s`, `m` and `h`.
+- The audit configuration check now accepts all zero-valued `dispatch.overlap.patience` forms the dispatcher accepts, including numeric and unitless zero.
+
+## [0.414.0] - 2026-12-13
+
+### Added
+
+- `jig dispatch capacity` and `/jig:capacity` report what `jig worker`
+  briefs spent over the window: a `workers` section in the
+  `capacity-snapshot/v1` report, read from the worker telemetry file, with
+  each role's and each account, provider and model's briefs, outcomes
+  (ok, blocked, failed, timeout, refused), tokens and cost. It stands beside
+  the stages and accounts and is never added to them; a count no brief
+  reported is `null`, never zero. A host with no worker briefs in the window
+  gets the report it got before, and the simulator page shows the section
+  only when the report has one. A reader of an earlier release refuses a
+  report that carries the section, so render it with this release or later.
+
+## [0.413.0] - 2026-12-13
+
+Repositories now carry a visual icon that the dispatch dashboard and hub auto-detect and display beside repository names wherever one is available: cards, repository rows, repository filter chips and enrolled hub hosts. A repository without a usable icon shows none, and the chips fall back to a branch glyph on small screens or beyond the desktop chip limit. An icon is read only within the repository's own root, decided on the open file itself, so a host whose platform exposes no view of that file reads no icon rather than trusting a path a swapped link can redirect.
+
+### Added
+
+- Auto-detection of a repository's visual icon (`favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, and standard `favicon`/`icon`/`logo` SVG or PNG paths, ≤ 64 KiB) with an optional `repository.icon` override in `.config/jig.yaml` ([CONFIGURATION.md](plugin/CONFIGURATION.md#repository)); a declared but invalid override shows no icon rather than silently falling back to a conventional one.
+- Per-repository visual icons across the dispatch dashboard and hub: the dispatcher attaches the validated base64 `data:` address to `LineRepo.icon`, replicates it through the hub's snapshot fold, and renders it beside repository names on cards, repository lists, repository filter chips and enrolled hub hosts.
+- Repository visual icon practice in [M12 — Parallel-agent ergonomics](modules/M12-parallel-agent-ergonomics/README.md) (with tool mappings in [M12 mappings](modules/M12-parallel-agent-ergonomics/mappings.md#repository-visual-icons)), adoption guidance in [greenfield](adoption/greenfield.md) and [brownfield](adoption/brownfield.md), and the `M12/repository-icon-present` audit criterion.
+- Use `jig send` with `answer --all --choose` and `--note` to give one ruling on parked questions that share a decision.
+
+### Changed
+
+- `jig worker run` now states each brief's timeout the way every headless
+  session Jig starts states its deadline: one line after the brief gives the
+  timeout in force for that brief (`--timeout`, the role's `timeout` or
+  `workers.default_timeout`, as resolved) as an accurate duration and end
+  time in UTC, and says it is a backstop against a stuck worker, not a budget
+  to pace the work against. The line moved from the preamble to the end of the
+  prompt, so the preamble and a brief several workers share stay a prefix the
+  provider's prompt cache can reuse. **Consumer action:** none.
+
+### Fixed
+
+- Read parked review threads in batches so large drives can be answered within the existing deadline. `jig send rearm` skips answer history when checking the worktree.
+
+## [0.412.1] - 2026-12-13
+
+### Fixed
+
+- A delegated merge that recorded a mismatch is no longer retried: a later refusal on the same attempt is treated as a sent outcome, so that pull request's head stays fenced. A refusal on that attempt also keeps the host's pending unverified merge in place, so another pull request cannot merge on this host before the mismatch is answered. **Consumer action:** none.
+
+## [0.412.0] - 2026-12-13
+
+### Added
+
+- `/jig:review` runs its read-only lens reviewers and a plan's design reviewer on a [`jig worker`](plugin/README.md#running-isolated-workers) where the host admits one: it checks the role with `jig worker check`, hands every brief to one parallel `jig worker run --mode ro`, and reads each answer from the run's outbox. Routine reviews use the role `review`; a high-risk review uses `review-high-risk` and stays with the session unless the host configures that role. A role the host lacks or refuses falls back to the session's own reviewers, and the summary says which way each pass ran. A host that wants it configures `workers.roles.review` in its machine file. **Consumer action:** none.
+
+## [0.411.0] - 2026-12-13
+
+### Added
+
+- `jig worker run` and `jig worker check`: vendor-neutral command-line interface for optional, isolated, one-shot subagent execution across configured host accounts (`workers:` in `dispatch.yaml` and `dispatch.local.yaml`), supporting read-only (`ro`), isolated worktree (`patch`) and single-brief direct (`inplace`) modes, default-branch `dispatch.allowed_providers` enforcement, secret-stripped environments and redaction, process-group timeout teardown, slot coordination with the dispatcher, automatic time-to-live run reaping and JSON Lines telemetry. **Consumer action:** none.
+
+## [0.410.2] - 2026-12-13
+
+Decompose `do-item` into an operative core with indexed references, route headless `drive-pr` repair and backlog-verification passes directly to compact task prompts, and add tables of contents to all long skill references.
+
+### Changed
+
+- Slimmed [`do-item`](plugin/skills/do-item/SKILL.md) from 2,330 lines (148 kilobytes) to a 425-line (22-kilobyte) execution core, moving detailed tables, rare branches, epic reconciliation, and dispatched-pass rules into indexed `references/` pages, and sharpened [`drive-pr`](plugin/skills/drive-pr/SKILL.md)'s pointers to `resolve-review-comments` so passes open only the section a finding needs. **Consumer action:** none.
+- Added task-specific driver-pass prompts while retaining drive-pr task admission and repair safety checks. **Consumer action:** none.
+- Added tables of contents to long skill references that lacked them, clearing the `reference-toc` findings. **Consumer action:** none.
+
+### Fixed
+
+- Ignored same-file Markdown heading anchors (`](#...)`) when counting `issue-density` in [`check-skill-authoring.ts`](modules/M0-instruction-architecture/reference/skill-authoring/check-skill-authoring.ts) so tables of contents with numbered headings do not trigger false issue-ID findings. **Consumer action:** none.
+
+## [0.410.1] - 2026-12-13
+
+Reduced per-round subprocess overhead and repeated Git and GitHub CLI polling in the `drive-pr` skill and shared GitHub transport.
+
+### Changed
+
+- `drive-pr` now executes internal `drive-state.ts` reads and mutations and sibling helper invocations (`drive-status.ts` round gates, `reconcile-replied-threads.ts`, `list-unresolved-threads.ts`, `summary-findings.ts`, `mark-ready.ts`, `loop-metrics.ts`, `resolve-thread.ts`, and `unresolve-thread.ts`) in-process instead of spawning nested Bun processes, preserving per-call deadlines, stream isolation, lease fencing, and forge rate-limit accounting. A state lock wait observes the in-process deadline, so a timed-out mutation stops instead of acquiring the lock and writing after its caller has moved on; a mutation already inside the lock abandons before its durable write once that deadline has passed.
+- Shared conditional GitHub polling memoizes repository scope resolution per working directory against live Git config content and explicit `owner/repo` paths, and `WaitingEvaluationCache` and `FinalCiWait` pass explicit repository names so repeated status polls avoid redundant `git` subprocesses.
+- Read-only `gh api` calls through Jig's governed GitHub runner now use a direct HTTP transport backed by a cached token from `gh auth token` (or environment credentials) when enabled, falling back cleanly to the `gh` CLI for mutations, unsupported flags, test doubles, or when `JIG_GITHUB_TRANSPORT=gh` is set. It classifies those ineligible calls before any origin read, so they reach the CLI without waiting on Git; it resolves `{owner}`/`{repo}` from the invocation's current Git context with an asynchronous read bounded by the call's deadline, gives the CLI fallback only the budget that remains, accepts the `JIG_GITHUB_API_URL` override only for a loopback test server, refuses redirects so one admitted call sends exactly one HTTP request, and bounds token acquisition and the request by one deadline; every request stays one governed request, so a 401 is reported rather than retried inside the first one's budget and ledger row.
+
+## [0.410.0] - 2026-12-13
+
+### Added
+
+- Dispatched pass usage rows (`pass_usage` in the dispatch state database, described in [RECORDS.md](plugin/RECORDS.md)) now record the plugin release (`release`), an optional skill variant identifier (`skill_variant`), the assigned [route](GLOSSARY.md) (`route_agent`, `route_tier`, `route_model`, `route_effort`), and for pickups whether implementation ran in a subagent (`delegation` and `delegated_role`, reported via the closing report's optional `delegation` field or recorded as `unknown` when unreported). Existing state databases migrate additively, keeping earlier rows unchanged. **Consumer action:** none.
+- Codex pass usage now discovers child subagent rollouts linked by `session_meta`, counts their tokens once in the pass totals and `subagent_tokens`, and splits them by recorded role in `subagent_roles`. Harnesses that expose no subagent transcripts keep empty subagent counts rather than zero. **Consumer action:** none.
+
+### Fixed
+
+- Dispatched pass usage now records the model the pass's own session transcript actually ran on in `pass_usage.model`, keeping it empty when the session transcript names no model instead of filling it in from the assigned route or from a subagent's transcript.
+- Dispatched pass usage now leaves every route field empty unless routing actually derived a route, and still records a pickup usage row as delegation `unknown` when its closing report remains unreadable after the bounded settlement retries.
+- Subagent role names containing spaces, characters outside `[\w.:@/-]`, control characters, or more than 100 characters are now normalized to bounded, printable, deterministic role keys instead of being grouped under `unknown`. Only subagents with no recorded role, unreadable metadata, or a role literally named `unknown` are counted under `unknown`.
+
+## [0.409.6] - 2026-12-13
+
+### Changed
+
+- Reduced process-polling and filesystem churn across active drives and dispatch supervision: backed off `driver-observation` to a 2-second steady cadence and skipped identical observation rewrites, replaced 1-second and tight `ps -A` polling in `run-stage` with direct parent checks and process-group `kill(-pgid, 0)` probes, limited Linux `/proc/<pid>/stat` enrichment in `foreground-wait` to the tracked subtree, implemented `processRuntime.sessionsOnce()` so host-wide process/working-directory scans and launch reads run once per tick across all repositories, batched `/proc/*/status` checks in `process-cwd` into one shell probe without `cat` forks, and switched `liveness` to single-process probes with a bounded Linux `/proc`-backed confirmation cache. **Consumer action:** none.
+- Eliminated database and configuration overhead in hot paths: memoized SQLite migration digests and schema replays and skipped re-verification on cached `openDatabase()` calls when the SQLite data/user/schema stamp is unchanged, batched `pickup_claims` and `unwritten` lookups in `readLaunches()` and `markedSince()`, moved `outbound/ledger` retention `DELETE` sweeps from every outbound call to once per retention cutoff hour, and cached parsed YAML configuration layers with content-checked invalidation. **Consumer action:** none.
+- Eliminated hub idle write churn and dashboard polling amplification: moved hub world and webhook-apply jobs to a 60-second idle safety-net cadence with worker-driven wake timers and zero-write idle guards, skipped per-tick `job_schedules` writes for short recurring jobs, added a covering `(source, received_at)` index on `webhook_deliveries` (`HUB_SCHEMA` 13) with loose-index-scan recency reads moved off the main HTTP thread, cached Drizzle prepared statements in `openHubSqlite()`, converted `metric-windows` to constant-time head-pointer eviction, stopped dashboard background-tab polling and unnecessary `/rows` and `/pr` fan-out, and read the local plugin install record before spawning agent CLIs on 60-second hub and dashboard copy-watcher ticks. **Consumer action:** none.
+- Reordered headless dispatch prompts (`pickup`, `work-batch`, `followup`, and `steward`) so static rules and report/decision schemas sit in a stable prefix ahead of a compact volatile footer carrying launch identifiers, tokens, target keys, pinned paths, and the per-pass deadline, maximizing prompt prefix-cache reuse across passes. **Consumer action:** none.
+
+## [0.409.5] - 2026-12-13
+
+### Changed
+
+- Lazy-loaded `plugin/jig.ts` subcommand parsers and component implementations (including `dispatch run` bypassing Optique and withheld `upgrade --scheduled` ticks skipping component/harness imports), cutting single-command and `--help` startup latency by 6–10× and peak memory usage by 40–70%. **Consumer action:** none.
+- Updated `plugin/runtime/launcher.ts`, `plugin/runtime/released-copy.ts`, and `plugin/runtime/doctor.ts` to read Claude Code (`installed_plugins.json`, `known_marketplaces.json`) metadata and Codex marketplace metadata locally before falling back to `<tool> plugin list --json` / `marketplace list --json`. Codex still uses `codex plugin list --json` to identify its active plugin version because its local configuration does not record that selection. Release-integrity and checkout-boundary checks remain in place. **Consumer action:** none.
+
+## [0.409.4] - 2026-12-12
+
+### Changed
+
+- `drive-pr`'s `SKILL.md` now holds only the operative loop: the pass role,
+  the entry decision, the arm, the driver pass's rules, the end-state table
+  and each round step's command and decisions. Its body comes in under
+  24,000 bytes, so a harness that loads only the start of a long skill still
+  sees the whole loop. Each step's full text, rationale and recovery detail
+  moved unchanged into new files under
+  [`references/`](plugin/skills/drive-pr/references), one link from the
+  step that needs them. The protocol itself is unchanged.
+
+## [0.409.3] - 2026-12-12
+
+### Changed
+
+- Reused one TypeScript 7 service and memoized unchanged single-file programs across `drive-pr` terminal-state consistency tests (`plugin/skills/drive-pr/__tests__/`) while retaining subprocess-boundary checks in the protocol gate and dispatcher tests. **Consumer action:** none.
+
+## [0.409.2] - 2026-12-12
+
+### Changed
+
+- Removed literal `$ARGUMENTS` placeholders from mid-file prose in `do-item`, `resolve-review-comments`, `resolve-conflicts`, `fix-ci`, and `file-issue` so agent harnesses append invocation arguments at the end instead of invalidating the prompt-cache prefix for the rest of each skill document. **Consumer action:** none.
+- Reordered `/jig:review` lens briefs and `/jig:red-team` persona briefs so shared context and reporting rules precede per-lens and per-persona instructions, allowing parallel reviewers to share a prompt-cache prefix. **Consumer action:** none.
+- Marked the dispatcher-only `steward` skill with `disable-model-invocation: true` to reclaim always-loaded discovery budget, and scoped `github-actions` with `paths:` for workflow and composite action directories. **Consumer action:** none.
+- Removed `turn-budget-guard`'s eager imports of `config-layers` (`js-yaml`) and `drive-pass-guard` (loading the shell parser only when `JIG_DRIVE_PASS_GUARD=1`), and updated `codex-shim` to invoke compatible guards in-process instead of spawning a second Bun runtime on every Codex tool call; a guard whose source cannot be read, or that fails to load in-process, is reported with its cause and the `jig upgrade --codex` fix and still runs as a command. **Consumer action:** none.
+
+## [0.409.1] - 2026-12-12
+
+### Fixed
+
+- Long Codex sessions can keep working when the turn-budget hook reports the count. Only Claude Code gets a request to wrap up before its turn cap.
+
+## [0.409.0] - 2026-12-12
+
+### Added
+
+- Every headless session Jig starts now states its real deadline in its
+  prompt, as a duration and an end time in UTC, and says it is a backstop
+  against a stuck session, not a budget to pace the work against. Pickup,
+  work-batch, follow-up and steward passes state the deadline their wrapper
+  enforces; each drive pass, repair passes included, states the one its
+  driver enforces on that spawn, after the wall-clock cap's cut. The line
+  follows the skill's invocation, so the cached prefix is unchanged; a
+  session with no deadline carries none.
+
+## [0.408.2] - 2026-12-12
+
+### Changed
+
+- A same-user process in another cgroup, inside a PID namespace below the
+  scan's — a container's — still counts as one the pass may have left: a
+  helper the pass starts can move itself or its child between cgroups and
+  create a PID namespace for its own children, so neither identifies the
+  pass. So the scan still fails closed on it, and the drive-pr README now
+  says so. A pass that starts a container therefore still stops the drive
+  until a dedicated pass identity ships
+  ([#2988](https://github.com/jig-harness/jig/issues/2988)).
+
+### Fixed
+
+- `drive-pr` reads CodeRabbit's usual chat replies to a held thread as
+  acknowledgements: a reply that thanks the author, notes the fix is not yet
+  pushed or says it will check again on the next push, with plain
+  `@` mentions or a multi-line quote of the author's outcome reply, no longer
+  counts as a newer comment. Before, such a reply kept the held thread from
+  resolving, and the drive re-answered it each round until it stopped on
+  `divergence-stop`. A reply that asks for more work, disputes the fix or
+  reports a remaining defect is still triaged. The acknowledgement is read
+  as a closed set of clauses within 400 characters of prose, where an
+  opener alone (`Noted.`, `Makes sense.`) is a complete acknowledgement;
+  before, a no-further-work statement was required. A quote block is
+  recognized as the echoed reply by its first line, and its continuation
+  lines are read only for a severity line; before, every quoted line had
+  to carry an outcome token.
+
+## [0.408.1] - 2026-12-12
+
+### Fixed
+
+- A drive on an account with `escalate_repairs` no longer skips its own
+  conflict repair when no conflict re-drive could follow its stop: when the
+  repository allows none (`dispatch.redrive.conflict` or the host's
+  `redrive_max` is `0`), when this host already spent that allowance at the
+  pull request's head, when the drive runs without its ledger
+  (`DRIVE_PR_LEDGER=off`), when the only non-escalating account was set
+  aside by this launch's preflight or identity check, or when the drive takes
+  over a conflict re-drive whose record carried the cause. Before, such a
+  conflict stopped with exit `9` and waited for a person.
+- A repair re-drive no longer waits for a non-escalating account whose wall
+  went unrecorded: that account reopens only when a person clears it, so the
+  re-drive falls back to an escalating account as when no non-escalating
+  account is eligible.
+
+## [0.408.0] - 2026-12-12
+
+### Added
+
+- Configuration may name the pull-request driving stage `drive`: in
+  `repositories[].stages` and `accounts[].stages` (the machine file and
+  `dispatch.local.yaml`) and as a `routing.stages` row, `drive` reads as
+  `rearm`, the stage's name everywhere else (launch records, receipts,
+  `jig send … rearm`). A list or mapping that names both `drive` and
+  `rearm`, or `drive` twice, is refused, naming the field and, for an
+  account, the account ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
+
+### Fixed
+
+- Make the pull request pickup-guard test more reliable on a loaded machine:
+  the probe that answers a park from a pull request comment now finishes its
+  complete driver rounds within the test's own budget. Only internal tests
+  change. **Consumer action:** none.
+
+## [0.407.0] - 2026-12-11
+
+### Added
+
+- `accounts[].escalate_repairs` in `dispatch.yaml` and `dispatch.local.yaml`
+  keeps conflict and CI-repair re-drives off slower or bounded accounts. It
+  defaults to `true` for a `kind: provider` account and `false` for a
+  subscription account, and `null` in `dispatch.local.yaml` goes back to that
+  default. While an account with `escalate_repairs: false` could take a repair
+  re-drive for the repository, accounts that escalate are passed over and the
+  re-drive waits for a free seat on the other; with no such account it runs
+  on an escalating one, so no pull request strands. A drive running on an
+  escalating account in that situation skips its own conflict-resolution pass
+  and stops `PR_CONFLICTING` (`9`) so the next tick re-drives the conflict on
+  a non-escalating account. See [CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file).
+
+## [0.406.1] - 2026-12-11
+
+### Fixed
+
+- A `claude-code` provider account no longer refuses every launch after one pass ran in a repository whose settings enable `jig@jig`. Claude Code adds a project-scoped `jig@jig` entry to the profile's `plugins/installed_plugins.json` for that repository, which Jig read as someone else's declaration. Jig now accepts project-scoped entries that name an install it made, moves them to the new install with its own entry on an upgrade, and still refuses an entry naming another install, an entry of another scope, or a second user-scoped entry. **Consumer action:** none.
+
+## [0.406.0] - 2026-12-11
+
+A dispatch host can now give each account its own pass deadline.
+
+### Added
+
+- `accounts[].pass_timeout` in `dispatch.yaml`, or `accounts.<name>.pass_timeout` in `dispatch.local.yaml` (whose accounts are a mapping keyed by account name, not a list), sets the pass deadline of one account's drive and follow-up passes, as a duration such as `3h` or `10800s`. A host that mixes fast subscription seats with slower `kind: provider` accounts no longer has to pick one deadline for all of them: an account without it keeps the global `DRIVE_PR_PASS_TIMEOUT`, and `pass_timeout: null` in the local file clears a base value. Re-arms, takeovers and follow-ups record the account's deadline, a Codex account with a `pass_timeout` stays admitted for them even when the global deadline is `0`, and pickup and steward passes keep their own deadlines. See [CONFIGURATION.md](plugin/CONFIGURATION.md).
+
+### Changed
+
+- The load factor's accounts gauge (`load.enforce`) counts an account's slots toward the drive or follow-up pass it keeps them free for only when the account serves that stage, so a pickup no longer takes the last slot a drive could use while the gauge believed an account narrowed to other stages held one. The validation forecast judges a drive pass by the deadline it runs under, its account's `pass_timeout` where it sets one, not the global pass deadline.
+
+## [0.405.9] - 2026-12-11
+
+### Fixed
+
+- A drive under a CI hold no longer stops with `CI_HOLD_DEADLOCK` (exit 14)
+  when a required check has already failed on the pull request's head and the
+  drive holds a local fix. `ci-hold.ts ensure` now lets the repair push go out
+  unheld (`required-check-failed`) when any one required check failed on the
+  head, read from its check runs (`failure`, `timed_out`, `action_required`,
+  `startup_failure`) or from its commit status (`failure`, `error`), whether
+  or not the hold was released before and whether or not the other required
+  checks have finished. A newer queued or running run of the failed check
+  still waits, and a cancelled run's recovery and a missing run's park still
+  come first.
+
+## [0.405.8] - 2026-12-11
+
+### Fixed
+
+- Provisioned the running Jig plugin (`jig@jig`) in claimed `claude-code` provider-account profiles (`CLAUDE_CONFIG_DIR`) before dispatched stages start, registering `plugins/installed_plugins.json`, `plugins/known_marketplaces.json`, `plugins/marketplaces/jig/.claude-plugin/marketplace.json` and `settings.json` (`enabledPlugins`), keeping upgrades in sync and pruning stale cached versions under `plugins/cache/jig/jig/`, while preserving fail-closed ownership and refusing to overwrite unmanaged operator files. `/jig:*` slash commands and consumer plugin-discovery hooks (`claude plugin list --json`) now resolve inside isolated Claude Code provider profiles without exposing the host's `~/.claude`. **Consumer action:** none.
+
+## [0.405.7] - 2026-12-11
+
+### Fixed
+
+- `jig dispatch` takes a Codex account's usage reading only from rollouts its own login created: the login a rollout's `session_meta` record names must be the one the account's `auth.json` signs in as. Two accounts whose `sessions` resolve to one directory no longer show each other's usage, so a shared account's reserve is judged on its own login. An account whose line reports its usage — a shared account, or one with a reserve — whose own login has no reading there, whose rollouts name no creating login, or whose `auth.json` cannot be read is unread, held at its reserve, and the line says why ([configuration reference](plugin/CONFIGURATION.md)).
+
+## [0.405.6] - 2026-12-10
+
+### Fixed
+
+- Read large changelogs in the branch check, release tag planner and status report, and report Git read failures with their diagnostics.
+- Clear the caller's pathspec settings (`GIT_LITERAL_PATHSPECS` and its kin) around the revision lookups, so an environment that exports them no longer reads the base's changelog configuration as missing.
+
+## [0.405.5] - 2026-12-10
+
+Fixes the release tag planner and the release pull request check for a changelog larger than 1 MiB.
+
+Fixes four measurement blind spots in the resource-lock sample reader and the dispatcher's validation-capacity forecast.
+
+### Fixed
+
+- The release tag planner and the release pull request check read git's output whole past the 1 MiB default output buffer, so a large `CHANGELOG.md` is no longer reported as unreadable, and the changelog scripts no longer accept a truncated read. **Consumer action:** none.
+- `readResourceLockSamples` now reads numbered slot samples (`<name>-slot-1` through `<name>-slot-63`, matching `MAX_SLOTS`) alongside slot 0 (`<name>`), normalizing them to `<name>` so consumer wrappers that acquire individual slots contribute to observed concurrency, completed-run credit, and per-repository run times. **Consumer action:** none.
+- Runs admitted earlier in the same dispatch tick retain their repository's measured run time (including when undone by `shiftOutstanding`) in both the candidate forecast and its drive-room reserve, rather than falling back to the host-wide run time. **Consumer action:** none.
+- Validation refusals and the validation gauge now report when an unmeasured repository (zero or fewer than five attributed lock samples) falls back to the host-wide measured run time, and the short-wait-window warning compares against the candidate repository's run time instead of the host-wide figure. **Consumer action:** none.
+- `timeToValidationMs` is now measured per repository once a repository has at least three attributed passes of a kind, governing both in-flight arrival estimates and deadline-capped wait windows for that repository. **Consumer action:** none.
+
+## [0.405.4] - 2026-12-10
+
+### Fixed
+
+- `drive-pr`'s fleet-health run no longer spends several hundred GitHub REST
+  requests on pull requests it already read. Where the hub holds no usable
+  copy, it reads each pull request's reviews, comments, changed files and
+  body as conditional requests, kept in `fleet-health/` under the GitHub
+  cache directory (`JIG_GH_CACHE_DIR`), so a run over a window an earlier
+  run covered is answered `304 Not Modified` for every unchanged page,
+  which costs no primary rate limit. A pull request's body is now read
+  over REST rather than GraphQL.
+
+## [0.405.3] - 2026-12-10
+
+### Fixed
+
+- A host's report no longer stalls the hub for seconds while it rebuilds the
+  host's dashboard projection from all retained history: a projection keeps
+  the newest rows of each kind, so a busy host costs the hub the same on its
+  thirtieth day as on its first. Stored projections rebuild once on upgrade.
+- The hub clears a webhook delivery's body as soon as it is applied, instead
+  of keeping it a day, so applied bodies no longer add gigabytes to its
+  database on a busy host. The database file keeps its earlier size until
+  compacted, since freed pages are reused rather than returned to the disk.
+  The first start after the upgrade builds a new index over the host
+  reports, which can take some seconds on a large database before the hub
+  answers.
+- The changelog branch check reads whole files out of the base revision, and
+  stopped reading at `spawnSync`'s 1 MiB default. A base changelog past that
+  size read as missing, so the check and the gates that run it failed
+  intermittently once a repository's changelog crossed the line. The read
+  now accepts up to 64 MiB, and a regression test reads a changelog an
+  order above the old limit.
+
+## [0.405.2] - 2026-12-10
+
+### Fixed
+
+- A hub-served read of a pull request, GitHub issue or repository that
+  already waits on the hub's background read no longer starts another
+  read-through inside the call. Before, a stale copy whose GitHub requests
+  could not finish inside the reply bound spent installation REST quota on
+  every host tick and discarded the partial result; the answer now returns
+  the held copy with `refresh-pending` as its `failures` entry's `cause`
+  while the scheduled background read refreshes it.
+- A mark no longer moves a target's next read earlier than a pending mark,
+  a claim or a failed read's backoff, and `world:marked` waits for the reset
+  time GitHub names when it rate-limits a read instead of retrying every 30
+  seconds until the window resets. Without a reset time it backs off like a
+  timed-out read.
+
+## [0.405.1] - 2026-12-10
+
+### Added
+
+- `jig dispatch dashboard --snapshot <file>` writes the dashboard's snapshot of the state database, for a dashboard that cannot read the host's own: the whole schema and the rows of the tables the page reads (and of the database's meta row and migration history), read in one transaction and renamed into place. Written owner-only, and never over the state database, nor over the files SQLite keeps beside it while the dispatcher uses them. On a host whose database held 348 MiB, the snapshot holds 150 MiB.
+
+### Fixed
+
+- A dashboard serving a snapshot of the state database no longer needs a private copy of it. Started through `serveDashboard` with `snapshot: true`, it reads the snapshot in place, read-only (from read-only storage too), and reads a newer one renamed over it on its next request. Its memory no longer grows with the database: served from a 515 MiB snapshot it answered every view within a 256 MiB memory limit. The plugin's README says what the dashboard needs and where to keep the snapshot.
+
+## [0.405.0] - 2026-12-10
+
+### Added
+
+- An enrolled host's dispatcher tick now reads its Linear queues through the
+  hub when, and only when, the hub can show a queue whole and equal to what
+  the host's own key would read. Linear grants access by team, so the host
+  serves a queue only while the teams the hub's Linear application sees
+  equal the teams its own key sees, which it reads once a day and keeps
+  under the key's local fingerprint (never sent to the hub). It resolves
+  each email identity it serves to the Linear users its queue read matches,
+  also once a day, asks the hub for those users' rows in the queue's
+  states, and takes them apart with the Linear adapter's own parser. A
+  display-name identity, which another user may come to match within that
+  day, reads its queue directly. A queue the copy cannot show whole and
+  current is read on Linear that tick, the reason logged and recorded under
+  `hubNotServed`: more than 250 rows, a row or an answer too large, an
+  issue a row names that is owed a read, gone or known by another key, a
+  finished state, a row naming an issue of a team outside the host's
+  approved scope (whose rows the hub withholds), a row that does not parse,
+  an identity that does not resolve, or a hub that stops. A served queue's
+  change probe answers from the hub's copy where it holds the queue whole,
+  and goes to Linear otherwise, so the original probe and queue calls cost
+  what they did before; eligibility lookups can add cold-cache calls.
+  Launch-time checks at use, including the live open-blocker
+  re-check before pickup, always run directly against Linear. A queue read
+  through the Linear command-line client, GitHub Issues queues that name a
+  project board, and Jira queues stay the host's own reads.
+- The hub keeps each served Linear team's queue rows: every open issue as
+  the dispatcher's queue read selects it (one shared selection), read
+  hourly in pages of 25 (203 Linear points a page measured, whatever its
+  size; Linear's documented rule prices a page of 25 at about 9,000, the
+  bound the page size keeps under its single-query limit) and on each issue
+  delivery, which now marks its issue to be read (about 200 points a read).
+  A row whose issue changed, or whose parent or child moved, marks the rows
+  that name it to be read again; a change more than 100 rows carry (an epic
+  with many children) leaves them to the next hourly inventory, their queue
+  reading as behind meanwhile. A row past 32 KiB is kept as a stand-in that
+  makes its queue read directly. Linear documents no webhook for a relation
+  added or removed, so hourly reconciliation is the expected path and the
+  75-minute value is the dispatcher's acceptance bound; a blocker the copy
+  misses never starts work, since a pickup's
+  fresh read re-reads its relations on Linear. It reads the team's workflow
+  states and the teams its application sees hourly too. `read` answers
+  `{kind: "teams"}` and `{kind: "queue-rows", queue, assignees, states}`
+  from the copy alone (refusing the watch credential), for a hub whose
+  `hello` names `read-linear-queues-v1`.
+
+### Changed
+
+- The dispatcher's Linear queue read, with a hub or without, now orders the
+  issues newest created first with the issue key breaking a tie, the order
+  Linear gives a list that names none; it differs from before only for
+  issues created in the same millisecond. A hub's copy of a queue comes back
+  in that same order, since a queue's order can change what a tick picks up.
+
+### Fixed
+
+- A host whose approved hub scope names a Linear queue as its
+  `serve_defaults` namespace (`linear:eng`) is now covered for that team's
+  reads and change feed `scope: true` subscriptions, as one named by its
+  key (`ENG`) is.
+
+## [0.404.0] - 2026-12-10
+
+Serve a multi-host dispatch dashboard through the hub's source feed (`/feed`), filtered per viewer grant, showing every host's work stamped with its host and the hub's health beside its enrolled hosts.
+
+### Added
+
+- Serve `/feed` on the hub's feed listener (its private Unix socket or secret-guarded loopback port, never the webhook tunnel) with per-host-partition cached projections (`hub_feed_projections`), `hello`, `snapshot`, `changes`, `log.rows`, `receipt.get` and `thread.get`, and per-viewer repository grants (`feed.grants`) applied and audited in `hub_enrollment_audit` when the hub starts. **Consumer action:** advised at machine. No viewer is granted by default, so to use the feed name each viewer in the hub settings' `feed.grants` and restart the hub.
+- Add `dashboard.hub` (`socket` or `url`, optional `secret_file` and `viewer`) to `jig dispatch dashboard` so a dashboard server can read every enrolled host through the hub without a local dispatcher database, forwarding each viewer's front identity on `dashboard.socket`. **Consumer action:** none.
+- Display each fact's reporting host stamp across Needs you, Merge, Running, Queue, Settled and History, merge Needs you across hosts, show hub health beside enrolled hosts, and enforce `http:`/`https:` scheme checks on reported links while keeping reported comment markup inert. **Consumer action:** none.
+
+## [0.403.0] - 2026-12-10
+
+Dispatcher work-batch grouping now runs after enforced priority filtering and ranking, keeps batches within one priority lane, and uses footprint readings to avoid in-flight overlap poisoning and prefer co-overlapping or same-epic siblings.
+
+### Changed
+
+- Dispatcher `work-batch` grouping now reads each candidate's observed footprint against work already in flight: candidates are grouped only with siblings in the same in-flight compatibility bucket (clean, overlapping, over-bound, or unknown) so an overlapping or unknown-footprint item does not drag a clean batch down an overlap tier or into a serialized hold. When an area holds more fitting items than fit in the point budget or item limit, siblings after the group's lead are preferred by shared file, then shared directory, then the lead's epic, breaking ties by priority order. **Consumer action:** none.
+
+### Fixed
+
+- `check-resolution.ts` compares the working tree with the staged tree through
+  a throwaway copy of the index. That copy now keeps the index's own
+  timestamps, so git still re-checks by content an entry whose file was
+  changed with the same size in the same second as its recorded mtime, as it
+  does in the repository's own index. Before, the fresh copy made git trust
+  that entry, so an obligation command that edited a file and a later command
+  that restored it both reported as passing instead of stopping the later
+  command. **Consumer action:** none.
+- With `review.reviewer_evidence: review_object` (CodeRabbit), a reply the
+  reviewer posted in a review thread no longer counts as a review of the head.
+  The forge records such a reply as a review with no body, so the drive could
+  report `CONVERGED` on a head whose check run read `Review did not complete`
+  (it now reports `REVIEWER_FAILED`), or miss a review of an older commit
+  submitted after the head's run completed (it now reports `STALE_REVIEW`).
+  **Consumer action:** none.
+- Under `priorities.enforce`, the dispatcher now defers `work-batch` grouping until after paused and blocked items are withheld and active pickups are ranked, and scopes each batch to one priority lane. A paused batch lead no longer holds back active siblings, and a batch no longer pulls items from another lane or unallocated work ahead of higher-ranked starts (any pre-batched input passed to `enforcePickupOrder` is likewise promoted and split by lane). **Consumer action:** none.
+- A relaunch pickup never joins or leads a new work batch, so a resumed pickup's session keeps the scope and answer meant for its own item rather than sharing a sibling's. **Consumer action:** none.
+
+## [0.402.1] - 2026-12-10
+
+### Fixed
+
+- Dispatcher ticks reuse tracker comments for needs, dependency states for pickup holds, and ready-pool blocker reads while the tracker reports those items unchanged. The full refresh reads them again every 15 minutes.
+
+## [0.402.0] - 2026-12-10
+
+### Added
+
+- `accounts[].tiers` in `dispatch.yaml` (and `dispatch.local.yaml` overrides)
+  lets a dispatch host narrow which pickup complexity tiers (`simple`,
+  `standard`, `complex`) an account serves, beside `accounts[].stages`.
+  Pickup admission derives each candidate's complexity tier using `do-item`'s
+  routing rules (with `work_batch` pickups treated as `standard` unless a
+  member elevates to `complex`) before reserving a slot, passes over accounts
+  whose `tiers` list excludes that tier with an explicit refusal reason
+  (`serves simple, standard, not complex`), and exposes configured `tiers` in
+  tick receipts, `jig dispatch line --json`, and the dashboard account view.
+  **Consumer action:** none.
+
+## [0.401.0] - 2026-12-10
+
+### Added
+
+- Board-less GitHub Issues queues now read through the hub on enrolled dispatch hosts: the hub's repository read holds `assignedIssues`, `assignedLogins`, `issueStores`, and confirmed per-issue `dispatchRow` facts via GraphQL (`HubWorldAssignedIssues` and `HubWorldGitHubIssue`), and the dispatcher serves observe-phase queue listings, blocker and parent lookups, epic children, `changedSince`, and non-discovery `facetStores` from the hub's copy with direct fallback and `hubNotServed` reporting (`part: "tracker"`). Project-board GitHub Issues queues, Linear queues, Jira queues, and launch-time checks at use remain direct. **Consumer action:** none.
+- GitHub issue facts normalize an empty body to `null` (`plugin/hub/core/world-facts.ts`), so a copy that stored `""` before the upgrade now stores `null`: a hub operator sees that value change. **Consumer action:** none.
+- Closed and unassigned `issues` webhooks are now marked for re-read (`plugin/hub/core/apply-deliveries.ts`), so an issue a delivery closes or unassigns is read again instead of waiting for the repository's next assigned-issues refresh. **Consumer action:** none.
+
+### Fixed
+
+- Direct factory pickups now re-check live open blockers (`listRelations`) in `freshPickup` before launching, closing the gap where a `blockedBy` dependency added on GitHub after the observe phase does not emit a webhook. **Consumer action:** none.
+
+## [0.400.0] - 2026-12-10
+
+### Added
+
+- A merged pull request's follow-up that waits on terminals the runtime cannot report now carries a decision on the line. Answering **Ignore the terminals: start the follow-up** with `jig send` records that those terminals are settled for that pull request and workspace, and the next tick starts the follow-up under its usual claim, hold and account checks; an agent the runtime reports working still holds it back.
+
+### Fixed
+
+- Under the `process` session runtime, a process that Orca's terminal host or chat-session host owns in a workspace (an idle login shell, a daemon an Orca chat session started) is judged by Orca's own report for that workspace instead of counting as a terminal the runtime cannot report. Where Orca reports no unverifiable terminal there, a merged pull request's follow-up is no longer held, and the agents Orca reports join the workspace's. A process no host accounts for still holds the follow-up; without Orca, nothing changes.
+- A tick that cannot read a repository's pull requests keeps that repository's open follow-up needs on the line as they were, so a forge outage no longer closes them and opens them again as new needs on the next tick.
+
+## [0.399.1] - 2026-12-10
+
+### Fixed
+
+- `/jig:plan-epic` now computes and verifies its `## Execution Plan` render stamp over a canonical Markdown form that survives tracker normalisation on save (top-level and nested bullet markers, reflowed and padded tables, delimiter-row widths, blank lines and trailing whitespace) while still flagging genuine hand edits as stale and approval-gated.
+- When a tracker rewrites a freshly written `## Execution Plan` section into a form the canonical hash still cannot reconcile, `apply` now stops with a distinct explained failure (exit `15`, listing the section as written and unverified in one audit comment) instead of leaving a `renderPlan` residue that subsequent runs rewrite in a loop.
+  **Consumer action:** advised at instructions. Where your runbooks describe `/jig:plan-epic apply` as safe to repeat after exit `4`, add that exit `15` means the tracker rewrote the section and the saved text should be inspected first. **Detect:** `text:plan-epic`.
+
+## [0.399.0] - 2026-12-09
+
+### Changed
+
+- On a host enrolled in a [hub](plugin/hub/README.md), a drive pass
+  that waits for its reviewer or for GitHub to show a push reads its pull
+  request from the hub's copy. Each waiting status evaluation makes one hub
+  `read` under the host's watch credential, where it made about four GitHub
+  requests, and takes the pull request's header, its head's check runs and
+  statuses, its reviews and its comments from the copy wherever the hub
+  holds them whole and confirmed within 10 minutes. Everything else, every
+  verdict that ends the wait, and every read before the drive acts (marking
+  ready, pushing, resolving threads, reading its ledger) still come from
+  GitHub. A copy that is stale, held at the hub's limits or absent, and a
+  hub that does not answer, send the evaluation to GitHub as without a
+  hub. `jig budget` counts each evaluation as
+  `drive-status hub evaluation served`,
+  `drive-status hub evaluation direct (<why>)` or
+  `drive-status hub evaluation ends-wait` (a served one whose verdict was
+  gathered again from the forge), and the families a served one read.
+  **Consumer action:** advised at machine. Upgrade the hub before
+  its hosts: an older hub refuses the watch credential's reads, and its
+  hosts' drives then read GitHub as before.
+- The hub lets the watch credential call `read` for pull requests within
+  the host's scope, and for no other target. A host's drive passes read
+  through to GitHub within 10 read-throughs a minute among them, beside the
+  host's own 30, and the `hub_read_targets` metric labels each target by
+  its caller (`host` or `pass`).
+- The hub keeps more of each pull request: a check run's app, title, and
+  start and end times; a review's commit, submission time and text; a
+  commit status's description; and a mergeability's merge state and the
+  base commit it was computed for. The hub's first read of each pull
+  request after the upgrade rewrites those facts, which its drift count
+  shows once.
+
+## [0.398.0] - 2026-12-09
+
+### Added
+
+- `jig dispatch` now reads pull request assignees (from the forge and the hub) and arms any open same-repository pull request with no drive ledger assigned to a served person's forge login (`serve[].forge` in `~/.jig/dispatch.yaml`), even when the pull request was opened outside `/jig:do-item`, by another author or bot, or outside `dispatch.adopt.within`, while still respecting `jig:hold` (read only with the dispatch labels on), `dispatch.labels.only_labeled`, and once-per-head arming ([CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
+
+## [0.397.3] - 2026-12-09
+
+### Fixed
+
+- The dispatch outcome log's `ended` row now records the model the pass's
+  command line names, whichever source chose it and as its launch measured it:
+  a drive's `drive.pass_model` or stage routing cell, a pickup's, follow-up's
+  or steward's route, or a provider account's own `model`. A pass whose
+  command line names no model reports `modelSource: "harness-default"`, so a
+  report can tell the harness's own default from a model that was never
+  recorded: a row from an earlier release, or a drive whose exit recorded
+  none, with `model: null` and no `modelSource`.
+
+## [0.397.2] - 2026-12-09
+
+### Fixed
+
+- Under `priorities.enforce`, a batch of served items no longer starts work ahead of what the ranking put between its members. A batch took its best member's place in the order while each of its claims took a start, so a batch of two core items could start both ahead of the tactical item the ranking put between them. Now a batch whose members have other ready work between them is split into one pickup for each run of members that stand together, each in its own place. A batch whose first item's lane is out of rotation no longer waits whole: that item is withheld and the batch's other members start without it, when each carries its own pickup.
+
+## [0.397.1] - 2026-12-09
+
+### Fixed
+
+- Garbage collection sets aside the loose working files and directories agents write under `.context/` in a dispatched process-runtime worktree (gate output, message drafts, closing reports), so those files no longer keep a finished worktree on disk. A decision or explainer sheet's source under `.context/decide/` or `.context/explain/` now keeps the worktree in place, beside failed filings, facet-move records and unposted scout findings. Loose `.context/` files in a process worktree are removed with it, not copied to the one-time archive first; the pinned intent chain and a red-team run are kept like those records.
+
+## [0.397.0] - 2026-12-09
+
+### Added
+
+- The follow-up's merge facts carry `links`: every tracker item a merged pull
+  request names, with how it links it (`closes`, `contributes` or
+  `ambiguous`) and the sources that say so (description, title, branch name,
+  the forge's own closing link on GitHub Issues). A title's closing keyword
+  counts on Linear only, after any Conventional Commits type.
+  `followup.ts references` prints the items it names without closing them,
+  with the comment naming the merge that the tracker arm posts on each,
+  marked so that a run again does not post it twice.
+
+### Fixed
+
+- `/plan-epic` no longer reports a freshly rendered plan as hand-edited, and `apply` no longer ends with a residue, when a step-table lane name, child title or blocker reason contains `&`, `<` or `>`. The planner writes those characters as entities in the step table and a tracker may save them decoded, so the render hash now reads both forms alike. A real edit to the section is still detected, and so is a tracker saving a `|` decoded, which splits the row and cannot be read back.
+- `drive-pr`, `jig send`, `jig ask` and `dispatch`: compare decision keys and
+  parked review thread identifiers case-sensitively when reading `answer <key>:`
+  and `note <key>:` lines, selecting a station decision, deduplicating thread
+  entries, filtering retained answers and checking the dispatcher's own sent
+  answer record. Two parked review threads whose GitHub node identifiers differ
+  only in letter case no longer collide and mark each other's answers stale,
+  while the `answer`/`note` keyword, option names, free answer text and
+  hexadecimal decision digests remain case-insensitive.
+  An answer line whose key differs from the parked key only in letter case no
+  longer settles that park, and `jig ask --thread` still lists it as an entry.
+- A steward pass no longer ends without submitting when something leaves a
+  `.git` entry in the system's temporary directory. The records store took
+  the steward's pinned runtime copy there for a development checkout and
+  refused it the operator's live state; it now counts as a source checkout
+  only a directory named `plugin` with Git's entry beside it, so a pinned
+  copy keeps its access. A marketplace clone is still a source checkout.
+- When a steward pass ends without submitting, the outcome log now names a
+  development-state refusal of the live state and a vendor overload error
+  (`API Error: 529`) instead of `unknown`.
+  **Consumer action:** none.
+- The post-merge follow-up no longer moves an item to its post-merge state
+  only because the pull request's branch name carries its key, or because
+  the description references it without a closing keyword. Such an item
+  keeps its state and gets a comment naming the merged pull request and its
+  merge commit. An item whose links disagree (a closing title, or the
+  forge's closing link, beside a description that only references it) is
+  moved nowhere: the report names it and what disagreed, and the run ends
+  failed for a person. A repository with `pull_requests.issue_link: refs`
+  still moves the item its `Refs <KEY>` line names; under `closes` and
+  `none`, an item moves only when a closing link names it.
+
+## [0.396.0] - 2026-12-09
+
+`/jig:plan-epic` now keeps a plan current when the epic's shape changes, and
+moves work its epic does not need to a follow-up epic once a person approves.
+
+### Added
+
+- A child added after the plan is placed: `init-plan` puts it in a lane of its
+  own with no edge and records it in `plan.json`'s `placed`. The section and its
+  block hold it as a human gate until a planning session has read it against its
+  open siblings and set `assessed`. Its rule priority, and any edge a session
+  gives it, wait for the approval; while they wait, `apply` still writes the
+  rest and a section that leaves them out, holding every child they touch, and
+  the approved run lifts the hold. `propose` and `apply` name each placed child.
+- `lint` reports an open child the epic's execution plan block leaves out
+  (`not-in-plan`: the dispatcher holds it until the epic is planned again), a
+  block it cannot read (`plan-block-malformed`), and a not-started child the
+  epic's scope may not need (`scope-candidate`).
+- `plan.json`'s `moves` propose moving a not-started child to a follow-up epic
+  or the backlog
+  ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
+  A move is always an approval row. `apply` checks again that the child has
+  not started (state, claim, open pull request), records the move on the
+  original epic, files or finds the follow-up epic, links it and the child with
+  `related`, and reparents last; a rerun finishes a move and files nothing
+  twice.
+- New settings `plan_epic.scope.candidates`, `.destination`, `.signs` and
+  `.follow_up_type` set how strictly moves are proposed; none turns off the
+  approval ([CONFIGURATION.md](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md)).
+- `plan-epic.ts decision` writes a dispatched pass's approval rows as one
+  `parked-decision/v1` record that names the digest, so a person answers in a
+  word.
+- The audit scores a new M9 criterion, `epic-scope-kept`, for the rules
+  ADR-0031 asks every repository to keep.
+
+### Changed
+
+- `apply --approve <digest>` exits `3`, writing nothing, when the plan no longer
+  fits the epic because the epic moved since the proposal (it exited `2`
+  before).
+
+## [0.395.1] - 2026-12-09
+
+### Fixed
+
+- A follow-up no longer waits indefinitely on a workspace whose branch name or Orca link matches a merged pull request when the clone never fetched that pull request's commit: a clone with its whole history (not shallow, not partial) that lacks the commit rules the workspace out, so the follow-up opens its own. A shallow or partial clone, or a check that times out or cannot read the repository, still reads as unverifiable, and the report names which of these kept it so. Ruling a workspace out also needs every commit reachable from the workspace's HEAD to read, so damage to that history never passes for a missing commit. The clone-wide checks (shallow, partial, history walk) share an 8-second budget, each call getting at least one second, so a slow host can spend up to about ten seconds on a workspace; a history too long to walk in that time stays unverifiable.
+
+## [0.395.0] - 2026-12-09
+
+### Added
+
+- The Linear adapter can read on a Linear OAuth application's token beside
+  the personal key, so the dispatcher's bookkeeping reads spend the
+  application's own rate limit instead of the person's. Set
+  `issue_tracker.linear.app.client_id` and `client_secret` in the host's
+  user file as credential references, which the machine file's
+  `credential_command` resolves. Queue, pool, history, relation, comment,
+  label, state and field reads go on the application's client-credentials
+  token; claims, assignment changes, comments, answers sent with `jig send`
+  and every other write stay on the personal key. The token is cached for
+  the host under `$JIG_HOME/linear-app/`, readable by the host user alone,
+  and renewed a day before it expires. A team the application cannot see (an
+  application sees public teams only) is read through the personal key, and
+  the process says so once. An issue of a team the application cannot see
+  is expected to be left out of a list (assumed, not yet confirmed live) the application reads (a queue, an issue's
+  relations, parent or children), so a workspace whose issues relate across
+  private and public teams should leave the setting unset. A token cache
+  that cannot be written never fails a read: the read goes on the personal
+  key. The application's calls are recorded in the
+  cost ledger under their own credential, and `jig budget` names them
+  ([configuration](plugin/CONFIGURATION.md#a-linear-application-beside-the-personal-key)).
+  A host without the setting sends every call on the personal key as
+  before. **Consumer action:** none.
+
+## [0.394.0] - 2026-12-09
+
+`/jig:plan-epic` orders an epic's sub-issues and keeps that order current, on GitHub Issues, Linear and Jira alike.
+
+### Added
+
+- The `plan-epic` skill. It reads an epic and its children through the tracker interface, finds what is wrong (cycles, stale or reversed blockers, missing sizes, a plan out of date), records each real dependency as the tracker's own `blocks` relation (a conflict between two children stays in the plan and its block, never a relation), derives priorities from one rule, and writes the epic's plan section with the `execution-plan-v1` block that `/jig:do-item` and the dispatcher read. Plans are parallel by default: an edge is written only for a real dependency or a severe overlap. Run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval, as a digest of the rows shown, for closures, priority changes and dropped blockers. `sweep` ranks every open epic of the tracker's scope by plan health without writing. See the [plan-epic README](plugin/skills/plan-epic/README.md). **Consumer action:** advised at instructions. A repository that kept its own copy of the planner deletes it and points its instructions, and anything that reads the planner's exit codes, at `/jig:plan-epic`.
+- The `plan_epic.ops_check_command` setting: a command, run without a shell with a child's key as its one argument, that prints `{"complete": true|false, "evidence": "..."}` for a child waiting on an operator step. Only a complete answer with evidence lets the planner propose closing that child; without the command it never does. The `plan_epic.max_plan_age_days` setting (default 30) sets the age after which `lint` calls a plan old. See [CONFIGURATION.md](plugin/CONFIGURATION.md). **Consumer action:** none.
+- The audit gains the `M9/epic-plan-kept-current` criterion (`since: next`): it observes whether a repository's epics keep an execution plan the tracker holds — real dependencies as native relations, the plan block in the epic's description re-worked when the epic's shape moves — and a re-audit reports it as added since the prior audit, not as a regression. **Consumer action:** none.
+- The execution-plan format module now holds the writer beside the reader, and the writer refuses a plan the reader would refuse. **Consumer action:** none.
+
+### Changed
+
+- `/jig:do-item` and `tracker.ts sync-plan-blocks` leave a plan that carries the planner's stamp alone: the pickup runs `/jig:plan-epic` on such an epic, so a relation a person removed is not written back from the block. `sync-plan-blocks` still writes the dependency edges of a plan the planner did not write. **Consumer action:** none.
+
+## [0.393.1] - 2026-12-09
+
+### Fixed
+
+- On a repository whose tracker is Linear, the dispatcher's assigned lane
+  (`dispatch.identity`) no longer reads every assigned item's assignment
+  history on every tick. Who made an assignment is now kept by the item's
+  update time, and whether that person may start work (a non-guest member of
+  the team) for a quarter of an hour, as on GitHub, so an unchanged item
+  costs Linear no assignment-history request (the queue itself is still
+  re-read each quarter hour, and each distinct assigner is looked up once per
+  window). The read just before a launch still asks Linear again.
+
+## [0.393.0] - 2026-12-09
+
+### Changed
+
+- Dispatch: an epic assigned to a served person or to the factory identity
+  is released for work when its own state is one `do_item.claim_from`
+  allows, or `in_progress`. Its not-started children (triage, backlog or
+  unstarted) are then eligible as if they were in the epic's start state,
+  so moving the epic to an allowed state starts its children without moving
+  each one; a child epic released this way releases its own children. The
+  release only adds eligibility: a child in the `blocked` state or any
+  started or closed state, or in a status that maps to no canonical state
+  (a parking status, at any level of the ancestry), a person's hold, its
+  blockers, its repository label and the epic's execution plan apply as
+  before. The launch recheck
+  and the served claim (`claim --for`, `claim --factory-ancestor`) read the
+  live ancestry and apply the same rule; a child no released epic covers
+  keeps the `claim_from` refusal. `/jig:audit`'s served-states warning says
+  so.
+
+## [0.392.5] - 2026-12-09
+
+### Fixed
+
+- The fleet-health sensor no longer spends most of a repository's hourly
+  GitHub request allowance on one run. On a host enrolled with a hub, it reads
+  each pull request's reviews and drive ledger from the hub's copy when that
+  copy is whole and at least as new as the pull request, and asks GitHub only
+  for what the hub does not hold; a hub it cannot reach is a caveat in the
+  report, and every pull request is then read on GitHub as before. One
+  permission check serves each comment author for the whole run, and a comment
+  that is neither a drive ledger nor a takeover claim is never checked. A run
+  now also refuses to start when the shared REST core budget is at or below
+  1,500 requests, beside the existing GraphQL floor: the floor is a reserve
+  for every other agent on the token, and a run that may not spend even one
+  request of it has nothing to start for. While it reads, the floor is
+  enforced per request, not per probe: the run re-reads the shared balance
+  (`gh api rate_limit`, which the primary limits do not charge) at most once
+  every 30 seconds, and charges every GitHub request the run causes against
+  the last probed balance before the request is sent — each page of the
+  pull-request, review and file listings, each pull-request body read, the
+  drive-ledger read's identity request and each of its comment pages, and
+  each permission lookup a ledger or claim author needs — so a request that
+  would take the balance below the floor is never sent even when a whole
+  paginated listing or several concurrent reads sit between two probes. A
+  charge stays counted after its request until a probe that started after
+  the read ended answers: a probe answer proves only what reached it, so a
+  request still on its way to GitHub when the balance was sampled keeps its
+  headroom reserved instead of returning it for the next request to spend
+  twice. The paginated reads page by hand for this, one charged request at a
+  time; a read the floor stops names its pull request in the report's gaps,
+  and a listing the floor stopped is reported as a prefix, so the run's
+  figures are lower bounds and never silently whole. Figures served from the
+  hub's copies — reviewed heads, re-arms — are lower bounds too and the
+  report says so beside them: a copy is confirmed past the pull request's
+  last update, but a ledger edit in place after that confirmation, which
+  need not move the pull request's `updatedAt`, is not seen in the copy.
+  Merged pull requests' changed files are still read on GitHub, because the
+  hub keeps no per-file line counts. The hub now keeps the commit each
+  review was left on, and the run reads its budgets' deadline live, so no
+  budget probe starts after the collector's deadline has fired.
+  **Consumer action:** none.
+
+## [0.392.4] - 2026-12-09
+
+### Changed
+
+- [M9](modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)
+  extends its rule for review findings to all work found while an epic is
+  under way. That work stays in the epic only when the epic's designed scope
+  needs it, and scope never grows silently. A child the epic does not need,
+  if it has not started yet, moves to a *follow-up epic* linked by a
+  `related` relation, once a person approves the move. The epic planner will
+  read how strictly to propose moves from the repository's own settings.
+  The decision is recorded in ADR-0031, and the glossary defines *follow-up
+  epic*.
+- The audit's M9 closure criterion also credits the documented practice for
+  work found while an epic is under way: a person sees how it joins, a move
+  is approved and recorded on the original epic.
+
+## [0.392.3] - 2026-12-09
+
+### Fixed
+
+- One merged pull request whose hub read passed the hub's fact or page cap
+  (`pullReadIncomplete`) no longer sends the whole repository's merge listing
+  to the forge on every dispatcher tick. The dispatcher serves that merge from
+  the hub's copy when the held read confirmed every fact the merged listing
+  reads (link, title, head branch and commit, creation and merge times, merge
+  commit, and labels and description where it reads them), and lists only
+  that pull request's comments on the forge. A held merge whose facts an
+  earlier read left behind still sends the merges to the forge.
+
+## [0.392.2] - 2026-12-09
+
+### Fixed
+
+- The hub's webhook listener refused a CI fan-out that sent more than 100
+  deliveries from one source in a single second: the excess was answered 429
+  and only came back later, through the redrive job. A source may now send up
+  to 500 deliveries in one second, as long as it stays under 100 a second on
+  average over 10 seconds. A flood above that is still answered 429, counted
+  as rate-limited as before, and GitHub's refused deliveries still come back
+  through the redrive. No setting or schema changes.
+
+## [0.392.1] - 2026-12-08
+
+### Fixed
+
+- Checking whether a comment's author may write to the repository no longer
+  asks GitHub again for every read. A permission GitHub answered is kept for
+  15 minutes under the credential, the repository and the login, beside the
+  forge cache (`~/.cache/jig/gh-cache/permissions`, off with
+  `JIG_GH_CACHE=off`), and reused by every read and dispatcher tick in that
+  window; an unreadable answer is never kept, and neither is one read over
+  `JIG_GITHUB_GRAPHQL_URL`. A GitHub App's `[bot]` login is
+  read as no writer without a request, unless it is the signed-in account.
+  A busy repository's tick no longer spends its forge allowance re-reading
+  the same authors' permissions.
+
+## [0.392.0] - 2026-12-08
+
+Dispatcher shared-account quota reserves, Codex usage reporting, and urgent alerting for accounts shared with outside consumers.
+
+### Added
+
+- Shared-account quota reserves in `dispatch.yaml` and `dispatch.local.yaml`:
+  accounts can declare `outside_consumers` and a per-window `reserve` (free
+  percentage kept for outside consumers, such as `reserve: { weekly: 20 }`).
+  Admission reads Codex rollout `rate_limits` dynamically from each account's
+  configured `config_dir`, stops admitting new launches at or above
+  `100% - reserve`, resumes once the window resets, and holds shared Codex
+  accounts closed as unread when their usage telemetry cannot be read, may be
+  incomplete, or lacks a reserved window.
+  **Consumer action:** advised at machine. On dispatcher hosts where a
+  subscription login is shared with an outside consumer, declare
+  `outside_consumers` and `reserve` on that account in `dispatch.local.yaml`
+  and verify with `jig dispatch line --json`.
+- Urgent, notified `shared-account-quota` host need: sent once per account
+  and window reset, at once even on a channel's first tick, when a declared
+  reserve is crossed, when a shared account hits a usage limit, or when an outside consumer reports a quota failure, and
+  cleared automatically once the window or wall resets. **Consumer action:**
+  none.
+- Outside-consumer quota-failure reporting channel via
+  `jig send account@host#<name> quota-failure --consumer <name> [--window <window>] [--reset-at <iso>] [--reason <text>]`
+  (or JSON files under `~/.local/state/jig/dispatch/outside-quota/<account>/`),
+  walling the account until the reported reset or `wall_backoff` and raising
+  the urgent `shared-account-quota` need even with no dispatcher pass on the
+  account. **Consumer action:** none.
+- Codex usage windows (`short`, `weekly`) and declared account reserves now
+  appear on `jig dispatch line --json` and on the dispatch dashboard account
+  view. **Consumer action:** none.
+
+### Fixed
+
+- A due steward pass now asks for an account before it reads its digest's
+  evidence. When every account slot is busy, the host's load holds launches or
+  the tick admits none, the dispatcher records why the pass waits and reads no
+  per-target evidence, so it no longer spends minutes of forge reads under the
+  tick's lock on a pass it then discards. The reads that tell whether a pass is
+  due (queued items and release checks) still come first. **Consumer action:**
+  none.
+
+## [0.391.2] - 2026-12-08
+
+### Fixed
+
+- A workspace Orca links to a merged pull request counts as joined to it only while its checkout holds the pull request's commit, so a workspace reset to an older commit neither blocks a follow-up replay nor is chosen for a fresh one.
+- A merged pull request's follow-up uses a workspace matched by branch name
+  only when its checkout contains that pull request's head commit. When a
+  recurring branch still has an older checkout, Jig opens a separate workspace.
+- Make follow-up workspace admission verify merged commits, redact diagnostics before their bounded tails are retained, and keep workspace-open deadlines bounded.
+
+### Security
+
+- A Git command's error output is redacted as it streams: credential spans, remembered secrets and environment values are each found in the original text, so no replacement can hide another's match, and the output bound counts the bytes the command sends, so a redactor holding text back cannot let a noisy command grow without limit. **Consumer action:** none.
+
+## [0.391.1] - 2026-12-08
+
+### Fixed
+
+- A drive pass refuses direct Git pushes and pull-request merge commands. The guarded push still checks the person's push hold before it updates the pull-request branch.
+- A drive pass also refuses a shell script it cannot read before the script runs, such as one built by an expansion or read from standard input. A GraphQL query built by an expansion, or read from a file, is refused too. So is a `gh api` write whose endpoint path is built by an expansion.
+
+## [0.391.0] - 2026-12-08
+
+### Added
+
+- Admit `anthropic-messages` (Claude Code) and `openai-responses` (Codex)
+  compatible provider profiles in `jig dispatch`, routing guarded launches
+  through an ephemeral per-launch loopback forwarder that enforces each
+  account's allowed hosts across redirects (`plugin/dispatch/lib/provider-forwarder.ts`).
+  The forwarder answers HTTP 504 when a provider sends no response headers
+  within 10 minutes.
+  Profiles whose harness lacks a redirect-guarded request path remain held
+  with the reason reported. **Consumer action:** none.
+
+### Security
+
+- Refuse HTTP provider redirects (`301`, `302`, `303`, `307`, `308`, and
+  unexpected `3xx` `Location` responses) to hosts outside the account's
+  allowed hosts, to different ports, carrying URL credentials, or
+  downgrading HTTPS to HTTP on guarded provider launches (`claude-code`,
+  `opencode`, and Codex `openai-responses` profiles), so neither the request
+  body nor the credential reaches an unapproved redirect target. Hold Claude
+  Code compatible profiles whose `settings.json` sets `env.ANTHROPIC_BASE_URL`
+  so account settings cannot bypass the forwarder. **Consumer action:** none.
+
+## [0.390.2] - 2026-12-08
+
+### Fixed
+
+- The hub's hourly sweep no longer reports unchanged work as changed on an active repository, so its `sweep-drift` health stops reading red there. A pull request's thread inventory now leaves out what GitHub embeds of its repositories (`pushed_at`, `open_issues_count`, `size`), so a push or an issue elsewhere in the repository no longer re-reads its review threads through GraphQL (a pull request nobody is driving still has them read again once they are 6 hours old, which repairs a thread resolved or an issue linked whose webhook was lost); and a repository whose merges did not change keeps its `mergesSince` instead of moving it with the clock, still covering every merge since that start. **Consumer action:** none.
+
+## [0.390.1] - 2026-12-08
+
+### Fixed
+
+- A drive and the CI passes it dispatches now count open review threads the same way. A `--bots-only` drive exports its thread scope to every pass (`$DRIVE_PR_BOTS_ONLY`), so a pass's gate no longer counts a thread the drive's own account started that the driver leaves out, and no longer stands down over it while the driver keeps redispatching CI repair until the head's budget is spent.
+- A `ci-repair` or `ci-diagnose` pass that stands down because review work appeared on the head is routed to a review round once the driver's own read of the head finds that work too: the repair is not charged, the head's diagnosis stays unspent and the stand-down is not counted. A stand-down the driver's read does not confirm still counts, and the stop it reaches says the two reads disagree and names the threads the pass reported.
+
+## [0.390.0] - 2026-12-08
+
+### Added
+
+- Configure models by subagent role for scouts, reviews, and CI repairs. A
+  role can name a model directly or use a tier from the routing table. Set
+  `routing.stages.work_batch` to opt batch sessions into the standard tier.
+  The routing audit checks both settings. CI repairs read repository role and
+  repair-skill configuration from the trusted base branch, or the integration
+  branch for a stacked pull request; user and environment overrides still
+  apply.
+
+## [0.389.2] - 2026-12-08
+
+### Changed
+
+- Document Jig's website sync record checks and the remaining risk of a
+  plausible hand edit.
+
+### Fixed
+
+- A backdated Git committer identity can no longer make an active worktree eligible for collection. The idle guard uses the verified reflog write time and counts the empty reflog's own write time beside the worktree's modification times when the reflog has no entries.
+
+## [0.389.1] - 2026-12-08
+
+### Fixed
+
+- A dispatched pickup records its claim attempt before writing to the issue tracker. If the tracker applies the claim but the command loses the response, the same launch can confirm the assignment and finish recording it. Dispatched prompts use the installed tracker command, and the line offers Release when an older pickup left a verified assignment without its claim record.
+
+## [0.389.0] - 2026-12-08
+
+### Added
+
+- `jig dispatch capacity [--days N] [--ai-review-db PATH]... [--json]`
+  reports how a dispatch host's accounts, stages and models spent tokens and
+  agent-hours over a window, as the `capacity-snapshot/v1` report: per
+  account its launches, agent-hours a day, the share of ticks at its safety
+  ceiling, walled or weighted 0, its startup fault and the quota its program
+  last recorded (for an OpenCode Go account, the usage windows the dispatcher
+  last kept); per stage (`pickup`, `rearm`, `followup`, `steward`,
+  `takeover`, `interactive`, and an external reviewer's `ai-review` by tier)
+  its tokens split into uncached, cache-written, cache-read, output and
+  reasoning, its cache hit and its models; the re-arms, follow-ups and
+  reviews per pickup (a ratio of the window's totals); how many launches ran at once; and findings
+  such as a frontier model on a follow-up or steward pass. A Codex
+  subagent's tokens count toward the launch of the session it was started
+  from. What it cannot read (a receipt, a launch record, a session file or
+  directory) is left out and counted in the report; standard error names
+  the first five with their cause. It is read-only
+  and sends nothing off the machine; its collector is a function another
+  program can import. See [the capacity skill](plugin/skills/capacity/README.md).
+- `/jig:capacity` writes an offline, theme-aware scenario simulator page
+  from that report and a plan catalog that ships with each price and term's
+  vendor page and the day it was read: it scales development throughput,
+  serves each model tier from the plans that cover it, and shows the largest
+  multiplier a mix sustains, the plans that run out above it, its monthly
+  cost against a
+  budget, seat limits, vendor terms, an account holding most of a tier, and
+  the catalog's traps for a model on a plan. A machine's
+  `~/.jig/capacity-plans.yaml` replaces or adds plans and names each
+  account's plan ([the capacity plan catalog](plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
+- An external AI reviewer can have its work counted by writing a
+  [review-usage export](plugin/skills/capacity/references/review-usage-schema.md),
+  a SQLite file in the `jig-review-usage` schema Jig defines; Jig reads no
+  reviewer's own database.
+- The agent-harness interface gains an optional `telemetry` operation: the
+  session files an account's program wrote in a window and each one's tokens
+  by model and by what they bill as, with the quota reading it recorded.
+  Claude Code and Codex supply it; OpenCode, which keeps its sessions in a
+  database, reports its sessions as not supplied. A harness's existing
+  `usage` operation is unchanged.
+
+### Security
+
+- Verify GitHub repository write permission when accepting an author's comment through Jig's shared trust rule. Comments remain readable when their author's permission cannot be verified.
+- A drive stops before a pass, as a read failure the dispatcher may re-drive, when a takeover claim's author permission cannot be verified, instead of running beside a possible successor.
+- A decision that a comment with an unverified author could change waits until the permission reads. A login that is no user account, as an app's bot is, counts as unable to write.
+
+## [0.388.1] - 2026-12-08
+
+### Fixed
+
+- A refused re-drive of a converged pull request can run again when the head
+  changes or when a conflict has a new base commit. `jig ask` names a standing
+  refusal, and `jig send … rearm` can request a retry for a stale converged drive.
+
+## [0.388.0] - 2026-12-08
+
+### Added
+
+- Operators can choose an account's stages and model and tune the host's
+  wall backoff and load thresholds in `dispatch.local.yaml`. The
+  dispatcher keeps running with the last valid local settings when an edit
+  fails validation, and reports what needs fixing. When it cannot save or
+  read those settings, it stops new launches until a valid edit is saved.
+- The plugin's shared JUnit reader keeps a failed case's failure message,
+  the `message` attribute of its first `<failure>` or `<error>`, beside its
+  result, so a gate that reads a report can tell two failures under one
+  name apart.
+
+## [0.387.1] - 2026-12-08
+
+### Fixed
+
+- Drive lock recovery tests keep their pass and quota fixtures active while waiting for takeover, so a delayed CI runner can still observe the transition.
+- Keep the bundled YAML parser aligned with its installed source.
+
+## [0.387.0] - 2026-12-08
+
+### Added
+
+- `followup.ts item <issue.json>...` plans where each item the merge closes
+  ends: its state, whether it stays open, and whether the out-of-tree arm
+  files the owed steps or the item holds them. `settle` refuses a merge
+  whose items have no plan, and its report (`leftOpen` in `--json`) lists
+  every merged item the follow-up leaves open, with its state, what it
+  waits on and who closes it. A dispatched follow-up names those items in
+  its closing report.
+
+### Changed
+
+- `/jig:do-item` and `/jig:drive-pr` now tell a pass never to edit an
+  installed dependency (a file under `node_modules` or in the package
+  manager's cache), because an edit there can change that dependency in every
+  other worktree on the machine. They name the declared routes instead: a
+  version bump in the manifest and lockfile, or a patch committed to the
+  repository (`bun patch <package>` and `bun patch --commit <package>` with Bun), and
+  say that a check reporting a modified installed dependency is answered by
+  reinstalling from a clean cache, not by refreshing a vendored copy from
+  it. **Consumer action:** none.
+
+### Fixed
+
+- A serialized area whose converged leader has failing checks can drive an expedited fix when the rest of the group has converged and no drive is active.
+- The dispatcher starts the first drive of a pull request opened by a pickup on Orca, as it does for a pickup under the process runtime.
+- A systemd wake can load a file-backed credential from a source using supported unit specifiers such as `%h`. An unsupported specifier is named in the refusal, and the request stays pending for the timer.
+- A drive that stops because a person's answer to its `round-ceiling` or `divergence-stop` park keeps it stopped no longer reports a tool failure. Its closing report and stop line name the park and the answer, with cause `needs-person` and a next step that carries the answer out or arms the drive with `--past-ceiling`. A drive that stops on a real exit-1 failure still reports `tool-failed` and asks a person to read the log.
+- Dry-run circuit checks leave the drive's in-process stop markers untouched, so later evaluations report the stop they actually reach.
+- The post-merge follow-up (`/jig:followup`) no longer reopens an item its
+  merge closed to park it in `ops_pending` beside the item it files for an
+  unchecked out-of-tree step. Each step a person owes is now tracked in one
+  open item: an item carrying the manual-operations label stays open in
+  `ops_pending` as the steps' home, and nothing else is filed for them; any
+  other item ends at the repository's post-merge state (`done` by default)
+  while each step gets an item of its own.
+
+## [0.386.1] - 2026-12-08
+
+### Fixed
+
+- `jig dispatch check` rejects special files before reading them and applies the inline size limit to the target of an internal link. Git's line-ending conversion still works for unchanged files.
+
+## [0.386.0] - 2026-12-08
+
+### Changed
+
+- An enrolled dispatcher reads the refs and files the hub cannot keep
+  through its checkout's own clone with Git, as it already read its
+  configuration: one `git ls-remote` a tick answers every branch tip and
+  tag of a repository, so the base branch heads that serialization and a
+  stopped drive's conflict compare against, and the tags the release
+  station waits for, cost no API request, however many base branches a
+  tick reads; the change-area catalog is fetched through the clone too. A
+  clone that cannot be trusted to reach the forge itself (several remote
+  URLs, a URL rewrite, another repository), a listing that fails or a
+  branch it does not name is read on the forge, as without a hub.
+- An enrolled dispatcher counts its running drives' unresolved review
+  threads (the thread samples, and serialization's thread counts) from the
+  hub's thread inventory of each pull request the hub's copy served whole
+  and current, sending the forge no GraphQL count for them; a pull request
+  the copy does not serve is counted on the forge.
+- The hub keeps each open pull request's changed files as the forge lists
+  them at its head (one conditional request per 100 files, under the App's
+  Pull requests permission), and an enrolled dispatcher's serialization
+  reads them from the copy instead of listing each pull request's files on
+  the forge, while the base branch's tip, read in the clone, is still the
+  base commit the listing was read at. A pull request whose base branch has
+  moved since, and a listing at an earlier head or base, cut at the forge's
+  3,000-file limit, read while the pull request moved or that the hub could
+  not read, is read on the forge.
+- [ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-08--routes-of-the-reads-outside-the-world-view-v17)
+  names the reads an enrolled dispatcher still makes on the forge: the
+  board read and the release tag reads before a write, as checks at use,
+  and park threads, reviewer-failure check runs, plan merge proofs and
+  pickup-condition liveness until each moves to the hub, in the order of
+  the cost the outbound-call ledger measures. The hub's GitHub App keeps
+  its permissions: no Contents.
+
+## [0.385.1] - 2026-12-08
+
+### Fixed
+
+- Restored the bundled YAML parser to match Jig's pinned dependency, including its rejection of non-scalar mapping keys. **Consumer action:** none.
+
+## [0.385.0] - 2026-12-08
+
+### Added
+
+- The tracker interface removes a `blocks` relation: `unrelate(key, "blocks", target)`
+  on GitHub Issues (its issue dependency), Linear (its relation) and Jira (each
+  link of a type `issue_tracker.jira.link_types.blocks` lists), and
+  `tracker.ts unrelate <issue-key> blocks <target-key>`, which prints
+  `removed: false` and writes nothing when the tracker holds no such relation.
+  Each removal goes through the adapter's transport and is counted in the cost
+  ledger. Nothing calls it yet; the epic planner will.
+
+## [0.384.0] - 2026-12-08
+
+The scheduled jobs now run only a plugin copy that is a release.
+
+### Added
+
+- The hub says how it is doing. `health` answers each scheduled job's class (green, degraded, red, stale or running), each webhook source's and enrolled host's feed age, each budget, each threshold the design sets (apply lag, webhook acknowledgement, host-protocol and change-feed latency, change-to-host latency, the read-through share, drift, a budget's remaining share, spend against one host's baseline, a late sweep or re-validation) and its optional sinks' last results, with an overall class. Hosts read it with `POST /v1/health`, the feed listener serves `GET /health`, and the hub keeps it in `health.json` beside its database. See [Observing it](plugin/hub/README.md#observing-it).
+- The hub's events, metrics and job cadences are declared in `plugin/hub/telemetry/`, after [M11](modules/M11-process-observability/README.md)'s event schema, metric registry and cadence registry, and the hub emits the signals the design names: webhook intake per source, the sweep and re-validation, reads per host, the change feed, change-to-host latency, quota per credential, repository and operation, host report ages, host-protocol latency and coded failures, and defects per boundary. A job's runs in the worker thread now reach the serve process's log and metrics.
+- Optional `observability` settings: an OTLP collector (`collector.endpoint` and `headers`) that receives the hub's logs and metrics, an external heartbeat monitor (`monitor.url`) pinged when the hub starts and after each sweep, and `spend_baseline`, one host's GitHub requests a day per repository. Each is off by default, sent through the governed transport, and checked when set: `health` is degraded while its last attempt failed. An export that failed has not delivered its batch — a retryable failure puts it back for the next flush, and what cannot be retried is counted as dropped — and a 200 whose body reports rejected records or points (OTLP's partial success) is a failed export whose rejected records are counted as dropped, never re-sent.
+- `jig doctor hub` checks what the running hub observed: its health, each sink that is set (failing until one export or heartbeat has succeeded), the sweep's progress, the change feed's subscriptions, and whether admitted deliveries are being applied. A sink result read while the hub is not running says so: it names the settings the hub last ran with, which a later edit may have replaced.
+
+### Changed
+
+- Before a scheduled job (`jig gc`, the dispatcher, a woken tick) runs anything from the installed plugin copy, its launcher checks that the copy is a release: the copy's git tree id (the hash git gives its file paths, git modes and bytes) must equal what the clone of the `jig` marketplace that Claude Code or Codex keeps holds in its current commit, or in a commit that records the copy's version, unless a rollback withdrew that version. A marketplace pinned at a tag or following `main` keeps working. A copy that was edited after it was installed, one whose version the clone no longer records, one whose marketplace is registered from a local folder and one that cannot be checked are refused with a named reason (`modified-copy`, `no-release-record`, `unverifiable`) on the job's error output and in a `refusal.json` file beside the launcher. The scheduled upgrade checks the installed copy before it runs it, and the job's copy is checked again after the upgrade. `jig doctor` fails the job's launcher check while that record stands, naming the reason beside the launcher check's own result; the next run that passes the check clears the record. The check starts with a launcher copy that has it: a scheduled upgrade refreshes the copies. The `jig` command you run yourself is not checked. **Consumer action:** advised at machine. After the release reaches a host, run `jig upgrade --jobs-only` if the host has upgrades off or is pinned, then `jig doctor`. When it names a refused copy, do what the reason says: for `modified-copy`, delete the folder it names and reinstall the plugin through the agent tool; otherwise run `jig upgrade`.
+- **Breaking:** A plugin that Claude Code loads in place from a local folder, or that either tool installs from a marketplace registered from a local folder, no longer runs the scheduled jobs: the launcher refuses it (`loaded-in-place`, `no-release-record`). **Consumer action:** required at machine. On a host whose jobs run from such a plugin, remove the local `jig` marketplace and install the plugin from a release channel, following "Switching channels" under "Release channels" in `plugin/README.md`; `jig upgrade` alone keeps the local registration. **Detect:** `plugin-source:path`.
+- Every hub log line goes through one check before it is written or exported: a field that holds a body, a header, a token or comment text is dropped, a secret is redacted and prose becomes `[text]`. A failure's reason stays in the local log, scrubbed; an export carries only its code. An event under a name the event schema does not declare is refused, logged and counted as a defect instead. The world view's drift metric is now named `hub_world_drift`.
+
+### Fixed
+
+- Served queues honor the repository's claim start states before launching
+  pickups, including for children that inherit an epic's assignment.
+  Start-state refusals stay quiet on the line. The audit flags served queue
+  states that the claim excludes.
+- A pull request drive refuses to record an unattended decision when its base-branch autonomy policy is unreadable, and only recovers a provisional reply from the same pull request and repository.
+- The dispatcher reports and skips launch records whose stored identity
+  disagrees with their database columns, catching accidental edits to either
+  copy of those fields. The launch report still reads such a record whose
+  indexed creation time was edited out of its window, and the dispatcher
+  keeps counting a pickup as a possible successor of another after its
+  indexed identity is edited, whether the edit came before or after the
+  upgrade and however often the record is rewritten.
+- Enrolled dispatchers can use the hub's background freshness bound for idle
+  pull requests even when their comments must be listed on the forge. The hub
+  checks all authors' comments for possible drive activity before the dispatcher
+  can rely on its idle flag.
+- A choice to continue driving or allow one more round budget takes effect even when it includes a note. The next pass receives the note as guidance. Dispatch names the park and the answer when a person chooses to keep the drive stopped.
+
+## [0.383.0] - 2026-12-08
+
+### Added
+
+- The hub's `hello` answer counts the enrolled hosts that share each forge owner's and tracker queue's budget, and each service's, from the scopes it approved (`budget-counts-v1`); the host sends nothing about its credentials. While the hub does not answer, a host's ticks and change probes divide their share of each GitHub, Linear or Jira budget by the service's count, so the hosts that share one quota do not each spend a whole share of it.
+- Every dispatched pass now records what it used, on a subscription account
+  as on a provider account: one row per launch in the dispatcher's state
+  database (`pass_usage`), with its uncached, cache-written and cache-read
+  input and its output, the share of them its subagents used, by role, where
+  Claude Code files their transcripts apart, and its stage, account, harness,
+  model, duration and how it ended. A subscription pass's row carries no
+  cost and takes no spend reservation; usage that could not be read is kept
+  as unavailable or partial, never as zero; a launch settled twice keeps one
+  row and adds one request to the cost ledger. A provider pass's cost now
+  also counts the requests of Claude Code subagents whose transcripts sit
+  beside their session's, each request once; a pass more than one model ran
+  is priced model by model, and its cost is unknown when one of them has no
+  configured price or some of its
+  tokens name no model in the transcript. **Consumer action:** none.
+
+### Changed
+
+- Stop a host's dispatcher (`jig uninstall dispatch --machine --yes` on that host) before `jig hub revoke`: revoking does not stop it, and a revoked host is not counted among those sharing a budget. The command now says so.
+
+### Fixed
+
+- Dispatcher ticks reuse the authenticated GitHub login on the host for up to an hour while the credential stays the same, saving a repeated forge request.
+- The mechanism map explains the accepted risks when a review pass shares
+  a person's login, without treating delegated-merge admission as a
+  safeguard for those risks.
+
+## [0.382.0] - 2026-12-08
+
+### Added
+
+- A repository can run its delegated merge policy in shadow mode before it
+  lets the dispatcher merge: set `pull_requests.merge.mode: shadow` on the
+  default branch. Each eligible apply tick then runs the merge stage's
+  admission checks against live pull requests and, where it would merge, records
+  `would merge PR #<n> at <head> under class <class>` instead; a refused
+  candidate records the reason a merging policy gives, and a failed read stays
+  a failed read. A shadow skips the last checks a merge makes just before its
+  write, so `would merge` means the admission passed. Shadow mode needs no
+  merge App; with `identity` set it also checks the App and branch protection
+  and records their answer. It sends no merge and writes no label, merge
+  journal entry or stop file; what earlier real merges still owe (recovering
+  an unverified merge, finishing audits) runs in either mode. The dispatch dashboard shows these records with
+  a `shadow merge` tag on the repository's line, and `jig ask` prints a pull
+  request's as its `shadow` field. Evidence that does not
+  read, in either mode, is now recorded as a failed read rather than as a
+  refusal. See
+  [Shadow mode](plugin/CONFIGURATION.md#shadow-mode).
+
+## [0.381.1] - 2026-12-07
+
+### Fixed
+
+- A host could stage split-line parts on the hub without bound: parts of
+  generations it never completed with a manifest stayed stored, and the hub
+  read every one back when it assembled the line. The hub now holds at most
+  one generation's parts and bytes (16 parts, 16 MiB) of unpublished parts
+  per repository line, refuses the generation of a part past either bound,
+  and reclaims a staged part 6 hours after accepting it, when the line is
+  next written and in the hourly trimming run. A manifest whose parts are
+  missing or do not match is now acknowledged and named in the report
+  answer's `refused` list instead of answered `400 incomplete-line`, which
+  had stopped the host's report queue for good; the host drops a refused
+  generation and stages the line again on its next tick, and does the same
+  for a split line whose report answer never arrived.
+
+## [0.381.0] - 2026-12-07
+
+### Added
+
+- Configure Anthropic Messages endpoints for Claude Code and OpenAI Responses endpoints for Codex in the machine file, including OpenScale. Each profile pins its endpoint hosts and requires its own entry in the repository's provider allow list. Compatible-profile accounts remain configured, not admitted until their harness request path can refuse cross-host redirects.
+
+## [0.380.2] - 2026-12-07
+
+### Fixed
+
+- `jig dispatch` no longer re-drives a drive parked on its round ceiling or
+  its divergence park (`round-ceiling`, `divergence-stop`) when its pull
+  request conflicts with its base. Each move of the base cost a launch, an
+  account slot and a `jig:parked`/`jig:driving` label flip for a drive that
+  waits on a person's call whether to drive on at all; at the ceiling it
+  parked again before any pass. It now stays parked until a person answers
+  the park or re-arms the drive, and a base that moves no longer sends a
+  new notice for a parked pull request. A drive parked on an ordinary
+  question whose pull request conflicts is re-driven once per head of the
+  pull request, so a base that keeps moving no longer re-launches it.
+- A hold label left on a pull request when it merges no longer stands its
+  follow-up down without a word. The line and the dashboard's "What is
+  coming" list it in a group of its own, "Follow-up held (merged)", with a
+  reason that names the merge, apart from the open pull requests a hold keeps
+  off. `jig ask followup@…` says the follow-up waits on a person releasing the
+  hold (`jig send followup@<owner>/<name> <PR> release`).
+
+## [0.380.1] - 2026-12-07
+
+### Fixed
+
+- A Hub keeps the previous repository line when a split report contains malformed needs, decisions or failed reads, or exceeds the assembly limit. It reports a line over the limit as a `hub.report.line-skipped` event and discards its parts.
+- Restore the dispatcher state database's migration 62 (`account_rotation_cursors`) ahead of the two state-retention migrations added in `v0.379.0`, and accept databases already created or upgraded by `v0.379.0` through `v0.380.0` once their live schema is verified while preserving their recorded `db_migrations` rows so already-running processes of those releases remain compatible across upgrades.
+
+## [0.380.0] - 2026-12-07
+
+### Added
+
+- The dispatcher shows one dashboard need when a repository has work ready
+  and its provider allow list admits no account on the host. The need names
+  the allowed providers and clears when an account is admitted.
+
+### Fixed
+
+- During a hub outage, the dispatcher stages observations for the last approved repositories, expires old report records, and records the queue counts on its tick receipt. Reporting resumes against the hub's current scope and acknowledgement when it reconnects.
+- Receipt pages whose replies were lost now count toward the outbox byte bound, restored repositories stage their missing receipt rows, and upgrades during an outage preserve unknown line-splitting support so oversized dashboard lines remain queued.
+- Count a dispatch dashboard failure even when the tick was already waiting for a tracker rate limit to reset, and record the wait on the tick's receipt so its failure ledger and its reader name the same cause.
+- Keep hub fallback receipts and log reasons in a stable order across concurrent page reads, for open pulls and merges alike.
+
+## [0.379.1] - 2026-12-07
+
+### Fixed
+
+- An enrolled dispatcher tick serves an open pull request from the hub's copy
+  even when its head carries more than 100 check runs and status contexts, or
+  it has more than 100 review threads. The hub reads them all, so the tick
+  now counts the latest run of each check name in each suite — as the query
+  does — and every status context of the head and every unresolved thread.
+  Before, such a pull request was read again on the forge, which reads only
+  the first 100 checks and threads. Past five such pull requests, the tick read the whole repository on
+  the forge on every tick. A copy the hub could only read in part is still
+  read on the forge.
+
+## [0.379.0] - 2026-12-07
+
+### Added
+
+- `jig gc` has a machine kind, `dispatch-state`, that bounds the dispatcher's state database. A steward run's digest is cut once a newer run of the same repository replaced it and its own pass no longer runs: it keeps its backlog, remit and refused orders and, whole, each entry its own records name, and the run keeps when it ran, whether it submitted, its records and the SHA-256 and length of the whole digest. Cached pickup reads no tick has read or written for seven days are removed; entries from before use-time tracking begin their window when collection first finds them, and the delegated merge's journal is never removed by age. The file is compacted after removal and keeps a reclaim resource while free pages remain. `gc.disabled` turns the kind off; a machine with a dispatcher's state database keeps its gc job for it. Each table's retention is listed in [RECORDS.md](plugin/RECORDS.md#how-long-the-dispatch-state-database-keeps-its-rows).
+
+### Fixed
+
+- A tick receipt no longer says the hub reads a stale copy in the background
+  when the hub could not schedule that read. The hub's read answer now marks
+  such a target's `failures` entry with `marked: false`, and the dispatcher
+  names the unscheduled read in the target's reason instead.
+- A tick's receipt no longer mixes the hub's merge reads into the reasons it
+  gives for open pull requests read on the forge. The two reads run together
+  and can name the same pull request; each now keeps its own reasons,
+  whichever finishes first.
+- The dispatcher's state database no longer grows without bound: on a busy host it reached half a gigabyte in three weeks, almost all of it steward digests and cached reads that were never removed, and slowed every reader of the file, the dispatch dashboard's snapshot included.
+
+## [0.378.2] - 2026-12-07
+
+### Fixed
+
+- A dispatching host's ticks no longer wait behind one tick's slow workspace open or launch. `jig dispatch` holds its act lock (`tick.lock`) only while it decides what to launch and writes what holds it; a workspace's open and a launch's runtime call run outside it, so a woken tick for another repository acts meanwhile instead of ending as held after two minutes. A launch admitted before its workspace opens holds its account slot through a reservation every tick counts, and is given back when the open fails or the tick ends, so `max_per_account`, `followup_concurrency` and the host's load, its validation forecast included, stay enforced across ticks. A tick that cannot read another's reservation launches nothing more, and a tick that cannot mark the repositories it acts on stops before it acts. A repository's observe locks are given up once its own launches and close are done, and are lent to other ticks while another repository's launch runs; a repository another tick acted on meanwhile is left to that tick. **Consumer action:** none.
+
+## [0.378.1] - 2026-12-07
+
+### Fixed
+
+- Resume interrupted webhook delivery scans from a checkpoint that remembers the attempts already covered.
+- Apply the active freshness bound to pull requests with possible running drives, including when their comment listing exceeds the hub's copy limit.
+- Show elapsed OpenCode Go usage windows as reset in the budget command, dispatch line and dashboard while preserving the readings for active windows.
+
+## [0.378.0] - 2026-12-07
+
+Repositories can focus enforced pickup starts on their objectives.
+
+### Added
+
+- Configure a repository's unallocated starts and bug lane independently, with host-local overrides and reasons for held work.
+- Keep conflicting off-objective pull requests parked when the repository policy holds their work and only the base changes.
+
+## [0.377.7] - 2026-12-07
+
+### Fixed
+
+- An enrolled dispatcher tick no longer reads a whole repository's open pull
+  requests on the forge because the hub's copy holds one of them only in part
+  or out of date (its checks or threads past a page of the query, a read held
+  at its limits, a mergeability read for an earlier head). Such a pull request
+  is read on its own on the forge, with its comments, and the rest come from
+  the copy, up to the same five pull requests as those without a copy inside
+  their bound; past five together, the whole repository is read on the forge
+  as before. The receipt's `hubNotServed` names each one.
+- The hub's copy of a pull request is no longer refused for its checks because
+  a check or status kept for an earlier head lacks its link or suite: only the
+  current head's are read. A check or status the copy holds that does not read
+  at all is now reported as `malformed` rather than as a copy held in part.
+
+## [0.377.6] - 2026-12-07
+
+### Fixed
+
+- A drive takeover diagnoses and recovers ledgers only for its own pull
+  request. This avoids spending the helper deadline on unrelated diagnoses.
+  A failed doctor read reports the helper's exit code, deadline status and
+  first lines of standard error.
+
+## [0.377.5] - 2026-12-07
+
+### Fixed
+
+- Equal-weight dispatcher accounts take turns within each repository and stage. Launches elsewhere and pruning old launch records no longer starve accounts restricted to particular stages or providers. **Consumer action:** none.
+
+## [0.377.4] - 2026-12-07
+
+### Fixed
+
+- OpenCode provider rate limits and OpenCode Go allowance limits now stop
+  failed review and repair passes as quota walls. A drive waits through a
+  short reported reset and records a quota park when it cannot wait.
+- A refusal a pass recovered from before exiting successfully is no longer
+  treated as a wall, so a successful repair is not slept on or parked.
+- A spent-credit refusal survives a later rate limit in the same pass, so
+  the drive records the credit park instead of retrying an exhausted account.
+- A repair pass refused its credential at startup parks without spending its
+  repair budget, and a conflict-resolution pass with no attempt left parks
+  rather than sleeping through a window nothing can use.
+
 ## [0.377.3] - 2026-12-07
 
 ### Fixed
@@ -13522,7 +15178,109 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.420.1...HEAD
+[0.420.1]: https://github.com/jig-harness/jig/compare/v0.420.0...v0.420.1
+[0.420.0]: https://github.com/jig-harness/jig/compare/v0.419.1...v0.420.0
+[0.419.1]: https://github.com/jig-harness/jig/compare/v0.419.0...v0.419.1
+[0.419.0]: https://github.com/jig-harness/jig/compare/v0.418.1...v0.419.0
+[0.418.1]: https://github.com/jig-harness/jig/compare/v0.418.0...v0.418.1
+[0.418.0]: https://github.com/jig-harness/jig/compare/v0.417.2...v0.418.0
+[0.417.2]: https://github.com/jig-harness/jig/compare/v0.417.1...v0.417.2
+[0.417.1]: https://github.com/jig-harness/jig/compare/v0.417.0...v0.417.1
+[0.417.0]: https://github.com/jig-harness/jig/compare/v0.416.0...v0.417.0
+[0.416.0]: https://github.com/jig-harness/jig/compare/v0.415.0...v0.416.0
+[0.415.0]: https://github.com/jig-harness/jig/compare/v0.414.1...v0.415.0
+[0.414.1]: https://github.com/jig-harness/jig/compare/v0.414.0...v0.414.1
+[0.414.0]: https://github.com/jig-harness/jig/compare/v0.413.0...v0.414.0
+[0.413.0]: https://github.com/jig-harness/jig/compare/v0.412.1...v0.413.0
+[0.412.1]: https://github.com/jig-harness/jig/compare/v0.412.0...v0.412.1
+[0.412.0]: https://github.com/jig-harness/jig/compare/v0.411.0...v0.412.0
+[0.411.0]: https://github.com/jig-harness/jig/compare/v0.410.2...v0.411.0
+[0.410.2]: https://github.com/jig-harness/jig/compare/v0.410.1...v0.410.2
+[0.410.1]: https://github.com/jig-harness/jig/compare/v0.410.0...v0.410.1
+[0.410.0]: https://github.com/jig-harness/jig/compare/v0.409.6...v0.410.0
+[0.409.6]: https://github.com/jig-harness/jig/compare/v0.409.5...v0.409.6
+[0.409.5]: https://github.com/jig-harness/jig/compare/v0.409.4...v0.409.5
+[0.409.4]: https://github.com/jig-harness/jig/compare/v0.409.3...v0.409.4
+[0.409.3]: https://github.com/jig-harness/jig/compare/v0.409.2...v0.409.3
+[0.409.2]: https://github.com/jig-harness/jig/compare/v0.409.1...v0.409.2
+[0.409.1]: https://github.com/jig-harness/jig/compare/v0.409.0...v0.409.1
+[0.409.0]: https://github.com/jig-harness/jig/compare/v0.408.2...v0.409.0
+[0.408.2]: https://github.com/jig-harness/jig/compare/v0.408.1...v0.408.2
+[0.408.1]: https://github.com/jig-harness/jig/compare/v0.408.0...v0.408.1
+[0.408.0]: https://github.com/jig-harness/jig/compare/v0.407.0...v0.408.0
+[0.407.0]: https://github.com/jig-harness/jig/compare/v0.406.1...v0.407.0
+[0.406.1]: https://github.com/jig-harness/jig/compare/v0.406.0...v0.406.1
+[0.406.0]: https://github.com/jig-harness/jig/compare/v0.405.9...v0.406.0
+[0.405.9]: https://github.com/jig-harness/jig/compare/v0.405.8...v0.405.9
+[0.405.8]: https://github.com/jig-harness/jig/compare/v0.405.7...v0.405.8
+[0.405.7]: https://github.com/jig-harness/jig/compare/v0.405.6...v0.405.7
+[0.405.6]: https://github.com/jig-harness/jig/compare/v0.405.5...v0.405.6
+[0.405.5]: https://github.com/jig-harness/jig/compare/v0.405.4...v0.405.5
+[0.405.4]: https://github.com/jig-harness/jig/compare/v0.405.3...v0.405.4
+[0.405.3]: https://github.com/jig-harness/jig/compare/v0.405.2...v0.405.3
+[0.405.2]: https://github.com/jig-harness/jig/compare/v0.405.1...v0.405.2
+[0.405.1]: https://github.com/jig-harness/jig/compare/v0.405.0...v0.405.1
+[0.405.0]: https://github.com/jig-harness/jig/compare/v0.404.0...v0.405.0
+[0.404.0]: https://github.com/jig-harness/jig/compare/v0.403.0...v0.404.0
+[0.403.0]: https://github.com/jig-harness/jig/compare/v0.402.1...v0.403.0
+[0.402.1]: https://github.com/jig-harness/jig/compare/v0.402.0...v0.402.1
+[0.402.0]: https://github.com/jig-harness/jig/compare/v0.401.0...v0.402.0
+[0.401.0]: https://github.com/jig-harness/jig/compare/v0.400.0...v0.401.0
+[0.400.0]: https://github.com/jig-harness/jig/compare/v0.399.1...v0.400.0
+[0.399.1]: https://github.com/jig-harness/jig/compare/v0.399.0...v0.399.1
+[0.399.0]: https://github.com/jig-harness/jig/compare/v0.398.0...v0.399.0
+[0.398.0]: https://github.com/jig-harness/jig/compare/v0.397.3...v0.398.0
+[0.397.3]: https://github.com/jig-harness/jig/compare/v0.397.2...v0.397.3
+[0.397.2]: https://github.com/jig-harness/jig/compare/v0.397.1...v0.397.2
+[0.397.1]: https://github.com/jig-harness/jig/compare/v0.397.0...v0.397.1
+[0.397.0]: https://github.com/jig-harness/jig/compare/v0.396.0...v0.397.0
+[0.396.0]: https://github.com/jig-harness/jig/compare/v0.395.1...v0.396.0
+[0.395.1]: https://github.com/jig-harness/jig/compare/v0.395.0...v0.395.1
+[0.395.0]: https://github.com/jig-harness/jig/compare/v0.394.0...v0.395.0
+[0.394.0]: https://github.com/jig-harness/jig/compare/v0.393.1...v0.394.0
+[0.393.1]: https://github.com/jig-harness/jig/compare/v0.393.0...v0.393.1
+[0.393.0]: https://github.com/jig-harness/jig/compare/v0.392.5...v0.393.0
+[0.392.5]: https://github.com/jig-harness/jig/compare/v0.392.4...v0.392.5
+[0.392.4]: https://github.com/jig-harness/jig/compare/v0.392.3...v0.392.4
+[0.392.3]: https://github.com/jig-harness/jig/compare/v0.392.2...v0.392.3
+[0.392.2]: https://github.com/jig-harness/jig/compare/v0.392.1...v0.392.2
+[0.392.1]: https://github.com/jig-harness/jig/compare/v0.392.0...v0.392.1
+[0.392.0]: https://github.com/jig-harness/jig/compare/v0.391.2...v0.392.0
+[0.391.2]: https://github.com/jig-harness/jig/compare/v0.391.1...v0.391.2
+[0.391.1]: https://github.com/jig-harness/jig/compare/v0.391.0...v0.391.1
+[0.391.0]: https://github.com/jig-harness/jig/compare/v0.390.2...v0.391.0
+[0.390.2]: https://github.com/jig-harness/jig/compare/v0.390.1...v0.390.2
+[0.390.1]: https://github.com/jig-harness/jig/compare/v0.390.0...v0.390.1
+[0.390.0]: https://github.com/jig-harness/jig/compare/v0.389.2...v0.390.0
+[0.389.2]: https://github.com/jig-harness/jig/compare/v0.389.1...v0.389.2
+[0.389.1]: https://github.com/jig-harness/jig/compare/v0.389.0...v0.389.1
+[0.389.0]: https://github.com/jig-harness/jig/compare/v0.388.1...v0.389.0
+[0.388.1]: https://github.com/jig-harness/jig/compare/v0.388.0...v0.388.1
+[0.388.0]: https://github.com/jig-harness/jig/compare/v0.387.1...v0.388.0
+[0.387.1]: https://github.com/jig-harness/jig/compare/v0.387.0...v0.387.1
+[0.387.0]: https://github.com/jig-harness/jig/compare/v0.386.1...v0.387.0
+[0.386.1]: https://github.com/jig-harness/jig/compare/v0.386.0...v0.386.1
+[0.386.0]: https://github.com/jig-harness/jig/compare/v0.385.1...v0.386.0
+[0.385.1]: https://github.com/jig-harness/jig/compare/v0.385.0...v0.385.1
+[0.385.0]: https://github.com/jig-harness/jig/compare/v0.384.0...v0.385.0
+[0.384.0]: https://github.com/jig-harness/jig/compare/v0.383.0...v0.384.0
+[0.383.0]: https://github.com/jig-harness/jig/compare/v0.382.0...v0.383.0
+[0.382.0]: https://github.com/jig-harness/jig/compare/v0.381.1...v0.382.0
+[0.381.1]: https://github.com/jig-harness/jig/compare/v0.381.0...v0.381.1
+[0.381.0]: https://github.com/jig-harness/jig/compare/v0.380.2...v0.381.0
+[0.380.2]: https://github.com/jig-harness/jig/compare/v0.380.1...v0.380.2
+[0.380.1]: https://github.com/jig-harness/jig/compare/v0.380.0...v0.380.1
+[0.380.0]: https://github.com/jig-harness/jig/compare/v0.379.1...v0.380.0
+[0.379.1]: https://github.com/jig-harness/jig/compare/v0.379.0...v0.379.1
+[0.379.0]: https://github.com/jig-harness/jig/compare/v0.378.2...v0.379.0
+[0.378.2]: https://github.com/jig-harness/jig/compare/v0.378.1...v0.378.2
+[0.378.1]: https://github.com/jig-harness/jig/compare/v0.378.0...v0.378.1
+[0.378.0]: https://github.com/jig-harness/jig/compare/v0.377.7...v0.378.0
+[0.377.7]: https://github.com/jig-harness/jig/compare/v0.377.6...v0.377.7
+[0.377.6]: https://github.com/jig-harness/jig/compare/v0.377.5...v0.377.6
+[0.377.5]: https://github.com/jig-harness/jig/compare/v0.377.4...v0.377.5
+[0.377.4]: https://github.com/jig-harness/jig/compare/v0.377.3...v0.377.4
 [0.377.3]: https://github.com/jig-harness/jig/compare/v0.377.2...v0.377.3
 [0.377.2]: https://github.com/jig-harness/jig/compare/v0.377.1...v0.377.2
 [0.377.1]: https://github.com/jig-harness/jig/compare/v0.377.0...v0.377.1

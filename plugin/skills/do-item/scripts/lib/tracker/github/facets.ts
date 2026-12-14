@@ -188,6 +188,8 @@ export interface GitHubFacets {
   forget(): Promise<void>;
   /** The repository's issue types, by name. */
   issueTypes(signal?: AbortSignal): Promise<string[]>;
+  /** Seed `storeIds` from a fresh hub copy so `report({ discovery: false })` spends no GraphQL query. */
+  seedStores(stores: StoreIds): void;
 }
 
 const same = (a: string, b: string) => fold(a) === fold(b);
@@ -745,6 +747,9 @@ export function gitHubFacets(opts: GitHubFacetOptions): GitHubFacets {
     detect: detectCached,
     async issueTypes(signal) {
       return (await storeIds(signal)).types.map((t) => t.name);
+    },
+    seedStores(stores) {
+      ids ??= Promise.resolve(stores);
     },
     async forget() {
       const key = await cacheKey(unnamed);

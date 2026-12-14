@@ -19,10 +19,10 @@
  * - **OpenCode 2.x's event** carries a flat `error` object
  *   (`error.{type, status, message, response.body, retryAfterMs}`). It is read
  *   by a refusal HTTP `status` first, else by its `type`: `provider.auth` as a 401,
- *   `provider.quota` as a 402, `provider.rate-limit` as a 429, and any other
- *   provider error (`provider.*` except `provider.no-route` and
- *   `provider.internal`) whose message names an entitlement (402) or usage
- *   allowance (`quota`, `allowance`, `usage limit`, 429). Non-provider errors
+ *   `provider.quota` as a 402, and `provider.rate-limit` and `provider.go-limit`
+ *   as a 429. For other provider errors (`provider.*` except `provider.no-route`
+ *   and `provider.internal`), the message can name an entitlement (402) or a
+ *   usage allowance (`quota`, `allowance`, `usage limit`, 429). Non-provider errors
  *   (`unknown`, local IO) and `provider.no-route` are never read as account
  *   refusals.
  *
@@ -83,6 +83,7 @@ const OPENCODE_STATUS_OF_TYPE: Readonly<Record<string, number>> = {
   "provider.auth": 401,
   "provider.quota": 402,
   "provider.rate-limit": 429,
+  "provider.go-limit": 429,
 };
 
 /** OpenCode 2.x provider error types that are routing or server failures, never account refusals. */

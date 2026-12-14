@@ -40,9 +40,19 @@ export type TypeSpec =
       items?: Items;
       values_type?: TypeSpec;
       pattern?: string;
+      min?: number;
+      max?: number;
+      nonempty?: boolean;
+      /** list: entries must be distinct. */
+      distinct?: boolean;
+      /** `null` is a value the skill reads as not set. */
+      nullable?: boolean;
+      fields?: Record<string, TypeSpec>;
+      optional?: string[];
       /** enum: the allowed values. */
       values?: string[];
-    };
+    }
+  | { one_of: TypeSpec[]; type?: never };
 
 /**
  * A list's entries: one type for all, or mappings with a type per key, the
@@ -69,6 +79,8 @@ export interface Field {
   keys?: string[];
   values_type?: TypeSpec;
   exists?: "required" | "expected" | "machine";
+  /** On a path field: the path must be a regular file, not just exist. */
+  file?: boolean;
   read_by: string[];
   repository_only?: boolean;
   user_only?: boolean;
@@ -115,6 +127,7 @@ const FIELD_KEYS = new Set([
   "keys",
   "values_type",
   "exists",
+  "file",
   "read_by",
   "repository_only",
   "user_only",
@@ -135,11 +148,31 @@ type Entry = Record<string, unknown>;
 
 const SPEC_KEYS = new Set([
   "type",
+  "one_of",
   "items",
   "values_type",
   "pattern",
+  "min",
+  "max",
+  "nonempty",
+  "distinct",
+  "nullable",
+  "fields",
+  "optional",
   "values",
 ]);
+
+function validMappingFields(spec: Record<string, unknown>): boolean {
+  if (spec.fields === undefined) return spec.optional === undefined;
+  if (spec.type !== "map" || !isRecord(spec.fields)) return false;
+  const fields = spec.fields;
+  return (
+    Object.values(fields).every(validSpec) &&
+    (spec.optional === undefined ||
+      (stringList(spec.optional) &&
+        spec.optional.every((k) => Object.hasOwn(fields, k))))
+  );
+}
 
 /** Whether a nested spec's `items` and `values` fit its type: a list's items, an enum's values. */
 function validNested(spec: Record<string, unknown>): boolean {
@@ -147,14 +180,41 @@ function validNested(spec: Record<string, unknown>): boolean {
     spec.type === "list" ? validItems(spec.items) : spec.items === undefined;
   const values =
     spec.type === "enum" ? stringList(spec.values) : spec.values === undefined;
-  return items && values;
+  const nonempty =
+    spec.type === "list"
+      ? spec.nonempty === undefined || typeof spec.nonempty === "boolean"
+      : spec.nonempty === undefined;
+  const distinct =
+    spec.type === "list"
+      ? spec.distinct === undefined || typeof spec.distinct === "boolean"
+      : spec.distinct === undefined;
+  const nullable =
+    spec.nullable === undefined || typeof spec.nullable === "boolean";
+  return (
+    items &&
+    values &&
+    nonempty &&
+    distinct &&
+    nullable &&
+    validMappingFields(spec)
+  );
 }
 
 /** Whether `spec` is a type name, or a list or map spec with typed entries. */
 function validSpec(spec: unknown): boolean {
   if (isType(spec)) return true;
-  if (!isRecord(spec) || !isType(spec.type)) return false;
+  if (!isRecord(spec)) return false;
+  if (Object.hasOwn(spec, "one_of"))
+    return (
+      Object.keys(spec).length === 1 &&
+      Array.isArray(spec.one_of) &&
+      spec.one_of.length > 0 &&
+      spec.one_of.every(validSpec)
+    );
+  if (!isType(spec.type)) return false;
   if (Object.keys(spec).some((k) => !SPEC_KEYS.has(k))) return false;
+  if (spec.min !== undefined && typeof spec.min !== "number") return false;
+  if (spec.max !== undefined && typeof spec.max !== "number") return false;
   if (!validNested(spec)) return false;
   if (!validSpecPattern(spec.type, spec.pattern)) return false;
   return spec.values_type === undefined
@@ -269,8 +329,13 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
     e.exists !== "machine"
       ? "exists is required, expected or machine"
       : null,
+  (e) =>
+    e.file !== undefined && e.type !== "path"
+      ? "file belongs to a path field"
+      : null,
   flag("repository_only"),
   flag("user_only"),
+  flag("file"),
   (e) =>
     e.repository_only === true && e.user_only === true
       ? "a field is repository_only or user_only, not both"
@@ -295,10 +360,15 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
 ];
 
 /** Parse one field entry; throws naming the field and what is wrong. */
-function parseField(path: string, entry: unknown): Field {
+function parseField(path: string, entry: unknown, machine = false): Field {
   const at = `config schema: ${path}`;
-  if (!/^[a-z_]+(\.[a-z_]+)+$/.test(path))
-    throw new Error(`${at}: a field path is section.field`);
+  const validPath = machine
+    ? /^[a-z_]+(\.[a-z_]+)*$/.test(path)
+    : /^[a-z_]+(\.[a-z_]+)+$/.test(path);
+  if (!validPath)
+    throw new Error(
+      `${at}: a field path is ${machine ? "field or section.field" : "section.field"}`,
+    );
   if (!isRecord(entry)) throw new Error(`${at}: must be a mapping`);
   for (const key of Object.keys(entry))
     if (!FIELD_KEYS.has(key)) throw new Error(`${at}: unknown key ${key}`);
@@ -363,7 +433,7 @@ export function parseSchema(raw: unknown): Schema {
     refused,
     retired,
     machineFields: Object.entries(machineFields).map(([path, entry]) =>
-      parseField(path, entry),
+      parseField(path, entry, true),
     ),
     fields: Object.entries(raw.fields).map(([path, entry]) =>
       parseField(path, entry),
@@ -520,9 +590,35 @@ function enumProblem(value: unknown, field?: Field): string | null {
 
 /** What is wrong with a value of a nested type spec, or null. */
 function specProblem(value: unknown, spec: TypeSpec): string | null {
-  return typeof spec === "string"
-    ? typeProblem(value, spec)
-    : typeProblem(value, spec.type, spec as Field);
+  if (typeof spec === "string") return typeProblem(value, spec);
+  if ("one_of" in spec)
+    return spec.one_of.some(
+      (alternative) => specProblem(value, alternative) === null,
+    )
+      ? null
+      : `must be one of ${spec.one_of.map(specDescription).join(", ")}`;
+  if (value === null && spec.nullable === true) return null;
+  return typeProblem(value, spec.type, spec as Field);
+}
+
+function specDescription(spec: TypeSpec): string {
+  if (typeof spec === "string") return spec;
+  if ("one_of" in spec) return spec.one_of.map(specDescription).join(" or ");
+  return spec.type;
+}
+
+type MappingFields = {
+  fields: Record<string, TypeSpec>;
+  optional?: string[];
+};
+
+function mappingFieldsOf(spec: TypeSpec | Items): MappingFields | null {
+  if (typeof spec === "string" || !("fields" in spec)) return null;
+  if (spec.fields === undefined) return null;
+  return {
+    fields: spec.fields,
+    ...(spec.optional === undefined ? {} : { optional: spec.optional }),
+  };
 }
 
 /** What is wrong with entry `label` of a list whose items are of `items`. */
@@ -531,26 +627,28 @@ function listEntryProblem(
   items: Items,
   label: string,
 ): string | null {
-  if (typeof items === "string" || !("fields" in items)) {
-    const problem = specProblem(entry, items);
+  const mapping = mappingFieldsOf(items);
+  if (mapping === null) {
+    const problem = specProblem(entry, items as TypeSpec);
     return problem ? `${label} ${problem}` : null;
   }
-  if (items.or !== undefined && !isRecord(entry)) {
-    const problem = specProblem(entry, items.or);
+  const alternative = (items as { or?: TypeSpec }).or;
+  if (alternative !== undefined && !isRecord(entry)) {
+    const problem = specProblem(entry, alternative);
     return problem ? `${label} ${problem}, or a mapping` : null;
   }
   if (!isRecord(entry)) return `${label} must be a mapping`;
-  const problem = mappingEntryProblem(entry, items, label);
+  const problem = mappingEntryProblem(entry, mapping, label);
   // A mapping the fields refuse may still satisfy the alternative.
-  if (problem !== null && items.or !== undefined)
-    return specProblem(entry, items.or) === null ? null : problem;
+  if (problem !== null && alternative !== undefined)
+    return specProblem(entry, alternative) === null ? null : problem;
   return problem;
 }
 
 /** What is wrong with a mapping entry of a list whose items have `fields`. */
 function mappingEntryProblem(
   entry: Record<string, unknown>,
-  items: { fields: Record<string, TypeSpec>; optional?: string[] },
+  items: MappingFields,
   label: string,
 ): string | null {
   for (const key of Object.keys(entry))
@@ -593,6 +691,20 @@ function lensTriggersProblem(value: Record<string, unknown>): string | null {
   return null;
 }
 
+function mapValueProblem(
+  entry: unknown,
+  spec: TypeSpec,
+  key: string,
+): string | null {
+  const mapping = mappingFieldsOf(spec);
+  if (mapping !== null) {
+    if (!isRecord(entry)) return `entry ${key} must be a mapping`;
+    return mappingEntryProblem(entry, mapping, `entry ${key}`);
+  }
+  const problem = specProblem(entry, spec);
+  return problem === null ? null : `entry ${key} ${problem}`;
+}
+
 function mapProblem(value: unknown, field?: Field): string | null {
   if (!isRecord(value)) return "must be a mapping";
   if (field?.path === "review.lenses.triggers") {
@@ -602,8 +714,8 @@ function mapProblem(value: unknown, field?: Field): string | null {
   for (const [key, entry] of Object.entries(value)) {
     if (field?.keys && !field.keys.includes(key))
       return `has unknown key ${key} (known: ${field.keys.join(", ")})`;
-    const problem = specProblem(entry, field?.values_type ?? "string");
-    if (problem) return `entry ${key} ${problem}`;
+    const problem = mapValueProblem(entry, field?.values_type ?? "string", key);
+    if (problem) return problem;
   }
   return null;
 }

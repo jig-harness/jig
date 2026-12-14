@@ -5,7 +5,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -40,16 +40,25 @@ import {
   FAILING_RUN,
   PASS_LOUD,
   PASS_TASK,
-  runDrive,
-  runDriveIn,
   state,
   skipLongDriveFixture,
 } from "./drive-loop-harness.ts";
+// These tests exercise CI behavior, not remote policy discovery.
+import { runDrive, runDriveIn } from "./scratch-policy.ts";
 
 const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
 
 useDrivePrSuite();
+
+// Every case here spawns a real driver, and the repair cases run a gate, a
+// final-CI read and one or more repair passes through real git subprocesses.
+// The suite's 30s per-test default is a machine-speed assumption these cases
+// cannot make: an idle laptop needs 10-23s, and a shared runner executing
+// four of this suite's files at once takes the slowest past 30s, where bun
+// kills it mid-drive. This is the end-to-end budget the diagnosing cases
+// below declare per test.
+setDefaultTimeout(120_000);
 
 describe("drive.ts loop control", () => {
   // A red final verdict is a REPAIR round before it is a stop, so
@@ -104,6 +113,52 @@ describe("drive.ts loop control", () => {
     expect(r.stderr).toContain("TASK=ci-repair");
     expect(r.stderr).toContain("DETAIL=code-quality-and-build");
     expect(r.stderr).toContain("Running CI-repair pass 1/1");
+  });
+
+  it("uses the drive stage's tier for CI repair without passing the stage variable to the agent", async () => {
+    const programs = mkdtempSync(join(tmpdir(), "jig-ci-repair-model-"));
+    try {
+      writeFileSync(
+        join(programs, "claude"),
+        `#!/bin/sh\nprintf '%s model=%s stage=%s\\n' "$DRIVE_PR_ROUND_TASK" "$2" "\${DRIVE_PR_ROUTING_STAGE-unset}" >&2\nexit 1\n`,
+        { mode: 0o755 },
+      );
+      const r = await runDrive(
+        {
+          threads: [],
+          head: scratchClean.head,
+          reviewedSha: scratchClean.head,
+          checkRuns: [REVIEWER_RUN, DORMANT_ARM, FAILING_RUN],
+        },
+        [
+          "--keep-draft",
+          "--no-head-sync",
+          "--",
+          "claude",
+          "-p",
+          "/jig:drive-pr 999",
+        ],
+        undefined,
+        {
+          extraBinDir: programs,
+          env: {
+            DRIVE_PR_CI_REPAIR_ROUNDS: "1",
+            DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
+            DRIVE_PR_ROUTING_STAGE: "rearm",
+            JIG__ROUTING__SUBAGENTS: '{"ci_repair":{"claude-code":"simple"}}',
+            JIG__ROUTING__STAGES:
+              '{"rearm":{"models":{"claude-code":{"simple":"opus","standard":"opus"}}}}',
+          },
+        },
+      );
+      expectSpawnExit({ ...r, stdout: null }, CI_REPAIR_SPENT_EXIT);
+      expect(r.stderr).toContain("ci-repair model=opus stage=unset");
+      expect(r.stderr).toContain(
+        "routing.stages.rearm.models.claude-code.simple",
+      );
+    } finally {
+      rmSync(programs, { recursive: true, force: true });
+    }
   });
 
   // A diagnosing drive runs a repair round and then the diagnosing round,
@@ -263,7 +318,7 @@ describe("drive.ts loop control", () => {
           },
         }));
         const { diagnoseCi } = await import(driver + "/ci-diagnosis.ts");
-        const result = await diagnoseCi({ pr: "999" }, process.env.TEST_HEAD, "checks", {});
+        const result = await diagnoseCi({ pr: "999", agent: ["echo"], passModelOverride: true }, process.env.TEST_HEAD, "checks", {});
         process.exit(result);`,
       ],
       {

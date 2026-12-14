@@ -58,6 +58,7 @@ user's own fetches. See
 | `worktrees`  | Reports Git changes, hidden index flags, operations, pull request state, remote commit coverage, process holders and idleness. The primary checkout and paths outside declared roots are excluded, except the worktrees an agent tool makes inside the clone ([below](#worktrees-an-agent-tool-makes)) and the process opener's runs root. Ignored local content needs preservation evidence unless a rule accounts for it ([below](#ignored-content)); the receipt lists every path set aside and the rule that set it aside. A worktree [Orca](https://www.onorca.dev) manages is marked `runtime: orca` and collected through Orca ([below](#worktrees-orca-manages)); an agent tool's worktree is marked `runtime: agent-tool` and collected with git; a process opener's worktree is marked `runtime: process` and collected with git under shared session admission; any other eligible worktree remains report-only. |
 | `receipts`   | Machine kind; removes receipts past retention while preserving the latest completed report for each repository and kind. Unfinished receipts and runs whose inventory failed never take that place. Removes the one-time archives of collected worktrees' ignored content past the same retention.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `orca-terminals` | Machine kind, planned when the machine entry names Orca's command (`orca.command`); closes [run tabs](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) whose run was killed before it closed its own tab, and parked run tabs nobody returned to ([below](#run-tabs)). |
+| `dispatch-state` | Machine kind, planned on every machine; bounds the dispatcher's state database. Cuts each steward digest a newer run of the same repository replaced, once its own pass no longer runs, to its backlog, remit, refused orders and the entries its own records name (the run keeps its time, submission, records and the whole digest's SHA-256), removes cached pickup reads no tick has read or written for seven days (never the delegated merge's journal), and compacts the file after each removal. A report run reads the database without writing it. The first compaction after a large cut rebuilds the file once, holding its write lock for a few seconds; a dispatcher tick waits for it up to its busy timeout. A machine with a dispatcher's state database keeps a gc job for this kind even with no repository entries. Each table's retention is in [RECORDS.md](../RECORDS.md#how-long-the-dispatch-state-database-keeps-its-rows). |
 
 Scratch creators use `shared/gc-lock.ts` to hold shared admission while
 creating a scope and writing its owner record. Collectors take exclusive
@@ -124,12 +125,23 @@ writer left, or a repository declaration:
 - **`jig-scratch`**: `.context/scratch/`, where Jig's procedures write the
   files they never need again.
 - **`process-context`**: ignored content under `.context/` in a checkout
-  owned by the dispatched process runtime. This covers loose working files
-  and directories. Retained paths are `.context/unfiled/` for failed tracker
-  writes, `.context/facet-move/` for rollback records, and
-  `.context/scout-findings.md` for findings awaiting a tracker comment. These
-  paths keep a dispatched checkout in place, including when a legacy
-  archive would otherwise allow removal.
+  owned by the dispatched process runtime, which no other rule accounts
+  for: the loose working files and directories its agents write there
+  (gate output, message drafts, thread lists, closing reports), with no
+  mark needed. Retained paths are `.context/unfiled/` for failed tracker
+  writes, `.context/facet-move/` for rollback records,
+  `.context/scout-findings.md` for findings awaiting a tracker comment,
+  `.context/decide/` and `.context/explain/` for the sources of decision
+  and explainer sheets, the only copy when the tracker could not hold the
+  sheet, `.context/intent-chain/` for the pinned intent chain and
+  `.context/red-team/` for a red-team run's plan and findings. These paths
+  keep a dispatched checkout in place, including when a legacy archive
+  would otherwise allow removal, and so does a path under `.context/` that
+  cannot be read. The set-aside files are removed with the worktree, not
+  archived, so a tree created before marking began loses its loose
+  `.context/` files instead of having them copied first. The rule applies
+  to the process runtime alone: in any other worktree, loose `.context/`
+  content still needs one of the rules above.
 - **`drive-handoff`**: a drive's handoff (`.context/pr-drive-<PR>.md`) that
   carries the machine block the drive writes in its first lines. Its
   narrative part is the drive's notes on rounds of a pull request that is
@@ -329,8 +341,13 @@ declares, and marks each tree in it `runtime: agent-tool`.
 The agent tool holds no session admission and keeps no registry, and a
 subagent at work rarely shows as a process inside its tree (the session
 running it has its working directory elsewhere), so what admits these trees
-is the idle guard: nothing in the tree, and no entry in its `HEAD` log in the git
-directory, changed for `idle_days`, and no process holds it. What makes removal safe is the rest of
+is the idle guard and the absence of a process holding the tree. The guard
+uses the latest modification time in the tree and the verified modification
+time of its `HEAD` reflog (Git's record of moves of `HEAD`), rather than a
+committer-controlled timestamp embedded in an entry. Rewriting the reflog
+during clone maintenance therefore restarts the guard conservatively. If the
+reflog has no entries, the guard still counts the log file's own write
+time beside the tree's modification times, and the receipt says so. What makes removal safe is the rest of
 the proof, which applies unchanged: a tree is
 collected only when it is clean (no changes, hidden index flags, operation in
 progress or ignored content no rule accounts for), no open pull request
@@ -825,10 +842,11 @@ The job records its environment and the path of Bun, but not the plugin
 copy's, which changes with each release. It runs a launcher that install
 copies, with the trusted startup file, to `~/.local/state/jig/gc/launcher/`
 (the `jig` command runs its own copy of the same launcher).
-At each run the launcher asks the agent tool (`claude plugin list --json`, or
-`codex plugin list --json`, by the absolute path found at install) for the
-installed copy of the plugin and runs that copy's collector, so a plugin
-update reaches the job without a new install. A copy inside a git checkout is
+At each run the launcher reads the agent tool's local plugin registration and
+cache for the installed copy, falling back to `claude plugin list --json` or
+`codex plugin list --json` (by the absolute path found at install) when those
+records cannot decide, and runs that copy's collector. A plugin update reaches
+the job without a new install. A copy inside a git checkout is
 refused, as at install, and so is an agent tool found inside one, by its path
 or by any directory or symbolic link its resolution passes through. Install itself fails when the launcher could
 not find the plugin it would run. Removing a repository while others remain

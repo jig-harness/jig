@@ -82,7 +82,9 @@ commit since the last verified one; there is no default for it.
 
 - **`json`**: `changedFiles`, `seedAreas` (the [seed areas](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): the areas a file
   matches directly), `areas` (the seeds and every area their `impliedBy` closure
-  reaches), `flags` (every area: affected or not), `postDeploy`, `review`,
+  reaches), `flags` (only the areas whose flag is set: an area it omits is
+  not set, never unknown; the full per-area records stay in `areas` and in
+  `--area-paths <area>`), `postDeploy`, `review`,
   `reviewSkills`, `linear` (tracker labels and flags), `validation` and
   `generated`.
 - **`gha`**: appended to `$GITHUB_OUTPUT` (or `--output`):

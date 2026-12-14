@@ -167,9 +167,12 @@ concurrent sessions, not the means of allocation.
 
 Keep the machine file's defaults in `$JIG_HOME/dispatch.yaml`. The
 untracked sibling `$JIG_HOME/dispatch.local.yaml` can set account slot
-caps, priorities enforcement, load enforcement and the load threshold
-for the next tick. A slot cap of zero holds an account out of new
-launches. The configuration reference lists the accepted keys.
+caps, stages and models, plus host-wide wall backoff, priorities
+enforcement and load thresholds. A slot cap of zero holds an account out
+of new launches. When the local file is invalid, dispatch continues with
+the last valid local settings that still validate against the machine
+file, or with the machine file's values if there are no usable saved
+settings. The configuration reference lists the accepted keys.
 [Host-local dispatch settings](../plugin/CONFIGURATION.md#host-local-dispatch-settings)
 
 The weights live in the host's **weights file**

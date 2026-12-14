@@ -1,6 +1,6 @@
 ---
 name: work-batch
-description: "Batch several small, independent tracker issues from one area into one pull request with one commit each, driven once; holds back sensitivity-flagged issues. After the merge, closes out every issue in the batch."
+description: "Batch small, independent same-area issues into one PR (one commit each) and close them after merge. Not for urgent, large, or sensitivity-flagged issues (use do-item)."
 argument-hint: "<area | path | issue-key> [--budget N] [--limit N] | after-merge <PR>"
 allowed-tools: "Read Grep Glob Edit Write Task Bash(bun *) Bash(git *) Bash(gh *) AskUserQuestion"
 ---
@@ -48,6 +48,17 @@ plugin's [configuration reference](../../CONFIGURATION.md#work_batch). To
 read one value yourself, run
 `bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" <field>`.
 
+The dispatcher applies the configured `routing.stages.work_batch` standard
+model at launch. To select the same model before starting an interactive
+batch session, resolve it for the intended runtime from the repository root:
+
+```bash
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" work_batch "<runtime>"
+```
+
+Pass the returned model to the harness at launch when one is returned.
+An already running session continues on its current model.
+
 ### Asking the user
 
 Where a step needs a person's answer (a verdict in step 2, an issue left
@@ -83,7 +94,10 @@ Work the issue alone with [`/jig:do-item`](../do-item/SKILL.md) when:
 
 **Dispatched served batch.** A dispatcher launch may name a fixed set of
 items, their served tracker identity and each inherited item's ancestor
-epic. That set is the maximum scope; do not add siblings. Use the first named key as the anchor. Run the proposal
+epic. Such a launch's prompt names the skill without an argument: the launch
+details at its end carry the target item and the fixed key list, and that is
+the argument this pass works. That set is the maximum scope; do not add
+siblings. Use the first named key as the anchor. Run the proposal
 and its revalidation with every fixed key, in the launch's order, in
 `--fixed`, and with the launch's `--missing-priority` value (`hold` or `start`): the script
 reads only those items, and their existing served assignment does not
@@ -456,7 +470,10 @@ bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/arm-drive.ts" <PR>
 
 ## After the merge
 
-When the batch pull request merges, run `/jig:work-batch after-merge <PR>`.
+When the batch pull request merges, run `/jig:work-batch after-merge <PR>`,
+then run `/jig:followup <PR>` before treating any unchecked out-of-tree step
+as covered. The follow-up is the arm that records whether each step was done,
+filed in its own item, or remains on a manual-operations item.
 The batch's own table is the issue inventory: every issue-link row gets the
 steps a single issue gets after its pull request merges, not only the first.
 
@@ -464,11 +481,15 @@ steps a single issue gets after its pull request merges, not only the first.
    and take every issue key in the table's issue-link cells. A row closes its
    issue automatically only when the configured issue-link policy uses
    `Closes`; with `refs`, post-merge policy transitions the issue instead.
-2. **For each row**:
+2. **For each row** (record the transition's observed result, including a
+   skipped or refused move, rather than reporting the planned state):
    - **Status**: `/jig:do-item`'s post-merge status rule decides: `done`,
-     or `ops_pending` when a manual, operational or legal step remains
-     (always so for an issue carrying the manual-operations label), capped
-     at `do_item.post_merge_state` (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" post-merge`).
+     or `ops_pending` when the issue itself holds the step that remains
+     (it carries the manual-operations label), capped at
+     `do_item.post_merge_state`. An unchecked out-of-tree step alone does
+     not park the issue: the post-merge follow-up files it as an item of
+     its own, so it is tracked once and an issue the merge closed stays
+     closed (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" post-merge`).
      Move it with `--post-merge`:
      `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition "<KEY>" <state> --post-merge`;
      a refusal (exit 3) leaves the issue where it is, for a person.

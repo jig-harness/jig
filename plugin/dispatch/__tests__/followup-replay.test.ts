@@ -15,7 +15,7 @@ import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtu
 import { manualMarker, MARKER } from "../lib/followup-marker.ts";
 import { type LaunchRecord, readRecord, writeRecord } from "../lib/launches.ts";
 import type { TickReceipt } from "../receipts.ts";
-import { SLUG, type World, world } from "./fixtures.ts";
+import { mergedPr, SLUG, type World, world } from "./fixtures.ts";
 import {
   dispatchState,
   exitWritten,
@@ -153,6 +153,36 @@ describe("a follow-up whose launch never ran after its marker was posted", () =>
     expect(recordIds(w)).toEqual([]);
   });
 
+  it("defers replay when its workspace cannot verify the merged head", async () => {
+    const w = fixture();
+    const record = await stoppedBeforeTheAnswer(w);
+    w.setWorkspaces([{ branch: "feature/9-done", path: join(w.root, "ws-9") }]);
+    // A partial clone may lack a commit its history holds, so an absent head proves nothing.
+    expectSpawnExit(
+      Bun.spawnSync(
+        ["git", "-C", w.repo, "config", "remote.origin.promisor", "true"],
+        { env: w.env, stdout: "pipe", stderr: "pipe" },
+      ),
+      0,
+    );
+    // The branch name still matches, but the listed head is not in this checkout.
+    w.setPrs("merged", [
+      {
+        ...mergedPr(9, "feature/9-done", "2026-10-31T12:00:00Z"),
+        headRefOid: "e".repeat(40),
+      },
+    ]);
+
+    expect(launches(await applyTick(w, false))).toContainEqual(
+      expect.objectContaining({
+        outcome: "waits",
+        record: record.id,
+        detail: expect.stringContaining("the clone is partial"),
+      }),
+    );
+    expect(claudeRuns(w)).toEqual([]);
+  });
+
   it("is a person's need naming the workspace, and launched by nothing, while that workspace holds terminals the runtime cannot report", async () => {
     const w = fixture();
     const record = await stoppedBeforeTheAnswer(w);
@@ -206,7 +236,8 @@ describe("a follow-up whose launch never ran after its marker was posted", () =>
     ]);
     await waitFor("the pass", () => claudeRuns(w).length === 1);
     const prompt = claudeRuns(w)[0]?.argv.at(-1) ?? "";
-    expect(prompt).toContain("/followup 9");
+    expect(prompt.startsWith("/followup\n")).toBe(true);
+    expect(prompt).toContain("Pull request: #9");
     expect(prompt).not.toContain("/jig:followup");
     expect(
       readRecord(record.id, dispatchState(w))?.noReplay ?? null,

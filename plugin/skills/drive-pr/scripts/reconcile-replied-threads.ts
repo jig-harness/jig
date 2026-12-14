@@ -125,23 +125,25 @@
  * is truncated) to stdout; a one-line human summary per PR to stderr.
  */
 
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { fail, isDigits, runMain } from "./lib/cli.ts";
+import {
+  fail,
+  isDigits,
+  printCliErr,
+  runMain,
+  writeCliStdout,
+} from "./lib/cli.ts";
 import {
   hasLeaveOpenMarker,
   isProvisionalReply,
   qualifyingOutcome as sharedQualifyingOutcome,
 } from "./lib/outcome.ts";
-import { ghCall, readTimeoutEnv, resolvePr, run, tsArgv } from "./lib/proc.ts";
+import { ghCall, readTimeoutEnv, resolvePr } from "./lib/proc.ts";
+import { runDriveState } from "./lib/state/client.ts";
+import {
+  runListUnresolvedThreads,
+  runResolveThread,
+} from "./lib/rrc-scripts.ts";
 import { sweepVerdict } from "./lib/scanner-sweep-guard.ts";
-import { TRUSTED_ASSOCIATIONS } from "./summary-findings.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const driveState = join(here, "drive-state.ts");
-const rrcScripts = join(here, "..", "..", "resolve-review-comments", "scripts");
-const listUnresolvedThreads = join(rrcScripts, "list-unresolved-threads.ts");
-const resolveThread = join(rrcScripts, "resolve-thread.ts");
 
 /** The merit outcomes: replied AND resolved in the same step, never held. */
 const MERIT_OUTCOMES = new Set(["rejected", "wont-fix", "deferred"]);
@@ -149,6 +151,7 @@ const MERIT_OUTCOMES = new Set(["rejected", "wont-fix", "deferred"]);
 interface ThreadComment {
   author: string | null;
   authorAssociation: string | null;
+  authorRepositoryWriter?: boolean;
   body: string | null;
   url: string | null;
 }
@@ -237,6 +240,7 @@ function parseThread(line: string): Thread | null {
         author: typeof e.author === "string" ? e.author : null,
         authorAssociation:
           typeof e.authorAssociation === "string" ? e.authorAssociation : null,
+        authorRepositoryWriter: e.authorRepositoryWriter === true,
         body: typeof e.body === "string" ? e.body : null,
         url: typeof e.url === "string" ? e.url : null,
       };
@@ -245,7 +249,7 @@ function parseThread(line: string): Thread | null {
 }
 
 function emit(record: Record<string, unknown>): void {
-  process.stdout.write(`${JSON.stringify(record)}\n`);
+  writeCliStdout(`${JSON.stringify(record)}\n`);
 }
 
 /**
@@ -279,12 +283,12 @@ async function releaseStaleHoldIfSeen(
   const seenUrls = new Set(
     thread.comments.map((c) => c.url).filter((u): u is string => u !== null),
   );
-  const heldNow = await run(tsArgv(driveState, ["held", pr]), {
+  const heldNow = await runDriveState(["held", pr], {
     stderr: "ignore",
   });
   let staleCommentUrl: string | null = null;
   if (heldNow.code !== 0) {
-    console.error(
+    printCliErr(
       `reconcile-replied-threads.ts: could not read held state for #${pr} thread ${thread.threadId} — stale hold (if any) may remain, continuing`,
     );
     return false;
@@ -303,14 +307,14 @@ async function releaseStaleHoldIfSeen(
       staleCommentUrl = entry.commentUrl;
     }
   } catch {
-    console.error(
+    printCliErr(
       `reconcile-replied-threads.ts: held state for #${pr} is not readable JSON while cleaning up thread ${thread.threadId} — stale hold (if any) may remain, continuing`,
     );
     return false;
   }
   if (staleCommentUrl === null) return true;
-  const cleanup = await run(
-    tsArgv(driveState, [
+  const cleanup = await runDriveState(
+    [
       "release-held",
       pr,
       "--key",
@@ -318,11 +322,11 @@ async function releaseStaleHoldIfSeen(
       "--if-present",
       "--if-comment-url",
       staleCommentUrl,
-    ]),
-    { stdout: "ignore", stderr: "pipe" },
+    ],
+    { stderr: "pipe" },
   );
   if (cleanup.code !== 0) {
-    console.error(
+    printCliErr(
       `reconcile-replied-threads.ts: release-held --if-present failed for #${pr} thread ${thread.threadId} — stale hold (if any) may remain, continuing`,
     );
     return false;
@@ -330,7 +334,15 @@ async function releaseStaleHoldIfSeen(
   return true;
 }
 
-async function main(): Promise<number> {
+export function executeReconcileRepliedThreads(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  return main(argv);
+}
+
+async function main(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
   // Bound every network call — mode 13 in references/terminal-states.md.
   // list-unresolved-threads.ts and resolve-thread.ts reach the network through
   // their OWN gh chokepoint, so each gets the same deadline wrapped around the
@@ -354,7 +366,7 @@ async function main(): Promise<number> {
   let allOpen = false;
   let botsOnly = false;
   let prs: string[] = [];
-  for (const a of process.argv.slice(2)) {
+  for (const a of argv) {
     if (a === "--dry-run") dryRun = true;
     else if (a === "--all-open") allOpen = true;
     else if (a === "--bots-only") botsOnly = true;
@@ -410,7 +422,7 @@ async function main(): Promise<number> {
       if (typeof num === "number" && Number.isInteger(num)) {
         prs.push(String(num));
       } else {
-        console.error(
+        printCliErr(
           "reconcile-replied-threads.ts: --all-open listing contained a malformed PR number entry — skipping it and exiting nonzero to flag the partial population",
         );
         hadErrors = 1;
@@ -425,7 +437,7 @@ async function main(): Promise<number> {
     // unattended caller's own alerting sees a partial sweep instead of a silent
     // success — and still process every PR this call returned.
     if (prs.length === 1000) {
-      console.error(
+      printCliErr(
         "reconcile-replied-threads.ts: --all-open received exactly 1000 open PRs from the --limit-1000 listing, which may be truncated — sweeping those 1000 anyway and exiting nonzero to flag the partial population",
       );
       hadErrors = 1;
@@ -443,22 +455,24 @@ async function main(): Promise<number> {
 
   for (const pr of prs) {
     if (!isDigits(pr)) {
-      console.error(
+      printCliErr(
         `reconcile-replied-threads.ts: '${pr}' is not a PR number — skipping`,
       );
       hadErrors = 1;
       continue;
     }
 
-    const listing = await run(
-      tsArgv(listUnresolvedThreads, botsOnly ? [pr, "--bots-only"] : [pr]),
+    const listing = await runListUnresolvedThreads(
+      botsOnly
+        ? [pr, "--bots-only", "--verify-authors"]
+        : [pr, "--verify-authors"],
       {
         timeoutSec: helperTimeoutSec,
         stderr: "ignore",
       },
     );
     if (listing.code !== 0) {
-      console.error(
+      printCliErr(
         `reconcile-replied-threads.ts: could not enumerate unresolved threads for #${pr} (failed or timed out) — skipping`,
       );
       hadErrors = 1;
@@ -480,14 +494,14 @@ async function main(): Promise<number> {
 
     const lines = listing.stdout.split("\n").filter((l) => l !== "");
     if (lines.length === 0) {
-      console.error(`#${pr}: 0 unresolved threads`);
+      printCliErr(`#${pr}: 0 unresolved threads`);
       continue;
     }
 
     for (const line of lines) {
       const thread = parseThread(line);
       if (thread === null) {
-        console.error(
+        printCliErr(
           `reconcile-replied-threads.ts: unreadable thread record for #${pr} — skipping it, continuing`,
         );
         hadErrors = 1;
@@ -512,8 +526,7 @@ async function main(): Promise<number> {
       // never superseded by a LATER comment that doesn't itself qualify).
       const reply = thread.comments.findLast(
         (c) =>
-          c.authorAssociation !== null &&
-          TRUSTED_ASSOCIATIONS.has(c.authorAssociation) &&
+          c.authorRepositoryWriter === true &&
           qualifyingOutcome(c.body ?? "") !== "",
       );
       if (reply === undefined) continue;
@@ -570,7 +583,7 @@ async function main(): Promise<number> {
         if (verdict.leftOpen !== undefined) {
           action = "left-open";
           leftOpen += 1;
-          console.error(
+          printCliErr(
             `reconcile-replied-threads.ts: #${pr} thread ${thread.threadId} has an alert that is not confirmed ${verdict.leftOpen} — left open`,
           );
           if (!dryRun && !(await releaseStaleHoldIfSeen(pr, thread)))
@@ -579,9 +592,8 @@ async function main(): Promise<number> {
           action = "would-resolve";
           wouldResolve += 1;
         } else {
-          const mutation = await run(tsArgv(resolveThread, [thread.threadId]), {
+          const mutation = await runResolveThread([thread.threadId], {
             timeoutSec: helperTimeoutSec,
-            stdout: "ignore",
             stderr: "inherit",
           });
           if (mutation.code === 0) {
@@ -620,7 +632,7 @@ async function main(): Promise<number> {
             const cleanedUp = await releaseStaleHoldIfSeen(pr, thread);
             if (!cleanedUp) hadErrors = 1;
           } else {
-            console.error(
+            printCliErr(
               `reconcile-replied-threads.ts: resolve-thread.ts failed for #${pr} thread ${thread.threadId} — left unresolved, continuing`,
             );
             hadErrors = 1;
@@ -636,7 +648,7 @@ async function main(): Promise<number> {
         // proposed hold that cannot execute must report the same `failed-hold`
         // either way, not a false `would-hold` success that the real run then
         // contradicts.
-        console.error(
+        printCliErr(
           `reconcile-replied-threads.ts: #${pr} thread ${thread.threadId} has a qualifying '${outcome}' reply with no comment url — cannot re-hold it without one, continuing`,
         );
         hadErrors = 1;
@@ -645,8 +657,8 @@ async function main(): Promise<number> {
         action = "would-hold";
         wouldHold += 1;
       } else {
-        const holdRes = await run(
-          tsArgv(driveState, [
+        const holdRes = await runDriveState(
+          [
             "hold",
             pr,
             "--key",
@@ -658,14 +670,14 @@ async function main(): Promise<number> {
             "--unconfirmed",
             "--comment-url",
             commentUrl,
-          ]),
-          { stdout: "ignore", stderr: "inherit" },
+          ],
+          { stderr: "inherit" },
         );
         if (holdRes.code === 0) {
           action = "held";
           held += 1;
         } else {
-          console.error(
+          printCliErr(
             `reconcile-replied-threads.ts: drive-state.ts hold failed for #${pr} thread ${thread.threadId} — not held, continuing`,
           );
           hadErrors = 1;
@@ -685,11 +697,11 @@ async function main(): Promise<number> {
     }
 
     if (dryRun) {
-      console.error(
+      printCliErr(
         `#${pr}: would-resolve ${wouldResolve}, would-hold ${wouldHold}, left-open ${leftOpen}, needs-human (truncated) ${truncated}`,
       );
     } else {
-      console.error(
+      printCliErr(
         `#${pr}: resolved ${resolved}, held ${held}, left-open ${leftOpen}, needs-human (truncated) ${truncated}`,
       );
     }
@@ -698,4 +710,8 @@ async function main(): Promise<number> {
   return hadErrors;
 }
 
-runMain("reconcile-replied-threads.ts", main);
+if (import.meta.main) {
+  runMain("reconcile-replied-threads.ts", () =>
+    executeReconcileRepliedThreads(),
+  );
+}

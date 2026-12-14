@@ -70,6 +70,8 @@ export interface JiraUser {
 
 /** One issue link, seen from the issue that carries it. */
 export interface JiraLink {
+  /** The link's own id, which removing it names; `null` when the answer carried none. */
+  id: string | null;
   type: string;
   /** `outward`: this issue is the link's outward side (it blocks the other). */
   direction: "outward" | "inward";
@@ -152,6 +154,7 @@ function linksOf(v: unknown, where: string): JiraLink[] {
     );
     const other = link.outwardIssue ?? link.inwardIssue;
     return {
+      id: optStr(link.id, `${where}[${i}].id`),
       type,
       direction: link.outwardIssue === undefined ? "inward" : "outward",
       issue: str(record(other, `${where}[${i}] issue`).key, "link issue key"),

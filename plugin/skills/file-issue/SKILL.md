@@ -1,6 +1,6 @@
 ---
 name: file-issue
-description: "File a tracker issue from the discussion, or plan an existing one (re-label, split into sub-issues, relate): write a durable body, derive labels from the change's areas or its description, check them against the repository's label taxonomy, search for duplicates, confirm, then write through the tracker scripts; or sweep open issues for a missing type, priority or size, or move those to another store."
+description: "File a tracker issue from discussion, plan an existing one (re-label, split, relate), sweep for missing type, priority or size facets, or move facet values between stores (move). Derives labels from change areas and checks duplicates."
 argument-hint: "[title or summary] | plan <issue-key> | check | move"
 allowed-tools: "Read Grep Glob Write Bash(bun *) Bash(git *) AskUserQuestion"
 ---
@@ -224,7 +224,8 @@ a recurring pattern's label.
 
 ### 2. Read the discussion
 
-**judgment** — From the conversation (and `$ARGUMENTS`, when given), extract:
+**judgment** — From the conversation (and the skill's arguments, when given),
+extract:
 the problem and for whom; why it matters now; what done looks like; the
 approach discussed, if any; open questions. Draft a title (imperative, one
 line), the type, any applicable size, a priority,

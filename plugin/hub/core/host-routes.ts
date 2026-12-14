@@ -1,5 +1,13 @@
+import { dropped } from "../../shared/dropped.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  BUDGET_COUNTS_CAPABILITY,
+  type BudgetCounts,
+  budgetCounts,
+} from "./budget-counts.ts";
 import { hashText, type HostIdentity } from "./host-crypto.ts";
+import { PROJECTION_KINDS } from "./feed-fold.ts";
+import { rebuildHostProjections } from "./feed-operations.ts";
 import {
   directory,
   hostJson,
@@ -10,6 +18,7 @@ import {
 import {
   authenticateHost,
   type Authorized,
+  listHosts,
   offerRotation,
   promoteHostCredential,
   readCheckpoint,
@@ -19,9 +28,14 @@ import {
   asObject,
   CREDENTIAL_MS,
   DRIVE_POLLS_CAPABILITY,
+  DRIVE_POLLS_KIND,
   LINE_PART_CAPABILITY,
+  LINEAR_QUEUES_CAPABILITY,
+  linearTeamOf,
+  linearTeams,
   readHello,
   readReport,
+  type ReportRecord,
   REPORT_BUSY_CODE,
   REPORT_BYTES,
   ROTATE_MS,
@@ -30,10 +44,12 @@ import {
 import { hostPartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
+import { METRIC } from "./signals.ts";
 import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 
-type HostPorts = Pick<HubPorts, "storage">;
+type HostPorts = Pick<HubPorts, "storage" | "observability"> &
+  Partial<Pick<HubPorts, "clock">>;
 type Answer = Promise<Outcome<HubResponse>>;
 const AUTH_FAILURE = "a live host credential is required";
 const REPORT_RETRY_MS = 250;
@@ -54,9 +70,14 @@ interface HostOptions {
   readonly ports: HostPorts;
   readonly identity: HostIdentity;
   readonly releaseAt: number;
+  /** The world view's `read` (`world-host-read.ts`), which the watch credential may call too, for pull requests only. */
   readonly readWorld?: HostCall;
+  /** Whether `read` answers Linear queue rows and teams: the hub serves a Linear queue. */
+  readonly linearQueues?: boolean;
   /** The change feed (`changes.ts`), which the watch credential may call too. */
   readonly changes?: HostCall;
+  /** The hub's `health` (`health.ts`), which the watch credential may call too. */
+  readonly health?: (context: UnitContext) => Answer;
 }
 
 type HostCall = (
@@ -73,6 +94,47 @@ interface AuthContext extends HostOptions {
   readonly body: Record<string, unknown>;
 }
 
+/**
+ * How many enrolled hosts share each budget `auth`'s host reads, from the
+ * approved scopes alone; `null` when the directory does not read, so the
+ * answer leaves the counts out and the host reads as a host of a hub
+ * without them does.
+ */
+async function budgetsFor(
+  ports: HostPorts,
+  context: UnitContext,
+  auth: Authorized,
+  at: number,
+): Promise<BudgetCounts | null> {
+  const hosts = await directory(ports.storage, context)(listHosts, null);
+  if (hosts.ok) return budgetCounts(auth.host, auth.scope, hosts.value);
+  ports.observability.event(context, {
+    name: "hub.hello.budgets-unread",
+    at,
+    code: hosts.failure.code,
+    fields: { host: auth.host },
+  });
+  return null;
+}
+
+/** Capabilities a hub's `hello` answer advertises beside base reports. */
+function capabilitiesOf(
+  budgets: BudgetCounts | null,
+  readWorld: HostCall | undefined,
+  linearQueues: boolean | undefined,
+  changes: HostCall | undefined,
+): string[] {
+  return [
+    "report-v1",
+    DRIVE_POLLS_CAPABILITY,
+    LINE_PART_CAPABILITY,
+    ...(budgets ? [BUDGET_COUNTS_CAPABILITY] : []),
+    ...(readWorld ? ["read-v1"] : []),
+    ...(readWorld && linearQueues === true ? [LINEAR_QUEUES_CAPABILITY] : []),
+    ...(changes ? ["changes-v1"] : []),
+  ];
+}
+
 async function hello({
   ports,
   identity,
@@ -83,6 +145,7 @@ async function hello({
   bearer,
   body,
   readWorld,
+  linearQueues,
   changes,
 }: AuthContext): Answer {
   const value = readHello(body);
@@ -109,21 +172,22 @@ async function hello({
     { incarnation: value.incarnation },
   );
   if (!checkpoint.ok) return checkpoint;
+  const budgets = await budgetsFor(ports, context, auth, request.receivedAt);
+  const approvedTeams = new Set(linearTeams(auth.scope));
   const result = {
     host: auth.host,
-    capabilities: [
-      "report-v1",
-      DRIVE_POLLS_CAPABILITY,
-      LINE_PART_CAPABILITY,
-      ...(readWorld ? ["read-v1"] : []),
-      ...(changes ? ["changes-v1"] : []),
-    ],
+    capabilities: capabilitiesOf(budgets, readWorld, linearQueues, changes),
     repositories: value.repositories.filter((repo) =>
       auth.scope.repositories.includes(repo),
     ),
-    queues: value.queues.filter((queue) => auth.scope.queues.includes(queue)),
+    queues: value.queues.filter((queue) => {
+      if (auth.scope.queues.includes(queue)) return true;
+      const team = linearTeamOf(queue);
+      return team !== null && approvedTeams.has(team);
+    }),
     knownIncarnation: checkpoint.value !== null,
     acknowledgement: checkpoint.value ?? 0,
+    ...(budgets ? { budgets } : {}),
   };
   if (auth.expiresAt - request.receivedAt > ROTATE_MS)
     return ok(hostJson(result));
@@ -179,23 +243,84 @@ async function report({
     },
   );
   if (!saved.ok) return saved;
-  if (saved.value.stale && saved.value.reason === "incomplete-line")
+  if (!saved.value.stale) countSavedPolls(ports, context, auth.host, page);
+  if (saved.value.stale)
     return ok(
-      codedResponse(
-        400,
-        "incomplete-line",
-        "the line manifest does not match a complete JSON line",
-      ),
+      codedResponse(409, "stale-report", "a newer revision is already stored"),
     );
-  return saved.value.stale
-    ? ok(
-        codedResponse(
-          409,
-          "stale-report",
-          "a newer revision is already stored",
-        ),
-      )
-    : ok(hostJson({ acknowledgement: saved.value.acknowledgement }));
+  for (const line of saved.value.skipped ?? [])
+    ports.observability.event(context, {
+      name: "hub.report.line-skipped",
+      at: request.receivedAt,
+      code: "line-too-large",
+      fields: { host: auth.host, ...line },
+    });
+  const { acknowledgement, refused = [] } = saved.value;
+  for (const { reason, ...line } of refused)
+    ports.observability.event(context, {
+      name: "hub.report.line-refused",
+      at: request.receivedAt,
+      code: reason,
+      fields: { host: auth.host, ...line },
+    });
+  // Refresh per-repository projections for the records this report changed.
+  // Projections are a rebuildable cache, so a busy store never fails the report.
+  const projectionRepos = [
+    ...new Set(
+      page.records
+        .filter((record) => PROJECTION_KINDS.has(record.kind))
+        .map((record) => record.repository),
+    ),
+  ];
+  if (projectionRepos.length > 0) {
+    const rebuilt = await ports.storage.run(
+      context,
+      hostPartition(auth.host),
+      rebuildHostProjections,
+      {
+        host: auth.host,
+        incarnation: page.incarnation,
+        repositories: projectionRepos,
+        now: request.receivedAt,
+      },
+    );
+    if (!rebuilt.ok)
+      dropped(
+        rebuilt.failure.cause ?? rebuilt.failure,
+        `hub feed projection refresh skipped after report (${rebuilt.failure.code}: ${rebuilt.failure.reason})`,
+      );
+  }
+  // A host stages a refused generation's line again; an older one ignores the list.
+  return ok(
+    hostJson(
+      refused.length > 0 ? { acknowledgement, refused } : { acknowledgement },
+    ),
+  );
+}
+
+/**
+ * The polls a host's drive passes did not make while the change feed held
+ * their wait, as the host reported them: one sample per repository and day.
+ */
+function countSavedPolls(
+  ports: HostPorts,
+  context: UnitContext,
+  host: string,
+  page: { readonly records: readonly ReportRecord[] },
+): void {
+  const { observability, clock } = ports;
+  if (clock === undefined) return;
+  for (const record of page.records) {
+    if (record.kind !== DRIVE_POLLS_KIND) continue;
+    const polls = asObject(record.body)?.polls;
+    if (typeof polls !== "number" || !Number.isFinite(polls)) continue;
+    observability.metric(context, {
+      name: METRIC.changesPollsSaved,
+      value: polls,
+      at: clock.now(),
+      labels: { host, repository: record.repository, day: record.key },
+    });
+  }
 }
 
 async function authenticate(
@@ -217,7 +342,8 @@ async function authenticate(
 
 /**
  * A host call behind the host credential; `watch` lets the watch
- * credential call it too, which every call but `changes` refuses.
+ * credential call it too, which every call but `changes`, `read` and
+ * `health` refuses.
  * `pendingOnBusy` lets only that call use an authenticated pending credential
  * when its promotion cannot write; the other calls still require promotion.
  */
@@ -328,14 +454,19 @@ export function hostRoutes(
       },
     ],
   ]);
-  const { readWorld, changes } = options;
+  const { readWorld, changes, health } = options;
+  if (health)
+    routes.set(
+      "health",
+      wrapHost(options, ({ context }) => health(context), true),
+    );
   if (readWorld)
     routes.set(
       "read",
       wrapHost(
         options,
         ({ context, auth, body }) => readWorld(context, auth, body),
-        false,
+        true,
         true,
       ),
     );

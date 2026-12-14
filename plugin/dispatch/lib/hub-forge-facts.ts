@@ -11,6 +11,7 @@
  * | --- | --- |
  * | `mergeable` | `true` `MERGEABLE`, `false` `CONFLICTING`, `null` (GitHub is computing it) `UNKNOWN` |
  * | `author` | its login, a bot's `name[bot]` as `app/name` |
+ * | `assignees` | its assignee logins |
  * | `isCrossRepository` | whether the head's repository is another one, or gone |
  * | `statusCheckRollup` | the head commit's latest check run of each name in each suite, and its statuses |
  * | `unresolvedThreads` | the unresolved threads of the thread inventory |
@@ -18,34 +19,52 @@
  *
  * Nothing is served that the copy does not hold whole and current. A pull
  * request is not held (`not-held`) when a fact is missing or was written
- * before the copy kept the field the query reads (a check's link), when two
- * checks of one name on its head have no suite, when it
- * holds more checks or threads than one page of the query, or no thread
+ * before the copy kept the field the query reads (a check's link on its head;
+ * a check or status on an earlier head is not read), when two
+ * checks of one name on its head have no suite, when it holds no thread
  * inventory, when it is closed or merged in the copy although the
  * repository lists it as open, or when its mergeability was read for another
  * head than the one it holds. It is `malformed` when a fact it holds does
- * not read. The caller then reads the forge itself. Its comments alone are
- * listed on the forge when the copy holds none of them (`commentsHeld`
- * false), one without its link, or one by a person whose association in the
- * copy is not trusted (`heldComments`): the only facts here judged by an
- * author's association are comments, and the hub may be told another
- * association than the host. The base branch's live tip
+ * not read. The caller then reads the forge itself. A copy the hub read
+ * whole serves every check and thread it holds, however many: the hub pages
+ * through them all and marks a read it held at its limits
+ * (`PULL_READ_INCOMPLETE`). An open pull request held at its limits is not
+ * served, so a copy past one page of the query is more complete than the
+ * query's own first page.
+ *
+ * A merged pull request held at its limits is still served as the merged
+ * listing gives it when the read that held it wrote every fact that listing
+ * reads: a held read keeps the pull request's header, and a fact whose value
+ * a later delivery replaced is not served as if that read confirmed it.
+ *
+ * A pull request's comments alone are listed on the forge when the copy
+ * holds none of them (`commentsHeld` false), holds one without its link, or
+ * holds a read held at its limits, whose comments an earlier read may have
+ * left (`heldComments`). The caller checks any comment author
+ * permissions against GitHub under its own credential. The base branch's live tip
  * (`baseTipOid`) is not served either: the hub cannot read a branch, so a
- * reader that needs it reads it (`sources/pr-files.ts`).
+ * reader that needs it reads it (`sources/pr-files.ts`), through the
+ * checkout's clone on an enrolled tick (`clone-reads.ts`).
+ *
+ * Beside the query, each open pull request the copy served gives the tick
+ * its unresolved thread count, for the thread samples (`servedThreads`),
+ * and, where the copy listed them whole at the head it holds, its changed
+ * files, for serialization (`servedFiles`), which takes them only while the
+ * base branch's live tip is the base commit they were listed at.
  */
 import { parseMs } from "../../shared/time.ts";
 import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";
+import {
+  heldFact as fact,
+  heldFamily as family,
+  heldIncomplete as incomplete,
+  type HubHeld,
+} from "../../hub/host/held.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { TRUSTED_ASSOCIATIONS } from "../../shared/trusted-authors.ts";
-import type { HubHeld } from "./hub-tick.ts";
 import type { MergedPr } from "./types.ts";
 
-/** The most checks, review threads and closing references one pull request's page of the query holds. */
-const QUERY_ITEMS = 100;
-
-/** The value of `held`'s fact `name`; `undefined` when it holds none. */
-const fact = (held: HubHeld, name: string): unknown => held.facts[name]?.value;
+export { heldComments } from "../../hub/host/held.ts";
 
 const text = (value: unknown): string | null =>
   typeof value === "string" ? value : null;
@@ -59,95 +78,16 @@ function pullNumber(held: Pick<HubHeld, "target">): number | null {
     : null;
 }
 
-/** The facts under `prefix` with a value, keyed by what follows it; null when one does not read as a record. */
-function family(
-  held: HubHeld,
-  prefix: string,
-): Array<[string, Record<string, unknown>]> | null {
-  const out: Array<[string, Record<string, unknown>]> = [];
-  for (const [name, entry] of Object.entries(held.facts)) {
-    if (!name.startsWith(prefix) || entry.value === null) continue;
-    if (!isRecord(entry.value)) return null;
-    out.push([name.slice(prefix.length), entry.value]);
-  }
-  return out;
-}
-
-/**
- * Whether the host may judge a comment's author otherwise than the copy
- * does: a person's comment, not a bot's, whose association in the copy is
- * not trusted, which the forge may give the host as a trusted one.
- */
-function vouchedDifferently(comment: Record<string, unknown>): boolean {
-  const author = text(comment.author);
-  return (
-    author !== null &&
-    !author.endsWith("[bot]") &&
-    !TRUSTED_ASSOCIATIONS.has(text(comment.association) ?? "")
-  );
-}
-
-/**
- * The conversation's comments in the comment listing's shape, oldest
- * first; null when the copy holds none of them, one was kept before the
- * copy kept a comment's link, or one is by a person (not a bot) whose
- * association in the copy is not one `TRUSTED_ASSOCIATIONS` trusts. The
- * hub reads as its own App, and GitHub may give it another association
- * than it gives the host: a member whose membership is private reads as a
- * contributor to anyone outside the organization. So only a listing whose
- * every person the copy already trusts is served; the rest are listed on
- * the forge, where the host reads them as it would without a hub. A bot's
- * association is `NONE` for every reader.
- */
-export function heldComments(held: HubHeld): Record<string, unknown>[] | null {
-  if (fact(held, "commentsHeld") !== true) return null;
-  const out: Record<string, unknown>[] = [];
-  for (const [name, entry] of Object.entries(held.facts)) {
-    if (!name.startsWith("comment:") || entry.value === null) continue;
-    const comment = listedComment(name, entry.value);
-    if (comment === null) return null;
-    out.push(comment);
-  }
-  return out.sort((a, b) => (a.id as number) - (b.id as number));
-}
-
-/** One held comment (`comment:<id>`) in the comment listing's shape; null when it is not served (`heldComments`). */
-function listedComment(
-  name: string,
-  comment: unknown,
-): Record<string, unknown> | null {
-  const id = Number(name.slice("comment:".length));
-  if (
-    !Number.isSafeInteger(id) ||
-    id <= 0 ||
-    !isRecord(comment) ||
-    typeof comment.body !== "string" ||
-    !("url" in comment) ||
-    vouchedDifferently(comment)
-  )
-    return null;
-  const strings: Record<string, string> = {};
-  for (const [from, to] of [
-    ["association", "author_association"],
-    ["createdAt", "created_at"],
-    ["updatedAt", "updated_at"],
-    ["url", "html_url"],
-    ["body", "body"],
-  ] as const) {
-    const value = text(comment[from]);
-    if (value !== null) strings[to] = value;
-  }
-  return { id, user: { login: text(comment.author) ?? "ghost" }, ...strings };
-}
-
 const CHECK_CONCLUSION = (value: unknown): string | null =>
   typeof value === "string" ? value.toUpperCase() : null;
 
 /**
  * The latest run of each name in each suite on `head` (the highest id, as
  * GitHub numbers a rerun after its first run), in the rollup's shape; null
- * when one was kept before the copy kept its link and suite, or two of one
- * name have no suite, so a rerun cannot be told from another check.
+ * when one on `head` was kept before the copy kept its link and suite, or
+ * two of one name on `head` have no suite, so a rerun cannot be told from
+ * another check. A run on an earlier head is not read: the copy may keep one
+ * from before it kept those fields until its next read replaces it.
  */
 function latestRuns(
   checks: ReadonlyArray<[string, Record<string, unknown>]>,
@@ -155,10 +95,11 @@ function latestRuns(
 ): unknown[] | null {
   const latest = new Map<string, { id: number; run: unknown }>();
   for (const [id, check] of checks) {
+    if (typeof check.head !== "string") return null;
+    if (check.head !== head) continue;
     if (!("url" in check) || !("suite" in check)) return null;
     const key = JSON.stringify([check.suite, check.name]);
     const number = Number(id);
-    if (check.head !== head) continue;
     if (check.suite === null && latest.has(key)) return null;
     if ((latest.get(key)?.id ?? -1) > number) continue;
     latest.set(key, {
@@ -174,38 +115,21 @@ function latestRuns(
   return [...latest.values()].map((one) => one.run);
 }
 
-/** Each status context on `head`, in the rollup's shape; null when one was kept before the copy kept its link. */
+/** Each status context on `head`, in the rollup's shape; null when one on `head` was kept before the copy kept its link. A status on an earlier head is not read. */
 function statusContexts(
   statuses: ReadonlyArray<[string, Record<string, unknown>]>,
   head: string,
 ): unknown[] | null {
-  if (statuses.some(([, status]) => !("url" in status))) return null;
-  return statuses
-    .filter(([, status]) => status.head === head)
-    .map(([context, status]) => ({
-      __typename: "StatusContext",
-      context,
-      targetUrl: status.url,
-      state: CHECK_CONCLUSION(status.state),
-    }));
-}
-
-/**
- * The head commit's checks as the query's rollup gives them: the latest
- * run of each name in each suite, and each status context; `undefined` when
- * the head reports none, as the query gives no rollup then; null when one
- * was kept before the copy kept its link, or there are more than one page
- * of the query holds.
- */
-function rollup(held: HubHeld, head: string): unknown[] | null | undefined {
-  const checks = family(held, "check:");
-  const statuses = family(held, "status:");
-  const runs = checks === null ? null : latestRuns(checks, head);
-  const contexts = statuses === null ? null : statusContexts(statuses, head);
-  if (runs === null || contexts === null) return null;
-  const all = [...runs, ...contexts];
-  if (all.length > QUERY_ITEMS) return null;
-  return all.length === 0 ? undefined : all;
+  if (statuses.some(([, status]) => typeof status.head !== "string"))
+    return null;
+  const current = statuses.filter(([, status]) => status.head === head);
+  if (current.some(([, status]) => !("url" in status))) return null;
+  return current.map(([context, status]) => ({
+    __typename: "StatusContext",
+    context,
+    targetUrl: status.url,
+    state: CHECK_CONCLUSION(status.state),
+  }));
 }
 
 /** What the copy gives of one pull request, or why not: `not-held` when it holds it only in part or out of date, as it may; `malformed` when a fact it holds does not read. */
@@ -214,15 +138,40 @@ export type Held<T> = Outcome<T, "not-held" | "malformed">;
 const notHeld = (number: number, why: string): Held<never> =>
   failed("not-held", `the copy of PR #${number} ${why}`);
 
-/** How many of the review threads are unresolved; not held without an inventory, or with more than one page of the query holds. */
+/**
+ * The head commit's checks as the query's rollup gives them: the latest
+ * run of each name in each suite, and each status context; `undefined` when
+ * the head reports none, as the query gives no rollup then. Not held when
+ * one on the head was kept before the copy kept its link; malformed when a
+ * check or status the copy holds does not read.
+ */
+function rollup(
+  held: HubHeld,
+  head: string,
+  number: number,
+): Held<unknown[] | undefined> {
+  const checks = family(held, "check:");
+  const statuses = family(held, "status:");
+  if (checks === null || statuses === null)
+    return failed(
+      "malformed",
+      `a check or status of PR #${number} does not read`,
+    );
+  const runs = latestRuns(checks, head);
+  const contexts = statusContexts(statuses, head);
+  if (runs === null || contexts === null)
+    return notHeld(number, "holds its checks only in part");
+  const all = [...runs, ...contexts];
+  return ok(all.length === 0 ? undefined : all);
+}
+
+/** How many of the review threads are unresolved; not held without an inventory. */
 function unresolved(held: HubHeld, number: number): Held<number> {
   if (fact(held, "threadInventory") === undefined)
     return notHeld(number, "holds no thread inventory");
   const threads = family(held, "thread:");
   if (threads === null)
     return failed("malformed", `a thread of PR #${number} does not read`);
-  if (threads.length > QUERY_ITEMS)
-    return notHeld(number, "holds more threads than a page of the query");
   return ok(threads.filter(([, thread]) => thread.resolved === false).length);
 }
 
@@ -294,6 +243,7 @@ const FIELDS = {
   draft: (value: unknown): value is boolean => typeof value === "boolean",
   mergeable: (value: unknown): value is boolean | null => MERGEABLE.has(value),
   labels: isNames,
+  assignees: isNames,
   headRepo: (value: unknown): value is string | null =>
     value === null || isText(value),
 } as const;
@@ -342,6 +292,32 @@ function outOfDate(
   return null;
 }
 
+/** Why a copy is not a whole merged pull request, or null when it is one. */
+function mergeRefusal(
+  held: HubHeld,
+  number: number,
+  withLabels: boolean,
+  t: { mergedAt: string },
+): Held<never> | null {
+  if (held.open || fact(held, "merged") !== true)
+    return notHeld(number, "is not merged");
+  if (fact(held, "mergeCommit") === undefined)
+    return notHeld(number, "holds no merge commit");
+  // The head commit anchors the follow-up's branch match; a copy without it is held in part.
+  const headFact = fact(held, "head");
+  if (headFact === undefined) return notHeld(number, "holds no head");
+  if (!isText(headFact))
+    return failed("malformed", `the head of PR #${number} does not read`);
+  // GitHub's empty description is held as null; no fact is a copy held in part.
+  const body = fact(held, "body");
+  if (withLabels && body === undefined) return notHeld(number, "holds no body");
+  if (!Number.isFinite(parseMs(t.mergedAt)))
+    return failed("malformed", `the mergedAt of PR #${number} does not read`);
+  if (withLabels && body !== null && typeof body !== "string")
+    return failed("malformed", `the body of PR #${number} does not read`);
+  return null;
+}
+
 /**
  * A merged pull request as the merged listing gives it (`mergedSince`,
  * `forge.ts`), its labels and description where `withLabels` (the listing
@@ -353,37 +329,37 @@ function outOfDate(
  * comments.
  */
 export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
-  const number = wholePull(held);
+  const number = mergedPull(held, withLabels);
   if (!number.ok) return number;
   const read = mergeTexts(held, number.value);
   if (!read.ok) return read;
-  if (held.open || fact(held, "merged") !== true)
-    return notHeld(number.value, "is not merged");
+  const refusal = mergeRefusal(held, number.value, withLabels, read.value);
+  if (refusal !== null) return refusal;
   const labelled = withLabels ? mergeLabels(held, number.value) : ok(null);
   if (!labelled.ok) return labelled;
-  // GitHub's empty description is held as null; no fact is a copy held in part.
-  if (withLabels && fact(held, "body") === undefined)
-    return notHeld(number.value, "holds no body");
   const t = read.value;
-  if (!Number.isFinite(parseMs(t.mergedAt)))
-    return failed(
-      "malformed",
-      `the mergedAt of PR #${number.value} does not read`,
-    );
   const body = fact(held, "body");
-  if (withLabels && body !== null && typeof body !== "string")
-    return failed("malformed", `the body of PR #${number.value} does not read`);
   return ok({
     number: number.value,
     url: t.url,
     title: t.title,
     head: t.headRef,
+    ...mergeCommits(held),
     mergedAt: t.mergedAt,
     createdAt: t.created,
     ...(labelled.value === null
       ? {}
       : { labels: labelled.value, body: text(body) ?? "" }),
   });
+}
+
+function mergeCommits(held: HubHeld): { headOid?: string; mergeOid?: string } {
+  const headOid = text(fact(held, "head"));
+  const mergeOid = text(fact(held, "mergeCommit"));
+  return {
+    ...(headOid === null ? {} : { headOid }),
+    ...(mergeOid === null ? {} : { mergeOid }),
+  };
 }
 
 /** The texts a merged listing gives of PR `number`, from the copy; not held when one is missing. */
@@ -418,10 +394,101 @@ function wholePull(held: HubHeld): Held<number> {
   const number = pullNumber(held);
   if (number === null)
     return failed("malformed", `${held.target} is not a pull request`);
-  const hold = fact(held, PULL_READ_INCOMPLETE);
-  return typeof hold === "string"
+  const hold = incomplete(held);
+  return hold !== null
     ? notHeld(number, `is incomplete (${hold})`)
     : ok(number);
+}
+
+/** The facts the merged listing reads of a merge, its labels and description apart. */
+const MERGE_FACTS = [
+  "url",
+  "title",
+  "headRef",
+  "created",
+  "merged",
+  "mergedAt",
+  "mergeCommit",
+  "head",
+] as const;
+
+/**
+ * The number of the merged pull request `held` is, when the copy holds what
+ * the merged listing reads of it: a read the hub held whole, or one it held
+ * at its limits (`PULL_READ_INCOMPLETE`) that still wrote the pull request's
+ * header, which carries every one of those facts. A held read keeps its
+ * header, so each of those facts, its labels and description where
+ * `withLabels`, must be the value that read wrote: one an earlier read left
+ * behind, or a later delivery replaced, is not served. The hold and the fact
+ * share `copiedAt` when one write wrote both, and `confirmedAt` rules out a
+ * fact a webhook replaced before the hold. Malformed for another target.
+ */
+function mergedPull(held: HubHeld, withLabels: boolean): Held<number> {
+  const number = pullNumber(held);
+  const whole = wholePull(held);
+  if (whole.ok || number === null) return whole;
+  const hold = held.facts[PULL_READ_INCOMPLETE];
+  const at = hold?.confirmedAt ?? null;
+  const written = hold?.copiedAt ?? null;
+  const names = withLabels ? [...MERGE_FACTS, "labels", "body"] : MERGE_FACTS;
+  const confirmed = names.every((name) => {
+    const one = held.facts[name];
+    return (
+      at !== null &&
+      written !== null &&
+      one?.confirmedAt === at &&
+      one?.copiedAt === written
+    );
+  });
+  return confirmed ? ok(number) : whole;
+}
+
+/**
+ * The unresolved review threads of each open pull request the copy served
+ * (`heldOpenPull`), by number: the thread samples count them there. A count
+ * reads no comment, so no author's association bears on it, as on the
+ * forge's own count.
+ */
+export function servedThreads(
+  nodes: readonly Record<string, unknown>[],
+): Map<number, number> {
+  const held = new Map<number, number>();
+  for (const node of nodes)
+    if (
+      typeof node.number === "number" &&
+      typeof node.unresolvedThreads === "number"
+    )
+      held.set(node.number, node.unresolvedThreads);
+  return held;
+}
+
+/**
+ * The changed files of each open pull request the copy served, by number,
+ * where the copy listed them in full at the head and base it holds
+ * (`files`): serialization places the pull request in its areas by them. A
+ * listing at an earlier head, base branch or base commit, cut at the
+ * forge's limit, not read by the hub or that does not read is left out, and
+ * the pull request's files are listed on the forge.
+ */
+export function servedFiles(
+  pulls: ReadonlyMap<number, HubHeld>,
+): Map<number, string[]> {
+  const held = new Map<number, string[]>();
+  for (const [number, copy] of pulls) {
+    const files = fact(copy, "files");
+    if (
+      !isRecord(files) ||
+      !["head", "baseRef", "baseHead"].every(
+        (name) => isText(files[name]) && files[name] === fact(copy, name),
+      ) ||
+      files.complete !== true ||
+      !Array.isArray(files.names) ||
+      !files.names.every((name) => typeof name === "string" && name !== "")
+    )
+      continue;
+    held.set(number, files.names as string[]);
+  }
+  return held;
 }
 
 /**
@@ -433,20 +500,32 @@ export function heldOpenPull(
   held: HubHeld,
   slug: string,
 ): Held<Record<string, unknown>> {
+  // Validate these families before any incomplete pull or required-field
+  // refusal: a malformed record means the copy cannot safely serve any
+  // partial view of this pull request.
+  if (family(held, "check:") === null || family(held, "status:") === null)
+    return failed(
+      "malformed",
+      `a check or status of PR #${pullNumber(held) ?? "?"} does not read`,
+    );
   const whole = wholePull(held);
   if (!whole.ok) return whole;
   const number = whole.value;
   const read = fields(held, number);
   if (!read.ok) return read;
   const f = read.value;
+  // A check or status that does not read is malformed whatever else the
+  // copy lacks, so it is never read on its own as a copy held in part.
+  const rolled = rollup(held, f.head, number);
+  if (!rolled.ok && rolled.failure.code === "malformed") return rolled;
   const stale = outOfDate(held, number, f.head);
   if (stale !== null) return stale;
   const threads = unresolved(held, number);
   if (!threads.ok) return threads;
   const closes = closing(held, number);
   if (!closes.ok) return closes;
-  const checks = rollup(held, f.head);
-  if (checks === null) return notHeld(number, "holds its checks only in part");
+  if (!rolled.ok) return rolled;
+  const checks = rolled.value;
   return ok({
     number,
     url: f.url,
@@ -463,6 +542,7 @@ export function heldOpenPull(
     isCrossRepository:
       f.headRepo === null || f.headRepo.toLowerCase() !== slug.toLowerCase(),
     ...author(fact(held, "author")),
+    assignees: f.assignees.map((login) => ({ login })),
     ...(checks === undefined ? {} : { statusCheckRollup: checks }),
     unresolvedThreads: threads.value,
     ...closes.value,

@@ -5,10 +5,11 @@
  */
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { ChangeKind } from "./change-kinds.ts";
-import { runJob } from "./jobs.ts";
+import { readJobProgress, runJob } from "./jobs.ts";
 import { DIRECTORY_PARTITION, parsePartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import type { JobHandler } from "./scheduling.ts";
+import { METRIC } from "./signals.ts";
 import type { UnitContext } from "./unit.ts";
 import {
   githubReadHint,
@@ -16,6 +17,7 @@ import {
   type Payload,
   parsePayload,
 } from "./webhook-payload.ts";
+import { MARKED_JOB } from "./world-marked.ts";
 import { APPLY_JOB } from "./webhooks.ts";
 import {
   checkFact,
@@ -29,6 +31,7 @@ import {
   statusFact,
 } from "./world-facts.ts";
 import {
+  DRIVE_ACTIVITY_OBSERVED,
   type FactWrite,
   githubIssueTarget,
   issueTarget,
@@ -92,7 +95,10 @@ function applyLinear(delivery: UnappliedDelivery): TargetWrite[] {
     payload?.type === "Issue" && team !== null && data !== null
       ? linearWrite(target, { ...data, team: { key: team } }, [team])
       : null;
-  return [write ?? { target, kind: "linear", facts: [], mark: true }];
+  // The payload carries the issue's own facts but not its queue row (its
+  // relations with their states, its parent, its labels' and children's
+  // reads), so the issue is read too.
+  return [{ ...(write ?? { target, kind: "linear", facts: [] }), mark: true }];
 }
 
 function threadFact(payload: Payload): FactWrite | null {
@@ -218,7 +224,24 @@ function deliveredPullFacts(delivery: UnappliedDelivery) {
     fact:
       payload === null ? null : pullFact(event, payload, delivery.receivedAt),
     head: hint?.head ?? null,
+    receivedAt: delivery.receivedAt,
   };
+}
+
+/** The version a delivery's facts carry: the later of the delivery and the issue's own. */
+function deliveryVersion(
+  delivery: UnappliedDelivery,
+  issue: Record<string, unknown>,
+): number {
+  return Math.max(delivery.receivedAt, sourceVersion(issue.updated_at) ?? 0);
+}
+
+/** Whether the repository's assigned-issues refresh does not cover this issue. */
+function outsideAssignedRefresh(issue: Record<string, unknown>): boolean {
+  return (
+    issue.state !== "open" ||
+    !(Array.isArray(issue.assignees) && issue.assignees.length > 0)
+  );
 }
 
 /**
@@ -242,39 +265,27 @@ function githubIssueDelivery(delivery: UnappliedDelivery): TargetWrite | null {
   )
     return null;
   const target = githubIssueTarget(number);
+  const version = deliveryVersion(delivery, issue);
   if (payload?.action === "transferred")
     return {
       target,
       kind: "issue",
-      facts: [
-        {
-          fact: "state",
-          value: "closed",
-          version: Math.max(
-            delivery.receivedAt,
-            sourceVersion(issue.updated_at) ?? 0,
-          ),
-        },
-      ],
-      open: {
-        value: false,
-        version: Math.max(
-          delivery.receivedAt,
-          sourceVersion(issue.updated_at) ?? 0,
-        ),
-      },
+      facts: [{ fact: "state", value: "closed", version }],
+      open: { value: false, version },
     };
-  // A deleted issue is read again, which finds it gone.
-  return (
-    (payload?.action === "deleted"
-      ? null
-      : githubIssueWrite(target, issue)) ?? {
+  // A deleted issue is read again, which finds it gone. A closed or
+  // unassigned issue is not covered by the repository's `HubWorldAssignedIssues`
+  // refresh, so mark it directly to keep its GraphQL `dispatchRow` current.
+  const write =
+    payload?.action === "deleted" ? null : githubIssueWrite(target, issue);
+  if (write === null)
+    return {
       target,
       kind: "issue",
       facts: [],
       mark: true,
-    }
-  );
+    };
+  return outsideAssignedRefresh(issue) ? { ...write, mark: true } : write;
 }
 
 /**
@@ -287,8 +298,9 @@ async function commentWrites(
   context: UnitContext,
   partition: string,
   pulls: readonly string[],
-  fact: FactWrite,
+  fact: FactWrite | null,
   head: string | null,
+  receivedAt: number,
 ): Promise<Outcome<readonly TargetWrite[]>> {
   const held = await ports.storage.run(context, partition, readWorldTargets, {
     targets: pulls,
@@ -300,12 +312,31 @@ async function commentWrites(
       .map((target) => target.target),
   );
   return ok(
-    pulls.map(
-      (target): TargetWrite =>
-        unheld.has(target)
-          ? { target, kind: "pull", facts: [], moved: ["comments"] }
-          : pullUpdate(target, fact, head),
-    ),
+    pulls.map((target): TargetWrite => {
+      // A comment can be created later in the same GitHub second as a
+      // completed assessment. Its source timestamp then cannot supersede
+      // the assessment. Reserve the next millisecond for delivery receipt
+      // order, so an equal-time assessment also cannot hide the comment.
+      const observed: FactWrite = {
+        fact: DRIVE_ACTIVITY_OBSERVED,
+        value: true,
+        version: receivedAt + 1,
+      };
+      if (unheld.has(target))
+        return {
+          target,
+          kind: "pull",
+          facts: [observed],
+          moved: ["comments"],
+        };
+      return {
+        target,
+        kind: "pull",
+        facts: fact === null ? [observed] : [fact, observed],
+        ...(fact === null ? { mark: true, moved: ["comments"] } : {}),
+        ...(head === null ? {} : { forHead: head }),
+      };
+    }),
   );
 }
 
@@ -317,9 +348,9 @@ function pullDeliveryWrites(
   event: string,
   delivered: ReturnType<typeof deliveredPullFacts>,
 ): Promise<Outcome<readonly TargetWrite[]>> | Outcome<readonly TargetWrite[]> {
-  const { payload, pulls, fact, head } = delivered;
-  return event === "issue_comment" && fact !== null
-    ? commentWrites(ports, context, partition, pulls, fact, head)
+  const { payload, pulls, fact, head, receivedAt } = delivered;
+  return event === "issue_comment"
+    ? commentWrites(ports, context, partition, pulls, fact, head, receivedAt)
     : ok(addressedPulls(pulls, event, payload, fact, head));
 }
 
@@ -381,19 +412,61 @@ function observeHeldBodyBytes(
 ): void {
   if (source !== "github" || heldBodyBytes === undefined) return;
   ports.observability.metric(context, {
-    name: "hub_webhook_held_body_bytes",
+    name: METRIC.webhookHeldBodyBytes,
     value: heldBodyBytes,
     at: ports.clock.now(),
     labels: { source, partition },
   });
 }
 
+/** The time from a delivery's admission to its copy, once applied. */
+function observeApplied(
+  ports: HubPorts,
+  context: UnitContext,
+  delivery: UnappliedDelivery,
+): void {
+  const at = ports.clock.now();
+  ports.observability.metric(context, {
+    name: METRIC.webhookApplyLagMs,
+    value: Math.max(0, at - delivery.receivedAt),
+    at,
+    labels: { source: delivery.source },
+  });
+}
+
+/**
+ * Deliveries per target one page's writes reached: several deliveries for
+ * one target coalesce into its one copy and, when it is marked, one read.
+ * A delivery that reaches several targets counts once per target it
+ * reached, so a page whose deliveries each reach two targets reports one
+ * delivery per target, not half of one.
+ */
+function observeCoalesced(
+  ports: HubPorts,
+  context: UnitContext,
+  applied: readonly { source: string; targets: readonly string[] }[],
+): void {
+  for (const source of new Set(applied.map((one) => one.source))) {
+    const mine = applied.filter((one) => one.source === source);
+    const targets = new Set(mine.flatMap((one) => one.targets));
+    const reaching = mine.reduce((total, one) => total + one.targets.length, 0);
+    if (targets.size === 0) continue;
+    ports.observability.metric(context, {
+      name: METRIC.webhookCoalesced,
+      value: reaching / targets.size,
+      at: ports.clock.now(),
+      labels: { source },
+    });
+  }
+}
+
+/** Applies one delivery; the targets its writes reached. */
 async function applyOne(
   ports: HubPorts,
   context: UnitContext,
   partition: string,
   delivery: UnappliedDelivery,
-): Promise<Outcome<void>> {
+): Promise<Outcome<readonly string[]>> {
   const now = ports.clock.now();
   // Older admissions used GitHub's display spelling. Write the canonical
   // copy first, then acknowledge the original row if its partition differs.
@@ -427,7 +500,10 @@ async function applyOne(
     applied: world === partition ? applied : [],
   });
   if (!saved.ok) return saved;
+  const targets = writes.value.map((write) => `${world}/${write.target}`);
   if (world === partition) {
+    // The same transaction acknowledged the delivery, so its lag is final.
+    observeApplied(ports, context, delivery);
     observeHeldBodyBytes(
       ports,
       context,
@@ -435,8 +511,11 @@ async function applyOne(
       delivery.source,
       saved.value.heldBodyBytes,
     );
-    return ok(undefined);
+    return ok(targets);
   }
+  // The original row is still pending here: its apply lag is sampled only
+  // once the transaction that acknowledges it has succeeded, so a delivery
+  // the retry picks up again is not counted as applied twice.
   const acknowledged = await ports.storage.run(context, partition, writeWorld, {
     writes: [],
     now,
@@ -444,6 +523,7 @@ async function applyOne(
     applied,
   });
   if (!acknowledged.ok) return acknowledged;
+  observeApplied(ports, context, delivery);
   observeHeldBodyBytes(
     ports,
     context,
@@ -451,27 +531,40 @@ async function applyOne(
     delivery.source,
     acknowledged.value.heldBodyBytes,
   );
-  return ok(undefined);
+  return ok(targets);
 }
+
+/** Matches `READ_DELAY_MS` in `world-write.ts` so marked reads run promptly without 2s polling. */
+const MARKED_WAKE_DELAY_MS = 10_000;
 
 /** One bounded page from a partition, applied in receipt order. */
 async function applyPage(
   ports: HubPorts,
   context: UnitContext,
   partition: string,
-): Promise<Outcome<void>> {
+): Promise<Outcome<boolean>> {
+  let touched = false;
   for (let page = 0; page < 32; page++) {
     const pending = await ports.storage.run(context, partition, readUnapplied, {
       limit: BODY_BATCH,
     });
     if (!pending.ok) return pending;
+    const applied: { source: string; targets: readonly string[] }[] = [];
     for (const delivery of pending.value) {
       const result = await applyOne(ports, context, partition, delivery);
-      if (!result.ok) return result;
+      if (!result.ok) {
+        // Deliveries whose transactions committed before this failure are
+        // still counted: the page's sample covers its committed portion.
+        observeCoalesced(ports, context, applied);
+        return result;
+      }
+      if (result.value.length > 0) touched = true;
+      applied.push({ source: delivery.source, targets: result.value });
     }
+    observeCoalesced(ports, context, applied);
     if (pending.value.length < BODY_BATCH) break;
   }
-  return ok(undefined);
+  return ok(touched);
 }
 
 /** Run under one lease so deliveries for one partition cannot apply concurrently. */
@@ -480,6 +573,19 @@ export function applyHandler(
   listPartitions: ListPartitions,
 ): JobHandler {
   return async (context) => {
+    const held = await readJobProgress<string>(
+      ports,
+      context,
+      DIRECTORY_PARTITION,
+      APPLY_JOB,
+    );
+    if (!held.ok) return held;
+    if (held.value === null) {
+      const initial = listPartitions(context, "");
+      if (!initial.ok) return initial;
+      if (initial.value.length === 0) return ok(undefined);
+    }
+    let markedTargets = false;
     const ran = await runJob<string, string>(
       ports,
       {
@@ -495,6 +601,7 @@ export function applyHandler(
         for (const partition of partitions.value) {
           const applied = await applyPage(ports, unit, partition);
           if (!applied.ok) return applied;
+          if (applied.value) markedTargets = true;
         }
         const last = partitions.value.at(-1);
         return ok({
@@ -503,6 +610,12 @@ export function applyHandler(
         });
       },
     );
+    if (ran.ok && markedTargets)
+      void ports.scheduling.wakeAfter?.(
+        context,
+        MARKED_JOB,
+        MARKED_WAKE_DELAY_MS,
+      );
     return ran.ok ? ok(undefined) : ran;
   };
 }

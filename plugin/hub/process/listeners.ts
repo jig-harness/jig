@@ -48,6 +48,10 @@ const BUN_IDLE_S = 10;
 const IDLE_MARGIN_S = 15;
 /** The header the front adds to a feed request on a port. */
 export const FRONT_SECRET_HEADER = "x-jig-front-secret";
+/** The viewer identity header set by a local dashboard or reverse-proxy front on the feed socket. */
+export const VIEWER_HEADER = "x-jig-viewer";
+/** The viewer identity header Tailscale Serve sets on requests from a private network. */
+const TAILSCALE_VIEWER_HEADER = "tailscale-user-login";
 
 /** Where a listener binds: an address and port, or a Unix socket. */
 export type Bind =
@@ -91,6 +95,16 @@ function signatureHeaders(headers: Headers): Record<string, string> {
   return kept;
 }
 
+/** Extracts the front-asserted viewer on the feed listener; `""` when conflicting headers disagree. */
+function feedViewer(headers: Headers): string | null {
+  const ts = headers.get(TAILSCALE_VIEWER_HEADER)?.trim().toLowerCase() ?? "";
+  const explicit = headers.get(VIEWER_HEADER)?.trim().toLowerCase() ?? "";
+  if (ts !== "" && explicit !== "") return ts === explicit ? ts : "";
+  if (ts !== "") return ts;
+  if (explicit !== "") return explicit;
+  return null;
+}
+
 /** A request as the core reads it. */
 async function hubRequest(
   request: Request,
@@ -109,6 +123,7 @@ async function hubRequest(
     signatureHeaders:
       listener === "webhook" ? signatureHeaders(request.headers) : {},
     ...(listener === "host" && address !== null ? { address } : {}),
+    ...(listener === "feed" ? { viewer: feedViewer(request.headers) } : {}),
     body: new Uint8Array(await request.arrayBuffer()),
     receivedAt,
   };

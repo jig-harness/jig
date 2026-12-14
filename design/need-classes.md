@@ -274,7 +274,7 @@ A drive stopped `9` again at the same head and base head.
 - The conflict-resolve round recognises a stacked base that was
   squash-merged, and merges with the earlier base's tip as the merge base
   (#961).
-- The re-drives per pair of head and base head are the repository's
+- The re-drives of a conflict, counted at its head while it still conflicts, are the repository's
   `dispatch.redrive.conflict` (#959).
 - The steward may propose `rearm` once the base has moved, within its
   default remit.
@@ -544,7 +544,7 @@ do is what the tick would do anyway on the same facts.
 | `ci.hold_sentinels` | repository | `[]` | A held-head check M13's shape does not recognise is named in the repository's own workflows |
 | `ci.advisory_checks` | repository | `[]` | Which checks a repair pass cannot satisfy (scanners) is the repository's |
 | `drive.ci_repair_rounds` | repository; the environment's `DRIVE_PR_CI_REPAIR_ROUNDS` still sets one run | `2` | The cost of a repair pass is the repository's CI cost |
-| `dispatch.redrive.stalled`, `dispatch.redrive.conflict`, `dispatch.redrive.ci` | repository, capped by the host's `redrive_max` | `1` per head (per pair of head and base head for a conflict) | The behaviour is the repository's; the host pays for the passes |
+| `dispatch.redrive.stalled`, `dispatch.redrive.conflict`, `dispatch.redrive.ci` | repository, capped by the host's `redrive_max` | `1` per head (for a conflict, per head while it still conflicts, else per pair of head and base head) | The behaviour is the repository's; the host pays for the passes |
 | `redrive_max` | host | `1` | The most re-drives per head any repository on the host may ask for |
 | `dispatch.stalled_scope` | repository | `claimed` | How a repository's tracker marks a claim is its own |
 | `dispatch.stalled_relaunch` | repository | `finish-once` | Whether unpushed pickup work may be finished unattended (`never` turns it off) |

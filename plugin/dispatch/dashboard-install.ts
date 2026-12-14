@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
 import { run } from "../shared/proc.ts";
+import { localInstalledEntry } from "../runtime/copy-watch.ts";
 import { installedEntry, listPlugins } from "../runtime/launcher.ts";
 import { scheduledStatus, formatStatus } from "../runtime/job-status.ts";
 import type { JobSpec } from "../runtime/job-spec.ts";
@@ -228,7 +229,10 @@ async function installedCopyState(
 ): Promise<string | null> {
   const waiting = "waiting for renewal";
   try {
-    const installed = realpathSync(await installedEntry(pluginPrograms()));
+    const programs = pluginPrograms();
+    const installed =
+      localInstalledEntry(programs) ??
+      realpathSync(await installedEntry(programs));
     // A reader whose copy was replaced and removed is not the installed one.
     return readerEntry !== null &&
       existsSync(readerEntry) &&
@@ -295,6 +299,7 @@ function settingsMatch(
         machine.value.dashboardAllowedHosts,
         machine.value.dashboardSocket,
         actSettings(machine.value),
+        machine.value.dashboardHub ?? null,
       )
   );
 }
@@ -382,6 +387,7 @@ export async function scheduledDashboard(script: string): Promise<number> {
     allowedHosts: machine.value.dashboardAllowedHosts,
     socket: machine.value.dashboardSocket,
     acts: actSettings(machine.value),
+    hub: machine.value.dashboardHub ?? null,
     entry: ownEntry,
     current: async () => {
       const currentConfig = attempt(
@@ -396,8 +402,11 @@ export async function scheduledDashboard(script: string): Promise<number> {
         return false;
       }
       if (currentConfig.value !== config) return false;
+      if (!existsSync(ownEntry)) return false;
       if (currentMs() < nextCheck) return true;
       nextCheck = currentMs() + 60_000;
+      const local = localInstalledEntry(programs);
+      if (local !== null) return local === ownEntry;
       const entry = await lookupInstalledEntry(programs);
       if (entry === null) return false;
       if (!entry.ok) {

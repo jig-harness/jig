@@ -327,8 +327,17 @@ test("an own-test directory with no test file is reported, one beside a live dir
 // The acceptance cases, on Jig's own catalog and files.
 const jig = validDocument(root);
 const tracked = repoFiles(root);
+const rawReader = fileReader(root);
+const textCache = new Map<string, string>();
+const cachedReader = (file: string): string => {
+  const hit = textCache.get(file);
+  if (hit !== undefined) return hit;
+  const text = rawReader(file);
+  textCache.set(file, text);
+  return text;
+};
 const planOf = (...files: string[]) =>
-  planChange(files, jig, tracked, fileReader(root));
+  planChange(files, jig, tracked, cachedReader);
 const testLegs = (...files: string[]) => testsOf(planOf(...files).matrix);
 const wholeSuite = testsOf(fullMatrix());
 
@@ -381,6 +390,15 @@ test("on Jig's catalog a change runs the tests that depend on it outside its are
   expect(seedAreas).not.toContain("drive-pr");
 });
 
+test("on Jig's catalog a change to the steward script also runs the dispatcher suite that copies it", () => {
+  // Built in parts: a test that spelled the file's name would depend on it.
+  const script = `plugin/skills/${"steward"}/scripts/${"steward"}.ts`;
+  // The dispatcher's runtime installs a copy of this script and checks its
+  // imports, and that production reference is invisible to the test walk,
+  // so only the catalog's edge selects the dispatcher's tests.
+  expect(ciTestDirs([script], jig)).toContain("plugin/dispatch/");
+});
+
 test("on Jig's catalog an unmatched file, or code no own tests cover, runs every shard and every separate suite", () => {
   expect(
     testLegs("plugin/skills/explain/scripts/sheet.ts", "stray-file.xyz"),
@@ -392,10 +410,46 @@ test("on Jig's catalog an unmatched file, or code no own tests cover, runs every
     seedAreas: [],
     unmatched: ["stray-file.xyz"],
   });
-  for (const change of [unmatched, planOf("plugin/runtime/upgrade-record.ts")])
+  for (const change of [unmatched, planOf("plugin/jig.ts")])
     expect(change.areas).toEqual(
       expect.arrayContaining(["drive-pr", "website"]),
     );
+});
+
+test("on Jig's catalog an isolated plugin sub-area stays in the area profile without triggering website or drive-pr", () => {
+  for (const [file, ownDir] of [
+    [
+      "plugin/skills/plan-epic/scripts/plan-epic.ts",
+      "./plugin/skills/plan-epic/",
+    ],
+    ["plugin/skills/fix-ci/scripts/parse-log.ts", "./plugin/skills/fix-ci/"],
+    ["plugin/skills/followup/scripts/followup.ts", "./plugin/skills/followup/"],
+  ] as const) {
+    const plan = planOf(file);
+    expect(plan.validation).toMatchObject({ profiles: ["area"] });
+    expect(plan.areas).not.toContain("website");
+    expect(plan.areas).not.toContain("drive-pr");
+    const legs = testsOf(plan.matrix);
+    expect(legs).not.toEqual(wholeSuite);
+    expect(legs[0]?.paths?.split(" ")).toContain(ownDir);
+  }
+});
+
+test("on Jig's catalog pruned site-sources do not trigger website for audit tests or sheet-kit, while website inputs still do", () => {
+  for (const file of [
+    "plugin/skills/audit/__tests__/score.test.ts",
+    "plugin/skills/decide/scripts/sheet-kit/html.ts",
+  ]) {
+    const plan = planOf(file);
+    expect(plan.validation).toMatchObject({ profiles: ["area"] });
+    expect(plan.areas).not.toContain("website");
+  }
+  expect(planOf("plugin/skills/audit/profiles.yaml").areas).toContain(
+    "website",
+  );
+  expect(planOf("plugin/skills/audit/scripts/lib/criteria.ts").areas).toContain(
+    "website",
+  );
 });
 
 test("on Jig's catalog a test preload runs every shard and every separate suite", () => {
@@ -414,5 +468,19 @@ test("Jig's catalog is refused when an own-tests command takes another shape", (
   gc.validation.ownTests = "bun test plugin/gc";
   expect(catalogProblems(edited).join("\n")).toContain(
     "gc: validation.ownTests must be",
+  );
+});
+
+test("Jig's catalog keeps the review-risk generated check the gate set no longer runs directly", () => {
+  // `gates` relies on check-generated-files to run this check, so the catalog
+  // must keep the exact output and command that bind it.
+  const doc = readCatalog(join(root, CATALOG)) as Document;
+  expect(doc.areas["review-config"]?.generated).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        outputs: [".config/ai-review.yaml"],
+        check: "bun scripts/review-risk.ts --check",
+      }),
+    ]),
   );
 });

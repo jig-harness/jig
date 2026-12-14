@@ -37,6 +37,34 @@ function hostWith(yaml: string): { JIG_HOME: string } {
 }
 
 describe("stageModel", () => {
+  it("uses the batch's standard cell only when the stage is configured", () => {
+    const resolve = (
+      values: Record<string, unknown>,
+      vendor: "claude" | "codex",
+    ) => stageModel(values, vendor, "work_batch", "standard", NO_HOST);
+    expect(resolve(staged, "codex")).toEqual({ ok: true, value: null });
+    const configured = {
+      routing: {
+        ...staged.routing,
+        stages: { work_batch: { models: { codex: { standard: "sol" } } } },
+      },
+    };
+    expect(resolve(configured, "codex")).toEqual({
+      ok: true,
+      value: runtimeModel("codex", "sol"),
+    });
+    expect(resolve(configured, "claude")).toEqual({
+      ok: true,
+      value: "sonnet",
+    });
+    expect(
+      resolve({ routing: { stages: { work_batch: {} } } }, "codex"),
+    ).toEqual({
+      ok: true,
+      value: runtimeModel("codex", "terra"),
+    });
+  });
+
   it("gives the stage's own cell, as the runtime takes it", () => {
     expect(
       stageModel(staged, "codex", "followup", "standard", NO_HOST),

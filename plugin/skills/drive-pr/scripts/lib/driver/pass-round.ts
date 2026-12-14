@@ -3,12 +3,19 @@
  * starts. Every pass, review or repair, reads its round in `DRIVE_PR_ROUND`
  * and stamps its round report with it (`round-report.ts`); the driver
  * remembers the round and start time of the last pass it started, the only
- * round report its closing report reads, and only when the pass wrote it (`closing-report.ts`). Under the
+ * round report its closing report reads, and only when the pass wrote it (`closing-report.ts`). A
+ * documented pass's prompt also states the deadline of its spawn
+ * (`withPassDeadline`), after the wall-clock cap's cut. Under the
  * dispatcher's wrapper (`shared/driver-report.ts`), the driver records each
  * known session id on the launch record, round by round.
  */
 import { StringDecoder } from "node:string_decoder";
 import { recordRoundSession } from "../../../../../dispatch/lib/round-sessions.ts";
+import {
+  CODEX_NAME,
+  CODEX_PROFILE_BASE_URL_ENV,
+  withCodexProfileBaseUrl,
+} from "../../../../../shared/agent-harness/codex.ts";
 import {
   type AgentHarness,
   harnessOfProgram,
@@ -19,6 +26,7 @@ import { swallow } from "../../../../../shared/errors.ts";
 import { launchOf } from "../../../../../shared/launched-session.ts";
 import { currentIso } from "../../../../../shared/time.ts";
 import { runObservedPass } from "../driver-observation.ts";
+import { withPassDeadline } from "../pass-command.ts";
 import type { RunOptions, RunResult } from "../proc.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
@@ -181,11 +189,56 @@ function observePassOutput(
       const passEnded = !result.timedOut && !result.spawnFailed;
       return {
         ...result,
-        providerWall: passEnded ? (wall?.finish() ?? null) : null,
+        providerWall: passEnded
+          ? (wall?.finish(result.code === 0) ?? null)
+          : null,
         permissionRequest: passEnded && result.code !== 0 ? request : null,
       };
     },
   };
+}
+
+function preparePassSpawn(
+  argv: string[],
+  harness: AgentHarness | null,
+  options: RunOptions,
+):
+  | {
+      ok: true;
+      argv: string[];
+      env: Record<string, string | undefined> | undefined;
+    }
+  | { ok: false; result: RoundPassResult } {
+  const baseEnv = options.env ?? process.env;
+  const profileBaseUrl = baseEnv[CODEX_PROFILE_BASE_URL_ENV];
+  let env: Record<string, string | undefined> | undefined =
+    harness?.environment.headlessVariables === undefined
+      ? options.env
+      : { ...baseEnv, ...harness.environment.headlessVariables(baseEnv) };
+  if (typeof profileBaseUrl !== "string" || profileBaseUrl === "")
+    return { ok: true, argv, env };
+  if (harness?.name !== CODEX_NAME) {
+    console.error(
+      `drive.ts: ${CODEX_PROFILE_BASE_URL_ENV} requires a Codex pass command`,
+    );
+    return {
+      ok: false,
+      result: {
+        code: 2,
+        stdout: "",
+        stderr: "",
+        stderrTail: "",
+        timedOut: false,
+        spawnFailed: true,
+        bufferExceeded: false,
+        providerWall: null,
+        permissionRequest: null,
+      },
+    };
+  }
+  env = { ...(env ?? baseEnv) };
+  delete env[CODEX_PROFILE_BASE_URL_ENV];
+  return { ok: true, argv: withCodexProfileBaseUrl(argv, profileBaseUrl), env };
 }
 
 /** Stamp a pass's round at spawn and record its id as soon as it is known. */
@@ -201,23 +254,18 @@ export async function runRoundPass(
       recordSession(launch, pr, round, id, startedAt);
   };
   const harness = harnessOfProgram(argv[0]);
+  const prepared = preparePassSpawn(argv, harness, options);
+  if (!prepared.ok) return prepared.result;
   const output = observePassOutput(
     harness,
     options,
     launch === null ? null : keep,
   );
-  const result = await runObservedPass(argv, {
+  // The prompt states the deadline this spawn runs under, after the cap's cut.
+  const passArgv = withPassDeadline(prepared.argv, options.timeoutSec);
+  const result = await runObservedPass(passArgv, {
     ...options,
-    ...(harness?.environment.headlessVariables === undefined
-      ? {}
-      : {
-          env: {
-            ...(options.env ?? process.env),
-            ...harness.environment.headlessVariables(
-              options.env ?? process.env,
-            ),
-          },
-        }),
+    ...(prepared.env === undefined ? {} : { env: prepared.env }),
     stdout: "inherit",
     stderr: "inherit",
     detached: true,

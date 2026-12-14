@@ -6,8 +6,8 @@ import {
   advisoryDecision,
   reviewedSpecialCiSettings,
 } from "../ci-special-checks.ts";
-import { helperTimeoutSeconds, run, tsArgv } from "../proc.ts";
-import { driveState } from "./paths.ts";
+import { helperTimeoutSeconds } from "../proc.ts";
+import { runDriveState } from "../state/client.ts";
 import type { ResolutionReceipt } from "../state/resolution-receipt.ts";
 import { readDriveState } from "./rearm.ts";
 
@@ -54,8 +54,8 @@ export async function advisoryAction(
     return await receiptAction(pr, key, receipt);
   }
   if (state.parked.some((p) => p.key === key)) return "parked";
-  const result = await run(
-    tsArgv(driveState, [
+  const result = await runDriveState(
+    [
       "park",
       pr,
       "--key",
@@ -64,10 +64,9 @@ export async function advisoryAction(
       "finding",
       "--class",
       "reviewer-posture",
-    ]),
+    ],
     {
       stdin: JSON.stringify(advisoryDecision(names)),
-      stdout: "pipe",
       stderr: "pipe",
       timeoutSec: helperTimeoutSeconds(),
     },
@@ -107,9 +106,8 @@ async function claimRepair(
   key: string,
   resolvedAt: string,
 ): Promise<AdvisoryAction> {
-  const claimed = await run(tsArgv(driveState, ["claim-advisory-repair", pr]), {
+  const claimed = await runDriveState(["claim-advisory-repair", pr], {
     stdin: JSON.stringify({ key, resolvedAt: resolvedAt }),
-    stdout: "pipe",
     stderr: "pipe",
     timeoutSec: helperTimeoutSeconds(),
   });

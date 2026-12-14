@@ -87,6 +87,16 @@ whatever the route's scouts: it reads the code and records the paths the
 work would touch as the item's predicted paths (below), still without
 claiming it.
 
+On a host that configures the [`jig worker`](../../README.md#running-isolated-workers)
+role `scout`, every read-only scout (a route's scouts, the bug pattern
+pre-scout and the footprint scout) runs as one parallel read-only worker
+run on that host account instead of the session's own subagents, each
+from a self-contained brief. A role the host does not have or refuses, a
+scout the worker does not answer, or a run that fails sends those scouts
+back to the session's own subagents, and the findings say which way each
+ran. A run that changes the repository's tree stops the pickup
+([references/scout-workers.md](references/scout-workers.md)).
+
 Before opening, the pull-request planner warns about merge commits that bring
 in work outside the planned base, listing the foreign commits. When a
 change-area catalog is configured, it adds the directly touched areas' tracker
@@ -395,7 +405,8 @@ open, that has none, or whose pull request cannot be read reads as
 `pr_open`, nothing moves before the merge.
 
 After the merge, the item moves to `done`, or to `ops_pending` while a
-manual step remains. A team whose `done` means merged and verified by
+manual step it holds itself remains (it carries the manual-operations
+label); a step filed as an item of its own does not keep it open. A team whose `done` means merged and verified by
 someone else sets `do_item.post_merge_state` to `in_review` or
 `ops_pending`: no agent then moves the item further, and the closing comment
 says who closes it (`do_item.post_merge_closer`). That needs

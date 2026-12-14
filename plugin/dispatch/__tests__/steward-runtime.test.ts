@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { settleUnreported } from "../lib/end-report.ts";
 import { type LaunchRecord, writeRecord } from "../lib/launches.ts";
@@ -51,8 +51,8 @@ const record: LaunchRecord = {
   marker: null,
 };
 
-function copyRuntime(source?: string): string {
-  const result = keepStewardRuntime(source);
+function copyRuntime(source?: string, parent?: string): string {
+  const result = keepStewardRuntime(source, parent);
   if (!result.ok) throw new Error(result.failure.reason);
   return result.value;
 }
@@ -120,6 +120,47 @@ test("a steward reads and submits after its vendor cache copy disappears", () =>
   }
   expect(existsSync(runtime)).toBe(false);
 });
+
+test.each([
+  ["an empty .git directory", (path: string) => mkdirSync(path)],
+  [
+    "a .git file",
+    (path: string) => writeFileSync(path, "gitdir: /elsewhere\n"),
+  ],
+])(
+  "a copy pinned beside %s is an installed release, not a source checkout",
+  (_, plant) => {
+    const parent = mkdtempSync(join(tmpdir(), "steward-git-parent-"));
+    const home = mkdtempSync(join(tmpdir(), "steward-git-home-"));
+    const state = join(home, ".local", "state", "jig", "dispatch");
+    plant(join(parent, ".git"));
+    const runtime = copyRuntime(undefined, parent);
+    try {
+      expect(dirname(runtime)).toBe(parent);
+      // The copy's guard, asked about the given home's live state, must not
+      // take the copy for a development checkout.
+      const module = Bun.pathToFileURL(
+        join(runtime, "shared", "records", "source.ts"),
+      ).href;
+      const guard = Bun.spawnSync(
+        [
+          process.execPath,
+          "--no-env-file",
+          "--eval",
+          `const { sourceDatabaseRefusal } = await import(${JSON.stringify(module)});
+          console.log(JSON.stringify(sourceDatabaseRefusal(${JSON.stringify(join(state, "state.sqlite"))}, ${JSON.stringify(home)})));`,
+        ],
+        { stdout: "pipe", stderr: "pipe", timeout: 10000 },
+      );
+      expectSpawnExit(guard, 0, "copy's development-state guard");
+      expect(guard.stdout.toString().trim()).toBe("null");
+    } finally {
+      releaseStewardRuntime(runtime);
+      rmSync(home, { recursive: true, force: true });
+      rmSync(parent, { recursive: true, force: true });
+    }
+  },
+);
 
 test("a missing installed configuration is recorded as a failed steward run", () => {
   const installed = copyRuntime();

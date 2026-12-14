@@ -34,7 +34,7 @@ export function humanVerdictNotice(
 ): string {
   if (verdicts.length === 0) return "";
   const head = [
-    "RE-ARMED WITH HUMAN ANSWERS: every parked item was answered by an owner, member or collaborator after it was parked, and is unparked.",
+    "RE-ARMED WITH HUMAN ANSWERS: every parked item was answered by the signed-in user or a verified repository writer after it was parked, and is unparked.",
     "Treat each answer as a person's verdict on its item: act on it this round, reply with the outcome it leads to, and resolve or hold as usual.",
     "For a structured choice, apply the named option and name it and its author in the outcome. A note may narrow the option or set a condition, never widen it. If the note conflicts or cannot be applied, park again and quote the note.",
     `Every answer and framed decision in full: ${file}`,

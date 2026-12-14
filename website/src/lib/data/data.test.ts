@@ -236,6 +236,7 @@ test("the skills are in families, in the order they are used, each saying how it
       "Deliver a change",
       [
         "file-issue",
+        "plan-epic",
         "do-item",
         "work-batch",
         "drive-pr",
@@ -266,7 +267,14 @@ test("the skills are in families, in the order they are used, each saying how it
     ],
     [
       "Inspect and analyse",
-      ["audit", "code-stats", "docs", "changelog", "programmatic-execution"],
+      [
+        "audit",
+        "code-stats",
+        "docs",
+        "changelog",
+        "capacity",
+        "programmatic-execution",
+      ],
     ],
   ]);
 });

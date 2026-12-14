@@ -69,6 +69,17 @@ test("each job's gate or suite step names the baseline and a results folder, oth
   }
 });
 
+test("the report job installs dependencies before it tests the reporter", () => {
+  const runs = (
+    (workflow.jobs.report?.steps ?? []) as Array<{ run?: string }>
+  ).map((step) => step.run ?? "");
+  const install = runs.indexOf(
+    "bun install --frozen-lockfile --ignore-scripts",
+  );
+  expect(install).toBeGreaterThanOrEqual(0);
+  expect(install).toBeLessThan(runs.indexOf("bun run test ./scripts/nightly/"));
+});
+
 test("the report waits for every other job, and reports only main's runs", () => {
   const report = workflow.jobs.report ?? {};
   expect([...(report.needs as string[])].sort()).toEqual(

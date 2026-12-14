@@ -6,7 +6,7 @@
  * The outbox keeps receipts for the hub's receipt retention and other
  * records for 30 days, so its size is bounded by the enrolled repositories
  * times those periods. Trimming frees pages inside the file; the report call
- * gives them back to the disk after it sends (`reclaimFreedSpace`), in
+ * gives them back to the disk after it sends (`reclaimFreedSpace`, `shared/records/reclaim.ts`), in
  * bounded steps once the file is in incremental vacuum mode, and with one
  * rebuild of the file to enter that mode when much of it is free.
  */
@@ -14,45 +14,10 @@ import { Database } from "bun:sqlite";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { DoctorCheck } from "../../runtime/component.ts";
-import { swallow } from "../../shared/errors.ts";
 import { DAY_MS } from "../core/host-wire.ts";
 
 /** The outbox's file in the dispatch state directory. */
 export const REPORT_DATABASE = "hub-report.sqlite";
-
-/** Free pages below this many are left in the file. */
-const RECLAIM_FLOOR_PAGES = 4096;
-/** The most pages one report call gives back in incremental mode. */
-const RECLAIM_STEP_PAGES = 16_384;
-/** SQLite's `auto_vacuum` value for incremental mode. */
-const INCREMENTAL = 2;
-
-function pragma(db: Database, name: string): number {
-  const row = db.query(`PRAGMA ${name}`).get() as Record<string, number> | null;
-  return row === null ? 0 : (Object.values(row)[0] ?? 0);
-}
-
-/**
- * Give the outbox's free pages back to the disk. Best effort: a database
- * busy elsewhere keeps its pages until a later call.
- */
-export function reclaimFreedSpace(outbox: Database): void {
-  try {
-    const free = pragma(outbox, "freelist_count");
-    if (free < RECLAIM_FLOOR_PAGES) return;
-    if (pragma(outbox, "auto_vacuum") === INCREMENTAL) {
-      outbox.query(`PRAGMA incremental_vacuum(${RECLAIM_STEP_PAGES})`).all();
-      return;
-    }
-    // Entering incremental mode rebuilds the file once; only worth it when
-    // a quarter of the file is free.
-    if (free * 4 < pragma(outbox, "page_count")) return;
-    outbox.run(`PRAGMA auto_vacuum = ${INCREMENTAL}`);
-    outbox.run("VACUUM");
-  } catch (error) {
-    swallow(error, "the outbox keeps its free pages until a later report");
-  }
-}
 
 /** Older than this, the oldest record waiting for the hub fails the check. */
 export const BACKLOG_AGE_MS = DAY_MS;

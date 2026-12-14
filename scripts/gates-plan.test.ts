@@ -1,5 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
@@ -38,6 +44,7 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
   expect(CHECKS.map((stage) => stage.name)).toEqual([
     "bun scripts/check-supply-chain-lockstep.ts",
     "bun scripts/check-md-links.ts",
+    "bun scripts/check-website-sync-record.ts",
     "bun scripts/check-instruction-paths.ts",
     "bun scripts/check-skill-fallbacks.ts",
     "bun scripts/check-md-tables.ts",
@@ -51,6 +58,7 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun scripts/check-workflow-safety.ts",
     "bun scripts/check-workflow-conventions.ts",
     "bun scripts/check-schedules-declared.ts",
+    "bun scripts/check-hub-telemetry.ts",
     "bun scripts/check-nightly-baseline.ts",
     "bun scripts/check-lifecycle-map.ts",
     "bun scripts/check-changelog.ts",
@@ -65,6 +73,41 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun scripts/check-skill-shell-neutrality.ts",
     "bun scripts/check-voice.ts",
   ]);
+});
+
+test("the website sync stage rejects malformed records without Git history", async () => {
+  const { CHECKS } = await import("./gates.ts");
+  const stage = CHECKS.find(
+    ({ name }) => name === "bun scripts/check-website-sync-record.ts",
+  );
+  if (!stage || !("check" in stage))
+    throw new Error("Missing website sync check");
+  const root = mkdtempSync(join(tmpdir(), "jig-website-sync-gate-"));
+  try {
+    mkdirSync(join(root, "website"));
+    const path = join(root, "website/content-sync.yaml");
+    const commit = "1".repeat(40);
+    writeFileSync(path, `commit: ${commit}\n`);
+    expect(await stage.check(root)).toBe(1);
+    const script = join(process.cwd(), "scripts/check-website-sync-record.ts");
+    expectSpawnExit(
+      Bun.spawnSync([process.execPath, script], { cwd: root }),
+      1,
+      "check-website-sync-record malformed record",
+    );
+    writeFileSync(path, `commit: ${commit}\ndate: "2026-01-01"\n`);
+    expect(await stage.check(root)).toBe(0);
+    expectSpawnExit(
+      Bun.spawnSync([process.execPath, script], { cwd: root }),
+      0,
+      "check-website-sync-record valid record",
+    );
+    rmSync(path);
+    mkdirSync(path);
+    expect(await stage.check(root)).toBe(2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("the checks and tests parts together run every stage of the full set once", async () => {
@@ -477,4 +520,66 @@ test("a command stage runs with exactly the environment it names", async () => {
   expect([named?.status, unnamed?.status]).toEqual([0, 1]);
   expectSpawnExit(exit(named?.status), 0, "named");
   expectSpawnExit(exit(unnamed?.status), 1, "unnamed");
+});
+
+test("runStages preserves stage order and fail-closed verdicts across concurrent stages", async () => {
+  const { runStages, verdict } = await import("./gates.ts");
+  const dir = mkdtempSync(join(tmpdir(), "jig-gates-runner-"));
+  roots.push(dir);
+  const started = join(dir, "slow-started");
+  const ended = join(dir, "slow-ended");
+  const observed = join(dir, "observed");
+  const outcomes = await runStages(
+    [
+      {
+        name: "slow-pass",
+        command: [
+          "-e",
+          `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(started)}, ""); await Bun.sleep(100); fs.writeFileSync(${JSON.stringify(ended)}, "");`,
+        ],
+      },
+      {
+        // Witness real overlap: this stage only starts once the slow stage
+        // has started, and records whether the slow stage had already ended.
+        name: "overlap-witness",
+        command: [
+          "-e",
+          `const fs = require("node:fs"); const deadline = Date.now() + 2_000; while (!fs.existsSync(${JSON.stringify(started)}) && Date.now() < deadline) await Bun.sleep(5); fs.writeFileSync(${JSON.stringify(observed)}, fs.existsSync(${JSON.stringify(ended)}) ? "after" : "overlap");`,
+        ],
+      },
+      { name: "fast-fail", command: ["-e", "process.exit(1);"] },
+      {
+        name: "throws",
+        check: () => {
+          throw new Error("boom");
+        },
+      },
+      { name: "check-pass", check: () => 0 },
+    ],
+    dir,
+  );
+  expect(readFileSync(observed, "utf8")).toBe("overlap");
+  expect(outcomes).toEqual([
+    { name: "slow-pass", status: 0 },
+    { name: "overlap-witness", status: 0 },
+    { name: "fast-fail", status: 1 },
+    { name: "throws", status: 2 },
+    { name: "check-pass", status: 0 },
+  ]);
+  expect(verdict(outcomes)).toBe(1);
+});
+
+test("withRepoFilesCache memoizes snapshots inside its scope and stays live outside", async () => {
+  const { repoFiles, withRepoFilesCache } = await import("../lib/files.ts");
+  const dir = mkdtempSync(join(tmpdir(), "jig-files-cache-"));
+  roots.push(dir);
+  writeFileSync(join(dir, "a.txt"), "a\n");
+  const inside = withRepoFilesCache(() => {
+    const first = repoFiles(dir);
+    first.push("mutated-by-caller");
+    writeFileSync(join(dir, "b.txt"), "b\n");
+    return { first, second: repoFiles(dir) };
+  });
+  expect(inside.second).toEqual(["a.txt"]);
+  expect(repoFiles(dir)).toEqual(["a.txt", "b.txt"]);
 });

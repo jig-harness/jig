@@ -73,10 +73,15 @@ import {
   text,
 } from "./machine-values.ts";
 import {
+  compatibleRoute,
   type Harness,
+  isLoopbackHost,
+  PROVIDER_PROFILE_HOSTS,
+  type ProviderProtocol,
   HARNESS_VENDOR,
   unroutedProvider,
 } from "./provider-environment.ts";
+import { hasRedirectGuard } from "./provider-forwarder.ts";
 import { microsOf } from "../../shared/outbound/provider-money.ts";
 
 /**
@@ -113,14 +118,28 @@ export function providerHold(
 ): string | null {
   const provider = account.provider;
   if (provider === undefined) return null;
-  const unrouted = unroutedProvider(provider.harness, provider.provider);
+  const unrouted = unroutedProvider(
+    provider.harness,
+    provider.provider,
+    provider.protocol,
+  );
   if (unrouted !== null) return `configured, not admitted: ${unrouted}`;
   if (admissionHold !== null)
     return `configured, not admitted: ${admissionHold}`;
-  if (
-    provider.baseUrl !== null ||
-    DEFAULT_ENDPOINT_PROVIDER[provider.harness] !== provider.provider
-  )
+  if (provider.protocol !== undefined)
+    return pinnedProfileHold(provider, account.configDir);
+  if (provider.baseUrl !== null) {
+    if (provider.harness !== "claude-code") return null;
+    const refusal = defaultRouteRefusal(
+      provider.harness,
+      account.configDir,
+      () =>
+        "settings.json env.ANTHROPIC_BASE_URL overrides the redirect-guarded endpoint",
+      provider.baseUrl,
+    );
+    return refusal === null ? null : `configured, not admitted: ${refusal}`;
+  }
+  if (DEFAULT_ENDPOINT_PROVIDER[provider.harness] !== provider.provider)
     return null;
   const refusal = defaultRouteRefusal(
     provider.harness,
@@ -134,6 +153,27 @@ export function providerHold(
       ).ok
         ? null
         : `${setting} does not name a permitted endpoint; use the provider's own host or one in provider_hosts.${provider.provider}`,
+  );
+  return refusal === null ? null : `configured, not admitted: ${refusal}`;
+}
+
+function pinnedProfileHold(
+  provider: ProviderAccount,
+  configDir: string,
+): string | null {
+  const endpoint = provider.baseUrl;
+  if (endpoint === null)
+    return "configured, not admitted: a compatible profile requires an explicit endpoint";
+  if (!hasRedirectGuard(provider.harness, provider.protocol))
+    return "configured, not admitted: a compatible provider profile is held until its harness request path refuses cross-host redirects";
+  const refusal = defaultRouteRefusal(
+    provider.harness,
+    configDir,
+    (value, setting) =>
+      value === endpoint
+        ? null
+        : `${setting} differs from the profile's pinned endpoint`,
+    endpoint,
   );
   return refusal === null ? null : `configured, not admitted: ${refusal}`;
 }
@@ -166,11 +206,14 @@ export interface ProviderModel {
 /** The machine-file fields of a provider account (`kind: provider`). */
 export interface ProviderAccount {
   harness: Harness;
+  protocol?: ProviderProtocol;
   /** The provider it bills, as a repository's allow list spells it. */
   provider: string;
   /** Where the harness sends its requests; `null` for the program's own default. */
   baseUrl: string | null;
-  /** Extra machine-approved hosts for a route read from the account directory. */
+  /** Allowed hosts pinned by a compatible profile, lower-cased. */
+  allowedHosts?: readonly string[];
+  /** Extra machine-approved hosts for a built-in provider (`provider_hosts`). */
   extraRouteHosts?: readonly string[];
   /** The credential reference, never the credential. */
   credential: string;
@@ -179,6 +222,8 @@ export interface ProviderAccount {
   spendCap: { daily: string; perRun: string | null; timezone: string } | null;
   /** The account's default model, where configured. */
   model?: string;
+  /** The model's context window in tokens, where configured (`accounts[].context_window`). */
+  contextWindow?: number;
   /** The models it may run; `null` for any model the harness accepts. */
   models: ProviderModel[] | null;
 }
@@ -192,6 +237,7 @@ export interface CredentialSettings {
   credentialEnv: string[];
   /** Hosts a base URL may name for each provider beyond the provider's own, lower-cased. */
   providerHosts: Record<string, string[]>;
+  providerProfiles?: Record<string, ProviderProfile>;
 }
 
 const DEFAULT_CREDENTIAL_TIMEOUT_MS = 10_000;
@@ -199,15 +245,22 @@ const DEFAULT_CREDENTIAL_TIMEOUT_MS = 10_000;
 /** A provider's name, and a repository allow list's entry. */
 export const PROVIDER_NAME = /^[a-z][a-z0-9-]*$/;
 
-/** The hosts each provider's own API answers on; a base URL elsewhere needs `provider_hosts`. */
-const PROVIDER_PROFILE_HOSTS: Record<string, readonly string[]> = {
-  anthropic: ["api.anthropic.com"],
-  openai: ["api.openai.com"],
-  openrouter: ["openrouter.ai"],
-  gemini: ["generativelanguage.googleapis.com"],
-  melious: ["api.melious.ai"],
-  "opencode-go": ["opencode.ai"],
-};
+/** Every host `provider` is permitted to contact across initial requests and redirects, lower-cased. */
+export function providerAllowedHosts(
+  provider: Pick<
+    ProviderAccount,
+    "provider" | "protocol" | "allowedHosts" | "extraRouteHosts"
+  >,
+): readonly string[] {
+  if (provider.protocol !== undefined)
+    return [...(provider.allowedHosts ?? [])];
+  return [
+    ...new Set([
+      ...ownEntry(PROVIDER_PROFILE_HOSTS, provider.provider),
+      ...(provider.extraRouteHosts ?? []),
+    ]),
+  ];
+}
 
 /**
  * The provider each harness program reaches when no endpoint is set; `null`
@@ -247,10 +300,14 @@ const PROVIDER_KEYS = [
   "billing",
   "spend_cap",
   "model",
+  "context_window",
   "models",
   "config_dir",
   "max_per_account",
   "stages",
+  "tiers",
+  "pass_timeout",
+  "escalate_repairs",
 ];
 const SPEND_CAP_KEYS = ["daily", "per_run", "timezone"];
 
@@ -313,6 +370,8 @@ export function credentialSettings(
     return invalid("credential_timeout must be longer than 0s");
   const hosts = providerHosts(top.provider_hosts);
   if (!hosts.ok) return hosts;
+  const profiles = providerProfiles(top.provider_profiles);
+  if (!profiles.ok) return profiles;
   const env = credentialEnvNames(
     top.credential_env,
     isMapping(top.process) ? top.process.env_keep : undefined,
@@ -323,6 +382,9 @@ export function credentialSettings(
     credentialTimeoutMs: timeout.value,
     credentialEnv: env.value,
     providerHosts: hosts.value,
+    ...(profiles.value === undefined
+      ? {}
+      : { providerProfiles: profiles.value }),
   });
 }
 
@@ -336,33 +398,87 @@ function providerHosts(value: unknown): Checked<Record<string, string[]>> {
       return invalid(
         `${where} must name a provider in lowercase letters, digits and dashes`,
       );
-    if (!Array.isArray(hosts)) return invalid(`${where} must list host names`);
-    const names = each(hosts, (host, i) => {
-      const bad = invalid(
-        `${where}[${i}] must be a bare host name, with no scheme, port or path`,
-      );
-      if (typeof host !== "string" || !/^[A-Za-z0-9.:[\]-]+$/.test(host))
-        return bad;
-      // The same canonical form the URL check compares against (`URL.hostname`): a port, or a spelling the URL parser rewrites, is refused rather than silently never matching.
-      if (!URL.canParse(`https://${host}`)) return bad;
-      const parsed = new URL(`https://${host}`);
-      return parsed.port === "" && parsed.hostname === host.toLowerCase()
-        ? ok(parsed.hostname)
-        : bad;
-    });
+    const names = hostNames(hosts, where);
     if (!names.ok) return names;
     out[provider] = names.value;
   }
   return ok(out);
 }
 
-/** A loopback host: the only one a plain `http:` base URL may name. */
-function isLoopbackHost(host: string): boolean {
-  return (
-    host === "localhost" ||
-    host === "[::1]" ||
-    /^127(?:\.\d{1,3}){3}$/.test(host)
+function hostNames(hosts: unknown, where: string): Checked<string[]> {
+  if (!Array.isArray(hosts)) return invalid(`${where} must list host names`);
+  return each(hosts, (host, i) => {
+    const bad = invalid(
+      `${where}[${i}] must be a bare host name, with no scheme, port or path`,
+    );
+    if (typeof host !== "string" || !/^[A-Za-z0-9.:[\]-]+$/.test(host))
+      return bad;
+    // The same canonical form the URL check compares against (`URL.hostname`): a port, or a spelling the URL parser rewrites, is refused rather than silently never matching.
+    if (!URL.canParse(`https://${host}`)) return bad;
+    const parsed = new URL(`https://${host}`);
+    return parsed.port === "" && parsed.hostname === host.toLowerCase()
+      ? ok(parsed.hostname)
+      : bad;
+  });
+}
+
+interface ProviderProfile {
+  protocol: ProviderProtocol;
+  harness: Harness;
+  hosts: readonly string[];
+}
+
+function providerProfiles(
+  value: unknown,
+): Checked<Record<string, ProviderProfile> | undefined> {
+  if (value === undefined) return ok(undefined);
+  if (!isMapping(value)) return invalid("provider_profiles must be a mapping");
+  const profiles: Record<string, ProviderProfile> = Object.create(null);
+  for (const [name, profile] of Object.entries(value)) {
+    const where = `provider_profiles.${name}`;
+    if (
+      !PROVIDER_NAME.test(name) ||
+      Object.hasOwn(PROVIDER_PROFILE_HOSTS, name)
+    )
+      return invalid(
+        `${where} must name a new provider in lowercase letters, digits and dashes`,
+      );
+    const parsed = readProviderProfile(profile, where);
+    if (!parsed.ok) return parsed;
+    profiles[name] = parsed.value;
+  }
+  return ok(profiles);
+}
+
+function readProviderProfile(
+  profile: unknown,
+  where: string,
+): Checked<ProviderProfile> {
+  if (!isMapping(profile)) return invalid(`${where} must be a mapping`);
+  const keys = only(
+    profile,
+    ["protocol", "credential_env", "allowed_hosts"],
+    where,
   );
+  if (!keys.ok) return keys;
+  const route = compatibleRoute(profile.protocol);
+  if (route === null)
+    return invalid(
+      `${where}.protocol must be anthropic-messages or openai-responses`,
+    );
+  if (profile.credential_env !== route.route.credential)
+    return invalid(
+      `${where}.credential_env must be ${route.route.credential} for its protocol`,
+    );
+  const hosts = hostNames(profile.allowed_hosts, `${where}.allowed_hosts`);
+  if (!hosts.ok) return hosts;
+  if (hosts.value.length === 0)
+    return invalid(`${where}.allowed_hosts must list at least one host`);
+  return ok({
+    protocol: profile.protocol as ProviderProtocol,
+    harness: route.harness,
+    hosts: hosts.value,
+  });
 }
 
 /** Why a parsed base URL's form is refused: credentials, a query, or a scheme other than `https:` (`http:` only on loopback); `null` when it is not. */
@@ -438,6 +554,20 @@ function baseUrl(
   settings: CredentialSettings,
   harness: Harness,
 ): Checked<string | null> {
+  const profile = settings.providerProfiles?.[provider];
+  if (profile !== undefined) {
+    if (profile.harness !== harness)
+      return invalid(
+        `${where} cannot use ${profile.protocol} on ${harness}; use ${profile.harness}`,
+      );
+    return endpointUrl(
+      value,
+      where,
+      provider,
+      profile.hosts,
+      `provider_profiles.${provider}.allowed_hosts`,
+    );
+  }
   if (value === undefined || value === null) {
     // An omitted endpoint is the harness program's own default, which only a known pairing verifies.
     const own = DEFAULT_ENDPOINT_PROVIDER[harness];
@@ -462,6 +592,7 @@ function endpointUrl(
   where: string,
   provider: string,
   extraHosts: readonly string[],
+  pin = `provider_hosts.${provider}`,
 ): Checked<string> {
   const raw = parseRawBaseUrl(value, where);
   if (!raw.ok) return raw;
@@ -476,7 +607,7 @@ function endpointUrl(
   ];
   if (!allowed.includes(host))
     return invalid(
-      `${where} names the host ${host}, which is not ${provider}'s own API; name it under provider_hosts.${provider} to allow it`,
+      `${where} names the host ${host}, which is not ${provider}'s own API; name it under ${pin} to allow it`,
     );
   // Only the root path's slash is dropped (`https://host/` is `https://host`); any other path is kept as written, since a server may tell `/api` from `/api/`.
   return ok(url.pathname === "/" ? url.origin : url.href);
@@ -585,6 +716,19 @@ function model(entry: unknown, at: string): Checked<ProviderModel> {
   );
 }
 
+/** Match the full model, its variant-free ID, or its ID without the provider prefix. */
+export function listedProviderModel(
+  account: ProviderAccount,
+  model: string,
+): string | undefined {
+  const base = model.split("#")[0] ?? model;
+  const prefix = `${account.provider}/`;
+  const bare = base.startsWith(prefix) ? base.slice(prefix.length) : base;
+  return [model, base, bare].find((id) =>
+    account.models?.some((entry) => entry.id === id),
+  );
+}
+
 function defaultModel(
   value: unknown,
   where: string,
@@ -613,6 +757,33 @@ function defaultModel(
         `${field}'s provider prefix must match provider ${provider}`,
       );
   }
+  return ok(value);
+}
+
+function contextWindow(
+  value: unknown,
+  where: string,
+  harness: Harness,
+): Checked<number | undefined> {
+  if (value === undefined || value === null) return ok(undefined);
+  const field = `${where}.context_window`;
+  if (
+    harnessNamed(HARNESS_VENDOR[harness])?.environment
+      .contextWindowVariables === undefined
+  ) {
+    const supported = (Object.keys(HARNESS_VENDOR) as Harness[])
+      .filter(
+        (name) =>
+          harnessNamed(HARNESS_VENDOR[name])?.environment
+            .contextWindowVariables !== undefined,
+      )
+      .join(", ");
+    return invalid(
+      `${field} is only supported on harnesses with a context-window override (${supported})`,
+    );
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
+    return invalid(`${field} must be a positive whole number of tokens`);
   return ok(value);
 }
 
@@ -687,6 +858,14 @@ function providerFields(
     provider.value,
   );
   if (!chosen.ok) return chosen;
+  const windowTokens = contextWindow(
+    value.context_window,
+    where,
+    program.value,
+  );
+  if (!windowTokens.ok) return windowTokens;
+  if (windowTokens.value !== undefined && chosen.value === undefined)
+    return invalid(`${where}.context_window requires ${where}.model`);
   const allowed = models(value.models, where);
   if (!allowed.ok) return allowed;
   return ok({
@@ -697,6 +876,9 @@ function providerFields(
     billing: billed.value,
     spendCap: cap.value,
     ...(chosen.value === undefined ? {} : { model: chosen.value }),
+    ...(windowTokens.value === undefined
+      ? {}
+      : { contextWindow: windowTokens.value }),
     models: allowed.value,
   });
 }
@@ -732,6 +914,7 @@ export function providerAccount(
   if (!served.ok) return served;
   const provider = fields.value;
   const extraRouteHosts = ownEntry(settings.providerHosts, provider.provider);
+  const profile = settings.providerProfiles?.[provider.provider];
   return ok({
     name: name.value,
     vendor: HARNESS_VENDOR[provider.harness],
@@ -744,7 +927,10 @@ export function providerAccount(
     ...served.value,
     provider: {
       ...provider,
-      ...(provider.baseUrl === null && extraRouteHosts.length > 0
+      ...(profile === undefined
+        ? {}
+        : { protocol: profile.protocol, allowedHosts: [...profile.hosts] }),
+      ...(profile === undefined && extraRouteHosts.length > 0
         ? { extraRouteHosts }
         : {}),
     },

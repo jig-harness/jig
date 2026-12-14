@@ -144,6 +144,37 @@ test("a known harness accepts only its own refusal format", () => {
 });
 
 describe("OpenCode 2.x error events", () => {
+  test.each([429, 200, undefined])(
+    "reads a Go allowance refusal with status %s",
+    (status) => {
+      const event = (detail: Record<string, unknown> = {}) =>
+        JSON.stringify({
+          type: "error",
+          error: {
+            type: "provider.go-limit",
+            status,
+            message: "Request refused.",
+            ...detail,
+          },
+        });
+      for (const [detail, resetAtMs] of [
+        [{}, null],
+        [{ retryAfterMs: 45_000 }, AT + 45_000],
+        [{ response: { headers: { "retry-after": "120" } } }, AT + 120_000],
+        [
+          { message: "Resets at 2026-11-29T10:00:00Z" },
+          parseMs("2026-11-29T10:00:00Z"),
+        ],
+      ] as const) {
+        expect(classifyProviderRefusal(event(detail), AT)).toMatchObject({
+          class: "rate-limited",
+          status: 429,
+          resetAtMs,
+        });
+      }
+    },
+  );
+
   test("classify v2.4.4 flat provider.auth, provider.quota and provider.rate-limit JSONL events", () => {
     expect(
       classifyProviderRefusal(
@@ -276,5 +307,36 @@ describe("OpenCode 2.x error events", () => {
         AT,
       ),
     ).toBeNull();
+  });
+});
+
+test("standard compatible gateway responses use the closed refusal classes", () => {
+  expect(
+    classifyProviderRefusal(
+      'API Error: 401 {"error":{"message":"Invalid API key"}}',
+      AT,
+    ),
+  ).toMatchObject({
+    class: "unauthorized",
+    status: 401,
+  });
+  expect(
+    classifyProviderRefusal(
+      'API Error: 402 {"error":{"message":"Insufficient credits"}}',
+      AT,
+    ),
+  ).toMatchObject({
+    class: "too-costly",
+    status: 402,
+  });
+  expect(
+    classifyProviderRefusal(
+      'API Error: 429 {"error":{"message":"All slots busy"}}\nRetry-After: 15',
+      AT,
+    ),
+  ).toMatchObject({
+    class: "rate-limited",
+    status: 429,
+    resetAtMs: AT + 15_000,
   });
 });

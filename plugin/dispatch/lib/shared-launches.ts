@@ -63,14 +63,21 @@ import {
 } from "../../shared/records/shared.ts";
 import { digest, localWriter } from "../../shared/records/writer.ts";
 import { stateRoot } from "../receipts.ts";
-import { factsOf, settledConflict, spentWords } from "./actions/drive-hold.ts";
+import {
+  factsOf,
+  refusalWait,
+  sameRefusalFacts,
+  settledConflict,
+  spentWords,
+} from "./actions/drive-hold.ts";
 import { redrivesAllowed } from "./redrive-config.ts";
+import { redriveCounter } from "./conflict-head.ts";
 import type { LaunchClaimer } from "./actions/launch.ts";
 import type { FollowupOutcome } from "./followup-outcomes.ts";
 import { retriedDeath, retryableFollowup } from "./session-startup.ts";
 import { routineEnd, routineRerun } from "./routine-reruns.ts";
 import { waitEnd } from "./followup-waits.ts";
-import { resolveLogin } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
+import { readGitHubRepositoryLogin } from "../../shared/trusted-authors.ts";
 import { DRIVER_REFUSAL_EXITS } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import {
   isDrive,
@@ -249,13 +256,13 @@ function refusedOn(
   if (
     latest === null ||
     refused === null ||
-    !sameFacts(latest.says.value.facts, factsOf(pr))
+    !sameRefusalFacts(pr, latest.says.value.facts, latest.says.value.change)
   )
     return null;
   return {
     kind: "refused",
     claim: latest,
-    why: `${claimWords(latest)} ended ${refused}, drive.ts's refusal, on these same ledger facts; it is not ${again} again until they change`,
+    why: `${claimWords(latest)} ended ${refused}, drive.ts's refusal, on these same ledger facts; it is not ${again} again ${refusalWait(pr)}`,
   };
 }
 
@@ -284,6 +291,8 @@ export function foreignHold(
       claim: latest,
       why: `${claimWords(latest)} holds its launch: that host has not written its end`,
     };
+  if (pr.evidence.rearm === true && pr.class !== "unarmed")
+    return { kind: "none" };
   return (
     (pr.evidence.rearm === true ? null : refusedOn(pr, latest, "launched")) ??
     armedOrRedriven(pr, theirs) ?? { kind: "none" }
@@ -316,16 +325,19 @@ function armedOrRedriven(
           why: `${claimWords(armed)} armed it at this head; it is not armed again until its head moves`,
         };
   }
-  const change = pr.class === "stale" ? pr.stale?.change : undefined;
-  if (change === undefined || pr.stale === undefined) return null;
-  const made = theirs.filter((c) => changesOf(c.says.value).includes(change));
+  const stale = pr.class === "stale" ? pr.stale : undefined;
+  if (stale === undefined) return null;
+  const counts = redriveCounter(stale, pr.evidence.mergeable);
+  const made = theirs.filter((c) =>
+    counts(changesOf(c.says.value), c.says.value.conflictStop),
+  );
   const done = made.at(-1);
-  return done === undefined || made.length < redrivesAllowed(pr.stale)
+  return done === undefined || made.length < redrivesAllowed(stale)
     ? null
     : {
         kind: "redriven",
         claim: done,
-        why: `stale (${pr.stale.cause}), and ${claimWords(done)} already re-drove it for this change${spentWords(made.length)}; it is not launched again until its head or its mergeability changes`,
+        why: `stale (${stale.cause}), and ${claimWords(done)} already re-drove it for this change${spentWords(made.length)}; it is not launched again until its head or its mergeability changes`,
       };
 }
 
@@ -852,7 +864,9 @@ export async function settleAtExit(
   if (retryableFollowup(r) || routineEnd(r) || waitEnd(r, root)) return [];
   const nowIso = currentIso();
   if (owedAtExit(r, nowIso) === null) return [];
-  const login = await resolveLogin(AT_EXIT_CALL_SEC);
+  const login = await readGitHubRepositoryLogin(r.record.repo, {
+    timeoutSec: AT_EXIT_CALL_SEC,
+  });
   const records = forgeShared({ login, timeoutSec: AT_EXIT_CALL_SEC });
   return settleRecordClaims({ records, host: hostOf(root) }, r, nowIso, root);
 }

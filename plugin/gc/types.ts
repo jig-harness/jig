@@ -7,7 +7,8 @@ export type KindName =
   | "tool-state"
   | "scratch"
   | "receipts"
-  | "orca-terminals";
+  | "orca-terminals"
+  | "dispatch-state";
 export type Outcome =
   | "collected"
   | "would-collect"

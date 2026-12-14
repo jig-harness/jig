@@ -55,7 +55,7 @@ import {
 } from "./../ledger-stop.ts";
 import { resolveStateDir } from "./../state/store.ts";
 import { STALL_THRESHOLD_MIN_DEFAULT, stallThresholdMs } from "./../doctor.ts";
-import { helperTimeoutSeconds, run, tsArgv } from "./../proc.ts";
+import { helperTimeoutSeconds } from "./../proc.ts";
 import { resolveActor } from "./../state/actor.ts";
 import { readBack } from "../../../../../shared/records/forge-claims.ts";
 import {
@@ -89,7 +89,7 @@ import { personStopFor } from "./../state/person-stop.ts";
 import { DRIVE_HELD_ELSEWHERE_EXIT } from "./../state/lease.ts";
 import type { DriveState } from "./../state/schema.ts";
 import type { DriveLock } from "./locks.ts";
-import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 import { type DriveLabelWrite, labelDrive } from "./state-labels.ts";
 import {
   type ConvergedRecheck,
@@ -176,7 +176,7 @@ function otherCloneDriving(l: Ledger | null, id: LedgerIdentity): boolean {
 function report(snapshot: LedgerSnapshot): void {
   for (const c of snapshot.untrusted)
     console.error(
-      `ledger: ignoring comment ${c.id} by ${c.login || "an unknown author"} (association ${c.association || "none"}): it carries a drive marker, but its author is neither this drive's login nor an owner, member or collaborator.`,
+      `ledger: ignoring comment ${c.id} by ${c.login || "an unknown author"} (association ${c.association || "none"}): it carries a drive marker, but its author is neither this drive's login nor a verified repository writer.`,
     );
   for (const c of snapshot.malformed)
     console.error(
@@ -302,7 +302,7 @@ export async function claimDrive(
 async function seed(pr: string, ledger: Ledger, body: string): Promise<void> {
   const local = await readDriveState(pr);
   if ((local?.ledgerGeneration ?? 0) >= ledger.generation) return;
-  const res = await run(tsArgv(driveState, ["seed-ledger", pr]), {
+  const res = await runDriveState(["seed-ledger", pr], {
     stdin: body,
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
@@ -508,8 +508,7 @@ export async function mirrorNow(
 ): Promise<number> {
   const driver = ledgerDriverFromEnv();
   if (driver === null) return 0;
-  const res = await run(tsArgv(driveState, ["handoff", pr]), {
-    stdout: watchingConvergedCi ? "pipe" : "ignore",
+  const res = await runDriveState(["handoff", pr], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
     ...(tellsRefused

@@ -41,6 +41,7 @@
  * 1 configuration, catalog or tracker error.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { runMain } from "../../../shared/cli.ts";
@@ -912,9 +913,7 @@ async function eligibilityCommand(
       `unreadable eligibility input: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  console.log(
-    JSON.stringify(eligibilityReport(issues, policy, claimed), null, 2),
-  );
+  console.log(formatJson(eligibilityReport(issues, policy, claimed)));
   return 0;
 }
 
@@ -948,9 +947,7 @@ async function proposalCommand(
   };
   const proposal = await run(tracker(), catalog, policy, anchor, limits);
   console.log(
-    format === "json"
-      ? JSON.stringify(proposal, null, 2)
-      : renderTable(proposal, policy),
+    format === "json" ? formatJson(proposal) : renderTable(proposal, policy),
   );
   return 0;
 }

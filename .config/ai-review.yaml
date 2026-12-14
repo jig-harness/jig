@@ -76,6 +76,8 @@ high_risk_path_patterns:
   - source: '^modules/CLAUDE\.md$'
   - source: '^plugin/AGENTS\.md$'
   - source: '^plugin/CLAUDE\.md$'
+  - source: '^formal/AGENTS\.md$'
+  - source: '^formal/CLAUDE\.md$'
 
 rules:
   - id: module-contract

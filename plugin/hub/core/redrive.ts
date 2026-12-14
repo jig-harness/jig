@@ -35,7 +35,6 @@ import type { HubPorts } from "./ports.ts";
 import {
   type Ask,
   type Asked,
-  coverOriginals,
   mergeSeen,
   notYetAsked,
   onward,
@@ -45,6 +44,7 @@ import {
   unfinishedWork,
 } from "./redrive-checkpoint.ts";
 import type { JobHandler, SchedulingFailureCode } from "./scheduling.ts";
+import { METRIC } from "./signals.ts";
 import type { UnitContext } from "./unit.ts";
 import {
   readAdmittedDeliveries,
@@ -263,7 +263,7 @@ async function fresh(
     since: Math.min(since, previous?.since ?? cutoff),
     reached: null,
     oldest: null,
-    resume: coverOriginals(olderPages(previous, cutoff), carried, asked),
+    resume: olderPages(previous, cutoff),
     seen: {},
     carried,
     pending: [],
@@ -280,17 +280,22 @@ function olderPages(
 ): Resume | null {
   if (previous === null) return null;
   const resume = previous.resume ?? stoppedAt(previous);
-  return resume !== null && resume.tail >= cutoff ? resume : null;
+  return resume?.covered !== undefined && resume.tail >= cutoff ? resume : null;
 }
 
 /** Where a scan stopped, when it had read a page and had another to read. */
-function stoppedAt({ next, reached, oldest }: RedriveProgress): Resume | null {
+function stoppedAt({
+  next,
+  reached,
+  oldest,
+  seen,
+}: RedriveProgress): Resume | null {
   return next === null ||
     next === FIRST_PAGE ||
     reached === null ||
     oldest === null
     ? null
-    : { path: next, head: reached, tail: oldest };
+    : { path: next, head: reached, tail: oldest, covered: seen };
 }
 
 /** Read the bounded window, then spend the run's request allowance. */
@@ -343,7 +348,7 @@ async function finishRun(
       at: ports.clock.now(),
       fields: { count: at.expired },
     });
-  reportPending(ports, context, at.pending.length);
+  reportPending(ports, context, at);
   // Keep the attempt history of deliveries still eligible for another try.
   const since = [
     ...Object.values(at.asked).map(([, deliveryAt]) => deliveryAt),
@@ -402,7 +407,7 @@ async function askNext(
   const [ask, ...rest] = at.pending as [Ask, ...Ask[]];
   const [id, guid, originalAt, attemptAt, redeliveryIds, installation] = ask;
   const redeliveries = redeliveriesOf(redeliveryIds, own(at.asked, guid));
-  reportPending(ports, context, at.pending.length);
+  reportPending(ports, context, at);
   const served = await canRedeliver(ports, context, owners, installation);
   if (!served.ok) {
     if (served.failure.code !== "not-found") return served;
@@ -419,13 +424,19 @@ async function askNext(
     path: `/app/hook/deliveries/${id}/attempts`,
   });
   if (!sent.ok && !REFUSES_DELIVERY.has(sent.failure.code)) return sent;
-  if (sent.ok)
+  if (sent.ok) {
     ports.observability.event(context, {
       name: "hub.webhook.redelivered",
       at: ports.clock.now(),
       fields: { delivery: guid },
     });
-  else redeliveryRefused(ports, context, guid, sent.failure);
+    ports.observability.metric(context, {
+      name: METRIC.webhookRedriven,
+      value: 1,
+      at: ports.clock.now(),
+      labels: { source: "github" },
+    });
+  } else redeliveryRefused(ports, context, guid, sent.failure);
   return ok({
     progress: {
       ...at,
@@ -443,12 +454,12 @@ async function askNext(
 function reportPending(
   ports: RedrivePorts,
   context: UnitContext,
-  count: number,
+  at: RedriveProgress,
 ) {
   ports.observability.metric(context, {
-    name: "hub_webhook_redrive_pending",
+    name: METRIC.webhookRedrivePending,
     at: ports.clock.now(),
-    value: count,
+    value: at.pending.length + Object.keys(at.carried).length,
     labels: { source: "github" },
   });
 }
@@ -510,8 +521,15 @@ async function readPage(
     (least, attempt) => Math.min(least ?? attempt.at, attempt.at),
     at.oldest,
   );
+  const onwardPage = onward(at.resume, next, oldest);
+  const joined = at.resume !== null && onwardPage.resume === null;
   return ok({
-    progress: { ...at, reached, seen, ...onward(at.resume, next, oldest) },
+    progress: {
+      ...at,
+      reached,
+      seen: joined ? mergeSeen(at.resume.covered, seen) : seen,
+      ...onwardPage,
+    },
     done: false,
   });
 }
@@ -673,6 +691,7 @@ async function toAsk(
     else
       pending.push([id, guid, original, newestAt, redeliveryIds, installation]);
   }
+  // Give newer original deliveries priority, even when an older one just retried.
   pending.sort((left, right) => right[2] - left[2]);
   return ok({ pending, carried: Object.fromEntries(carried), expired });
 }

@@ -15,7 +15,7 @@ import { GATE_NAMES } from "../../skills/drive-pr/scripts/lib/state/mailbox-valu
 
 /** What `answer` takes after the address, as its usage names it. */
 export const ANSWER_ARGS =
-  "<key> <text> | <key> --approve|--choose <option> [--note <text>] [--decision <digest>] | --all --approve [--decision-set <token>]";
+  "<key> <text> | <key> --approve|--choose <option> [--note <text>] [--decision <digest>] | --all --approve [--decision-set <token>] | [<key>] --all --choose <option> [--note <text>] [--decision-set <token>]";
 
 /** One verb: the stations that take it, whether it is a person's command, its arguments and its meaning. */
 export interface VerbSpec {
@@ -76,7 +76,7 @@ export const SEND_VERBS = {
     person: true,
     args: ANSWER_ARGS,
     meaning:
-      "Answer a parked question or a need's decision by approving or choosing one of its options, at any of these stations; a drive also takes the person's own words, and --all to approve every parked question it may at once, which the other stations refuse. The bracketed --decision and --decision-set can be left out only on a dry run and, for an individual answer, on a park framed without a digest: a real structured answer to a framed decision needs its digest, and a real --all approval needs the set token the dry run printed. One answer comment per item, read by the re-arm or the dispatcher's next tick",
+      "Answer a parked question or a need's decision by approving or choosing one of its options. A drive also takes free text and bulk answers. Use --all --approve for every eligible recommendation or --all --choose for one shared decision. Give a key when several decisions offer the option. A real structured answer needs the digest shown by --dry-run unless the park predates digests. Both --all forms require the dry run's set token to send. The re-arm or the dispatcher's next tick reads one comment per item",
   },
   start: {
     stations: ["steward"],
@@ -98,6 +98,13 @@ export const SEND_VERBS = {
     args: "",
     meaning:
       "Ask the local dispatcher's next tick to clear the provider account's credential need and credential wall",
+  },
+  "quota-failure": {
+    stations: ["account"],
+    person: false,
+    args: "--consumer <name> [--window <window>] [--reset-at <iso>] [--reason <text>]",
+    meaning:
+      "Report that an outside consumer sharing the local account failed on its quota: writes a report under the dispatch state that walls the account until the reported reset (or wall_backoff) and raises an urgent shared-account-quota need",
   },
   pause: {
     stations: ["drive"],

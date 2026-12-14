@@ -1,293 +1,286 @@
 // Whether a test bun names still exists in the source: the check that keeps
 // the nightly baseline (baseline.ts) from naming tests that are gone. A
-// test's full name is its `describe` titles and its own, joined by ` > `;
-// each title must be a string literal in the test file or in a file it
-// imports, directly or not, by a relative path, since shared suites declare
-// tests for the files that import them. A title written with placeholders
-// (a template literal's `${…}`, `test.each`'s `%s`, `%p` and the rest, or
-// `$name` for a row's field) matches any text in their place. A title that
-// is computed some other way, by concatenation say, cannot be found, so its
-// entry is reported: the remedy is to name the test with a literal.
+// test's full name is its `describe` titles and its own, joined by ` > `. It
+// exists when a test declaration (declarations.ts) in the test file, or in a
+// file it imports, directly or not, by a relative path, carries that chain
+// of titles: shared suites declare tests for the files that import them. The
+// files are parsed, so a string that only looks like a title (an assertion's
+// expected text, a fixture, a comment) never counts, and a test moved to
+// another block no longer answers to its old name. A test declared in a
+// floating function (a shared suite, a helper) may sit under any nesting of
+// the closure's blocks before its own chain, since its caller decides where
+// it runs. A runner passes from one file to another only as an object
+// property that is destructured. The check is an approximation that reads no
+// calls or scopes: an unused helper, a computed title or a local function
+// named like a runner can keep an entry here. The nightly run, which knows what ran, reports an entry
+// its file's results no longer name. A title that is neither a literal nor taken from one of its
+// file's string literals cannot be found, so its entry is reported: the
+// remedy is to name the test with a literal.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { UNNAMED } from "./baseline.ts";
+import {
+  type Declaration,
+  declarations,
+  type Kind,
+  offeredRunners,
+  type Parsed,
+  parse,
+  type Runner,
+  type Title,
+  titleMatches,
+  UnparsableSource,
+} from "./declarations.ts";
 
-/** The string literals of a source, with their placeholders as wildcards. */
-export interface Literals {
-  plain: Set<string>;
-  patterns: RegExp[];
-}
+export { UnparsableSource } from "./declarations.ts";
 
-const ESCAPES: Record<string, string> = {
-  n: "\n",
-  t: "\t",
-  r: "\r",
-  b: "\b",
-  f: "\f",
-  v: "\v",
-  "0": "\0",
-};
-
-const QUOTES = new Set(["'", '"', "`"]);
-
-/** Where the `${…}` that opens at `at` ends, past any literal inside it. */
-function skipInterpolation(source: string, at: number): number {
-  let depth = 1;
-  let i = at + 2;
-  while (i < source.length && depth > 0) {
-    const c = source[i] ?? "";
-    if (QUOTES.has(c)) {
-      i = readLiteral(source, i).end;
-      continue;
-    }
-    if (c === "{") depth++;
-    if (c === "}") depth--;
-    i++;
-  }
-  return i;
-}
-
-/** One step through a literal: a character of its text, a `${…}` it splits at, or a line end that cuts it off. */
-type Piece = { text: string; next: number } | { split: number } | { cut: true };
-
-function piece(source: string, i: number, template: boolean): Piece {
-  const c = source[i] ?? "";
-  if (c === "\n" && !template) return { cut: true };
-  if (template && source.startsWith("${", i))
-    return { split: skipInterpolation(source, i) };
-  if (c !== "\\") return { text: c, next: i + 1 };
-  return readEscape(source, i);
-}
-
-const HEX = /^[0-9a-fA-F]+$/;
-
-type Step = { text: string; next: number };
-
-/** The character `length` hex digits after the `\x` or `\u` at `i` spell, when they are all there. */
-function fixedEscape(
-  source: string,
-  i: number,
-  length: number,
-): Step | undefined {
-  const digits = source.slice(i + 2, i + 2 + length);
-  if (digits.length !== length || !HEX.test(digits)) return undefined;
-  return {
-    text: String.fromCharCode(parseInt(digits, 16)),
-    next: i + 2 + length,
-  };
-}
-
-/** The code point `\u{…}` at `i` spells, when it is well formed. */
-function braceEscape(source: string, i: number): Step | undefined {
-  const close = source.indexOf("}", i + 3);
-  const digits = close < 0 ? "" : source.slice(i + 3, close);
-  const point = HEX.test(digits) ? parseInt(digits, 16) : Infinity;
-  if (point > 0x10ffff) return undefined;
-  return { text: String.fromCodePoint(point), next: close + 1 };
-}
-
-/** The escape sequence at `i`, a backslash: its character, and where it ends. */
-function readEscape(source: string, i: number): Step {
-  const next = source[i + 1] ?? "";
-  const plain = { text: next, next: i + 2 };
-  if (next === "x") return fixedEscape(source, i, 2) ?? plain;
-  if (next === "u")
-    return (
-      (source[i + 2] === "{" ? braceEscape(source, i) : undefined) ??
-      fixedEscape(source, i, 4) ??
-      plain
-    );
-  if (next === "\r" && source[i + 2] === "\n") return { text: "", next: i + 3 };
-  return { text: ESCAPES[next] ?? (next === "\n" ? "" : next), next: i + 2 };
-}
-
-/**
- * The literal whose opening quote is at `at`: its text split around each
- * `${…}`, unescaped, and where it ends. A quoted literal a line end cuts off
- * has no parts.
- */
-function readLiteral(
-  source: string,
-  at: number,
-): { parts: string[]; end: number } {
-  const quote = source[at];
-  const parts: string[] = [];
-  let text = "";
-  let i = at + 1;
-  while (i < source.length && source[i] !== quote) {
-    const step = piece(source, i, quote === "`");
-    if ("cut" in step) return { parts: [], end: i };
-    if ("split" in step) {
-      parts.push(text);
-      text = "";
-      i = step.split;
-    } else {
-      text += step.text;
-      i = step.next;
-    }
-  }
-  return i < source.length
-    ? { parts: [...parts, text], end: i + 1 }
-    : { parts: [], end: i };
-}
-
-const escapeRegex = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** `test.each`'s placeholders: printf-style, `%#` the row's index, `$field` a row's value. */
-const EACH_PLACEHOLDER = /%[spdifjo#]|\$[A-Za-z_][\w.]*/;
-
-/** The fewest characters outside placeholders a literal needs to count as a title. */
-const MIN_FIXED_TEXT = 8;
-
-/** Where the comment at `at` ends, or undefined when none starts there. */
-function commentEnd(source: string, at: number): number | undefined {
-  const [open, close] = source.startsWith("//", at)
-    ? ["//", "\n"]
-    : source.startsWith("/*", at)
-      ? ["/*", "*/"]
-      : [];
-  if (!open || !close) return undefined;
-  const end = source.indexOf(close, at + open.length);
-  if (end < 0) return source.length;
-  return close === "*/" ? end + close.length : end;
-}
-
-/** Record one literal's parts as a plain title, or as a pattern when it has placeholders. */
-function record(parts: string[], into: Literals): void {
-  if (!parts.length) return;
-  const whole = parts.join("");
-  if (parts.length === 1 && !EACH_PLACEHOLDER.test(whole)) {
-    into.plain.add(whole);
-    return;
-  }
-  const fixed = parts.map((part) => part.split(EACH_PLACEHOLDER));
-  // A literal that is mostly placeholders would match any title.
-  if (fixed.flat().join("").trim().length < MIN_FIXED_TEXT) return;
-  const pattern = fixed
-    .map((pieces) => pieces.map(escapeRegex).join("[^]*"))
-    .join("[^]*");
-  into.patterns.push(new RegExp(`^${pattern}$`));
-}
-
-/** The literals of a source, skipping comments. */
-export function literals(
-  source: string,
-  into: Literals = { plain: new Set(), patterns: [] },
-): Literals {
-  let i = 0;
-  while (i < source.length) {
-    const past = commentEnd(source, i);
-    if (past !== undefined) i = past;
-    else if (QUOTES.has(source[i] ?? "")) {
-      const { parts, end } = readLiteral(source, i);
-      record(parts, into);
-      i = end;
-    } else i++;
-  }
-  return into;
-}
-
-const IMPORT =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(["'])(\.{1,2}\/[^"']+)\1/g;
 const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".mjs", "/index.ts"];
 
-/** `source` with each comment replaced by a space: a commented-out import imports nothing. */
-function withoutComments(source: string): string {
-  let out = "";
-  let i = 0;
-  while (i < source.length) {
-    const past = commentEnd(source, i);
-    if (past !== undefined) {
-      out += " ";
-      i = past;
-    } else if (QUOTES.has(source[i] ?? "")) {
-      const { end } = readLiteral(source, i);
-      out += source.slice(i, end);
-      i = end;
-    } else out += source[i++];
-  }
-  return out;
-}
+/** The files that can declare tests: a JSON or text import declares none. */
+const SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 
-/** The relative imports of `file` that resolve to a file under `root`. */
-function imports(root: string, file: string, source: string): string[] {
+/** Every string a JSON document holds, keys and values, where a table-driven test may take its titles. */
+function jsonStrings(text: string): string[] {
   const found: string[] = [];
-  for (const match of withoutComments(source).matchAll(IMPORT)) {
-    const base = resolve(dirname(file), match[2] ?? "");
-    const path = EXTENSIONS.map((ext) => base + ext).find(
-      (candidate) => existsSync(candidate) && statSync(candidate).isFile(),
-    );
-    const inside = path && !relative(root, path).startsWith("..");
-    if (path && inside && !path.split(sep).includes("node_modules"))
-      found.push(path);
+  const visit = (value: unknown): void => {
+    if (typeof value === "string") found.push(value);
+    else if (Array.isArray(value)) value.forEach(visit);
+    else if (value && typeof value === "object")
+      for (const [key, inner] of Object.entries(value)) {
+        found.push(key);
+        visit(inner);
+      }
+  };
+  try {
+    visit(JSON.parse(text));
+  } catch {
+    // Data that is not JSON offers no rows; it declares nothing either way.
   }
   return found;
 }
 
-/** Finds test titles in a test file and what it imports; reads each file once. */
+const LOADERS = {
+  ts: new Bun.Transpiler({ loader: "ts" }),
+  tsx: new Bun.Transpiler({ loader: "tsx" }),
+  js: new Bun.Transpiler({ loader: "js" }),
+};
+
+/** The specifiers a source imports or re-exports from at run time, static and dynamic. */
+function specifiers(source: string, file: string): string[] {
+  const loader = file.endsWith("x")
+    ? LOADERS.tsx
+    : /\.[cm]?ts$/.test(file)
+      ? LOADERS.ts
+      : LOADERS.js;
+  try {
+    // The scanner refuses a script's `#!` line, which imports nothing.
+    const code = source.replace(/^#![^\n]*/, "");
+    return loader.scanImports(code).map((found) => found.path);
+  } catch (error) {
+    throw new UnparsableSource(`${file} does not parse: ${String(error)}`);
+  }
+}
+
+/** Whether a resolved import is a file under `root`, outside its dependencies. */
+const inside = (root: string, path: string) =>
+  !relative(root, path).startsWith("..") &&
+  !path.split(sep).includes("node_modules");
+
+/** The relative imports of `file` that resolve to a file under `root`. */
+function imports(root: string, file: string, source: string): string[] {
+  const found: string[] = [];
+  for (const specifier of specifiers(source, file)) {
+    if (!/^\.{1,2}\//.test(specifier)) continue;
+    const base = resolve(dirname(file), specifier);
+    const path = EXTENSIONS.map((ext) => base + ext).find(
+      (candidate) => existsSync(candidate) && statSync(candidate).isFile(),
+    );
+    if (path && inside(root, path)) found.push(path);
+  }
+  return found;
+}
+
+/** A run of a name's parts, as one title may hold ` > `. */
+const run = (parts: string[], start: number, end: number) =>
+  parts.slice(start, end).join(" > ");
+
+/** Each start from which `chain` consumes the parts through the last, run by run. */
+function starts(chain: Title[], parts: string[]): number[] {
+  let ends = [parts.length];
+  for (let i = chain.length - 1; i >= 0 && ends.length; i--) {
+    const title = chain[i] as Title;
+    const next = new Set<number>();
+    for (const end of ends)
+      for (let start = 0; start < end; start++)
+        if (titleMatches(title, run(parts, start, end))) next.add(start);
+    ends = [...next];
+  }
+  return ends;
+}
+
+/**
+ * Whether a declaration's chain ends the parts: as the whole of them, or for
+ * a floating one after a prefix that `prefixes` says is some blocks' nesting.
+ */
+const sits = (d: Declaration, parts: string[], prefixes: boolean[]) =>
+  starts(d.chain, parts).some(
+    (start) => start === 0 || (d.floating && prefixes[start]),
+  );
+
+/**
+ * For each `end`, whether the first `end` parts are a nesting of `blocks`:
+ * one block's own chain, or a floating one's inside another such nesting.
+ * Sibling blocks never combine.
+ */
+function blockPrefixes(blocks: Declaration[], parts: string[]): boolean[] {
+  const reachable = [true];
+  for (let end = 1; end <= parts.length; end++)
+    reachable[end] = blocks.some((b) =>
+      sits(b, parts.slice(0, end), reachable),
+    );
+  return reachable;
+}
+
+/** What a test file and its imports declare. */
+interface Closure {
+  declarations: Declaration[];
+  /** Every block the closure declares, where a floating declaration may sit. */
+  blocks: Declaration[];
+}
+
+/** One file read: its tree, and the scripts it imports. */
+interface Read {
+  parsed: Parsed;
+  imports: string[];
+}
+
+/** Finds a recorded test's declaration in a test file and what it imports; reads each file once. */
 export class TitleIndex {
-  private readonly perFile = new Map<
-    string,
-    { literals: Literals; imports: string[] }
-  >();
-  private readonly perTest = new Map<string, Literals>();
+  private readonly perFile = new Map<string, Read>();
+  private readonly perDeclarations = new Map<string, Declaration[]>();
+  private readonly perOffered = new Map<string, Map<string, Runner>>();
+  private readonly perTest = new Map<string, Closure>();
   private readonly root: string;
   constructor(root: string) {
     this.root = root;
   }
 
-  private read(path: string) {
+  /** A file's tree, with the strings of the JSON data it imports. */
+  private read(path: string): Read {
     let known = this.perFile.get(path);
     if (!known) {
       const source = readFileSync(path, "utf8");
-      known = {
-        literals: literals(source),
-        imports: imports(this.root, path, source),
-      };
+      const all = imports(this.root, path, source);
+      const parsed = parse(source, relative(this.root, path));
+      for (const data of all.filter((p) => p.endsWith(".json")))
+        for (const text of jsonStrings(readFileSync(data, "utf8")))
+          parsed.strings.add(text);
+      known = { parsed, imports: all.filter((p) => SCRIPT.test(p)) };
       this.perFile.set(path, known);
     }
     return known;
   }
 
-  /** The literals of the test file and every file it reaches by a relative import. */
-  private closure(file: string): Literals {
-    let all = this.perTest.get(file);
-    if (all) return all;
-    all = { plain: new Set(), patterns: [] };
+  /** The files a test file reaches by relative imports, itself first. */
+  private files(file: string): string[] {
     const queue = [resolve(join(this.root, file))];
     const seen = new Set(queue);
-    for (let path = queue.shift(); path; path = queue.shift()) {
-      const { literals: found, imports: next } = this.read(path);
-      for (const text of found.plain) all.plain.add(text);
-      all.patterns.push(...found.patterns);
-      for (const imported of next)
+    for (const path of queue)
+      for (const imported of this.read(path).imports)
         if (!seen.has(imported)) {
           seen.add(imported);
           queue.push(imported);
         }
+    return queue;
+  }
+
+  /**
+   * The keys of `runnerKeys` a file destructures, all that changes how it
+   * reads, and a cache key for the file read with them.
+   */
+  private takes(path: string, runnerKeys: Map<string, Runner>) {
+    const { destructures } = this.read(path).parsed;
+    const taken = [...runnerKeys]
+      .filter(([key]) => destructures.has(key))
+      .sort(([a], [b]) => a.localeCompare(b));
+    return {
+      taken: new Map(taken),
+      key: `${path}\n${JSON.stringify(taken)}`,
+    };
+  }
+
+  /** A file's declarations, with the declarer properties its closure offers for the keys it destructures. */
+  private declared(path: string, runnerKeys: Map<string, Runner>) {
+    const { taken, key } = this.takes(path, runnerKeys);
+    let found = this.perDeclarations.get(key);
+    if (!found) {
+      found = declarations(this.read(path).parsed, taken);
+      this.perDeclarations.set(key, found);
     }
+    return found;
+  }
+
+  /** The declarer properties a file offers, given those it may take. */
+  private offered(path: string, runnerKeys: Map<string, Runner>) {
+    const { taken, key } = this.takes(path, runnerKeys);
+    let found = this.perOffered.get(key);
+    if (!found) {
+      found = offeredRunners(this.read(path).parsed, taken);
+      this.perOffered.set(key, found);
+    }
+    return found;
+  }
+
+  /** The declarer properties these files offer, followed until none forwards a new one. */
+  private runnerKeys(paths: string[]): Map<string, Runner> {
+    const keys = new Map<string, Runner>();
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const path of paths)
+        for (const [key, runner] of this.offered(path, keys)) {
+          const known = keys.get(key);
+          // A key one file offers plain and another through `.each` is `.each`.
+          if (!known || (runner.each && !known.each)) {
+            keys.set(key, {
+              kind: known?.kind ?? runner.kind,
+              each: runner.each,
+            });
+            grew = true;
+          }
+        }
+    }
+    return keys;
+  }
+
+  private closure(file: string): Closure {
+    let all = this.perTest.get(file);
+    if (all) return all;
+    const paths = this.files(file);
+    const runnerKeys = this.runnerKeys(paths);
+    const found = paths.flatMap((path) => this.declared(path, runnerKeys));
+    all = {
+      declarations: found,
+      blocks: found.filter((d) => d.kind === "block"),
+    };
     this.perTest.set(file, all);
     return all;
   }
 
   /**
-   * Whether every title of `name` is found. A title may itself hold ` > `,
-   * so the name's parts are matched as runs of one or more parts each.
+   * Whether `name` is declared: a test's chain of titles, or for a hook's
+   * failure, `(unnamed)`, a block's, matches the name's parts, a title
+   * holding ` > ` matched as a run of parts. A floating declaration's chain
+   * may follow any nesting of the closure's blocks. Throws an
+   * UnparsableSource for a file that does not parse.
    */
   has(file: string, name: string): boolean {
-    const found = this.closure(file);
-    const matches = (title: string) =>
-      found.plain.has(title) ||
-      found.patterns.some((pattern) => pattern.test(title));
+    const { declarations: found, blocks } = this.closure(file);
     const parts = name.split(" > ");
-    if (parts.at(-1) === UNNAMED) parts.pop();
-    const reachable = [true];
-    for (let end = 1; end <= parts.length; end++)
-      reachable[end] = Array.from({ length: end }, (_, start) => start).some(
-        (start) =>
-          reachable[start] && matches(parts.slice(start, end).join(" > ")),
-      );
-    return reachable[parts.length] === true;
+    const hook = parts.at(-1) === UNNAMED;
+    if (hook) parts.pop();
+    if (!parts.length) return hook;
+    const kind: Kind = hook ? "block" : "test";
+    const prefixes = blockPrefixes(blocks, parts);
+    return found.some((d) => d.kind === kind && sits(d, parts, prefixes));
   }
 }

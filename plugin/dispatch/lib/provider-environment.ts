@@ -35,7 +35,11 @@
 import { SECRET_VARIABLES } from "../../shared/credentials.ts";
 import { Defect } from "../../shared/outcome.ts";
 import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
-import { codex } from "../../shared/agent-harness/codex.ts";
+import {
+  CODEX_NAME,
+  CODEX_PROFILE_BASE_URL_ENV,
+  codex,
+} from "../../shared/agent-harness/codex.ts";
 import { harnessOfProgram } from "../../shared/agent-harness/index.ts";
 import { opencode } from "../../shared/agent-harness/opencode.ts";
 import { PROVIDER_IDENTITY_VARIABLE } from "../../skills/drive-pr/scripts/lib/identity.ts";
@@ -68,6 +72,7 @@ const ROUTING_NAMES = [
   "AWS_BEARER_TOKEN_BEDROCK",
   CREDENTIAL_HANDOFF,
   WITHHELD_HANDOFF,
+  CODEX_PROFILE_BASE_URL_ENV,
   PROVIDER_IDENTITY_VARIABLE,
   SECRET_VARIABLES,
 ] as const;
@@ -158,7 +163,7 @@ interface ProviderRoute {
  * alone (`providerPin`, set beside the route). Any other pair has no route
  * and is not admitted.
  */
-const ROUTES: Record<Harness, Readonly<Record<string, ProviderRoute>>> = {
+const ROUTES = {
   "claude-code": {
     anthropic: {
       credential: "ANTHROPIC_API_KEY",
@@ -191,14 +196,39 @@ const ROUTES: Record<Harness, Readonly<Record<string, ProviderRoute>>> = {
       emptied: [],
     },
   },
-};
+} satisfies Record<Harness, Readonly<Record<string, ProviderRoute>>>;
+
+const COMPATIBLE_ROUTES = {
+  "anthropic-messages": {
+    harness: "claude-code",
+    route: ROUTES["claude-code"].openrouter,
+  },
+  "openai-responses": {
+    harness: CODEX_NAME,
+    route: { ...ROUTES.codex.openai, baseUrl: null },
+  },
+} as const;
+
+export type ProviderProtocol = keyof typeof COMPATIBLE_ROUTES;
+
+export function compatibleRoute(protocol: unknown) {
+  return typeof protocol === "string" &&
+    Object.hasOwn(COMPATIBLE_ROUTES, protocol)
+    ? COMPATIBLE_ROUTES[protocol as ProviderProtocol]
+    : null;
+}
 
 /** How `harness` reaches `provider`; `null` when the routing table has no route for the pair. */
 function providerRoute(
   harness: Harness,
   provider: string,
+  protocol?: ProviderProtocol,
 ): ProviderRoute | null {
-  const routes = ROUTES[harness];
+  if (protocol !== undefined) {
+    const compatible = compatibleRoute(protocol);
+    return compatible?.harness === harness ? compatible.route : null;
+  }
+  const routes: Readonly<Record<string, ProviderRoute>> = ROUTES[harness];
   return Object.hasOwn(routes, provider) ? (routes[provider] ?? null) : null;
 }
 
@@ -206,28 +236,54 @@ function providerRoute(
 export function unroutedProvider(
   harness: Harness,
   provider: string,
+  protocol?: ProviderProtocol,
 ): string | null {
-  if (providerRoute(harness, provider) !== null) return null;
+  if (providerRoute(harness, provider, protocol) !== null) return null;
   const known = Object.keys(ROUTES[harness]).join(", ");
   return `${harness} has no authentication mapping for ${provider} (it reaches ${known})`;
+}
+
+/** The hosts each built-in provider's own API answers on; a base URL elsewhere needs `provider_hosts`. */
+export const PROVIDER_PROFILE_HOSTS: Readonly<
+  Record<string, readonly string[]>
+> = {
+  anthropic: ["api.anthropic.com"],
+  openai: ["api.openai.com"],
+  openrouter: ["openrouter.ai"],
+  gemini: ["generativelanguage.googleapis.com"],
+  melious: ["api.melious.ai"],
+  "opencode-go": ["opencode.ai"],
+};
+
+/** A loopback host: the only one a plain `http:` base URL may name. */
+export function isLoopbackHost(host: string): boolean {
+  return (
+    host === "localhost" ||
+    host === "[::1]" ||
+    /^127(?:\.\d{1,3}){3}$/.test(host)
+  );
 }
 
 /** What a provider account's launch adds to its environment, beside its configuration directory, and what its launch record carries. */
 export interface ProviderLaunch {
   harness: Harness;
+  protocol?: ProviderProtocol;
   /** The provider it bills, as a repository's allow list spells it. */
   provider: string;
   /** Where the harness sends its requests; `null` for the program's own default. */
   baseUrl: string | null;
+  /** Hosts redirects may reach for this launch, lower-cased. */
+  allowedHosts?: readonly string[];
   /** The derived identity (`provider:<provider>:<fingerprint>`). */
   identity: string;
+  /** The account's default model at admission, when configured. */
+  model?: string;
+  /** The model's context window in tokens, when configured (`accounts[].context_window`). */
+  contextWindow?: number;
 }
 
 /** What a provider account's launch record carries. */
-export type ProviderRecord = ProviderLaunch & {
-  /** The account's default model at admission, when configured. */
-  model?: string;
-};
+export type ProviderRecord = ProviderLaunch;
 
 /**
  * Remove the routing namespace and every other provider's key from `env`
@@ -243,14 +299,16 @@ export function withProviderVariables(
   launch: ProviderLaunch,
   credential: string | null,
   headless = false,
+  endpointOverride?: string,
 ): Record<string, string> {
   withoutVariables(env, PROVIDER_KEYS, ROUTING_PREFIXES);
   env[PROVIDER_IDENTITY_VARIABLE] = launch.identity;
-  const route = providerRoute(launch.harness, launch.provider);
+  const route = providerRoute(launch.harness, launch.provider, launch.protocol);
   if (route === null) return env;
   for (const name of route.emptied) env[name] = "";
-  if (launch.baseUrl !== null && route.baseUrl !== null)
-    env[route.baseUrl] = launch.baseUrl;
+  const effectiveBaseUrl = endpointOverride ?? launch.baseUrl;
+  if (effectiveBaseUrl !== null && route.baseUrl !== null)
+    env[route.baseUrl] = effectiveBaseUrl;
   const harness = harnessOfProgram(HARNESS_VENDOR[launch.harness]);
   // The pin is what holds a many-provider harness to one: a launch never goes without it.
   if (harness === null)
@@ -259,10 +317,21 @@ export function withProviderVariables(
     env,
     harness.environment.providerPin(
       launch.provider,
-      launch.baseUrl,
+      effectiveBaseUrl,
       headless,
     ) ?? {},
   );
+  if (
+    launch.contextWindow !== undefined &&
+    harness.environment.contextWindowVariables !== undefined
+  )
+    Object.assign(
+      env,
+      harness.environment.contextWindowVariables(
+        launch.contextWindow,
+        launch.model,
+      ),
+    );
   if (credential !== null) {
     env[route.credential] = credential;
     env[SECRET_VARIABLES] = route.credential;

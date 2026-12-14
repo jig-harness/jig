@@ -1,16 +1,22 @@
 import { ok } from "../../shared/outcome.ts";
-import { and, eq, isNull, sql } from "../../shared/vendor/drizzle.mjs";
+import {
+  and,
+  eq,
+  isNull,
+  type SQL,
+  sql,
+} from "../../shared/vendor/drizzle.mjs";
 import {
   completeDueRead,
   markByHead,
   takeDueRead,
   type TargetKind,
 } from "../core/world-operations.ts";
-import { implement } from "./prepared.ts";
+import { type HubDatabase, implement } from "./prepared.ts";
 import { worldFacts, worldTargets } from "./schema.ts";
 import {
-  dueOnMark,
   isTime,
+  markedAt,
   minuteOf,
   READS_A_MINUTE,
   refuse,
@@ -23,28 +29,36 @@ export const markByHeadImpl = implement(
   markByHead,
   (db, partition, { head, now }) => {
     if (!isTime(now)) return refuse(markByHead.name, "now is no time");
-    const mark = db
-      .update(worldTargets)
-      .set({
-        readDueAt: dueOnMark(now),
-        readRetryDelay: 0,
-        markedAt: sql`coalesce(${worldTargets.markedAt}, ${now})`,
-      })
-      .where(
-        and(
-          eq(worldTargets.partition, partition),
-          eq(worldTargets.open, 1),
-          sql`${worldTargets.target} in (select ${worldFacts.target} from ${worldFacts} where ${worldFacts.partition} = ${partition} and ${worldFacts.fact} = 'head' and ${worldFacts.value} = ${JSON.stringify(head)})`,
-        ),
-      )
-      .returning({ target: worldTargets.target })
-      .prepare();
-    return ok({
-      statements: [mark],
-      run: () => ({ marked: mark.all().map((row) => row.target) }),
-    });
+    return markWhere(
+      db,
+      partition,
+      now,
+      and(
+        eq(worldTargets.open, 1),
+        sql`${worldTargets.target} in (select ${worldFacts.target} from ${worldFacts} where ${worldFacts.partition} = ${partition} and ${worldFacts.fact} = 'head' and ${worldFacts.value} = ${JSON.stringify(head)})`,
+      ),
+    );
   },
 );
+
+/** Marks to be read, at `now`, each target of `partition` that `where` holds for; `marked` lists them. */
+export function markWhere(
+  db: HubDatabase,
+  partition: string,
+  now: number,
+  where: SQL | undefined,
+) {
+  const mark = db
+    .update(worldTargets)
+    .set(markedAt(now))
+    .where(and(eq(worldTargets.partition, partition), where))
+    .returning({ target: worldTargets.target })
+    .prepare();
+  return ok({
+    statements: [mark],
+    run: () => ({ marked: mark.all().map((row) => row.target) }),
+  });
+}
 
 export const takeDueReadImpl = implement(
   takeDueRead,
@@ -85,23 +99,40 @@ export const takeDueReadImpl = implement(
 
 export const completeDueReadImpl = implement(
   completeDueRead,
-  (db, partition, { target, recoverAt, retryFrom }) => {
+  (db, partition, { target, recoverAt, retryFrom, rateLimited, notBefore }) => {
     if (retryFrom !== undefined && !isTime(retryFrom))
       return refuse(completeDueRead.name, "retryFrom is no time");
+    if (notBefore !== undefined && !isTime(notBefore))
+      return refuse(completeDueRead.name, "notBefore is no time");
+    if (retryFrom !== undefined && notBefore !== undefined)
+      return refuse(
+        completeDueRead.name,
+        "a completion defers by retryFrom or notBefore, not both",
+      );
+    const rateDeferral =
+      notBefore !== undefined ||
+      (rateLimited === true && retryFrom !== undefined);
     const delay = sql`min(${MAX_RETRY_MS}, max(${FIRST_RETRY_MS}, ${worldTargets.readRetryDelay} * 2))`;
     const clear = db
       .update(worldTargets)
       .set(
-        retryFrom === undefined
-          ? { readDueAt: null, readRetryDelay: 0 }
-          : { readDueAt: sql`${retryFrom} + ${delay}`, readRetryDelay: delay },
+        notBefore !== undefined
+          ? { readDueAt: notBefore }
+          : retryFrom === undefined
+            ? { readDueAt: null, readRetryDelay: 0 }
+            : {
+                readDueAt: sql`${retryFrom} + ${delay}`,
+                readRetryDelay: delay,
+              },
       )
       .where(
         and(
           eq(worldTargets.partition, partition),
           eq(worldTargets.target, target),
+          // A rate limit applies to this claim even after a new mark. The
+          // recovery time still guards against replacing a newer claim.
           eq(worldTargets.readDueAt, recoverAt),
-          isNull(worldTargets.markedAt),
+          rateDeferral ? undefined : isNull(worldTargets.markedAt),
         ),
       )
       .returning({ target: worldTargets.target })

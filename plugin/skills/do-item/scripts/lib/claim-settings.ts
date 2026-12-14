@@ -14,11 +14,12 @@
  * misconfigured repository fails the claim rather than claiming unchecked.
  */
 import { isRecord } from "../../../../shared/guards.ts";
-import { JigError, type Outcome } from "../../../../shared/outcome.ts";
+import { JigError, ok, type Outcome } from "../../../../shared/outcome.ts";
 import { defaultBranchSettings } from "../../../../shared/repo-command.ts";
 import { doItemSection } from "./overlay.ts";
 import { CANONICAL_STATES, type CanonicalState } from "./tracker/port.ts";
 import { executionPlanBlock } from "../select_execution_issue.ts";
+import type { ClaimOptions } from "./claim-options.ts";
 
 /** The `do_item` section holds a claim setting the claim cannot use. */
 export class ClaimSettingsError extends JigError<"invalid-claim-setting"> {
@@ -190,4 +191,30 @@ export async function claimFactoryIdentityFromDefaultBranch(
             "factory inheritance requires dispatch.identity on the default branch",
         },
       };
+}
+
+/** Pulled blockers and inherited factory claims take their authority from the default branch. */
+export async function claimAuthorityFromDefaultBranch(
+  root: string,
+  {
+    person,
+    blocking,
+    factoryAncestor,
+  }: Pick<ClaimOptions, "person" | "blocking" | "factoryAncestor">,
+): Promise<
+  Outcome<
+    { planBlock: string | undefined; factoryIdentity: string | undefined },
+    "unreadable"
+  >
+> {
+  const plan =
+    (person && blocking) || factoryAncestor
+      ? await claimPlanBlockFromDefaultBranch(root)
+      : ok(undefined);
+  if (!plan.ok) return plan;
+  const factory = factoryAncestor
+    ? await claimFactoryIdentityFromDefaultBranch(root)
+    : ok(undefined);
+  if (!factory.ok) return factory;
+  return ok({ planBlock: plan.value, factoryIdentity: factory.value });
 }

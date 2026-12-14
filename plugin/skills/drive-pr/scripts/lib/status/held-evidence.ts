@@ -1,5 +1,5 @@
 /** Read hold currency in the drive's local review-round coordinate. */
-import { run, tsArgv } from "../proc.ts";
+import { readDriveStateSnapshot, runDriveState } from "../state/client.ts";
 import { asCommentRecord } from "./thread-evidence.ts";
 
 export interface HeldEvidence {
@@ -14,23 +14,38 @@ export async function readHeldEvidence(
   reviewedHead: string,
 ): Promise<HeldEvidence> {
   const result: HeldEvidence = { byKey: new Map(), reviewRound: null };
-  const response = await run(tsArgv(script, ["get", pr]), {
+  const snap = await readDriveStateSnapshot(pr, {
+    head: reviewedHead,
     stderr: "inherit",
-    timeoutSec,
+    scriptPath: script,
   });
-  if (response.code === 0) {
-    try {
-      const prospective = await run(
-        tsArgv(script, ["prospective-round", pr, "--head", reviewedHead]),
-        { stderr: "inherit", timeoutSec },
-      );
-      const evidence = heldEvidenceFromState(
-        JSON.parse(response.stdout),
-        prospective,
-      );
-      if (evidence !== null) return evidence;
-    } catch {
-      /* An unreadable advisory input counts paths conservatively. */
+  if (snap !== null) {
+    if (snap.ok) {
+      return {
+        byKey: heldRecordsByKey(snap.state.held),
+        reviewRound: snap.prospectiveRound,
+      };
+    }
+  } else {
+    const response = await runDriveState(["get", pr], {
+      stderr: "inherit",
+      timeoutSec,
+      scriptPath: script,
+    });
+    if (response.code === 0) {
+      try {
+        const prospective = await runDriveState(
+          ["prospective-round", pr, "--head", reviewedHead],
+          { stderr: "inherit", timeoutSec, scriptPath: script },
+        );
+        const evidence = heldEvidenceFromState(
+          JSON.parse(response.stdout),
+          prospective,
+        );
+        if (evidence !== null) return evidence;
+      } catch {
+        /* An unreadable advisory input counts paths conservatively. */
+      }
     }
   }
   console.error(

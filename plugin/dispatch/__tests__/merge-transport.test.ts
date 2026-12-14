@@ -7,9 +7,11 @@ import type { CallRecord } from "../../shared/outbound/ledger.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { HeadCheck } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import {
+  checkMergeAuthority,
   mergeAtCertifiedHead,
   type MergeTransportDependencies,
 } from "../lib/merge-transport.ts";
+import { answerUnread } from "../lib/merge-transport-app.ts";
 import {
   protectionReader,
   verifyProtection,
@@ -781,5 +783,128 @@ describe("delegated merge transport", () => {
       ok: false,
       failure: { code: "not-found" },
     });
+  });
+});
+
+describe("the read-only merge authority check", () => {
+  test("tells an answer that does not read from a refusal", async () => {
+    const check = async (options: Parameters<typeof fixture>[0]) => {
+      const { deps } = fixture(options);
+      const checked = await checkMergeAuthority(
+        repo,
+        identity,
+        false,
+        undefined,
+        deps,
+      );
+      return checked.ok ? null : answerUnread(checked.failure);
+    };
+    expect(await check({ classic: "not protection" })).toBe(true);
+    expect(
+      await check({
+        bypass: [
+          {
+            actor_type: "Integration",
+            actor_id: 25,
+            bypass_mode: "pull_request",
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(await check({ noKey: true })).toBe(false);
+  });
+
+  test("reaches no App and reads no protection for a target a merge would not send", async () => {
+    const { events, deps } = fixture();
+    const checked = await checkMergeAuthority(
+      { ...repo, slug: "example/.." },
+      identity,
+      false,
+      undefined,
+      deps,
+    );
+    expect(checked).toMatchObject({ ok: false, failure: { code: "invalid" } });
+    expect(events).toEqual([]);
+  });
+
+  test("calls a protection endpoint that fails, or a ruleset outside the listing, unread", async () => {
+    const answers: Record<string, unknown> = {
+      "repos/example/project/rules/branches/main?per_page=100": [
+        { type: "pull_request", ruleset_id: 17 },
+      ],
+      "repos/example/project/rulesets?includes_parents=true&per_page=100": [],
+    };
+    const unlisted = await verifyProtection(
+      repo,
+      25,
+      "example-merger[bot]",
+      async (path) => ok(answers[path] ?? null),
+    );
+    const refusedRead = await verifyProtection(
+      repo,
+      25,
+      "example-merger[bot]",
+      async () => ({
+        ok: false,
+        failure: outboundFailure("unauthorized", "not visible"),
+      }),
+    );
+    for (const checked of [unlisted, refusedRead])
+      expect(!checked.ok && answerUnread(checked.failure)).toBe(true);
+  });
+
+  test("reads the App and the protection a merge reads, and writes nothing", async () => {
+    const { events, deps } = fixture();
+    const protection: string[] = [];
+    const checked = await checkMergeAuthority(repo, identity, true, undefined, {
+      ...deps,
+      readProtection: (path) => {
+        protection.push(path);
+        return deps.readProtection(path);
+      },
+    });
+    expect(checked).toEqual(ok(undefined));
+    expect(events.map((event) => event.path)).toEqual([
+      "/repos/example/project/installation",
+      "/app/installations/32/access_tokens",
+      "/installation/repositories",
+      "/app/installations/32/access_tokens",
+    ]);
+    expect(events[3]?.body.permissions).toMatchObject({ workflows: "write" });
+    expect(protection).toEqual([
+      "repos/example/project/branches/main/protection",
+      "repos/example/project/rules/branches/main?per_page=100",
+      "repos/example/project/rulesets?includes_parents=true&per_page=100",
+      "repos/example/project/rulesets/17",
+    ]);
+  });
+
+  test.each([
+    { noKey: true },
+    { anotherRepository: true },
+    {
+      bypass: [
+        {
+          actor_type: "Integration",
+          actor_id: 25,
+          bypass_mode: "pull_request",
+        },
+      ],
+    },
+  ])("refuses as a merge would (%j)", async (options) => {
+    const { events, deps } = fixture(options);
+    const checked = await checkMergeAuthority(
+      repo,
+      identity,
+      false,
+      undefined,
+      deps,
+    );
+    expect(checked).toMatchObject({ ok: false });
+    expect(
+      events.some(
+        (event) => event.path === "/graphql" || event.path === "host-current",
+      ),
+    ).toBe(false);
   });
 });

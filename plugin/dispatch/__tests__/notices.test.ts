@@ -134,7 +134,10 @@ test("a conflict park has its own notice identity even when its ledger did not c
   const conflict = parkNotice("o/r", pr);
   expect(conflict.key).not.toBe(original.key);
   expect(conflict.text).toContain("also conflicts with its base");
+  // A base that moves alone is no new notice; a head that moves is.
   pr.evidence.baseSha = "next";
+  expect(parkNotice("o/r", pr).key).toBe(conflict.key);
+  pr.evidence.headSha = "next";
   expect(parkNotice("o/r", pr).key).not.toBe(conflict.key);
 });
 

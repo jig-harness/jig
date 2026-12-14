@@ -1,7 +1,7 @@
 /**
- * `answer --all --approve`: approve the recommendation of every eligible
- * parked item of a pull request at once, one comment per item, each written
- * as `answer <key>` with `--approve` would write it (`answer-choice.ts`).
+ * `answer --all` approves each eligible item's recommendation or chooses
+ * one option across items with the same decision digest. Each comment
+ * goes through the same checks as a single answer.
  *
  * Eligible is an open item (no answer the readers count, and none disputed)
  * whose class the shared acts table (`shared/acts.ts`) lists as Decide by
@@ -17,7 +17,8 @@
  *
  * Binding: the dry run lists each eligible item with its digest and prints
  * one set token, the first 12 hexadecimal characters of the SHA-256 of the
- * sorted `<key> <digest>` lines. The real send must name it
+ * normalized form, selected option, note, and sorted `<key> <digest>` lines.
+ * The real send must name it
  * (`--decision-set`); it reads the items again and refuses, writing
  * nothing, when the token it computes differs, so an item added or framed
  * again since the dry run is never approved unseen.
@@ -41,7 +42,13 @@ import {
 import { answerDecision } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";
 import type { AskContext } from "../../ask/lib/station.ts";
-import { optionInFull, type Resolved, resolveChoice } from "./answer-choice.ts";
+import type { AllAnswers } from "./answer-request.ts";
+import {
+  optionInFull,
+  type Resolved,
+  resolveChoice,
+  shellWord,
+} from "./answer-choice.ts";
 import {
   ANSWER_READER,
   answersTo,
@@ -68,12 +75,18 @@ interface Eligible {
  */
 function decisionSetToken(
   eligible: ReadonlyArray<{ key: string; digest: string }>,
+  request: Pick<AllAnswers, "form" | "note">,
 ): string {
   const lines = eligible
     .map((e) => `${e.key} ${e.digest}`)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const form =
+    request.form.kind === "approve"
+      ? "approve"
+      : `choose ${request.form.option}`;
+  const note = request.note ?? "";
   return createHash("sha256")
-    .update(lines.join("\n"))
+    .update([form, note, ...lines].join("\n"))
     .digest("hex")
     .slice(0, 12);
 }
@@ -81,11 +94,15 @@ function decisionSetToken(
 const classOf = (item: ParkedItem) =>
   item.class ?? answerDecision(item)?.class ?? null;
 
-/** Why `item` is left out of `--all --approve`, or what it approves. */
+const sameDecision = (a: ParkedItem, b: ParkedItem) =>
+  a.digest === b.digest && classOf(a) === classOf(b);
+
+/** Why `item` is left out of `--all`, or its checked answer. */
 function eligibility(
   item: ParkedItem,
   found: ReadParks,
   login: string,
+  request: AllAnswers,
 ): string | Eligible {
   const keyFault = answerKeyFault(item.key);
   if (keyFault !== null) return keyFault;
@@ -101,33 +118,56 @@ function eligibility(
   const cls = classOf(item);
   const act = listedActOfClass(cls);
   if (act === undefined)
-    return `the acts table does not list ${cls === null ? "a park with no class" : `class ${cls}`} as Decide by name, so it is approved only by its own key`;
+    return `the acts table does not list ${cls === null ? "a park with no class" : `class ${cls}`} as Decide by name, so it is answered only by its own key`;
   if (act !== "Decide")
-    return `its class asks a person to ${act}, so it is approved only by its own key`;
+    return `its class asks a person to ${act}, so it is answered only by its own key`;
   if (item.digest === undefined)
-    return "it has no decision digest (it was parked before digests), so no set token can bind it; approve it by its own key";
-  const resolved = resolveChoice(item, { kind: "approve" }, undefined, login);
+    return "it has no decision digest (it was parked before digests), so no set token can bind it; answer it by its own key";
+  const resolved = resolveChoice(item, request.form, request.note, login);
   if (!resolved.ok) return resolved.failure.reason;
   return { item, digest: item.digest, resolved: resolved.value };
 }
 
 type Row = [string, string];
 
-/** The parked items sorted into those `--all --approve` approves and those it leaves out, with why. */
+function ambiguousChoice(
+  request: AllAnswers,
+  eligible: readonly Eligible[],
+): boolean {
+  if (request.form.kind !== "choose") return false;
+  const first = eligible[0];
+  return (
+    first !== undefined &&
+    eligible.some((e) => !sameDecision(first.item, e.item))
+  );
+}
+
+/** Keep a shared choice within the named decision, even if another offers the same option. */
 function sortItems(
   parked: readonly ParkedItem[],
   found: ReadParks,
   login: string,
-): { eligible: Eligible[]; leftOut: string[] } {
+  request: AllAnswers,
+): Outcome<{ eligible: Eligible[]; leftOut: string[] }, "refused"> {
+  const anchor = parked.find((item) => item.key === request.key);
+  if (request.key !== undefined && anchor?.digest === undefined)
+    return refused(`${request.key} names no parked decision with a digest`);
   const eligible: Eligible[] = [];
   const leftOut: string[] = [];
   for (const item of parked) {
-    const e = eligibility(item, found, login);
+    const e =
+      anchor !== undefined && !sameDecision(anchor, item)
+        ? "a different decision"
+        : eligibility(item, found, login, request);
     if (typeof e === "string")
       leftOut.push(`${item.key} (${classOf(item) ?? "no class"}): ${e}`);
     else eligible.push(e);
   }
-  return { eligible, leftOut };
+  if (ambiguousChoice(request, eligible))
+    return refused(
+      "more than one decision offers that option. Name one key to select its decision with answer <key> --all --choose <option> --dry-run",
+    );
+  return ok({ eligible, leftOut });
 }
 
 /** Why the send is not bound to the set the person read, or `null` when it is. */
@@ -143,25 +183,32 @@ function setFault(
   return null;
 }
 
-/** What the plan shows after its rows: each item approved, each left out, the set token and, in a dry run, the command to send. */
+/** What the plan shows after its rows: each item answered, each left out, the set token and, in a dry run, the command to send. */
 function allDetail(
   eligible: readonly Eligible[],
   leftOut: readonly string[],
   token: string,
   send: string | null,
+  request: AllAnswers,
 ): Row[] {
-  const approves = eligible.map(
+  const answers = eligible.map(
     (e) =>
       `${e.item.key} (${classOf(e.item)}) [${e.digest}]: ${optionInFull(e.resolved.option, e.resolved.recommended).replaceAll("\n", "\n    ")}`,
   );
-  const rows: Row[] = [["approves", approves.join("\n")]];
+  const rows: Row[] = [
+    [
+      request.form.kind === "approve" ? "approves" : "chooses",
+      answers.join("\n"),
+    ],
+  ];
+  if (request.note !== undefined) rows.push(["note", request.note]);
   if (leftOut.length > 0) rows.push(["left out", leftOut.join("\n")]);
   rows.push(["set", token]);
   if (send !== null) rows.push(["send", send]);
   return rows;
 }
 
-/** Post one approval per eligible item, in order: their links, or what was posted before one failed. */
+/** Post one answer per eligible item, in order: their links, or what was posted before one failed. */
 async function postAll(
   repo: string,
   pr: number,
@@ -196,32 +243,43 @@ async function postAll(
   return ok(links.join("\n"));
 }
 
-/** The plan of approving every eligible item, or why it is not sent. */
+/** The plan for answering every eligible item, or why it is not sent. */
 export async function planAnswerAll(
   ctx: AskContext,
-  decisionSet: string | undefined,
+  request: AllAnswers,
   sender: Sender,
 ): Promise<Planned> {
   const { login, writesAs, dryRun } = sender;
   const read = await readParks(ctx);
   if (!read.ok) return read;
   const { pr, doc, ledger, found } = read.value;
-  const { eligible, leftOut } = sortItems(ledger.parked, found, login);
+  const sorted = sortItems(ledger.parked, found, login, request);
+  if (!sorted.ok) return sorted;
+  const { eligible, leftOut } = sorted.value;
   if (eligible.length === 0)
     return refused(
-      `no parked item of pull request ${pr} can be approved with --all${
+      `no parked item of pull request ${pr} can be answered with --all${
         leftOut.length === 0 ? "; it has none" : `: ${leftOut.join("; ")}`
       }`,
     );
   const token = decisionSetToken(
     eligible.map((e) => ({ key: e.item.key, digest: e.digest })),
+    request,
   );
-  const fault = setFault(token, decisionSet, dryRun);
+  const fault = setFault(token, request.decisionSet, dryRun);
   if (fault !== null) return refused(fault);
   const lines = eligible.map(
     (e) => `"${answerLine(e.item.key, e.resolved.text)}"`,
   );
   const one = eligible.length === 1;
+  const approve = request.form.kind === "approve";
+  const key = request.key === undefined ? "" : ` ${shellWord(request.key)}`;
+  const form =
+    request.form.kind === "approve"
+      ? "--approve"
+      : `--choose ${shellWord(request.form.option)}`;
+  const note =
+    request.note === undefined ? "" : ` --note ${shellWord(request.note)}`;
   const earlier = eligible.flatMap((e) =>
     answersTo(found, e.item.key).map((a) =>
       earlierAnswer(a, `your answer to ${e.item.key}`),
@@ -238,14 +296,15 @@ export async function planAnswerAll(
     reader: ANSWER_READER,
     tick: TICK,
     undo: "none once the re-arm has read them; until then, delete a comment, or answer that item again by its key: your latest answer is the one that counts",
-    notice: `${READABLE_NOTICE}; each approves the option the item's decision recommends, as your verdict on it${earlier.length > 0 ? "; an item with an earlier answer of yours shown above has it replaced, with any note it carried" : ""}`,
+    notice: `${READABLE_NOTICE}; ${approve ? "each approves the option the item's decision recommends" : "each records your choice for the shared decision"} as your verdict on it${earlier.length > 0 ? "; an item with an earlier answer of yours shown above has it replaced, with any note it carried" : ""}`,
     detail: allDetail(
       eligible,
       leftOut,
       token,
       dryRun
-        ? `jig send ${ctx.name} answer --all --approve --decision-set ${token}${asFlag(sender)}`
+        ? `jig send ${ctx.name} answer${key} --all ${form}${note} --decision-set ${token}${asFlag(sender)}`
         : null,
+      request,
     ),
     write: () => postAll(ctx.address.repo, pr, doc.url, eligible, login),
   });

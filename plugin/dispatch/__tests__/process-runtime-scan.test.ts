@@ -146,3 +146,96 @@ it.skipIf(process.platform === "win32")(
     expect(killed.status).toBe(-1);
   },
 );
+
+it.skipIf(process.platform === "win32")(
+  "sessionsOnce shares one host process and cwd scan across multiple repositories",
+  () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-process-once-"));
+    try {
+      const home = join(root, "home");
+      mkdirSync(home, { recursive: true });
+      const repoA = join(root, "repo-a");
+      const repoB = join(root, "repo-b");
+      for (const repo of [repoA, repoB]) {
+        mkdirSync(repo, { recursive: true });
+        for (const args of [
+          ["init", "-q", "-b", "main"],
+          ["commit", "-q", "--allow-empty", "-m", "init"],
+        ]) {
+          const out = Bun.spawnSync(
+            [
+              "git",
+              "-c",
+              "user.name=Fixture",
+              "-c",
+              "user.email=fixture@example.invalid",
+              "-C",
+              repo,
+              ...args,
+            ],
+            { env: { ...process.env, HOME: home } },
+          );
+          expectSpawnExit(out, 0);
+        }
+      }
+      const fixture = join(root, "run.ts");
+      writeFileSync(
+        fixture,
+        `
+import { processRuntime } from ${JSON.stringify(resolve("plugin/dispatch/lib/runtime/process.ts"))};
+const calls: string[][] = [];
+const runtime = processRuntime(
+  { runtimeTimeoutMs: 8_000, workspaceTimeoutMs: 8_000 },
+  async (argv) => {
+    calls.push(argv);
+    return { status: 0, stdout: "/proc/1\\t/\\n", stderr: "" };
+  },
+);
+const readOnce = runtime.sessionsOnce?.();
+if (readOnce === undefined) throw new Error("sessionsOnce missing");
+const aborted = new AbortController();
+aborted.abort();
+const cancelled = await readOnce(
+  { path: ${JSON.stringify(repoA)}, slug: "example-org/repo-a", defaultBranch: "main" },
+  { keys: null, branchPattern: "", pullRequests: [] },
+  aborted.signal,
+);
+const [a, b] = await Promise.all([
+  readOnce(
+    { path: ${JSON.stringify(repoA)}, slug: "example-org/repo-a", defaultBranch: "main" },
+    { keys: null, branchPattern: "", pullRequests: [] },
+  ),
+  readOnce(
+    { path: ${JSON.stringify(repoB)}, slug: "example-org/repo-b", defaultBranch: "main" },
+    { keys: null, branchPattern: "", pullRequests: [] },
+  ),
+]);
+console.log(JSON.stringify({
+  cancelledOk: cancelled.ok,
+  aOk: a.ok,
+  bOk: b.ok,
+  aCount: a.ok ? a.workspaces.length : 0,
+  bCount: b.ok ? b.workspaces.length : 0,
+  scanCalls: calls.filter((c) => c.length === 3).length,
+}));
+`,
+      );
+      const child = Bun.spawnSync([process.execPath, fixture], {
+        cwd: root,
+        env: { ...process.env, HOME: home },
+      });
+      expectSpawnExit(child, 0);
+      expect(JSON.parse(child.stdout.toString().trim())).toEqual({
+        cancelledOk: false,
+        aOk: true,
+        bOk: true,
+        aCount: 1,
+        bCount: 1,
+        scanCalls: 1,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  90_000,
+);

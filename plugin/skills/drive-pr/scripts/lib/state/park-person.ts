@@ -9,7 +9,7 @@ import {
 } from "../change-areas-catalog.ts";
 import { ghCall, ghRepoEnv } from "../proc.ts";
 import { isPerson } from "./park-frame.ts";
-import { ExitError } from "../cli.ts";
+import { ExitError, printCliErr } from "../cli.ts";
 import { optionalOverlayString } from "../overlay.ts";
 
 function login(value: unknown, field: string): string {
@@ -70,17 +70,17 @@ async function threadAnchor(key: string): Promise<string | null> {
       const anchor =
         typeof doc?.data?.node?.path === "string" ? doc.data.node.path : null;
       if (anchor === null)
-        console.error(
+        printCliErr(
           `park: thread ${key} returned no path; using recipient fallback`,
         );
       return anchor;
     } catch (error) {
-      console.error(
+      printCliErr(
         `park: cannot parse thread ${key}'s anchor; using recipient fallback: ${String(error)}`,
       );
     }
   } else
-    console.error(
+    printCliErr(
       `park: cannot read thread ${key}'s anchor; using recipient fallback (exit ${result.code}): ${result.stderr}`,
     );
   return null;
@@ -101,7 +101,7 @@ export async function resolveParkPerson(
     if (catalogPath !== undefined)
       catalog = loadCatalogFile(resolve(consumerRoot(), catalogPath));
   } catch (error) {
-    console.error(
+    printCliErr(
       `park: cannot read change-area catalog; using recipient fallback: ${String(error)}`,
     );
   }

@@ -33,6 +33,7 @@ import {
   createConditionalCache,
   ghCacheDir,
 } from "../gh-conditional.ts";
+import { ghRepoEnvFor } from "../gh-repo-env.ts";
 import { ghCall, git } from "../proc.ts";
 import { failedBy } from "../outbound/failure.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
@@ -135,6 +136,7 @@ async function readPage(
     `repos/${target.repo}/${target.resource}/${target.number}/comments?per_page=${PER_PAGE}&page=${page}`,
     {
       repository: target.repo,
+      ...(target.repo.includes("{") ? {} : { env: ghRepoEnvFor(target.repo) }),
       ...(left === null ? {} : { timeoutSec: left }),
     },
   );

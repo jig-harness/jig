@@ -36,6 +36,7 @@ import {
   ACTIVE_INTERVAL_MS,
   ACTIVE_REPORT_MS,
   refreshWorld,
+  walkFinished,
   type WorldJobPorts,
 } from "./world-refresh.ts";
 
@@ -48,7 +49,9 @@ const CHUNK_SIZE = 50;
 // that and the time to release the read lease and save the checkpoint.
 const READ_MS = 20_000;
 const SETTLE_MS = 3_000;
-const POLL_MS = 2_000;
+/** Safety-net idle cadence matching the M11 1-minute heartbeat; active chunks wake immediately via `wakeAfter`. */
+const IDLE_POLL_MS = 60_000;
+const CHUNK_RESUME_MS = 2_000;
 
 export async function scheduleWorldJobs(
   ports: Pick<HubPorts, "scheduling">,
@@ -58,7 +61,7 @@ export async function scheduleWorldJobs(
   for (const job of [ACTIVE_JOB, SWEEP_JOB, MARKED_JOB]) {
     if (!names.includes(job)) continue;
     const scheduled = await ports.scheduling.schedule(context, job, {
-      everyMs: POLL_MS,
+      everyMs: IDLE_POLL_MS,
     });
     if (!scheduled.ok) return scheduled;
   }
@@ -381,6 +384,7 @@ export function reconciliationHandler(
         : CHUNK_MS;
     let steps = 0;
     let stale = false;
+    let yielded = false;
     const ran = await runJob<Progress, string>(
       ports,
       {
@@ -395,6 +399,7 @@ export function reconciliationHandler(
           return startWalk(ports, unit, options);
         if (ports.clock.now() >= progress.startedAt + limit) {
           stale = true;
+          walkFinished(ports, unit, run.job, progress.startedAt);
           return finish(progress.startedAt);
         }
         const moved =
@@ -406,16 +411,21 @@ export function reconciliationHandler(
         if (!moved.ok) return moved;
         if (moved.value.done) {
           stale ||= progress.missed;
+          walkFinished(ports, unit, run.job, progress.startedAt);
           return moved;
         }
         steps += 1;
+        const shouldYield = moved.value.yield === true || steps >= CHUNK_SIZE;
+        if (shouldYield) yielded = true;
         return ok({
           ...moved.value,
-          yield: moved.value.yield === true || steps >= CHUNK_SIZE,
+          yield: shouldYield,
         });
       },
     );
     if (!ran.ok) return ran;
+    if (yielded)
+      void ports.scheduling?.wakeAfter?.(context, run.job, CHUNK_RESUME_MS);
     if (stale) return failed("stale", `${run.job} left targets unconfirmed`);
     return ok(undefined);
   };

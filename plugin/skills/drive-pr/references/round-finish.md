@@ -1,5 +1,15 @@
 # Round-finish mechanics — what `finish-round.ts` sequences, and why each step is there
 
+## Contents
+
+- [0. The pre-push refusals](#0-the-pre-push-refusals)
+- [1. The push](#1-the-push)
+- [2. The stamp](#2-the-stamp)
+- [3. The head-sync wait](#3-the-head-sync-wait)
+- [4. The held batch](#4-the-held-batch)
+- [Concurrency: who may drive, and who may finish a hold](#concurrency-who-may-drive-and-who-may-finish-a-hold)
+- [Draining a `kind: finding`](#draining-a-kind-finding)
+
 `SKILL.md` § 6 is one command. This is the record of what that command does,
 what every check inside it proves, and the failure each one closes.
 You do not need it to run a clean round; you need it when a refusal names
@@ -107,8 +117,7 @@ The guard (`checkUntriagedThreads` in `finish-round.ts`) refuses only when
   too, not "no record at all". The narrowest case is checked via `currentReplyOutcome`, which
   requires the qualifying reply to be the thread's own literal *latest*
   comment. `currentReplyOutcome` shares its primitives with `triage-thread.ts`
-  (`TRUSTED_ASSOCIATIONS` +
-  `qualifyingOutcome`) but is deliberately *stricter* than it: `triage-
+  (verified GitHub author permission and `qualifyingOutcome`) but is deliberately *stricter* than it: `triage-
   thread.ts`'s own "last qualifying reply" scan walks backward and accepts
   the first trusted qualifying reply it finds anywhere in the thread's
   history, which is right for *its* purpose (deciding what outcome a

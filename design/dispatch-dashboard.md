@@ -935,7 +935,11 @@ own machine only.
   acceptance time and epoch fence, all bound to the exact repository, occurrence
   and settlement facts; the hub checks the applicable authority record and
   persists that exact accepted settlement and fence in the same transaction,
-  serialized with handoff. An epoch mismatch rejects the report without
+  serialized with handoff. Acceptance rejects a report whose observation time
+  is ahead of the hub's monotonic acceptance clock or whose coverage revision
+  exceeds the current coverage revision, and handoff never moves an epoch's
+  closing clock backward, so delayed replay of every accepted settlement stays
+  valid across later handoffs. An epoch mismatch rejects the report without
   replacing an existing accepted settlement; the fold verifies both bindings
   against the authority record before it settles anything. With no hub, the local source authority
   records and verifies the same evidence; the hub fence applies only to
@@ -1432,7 +1436,11 @@ own figures say when it is slow:
   dashboard imports an open that migrates.
 - **An isolated host stays supported.** A dashboard run as a service user with no
   network and a copy of the database shows the views from the line alone,
-  and threads as not read.
+  and threads as not read. That copy is the dashboard's snapshot
+  (`jig dispatch dashboard --snapshot`), holding the rows of the tables the
+  page reads and of the two an opener checks, and the dashboard reads it in place, read-only, so its
+  memory does not grow with the database. It is written owner-only, and the
+  deployment grants its dashboard's user access to it on the file.
 - **The Orca plugin installs from released copies**: on laptops from a
   Jig-owned Orca catalog of pinned releases, which Orca keeps current (Orca
   has no command-line install verb); on a host as an immutable folder per

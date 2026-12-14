@@ -3,6 +3,7 @@ import {
   channelNameFault,
   type NotificationChannel,
 } from "../../../chat/channel.ts";
+import type { ActionBook } from "../failures.ts";
 import type { RepoReport } from "../types.ts";
 import type { ApplyState } from "./launch.ts";
 import type { Cause } from "./notify.ts";
@@ -84,6 +85,8 @@ export function isLasting(c: Cause): boolean {
   return (
     c.cause === "drifting" ||
     c.cause === "ready" ||
+    // Once for each account and reset: its key names the window it is about, and `retireSharedAccountNotices` releases it.
+    c.cause === "shared-account-quota" ||
     (c.cause === "stopped-unknown" && c.evidence.noCause === true) ||
     typeof c.evidence.failedRearm === "string" ||
     typeof c.evidence.reviewerFailureHead === "string" ||
@@ -103,5 +106,24 @@ export function readWholeRepo(report: RepoReport): boolean {
     (report.withheld ?? []).length === 0 &&
     // A converged pull request whose place the board read could not tell may hold a cause not yet seen.
     (report.board?.pending ?? []).length === 0
+  );
+}
+
+/** Whether a cause is sent even by the tick that starts a channel: it cannot wait to appear again. */
+export function isUrgent(c: Cause): boolean {
+  return c.evidence.urgent === true;
+}
+
+/** Whether a cause is not about an action whose failure row this tick's act phase has cleared. */
+export function failureStands(
+  book: ActionBook | null | undefined,
+  c: Cause,
+): boolean {
+  const row = c.evidence.row;
+  return (
+    book == null ||
+    c.cause !== "action-failing" ||
+    typeof row !== "string" ||
+    book.standing(row)
   );
 }

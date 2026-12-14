@@ -26,6 +26,7 @@
  * credential's run refused it wakes nothing, as with a run that starts too
  * soon after the last for the floor under its interval.
  */
+import { formatJson } from "../shared/json-out.ts";
 import { ExitError } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
@@ -37,6 +38,7 @@ import { setProbeShare } from "../shared/outbound/probe-share.ts";
 import type { WaitEnd } from "../shared/wake.ts";
 import { probe, type ProbeDeps, type ProbeReport } from "./lib/change-probe.ts";
 import { githubProbeForge } from "./lib/change-probe-github.ts";
+import { useFallbackCountsFor } from "./lib/hub-budget-counts.ts";
 import {
   type JiraProbeReport,
   liveJiraProbe,
@@ -65,14 +67,12 @@ import { failureText } from "./lib/text.ts";
 import { requestTickHere, wakeTickHere } from "./lib/wake-tick.ts";
 import { trackerConfigOf } from "./lib/section.ts";
 import { openTracker } from "../skills/do-item/scripts/lib/tracker/index.ts";
+import type { PROBE_COMMAND_SERVICES } from "./lib/command-constants.ts";
 
 /** The name the forge probe's wakes carry, which each tick it wakes records as what started it. */
 const PROBE_REQUESTER = "probe:forge";
 /** The name the Linear probe's wakes carry. */
 const LINEAR_REQUESTER = "probe:linear";
-
-/** The services `--service` names, the forge's first: the default. */
-export const PROBE_COMMAND_SERVICES = ["forge", "linear"] as const;
 
 /** Exit when the forge did not read and nothing was woken. */
 const PROBE_UNREAD_EXIT = 1;
@@ -360,9 +360,7 @@ async function linearProbeMain(
     wake: (path, reason) => wakeHere(path, reason, LINEAR_REQUESTER),
     ...deps,
   });
-  console.log(
-    options.json ? JSON.stringify(report, null, 2) : formatLinear(report),
-  );
+  console.log(options.json ? formatJson(report) : formatLinear(report));
   if (report.unkept !== undefined) return PROBE_UNKEPT_EXIT;
   const unanswered = report.scopes.some(
     (s) => s.status === "unread" || s.status === "unresolved",
@@ -422,9 +420,7 @@ function printProbe(
 ): void {
   if (forge === null && jira === null) return;
   if (json) {
-    console.log(
-      JSON.stringify(jira === null ? forge : { ...forge, jira }, null, 2),
-    );
+    console.log(formatJson(jira === null ? forge : { ...forge, jira }));
     return;
   }
   if (forge !== null) console.log(formatProbe(forge));
@@ -478,9 +474,7 @@ async function hubProbeMain(
     );
     return null;
   }
-  console.log(
-    options.json ? JSON.stringify(report, null, 2) : formatHubProbe(report),
-  );
+  console.log(options.json ? formatJson(report) : formatHubProbe(report));
   return report.status === "probed" && report.unkept !== undefined
     ? PROBE_UNKEPT_EXIT
     : 0;
@@ -527,6 +521,7 @@ export async function probeMain(
   // The probe's requests are the dispatcher's, as the tick's are, and the probes'.
   setDispatcherShare(machine.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
   setProbeShare(machine.probeShare ?? null);
+  useFallbackCountsFor(machine);
   const hubExit = await hubProbeMain(options, machine, hubDeps);
   if (hubExit !== null) return hubExit;
   const jira = () =>
@@ -536,9 +531,7 @@ export async function probeMain(
     });
   if (options.jira === true) {
     const report = await jira();
-    console.log(
-      options.json ? JSON.stringify(report, null, 2) : formatJira(report),
-    );
+    console.log(options.json ? formatJson(report) : formatJira(report));
     return jiraProbeExit(report);
   }
   if (options.service === "linear")

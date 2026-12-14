@@ -133,7 +133,7 @@
  *   7  the posting reviewer's check-run did not pass
  *   8  HITL-parked — everything left awaits a human decision; never wakes
  *      itself up. A re-arm unparks the items once EVERY one is answered by an
- *      owner, member or collaborator, and hands the answers to round one
+ *      verified repository writer or signed-in user, and hands the answers to round one
  *   9  the PR conflicts with its base AND has nothing left to work — the base
  *      has to be merged in first. A conflict with live findings is a normal
  *      ROUND_READY instead; only the no-work case is terminal

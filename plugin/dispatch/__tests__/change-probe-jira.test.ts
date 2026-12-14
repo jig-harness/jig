@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { setFallbackCounts } from "../../shared/outbound/fallback-share.ts";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -288,6 +289,24 @@ describe("the Jira change probe", () => {
         (await probeJira(machine, true, deps)).scopes[0]?.hourlyAllowance,
       ).toBe(120);
       expect(calls).toHaveLength(2);
+    });
+  });
+
+  it("paces itself by the divided share while the host reads for itself", async () => {
+    await fixture(async (dir) => {
+      const { deps, clock } = fake(dir);
+      await probeJira(machine, true, deps);
+      deps.allowance = () => 120;
+      clock.now += MINUTE;
+      setFallbackCounts({ tracker: 2 });
+      try {
+        expect(await probeJira(machine, true, deps)).toMatchObject({
+          status: "waiting",
+          floorSeconds: 1200,
+        });
+      } finally {
+        setFallbackCounts(null);
+      }
     });
   });
 

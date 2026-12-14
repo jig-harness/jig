@@ -1,6 +1,8 @@
 import { FollowupBadge } from "./followups.tsx";
 import { runningFollowup } from "./followup-view.ts";
-import { ItemTitle } from "./pr.tsx";
+import { hostLabel, HostStamp } from "./host-stamp.tsx";
+import { HubHealthPanel } from "./hub-health.tsx";
+import { ItemTitle, RepoIcon } from "./pr.tsx";
 import { LinkedDetail, WorkLead } from "./work.tsx";
 /**
  * What is running: accounts and sessions as one surface. Each account is a row
@@ -49,6 +51,7 @@ function Slot({ slot }: { slot: SlotView }) {
               links={slot.links}
             />
             <StageHint stage={slot.stage} />
+            <HostStamp host={slot.host} />
             <FollowupBadge
               label={
                 slot.stage === "followup" ? runningFollowup(slot.kind) : null
@@ -88,9 +91,23 @@ export function RepoRows({
     <dl className="kv">
       {repos.map((r) => {
         const row = repoRow(r, clock);
+        const host = hostLabel(r);
         return (
-          <div key={r.path} style={{ display: "contents" }}>
-            <dt className="m">{row.slug}</dt>
+          <div key={`${host ?? ""}:${r.path}`} style={{ display: "contents" }}>
+            <dt className="m">
+              <RepoIcon
+                repo={r.slug ?? r.lastSlug}
+                icon={r.icon ?? null}
+                size={15}
+              />
+              {row.slug}
+              {host === null ? null : (
+                <>
+                  {" "}
+                  <HostStamp host={host} />
+                </>
+              )}
+            </dt>
             <dd>
               {row.note}
               {row.kept === null ? null : (
@@ -99,6 +116,12 @@ export function RepoRows({
                   <span className="sm">{row.kept}</span>
                 </div>
               )}
+              {row.shadow.map((verdict) => (
+                <div key={verdict} className="shadowMerge">
+                  <span className="chip">shadow merge</span>{" "}
+                  <span className="sm">{verdict}</span>
+                </div>
+              ))}
             </dd>
           </div>
         );
@@ -135,6 +158,7 @@ export function LinePanel({
           </span>
         )}
       </div>
+      <HubHealthPanel line={line} clock={clock} />
       <LoadGauge line={line} />
       <LoadSources line={line} local={local} nowMs={clock.nowMs} />
       <div className="terms sm mut">
@@ -181,6 +205,9 @@ export function LinePanel({
                 {account.stagesText === null ? null : (
                   <div className="m sm">{account.stagesText}</div>
                 )}
+                {account.tiersText === null ? null : (
+                  <div className="m sm">{account.tiersText}</div>
+                )}
                 {account.wall === null ? null : (
                   <div className="wallLine m">{account.wall}</div>
                 )}
@@ -197,6 +224,23 @@ export function LinePanel({
               </div>
             );
           })}
+        </GutterFold>
+      )}
+      {line === null ||
+      line.accounts.length > 0 ||
+      slots.length === 0 ? null : (
+        <GutterFold
+          className="acctList"
+          label="Active sessions across hosts"
+          defaultOpen
+          keepMounted
+          head={<h3 className="sm">Sessions · {slots.length}</h3>}
+        >
+          <div className="slots">
+            {slots.map((slot) => (
+              <Slot slot={slot} key={`${slot.host ?? ""}:${slot.record}`} />
+            ))}
+          </div>
         </GutterFold>
       )}
       {line === null || line.repos.length === 0 ? null : (

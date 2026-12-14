@@ -2,6 +2,9 @@
 name: github-actions
 description: "Review GitHub Actions workflow changes for security, correctness, performance and fit with the repository's CI architecture; use it when a change touches .github/workflows or .github/actions."
 context: fork
+paths:
+  - ".github/workflows/**"
+  - ".github/actions/**"
 ---
 
 # GitHub Actions workflow reviewer

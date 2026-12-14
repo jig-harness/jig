@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
+import { withRunScope } from "./cli.ts";
 import { errnoCode, swallow } from "./errors.ts";
 import { GITHUB, type GhRun, ghRunFailure } from "./outbound/github.ts";
 import { guarded } from "./outbound/hold.ts";
@@ -24,6 +25,7 @@ import {
 } from "./outbound/github-budget.ts";
 import { setDiscoveryRunner } from "./outbound/github-owner.ts";
 import { drivePages, pagePlan } from "./outbound/gh-paginate.ts";
+import { withDirectGhFetch } from "./outbound/gh-direct-fetch.ts";
 import { ghRunScope } from "./outbound/github-scope.ts";
 import { type OutboundFailure, outboundFailure } from "./outbound/failure.ts";
 import { currentIso, currentMs, isoFromMs, parseMs } from "./time.ts";
@@ -472,9 +474,10 @@ export function traceRunner<
   fn: (argv: string[], opts: O) => Promise<T>,
   defaults: O,
 ): (argv: string[], opts?: O) => Promise<T> {
+  const scoped = withRunScope(fn);
   return (argv, opts = defaults) =>
     traceCommand("run", argv[0] ?? "", opts.timeoutSec, async () => {
-      const result = await fn(argv, opts);
+      const result = await scoped(argv, opts);
       if (
         process.env.JIG_FORGE_CALL_COUNT_FILE &&
         result.stderr?.includes(FORGE_ACCOUNTING_UNAVAILABLE)
@@ -504,11 +507,15 @@ export function traceGhRunner<
   timeout: () => number,
   defaults: O,
   refuse: (failure: OutboundFailure) => T,
+  directFetch = false,
 ): (args: string[], opts?: O) => Promise<T> {
-  const through =
-    (held: boolean) =>
-    (args: string[], opts: O = defaults) =>
-      traceGhCall(args, opts, timeout(), run, refuse, held);
+  const send = directFetch ? withDirectGhFetch(run) : run;
+  const through = (held: boolean) => {
+    const scoped = withRunScope<T, O>((args, opts) =>
+      traceGhCall(args, opts, timeout(), send, refuse, held),
+    );
+    return (args: string[], opts: O = defaults) => scoped(args, opts);
+  };
   const runner = through(true);
   unheldForms.set(runner, through(false));
   // Discovery runs inside the request that needs the owner, which may be

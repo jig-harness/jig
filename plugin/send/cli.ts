@@ -32,21 +32,9 @@
  * `answer` verb's alone (`lib/answer-request.ts`).
  */
 import { ExitError, shellQuote } from "../shared/cli.ts";
-import { pickupConditionOptions } from "../shared/pickup-condition-options.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import { formatAddress, parseAddress } from "../shared/address.ts";
 import { launchOf, LAUNCH_VARIABLE } from "../shared/launched-session.ts";
-import {
-  argument,
-  command,
-  type InferValue,
-  message,
-  multiple,
-  object,
-  option,
-  optional,
-  string,
-} from "../shared/vendor/optique.mjs";
 import {
   contextFor,
   type ResolvedAddress,
@@ -55,8 +43,14 @@ import {
 import { readLogin } from "../ask/lib/forge.ts";
 import { machineFile } from "../ask/lib/local.ts";
 import { reading } from "../ask/lib/reading.ts";
+import { parseMs } from "../shared/time.ts";
+import { type SendArguments, sendCommand } from "./command.ts";
 import { planAnswerRequest } from "./lib/answer.ts";
-import { planAccountRequest } from "./lib/account.ts";
+import {
+  planAccountQuotaFailure,
+  planAccountRequest,
+  type QuotaFailureInput,
+} from "./lib/account.ts";
 import { openTrackerHere, planTrackerAnswer } from "./lib/answer-tracker.ts";
 import { planAssign } from "./lib/assign.ts";
 import { planPickupHold } from "./lib/pickup-hold.ts";
@@ -86,63 +80,10 @@ import {
   type Request,
 } from "./lib/verbs.ts";
 
+export { type SendArguments, sendCommand };
+
 /** How `send` exits: sent, refused or failed, a usage error. */
 const SEND_EXIT = { SENT: 0, REFUSED: 1, USAGE: 2 } as const;
-
-export const sendCommand = command(
-  "send",
-  object({
-    words: multiple(
-      argument(string({ metavar: "WORD" }), {
-        description: message`The address (station@owner/name#key, or the address and its key as two words: drive@jig 456; a steward address names its repository alone: steward@owner/name; a local provider account uses account@host#name), then the verb and its arguments. The verbs: assign (pickup); drive, rearm, answer <key> <text>, answer --all --approve, pause, resume <hold-push|pause|stop>, stop, hold-push (drive); answer <key> --approve|--choose <option> (drive, followup, pickup); hold, release (drive, followup, pickup); start (steward); retest, clear (account).`,
-      }),
-    ),
-    approve: option("--approve", {
-      description: message`answer: choose the option the parked decision recommends.`,
-    }),
-    choose: optional(
-      option("--choose", string({ metavar: "OPTION" }), {
-        description: message`answer: choose the parked decision's option of this name.`,
-      }),
-    ),
-    note: optional(
-      option("--note", string({ metavar: "TEXT" }), {
-        description: message`answer: add one line beside --approve or --choose that narrows the option or sets a condition on it.`,
-      }),
-    ),
-    all: option("--all", {
-      description: message`answer: with --approve, approve every open item whose class the acts table lists as Decide, one comment per item.`,
-    }),
-    decision: optional(
-      option("--decision", string({ metavar: "DIGEST" }), {
-        description: message`answer: the digest of the framing you read, as the dry run printed it; the send refuses when the park's digest is another.`,
-      }),
-    ),
-    decisionSet: optional(
-      option("--decision-set", string({ metavar: "TOKEN" }), {
-        description: message`answer --all: the set token the dry run printed; the send refuses when the eligible items or their digests changed.`,
-      }),
-    ),
-    ...pickupConditionOptions({
-      merged: message`pickup hold: release the hold when this repository's pull request merges.`,
-      closed: message`pickup hold: release the hold when another item on the configured tracker closes.`,
-    }),
-    dryRun: option("--dry-run", {
-      description: message`Print what the send would write, and write nothing.`,
-    }),
-    as: optional(
-      option("--as", string({ metavar: "LOGIN" }), {
-        description: message`Refuse unless this machine writes as LOGIN: the forge login, the tracker user for item commands, or the local user for an account command.`,
-      }),
-    ),
-  }),
-  {
-    brief: message`Tell a station of the line what to do: write the one record its reader acts on.`,
-    description: message`Checks the request against the station's records first, as jig ask reads them, prints the repository, the login it writes as, the record and its reader, then writes the record: a tracker assignment, a dispatch label, an answer comment, a directive in a drive's mailbox on this machine, or a request for a steward pass on the dispatcher host that owns the repository.`,
-  },
-);
-
-export type SendArguments = InferValue<typeof sendCommand>;
 
 function usage(reason: string): never {
   throw new ExitError(SEND_EXIT.USAGE, shown(`jig send: ${reason}`));
@@ -225,6 +166,17 @@ async function planAssignHere(
     : planAssign(ctx, resolved.checkout, as);
 }
 
+/** Whether `request` is a local account request handled directly without forge resolution. */
+function isAccountRequest(
+  request: Request,
+): request is Extract<Request, { verb: "retest" | "clear" | "quota-failure" }> {
+  return (
+    request.verb === "retest" ||
+    request.verb === "clear" ||
+    request.verb === "quota-failure"
+  );
+}
+
 /** The plan of `request` to the resolved address, or why it is refused. */
 async function planFor(
   resolved: ResolvedAddress,
@@ -234,6 +186,8 @@ async function planFor(
   dryRun: boolean,
   condition?: PickupCondition,
 ): Promise<Planned> {
+  if (isAccountRequest(request))
+    return refused("account requests use a local host address");
   const r = reading();
   if (request.verb === "assign") return planAssignHere(resolved, as);
   const held = planPickupHoldHere(resolved, request, as, condition);
@@ -243,14 +197,15 @@ async function planFor(
     if ("plan" in first) return first.plan;
     resolved = first.resolved;
   }
-  const login = writerLogin(await readLogin(r), as, "the forge");
+  const login = writerLogin(
+    await readLogin(r, resolved.address.repo),
+    as,
+    "the forge",
+  );
   if (!login.ok) return login;
   const ctx = contextFor(resolved, r, login.value);
   const writesAs = `${login.value}, the login the forge client here is signed in as`;
   switch (request.verb) {
-    case "retest":
-    case "clear":
-      return refused("account requests use a local host address");
     case "drive":
     case "rearm":
     case "withdraw-rearm":
@@ -348,6 +303,59 @@ function pickupConditionOf(
   return { kind: "pr-merged", pr };
 }
 
+function singleLineOrUsage(
+  raw: string | undefined,
+  required: boolean,
+  errorText: string,
+): string | null {
+  const trimmed = raw?.trim() ?? "";
+  if (trimmed === "") {
+    if (required) usage(errorText);
+    return null;
+  }
+  if (/\p{Cc}/u.test(trimmed)) usage(errorText);
+  return trimmed;
+}
+
+function parseOptionalResetAt(raw: string | undefined): string | null {
+  if (raw === undefined) return null;
+  if (!Number.isFinite(parseMs(raw)))
+    usage(`--reset-at must be an ISO timestamp (got ${JSON.stringify(raw)})`);
+  return raw;
+}
+
+/** Validate `--consumer`, `--window`, `--reset-at` and `--reason` for `account quota-failure`. */
+function quotaFailureInputOf(
+  args: Pick<SendArguments, "consumer" | "window" | "resetAt" | "reason">,
+  request: Request,
+): QuotaFailureInput | undefined {
+  const anySet = [args.consumer, args.window, args.resetAt, args.reason].some(
+    (v) => v !== undefined,
+  );
+  if (request.verb !== "quota-failure") {
+    if (anySet)
+      usage(
+        "only account quota-failure takes --consumer, --window, --reset-at or --reason",
+      );
+    return undefined;
+  }
+  const consumer = singleLineOrUsage(
+    args.consumer,
+    true,
+    "quota-failure requires --consumer <name> (single-line non-empty)",
+  ) as string;
+  const window = singleLineOrUsage(
+    args.window,
+    false,
+    "--window must be a single line",
+  );
+  const resetAt = parseOptionalResetAt(args.resetAt);
+  const reason = (
+    args.reason?.trim() || "outside consumer reported quota failure"
+  ).replace(/[\r\n]+/g, " ");
+  return { consumer, window, resetAt, reason };
+}
+
 export async function sendMain(args: SendArguments): Promise<number> {
   const [text, ...rest] = args.words;
   if (text === undefined)
@@ -366,12 +374,22 @@ export async function sendMain(args: SendArguments): Promise<number> {
     decisionSet: args.decisionSet,
   });
   const condition = pickupConditionOf(args, written.value.station, request);
+  const quotaFailure = quotaFailureInputOf(args, request);
   const refusedHere = standing(request);
   if (refusedHere !== null) return refusal(refusedHere);
   if (request.verb === "retest" || request.verb === "clear") {
     const planned = planAccountRequest(
       written.value.key,
       request.verb,
+      args.as,
+    );
+    if (!planned.ok) return refusal(planned.failure.reason);
+    return sendPlan(planned.value, null, args.dryRun);
+  }
+  if (request.verb === "quota-failure") {
+    const planned = planAccountQuotaFailure(
+      written.value.key,
+      quotaFailure as QuotaFailureInput,
       args.as,
     );
     if (!planned.ok) return refusal(planned.failure.reason);

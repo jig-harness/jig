@@ -65,7 +65,7 @@ import type {
   ReportCause,
   SuggestedNext,
 } from "../../../../../shared/closing-report.ts";
-import { Defect } from "../../../../../shared/errors.ts";
+import { Defect } from "../../../../../shared/outcome.ts";
 
 export type TerminalStateCategory =
   | "state"
@@ -308,7 +308,7 @@ export const TERMINAL_STATES: Readonly<
     terminal: true,
     emittedBy: EVALUATE_EMITTER,
     meaning:
-      "The pull request conflicts with its base and has no other workable finding, or the drive parked itself on structural churn on a conflicting pull request, whose live work then waits for that answer; `drive.ts` ends with it once its conflict-repair passes are spent. Merge the base in, then re-arm.",
+      "The pull request conflicts with its base and has no other workable finding, or the drive parked itself on structural churn on a conflicting pull request, whose live work then waits for that answer; `drive.ts` ends with it once its conflict-repair passes are spent, or at once without a pass when it runs with `--escalate-conflicts`, leaving the merge to a conflict re-drive on another account. Merge the base in, then re-arm.",
     report: {
       stop: "stopped: it conflicts with its base and has nothing left that the drive can work (work held by a park waits for its answer)",
       cause: "needs-person",
@@ -362,7 +362,7 @@ export const TERMINAL_STATES: Readonly<
     terminal: true,
     emittedBy: EVALUATE_EMITTER,
     meaning:
-      "The state could not be read, or a step failed: `drive.ts` also ends with it when a pass fails. A probe stop marked as a read failure keeps the read diagnostic, and the dispatcher re-drives it once per pull-request head. A second such stop on the same head needs a person. A final CI read or tool failure names the failed step in the drive log and the stop record. Dispatch reports it as `read failed` or `tool failed`. An unanswered pass process scan or takeover doctor read also reports `read failed` and waits for a person to re-check it. A failed gate or CI check remains `gates failed`.",
+      "The state could not be read, or a step failed: `drive.ts` also ends with it when a pass fails. A probe stop marked as a read failure keeps the read diagnostic, and the dispatcher re-drives it once per pull-request head. A second such stop on the same head needs a person. A final CI read or tool failure names the failed step in the drive log and the stop record. Dispatch reports it as `read failed` or `tool failed`. An unanswered pass process scan or takeover doctor read also reports `read failed` and waits for a person to re-check it. A takeover claim whose author's repository permission could not be read before a pass stops the drive here too, as a `read failed` stop the dispatcher may re-drive. A failed gate or CI check remains `gates failed`. When a recorded answer to a circuit park keeps the drive stopped, the stop is no failure: the driver's closing report names the park and the answer with cause `needs-person`, and Dispatch reports `stopped by person`.",
     report: {
       stop: "stopped on a failure; the drive's log says what failed",
       cause: "tool-failed",

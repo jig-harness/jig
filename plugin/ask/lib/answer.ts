@@ -71,10 +71,13 @@ export const PERSON_ACTS = [
   "add credit with the provider, then clear the park",
   "inspect the quota spending",
   "inspect Jig state storage",
+  "correct the host-local dispatch settings",
+  "configure an allowed provider account",
   "inspect the failing caller",
   "settle the launch that holds the drive",
   "release the pickup hold",
   "fix the base branch, or acknowledge its commit",
+  "shift the outside consumer or add quota to the shared account",
 ] as const;
 export type PersonAct = (typeof PERSON_ACTS)[number];
 
@@ -112,10 +115,13 @@ const ACT_OF_PERSON: Record<PersonAct, NeedAct> = {
   "add credit with the provider, then clear the park": "Do",
   "inspect the quota spending": "Investigate",
   "inspect Jig state storage": "Investigate",
+  "correct the host-local dispatch settings": "Investigate",
+  "configure an allowed provider account": "Do",
   "inspect the failing caller": "Investigate",
   "settle the launch that holds the drive": "Investigate",
   "release the pickup hold": "Authorize",
   "fix the base branch, or acknowledge its commit": "Investigate",
+  "shift the outside consumer or add quota to the shared account": "Do",
 };
 
 /** What a station waits on: nothing, something that settles by itself, or a person's act. */
@@ -244,6 +250,8 @@ export interface AskAnswer {
   overlap?: import("../../dispatch/lib/dashboard-contract.ts").OverlapReason;
   /** For a pickup whose footprint the newest tick found unknown or from labels alone: its note. */
   footprint?: string;
+  /** For a pull request: what the repository's delegated merge policy, in shadow mode, would have done with it at the newest tick, from this machine's records. `read` is false for a read the shadow failed, as against a verdict. */
+  shadow?: Array<{ detail: string; read: boolean; local: true }>;
   last: Last | null;
   sources: Sources;
   thread?: ThreadEntry[];

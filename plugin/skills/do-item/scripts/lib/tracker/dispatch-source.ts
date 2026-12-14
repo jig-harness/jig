@@ -61,10 +61,26 @@ export interface DispatchRawIssue {
   } | null;
 }
 
+/** Repository issue types and fields supplied from a confirmed hub copy. */
+export interface FacetStoreSeed {
+  readonly types: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  readonly fields: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly dataType: string;
+    readonly options: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+    }>;
+  }>;
+}
+
 /** Native reads shared by dispatch's repositories, with the local interpretation kept separate. */
 export interface DispatchSource {
   /** False when authentication cannot be fingerprinted across processes: no durable issue readings. */
   readonly persistent?: boolean;
+  /** Seed repository issue types and fields from a fresh hub copy so `facetStores({ discovery: false })` spends no query. */
+  seedFacetStores?(stores: FacetStoreSeed): void;
   /**
    * Interpret native links under this repository's relation configuration;
    * `null` when the row does not carry them in full, so they are read on
@@ -107,6 +123,24 @@ export interface DispatchSource {
     identity: string,
     options?: FacetReadOptions,
   ): Promise<DispatchRawIssue[]>;
+  /**
+   * One queue row from a node as `queue` reads it
+   * (`shared/linear-queue-selection.ts`), parsed as `queue` parses its own;
+   * throws on a node that does not read. Where it is present, so are
+   * `teams` and `assignees`, and a copy of the queue held elsewhere (the
+   * hub's) can be taken apart with it.
+   */
+  rawRow?(node: unknown): DispatchRawIssue;
+  /** The ids of every team the credential sees, sorted; throws when they do not read whole. */
+  teams?(options?: FacetReadOptions): Promise<string[]>;
+  /**
+   * The user ids `queue`'s assignee clause matches for `identity`, sorted;
+   * null when more match than one page holds.
+   */
+  assignees?(
+    identity: string,
+    options?: FacetReadOptions,
+  ): Promise<string[] | null>;
   issue(
     key: string,
     options?: FacetReadOptions,

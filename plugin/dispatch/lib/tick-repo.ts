@@ -30,13 +30,15 @@ import {
 import { projectObserved } from "./tick-labels.ts";
 import { lineInputOf } from "./tick-line.ts";
 import { finalParkLedgers } from "./final-park-ledgers.ts";
-import { branchPattern } from "./section.ts";
+import { branchPattern, trackerConfigOf } from "./section.ts";
 import {
   type OpenedRepo,
   observeRepo,
   openRepo,
   type RepoObservation,
 } from "./tick-observe.ts";
+import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
+import { closedReleaseItems, reportedClosedReads } from "./release-closed.ts";
 import { observeReleaseTags } from "./release-gates.ts";
 import { rereadPendingArms } from "./arm-reread.ts";
 import { releaseStationOn } from "./release-handoff.ts";
@@ -48,6 +50,7 @@ import {
   tagPrefixOf,
 } from "./release-needs.ts";
 import { readFailureOf } from "./read-failures.ts";
+import { resolveRepoIcon } from "../../shared/repo-icon.ts";
 import { keptRedBases, redBases } from "./red-base.ts";
 import { baseHeads } from "./sources/base-heads.ts";
 import { planObserved } from "./tick-plan.ts";
@@ -187,7 +190,7 @@ async function observePickupBase(
     return;
   }
   const readHead =
-    context.reads.baseHead?.(repo.slug) ??
+    context.reads.baseHead?.(repo.slug, repo.path) ??
     baseHeads(repo.slug, (read) => context.reads.pool.run(read), bound);
   const head = await timer.time("forge", () => readHead(branch));
   if ("oid" in head) {
@@ -245,7 +248,29 @@ export async function observeOpenedTurn(
   await observeArmsSettled(prepared, observation, context);
   if (releaseStationOn(opened)) {
     const tags = await timer.time("forge", () =>
-      observeReleaseTags(opened.repo, context.nowMs, bound),
+      observeReleaseTags(
+        opened.repo,
+        context.nowMs,
+        bound,
+        context.reads.clone,
+        {
+          tagPrefix: tagPrefixOf(opened.values),
+          closed: reportedClosedReads(
+            closedReleaseItems(
+              () =>
+                tracked.tracker ??
+                opened.tracker ??
+                openTracker(
+                  trackerConfigOf(opened.values, opened.repo.slug),
+                  opened.repo.path,
+                  bound?.signal,
+                ),
+            ),
+            opened.report,
+            opened.repo.slug,
+          ),
+        },
+      ),
     );
     if (!tags.ok) {
       const failure = readFailureOf(tags.failure);
@@ -259,11 +284,13 @@ export async function observeOpenedTurn(
     }
   }
   // Observations belong to the tick even when a later phase fails.
+  const icon = resolveRepoIcon(opened.repo.path, opened.values);
   context.lineInputs.set(path, {
     ...lineInputOf(observation.drives, forge, tracked, sessions, {
       slug: opened.repo.slug,
       branchPattern: branchPattern(opened.values),
     }),
+    ...(icon === undefined ? {} : { icon }),
     finalParks,
   });
   return { turn, opened, observation };

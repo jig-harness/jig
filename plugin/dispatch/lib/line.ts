@@ -74,6 +74,8 @@ export interface RepoLineInput {
   sessions: SessionsReport;
   /** The repository's configured tracker; `null` when its configuration does not read. */
   tracker?: LineRepo["tracker"];
+  /** The repository's visual icon as a bounded base64 `data:` URI; absent when none is found. */
+  icon?: string;
   /** What links its open pull requests to its items; `null` when the tick could not tell. */
   links?: WorkLinks | null;
 }
@@ -125,6 +127,11 @@ export interface LineInput extends LedgerFindings {
   recentTicksMs: number[];
 }
 
+const STEER_NEEDS: ReadonlySet<NeedCause> = new Set([
+  "nudge-unanswered",
+  "no-allowed-provider",
+]);
+
 /** The stage a cause is about. */
 function needStage(cause: NeedCause): LineNeed["stage"] {
   if (
@@ -133,7 +140,7 @@ function needStage(cause: NeedCause): LineNeed["stage"] {
     cause === "release-owed"
   )
     return "followup";
-  if (cause === "nudge-unanswered") return "steer";
+  if (STEER_NEEDS.has(cause)) return "steer";
   if (
     cause === "stalled" ||
     cause === "red-base" ||
@@ -172,6 +179,7 @@ export function isNeed(
     action.cause !== "waiting" &&
     action.cause !== "drifting" &&
     action.cause !== "ready" &&
+    action.cause !== "shared-account-quota" &&
     !isFailureCause(action.cause)
   );
 }
@@ -452,6 +460,10 @@ function needOf(
   previous: LineNeed[],
 ): LineNeed {
   const pr = prNumber(action.target);
+  const item =
+    pr === null && action.cause !== "no-allowed-provider"
+      ? action.target
+      : null;
   const { act, decisions } = needDecisions(view, action, pr);
   const notification = aggregateNotification(
     view.report.notifications.filter((n) => n.key === action.notice?.key),
@@ -467,10 +479,10 @@ function needOf(
     repo: view.slug,
     target: action.target,
     pr,
-    item: pr === null ? action.target : null,
+    item,
     url: view.url(action.target, action.evidence),
     title: view.title(action.target, action.evidence),
-    ...view.linksOf(pr, pr === null ? action.target : null),
+    ...view.linksOf(pr, item),
     workspace: needWorkspace(
       view.report,
       action.target,
@@ -547,6 +559,14 @@ function needsOf(
   ];
 }
 
+function repositoryStartPolicy(
+  priorities: RepoReport["priorities"],
+): Pick<LineRepo, "prioritiesStartPolicy"> {
+  return priorities === undefined || "failed" in priorities
+    ? {}
+    : { prioritiesStartPolicy: priorities.policy };
+}
+
 function repoOf(
   report: RepoReport,
   machine: MachineConfig,
@@ -557,6 +577,8 @@ function repoOf(
     slug: report.slug,
     path: report.path,
     stages: entry?.stages ?? [],
+    ...repositoryStartPolicy(report.priorities),
+    ...(input?.icon === undefined ? {} : { icon: input.icon }),
     ...(input?.tracker === undefined ? {} : { tracker: input.tracker }),
     refused: report.refused,
     ...(report.refused === null || report.refusedStep === undefined
@@ -576,6 +598,12 @@ function repoOf(
         record: r.record,
         source: r.source,
         detail: r.detail,
+        ...(r.shadow === true
+          ? {
+              shadow: true as const,
+              ...(r.pr === undefined ? {} : { pr: r.pr }),
+            }
+          : {}),
       })),
     ...waitingReadFailures(report, input),
     notes: [
@@ -585,7 +613,19 @@ function repoOf(
       ...stewardNote(report.steward),
     ],
     ...boardUnread(report),
+    ...shadowMerges(report),
   };
+}
+
+/** What a delegated merge policy in shadow mode decided this tick; its failed reads stay among the failed reads. */
+function shadowMerges(report: RepoReport): Pick<LineRepo, "shadowMerges"> {
+  const shadow = report.records
+    .filter((r) => r.shadow === true && r.ok)
+    .map((r) => ({
+      detail: r.detail,
+      ...(r.pr === undefined ? {} : { pr: r.pr }),
+    }));
+  return shadow.length === 0 ? {} : { shadowMerges: shadow };
 }
 
 /** Whether the steward started on the judgment backlog this tick, and if not, why. */
@@ -711,6 +751,31 @@ function sessionOf(
   };
 }
 
+function localSettingsNeeds(input: LineInput): LineNeed[] {
+  const reason = input.machine.localProblem;
+  if (reason === undefined) return [];
+  const cause = "dispatch-local-settings";
+  const known = input.previousNeeds?.find((need) => need.cause === cause);
+  return [
+    {
+      cause,
+      act: "Investigate",
+      stage: "steer",
+      repo: "host",
+      target: cause,
+      title: "Host-local dispatch settings are invalid",
+      reason,
+      since: known?.since ?? input.finishedAt,
+      pr: null,
+      item: null,
+      url: null,
+      workspaces: [],
+      decisions: [],
+      notified: null,
+    },
+  ];
+}
+
 export function buildLine(input: LineInput): LineSnapshot {
   const views = input.reports.flatMap((report) =>
     report.slug === null
@@ -742,6 +807,9 @@ export function buildLine(input: LineInput): LineSnapshot {
     ...(input.machine.localSources === undefined
       ? {}
       : { localSources: input.machine.localSources }),
+    ...(input.machine.localValues === undefined
+      ? {}
+      : { localValues: input.machine.localValues }),
     intervalMs: input.machine.intervalMs,
     longestTickMs: Math.max(...recentTicksMs),
     recentTicksMs,
@@ -770,6 +838,7 @@ export function buildLine(input: LineInput): LineSnapshot {
       .filter((s): s is LineSession => s !== null),
     needs: [
       ...outboundNeeds(input, input.previousNeeds ?? [], input.finishedAt),
+      ...localSettingsNeeds(input),
       ...views.flatMap((v) =>
         needsOf(v, input.finishedAt, input.previousNeeds ?? []),
       ),

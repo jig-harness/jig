@@ -1,12 +1,8 @@
 /** Read the original releasing commit of a single tag without planning any other release. */
 import { integrationBranch, remoteRef } from "./branches.ts";
 import { configAtBase, resolve } from "./config.ts";
-import {
-  configuredChecks,
-  fileAt,
-  refuseShallow,
-  releasingCommits,
-} from "./tag.ts";
+import { fileAt } from "./notes-dir.ts";
+import { configuredChecks, refuseShallow, releasingCommits } from "./tag.ts";
 
 export interface ReleasingCommit {
   sha: string;

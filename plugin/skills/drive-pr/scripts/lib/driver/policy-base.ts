@@ -155,6 +155,8 @@ export async function exportPolicyBase(
   const result = await resolvePolicyBase(pr, root);
   const failed = "error" in result;
   process.env[POLICY_BASE_VARIABLE] = failed ? "" : result.commit;
+  if (failed) process.env.DRIVE_PR_POLICY_BASE_UNREADABLE = "1";
+  else delete process.env.DRIVE_PR_POLICY_BASE_UNREADABLE;
   if (!failed && result.bound !== undefined)
     process.env[POLICY_BOUND_VARIABLE] = result.bound;
   else delete process.env[POLICY_BOUND_VARIABLE];

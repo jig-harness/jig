@@ -112,6 +112,7 @@ describe("a multi-commit pull request landed by rebase", () => {
     labels: [],
     files: [],
     commits,
+    closing: [],
   });
 
   test("a squash of several commits keeps its first-parent range", async () => {

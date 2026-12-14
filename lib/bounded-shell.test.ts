@@ -64,6 +64,25 @@ test("an external descendant holding the output is ended, by the command's end o
   expect(await goneWithin(pid, 5_000)).toBe(true);
 }, 20_000);
 
+// A descendant that detaches itself leaves the tree's group: it inherits the
+// output and outlives the command, so the drain is bounded instead of
+// pending.
+test("a descendant that detached itself holds the output no longer than the drain's grace", async () => {
+  const started = Date.now();
+  const result = await runShell(
+    bun(
+      "console.log('kept'); const c = Bun.spawn([process.execPath, '-e', 'setTimeout(() => {}, 15000)'], { stdout: 'inherit', stderr: 'inherit', detached: true }); c.unref(); process.exit(0)",
+    ),
+    { cwd, timeoutSec: 30 },
+  );
+  expect(result).toMatchObject({
+    exitCode: 0,
+    stdout: "kept\n",
+    timedOut: false,
+  });
+  expect(Date.now() - started).toBeLessThan(10_000);
+}, 20_000);
+
 test("output past what is kept is reported as truncated", async () => {
   const long = await runShell(bun("process.stdout.write('x'.repeat(70000))"), {
     cwd,

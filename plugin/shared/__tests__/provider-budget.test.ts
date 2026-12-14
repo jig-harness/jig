@@ -96,6 +96,12 @@ describe("a pass's cost", () => {
         outputTokens: 40_000,
         model: "some-model",
         costUsd: null,
+        tokens: {
+          input: 250_000,
+          cacheWrite: 50_000,
+          cacheRead: 100_000,
+          output: 40_000,
+        },
       },
     });
     if (!usage.ok) return;
@@ -106,6 +112,132 @@ describe("a pass's cost", () => {
     ).toEqual({ costMicros: 1_800_000, source: "priced", estimated: true });
   });
 
+  test("a request with nothing to count it under makes the whole transcript unavailable", () => {
+    const usage = {
+      input_tokens: 1,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: 1,
+    };
+    const read = claudeCode.usage(
+      [
+        { type: "assistant", message: { id: "a", usage } },
+        { type: "assistant", message: { usage } },
+      ]
+        .map((record) => JSON.stringify(record))
+        .join("\n"),
+    );
+    expect(read.ok).toBe(false);
+  });
+
+  test("Codex rollouts carry no running total or model into one another", () => {
+    const total = (input: number) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: input,
+              cached_input_tokens: 0,
+              output_tokens: 0,
+            },
+          },
+        },
+      });
+    const context = JSON.stringify({
+      type: "turn_context",
+      payload: { model: "a" },
+    });
+    expect(
+      codex.usageBySource?.([`${context}\n${total(100)}`, total(200)]),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        usage: {
+          inputTokens: 300,
+          byModel: [
+            { model: "a", inputTokens: 100, outputTokens: 0 },
+            { model: null, inputTokens: 200, outputTokens: 0 },
+          ],
+        },
+        shares: [100, 200],
+      },
+    });
+  });
+
+  test("a model that used no tokens does not name the usage", () => {
+    const context = (model: string) =>
+      JSON.stringify({ type: "turn_context", payload: { model } });
+    const total = (input_tokens: number) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens,
+              cached_input_tokens: 0,
+              output_tokens: 0,
+            },
+          },
+        },
+      });
+    const rollout = [context("a"), total(100), context("b"), total(100)].join(
+      "\n",
+    );
+    for (const read of [
+      codex.usage(rollout),
+      codex.usage([context("a"), total(100), context("b")].join("\n")),
+    ])
+      expect(read).toMatchObject({ ok: true, value: { model: "a" } });
+    expect(
+      codex.usageBySource?.([rollout, `${context("c")}\n${total(0)}`]),
+    ).toMatchObject({ ok: true, value: { usage: { model: "a" } } });
+    // Tokens no turn named stay unnamed.
+    expect(codex.usage(`${total(100)}\n${context("b")}`)).toMatchObject({
+      ok: true,
+      value: { model: null },
+    });
+
+    const request = (id: string, model: string, input_tokens: number) =>
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          id,
+          model,
+          usage: {
+            input_tokens,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            output_tokens: 0,
+          },
+        },
+      });
+    expect(
+      claudeCode.usage(
+        [
+          request("1", "a", 100),
+          request("2", "b", 0),
+          request("3", "b", 0),
+        ].join("\n"),
+      ),
+    ).toMatchObject({ ok: true, value: { model: "a" } });
+  });
+
+  test("a Codex rollout with no total makes its launch's usage unavailable", () => {
+    const whole = fixture("codex-rollout-usage.jsonl");
+    const none = JSON.stringify({ type: "session_meta", payload: {} });
+    expect(codex.usageBySource?.([whole, none]).ok).toBe(false);
+    expect(codex.usageBySource?.([whole, whole])).toMatchObject({
+      ok: true,
+      value: {
+        usage: { inputTokens: 800_000, outputTokens: 80_000 },
+        shares: [440_000, 440_000],
+      },
+    });
+  });
+
   test("a Codex rollout's running total is its usage", () => {
     const usage = codex.usage(fixture("codex-rollout-usage.jsonl"));
     expect(usage).toMatchObject({
@@ -114,8 +246,88 @@ describe("a pass's cost", () => {
         inputTokens: 400_000,
         outputTokens: 40_000,
         model: "some-codex-model",
+        tokens: {
+          input: 200_000,
+          cacheWrite: 0,
+          cacheRead: 200_000,
+          output: 40_000,
+        },
       },
     });
+  });
+
+  test("an invalid Claude request makes the whole transcript unavailable", () => {
+    const transcript = [
+      {
+        type: "assistant",
+        message: {
+          id: "valid",
+          model: "some-model",
+          usage: {
+            input_tokens: 1,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            output_tokens: 1,
+          },
+        },
+      },
+      {
+        type: "assistant",
+        message: {
+          id: "invalid",
+          model: "some-model",
+          usage: {
+            input_tokens: 1,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+        },
+      },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join("\n");
+
+    expect(claudeCode.usage(transcript)).toEqual({
+      ok: false,
+      failure: {
+        code: "not-supplied",
+        reason: "the transcript has invalid token counts",
+      },
+    });
+  });
+
+  test("an assistant request with unreadable usage makes the whole transcript unavailable", () => {
+    const valid = {
+      type: "assistant",
+      message: {
+        id: "valid",
+        model: "some-model",
+        usage: {
+          input_tokens: 1,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+          output_tokens: 1,
+        },
+      },
+    };
+    for (const usage of [undefined, null, "unreadable"]) {
+      const transcript = [
+        valid,
+        {
+          type: "assistant",
+          message: { id: "unreadable", model: "some-model", usage },
+        },
+      ]
+        .map((record) => JSON.stringify(record))
+        .join("\n");
+      expect(claudeCode.usage(transcript)).toEqual({
+        ok: false,
+        failure: {
+          code: "not-supplied",
+          reason: "the transcript has invalid token counts",
+        },
+      });
+    }
   });
 
   test("a reported cost comes first; with neither a cost nor a price it is unknown; a flat-rate plan's is flat", () => {
@@ -143,6 +355,68 @@ describe("a pass's cost", () => {
       costMicros: 0,
       source: "flat",
       estimated: false,
+    });
+  });
+
+  test("a pass two models ran is priced model by model, and unknown when one has no price", () => {
+    const request = (id: string, model: string, input: number) =>
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          id,
+          model,
+          usage: {
+            input_tokens: input,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            output_tokens: 0,
+          },
+        },
+      });
+    const read = claudeCode.usage(
+      [request("a", "cheap", 1_000_000), request("b", "dear", 2_000_000)].join(
+        "\n",
+      ),
+    );
+    if (!read.ok) throw new Error(read.failure.reason);
+    const cheap = { id: "cheap", price: { input: "1.00", output: "1.00" } };
+    const dear = { id: "dear", price: { input: "10.00", output: "10.00" } };
+    expect(
+      passCost(read.value, "pay-per-token", [cheap, dear]).costMicros,
+    ).toBe(21_000_000);
+    expect(passCost(read.value, "pay-per-token", [cheap]).source).toBe(
+      "unknown",
+    );
+  });
+
+  test("a Codex session that changed models keeps each one's tokens apart", () => {
+    const context = (model: string) =>
+      JSON.stringify({ type: "turn_context", payload: { model } });
+    const total = (input: number, output: number) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: input,
+              cached_input_tokens: 0,
+              output_tokens: output,
+            },
+          },
+        },
+      });
+    const read = codex.usage(
+      [context("a"), total(10, 1), context("b"), total(30, 5)].join("\n"),
+    );
+    expect(read).toMatchObject({
+      ok: true,
+      value: {
+        byModel: [
+          { model: "a", inputTokens: 10, outputTokens: 1 },
+          { model: "b", inputTokens: 20, outputTokens: 4 },
+        ],
+      },
     });
   });
 

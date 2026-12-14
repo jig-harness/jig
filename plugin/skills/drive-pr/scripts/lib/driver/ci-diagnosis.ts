@@ -20,7 +20,7 @@ import {
 } from "../state/ci-actions.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { recordCiAttempt } from "./ci-attempt-record.ts";
-import { afterTakeover } from "./ci-repair-pass.ts";
+import { afterTakeover, repairCommand } from "./ci-repair-pass.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { mirrorNow } from "./ledger.ts";
 import { readDriveState } from "./rearm.ts";
@@ -29,14 +29,27 @@ import { handleRepairProviderWall } from "./review-quota.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
 import { CI_REPAIR_SPENT_EXIT } from "./settings.ts";
+import {
+  namedThreads,
+  readStandDown,
+  type StandDownRead,
+} from "./stand-down-read.ts";
 import type { DriveState } from "../state/schema.ts";
 
 const REPORT_BYTES = 4096;
 const DIAGNOSIS_CHARS = 400;
 const PARK_KEY_CHARS = 200;
+/** A stand-down receipt: the threads the pass's gate counted open, when it named them. */
+export interface StandDown {
+  standDown: true;
+  threads: string[];
+  /** The driver's own read of the head, taken once the pass ended. */
+  read?: StandDownRead;
+}
+
 export type DiagnosisReport =
   | { staleHead: true }
-  | { standDown: true }
+  | StandDown
   | {
       diagnosis: string;
       issue: string | undefined;
@@ -55,9 +68,32 @@ function isParkKey(value: unknown): value is string {
   );
 }
 
-/** A one-key marker report such as `{"standDown": true}`. */
+/** A one-key marker report such as `{"staleHead": true}`. */
 const isMarker = (value: unknown, key: string): boolean =>
   isRecord(value) && value[key] === true && Object.keys(value).length === 1;
+
+/** At most this many thread ids are kept from a stand-down receipt. */
+const STAND_DOWN_THREADS = 20;
+const THREAD_ID = /^[A-Za-z0-9_=-]{1,100}$/;
+
+const isThreadId = (id: unknown): id is string =>
+  typeof id === "string" && THREAD_ID.test(id);
+
+/**
+ * `{"standDown": true}`, optionally with `"threads"`: the open thread ids the
+ * pass's gate counted (`work.unresolvedThreadKeys`), so a stop over a
+ * disagreement can name them. The first well-formed ids are kept and the
+ * rest dropped, so a long or untidy list never voids the stand-down; any
+ * other key makes the receipt unreadable.
+ */
+function standDownOf(value: unknown): StandDown | null {
+  if (!isRecord(value) || value.standDown !== true) return null;
+  const keys = Object.keys(value);
+  if (keys.some((key) => key !== "standDown" && key !== "threads")) return null;
+  const listed: unknown[] = Array.isArray(value.threads) ? value.threads : [];
+  const threads = listed.filter(isThreadId).slice(0, STAND_DOWN_THREADS);
+  return { standDown: true, threads };
+}
 
 /** Whether a receipt names exactly one well-formed issue or park key. */
 function namesIssueOrPark(value: Record<string, unknown>): boolean {
@@ -102,7 +138,8 @@ export function readDiagnosis(path: string): DiagnosisReport | null {
     const text = readBoundedText(path, REPORT_BYTES);
     const value: unknown = text === null ? null : JSON.parse(text);
     if (isMarker(value, "staleHead")) return { staleHead: true };
-    if (isMarker(value, "standDown")) return { standDown: true };
+    const standDown = standDownOf(value);
+    if (standDown !== null) return standDown;
     return fullReport(value);
   } catch (error) {
     swallow(error, "the CI diagnosis report is missing or unreadable");
@@ -111,6 +148,8 @@ export function readDiagnosis(path: string): DiagnosisReport | null {
 }
 
 const STOOD_DOWN = "the pass stood down: its gate no longer matched the task";
+const STOOD_DOWN_FOR_REVIEW =
+  "the pass stood down for open review work the driver's read confirms";
 /** Stand-downs one head may take before the drive stops instead of redispatching. */
 const STAND_DOWN_LIMIT = 2;
 
@@ -161,7 +200,7 @@ export type Receipt =
   | { text: string; pushedHead: string | undefined; parked: boolean }
   | { refused: string }
   | { staleHead: true }
-  | { standDown: true };
+  | StandDown;
 
 /**
  * Judge the pass's receipt against the current parked set. A park can be
@@ -326,8 +365,10 @@ export async function diagnoseCi(
     console.error(
       `  Running diagnosing CI repair on head ${head} for ${names}.`,
     );
+    const agent = repairCommand(context);
+    if (typeof agent === "number") return agent;
     const result = await runRepairPass(
-      context.agent,
+      agent,
       context.held,
       "ci-diagnose",
       names,
@@ -373,6 +414,10 @@ export async function diagnoseCi(
         result.providerIdentity,
       );
     }
+    // A stand-down is judged against the driver's own read of the head, taken
+    // with the round gate's view, before anything is recorded for it.
+    if ("standDown" in receipt && result.timedOut !== true)
+      receipt.read = await readStandDown(context, head);
     return await settleDiagnosis(context.pr, head, result, receipt);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -388,7 +433,10 @@ async function settleMailboxExit(
 ): Promise<number> {
   if ("standDown" in receipt) {
     const taken = await standDownsAt(pr, head);
-    if (taken !== null) await recordSkipped(pr, head, STOOD_DOWN, taken + 1);
+    // A stand-down the driver's read confirms is not counted against the head.
+    const counted = receipt.read?.reviewWork === true ? 0 : 1;
+    if (taken !== null)
+      await recordSkipped(pr, head, STOOD_DOWN, taken + counted);
   }
   if ("text" in receipt)
     await reportOutcome(
@@ -408,10 +456,13 @@ async function settleUndiagnosed(
 ): Promise<number | "continue" | null> {
   if ("refused" in receipt)
     return await stopWithDiagnosis(pr, head, receipt.refused);
-  const next = "staleHead" in receipt ? staleHeadOutcome : standDownOutcome;
-  if ("staleHead" in receipt || "standDown" in receipt)
+  // A stand-down is settled by what the driver's read finds, whatever the
+  // pass's exit: a pass that stood down and then exited nonzero still left a
+  // head with nothing diagnosed on it.
+  if ("standDown" in receipt) return await standDownOutcome(pr, head, receipt);
+  if ("staleHead" in receipt)
     return code === 0
-      ? await next(pr, head)
+      ? await staleHeadOutcome(pr, head)
       : await stopWithDiagnosis(pr, head, INCOMPLETE);
   return null;
 }
@@ -443,17 +494,62 @@ async function settleInterruptedDiagnosis(
     : stopFinalCi("release CI diagnosis reservation", reason, "tool");
 }
 
+/**
+ * The stop a deadline owes before the receipt is read: a kill that could not
+ * be witnessed, or a stand-down from a pass that hit its deadline. `null` when
+ * neither applies.
+ */
+async function settleDeadline(
+  result: {
+    timedOut?: boolean;
+    unwitnessed?: boolean;
+    postPassMailboxExit: number | null;
+    postPassStop?: number;
+  },
+  receipt: Receipt,
+): Promise<number | null> {
+  // A deadline whose kill could not be witnessed leaves a descendant that may
+  // still run with the drive's locks dropped: whatever the receipt says, the
+  // drive stops, and never retry-safe, since only a person can confirm the
+  // process tree is gone.
+  if (result.unwitnessed === true)
+    return stopFinalCi(
+      "read CI diagnosis",
+      "the diagnosing pass reached its deadline and its termination could not be witnessed; confirm its process tree is gone before re-arming",
+      "tool",
+    );
+  // A pass that hit its deadline may have left a descendant running with the
+  // drive's locks released, so its stand-down never dispatches another round.
+  if (
+    result.timedOut === true &&
+    result.postPassMailboxExit === null &&
+    result.postPassStop === undefined &&
+    "standDown" in receipt
+  )
+    return stopFinalCi(
+      "read CI diagnosis",
+      "the diagnosing pass reached its deadline after standing down",
+      "tool",
+      true,
+    );
+  return null;
+}
+
 /** The drive's next step once the diagnosing pass ran and left `receipt`. */
 async function settleDiagnosis(
   pr: string,
   head: string,
   result: {
     code: number;
+    timedOut?: boolean;
+    unwitnessed?: boolean;
     postPassMailboxExit: number | null;
     postPassStop?: number;
   },
   receipt: Receipt,
 ): Promise<number | "continue"> {
+  const atDeadline = await settleDeadline(result, receipt);
+  if (atDeadline !== null) return atDeadline;
   if (result.postPassMailboxExit !== null)
     return await settleMailboxExit(
       pr,
@@ -489,14 +585,22 @@ async function settleDiagnosis(
 }
 
 /**
- * The pass's fresh gate no longer matched the dispatched task (a new finding
- * made the head `ROUND_READY`): release the reservation without spending the
- * head's diagnosis, and let the driver's next gate decide what runs.
+ * The pass's fresh gate no longer matched the dispatched task: release the
+ * reservation without spending the head's diagnosis.
+ *
+ * When the driver's own read finds the open review work too (`ROUND_READY`
+ * on this head), the stand-down is not counted against the head: the
+ * driver's next gate dispatches the review round. When the driver's read
+ * does not (the two reads disagree over a thread), the stand-down counts,
+ * and at the limit the drive stops saying the reads disagree and naming the
+ * threads the pass reported.
  */
 async function standDownOutcome(
   pr: string,
   head: string,
+  receipt: StandDown,
 ): Promise<number | "continue"> {
+  const { read } = receipt;
   const earlier = await standDownsAt(pr, head);
   if (earlier === null)
     return stopFinalCi(
@@ -504,13 +608,33 @@ async function standDownOutcome(
       "could not read drive state",
       "read",
     );
+  if (read?.reviewWork === true) {
+    console.error(
+      `  The diagnosing pass stood down on head ${head} for open review work the driver's read confirms (threads: ${namedThreads(read.threads)}); the head's diagnosis stays unspent and the next round is a review round.`,
+    );
+    const recorded = await recordSkipped(
+      pr,
+      head,
+      STOOD_DOWN_FOR_REVIEW,
+      earlier,
+    );
+    return recorded
+      ? "continue"
+      : stopFinalCi("record CI diagnosis", STOOD_DOWN_FOR_REVIEW, "tool", true);
+  }
+  const disagreement = `its gate read open review work (threads: ${namedThreads(receipt.threads)}) that the driver's read (${read?.state ?? "not taken"}) does not count`;
   if (earlier + 1 >= STAND_DOWN_LIMIT)
     return await stopWithDiagnosis(
       pr,
       head,
-      `The diagnosing pass stood down ${earlier + 1} times on this head without diagnosing it.`,
+      `The diagnosing pass stood down ${earlier + 1} times on this head without diagnosing it: ${disagreement}.`,
     );
-  const recorded = await recordSkipped(pr, head, STOOD_DOWN, earlier + 1);
+  const recorded = await recordSkipped(
+    pr,
+    head,
+    `${STOOD_DOWN}; ${disagreement}`,
+    earlier + 1,
+  );
   return recorded
     ? "continue"
     : stopFinalCi("record CI diagnosis", STOOD_DOWN, "tool", true);

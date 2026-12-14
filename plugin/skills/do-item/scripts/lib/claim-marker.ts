@@ -68,7 +68,7 @@ export interface ClaimMarkerFacts {
    * a marker written before markers named their attempt.
    */
   attempt?: string;
-  /** The agent session that claimed: Claude Code's or Codex's id, `unknown` when neither is set. */
+  /** The pickup launch, the agent session id for an interactive claim, or `unknown`. */
   session: string;
   /** The branch checked out where the claim ran; `HEAD` when detached. */
   branch: string;

@@ -12,10 +12,12 @@
  *    live secret of the source (two while one replaces the other), before
  *    anything is parsed; a delivery that does not verify answers 401 and
  *    leaves nothing behind.
- * 3. **Rate**: at most 100 deliveries a second per source, counted in
- *    storage by one conditional statement; above it, 429. GitHub's
- *    refused deliveries come back through the redrive job
- *    (`redrive.ts`); Linear retries its own.
+ * 3. **Rate**: per source, at most 500 deliveries in any one second
+ *    (a CI fan-out is one burst) and at most 100 a second on average over
+ *    any 10 seconds, counted in storage by one
+ *    conditional statement; a delivery above either is answered 429 and
+ *    not counted. GitHub's refused deliveries come back through the
+ *    redrive job (`redrive.ts`); Linear retries its own.
  * 4. **Parse and route**: a GitHub delivery belongs to its repository's
  *    partition, or the directory's when it names none. Linear deliveries
  *    go to the directory, since no repository maps to a Linear issue yet;
@@ -49,6 +51,7 @@ import type { Field } from "./observability.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
+import { METRIC } from "./signals.ts";
 import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 import {
@@ -75,8 +78,16 @@ import { bodyHash, signedBy } from "./webhook-signature.ts";
 
 /** The largest body taken: GitHub's own cap on a payload. */
 export const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
-/** The most deliveries a second one source may send. */
+/** The most deliveries one source may send in any one second. */
+export const WEBHOOK_BURST = 500;
+/** The sustained rate: the most deliveries a second one source may send on average over the window. */
 export const DELIVERIES_PER_SECOND = 100;
+/**
+ * How many seconds the sustained rate is averaged over, the second of the
+ * delivery included. Shorter than the retention of the second counts
+ * (`RETENTION.webhookRate`), which the window reads.
+ */
+export const WEBHOOK_RATE_WINDOW_SECONDS = 10;
 /** The bytes of unapplied delivery bodies one partition holds at most: 100 MiB. */
 const BODY_BUDGET = 100 * 1024 * 1024;
 /** How far a Linear delivery's own timestamp may be from the clock. */
@@ -121,16 +132,22 @@ export interface WebhookIntake {
   readonly bodyBudget?: number;
 }
 
+/** Every outcome a delivery's counted event name is built from at runtime. */
+const OUTCOMES = [
+  "admitted",
+  "duplicate-id",
+  "replayed-body",
+  "admitted-reread",
+  "ping",
+  "filtered",
+  "owner-not-served",
+  "departure",
+  "refused",
+  "rate-limited",
+] as const;
+
 /** What became of a delivery, as the answer and the telemetry name it. */
-type Outcomes =
-  | Admission
-  | "admitted-reread"
-  | "ping"
-  | "filtered"
-  | "owner-not-served"
-  | "departure"
-  | "refused"
-  | "rate-limited";
+type Outcomes = (typeof OUTCOMES)[number];
 
 function acknowledged(
   status: number,
@@ -161,7 +178,7 @@ function count(
     fields,
   });
   ports.observability.metric(context, {
-    name: "hub_webhook_deliveries",
+    name: METRIC.webhookDeliveries,
     value: 1,
     at,
     labels: { source, outcome },
@@ -202,7 +219,7 @@ function unavailable(
     fields: { source, outcome: "unavailable", reason: failure.reason },
   });
   ports.observability.metric(context, {
-    name: "hub_webhook_deliveries",
+    name: METRIC.webhookDeliveries,
     value: 1,
     at,
     labels: { source, outcome: "unavailable" },
@@ -293,6 +310,7 @@ async function verify(
   source: WebhookSource,
   context: UnitContext,
   request: HubRequest,
+  onVerified?: () => void,
 ): Promise<{ verified: Verified } | Refusal> {
   const refuse = (status: number, code: string, reason: string) => ({
     answer: refused(ports, context, source, status, code, reason),
@@ -306,6 +324,11 @@ async function verify(
     refuse,
   );
   if (unsigned !== null) return unsigned;
+  // The signature verified: the source is delivering. Everything a later
+  // refusal says (the rate slot, the parse, the delivery id) is about this
+  // delivery, not about the source being live, so the verified count a
+  // source's feed age reads is emitted here, before those checks.
+  onVerified?.();
   const slot = await ports.storage.run(
     context,
     DIRECTORY_PARTITION,
@@ -313,7 +336,9 @@ async function verify(
     {
       source,
       secondAt: Math.floor(request.receivedAt / 1000) * 1000,
-      cap: DELIVERIES_PER_SECOND,
+      burst: WEBHOOK_BURST,
+      windowSeconds: WEBHOOK_RATE_WINDOW_SECONDS,
+      windowCap: DELIVERIES_PER_SECOND * WEBHOOK_RATE_WINDOW_SECONDS,
     },
   );
   if (!slot.ok)
@@ -322,7 +347,7 @@ async function verify(
     return refuse(
       429,
       "rate-limited",
-      `at most ${DELIVERIES_PER_SECOND} deliveries a second`,
+      `at most ${WEBHOOK_BURST} deliveries in one second and ${DELIVERIES_PER_SECOND} a second on average over ${WEBHOOK_RATE_WINDOW_SECONDS} seconds`,
     );
   const text = new TextDecoder().decode(request.body);
   const payload = parsePayload(text);
@@ -408,7 +433,7 @@ async function admitGithub(
   const { admission, reread, heldBodyBytes } = admitted.value;
   if (heldBodyBytes !== null)
     ports.observability.metric(context, {
-      name: "hub_webhook_held_body_bytes",
+      name: METRIC.webhookHeldBodyBytes,
       value: heldBodyBytes,
       at: ports.clock.now(),
       labels: { source: "github", partition },
@@ -549,12 +574,30 @@ function intakeHandler(
   intake: WebhookIntake,
   source: WebhookSource,
 ): RequestHandler {
+  const tally = (context: UnitContext, name: string, value = 1) =>
+    ports.observability.metric(context, {
+      name,
+      value,
+      at: ports.clock.now(),
+      labels: { source },
+    });
   return async (context, request) => {
-    const checked = await verify(ports, intake, source, context, request);
-    if ("answer" in checked) return checked.answer;
-    return source === "github"
-      ? admitGithub(ports, intake, context, request, checked.verified)
-      : admitLinear(ports, intake, context, request, checked.verified);
+    tally(context, METRIC.webhookReceived);
+    const checked = await verify(ports, intake, source, context, request, () =>
+      tally(context, METRIC.webhookVerified),
+    );
+    const answer =
+      "answer" in checked
+        ? checked.answer
+        : await (source === "github"
+            ? admitGithub(ports, intake, context, request, checked.verified)
+            : admitLinear(ports, intake, context, request, checked.verified));
+    tally(
+      context,
+      METRIC.webhookAckMs,
+      Math.max(0, ports.clock.now() - request.receivedAt),
+    );
+    return answer;
   };
 }
 

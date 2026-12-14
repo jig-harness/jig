@@ -73,12 +73,16 @@ under the machine's one **act lock**, the tick reads this machine's launch
 records again and gives each repository a **turn** in rotated order, one
 after another: its plan and its outcome rows. The turns queue the launches
 and the labels; once every repository has had its turn, the launches run
-across all of them, one launch group at a time, and then each repository's
-finish step writes its labels. A launch changes what the next may admit (an
+across all of them, one launch group at a time, and each repository's
+finish step writes its labels once its own launches of the last group are
+done. A launch changes what the next may admit (an
 account's slots, the tick's allowances of workspace opens (the launches'
 and the follow-ups' own lane's), the account whose
-turn is next), so acts never overlap, and the admission order is the one the
-tick would take with no observe phase in front of it. Last, the tick closes: it settles what the
+turn is next), so no two ticks decide at once, and the admission order is the one the
+tick would take with no observe phase in front of it. The act lock is held
+only while the tick decides and writes what holds its decisions: a
+workspace's open and a launch's runtime call, which can run for minutes,
+run outside it (see **The act lock's critical sections** below). Last, the tick closes: it settles what the
 repositories it did not read still owe, copies the outcome log, writes the
 dashboard's line and writes its receipt. Once it has given up every lock, an
 applying tick refreshes the conflict rates of one repository it starts
@@ -135,8 +139,8 @@ flowchart TD
   end
   LOOP --> act
   act --> LOOP
-  LOOP -->|every repository planned| X[apply across all repositories, one launch group at a time:<br/>end own claims, then the rearm, pickup and follow-up stages,<br/>then each repository's finish: steer, notify, state labels]
-  X -->|all launches and closes done: give up the observe locks| CL[close: log rows for repositories not read, prune records]
+  LOOP -->|every repository planned| X[apply across all repositories, one launch group at a time:<br/>end own claims, then the rearm, pickup and follow-up stages,<br/>each repository's finish after its last group: steer, notify, state labels,<br/>then its observe locks given up; each open and launch call outside the act lock]
+  X -->|all launches and closes done| CL[close: log rows for repositories not read, prune records]
   CL --> E[copy the outcome log to month files, write the line,<br/>write the receipt, prune receipts, release the act lock]
   E --> RR[every lock given up: refresh the conflict rates that are due,<br/>at most once a day each, under a deadline]
 ```
@@ -176,14 +180,70 @@ lock, so a wait ends when the holder's act phase does; two sweeps waiting
 for each other's repositories each stop at their bound. Its one exception to
 taking no observe lock is the close, which tries the observe locks of the
 repositories it did not read, without waiting, to log their ended records,
-and leaves any it cannot take to the tick that holds it. A repository's observe lock is kept until every repository's launches
-and closes are done, so no tick acts on a repository from reads made before
-another tick acted on it; then the locks are given up together, and a
-wake-up for any repository that arrives before then finds it busy and
-retries. A single-repository tick (the
+and leaves any it cannot take to the tick that holds it. A repository's observe lock is kept until its own launches
+and close are done, so no tick acts on a repository from reads made before
+another tick acted on it; a repository with nothing to launch gives its
+locks up as the launches begin, and every other gives them up after its
+finish step, not after every repository's. A
+wake-up for a repository that arrives before then finds it busy and
+retries, unless the lock is lent (below). A single-repository tick (the
 Orca plugin's wake-up, or `jig send`'s) therefore reads and acts on its
 repository while a sweep reads or acts on the others, and waits only for
-the sweep's act phase, never for its reads.
+the sweep's short decisions under the act lock, never for its reads or its
+launches.
+
+**The act lock's critical sections.** The act lock is held while a tick
+reads the launch records and the host's gauges, advances the rotation
+cursor, admits each launch on an account, within the opens' allowances,
+the host's load and `priorities.enforce`'s order, writes the record or
+reservation that holds what it admitted, and writes its host-wide state,
+log and dashboard line. It is given up around the two runtime calls that
+can run for minutes (`act-yield.ts`): a workspace's open, bounded by
+`workspace_timeout`, and a launch's `launch` call. Before it is given up,
+what the call acts for is on disk: a launch's record is written before its
+`launch` call (see Launch records), and a launch admitted before its
+workspace opens holds its account's slot as a **reservation**, a file
+under `reservations/` naming the tick, the account and the kind of
+launch (the steward's included), which every tick's admission counts
+against the account's slots and the host's load. A reservation that cannot be written keeps the open
+under the act lock. A reservation also counts for the follow-ups' lane
+(`followup_concurrency`) and for the validation runs the load forecasts,
+and one that does not read stops the reading tick's launches, as an
+unreadable launch record does, including the launch whose workspace was
+opening when the read found it. Once the call is over, the tick takes the
+act lock back (waiting as long as its deadline allows). A tick that cannot
+is stopped as a defect: it admits and launches nothing more and starts no
+further repository step, though the step already in progress runs its
+remaining stages, which can still write labels and notices. The tick then
+removes its reservation
+before it writes the launch's record or gives the launch up, and reads the
+launch records and reservations other ticks wrote meanwhile: their slots
+and load count against what it admits next, and a reservation since gone
+gives its slot back. A tick holding the act lock therefore sees, for every
+launch admitted on another tick, either its reservation or its record, so
+`max_per_account` and the host's load hold across ticks. The opens'
+allowances (`opens_per_tick`, `followup_opens_per_tick`) bound each tick's
+own opens, so ticks that act side by side may each open up to theirs, and
+`priorities.enforce`'s order holds within a tick: a tick that acts while
+another waits on a slow call is not held to that tick's order. A
+repository's notices and close run once its own last launch group is
+done, before the repositories after it, so its notices card may take its
+open before their launches do. A reservation whose writer is gone (it died, or ran before the host
+restarted) holds nothing. A launch whose answer is lost, or that throws
+after it was sent, keeps its record pending and is replayed as before.
+
+While the call runs, the tick also lends the observe locks of the
+repositories still waiting for their turn (not the calling repository's,
+nor another checkout of it, nor one whose launch group is in progress and
+suspended for its turn), so a wake-up for one of them reads and acts on
+it. It takes them back before the act lock, in the order every tick takes
+its locks; a repository another tick holds then, or one another tick wrote
+a launch record or reservation for or otherwise acted on meanwhile (each
+`--apply` tick marks the repositories it acts on, under `acted/`, and one
+that cannot write a mark stops as a defect before it acts), is left to
+that tick for the rest of this one, and its report says so (`left`). A tick for the same
+repository as the call still finds it held, so two ticks never launch for
+one pull request or item.
 
 The act lock is the file `tick.lock`, which every earlier version of the
 tick took for its whole run. A host whose timer and wake-ups run different
@@ -192,7 +252,12 @@ lock held while this one acts and exits, and this one waits while the
 earlier one runs. An earlier version takes no observe lock, so while it
 runs, a tick of this version may read the same repository; what this one
 then acts on is read again under the act lock (the launch records) or just
-before each launch (the target itself).
+before each launch (the target itself). While a tick of this version waits
+outside the act lock for an open or a launch call, a tick of an earlier
+version can take the act lock and act: it reads no reservations and takes
+no observe locks, so it may admit a launch on a slot this one reserved, or
+act on the repository this one launches for. A host's timer and wake-ups
+run one installed version, so this lasts only as long as an upgrade.
 
 **What the act phase reads again.** The observe phase reads this machine's
 launch records as they stood when the tick started. Under the act lock the
@@ -228,7 +293,7 @@ when it fails. The phase names are the ones a receipt times.
 | Step                         | Module                                                       | Reads                                                                                                                                                                                                                                               | Writes                                                                                                                                                                                                                                                                                                                  | On failure                                                                                                                                                                                                     |
 | ---------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Launch records (`start`)     | `tick.ts`                                                    | `state.sqlite`                                                                                                                                                                                                                                      | none                                                                                                                                                                                                                                                                                                                    | read again by the act phase                                                                                                                                                                                    |
-| Observe lock                 | `receipts.ts`                                                | the repository's lock file                                                                                                                                                                                                                          | the lock, naming this process                                                                                                                                                                                                                                                                                           | held by a live tick: the timer's sweep waits up to two minutes; still held, the repository is left to it and named on the receipt; every one held: the tick exits 3                                          |
+| Observe lock                 | `receipts.ts`                                                | the repository's lock file                                                                                                                                                                                                                          | the lock, naming this process                                                                                                                                                                                                                                                                                           | held by a live tick: the timer's sweep waits up to two minutes; still held, the repository is left to it and named on the receipt; every one held: the tick exits 3                                            |
 | `open`                       | `tick-observe.ts`, `forge-batch.ts`                          | the repository's query: the repository and its default branch, `.config/jig.yaml` on it, and the open pull requests with their labels, heads, mergeability and comments; where it does not read, `gh repo view` and the file on their own           | none                                                                                                                                                                                                                                                                                                                    | the repository is refused and reported; the others go on                                                                                                                                                       |
 | `tracker`                    | `tick-observe.ts`                                            | the items assigned in a dispatch state                                                                                                                                                                                                              | none                                                                                                                                                                                                                                                                                                                    | a failed record; no pickups planned                                                                                                                                                                            |
 | `forge`                      | `tick-forge.ts`                                              | open pull requests (from the repository's query, else their own listing), the login (once per tick), each one's ledger and park answers from its comments, the merges in the follow-up window and the markers of each merge whose `updatedAt` moved | the merges' kept marker reads                                                                                                                                                                                                                                                                                           | a failed record; drives and follow-ups not planned                                                                                                                                                             |
@@ -612,13 +677,13 @@ guards keep one stage from starting twice:
 
 ### The records it reads
 
-| Record              | Read through                                                                                                                                                                                                                                                                                                                                                                                                                                                 | What the tick takes from it                                                                                                                                                                                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The tracker         | the [tracker interface](../GLOSSARY.md) (`plugin/skills/do-item/scripts/lib/tracker/port.ts`), Linear, GitHub Issues and Jira today                                                                                                                                                                                                                                                                                                                          | the items assigned to the repository's [factory identity](../GLOSSARY.md): in a dispatch state (`todo` by default), the pickups wanted; in the in-progress state, the claimed pickups to watch; and from item 44, the items assigned to each [served person](../GLOSSARY.md), and their epics' children |
+| Record              | Read through                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | What the tick takes from it                                                                                                                                                                                                                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The tracker         | the [tracker interface](../GLOSSARY.md) (`plugin/skills/do-item/scripts/lib/tracker/port.ts`), Linear, GitHub Issues and Jira today                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | the items assigned to the repository's [factory identity](../GLOSSARY.md): in a dispatch state (`todo` by default), the pickups wanted; in the in-progress state, the claimed pickups to watch; and from item 44, the items assigned to each [served person](../GLOSSARY.md), and their epics' children |
 | The forge           | the open pull requests and their drive ledgers; the pull requests merged in the follow-up window (the 7-day look-back) and those from before it whose follow-up this host still owes, and their follow-up markers; with dispatch labels on, each one's labels; each pull request's comments read once per tick, with the open pull requests in the repository's one query, and shared by every record read from them, a merge's kept markers reused only while its `updatedAt` is unmoved, they are recent and no stale claim of it awaits release, and never for a merge served from a hub's copy, which carries no `updatedAt` (see One tick, step by step) | the drives to re-arm, take over or report, and those to arm (a person's `drive` label, or the adoption rule); the follow-ups wanted, running or failed                                                                                                                                                  |
-| The session runtime | in Orca, `orca repo list --json` and `orca worktree ps --json`, each read once per tick for every repository                                                                                                                                                                                                                                                                                                                                                 | which workspace holds which item or pull request, and whether an agent in it is working or waiting                                                                                                                                                                                                      |
-| The shared records  | the `SharedRecords` interface (`plugin/shared/records/shared.ts`), on the forge through `plugin/shared/records/shared-forge.ts`; the observe phase reads them from the tick's comment listings, a launch's own reads and writes go to the forge                                                                                                                                                                                                              | for each pull request it classifies, every host's launch claims and their ends, and the follow-up markers' answers: which host holds a launch, and how it ended (see Several hosts)                                                                                                                     |
-| The drive doctor    | `drives.ts --json` from drive-pr, run read-only in the repository clone the machine file lists, only in a tick where a drive fell silent                                                                                                                                                                                                                                                                                                                     | each pull request's lock holder and the doctor's verdict on it (`DEAD`, `WEDGED`, `HEALTHY`, …): whether a silent driver no launch started is taken over                                                                                                                                                |
+| The session runtime | in Orca, `orca repo list --json` and `orca worktree ps --json`, each read once per tick for every repository                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | which workspace holds which item or pull request, and whether an agent in it is working or waiting                                                                                                                                                                                                      |
+| The shared records  | the `SharedRecords` interface (`plugin/shared/records/shared.ts`), on the forge through `plugin/shared/records/shared-forge.ts`; the observe phase reads them from the tick's comment listings, a launch's own reads and writes go to the forge                                                                                                                                                                                                                                                                                                                                                                                                               | for each pull request it classifies, every host's launch claims and their ends, and the follow-up markers' answers: which host holds a launch, and how it ended (see Several hosts)                                                                                                                     |
+| The drive doctor    | `drives.ts --json` from drive-pr, run read-only in the repository clone the machine file lists, only in a tick where a drive fell silent                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | each pull request's lock holder and the doctor's verdict on it (`DEAD`, `WEDGED`, `HEALTHY`, …): whether a silent driver no launch started is taken over                                                                                                                                                |
 
 **The tracker.** A tracker scope is its adapter, instance, credential and
 team or project, or the target repository for GitHub Issues. The tick
@@ -743,7 +808,16 @@ tracker identities; a repository's file cannot add to it), and wherever the
 not-started item a person with write access assigned to a
 [served person](../GLOSSARY.md), whatever its state, and each unassigned
 open item under an epic assigned to one, nested epics walked level by
-level, with `jig:hold` and `hitl` keeping an item waiting.
+level, with `jig:hold` and `hitl` keeping an item waiting. Where the
+repository limits the states a claim may start from (`do_item.claim_from`),
+an epic whose own state is one of them, or `in_progress`, is released: its
+not-started children are eligible as if they were in that state, and a
+not-started child epic outside `blocked` whose status maps to a canonical
+state passes the release on to its own children. The
+release only adds eligibility; the child's `blocked`, started or closed
+state, its holds and blockers and the epic's execution plan still apply,
+and the launch recheck and the served claim apply the same rule to the
+live ancestry.
 
 A served item held only by open blockers does not wait on work nobody
 does. Each blocker that is open, not started, unassigned, free of the
@@ -768,7 +842,11 @@ them. Overlap with work in flight orders pickups across the repository's
 queues, and the host's available slots and validation capacity limit how
 many can start. An epic none of whose open children can start reports one
 reason of its own, so the queue says why the epic is idle. Every repository's tick reads the same assigned list from a shared tracker namespace, so an item that carries another repository's label (one of `review.taxonomy.repos` other than this repository's `review.repo_label`) is left to that repository's checkout, neither wanted nor reported as held, and refused again at the launch recheck. An item no repository label places is started only by the repository the machine file's `serve_defaults` names for the tracker namespace, and reported once as needing a repository label where none is named, so that several repositories reading one tracker never start it together. Their pull
-requests are adopted as `dispatch.adopt.authors` adopts a repository's own.
+requests are adopted as `dispatch.adopt.authors` adopts a repository's own, and
+any open same-repository pull request with no drive ledger assigned to one of
+their forge logins is armed on first sight like a `drive` label (ignoring
+`dispatch.adopt.within` and automation idleness while respecting `jig:hold`, read only with
+`dispatch.labels.enabled`, and `dispatch.labels.only_labeled`).
 The tick ranks those items by rules as data, shows each item it holds out
 with its reason, and starts the next within the host's load factor; the
 session claims it with `claim --for <person>`, which keeps the served person
@@ -876,14 +954,21 @@ a base head that does not read, leaves it unplaced for that tick.
 
 A person is told only once this machine's re-drive of that change leaves the
 ledger stopped `9`, whether the re-drive stopped so itself or ended without
-writing a stop of its own (a refusal at its attach, a crash), since nothing
-else drives the pull request until its head or its base moves. Any other exit
-it stops on reads as that exit's row says. A stuck conflict therefore costs one
-launch per base move, and the base moving is what makes it a new attempt, so
-there is no loop: a re-drive that changes nothing leaves the change as it was,
-and a change is never re-driven twice. A converged drive's re-drive is keyed on
-its head and whether it conflicts, so one that stops `9` gets one more attempt
-under this key: at most one launch more. The serialized areas' holds and a
+writing a stop of its own (a refusal at its attach, a crash). While the forge
+still reports the pull request conflicting, its re-drives are counted at its
+head across every base (`conflict-head.ts`), here, in another host's claims and
+in the conflict handoff alike: on a busy base branch every merge moves the
+base, and a conflict a re-drive could not settle would otherwise be re-driven
+after each one. So nothing else drives it until its head moves, the forge no
+longer reports it conflicting (a base that moved past the conflict), or a
+person's rearm request asks for one more drive. Any other exit it stops on
+reads as that exit's row says. A stuck conflict therefore costs the re-drives
+the repository allows at its head and no more, whichever of these stops it
+was re-driven for: a converged drive that now conflicts is keyed on the same
+pair, and its re-drive counts at that head as well. The conflict handoff
+counts this host's launch records only, so on several hosts it can hand off a
+conflict whose allowance another host already spent; that stop then goes to a
+person, as any spent one does. The serialized areas' holds and a
 person's `hold` label keep a re-drive off as they keep any re-arm, and a person's
 stop is never re-armed.
 
@@ -952,11 +1037,11 @@ kill could not be witnessed never reads `15`: that driver keeps its locks and
 leaves its ledger running, so it is a silent drive (below). Exit `1` names a
 crash, a failed pass or an unreadable state, not a next step, and stays a
 person's, with one exception: while the pull request also conflicts with its
-base, the stop is re-driven once per pair of the pull request's head and its
+base, the stop is re-driven for the pair of the pull request's head and its
 base branch's head, the change a stop on a conflict is keyed on, so the
-drive's conflict-resolve round runs; either stop's re-drive at that pair
-counts, and a person is told once one leaves the drive stopped at the same
-pair. While the forge still computes whether it conflicts, the stop is
+drive's conflict-resolve round runs; while the pull request still conflicts,
+either stop's re-drive at that head counts, whatever its base, and a person
+is told once the re-drives allowed are spent. While the forge still computes whether it conflicts, the stop is
 unplaced for that tick.
 
 A needs-a-person stop whose pull request also conflicts with its base says so
@@ -1086,14 +1171,14 @@ any other way or a person's rearm request starts the count again.
 | stopped `0` (converged), the pull request open and now conflicting with its base, or its head past the head the drive verified                                                                                                                                                         | stale                                                    | re-arms on any admitted account: the drive's conflict-resolve round merges the base in, or its rounds review the new head                                                                                                                                                                                                                                                                                            |
 | stopped `9` (conflicting with its base, its conflict-repair budget spent), neither this machine's records nor another host's launch claims holding a re-drive of the pull request's head and its base branch's head                                                                    | stale                                                    | re-arms on any admitted account: the drive's conflict-resolve round tries again, or, where the forge now reports it mergeable, its rounds take it from there                                                                                                                                                                                                                                                         |
 | stopped `9`, this machine or another host already having re-driven that change, however that launch ended                                                                                                                                                                              | needs a person                                           | notifies per stop, with the exit and the drive's handoff                                                                                                                                                                                                                                                                                                                                                             |
-| stopped `14` (stalled), its last stop recording that every stalled pass ended `PUSH_FAILED`, the pull request's head still the one its rounds were counted on | needs a person | notifies with why the push failed (the pre-push gates, the remote, the connection); never re-driven onto the same refusal |
+| stopped `14` (stalled), its last stop recording that every stalled pass ended `PUSH_FAILED`, the pull request's head still the one its rounds were counted on                                                                                                                          | needs a person                                           | notifies with why the push failed (the pre-push gates, the remote, the connection); never re-driven onto the same refusal                                                                                                                                                                                                                                                                                            |
 | stopped `14` (stalled) or `21` without a diagnosis record for the current head, neither this machine's records nor another host's launch claims holding a re-drive of the pull request's head with that exit                                                                           | stale                                                    | re-arms on any admitted account; a stall that left work in its tree, or whose stop never measured it, re-arms only in that tree: on another host it is left to that host, and with no open workspace holding it here, a person is told                                                                                                                                                                               |
-| stopped `14` or `21` without a diagnosis record for the current head, this machine or another host already having re-driven that head with that exit, however that launch ended                                                                                                                                                        | needs a person                                           | notifies per stop, with the exit, the drive's handoff and, when the pull request conflicts with its base, that it does                                                                                                                                                                                                                                                                                               |
-| stopped `21` with a diagnosis record on the current head | needs a person | notifies with the diagnosing session’s outcome and tracker issue when available |
+| stopped `14` or `21` without a diagnosis record for the current head, this machine or another host already having re-driven that head with that exit, however that launch ended                                                                                                        | needs a person                                           | notifies per stop, with the exit, the drive's handoff and, when the pull request conflicts with its base, that it does                                                                                                                                                                                                                                                                                               |
+| stopped `21` with a diagnosis record on the current head                                                                                                                                                                                                                               | needs a person                                           | notifies with the diagnosing session’s outcome and tracker issue when available                                                                                                                                                                                                                                                                                                                                      |
 | stopped `23` (CI still failing on the infrastructure through its re-runs and head moves), its backoff from the stop passed, no re-drive of that stop held or made, fewer than 7 such stops in a row                                                                                    | stale                                                    | re-arms on any admitted account; inside the backoff (15 minutes after the first such stop, doubling with each consecutive one, at most 4 hours) it is reported quiet and nothing is launched                                                                                                                                                                                                                         |
 | stopped `23`, that stop already re-driven however that launch ended, or 7 such stops in a row                                                                                                                                                                                          | needs a person                                           | notifies per stop, with the exit and the drive's handoff, or that the infrastructure has not recovered                                                                                                                                                                                                                                                                                                               |
-| stopped `25` (its head's check-runs listing could not be read whole), neither this machine's records nor another host's launch claims holding a re-drive of that head with that exit | stale | re-arms once per head commit; a stop that left work or was never measured re-arms only in its original tree, and only an explicitly clean measurement permits any admitted account to run it; the cause names the pages read |
-| stopped `25`, that head already re-driven with that exit, however that launch ended | needs a person | notifies per head as a systematic read failure, with the exit and the drive's handoff |
+| stopped `25` (its head's check-runs listing could not be read whole), neither this machine's records nor another host's launch claims holding a re-drive of that head with that exit                                                                                                   | stale                                                    | re-arms once per head commit; a stop that left work or was never measured re-arms only in its original tree, and only an explicitly clean measurement permits any admitted account to run it; the cause names the pages read                                                                                                                                                                                         |
+| stopped `25`, that head already re-driven with that exit, however that launch ended                                                                                                                                                                                                    | needs a person                                           | notifies per head as a systematic read failure, with the exit and the drive's handoff                                                                                                                                                                                                                                                                                                                                |
 | stopped `15` (a pass reached its deadline with its restarts spent), neither this machine's records nor another host's launch claims holding a re-drive of the pull request's head with that exit, budget available                                                                     | stale                                                    | re-arms on any admitted account; a stop that measured work left in its tree re-arms only in that tree, and with no open workspace holding it here, a person is told. A tree on another host is left to that host: with no dispatcher there, nothing re-drives it and no host notifies; this host reports it quiet, and `jig ask` names the re-drive it waits on, or, where no dispatcher is known, a person's re-arm |
 | stopped `1`, the pull request conflicting with its base, neither this machine's records nor another host's launch claims holding a re-drive of its head and its base branch's head, budget available                                                                                   | stale                                                    | re-arms on any admitted account, so the drive's conflict-resolve round runs                                                                                                                                                                                                                                                                                                                                          |
 | stopped `15`, or `1` on a conflicting pull request, already re-driven at that change however that launch ended, or the budget spent                                                                                                                                                    | needs a person                                           | notifies per stop, with the exit and the drive's handoff, or that the recovery budget is spent                                                                                                                                                                                                                                                                                                                       |
@@ -1322,18 +1407,18 @@ pull request read for a drive gets its changed files from the forge, page
 by page; a pull request touches an area when one of its files matches the
 area's own globs (its seeds, never the `impliedBy` closure: contention is
 two changes in the same files). The pull requests that touch one
-serialized area make its group, ordered by closeness to merge, read from
-the ledger and the forge and never judged: converged and mergeable first,
-then a drive in progress (a running driver, or this machine's launch
-record still holding it), then the fewest unresolved review threads, then
-the most rounds, then the oldest by creation, then the lowest number, so
-the order is the same at every tick until a fact changes. The first leads
+serialized area make its group. An active drive or launch claim ranks
+first, followed by converged and mergeable pull requests. A converged
+leader with failing checks yields to the pull request named by a completed
+expedited pickup when all other members are converged and mergeable. Hosts
+without the pickup record leave the slot unused. Ties go to the fewest unresolved review threads,
+the most rounds, the oldest creation time, then the lowest number. The first leads
 the group and is planned as any pull request is. Every other member is
 **held**: no re-arm, takeover or re-drive, each such action reported as
 `held: serialized behind #N in <area>`; its notifications go on. A pull
-request in two groups is held unless it leads both; the order is one total
-order, so the first pull request of all leads every group it is in and no
-two groups wait on each other. When the leader merges or leaves the group,
+request in two groups is held unless it leads both. The ordinary ranking
+is consistent across groups, and a group yields only to its sole unfinished
+member, and only when that member then leads every group it is in. When the leader merges or leaves the group,
 the next tick promotes the next, which the re-drive of a stale converged
 drive then launches once per change. A drive in progress ranks above
 review progress so that a leader mid-drive, whose threads rise and fall
@@ -1403,6 +1488,13 @@ and an agent the runtime reports working hold the follow-up back, and
 the need stays, naming the tabs looked at and what the read after
 closing found (`plugin/dispatch/lib/followup-run-tabs.ts`). The plan
 reads no process table, so a report-only tick still shows the need.
+The follow-up's need carries a decision a person answers with `jig send`:
+**Ignore the terminals: start the follow-up** (recommended) records, for
+that pull request and workspace, that its unreportable terminals are
+settled (`plugin/dispatch/lib/followup-waivers.ts`), and the next tick
+starts the follow-up under its usual claim, hold and account checks; an
+agent the runtime reports working there, or a terminal in another
+workspace, still holds it back. **I'll handle it — hide this card** hides the card.
 
 ### The tick reports by default and acts only with `--apply`
 
@@ -1606,7 +1698,7 @@ The tick reaches the runtime only through these methods:
 | `notify(target, message)`                            | a message that reaches a person; its receipt carries the target's comment as written                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `steer(session, nudge)`                              | one of the closed set of nudges (see Control) sent to a session the runtime reports waiting, its screen and attachment re-read in the same call just before the send                                                                                                                                                                                                                                                                                                                         |
 | `retire(workspace, expected)`                        | the repository's notices workspace removed with its terminals and branch, once a re-read just before, under the comment lock, finds the comment and unread mark the tick decided on                                                                                                                                                                                                                                                                                                          |
-| `endRun(run)`                                        | what a run left, once a tick with `--apply` finds it ended, for a wrapper that died before closing what it opened: on Orca, the run's recorded tab closed by the run-tab idle checks; it never ends a process                                                                                                                                                                                                                                                                                                              |
+| `endRun(run)`                                        | what a run left, once a tick with `--apply` finds it ended, for a wrapper that died before closing what it opened: on Orca, the run's recorded tab closed by the run-tab idle checks; it never ends a process                                                                                                                                                                                                                                                                                |
 
 Each returns the runtime's receipt, and each, a terminal-screen read for
 `steer` included, runs under a deadline and is cancelled past it: its
@@ -1621,9 +1713,9 @@ workspace tool puts on its own open (`OPEN_LIMIT_MS` in
 open's start of its agent, and the calls around them), read from that
 constant rather than restated, so the two cannot drift apart; a shorter
 setting can cut off an open the tool itself would let finish. A tick
-opening a workspace holds the act lock for as long as the open runs; a tick
-that finds it held meanwhile reads its repositories and waits for it, up to
-two minutes. A launch whose answer is lost
+opening a workspace gives up the act lock while the open runs, its
+admitted slot held by a reservation, so another tick acts meanwhile (see
+The act lock's critical sections). A launch whose answer is lost
 is retried only by calling `launch` again with the same key, never as a
 fresh one, and its launch record, written before the call, holds its
 stage and slot meanwhile (see Launch records). An adapter that cannot keep
@@ -1775,11 +1867,30 @@ person or a repair session started or took over by hand. Each driver's
 lock names the account identity its passes bill, which picks the listed
 account whose slot it holds; a driver whose process is gone holds none.
 Other sessions a person started are not counted: the runtime does not
-report their account, and a person who shares an account with the
-dispatcher lowers its cap. A headless pass is admitted on an
-account with a free slot and no wall in effect, the accounts taken in turn
-starting after the account of the most recent launch record, so the turn
-survives between ticks without state of its own.
+report their account. When an account is shared with a critical outside
+consumer (such as an automated pull-request reviewer), the host declares
+`accounts[].outside_consumers` and a per-window `accounts[].reserve` (a
+percentage of each usage window kept free, in `dispatch.yaml` or its
+host-local layer `dispatch.local.yaml`, resolved dynamically against each
+account's configured `config_dir`). **Shared-account invariant:** the
+dispatcher never drains a shared account silently — admission reads each
+Codex account's `rate_limits` telemetry from its `config_dir` rollouts,
+only from rollouts its own login created (the login a rollout's
+`session_meta` names, matched against the directory's `auth.json`, since two
+accounts' directories can share one `sessions` directory), holds the account as walled before any active reserved window reaches
+`100% - reserve` (leaving already-running passes to finish) and resumes
+after the window resets, fails closed at the reserve when the usage of a
+Codex account declaring outside consumers or a reserve cannot be read
+(marking it unread on the line; a shared
+Claude account is flagged unread and admitted up to its cap until a Claude
+usage source exists), and raises one urgent, notified `shared-account-quota`
+need per account and window when a reserve is crossed, when a shared account
+reports a usage limit, or when the outside consumer reports a quota failure
+through `jig send account@host#<name> quota-failure` (or a report file under
+`~/.local/state/jig/dispatch/outside-quota/<account>/`). A headless pass is
+admitted on an account with a free slot and no wall in effect, the accounts
+taken in turn starting after the account of the most recent launch record, so
+the turn survives between ticks without state of its own.
 
 A takeover is the exception to "a free slot": it replaces a driver whose
 launch record holds a slot, and a wedged driver never gives that slot
@@ -1858,7 +1969,13 @@ control step (see Control): that session shows as waiting, holds its slot, and i
 reported once it has waited past `dispatch.blocked_after` (30 minutes by
 default). A wall a follow-up's pass meets after it started ends the pass short
 of `done`, so it is notified as a failed follow-up; it is not written as
-the account's wall. A wall met at startup is the one written, above.
+the account's wall. A wall met at startup is the one written, above. An outside consumer's
+quota-failure report (`jig send account@host#<name> quota-failure`, stored
+under `~/.local/state/jig/dispatch/outside-quota/<account>/`) and a
+declared per-window `reserve` crossed in a Codex account's rollout telemetry
+also hold the account as walled for admission (until the window or reported
+reset, or `wall_backoff` when no reset is given) and raise an urgent,
+notified `shared-account-quota` need.
 
 **Binding a session to its account.** A headless pass is bound to its
 account through the configuration directory of that account's Orca
@@ -2392,7 +2509,7 @@ them. The outcome log also keeps a text
 copy, one file per month (`log-<year>-<month>.jsonl`), the archive that
 outlives any change to the database's schema.
 
-One tick acts at a time, under the act lock; what a tick's observe phase
+One tick decides at a time, under the act lock; what a tick's observe phase
 writes is keyed by its own repository, which no other tick reads or acts on
 meanwhile. The wrapper's claim and exit and a session's result are single
 writes that SQLite's own write lock orders against a tick's. The database runs in write-ahead logging mode,
@@ -2577,19 +2694,19 @@ records `done` after its pull request merged is converged, a session that
 met a wall and then finished is classed by how it finished, and a driver
 replaced by a takeover is stalled, not refused.
 
-| Class               | Stage answers placed in it                                                                                                                                                            |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| converged           | a drive's convergence (`drive.ts` exit `0`); a pickup's or follow-up's recorded result `done`                                                                                         |
-| merged              | a drive or pickup whose pull request merged while it ran (exit `5`, merged); never a follow-up, which starts after the merge                                                          |
-| quota wall          | a usage limit: `drive.ts` exit `16`, or an interactive session that ended with no result while a wall recorded from it (below) stood; a pass that recorded `waits` on a rate limit or the test lock    |
-| parked for a person | a park (exit `8`); a pickup or follow-up pass that stopped on a question for a person, or recorded the launch result `parked`                                                         |
-| arm pending         | a follow-up pass that recorded the launch result `waits` on an arm still pending                                                                                                      |
-| stalled             | the drive's stall (exit `14`) or its round limit (exit `6`); a driver replaced by a takeover, logged with reason `taken over`                                                         |
-| died                | a process gone without an exit; an interactive session that ended with no result                                                                                                      |
-| refused             | a stage's own refusal or a stop it was given: exits `2`, `4`, `11`, `13`, `18`, `19`, `20`; exit `5` on a closed pull request; an item already claimed; a person's `drives.ts --stop` |
-| gates failed        | a stage that ran to its end without achieving it: exits `1`, `7`, `9`, `12`, `15`, `21`, `23`, `25`; the launch result `failed`                                                             |
-| double claim        | used by event rows only                                                                                                                                                               |
-| unknown             | anything not placed above, with its last state                                                                                                                                        |
+| Class               | Stage answers placed in it                                                                                                                                                                          |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| converged           | a drive's convergence (`drive.ts` exit `0`); a pickup's or follow-up's recorded result `done`                                                                                                       |
+| merged              | a drive or pickup whose pull request merged while it ran (exit `5`, merged); never a follow-up, which starts after the merge                                                                        |
+| quota wall          | a usage limit: `drive.ts` exit `16`, or an interactive session that ended with no result while a wall recorded from it (below) stood; a pass that recorded `waits` on a rate limit or the test lock |
+| parked for a person | a park (exit `8`); a pickup or follow-up pass that stopped on a question for a person, or recorded the launch result `parked`                                                                       |
+| arm pending         | a follow-up pass that recorded the launch result `waits` on an arm still pending                                                                                                                    |
+| stalled             | the drive's stall (exit `14`) or its round limit (exit `6`); a driver replaced by a takeover, logged with reason `taken over`                                                                       |
+| died                | a process gone without an exit; an interactive session that ended with no result                                                                                                                    |
+| refused             | a stage's own refusal or a stop it was given: exits `2`, `4`, `11`, `13`, `18`, `19`, `20`; exit `5` on a closed pull request; an item already claimed; a person's `drives.ts --stop`               |
+| gates failed        | a stage that ran to its end without achieving it: exits `1`, `7`, `9`, `12`, `15`, `21`, `23`, `25`; the launch result `failed`                                                                     |
+| double claim        | used by event rows only                                                                                                                                                                             |
+| unknown             | anything not placed above, with its last state                                                                                                                                                      |
 
 The reason column is what tells a conflict from a pass deadline within
 "gates failed", or a person's stop from a refusal within "refused", and
@@ -2977,11 +3094,11 @@ that ended only at the next sweep and a sweep fast enough to spend budget on
 repositories where nothing changed. So the dispatcher refreshes on separate
 cadences, each reading only what it may and each starting only what it may:
 
-| | Reads | May call | Triggers | Default interval | How a host changes it |
-| --- | --- | --- | --- | --- | --- |
-| **The local loop** | The host's gauges, the process of each recorded run, the session runtime's list of sessions | Nothing outside the host | Writes the local view the dashboard's line shows; wakes a repository's tick | 30 seconds | `local_loop.interval` in the machine file, or `jig dispatch install --local-interval`; `local_loop: false` removes it |
-| **A change probe, one per service** | One service's own question: what changed since the last answer | That service, through its transport and the budget record, and nothing else | Wakes the tick of each repository whose served items changed | 1 minute for GitHub and Linear, 5 for Jira | `change_probe` in the machine file, a service to a duration or `false`; below the floor the budget allows, the interval is raised to it and says so |
-| **The timer sweep** | Everything, as a tick reads it today | Everything a tick may call | Everything a tick starts | 5 minutes | `interval` in the machine file, or `jig dispatch install --interval` |
+|                                     | Reads                                                                                       | May call                                                                    | Triggers                                                                    | Default interval                           | How a host changes it                                                                                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The local loop**                  | The host's gauges, the process of each recorded run, the session runtime's list of sessions | Nothing outside the host                                                    | Writes the local view the dashboard's line shows; wakes a repository's tick | 30 seconds                                 | `local_loop.interval` in the machine file, or `jig dispatch install --local-interval`; `local_loop: false` removes it                               |
+| **A change probe, one per service** | One service's own question: what changed since the last answer                              | That service, through its transport and the budget record, and nothing else | Wakes the tick of each repository whose served items changed                | 1 minute for GitHub and Linear, 5 for Jira | `change_probe` in the machine file, a service to a duration or `false`; below the floor the budget allows, the interval is raised to it and says so |
+| **The timer sweep**                 | Everything, as a tick reads it today                                                        | Everything a tick may call                                                  | Everything a tick starts                                                    | 5 minutes                                  | `interval` in the machine file, or `jig dispatch install --interval`                                                                                |
 
 The sweep is the reconcile of the other two: it finds what a probe or the
 local loop missed, and a missed change costs at most one sweep interval. The
@@ -3116,11 +3233,11 @@ count and the interval it supports, and a person changes the machine file.
 the tracker's webhooks and serves a change feed. The rule that keeps the two
 from duplicating each other is by what each reads:
 
-| Cadence | Host with no hub | Host enrolled, the hub answering | Host enrolled, the hub not answering |
-| --- | --- | --- | --- |
-| Local loop | Runs | Runs: the hub cannot see this host's processes | Runs |
-| Per-service probes | Run, each on its interval | **Replaced**: the probe job waits on the hub's change feed and wakes the repositories it names; it asks no service. Where the hub itself reads a tracker it cannot verify deliveries from (Jira, for now), that question is the hub's | Run again, each within this host's share of any budget the hosts share, and pausing while that share is spent, the ticks reading at their interval ([control-plane.md](control-plane.md#the-world-view-events-first-reconciled)) |
-| Timer sweep | Runs | Runs on the hub's world view: ordinary reads of it cost no forge or tracker budget, and its facts are as fresh as the hub's freshness classes; a fact that gates a write is still confirmed on the forge or tracker at use, and that confirmation is budgeted | Runs, reading for itself |
+| Cadence            | Host with no hub          | Host enrolled, the hub answering                                                                                                                                                                                                                              | Host enrolled, the hub not answering                                                                                                                                                                                             |
+| ------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local loop         | Runs                      | Runs: the hub cannot see this host's processes                                                                                                                                                                                                                | Runs                                                                                                                                                                                                                             |
+| Per-service probes | Run, each on its interval | **Replaced**: the probe job waits on the hub's change feed and wakes the repositories it names; it asks no service. Where the hub itself reads a tracker it cannot verify deliveries from (Jira, for now), that question is the hub's                         | Run again, each within this host's share of any budget the hosts share, and pausing while that share is spent, the ticks reading at their interval ([control-plane.md](control-plane.md#the-world-view-events-first-reconciled)) |
+| Timer sweep        | Runs                      | Runs on the hub's world view: ordinary reads of it cost no forge or tracker budget, and its facts are as fresh as the hub's freshness classes; a fact that gates a write is still confirmed on the forge or tracker at use, and that confirmation is budgeted | Runs, reading for itself                                                                                                                                                                                                         |
 
 A probe never asks a service for a scope the hub's feed covers while the
 hub answers, so nothing is read twice; and a hub that stops costs a host
@@ -3194,9 +3311,9 @@ One pull request each, in this order; each is usable on its own.
    change, it holds the re-drive while required checks run and refreshes
    the verified head and merge-ready claim once they pass. A change to
    the pull request's contribution or an unreadable proof re-arms it on
-   an admitted account. A conflict re-arms it once per pair of heads, as
-   for a drive that stopped `9`. A conflict that remains at that pair
-   goes to a person. Mergeability that the forge is still computing
+   an admitted account. A conflict re-arms it for its pair of heads, as
+   for a drive that stopped `9`. A conflict that remains at that head,
+   whatever its base, goes to a person once the re-drives allowed are spent. Mergeability that the forge is still computing
    leaves the pull request unplaced.
 8. **Admit Codex accounts.** The drive skill documents the Codex pass
    command beside Claude Code's, with the pass model read per vendor from
@@ -3283,9 +3400,9 @@ One pull request each, in this order; each is usable on its own.
     nothing. Waits on steps 7 and 10. Usable alone: a night of pull
     requests that all touch the migrations no longer re-drives each of them
     after every merge.
-The steps below are the plan for the refresh cadences. They are
-listed in the order they are built; none is filed for pickup until a person
-has reviewed the plan.
+    The steps below are the plan for the refresh cadences. They are
+    listed in the order they are built; none is filed for pickup until a person
+    has reviewed the plan.
 
 13. **Name what started a tick.** Each tick's receipt carries its cause in
     `startedBy`: `sweep` (a receipt that says `timer`, as an earlier release
@@ -3448,9 +3565,11 @@ has reviewed the plan.
   the host holds a connection to ([control-plane.md](control-plane.md#the-change-feed));
   the sources stay behind interfaces such a channel can replace, and no
   inbound route to the host is ever opened.
-- **Pre-emptive quota pacing.** Admission reacts to walls already met;
-  spreading load before a wall is reached needs usage telemetry Jig does
-  not read yet.
+- **Pre-emptive quota pacing across unshared accounts.** Shared accounts
+  now enforce per-window reserves and urgent alerting from Codex rollout
+  telemetry and outside-consumer failure reports; ranking accounts by weekly
+  quota and filling the soonest-resetting one first across unshared accounts
+  remains future work.
 - **Interactive pickups**, until an Orca agent launch that binds its agent
   to an account is shown to work; drives, follow-ups and pickups run as
   headless passes meanwhile.

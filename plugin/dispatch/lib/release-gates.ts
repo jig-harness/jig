@@ -14,10 +14,14 @@ import {
 } from "../../shared/outcome.ts";
 import { ghRunFailure } from "../../shared/outbound/github.ts";
 import { failedBy, outboundOf } from "../../shared/outbound/failure.ts";
+import { type CloneReads, clonedTags } from "./clone-reads.ts";
 import { failedGateRuns } from "./release-gate-reads.ts";
+import type { ClosedItems } from "./release-closed.ts";
 import {
   claimReleaseRerun,
-  dueReleaseTags,
+  dueReleases,
+  prefixedTag,
+  recordClosed,
   recordTagged,
 } from "./release-needs.ts";
 import {
@@ -178,11 +182,19 @@ async function inspectIntegrationBranch(
     : refused("the release inspection returned an invalid integration branch");
 }
 
+/**
+ * Which of `tags` the forge holds for `repo`: from the listing of its clone
+ * where `clone`, an enrolled tick's reads through its clones, reads it, and
+ * otherwise by one GraphQL query of every tag at once.
+ */
 export async function taggedReleases(
   repo: RepoTarget,
   tags: readonly string[],
   bound?: TickBound,
+  clone?: CloneReads,
 ): Promise<Outcome<Set<string>, "refused">> {
+  const listed = await clonedTags(clone, repo, tags);
+  if (listed !== null) return ok(listed);
   const [owner, name] = repo.slug.split("/");
   const fields = tags.map(
     (tag, i) =>
@@ -285,17 +297,59 @@ export async function finishedRuns(
   return ok({ finished, unread, failure });
 }
 
+/** How the release station reads a repository's owed releases: the prefix of its tags and, where its tracker opens, which items are closed. */
+export interface ReleaseReads {
+  tagPrefix: string;
+  closed?: ClosedItems | undefined;
+}
+
+/**
+ * Observe the owed releases whose check is due: each is tagged once the
+ * forge holds its tag, a bare version matched against the tag the prefix
+ * makes of it, and retired once its tracker item is closed.
+ */
 export async function observeReleaseTags(
   repo: RepoTarget,
   now: number,
   bound?: TickBound,
+  clone?: CloneReads,
+  reads: ReleaseReads = { tagPrefix: "v" },
 ): Promise<Outcome<null, "refused">> {
   if (ended(bound)) return ok(null);
-  const tags = dueReleaseTags(repo.slug, now);
-  if (tags.length === 0) return ok(null);
-  const read = await taggedReleases(repo, tags, bound);
-  if (!read.ok) return read;
-  if (read.value.size > 0) recordTagged(repo.slug, [...read.value]);
+  const due = dueReleases(repo.slug, now);
+  if (due.length === 0) return ok(null);
+  const onForge = (tag: string) => prefixedTag(tag, reads.tagPrefix);
+  const read = await taggedReleases(
+    repo,
+    [...new Set(due.map(({ tag }) => onForge(tag)))],
+    bound,
+    clone,
+  );
+  if (!read.ok) {
+    // A closed tracker item settles a release without the forge, so it is still read; the forge's failure is what the tick reports.
+    if (reads.closed !== undefined && !ended(bound)) {
+      const closed = await reads.closed(
+        due.map(({ item }) => item),
+        bound,
+      );
+      if (closed.ok && closed.value.size > 0)
+        recordClosed(repo.slug, [...closed.value]);
+    }
+    return read;
+  }
+  const tagged = due
+    .filter(({ tag }) => read.value.has(onForge(tag)))
+    .map(({ tag }) => tag);
+  if (tagged.length > 0) recordTagged(repo.slug, tagged);
+  const open = due.filter(({ tag }) => !tagged.includes(tag));
+  if (reads.closed === undefined || open.length === 0 || ended(bound))
+    return ok(null);
+  const closed = await reads.closed(
+    open.map(({ item }) => item),
+    bound,
+  );
+  if (!closed.ok) return closed;
+  if (closed.value.size > 0) recordClosed(repo.slug, [...closed.value]);
   return ok(null);
 }
 
@@ -305,14 +359,16 @@ export async function currentUntaggedRelease(
   tag: string,
   bound?: TickBound,
   takeForgeReads?: (count: number) => boolean,
+  tagPrefix = "",
 ): Promise<Outcome<ReleasingCommit | null, "refused">> {
   if (ended(bound))
     return refused("the tick ran out of time before reading the release");
   if (takeForgeReads?.(1) === false)
     return refused("the steward has no forge reads left for release tags");
-  const tags = await taggedReleases(repo, [tag], bound);
+  const onForge = prefixedTag(tag, tagPrefix);
+  const tags = await taggedReleases(repo, [onForge], bound);
   if (!tags.ok) return tags;
-  if (tags.value.has(tag)) return ok(null);
+  if (tags.value.has(onForge)) return ok(null);
   const branchRead = await inspectIntegrationBranch(repo, bound);
   if (!branchRead.ok) return branchRead;
   const branch = branchRead.value;
@@ -362,8 +418,13 @@ export async function rerunReleaseGates(
   tag: string,
   root?: string,
   bound = boundAt(currentMs() + 120_000),
+  tagPrefix = "",
 ): Promise<Outcome<string, "refused">> {
-  const current = await currentUntaggedRelease(repo, tag, bound);
+  const current = await currentUntaggedRelease(
+    repo,
+    prefixedTag(tag, tagPrefix),
+    bound,
+  );
   if (!current.ok) return current;
   if (current.value === null) {
     recordTagged(repo.slug, [tag], root);

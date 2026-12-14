@@ -337,12 +337,19 @@ describe("a served queue's cost in tracker requests", () => {
     fake.add({ identifier: "ENG-900", assignee: PERSON });
     const base = fake.tracker();
     let refuse = true;
+    const source = base.dispatchSource;
+    if (source?.assignmentActor === undefined)
+      throw new Error("the Linear dispatch source reads no assignment actor");
+    const actor = source.assignmentActor.bind(source);
     const tracker: Tracker = {
       ...base,
-      assignedBy: async (key, assignee) => {
-        if (refuse && key === "ENG-900")
-          throw new TrackerRateLimited("linear", T0 + 60_000, "RATELIMITED");
-        return base.assignedBy(key, assignee);
+      dispatchSource: {
+        ...source,
+        assignmentActor: async (key, assignee, options) => {
+          if (refuse && key === "ENG-900")
+            throw new TrackerRateLimited("linear", T0 + 60_000, "RATELIMITED");
+          return actor(key, assignee, options);
+        },
       },
     };
     const cache = memoryCache();

@@ -3,9 +3,12 @@ import { ghObservedSlurp } from "../gh-conditional.ts";
 import { ghCall, ghRepoEnv } from "../proc.ts";
 import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
+import {
+  type RepositoryAuthorTrust,
+  repositoryAuthorTrust,
+} from "../../../../../shared/trusted-authors.ts";
 import { swallow } from "../../../../../shared/errors.ts";
-import { currentMs, parseMs } from "../../../../../shared/time.ts";
-import type { OutboundFailure } from "../../../../../shared/outbound/failure.ts";
+import { parseMs } from "../../../../../shared/time.ts";
 import { ghRunFailure } from "../../../../../shared/outbound/github.ts";
 import type { ParkedItem } from "../state/schema.ts";
 import type { PendingAnswer, PendingVerdict } from "../state/pass-handoff.ts";
@@ -15,9 +18,20 @@ import {
   latestAnswers,
   parseAnswerComment,
   noteWithoutAnswer,
+  unverifiedAuthority,
   answerTime,
   answerDecision,
 } from "../answer-forms.ts";
+export {
+  parseThreadComments,
+  threadComments,
+  type ThreadComments,
+} from "../thread-comments.ts";
+import {
+  threadComments,
+  type ThreadComments,
+  verifyParkComments,
+} from "../thread-comments.ts";
 
 function text(v: unknown): string {
   return typeof v === "string" ? v : "";
@@ -30,102 +44,10 @@ function json(value: string): unknown {
     return null;
   }
 }
-const THREAD_QUERY =
-  "query($id:ID!){node(id:$id){... on PullRequestReviewThread{isResolved comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation createdAt lastEditedAt body}}}}}";
-
-/** A complete review-thread read, including its current resolution state. */
-export interface ThreadComments {
-  comments: CommentLike[];
-  isResolved: boolean | null;
-}
-
-/** One comment of a thread response; `null` when a field it is judged by is missing or unreadable. */
-function parseComment(comment: unknown): CommentLike | null {
-  if (
-    !isRecord(comment) ||
-    typeof comment.url !== "string" ||
-    !isRecord(comment.author) ||
-    typeof comment.author.login !== "string" ||
-    typeof comment.authorAssociation !== "string" ||
-    typeof comment.createdAt !== "string" ||
-    typeof comment.body !== "string" ||
-    Number.isNaN(parseMs(comment.createdAt))
-  )
-    return null;
-  const edited = comment.lastEditedAt ?? null;
-  if (
-    edited !== null &&
-    (typeof edited !== "string" || Number.isNaN(parseMs(edited)))
-  )
-    return null;
-  return {
-    author: comment.author.login,
-    association: comment.authorAssociation,
-    at: comment.createdAt,
-    editedAt: edited,
-    url: comment.url,
-    body: comment.body,
-  };
-}
-
-/** Decode a complete thread response without silently losing evidence. */
-export function parseThreadComments(value: unknown): ThreadComments | null {
-  let node = value;
-  for (const key of ["data", "node"])
-    node = isRecord(node) ? node[key] : undefined;
-  const comments = isRecord(node) ? node.comments : undefined;
-  if (
-    !isRecord(node) ||
-    !isRecord(comments) ||
-    !isRecord(comments.pageInfo) ||
-    comments.pageInfo.hasNextPage !== false ||
-    !Array.isArray(comments.nodes)
-  )
-    return null;
-  const parsed: CommentLike[] = [];
-  for (const raw of comments.nodes) {
-    const comment = parseComment(raw);
-    if (comment === null) return null;
-    parsed.push(comment);
-  }
-  return {
-    isResolved: typeof node.isResolved === "boolean" ? node.isResolved : null,
-    comments: parsed,
-  };
-}
-
-/**
- * A review thread's comments; `null` when they did not read, the failed
- * call's class told to `failed`. An incomplete thread can hide a dispute,
- * so never certify its answers.
- *
- * A node-id query names no repository, so a caller that runs outside the
- * pull request's checkout passes `repo` (`owner/name`): it goes to the forge
- * client as `GH_REPO`, where the account-routing wrapper and the governed
- * quota find which owner the call is for. Without it the call runs as the
- * default login, which cannot see another owner's private repository.
- */
-export async function threadComments(
-  key: string,
-  timeoutSec?: number,
-  failed?: (failure: OutboundFailure) => void,
-  repo?: string,
-): Promise<ThreadComments | null> {
-  const began = currentMs();
-  const res = await ghCall(
-    ["api", "graphql", "-f", `query=${THREAD_QUERY}`, "-f", `id=${key}`],
-    {
-      stderr: "pipe",
-      env: repo === undefined ? ghRepoEnv() : ghRepoEnvFor(repo),
-      ...(timeoutSec === undefined ? {} : { timeoutSec }),
-    },
-  );
-  if (res.code !== 0) {
-    const failure = ghRunFailure(res, currentMs() - began);
-    if (failure !== null) failed?.(failure);
-    return null;
-  }
-  return parseThreadComments(json(res.stdout));
+function conversationTrust(repo: string): RepositoryAuthorTrust {
+  return repo === "{owner}/{repo}"
+    ? repositoryAuthorTrust(repo, { env: ghRepoEnv() })
+    : repositoryAuthorTrust(repo);
 }
 
 /**
@@ -136,25 +58,65 @@ export async function threadComments(
 export async function prComments(
   pr: string,
   repo = "{owner}/{repo}",
+  trust = conversationTrust(repo),
 ): Promise<CommentLike[] | null> {
   const res = await ghObservedSlurp(
     `repos/${repo}/issues/${pr}/comments?per_page=100`,
-    { stderr: "pipe", env: ghRepoEnv(), guarding: true },
+    {
+      stderr: "pipe",
+      guarding: true,
+      env: ghRepoEnvFor(repo === "{owner}/{repo}" ? null : repo),
+    },
   );
   if (res.code !== 0) return null;
   const pages = json(res.stdout);
-  return Array.isArray(pages) ? conversationOf(pages.flat()) : null;
+  return Array.isArray(pages)
+    ? await verifyParkConversation(conversationOf(pages.flat()), repo, trust)
+    : null;
 }
 
 export function conversationOf(listing: readonly unknown[]): CommentLike[] {
   return listing.filter(isRecord).map((c) => ({
     author: isRecord(c.user) ? text(c.user.login) : "",
     association: text(c.author_association),
+    ...(typeof c.authorRepositoryWriter === "boolean" ||
+    c.authorRepositoryWriter === null
+      ? { authorRepositoryWriter: c.authorRepositoryWriter }
+      : {}),
     at: text(c.created_at),
     editedAt: typeof c.updated_at === "string" ? c.updated_at : null,
     url: text(c.html_url),
     body: text(c.body),
   }));
+}
+
+/** Verify the authors of a readable conversation without discarding comments. */
+export async function verifyParkConversation(
+  comments: CommentLike[],
+  repo = "{owner}/{repo}",
+  trust = conversationTrust(repo),
+): Promise<CommentLike[]> {
+  if (
+    !comments.some(
+      (comment) =>
+        comment.author !== "" && comment.authorRepositoryWriter === undefined,
+    )
+  )
+    return comments;
+  const login = await ghCall(["api", "user", "--jq", ".login"], {
+    env: ghRepoEnvFor(repo === "{owner}/{repo}" ? null : repo),
+    timeoutSec: 10,
+  });
+  if (login.code !== 0)
+    swallow(
+      ghRunFailure(login),
+      "park answers could not verify the signed-in GitHub author",
+    );
+  return verifyParkComments(
+    comments,
+    trust,
+    login.code === 0 ? login.stdout.trim() : null,
+  );
 }
 
 export interface ParkDispute {
@@ -209,6 +171,24 @@ function sourceNotes(
       ? []
       : [{ item, author: c.author, at: answerTime(c), url: c.url, note }];
   });
+}
+
+/** Whether any answer or note to `item` rests on a permission that could not be read. */
+function unverifiedFor(
+  item: ParkedItem,
+  thread: readonly CommentLike[],
+  conversation: readonly CommentLike[],
+): boolean {
+  const unread = (c: CommentLike, place: "thread" | "conversation") =>
+    unverifiedAuthority(
+      c,
+      (as) =>
+        parseAnswerComment(item, as, place) ?? noteWithoutAnswer(item, as),
+    );
+  return (
+    thread.some((c) => unread(c, "thread")) ||
+    conversation.some((c) => unread(c, "conversation"))
+  );
 }
 
 /** A note its author followed with a strictly later answer of their own is settled by that answer; others, ties included, still stand. */
@@ -309,10 +289,11 @@ export async function parkAnswers(
     threadComments?: ThreadLoader;
   } = {},
 ): Promise<ParkAnswersResult> {
+  const trust = conversationTrust(repo ?? "{owner}/{repo}");
   const conversation =
     listing === undefined
-      ? await prComments(String(pr), repo)
-      : conversationOf(listing);
+      ? await prComments(String(pr), repo, trust)
+      : await verifyParkConversation(conversationOf(listing), repo, trust);
   const result: ReadParkAnswers = {
     answered: [],
     partial: [],
@@ -327,7 +308,14 @@ export async function parkAnswers(
   };
   const loadThread =
     loaders.threadComments ??
-    ((key) => threadComments(key, undefined, undefined, repo));
+    ((key) =>
+      threadComments(
+        key,
+        undefined,
+        undefined,
+        repo,
+        repo === undefined ? undefined : trust,
+      ));
   const pullComments = conversation ?? [];
   for (const item of parked) {
     const thread = await loadParkThread(item, loadThread);
@@ -355,7 +343,10 @@ export async function parkAnswers(
       result,
       item,
       answers,
-      item.at === undefined || thread === null || conversation === null,
+      item.at === undefined ||
+        thread === null ||
+        conversation === null ||
+        unverifiedFor(item, threadHistory, pullComments),
       loaders.acceptResolvedThreads === true && thread?.isResolved === true,
       notes.length > 0,
     );

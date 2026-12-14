@@ -26,6 +26,7 @@
  * step failed (the report names it); 2 usage, or not inside a git work tree.
  * `--json` prints the report on stdout; the prose goes to stderr either way.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { readRemoteName } from "../../../shared/consumer.ts";
@@ -432,7 +433,7 @@ async function main(): Promise<number> {
     ask: askForge(root),
   });
   for (const line of describe(result)) console.error(line);
-  if (args.json) console.log(JSON.stringify(result, null, 2));
+  if (args.json) console.log(formatJson(result));
   return EXIT[result.outcome];
 }
 

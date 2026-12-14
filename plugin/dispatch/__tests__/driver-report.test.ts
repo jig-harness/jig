@@ -103,6 +103,32 @@ describe("the wrapper and a drive's closing report", () => {
     ]);
   });
 
+  it("records the pass model the driver reported on the launch's exit", async () => {
+    const w = drive({
+      schema: "driver-closing-report/v1",
+      launch: ID,
+      report: REPORT,
+      passModel: "sonnet",
+    });
+    const r = await runWrapper(w);
+    expectSpawnExit(r, DRIVE_EXIT.MAX_ROUNDS, "the wrapper");
+    const state = readEnded(ID, dispatchState(w))?.state;
+    expect(state?.kind).toBe("ended");
+    expect(state?.kind === "ended" ? state.exit.model : null).toBe("sonnet");
+  });
+
+  it("leaves the model unrecorded when the driver's report names none", async () => {
+    const w = drive({
+      schema: "driver-closing-report/v1",
+      launch: ID,
+      report: REPORT,
+    });
+    const r = await runWrapper(w);
+    expectSpawnExit(r, DRIVE_EXIT.MAX_ROUNDS, "the wrapper");
+    const state = readEnded(ID, dispatchState(w))?.state;
+    expect(state?.kind === "ended" ? state.exit.model : null).toBeUndefined();
+  });
+
   it("records nothing from a report for another launch, and says so", async () => {
     const w = drive({
       schema: "driver-closing-report/v1",

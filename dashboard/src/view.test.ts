@@ -666,6 +666,14 @@ describe("an account", () => {
     ).toBe("serves only pickup, followup");
   });
 
+  it("names the pickup complexity tiers it serves only when the machine file narrows them", () => {
+    expect(accountView(ACCOUNT, CLOCK).tiersText).toBeNull();
+    expect(
+      accountView({ ...ACCOUNT, tiers: ["simple", "standard"] }, CLOCK)
+        .tiersText,
+    ).toBe("pickup tiers: simple, standard");
+  });
+
   it("names each usage window's percent and reset for a plan that reports them", () => {
     const view = accountView(
       {
@@ -700,6 +708,39 @@ describe("an account", () => {
     );
     expect(view.usage).toBe(
       "Usage read 7 min ago: rolling 42%, resets 18:45; weekly 61.5%, resets 23:45; monthly 100%, spent, resets Nov 20 16:45",
+    );
+    const reset = accountView(
+      {
+        ...ACCOUNT,
+        usage: {
+          readAt: iso(16, 40),
+          windows: [
+            {
+              name: "rolling",
+              status: "rate-limited",
+              percent: 100,
+              resetsAt: new Date(NOW).toISOString(),
+            },
+            {
+              name: "weekly",
+              status: "reset",
+              percent: null,
+              resetsAt: iso(16, 45),
+            },
+            {
+              name: "monthly",
+              status: "ok",
+              percent: 40,
+              resetsAt: iso(23, 45),
+            },
+          ],
+          failure: null,
+        },
+      },
+      CLOCK,
+    );
+    expect(reset.usage).toContain(
+      "rolling reset, awaiting next read; weekly reset, awaiting next read; monthly 40%, resets 23:45",
     );
     expect(accountView(ACCOUNT, CLOCK).usage).toBeNull();
   });
@@ -902,6 +943,41 @@ describe("a repository", () => {
     ).toBe(
       "rearm, notify. The tracker cannot be opened. this repository has no pickups",
     );
+  });
+
+  it("keeps a shadow merge policy's verdicts apart from its details", () => {
+    const row = repoRow(
+      {
+        ...REPO,
+        shadowMerges: [
+          { pr: 7, detail: "would merge PR #7 at abc under class routine" },
+        ],
+      },
+      CLOCK,
+    );
+    expect(row.note).toBe("rearm, notify");
+    expect(
+      repoRow(
+        {
+          ...REPO,
+          failedReads: [
+            {
+              record: "forge",
+              source: "shadow delegated merge at example/web",
+              detail: "PR #6 has no fresh evidence at the certified head",
+              shadow: true,
+            },
+          ],
+        },
+        CLOCK,
+      ).note,
+    ).toBe(
+      "rearm, notify. shadow merge: PR #6 has no fresh evidence at the certified head",
+    );
+    expect(row.shadow).toEqual([
+      "would merge PR #7 at abc under class routine",
+    ]);
+    expect(repoRow(REPO, CLOCK).shadow).toEqual([]);
   });
 
   it("names itself by its path when the forge could not say", () => {

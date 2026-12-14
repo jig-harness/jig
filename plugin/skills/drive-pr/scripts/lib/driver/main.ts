@@ -1,6 +1,7 @@
 /** Validate driver options, acquire ownership and keep its resources alive through the round loop. */
 import { fail, isDigits, shellQuote } from "./../cli.ts";
 import { parseDriverOptions, applyPassTimeout } from "./options.ts";
+import { exportThreadScope } from "../thread-scope.ts";
 
 import {
   resolveMaxRounds,
@@ -62,7 +63,8 @@ import { startHeartbeat } from "./identity.ts";
 import { stateDirIdentityToken } from "./../state/lease.ts";
 import { dbPathFor, driveDb } from "./../state/db.ts";
 
-import { driveState, captureIntentChain, driveTs } from "./paths.ts";
+import { captureIntentChain, driveTs } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { runDriverRounds } from "./rounds.ts";
 
@@ -234,6 +236,9 @@ async function drive(ctx: DriveContext): Promise<number> {
   // re-arm or takeover command printed for a person — carries both.
   const pass = decidePass(options.agent, options.passModel, options.passArgs);
   const agent = pass.argv;
+  // The wrapper records it on the launch's exit (a dispatched drive): it is
+  // the model the pass command line names, which no launch-record field carries.
+  driverRuntime.passModel = pass.model;
 
   const maxRoundsN = resolveMaxRounds(maxRounds);
   const deadlineRetryBudget = resolvePassDeadlineRetries();
@@ -272,6 +277,8 @@ async function drive(ctx: DriveContext): Promise<number> {
   // from whatever the pass's prompt happens to contain. The argv check below
   // stays as a cheap early typo-catcher; this is the guarantee.
   process.env.DRIVE_PR_TARGET = pr;
+  // The drive's thread scope, stated the same way (`thread-scope.ts`).
+  exportThreadScope(botsOnly);
 
   // Both shared resources, in a fixed order — see § Single-instance locking.
   // Both are rows of the drive's database: one keyed by PR, one by the working tree
@@ -546,8 +553,8 @@ async function drive(ctx: DriveContext): Promise<number> {
 
   // The dial reaches the pass the same way $DRIVE_PR_REFLECT_DUE does, and for
   // the same reason: nothing here can read a session's context usage, so this
-  // is an INSTRUCTION to the agent, not a guard over it. SKILL.md § Handing
-  // off before you degrade makes acting on it part of the round; a control
+  // is an INSTRUCTION to the agent, not a guard over it. references/session.md §
+  // Handing off before you degrade makes acting on it part of the round; a control
   // loop cannot.
   process.env.DRIVE_PR_HANDOFF_AT = handoffAt;
 
@@ -624,6 +631,8 @@ async function drive(ctx: DriveContext): Promise<number> {
           keepDraft,
           dryRun,
           agent,
+          routingStage: pass.stage,
+          passModelOverride: options.passModel !== undefined,
           held,
           maxRoundsN: budget.rounds,
           maxAttemptsN: budget.attempts,
@@ -634,6 +643,7 @@ async function drive(ctx: DriveContext): Promise<number> {
           deadlineRetryBudget,
           firstPassNotice,
           settleWorktree: options.settleWorktree,
+          escalateConflicts: options.escalateConflicts,
           inheritsEdits: afterStop.inheritsEdits,
         });
       },
@@ -649,14 +659,17 @@ function decidePass(
   agent: string[],
   model: string | undefined,
   args: string | undefined,
-): EffectivePass & { args: EffectivePassArgs } {
+): EffectivePass & {
+  args: EffectivePassArgs;
+  stage: ReturnType<typeof passStage>;
+} {
   try {
-    // The stage the dispatcher started this drive as; its passes do not carry it.
+    // Keep the stage in the driver: its child passes do not inherit the variable.
     const stage = passStage(process.env);
     delete process.env[ROUTING_STAGE_ENV];
     const pass = effectivePassAt(agent, model, stage);
     const extra = effectivePassArgs(pass.argv, args);
-    return { ...pass, argv: extra.argv, args: extra };
+    return { ...pass, argv: extra.argv, args: extra, stage };
   } catch (e) {
     return fail(
       e instanceof PassModelUsageError || e instanceof PassArgsUsageError
@@ -765,7 +778,7 @@ async function announceRoundBudget(
   // An unreadable stored state is a hard stop, not a zero. Defaulting it would
   // restore exactly the fresh-budget-per-restart hole this closes, on the one
   // path where the evidence has already been lost.
-  const resumedRes = await run(tsArgv(driveState, ["rounds", pr]), {
+  const resumedRes = await runDriveState(["rounds", pr], {
     stderr: "inherit",
   });
   if (resumedRes.code !== 0) {
@@ -842,8 +855,7 @@ async function ensureContinuousHandoff(
   // missing that makes it safe. The probe is read-only and returns empty on a
   // fresh drive.
   if (handoffAt === "never") {
-    const probe = await run(tsArgv(driveState, ["held-keys", pr]), {
-      stdout: "ignore",
+    const probe = await runDriveState(["held-keys", pr], {
       stderr: "ignore",
     });
     if (probe.code !== 0) {

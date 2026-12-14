@@ -34,7 +34,22 @@ const statusFile = (permitted: string, nstgid?: string) =>
 const SELF = result(0, "Name:\tcat\nTgid:\t9\nNStgid:\t9\n");
 const NO_CAPS = "0000000000000000";
 
-/** A runner answering the listing with `listing`, and each `cat /proc/<pid>/status` from `statuses`. */
+/** Format one `/proc/.../status` mock result as a `STATUS_PROBE` section body + `==rc:<n>==`. */
+function statusSection(entry: RunResult): string {
+  if (entry.status !== 0) {
+    const rc = /No such (?:file or directory|process)/.test(entry.stderr)
+      ? 1
+      : 2;
+    return `==rc:${rc}==\n`;
+  }
+  const kept = entry.stdout
+    .split("\n")
+    .filter((line) => /^(?:CapPrm|NStgid):/.test(line))
+    .join("\n");
+  return `${kept ? `${kept}\n` : ""}==rc:0==\n`;
+}
+
+/** A runner answering the listing with `listing`, and batched status probes from `statuses`. */
 function runner(
   listing: RunResult,
   statuses: Record<string, RunResult> = {},
@@ -42,16 +57,23 @@ function runner(
   const calls: string[][] = [];
   const run: ProbeRun = (argv, cwd) => {
     calls.push(argv);
-    if (argv[0] === "sh") {
+    if (argv[0] === "sh" && argv.length === 3) {
       expect(cwd).toBe("/");
       return listing;
     }
-    if (argv[1] === "/proc/self/status") return statuses.self ?? SELF;
-    const pid = /^\/proc\/(\d+)\/status$/.exec(argv[1] ?? "")?.[1] ?? "";
-    return (
-      statuses[pid] ??
-      result(1, "", `cat: ${argv[1]}: No such file or directory`)
-    );
+    if (argv[0] === "sh" && argv[3] === "sh") {
+      expect(cwd).toBe("/");
+      const pids = argv.slice(4);
+      let out = `==self==\n${statusSection(statuses.self ?? SELF)}`;
+      for (const pid of pids) {
+        const entry =
+          statuses[pid] ??
+          result(1, "", `cat: /proc/${pid}/status: No such file or directory`);
+        out += `==pid:${pid}==\n${statusSection(entry)}`;
+      }
+      return result(0, out);
+    }
+    return result(1, "", `unexpected probe: ${argv.join(" ")}`);
   };
   return { run, calls };
 }
@@ -149,7 +171,10 @@ describe("cwdHolders", () => {
       { "42": statusFile("0000000800000000") },
     );
     expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: [] });
-    expect(calls).toContainEqual(["cat", "/proc/42/status"]);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.slice(0, 2)).toEqual(["sh", "-c"]);
+    expect(calls[1]?.slice(4)).toEqual(["42"]);
+    expect(calls.some((argv) => argv[0] === "cat")).toBe(false);
     const gone = runner(
       result(1, "/proc/1\t/\n", "find: '/proc/43/cwd': Permission denied\n"),
     );
@@ -539,11 +564,60 @@ describe("scanCwds and holdersIn", () => {
     expect(
       answers.filter((a) => "pids" in a && a.pids.length > 0),
     ).toHaveLength(1);
-    // The listing, the probe's own status and the one denied process's; never one per tree.
+    // The listing and one batched status probe for `/proc/self/status` plus denied pids; never per tree or per pid.
     expect(calls).toEqual([
       ["sh", "-c", expect.any(String)],
-      ["cat", "/proc/self/status"],
-      ["cat", "/proc/42/status"],
+      ["sh", "-c", expect.any(String), "sh", "42"],
     ]);
   });
+
+  test("batches many denied pids into one status probe without spawning cat", async () => {
+    const pids = Array.from({ length: 10 }, (_, i) => String(100 + i));
+    const stderr = pids
+      .map((pid) => `find: '/proc/${pid}/cwd': Permission denied`)
+      .join("\n");
+    const statuses: Record<string, RunResult> = {};
+    for (const pid of pids) statuses[pid] = statusFile("0000000800000000");
+    const { run, calls } = runner(result(1, "/proc/1\t/\n", stderr), statuses);
+    expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: [] });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.slice(4)).toEqual(pids);
+    expect(calls.some((argv) => argv[0] === "cat")).toBe(false);
+  });
+
+  test.skipIf(process.platform !== "linux")(
+    "batched status probe runs on real /proc without cat",
+    () => {
+      const own = String(process.pid);
+      const calls: string[][] = [];
+      const run: ProbeRun = (argv, cwd) => {
+        calls.push(argv);
+        if (argv[0] === "sh" && argv.length === 3) {
+          return result(
+            1,
+            "/proc/1\t/\n",
+            `find: '/proc/${own}/cwd': Permission denied\nfind: '/proc/999999999/cwd': Permission denied\n`,
+          );
+        }
+        const proc = Bun.spawnSync(argv, {
+          ...(cwd === undefined ? {} : { cwd }),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        return result(
+          proc.exitCode ?? 1,
+          proc.stdout.toString(),
+          proc.stderr.toString(),
+        );
+      };
+      // Own process has no elevated capabilities and is in our PID namespace,
+      // while nonexistent pid 999999999 vanished; the live probe must inspect
+      // both in one shell run and fail closed on own.
+      const answer = cwdHolders(run, TOP, "linux");
+      expect(calls).toHaveLength(2);
+      expect(answer).toEqual({
+        unknown: `process ${own}'s working directory cannot be read`,
+      });
+    },
+  );
 });

@@ -54,17 +54,42 @@ const isTime = (value: unknown): value is number => Number.isSafeInteger(value);
 const refuse = (op: string, reason: string) =>
   failed("refused", `${op}: ${reason}`);
 
+const isWhole = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) > 0;
+
 const takeWebhookSlotImpl = implement(
   takeWebhookSlot,
-  (db, partition, { source, secondAt, cap }) => {
-    if (!isTime(secondAt) || !Number.isSafeInteger(cap) || cap < 1)
+  (db, partition, { source, secondAt, burst, windowSeconds, windowCap }) => {
+    if (
+      !isTime(secondAt) ||
+      !isWhole(burst) ||
+      !isWhole(windowSeconds) ||
+      !isWhole(windowCap)
+    )
       return refuse(
         takeWebhookSlot.name,
-        "secondAt must be whole milliseconds and cap a whole number above 0",
+        "secondAt must be whole milliseconds, and burst, windowSeconds and windowCap whole numbers above 0",
       );
+    // One statement: the select yields its row only while every window
+    // that holds this second is below its cap, and only a yielded row
+    // inserts the second's count or raises it, so the window holds on both
+    // paths; an existing second's count is raised only while it is below
+    // the burst cap. A delivery can be counted after later ones (its time
+    // is taken before its body is read), so the windows are the one ending
+    // with its second and the one ending with each later counted second
+    // that still holds it. The select has a WHERE, which SQLite needs to
+    // read the conflict clause that follows it.
+    const span = windowSeconds * 1000;
+    const ofSource = (row: string) =>
+      sql`${sql.raw(row)}.partition = ${partition} and ${sql.raw(row)}.source = ${source}`;
+    const sumEnding = (end: unknown) =>
+      sql`(select coalesce(sum(held.count), 0) from ${webhookRates} as held where ${ofSource("held")} and held.second_at > ${end} - ${span} and held.second_at <= ${end})`;
+    const laterFull = sql`exists (select 1 from ${webhookRates} as later where ${ofSource("later")} and later.second_at > ${secondAt} and later.second_at < ${secondAt + span} and ${sumEnding(sql.raw("later.second_at"))} >= ${windowCap})`;
     const take = db
       .insert(webhookRates)
-      .values({ partition, source, secondAt, count: 1 })
+      .select(
+        sql`select ${partition}, ${source}, ${secondAt}, 1 where ${sumEnding(secondAt)} < ${windowCap} and not ${laterFull}`,
+      )
       .onConflictDoUpdate({
         target: [
           webhookRates.partition,
@@ -72,7 +97,7 @@ const takeWebhookSlotImpl = implement(
           webhookRates.secondAt,
         ],
         set: { count: sql`${webhookRates.count} + 1` },
-        setWhere: lt(webhookRates.count, cap),
+        setWhere: lt(webhookRates.count, burst),
       })
       .returning({ count: webhookRates.count })
       .prepare();

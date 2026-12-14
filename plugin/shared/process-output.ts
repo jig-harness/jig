@@ -59,6 +59,12 @@ export function accountingStderr(mode: "pipe" | "inherit" | "ignore" = "pipe") {
 interface OutputOptions {
   stdout?: "pipe" | "inherit" | "ignore";
   stderr?: "pipe" | "inherit" | "ignore";
+  /**
+   * Redact stderr before any captured part, including its bounded tail, is
+   * retained. The callback owns any cross-chunk state and is flushed with an
+   * empty final chunk when the child closes.
+   */
+  redactStderr?: (text: string, final?: boolean) => string;
   maxBufferBytes?: number;
   onOutput?: (stream: "stdout" | "stderr", text: string) => void;
   onInheritedOutput?: (stream: "stdout" | "stderr", bytes: Buffer) => void;
@@ -155,8 +161,13 @@ function captureProcessOutput(
   let stderr = "";
   let tail = "";
   let bytes = 0;
+  let received = 0;
   let bufferExceeded = false;
   const inspectAccounting = accountingOutput();
+  const redact = (stream: "stdout" | "stderr", text: string, final = false) =>
+    stream === "stderr" && options.redactStderr !== undefined
+      ? options.redactStderr(text, final)
+      : text;
   const overflow = (): void => {
     if (bufferExceeded || cancellation.timedOut()) return;
     bufferExceeded = true;
@@ -170,7 +181,33 @@ function captureProcessOutput(
       cancellation.settle(1);
     }, 2000);
   };
-  const receive = (stream: "stdout" | "stderr", text: string): void => {
+  const capture = (
+    stream: "stdout" | "stderr",
+    text: string,
+    length: number,
+  ): void => {
+    const fit = fitToLimit(
+      text,
+      length,
+      bytes,
+      options.maxBufferBytes ?? MAX_BUFFER_BYTES,
+    );
+    if (stream === "stdout") stdout += fit.kept;
+    else stderr += fit.kept;
+    bytes += fit.over
+      ? (options.maxBufferBytes ?? MAX_BUFFER_BYTES) + 1 - bytes
+      : length;
+    options.onOutput?.(stream, fit.kept);
+    if (fit.over || bytes > (options.maxBufferBytes ?? MAX_BUFFER_BYTES))
+      overflow();
+  };
+  const receive = (
+    stream: "stdout" | "stderr",
+    text: string,
+    final = false,
+  ): void => {
+    const incoming = Buffer.byteLength(text);
+    text = redact(stream, text, final);
     if (stream === "stderr") inspectAccounting(text);
     // Ignored output never contributes to captured diagnostics or their budget.
     // Keep only enough overlap to recognize a marker split across chunks.
@@ -179,19 +216,13 @@ function captureProcessOutput(
     }
     if (stream === "stderr") tail = lastBytes(tail + text);
     const captured = !(bufferExceeded || cancellation.timedOut());
+    // A redactor may hold output back; the bound limits what the child sends.
+    received += incoming;
+    if (captured && received > (options.maxBufferBytes ?? MAX_BUFFER_BYTES))
+      overflow();
     const length = Buffer.byteLength(text);
-    const limit = options.maxBufferBytes ?? MAX_BUFFER_BYTES;
-    let over = false;
-    if (captured) {
-      const fit = fitToLimit(text, length, bytes, limit);
-      over = fit.over;
-      if (stream === "stdout") stdout += fit.kept;
-      else stderr += fit.kept;
-      bytes += over ? limit + 1 - bytes : length;
-      options.onOutput?.(stream, fit.kept);
-    }
+    if (captured) capture(stream, text, length);
     options.onChunk?.(stream, length, captured);
-    if (over || bytes > limit) overflow();
   };
   const observed: NonNullable<ChildProcess["stdout"]>[] = [];
   let hasCapturedOutput = false;
@@ -211,6 +242,10 @@ function captureProcessOutput(
   }
   closeObservedOutput(child, observed, hasCapturedOutput, cancellation.timers);
   return {
+    finish() {
+      if (options.redactStderr === undefined) return;
+      receive("stderr", "", true);
+    },
     get stdout() {
       return stdout;
     },

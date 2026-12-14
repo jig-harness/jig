@@ -94,6 +94,39 @@ function tickAt(iso: string, exitStatus: number, defect?: string): TickReceipt {
   };
 }
 
+describe("a stored receipt", () => {
+  it("keeps a batch as it launched, without its members' own pickups", () => {
+    const dir = root();
+    const r = receipt("2026-01-01", "/repo", "2026-01-01T00:00:00.000Z");
+    const member = {
+      stage: "pickup" as const,
+      target: "#2",
+      record: "tracker" as const,
+      reason: "ready",
+      evidence: {},
+    };
+    const batch = {
+      ...member,
+      target: "#1",
+      evidence: { batchItems: "[]" },
+      batchParts: [{ ...member, target: "#1" }, member],
+    };
+    const repo = r.repos[0];
+    if (repo === undefined) throw new Error("no repository in the fixture");
+    repo.actions = [batch];
+    const stored = JSON.parse(readFileSync(writeReceipt(r, dir), "utf8"));
+    expect(stored.repos[0].actions).toEqual([
+      {
+        stage: "pickup",
+        target: "#1",
+        record: "tracker",
+        reason: "ready",
+        evidence: { batchItems: "[]" },
+      },
+    ]);
+  });
+});
+
 describe("lastTick", () => {
   it("names the failed ticks in a row the latest one ends, since the first of them, and the latest reason", () => {
     const dir = root();

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   existsSync,
   lstatSync,
@@ -6,6 +7,18 @@ import {
   statSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+
+const repoFilesCache = new AsyncLocalStorage<Map<string, string[]>>();
+
+/**
+ * Memoize `repoFiles()` snapshots across all checks invoked within `run`.
+ * Outside this scope `repoFiles()` always reads live state from disk.
+ */
+export function withRepoFilesCache<T>(run: () => T): T {
+  const existing = repoFilesCache.getStore();
+  if (existing !== undefined) return run();
+  return repoFilesCache.run(new Map<string, string[]>(), run);
+}
 
 /**
  * List files relative to a root; exclusions apply to relative components.
@@ -57,35 +70,48 @@ export function readRegularFile(path: string): string {
  * included) are returned. Outside a git work tree the walk stands in,
  * `everyEntry` as for `walk`. Names use forward slashes on every platform.
  */
-export function repoFiles(root: string, { everyEntry = false } = {}): string[] {
+function computeRepoFiles(root: string, everyEntry: boolean): string[] {
   if (!statSync(root).isDirectory())
     throw new Error(`root is not a directory: ${root}`);
-  const probe = Bun.spawnSync([
-    "git",
-    "-C",
-    resolve(root),
-    "rev-parse",
-    "--is-inside-work-tree",
-  ]);
-  if (probe.exitCode !== 0)
-    return walk(root, [".git", "node_modules"], everyEntry).map((name) =>
-      name.replaceAll("\\", "/"),
-    );
+  const absRoot = resolve(root);
   const listed = Bun.spawnSync([
     "git",
     "-C",
-    resolve(root),
+    absRoot,
     "ls-files",
     "-z",
     "--cached",
     "--others",
     "--exclude-standard",
   ]);
-  if (listed.exitCode !== 0)
+  if (listed.exitCode !== 0) {
+    const probe = Bun.spawnSync([
+      "git",
+      "-C",
+      absRoot,
+      "rev-parse",
+      "--is-inside-work-tree",
+    ]);
+    if (probe.exitCode !== 0)
+      return walk(root, [".git", "node_modules"], everyEntry).map((name) =>
+        name.replaceAll("\\", "/"),
+      );
     throw new Error(`git ls-files failed under ${root}`);
+  }
   return [
     ...new Set(listed.stdout.toString().split("\0").filter(Boolean)),
   ].filter((name) => lstatSync(join(root, name), { throwIfNoEntry: false }));
+}
+
+export function repoFiles(root: string, { everyEntry = false } = {}): string[] {
+  const cache = repoFilesCache.getStore();
+  if (cache === undefined) return computeRepoFiles(root, everyEntry);
+  const key = `${resolve(root)}\0${everyEntry ? "1" : "0"}`;
+  const cached = cache.get(key);
+  if (cached !== undefined) return [...cached];
+  const computed = computeRepoFiles(root, everyEntry);
+  cache.set(key, computed);
+  return [...computed];
 }
 
 export function markdownFiles(root: string, excluded: string[]): string[] {

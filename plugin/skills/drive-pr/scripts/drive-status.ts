@@ -45,8 +45,8 @@ import { pullUrlMismatch, pullUrlParts } from "./lib/status/pr-url.ts";
  *                        returns 4 rather than waiting.
  *   --timeout SECONDS    give up waiting (default 1800). Exits 4.
  *   --interval SECONDS   poll spacing while waiting (default 30, min 5).
- *   --bots-only          count only bot-authored threads, matching the set a
- *                        --bots-only pass actually resolves.
+ *   --bots-only          count only bot-authored threads, as a --bots-only
+ *                        pass does; on too under $DRIVE_PR_BOTS_ONLY=1.
  *   --head SHA           the local head to compare the API head against.
  *                        Defaults to `git rev-parse HEAD`; pass explicitly
  *                        when driving from outside the PR's worktree.
@@ -251,9 +251,12 @@ import {
   fail,
   failFrom,
   isDigits,
+  printCliErr,
   runMain,
   sleep,
   testPacing,
+  writeCliStderr,
+  writeCliStdout,
 } from "./lib/cli.ts";
 import {
   fleetHealthLine,
@@ -271,9 +274,8 @@ import {
   // Windows case-folding that two measured leaks had already been fixed for.
   gitIdentityEnv,
   readTimeoutEnv,
-  run,
-  tsArgv,
 } from "./lib/proc.ts";
+import { runReconcileRepliedThreads } from "./lib/in-process-scripts.ts";
 import { reviewerApp, reviewerPollMaxSeconds } from "./lib/overlay.ts";
 // The code itself, not hand-written `11`/`13` literals repeated here: this
 // script's exit means what `drive-state.ts`'s means, and two independent
@@ -299,7 +301,9 @@ import { takeInheritedHead } from "./lib/status/inherited-head.ts";
 import { churnRoundsSetting, runChurnBrake } from "./lib/status/churn-brake.ts";
 import { readRoundBlobs } from "./lib/status/round-blobs.ts";
 import { normalizeRoundPaths } from "./lib/state/round-paths.ts";
+import { readDriveStateSnapshot, runDriveState } from "./lib/state/client.ts";
 import { setProbeFailure } from "./lib/status/probe-stop.ts";
+import { inheritedBotsOnly } from "./lib/thread-scope.ts";
 import {
   backlogVerificationWitness,
   workReport,
@@ -373,13 +377,21 @@ function unreadAdvisory<Drift>(drift: Drift | null) {
   };
 }
 
-async function main(): Promise<number> {
+export function executeDriveStatus(
+  inputArgv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  return main(inputArgv);
+}
+
+async function main(
+  inputArgv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
   let pr = "";
   let json = false;
   let once = false;
   let timeout = 1800;
   let interval = 30;
-  let botsOnly = false;
+  let botsOnly = inheritedBotsOnly();
   let localHead = "";
   let headSync = true;
   let noCount = false;
@@ -388,7 +400,7 @@ async function main(): Promise<number> {
   let backlogVerify = false;
   const backlogVerifyAfter = new Set<string>();
 
-  const argv = process.argv.slice(2);
+  const argv = [...inputArgv];
   const inheritedHead = takeInheritedHead(argv);
   const take = (flag: string, i: number): string => {
     const value = argv[i + 1];
@@ -486,7 +498,7 @@ async function main(): Promise<number> {
       ".number",
     ]);
     if (r.code !== 0 || !isDigits(r.stdout.trim())) {
-      if (r.stderr) process.stderr.write(r.stderr);
+      if (r.stderr) writeCliStderr(r.stderr);
       fail(2, "could not resolve a PR number");
     }
     pr = r.stdout.trim();
@@ -587,7 +599,7 @@ async function main(): Promise<number> {
         ? topReal === null || anchorReal === null || topReal !== anchorReal
         : top === "";
       if (mismatch) {
-        console.error(
+        printCliErr(
           anchor
             ? `refusing to measure local HEAD — resolved worktree '${topReal ?? top ?? "(unresolved)"}' does not match the driven tree '${anchorReal ?? anchor}'`
             : "refusing to measure local HEAD from outside a working tree — it cannot answer for this one",
@@ -600,7 +612,7 @@ async function main(): Promise<number> {
     // believes is armed.
     if (localHead === "") {
       localHeadSource = "unavailable";
-      console.error(
+      printCliErr(
         "no local HEAD available; replication-lag guard is OFF for this run",
       );
       headSync = false;
@@ -614,7 +626,7 @@ async function main(): Promise<number> {
     '.owner.login + " " + .name + " " + .url',
   ]);
   if (repoRes.code !== 0) {
-    if (repoRes.stderr) process.stderr.write(repoRes.stderr);
+    if (repoRes.stderr) writeCliStderr(repoRes.stderr);
     const limit = forgeLimitHeld();
     if (limit !== null) return limitedAtStart(pr, json, limit);
     fail(2, "could not resolve the repository");
@@ -659,7 +671,7 @@ async function main(): Promise<number> {
   const deadline = currentMs() + timeout * 1000;
   let firstEvaluationDone = false;
   const ctx = {
-    ...definedFields({ waitingCache }),
+    ...definedFields({ waitingCache, hubReads: hubWait?.reads }),
     budgetLeftSec: (): number | undefined =>
       firstEvaluationDone
         ? Math.ceil((deadline - currentMs()) / 1000)
@@ -711,14 +723,21 @@ async function main(): Promise<number> {
     // Only when reflection is on: with it off there is no store for the
     // lesson to reach, and the duty would only cost a pass.
     if (reflectionSwitch() !== true) return false;
-    const r = await run(tsArgv(ctx.driveStateScript, ["get", pr]), {
+    const rawAfter = process.env.DRIVE_PR_REFLECT_AFTER ?? "3";
+    const after = isDigits(rawAfter) ? Number.parseInt(rawAfter, 10) : 3;
+    const snap = await readDriveStateSnapshot(pr, {
+      scriptPath: ctx.driveStateScript,
+    });
+    if (snap !== null) {
+      return snap.ok ? reflectDepthPastLast(snap.state) > after : false;
+    }
+    const r = await runDriveState(["get", pr], {
       stderr: "ignore",
       timeoutSec: ctx.helperTimeoutSec,
+      scriptPath: ctx.driveStateScript,
     });
     if (r.code !== 0) return false;
     try {
-      const rawAfter = process.env.DRIVE_PR_REFLECT_AFTER ?? "3";
-      const after = isDigits(rawAfter) ? Number.parseInt(rawAfter, 10) : 3;
       return (
         reflectDepthPastLast(JSON.parse(r.stdout) as ReflectCounters) > after
       );
@@ -756,9 +775,21 @@ async function main(): Promise<number> {
     due: boolean;
     invariant: string | null;
   }> {
-    const r = await run(tsArgv(ctx.driveStateScript, ["get", pr]), {
+    const snap = await readDriveStateSnapshot(pr, {
+      scriptPath: ctx.driveStateScript,
+    });
+    if (snap !== null) {
+      return snap.ok
+        ? {
+            due: structuralEscalationArmed(snap.state),
+            invariant: structuralEscalationInvariant(snap.state),
+          }
+        : { due: false, invariant: null };
+    }
+    const r = await runDriveState(["get", pr], {
       stderr: "ignore",
       timeoutSec: ctx.helperTimeoutSec,
+      scriptPath: ctx.driveStateScript,
     });
     if (r.code !== 0) return { due: false, invariant: null };
     try {
@@ -846,10 +877,10 @@ async function main(): Promise<number> {
       : { blobs: {}, failed: false };
     const blobs = read.blobs;
     const args = ["record-paths", pr, "--stdin-json"];
-    const r = await run(tsArgv(ctx.driveStateScript, args), {
-      stdout: "ignore",
+    const r = await runDriveState(args, {
       stderr: "inherit",
       timeoutSec: ctx.helperTimeoutSec,
+      scriptPath: ctx.driveStateScript,
       stdin: JSON.stringify({
         paths,
         blobs,
@@ -859,14 +890,14 @@ async function main(): Promise<number> {
       }),
     });
     if (r.code !== 0) {
-      process.stderr.write(
+      writeCliStderr(
         `drive-status: could not record this round's finding anchors for #${pr} (record-paths exited ${r.code}) — structuralEscalationDue is reporting the previous round's durable state, not this one, and the structural-churn brake cannot judge this round\n`,
       );
     }
     // A failed blob batch leaves the round without facts and, with the brake
     // on, ends the gate: the round could be the one that completes a streak.
     if (r.code === 0 && read.failed) {
-      process.stderr.write(
+      writeCliStderr(
         `drive-status: the structural-churn brake has no file contents for #${pr}'s round, so it cannot judge it\n`,
       );
       return false;
@@ -1003,7 +1034,7 @@ async function main(): Promise<number> {
         ? backlogVerificationWitness(report)
         : null;
     if (json) {
-      process.stdout.write(
+      writeCliStdout(
         `${JSON.stringify({
           state: report.state,
           exit: code,
@@ -1067,22 +1098,22 @@ async function main(): Promise<number> {
         })}\n`,
       );
     } else {
-      process.stdout.write(`${report.state}\n`);
+      writeCliStdout(`${report.state}\n`);
     }
-    console.error(
+    printCliErr(
       `${advisory.reflectionDue ? "[REFLECT DUE] " : ""}${report.state}: ${report.reason}`,
     );
     const fh = json
       ? null
       : fleetHealthLine(Number.parseInt(pr, 10), advisory.fleetHealth);
-    if (fh !== null) console.error(fh);
+    if (fh !== null) printCliErr(fh);
     // Plain output reserves stdout for the state name.
     if (drift !== null) {
       const line = driftLine(
         drift,
         process.env.DRIVE_PR_ROUND_TASK === "ci-repair",
       );
-      if (line !== null) console.error(line);
+      if (line !== null) printCliErr(line);
     }
   }
 
@@ -1198,13 +1229,12 @@ async function main(): Promise<number> {
   /**
    * Scope for the SWEEP, which is not always the scope for the COUNT.
    *
-   * `--bots-only` narrows both, as before. What this adds is that an UNATTENDED
-   * drive sweeps bot threads whether or not the operator asked to count only
-   * those: `$DRIVE_PR_TARGET` exists exactly when `drive.ts` spawned this gate,
-   * and `drive.ts` is the unattended runner. Resolving a human's
-   * replied-but-open thread with nobody watching is the act
-   * `/resolve-review-comments` § Human threads reserves, and it does not become
-   * permissible because the operator also wanted human threads counted.
+   * `--bots-only` (or a drive's inherited `$DRIVE_PR_BOTS_ONLY`) narrows both.
+   * An UNATTENDED drive also sweeps only bot threads when it counts human ones:
+   * `$DRIVE_PR_TARGET` exists exactly when `drive.ts`, the unattended runner,
+   * spawned this gate, and resolving a human's replied-but-open thread with
+   * nobody watching is the act `/resolve-review-comments` § Human threads
+   * reserves, whatever the operator asked to count.
    *
    * The two scopes may therefore differ, but only in the safe direction. The
    * rule the earlier fix established is that reconciliation must never act on
@@ -1293,7 +1323,7 @@ async function main(): Promise<number> {
       await emit(1);
       return 1;
     }
-    console.error(
+    printCliErr(
       `${reason} (attempt ${queryErrors}/${MAX_QUERY_ERRORS}); retrying`,
     );
     await sleep(interval);
@@ -1304,9 +1334,7 @@ async function main(): Promise<number> {
   async function stopOnForgeLimit(failed: string): Promise<number | null> {
     const limit = forgeLimitHeld();
     if (limit === null) return null;
-    console.error(
-      `drive-status.ts: ${failed} — read as the forge's rate limit`,
-    );
+    printCliErr(`drive-status.ts: ${failed} — read as the forge's rate limit`);
     rateLimit = reportLimit(limit);
     const why = `cannot read PR #${pr}: ${limitLine(limit)}; sending nothing more`;
     const code = forgeRateLimited(report, why);
@@ -1351,7 +1379,7 @@ async function main(): Promise<number> {
     // with no sweep attempted, and the guard at the bottom needs to know it
     // happened — reported as a high-severity finding on exactly this fix.
     if (!sweepSettled && spent) {
-      console.error(
+      printCliErr(
         `drive-status.ts: skipping the replied-thread reconciliation sweep for #${pr} — the ${timeout}s budget was already spent when this iteration began, so it is deferred to the next pass entry`,
       );
     }
@@ -1407,7 +1435,7 @@ async function main(): Promise<number> {
         // skip happened: GitHub permits a closed PR to be REOPENED, so this
         // read can be contradicted by the evaluation a moment later, and the
         // check just below the evaluation retracts the skip when it is.
-        console.error(
+        printCliErr(
           `drive-status.ts: skipping the replied-thread reconciliation sweep for #${pr} — it is ${live.state}, and a finished pull request stops the round before it spends anything`,
         );
       } else if (!live.ok || budgetLeftMs() <= 0) {
@@ -1425,7 +1453,7 @@ async function main(): Promise<number> {
         // to a caller whose budget the liveness read happened to consume.
         // `sweepReconciled` stays false, so the guard below still withholds
         // every verdict that cannot be accounted for without a sweep.
-        console.error(
+        printCliErr(
           `drive-status.ts: skipping the replied-thread reconciliation sweep for #${pr} — the ${timeout}s budget was spent before it could start, so it is deferred to the next pass entry`,
         );
       } else {
@@ -1457,9 +1485,10 @@ async function main(): Promise<number> {
         // Checked here instead, before anything leaves the machine. `admit`
         // takes no lease and mutates nothing, so this cannot itself become the
         // second driver it is testing for.
-        const admit = await run(tsArgv(ctx.driveStateScript, ["admit", pr]), {
+        const admit = await runDriveState(["admit", pr], {
           stderr: "pipe",
           timeoutSec: ctx.helperTimeoutSec,
+          scriptPath: ctx.driveStateScript,
         });
         if (admit.code === DRIVE_HELD_ELSEWHERE_EXIT) {
           const code = outOfBand(
@@ -1467,7 +1496,7 @@ async function main(): Promise<number> {
             "DRIVE_HELD_BY_OTHER_WORKTREE",
             "another live working tree is driving this PR — refusing to reconcile threads on its behalf",
           );
-          if (admit.stderr) process.stderr.write(admit.stderr);
+          if (admit.stderr) writeCliStderr(admit.stderr);
           await emit(code);
           return code;
         }
@@ -1477,8 +1506,8 @@ async function main(): Promise<number> {
         // continues it, which is the same treatment the timeout branch above
         // gives.
         if (admit.code !== 0) {
-          if (admit.stderr) process.stderr.write(admit.stderr);
-          console.error(
+          if (admit.stderr) writeCliStderr(admit.stderr);
+          printCliErr(
             `drive-status.ts: could not confirm PR-wide admission for #${pr} (drive-state.ts admit exited ${admit.code}) — skipping the reconciliation sweep rather than resolving threads unadmitted`,
           );
         }
@@ -1489,17 +1518,14 @@ async function main(): Promise<number> {
               // re-attempts on the next iteration once the probe can answer,
               // rather than carrying this one failure for the whole window.
               { code: admit.code, stdout: "", stderr: "" }
-            : await run(
-                tsArgv(
-                  join(here, "reconcile-replied-threads.ts"),
-                  sweepBotsOnly ? [pr, "--bots-only"] : [pr],
-                ),
+            : await runReconcileRepliedThreads(
+                sweepBotsOnly ? [pr, "--bots-only"] : [pr],
                 {
                   stderr: "inherit",
                   timeoutSec: Math.min(helperTimeoutSec, leftSec),
                 },
               );
-        if (sweep.stdout !== "") process.stderr.write(sweep.stdout);
+        if (sweep.stdout !== "") writeCliStderr(sweep.stdout);
         if (sweep.code === 0) {
           sweepReconciled = true;
           sweepSettled = true;
@@ -1522,7 +1548,7 @@ async function main(): Promise<number> {
           // already anomalous, against the alternative of silently stopping.
           sweepSettled = false;
           sweepRanAndFailed = true;
-          console.error(
+          printCliErr(
             `drive-status.ts: the replied-thread reconciliation sweep for #${pr} exited ${sweep.code} — one or more already-answered threads may still be unresolved on GitHub (re-run reconcile-replied-threads.ts to see which)`,
           );
         }
@@ -1589,7 +1615,7 @@ async function main(): Promise<number> {
       }
       skipRetractions += 1;
       sweepSettled = sweepSuppressed;
-      console.error(
+      printCliErr(
         `drive-status.ts: #${pr} read as finished before the sweep but evaluates to ${report.state} — retracting the skip and reconciling before judging this round`,
       );
       continue;
@@ -1733,7 +1759,7 @@ async function main(): Promise<number> {
           await emit(code);
           return code;
         }
-        console.error(
+        printCliErr(
           `${report.reason} (attempt ${queryErrors}/${MAX_QUERY_ERRORS}); retrying`,
         );
         await sleep(interval);
@@ -1746,7 +1772,7 @@ async function main(): Promise<number> {
           return 4;
         }
         const fits = intervalFits();
-        if (fits) console.error(`${report.state}: ${report.reason}; waiting`);
+        if (fits) printCliErr(`${report.state}: ${report.reason}; waiting`);
         if (
           !fits ||
           !(await waitBeforePoll(pollPacing, hubWait, report, deadline))
@@ -1772,19 +1798,14 @@ async function main(): Promise<number> {
         // bounded loop that is bounded only within one process. An unwritable
         // state dir is a real fault; say so and stop.
         if (!noCount && backlogVerification === null) {
-          const bump = await run(
-            tsArgv(ctx.driveStateScript, [
-              "bump-round",
-              pr,
-              "--head",
-              report.apiHead,
-            ]),
+          const bump = await runDriveState(
+            ["bump-round", pr, "--head", report.apiHead],
             {
-              stdout: "ignore",
               // CAPTURED, not discarded: the lease refusal below is only
               // actionable if the child's own diagnostic reaches the caller.
               stderr: "pipe",
               timeoutSec: ctx.helperTimeoutSec,
+              scriptPath: ctx.driveStateScript,
             },
           );
           // Exit 11 is not a persistence fault, and flattening it into one
@@ -1801,7 +1822,7 @@ async function main(): Promise<number> {
               "SESSION_LEASE_HELD",
               "another live session in this working tree holds the drive lease for this PR",
             );
-            if (bump.stderr) process.stderr.write(bump.stderr);
+            if (bump.stderr) writeCliStderr(bump.stderr);
             await emit(code);
             return code;
           }
@@ -1815,14 +1836,14 @@ async function main(): Promise<number> {
               "DRIVE_HELD_BY_OTHER_WORKTREE",
               "another live working tree is driving this PR — refusing to be the second resolver",
             );
-            if (bump.stderr) process.stderr.write(bump.stderr);
+            if (bump.stderr) writeCliStderr(bump.stderr);
             await emit(code);
             return code;
           }
           if (bump.code !== 0) {
             report.state = "INDETERMINATE";
             report.reason = `could not record the round for ${report.apiHead} — the durable round budget would not survive a restart`;
-            if (bump.stderr) process.stderr.write(bump.stderr);
+            if (bump.stderr) writeCliStderr(bump.stderr);
             await emit(1);
             return 1;
           }
@@ -1859,17 +1880,12 @@ async function main(): Promise<number> {
         // `reflectDue` still reads correctly with the bump skipped: the durable
         // counter already reflects drive.ts's own prior bump for this round.
         if (bumpAttempt && !process.env.DRIVE_PR_TARGET) {
-          const bumpA = await run(
-            tsArgv(ctx.driveStateScript, [
-              "bump-attempt",
-              pr,
-              "--head",
-              report.apiHead,
-            ]),
+          const bumpA = await runDriveState(
+            ["bump-attempt", pr, "--head", report.apiHead],
             {
-              stdout: "ignore",
               stderr: "pipe",
               timeoutSec: ctx.helperTimeoutSec,
+              scriptPath: ctx.driveStateScript,
             },
           );
           // Same exit-11 branch as `bump-round` above, and NOT redundant with
@@ -1887,7 +1903,7 @@ async function main(): Promise<number> {
               "SESSION_LEASE_HELD",
               "another live session in this working tree holds the drive lease for this PR",
             );
-            if (bumpA.stderr) process.stderr.write(bumpA.stderr);
+            if (bumpA.stderr) writeCliStderr(bumpA.stderr);
             await emit(code);
             return code;
           }
@@ -1900,7 +1916,7 @@ async function main(): Promise<number> {
               "DRIVE_HELD_BY_OTHER_WORKTREE",
               "another live working tree is driving this PR — refusing to be the second resolver",
             );
-            if (bumpA.stderr) process.stderr.write(bumpA.stderr);
+            if (bumpA.stderr) writeCliStderr(bumpA.stderr);
             await emit(code);
             return code;
           }
@@ -1910,7 +1926,7 @@ async function main(): Promise<number> {
             // Forwarded for the same reason the `bump-round` branch above
             // forwards its own: the summary names the decision, the child's
             // stderr names the cause.
-            if (bumpA.stderr) process.stderr.write(bumpA.stderr);
+            if (bumpA.stderr) writeCliStderr(bumpA.stderr);
             await emit(1);
             return 1;
           }
@@ -1926,4 +1942,4 @@ async function main(): Promise<number> {
   }
 }
 
-runMain("drive-status.ts", main);
+if (import.meta.main) runMain("drive-status.ts", () => executeDriveStatus());

@@ -54,6 +54,7 @@ export interface MergeCardView {
   held: boolean;
   /** The work the line links it to; absent when the line does not say. */
   links?: LineLinks;
+  host?: string;
 }
 
 export interface MergeLaneView {
@@ -69,8 +70,11 @@ function askLine(repo: string, pr: number): string {
 }
 
 function cardOf(r: LineReady, nowMs: number): MergeCardView {
+  const host = r.hostName ?? r.host;
   return {
-    rowKey: `${r.repo} ${r.pr} ${r.head}`,
+    rowKey: host
+      ? `${host} ${r.repo} ${r.pr} ${r.head}`
+      : `${r.repo} ${r.pr} ${r.head}`,
     repo: r.repo,
     target: `PR #${r.pr}`,
     url: r.url,
@@ -92,6 +96,7 @@ function cardOf(r: LineReady, nowMs: number): MergeCardView {
           : null,
     held: r.held === true,
     ...(r.links === undefined ? {} : { links: r.links }),
+    ...(host === undefined ? {} : { host }),
   };
 }
 

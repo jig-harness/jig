@@ -57,6 +57,7 @@
 import {
   batchQuestionForSibling,
   endedNeed,
+  unrecordedClaimNeed,
   questionAsked,
 } from "./plan-pickup-questions.ts";
 import {
@@ -65,7 +66,7 @@ import {
   planConditionNeeds,
   type ConditionalPickups,
 } from "./plan-pickup-conditions.ts";
-import { batchPickups } from "./queue-batch.ts";
+import { type BatchOptions, batchPickups } from "./queue-batch.ts";
 import { unrankedHold } from "./pickup-priority.ts";
 import {
   endedQuestion,
@@ -159,6 +160,8 @@ export interface PickupInput extends ConditionalPickups {
   rerunsHeld?: string | null;
   /** Reads a stalled pickup's tree for the work it left (`pickup-relaunch.ts`); absent, no stall is relaunched. */
   trees?: TreeReader;
+  /** `false` defers batching until after `priorities.enforce`; a function supplies `batchPickups` options. */
+  batch?: false | ((actions: readonly Action[]) => BatchOptions | undefined);
 }
 
 export type PickupPlan = Pick<
@@ -300,13 +303,14 @@ export function planPickups(input: PickupInput): PickupPlan {
       return false;
     });
   }
-  if (input.values !== undefined && input.root !== undefined)
+  if (input.batch !== false && input.values && input.root)
     plan.actions = batchPickups(
       plan.actions,
       input.pickups,
       input.values,
       input.root,
       input.scopedItems,
+      input.batch?.(plan.actions),
     );
   return plan;
 }
@@ -378,6 +382,7 @@ function planWanted(
     item.updatedAt,
     input.nowMs,
     assigneeOf(item),
+    item.state,
   );
   if (hold.kind === "held") {
     plan.running.push({
@@ -464,6 +469,14 @@ function planStopped(
   hold: Extract<PickupHold, { kind: "ended" | "refused" }>,
   plan: PickupPlan,
 ): void {
+  if (hold.kind === "refused") {
+    plan.quiet.push({
+      target: item.key,
+      class: "pickup-refused",
+      why: hold.why,
+    });
+    return;
+  }
   const base = input.redBaseRuns?.get(hold.record.record.id);
   if (base !== undefined && !asksPerson(hold.record)) {
     const resume = redBaseStopped(plan, input, item, base);
@@ -481,10 +494,6 @@ function planStopped(
     return;
   }
   const why = hold.why;
-  if (hold.kind === "refused") {
-    plan.quiet.push({ target: item.key, class: "pickup-refused", why });
-    return;
-  }
   const fault = hostFault(hold.record);
   const held = fault === null ? null : hostHeld(fault, input);
   if (held !== null) {
@@ -690,6 +699,15 @@ function planClaimed(
     input.nowMs,
     true,
   );
+  // A trusted marker proves another claim is present; an unread marker means
+  // we cannot safely establish ownership. Neither state may offer Release.
+  if (held.kind === "free" && item.claimMarker === undefined) {
+    const need = unrecordedClaimNeed(item, input, pickup);
+    if (need !== null) {
+      plan.actions.push(need);
+      return;
+    }
+  }
   const why = outsideScope(item, input, pickup);
   if (why !== null) {
     plan.quiet.push({ target: item.key, class: "claimed-by-person", why });

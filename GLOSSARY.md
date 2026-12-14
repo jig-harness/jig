@@ -9,6 +9,12 @@ make, use the entry's term instead.
 
 ## Core ideas
 
+<a id="watermark"></a>
+
+- **Watermark** — a deterministic digest of the exact scope and state a
+  decision examined. A reader compares it with freshly derived inputs to tell
+  whether a later change makes that decision stale.
+
 <a id="occurrence-identity"></a>
 
 - **Occurrence identity** — the stable identifier for one specific need for
@@ -54,7 +60,7 @@ make, use the entry's term instead.
 - **Scaffolding** — everything in a repo that exists to guide agents (and
   humans): instruction files, *skills*, *rules*, glossaries, checkers. Not the
   product code itself.
-- **Software factory** — a way of producing software in which work enters in a
+- <a id="software-factory"></a>**Software factory** — a way of producing software in which work enters in a
   standard form, passes through the same stations and checks every time, and
   comes out measured, so output stays predictable as volume grows. When AI
   agents run the stations, the factory depends on the repository's
@@ -68,7 +74,7 @@ make, use the entry's term instead.
   of them, from pick-up to a merged pull request and its follow-ups. The
   *dispatcher* is no station: it starts stations of the line when nobody is at
   the keyboard. See [FACTORY.md](FACTORY.md).
-- **Line** (execution line) — the row of *stations* one work item passes
+- <a id="line"></a>**Line** (execution line) — the row of *stations* one work item passes
   through once a team has decided to build it: pick-up, build, open, drive,
   repair, merge and follow-up. Follow-up items enter it again at pick-up,
   so the line is a loop. The *dispatcher* starts its stations when nobody is
@@ -218,7 +224,7 @@ make, use the entry's term instead.
   tests, and prose instruction files.
 - **Vendoring** — copying external material into a repo so it remains
   available and stable regardless of the original's location or lifetime.
-- **MCP (Model Context Protocol)** — an open standard for connecting AI
+- <a id="mcp-model-context-protocol"></a>**MCP (Model Context Protocol)** — an open standard for connecting AI
   agents to external tools and data sources; an MCP server exposes a set of
   callable tools to any compatible agent runtime.
 
@@ -802,6 +808,12 @@ make, use the entry's term instead.
 - **Merge class** — a repository rule that selects pull requests whose
   exact reviewed head the dispatcher may merge. The default branch defines
   the class, its checks and its exclusions. See [delegated merge](plugin/CONFIGURATION.md#delegated-merge).
+- **Shadow mode** — running a repository's delegated merge policy (its
+  *merge classes*) against live pull requests while recording what it would
+  merge, or why it would refuse, without merging anything. A person compares
+  it with what people merged before switching the policy to merge, as a
+  *shadow job* is judged before it replaces anything. See
+  [shadow mode](plugin/CONFIGURATION.md#shadow-mode).
 - **Merge base** — the most recent commit two branches share. A merge
   compares each branch with it to see what each side changed; a pull
   request's own changes are its diff against the merge base with its base
@@ -1030,6 +1042,25 @@ make, use the entry's term instead.
   unparented and moved to the standing destination for its kind. New review
   deferrals go straight to the backlog with related links; they never become
   children merely because their origin belongs to the epic.
+- **Follow-up epic** — an *epic* that holds work found while another epic
+  was under way, which that epic's designed scope does not need. It is
+  linked to the original epic by a `related` relation, never as its child,
+  may have another type (quality work beside a feature, for example), and
+  starts only when a person assigns it or opts the host in, since ranking
+  grants no authority to start
+  ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
+- **Placed child** — an open child of an *epic* that was added after the
+  epic's *execution plan* was last rendered. `/jig:plan-epic` places it in a
+  lane of its own with no edge, since plans default to parallel, and holds it
+  as a *human gate* until a planning session has read it against its open
+  siblings, so an open step with no blocking edge never becomes eligible
+  unexamined.
+- **Scope candidate** — a not-started child of an *epic* that carries a
+  mechanical sign its designed scope may not need it: its priority is below
+  what the epic's priority rule gives the epic's children, or it waits on an
+  unfinished issue outside the epic. A sign is evidence for a person to weigh;
+  a move to a *follow-up epic* is always an approval row
+  ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 - **Person-checks list** — one standing open issue that holds the checks only
   a person can perform after an epic's designed scope is delivered. At
   closure, person-only tails move there; an epic's own owed operator step is
@@ -1056,6 +1087,24 @@ make, use the entry's term instead.
 - **Critical path** — the longest chain of an *epic*'s open children that
   must land one after another, each child weighted by its size. Its children
   take the epic's priority in the *epic planner*'s priority rule.
+- **Lane** — a group of related children of an *epic*, named for the reader,
+  in the *execution plan*. Being in one lane orders nothing: only an edge
+  between two children does.
+- **Precedence band** — a step's depth in an *execution plan*'s order. Band 1
+  waits on nothing in the plan; a step in band 2 or later waits only on its
+  own predecessors and live blockers. A band is a depth, never a barrier that
+  every earlier step must clear.
+- **Changeset** — the list of writes an *epic*'s plan needs to match the
+  tracker, in two parts: the changes that apply on their own (a blocker the
+  plan records, the plan section) and the changes that need one approval (a
+  closure, a priority change, a dropped blocker). The approval is a *digest*
+  of the rows the person saw, so it writes nothing once the epic or the plan
+  has moved ([design](design/epic-planner.md)).
+- **Ops check** — the command a repository may declare
+  (`plan_epic.ops_check_command`) to say whether the operator step a child is
+  waiting on is complete. Only a complete answer with evidence lets the *epic
+  planner* propose closing the child; without the command it never does
+  ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
 - **Relation statement** — a hold or an order stated as data rather than a
   sentence: subject references, a relation word from a closed list (such as
   "waits on"), object references, a count and an optional reason. Each reference carries its
@@ -1175,6 +1224,22 @@ make, use the entry's term instead.
   a report-only run included: the kinds it evaluated, each resource with its
   outcome (collected with its proof and size, would be collected, refused
   with its reason, unverified) and the exit status.
+- <a id="recovery-transaction"></a>**Recovery transaction** — the
+  journaled way a collector would remove a *worktree* without losing bytes
+  written to it after its files were checked: it records what it is about to
+  do, moves the whole directory into a private place on the same filesystem,
+  and only then retires the worktree's registration. A collector that stops
+  part-way reads the record when it starts again and, where the paths and the
+  registration allow, finishes retiring the registration or puts the tree
+  back. Otherwise, as when the old path is occupied or the backend cannot be
+  reached, it keeps what survives for a person to reconcile
+  ([resource GC design](design/resource-gc.md#proposed-recovery-for-worktrees-with-verified-files)).
+- <a id="writer-boundary"></a>**Writer boundary** — a limit the operating
+  system enforces, not one tools agree to honour, that keeps a process still
+  writing into a moved *worktree* from creating a second tree at the old
+  path. It must outlast a collector crash and hold until no old writer can
+  reach either place; where a backend cannot set one up, the worktree is
+  kept ([resource GC design](design/resource-gc.md#proposed-recovery-for-worktrees-with-verified-files)).
 - **Machine-local store** — a folder outside every *worktree*, one per clone
   and at a path the user can move, where tools keep what the worktrees of one
   machine share: locks, *leases*, a review loop's records, a working copy of
@@ -1534,7 +1599,10 @@ make, use the entry's term instead.
   CI-repair budget or a pass deadline that recurred, once per head; a failure
   while the pull request conflicts with its base, once per pair of heads.
   So is a drive parked on a question for a person whose pull request comes
-  to conflict with its base: the re-drive attempts to merge the base, and
+  to conflict with its base, once per head of the pull request (a base that
+  moves is no new attempt), unless it waits on its round ceiling or its
+  divergence park, which ask a person whether to drive it on at all: the
+  re-drive attempts to merge the base, and
   parks again on the questions still open only when that repair succeeds;
   with repair disabled or spent, an unreadable base or a failed repair it
   stops as a conflicting pull request instead.
@@ -1547,6 +1615,13 @@ make, use the entry's term instead.
   on a *routine question*. Every kind counts against the one budget of 3, so
   a stop that keeps recurring ends as a notice to a person rather than a
   loop.
+- **Proof week** — the observation a new dispatch runtime runs through before
+  it may become a host's default: seven consecutive days and at least 20
+  launches on a host that dispatches, with every stage that host enables, and
+  that week's outcome log showing the checks the design lists. An operator may
+  approve the change on less evidence; each shortfall then stays an open
+  observation recorded with the design
+  ([plan item 51](design/dispatched-sessions.md#the-proof-for-the-default)).
 - **Routine question (class)** — a question a follow-up's headless pass may
   stop on that has one safe answer, so the *dispatcher* gives it without a
   person, in one of these kinds: housekeeping whose safe answer is to keep and
@@ -1672,11 +1747,11 @@ make, use the entry's term instead.
   that is no longer the park's is a **stale answer** and does not count, so
   an approval of an earlier framing never settles the one that replaced it
   ([design](design/structured-answers.md#binding-an-answer-to-its-framing)).
-- **Decision set token** — what binds `jig send … answer --all --approve`
+- **Decision set token** — what binds `jig send … answer --all`
   to the items its dry run listed: a short hash of each listed item's key
   and *decision digest*. The real send names it and is refused when the
   items or a digest changed since, so a park added or framed again after the
-  dry run is never approved unseen
+  dry run is never answered unseen
   ([design](design/structured-answers.md#writing-an-answer)).
 - **Resolution receipt** — the record a re-arm writes into the *drive
   ledger* when it unparks an item: the park's key and digest and the time it
@@ -1999,6 +2074,14 @@ make, use the entry's term instead.
   checklist, a migration workflow). The unit of codified "how we do this
   here." *Avoid*: command, slash command: `/jig:<name>` is how a skill is
   invoked, not what it is.
+- **Skill variant** — an optional identifier that distinguishes one version
+  of a *skill*'s procedure from another under the same plugin release. It
+  lets usage records compare variants without treating a release as the
+  experiment.
+- **Pickup delegation** — whether a pickup had another agent implement the
+  work, implemented it in its own session, or could not establish which
+  happened. The pickup's closing report records this so usage telemetry does
+  not infer delegation from subagent transcripts.
 - **Reference (skill reference)** — a file a *skill* keeps beside its
   `SKILL.md` (by convention under `references/`) that the agent reads only
   when `SKILL.md` sends it there, so detail costs context only in the
@@ -2456,10 +2539,24 @@ make, use the entry's term instead.
   their own: before collection's run and each dispatcher tick, the job's launcher has the
   installed plugin copy update the plugin on the *release channel* the
   machine follows, at most once per interval whichever timer fires first,
-  then runs the job on the copy now installed. A pinned machine, one whose
-  plugin is loaded in place from a local folder, and one that opted out
-  receive nothing; each job's receipt says what the upgrade came to
+  then runs the job on the copy now installed. A pinned machine and one
+  that opted out receive nothing; the receipt of each job that runs says what
+  the upgrade came to; a job refused for a copy that is not a *released copy*
+  writes no receipt, and `jig doctor` reports the refusal
   ([plugin/README.md](plugin/README.md#automatic-updates)).
+- **Git tree id** — the hash git gives what it records of a folder: each
+  file's path, git mode (a plain file, an executable one by its owner's
+  execute bit, or a symbolic link) and bytes, so changing any of those changes
+  it. Other permission bits and empty folders are not recorded. Two folders
+  with the same tree id hold the same recorded files.
+- **Released copy** — an installed plugin copy whose recorded files are those
+  the agent tool's `jig` marketplace holds: its git tree id equals the
+  `plugin` folder of the marketplace clone's current commit (a *release
+  channel* commit, the tag a pin names, or `main`) or of a commit in the clone
+  that records the copy's version, which no rollback has withdrawn. A
+  scheduled job's launcher runs only a
+  released copy and refuses any other with a named reason
+  ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command-and-its-timers)).
 - **Trusted publishing** — publishing to a package registry without a
   stored token: the registry is told once which repository and workflow may
   publish a package, the publishing job proves it is that workflow with a
@@ -2628,6 +2725,13 @@ make, use the entry's term instead.
   budget record is kept per quota owner, so several tokens of one user
   share one balance and one hold, while ledger rows and cached answers stay
   per credential.
+- **Application token** — a tracker credential that belongs to an
+  application registered with the tracker rather than to a person, which the
+  application obtains itself (OAuth's client-credentials grant) and which
+  has a rate limit of its own. The Linear adapter can send the reads it
+  makes for its own bookkeeping on one, beside the personal key, and keeps
+  everything that acts for a person on that key
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#a-linear-application-beside-the-personal-key)).
 - **Cost ceiling** — the most a query may cost in total, declared beside
   the query with its unit: objects (the sum over its paths of the nested
   page sizes' product) or, where the system's formula can be computed from
@@ -2648,6 +2752,14 @@ make, use the entry's term instead.
   day for credit that is spent
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#provider-accounts),
   [design/provider-accounts.md](design/provider-accounts.md)).
+- **Compatible provider profile** — a machine-file declaration that adds a
+  named provider route for an Anthropic Messages or OpenAI Responses
+  endpoint. It binds that protocol to its harness credential variable and a
+  list of allowed hosts; each account names an explicit base URL on one of
+  them. This is a protocol and host pin, not a *harness profile* or a
+  *transport profile*. A compatible-profile account is configured, not
+  admitted until its harness request path can refuse cross-host redirects
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#compatible-provider-profiles)).
 - **Credential reference** — the name of a secret in a store, such as
   `op://Vault/item/field`, written in configuration where the secret itself
   would otherwise go. A command the host configures turns the reference
@@ -2740,6 +2852,20 @@ make, use the entry's term instead.
 - **Batch anchor** — what a batch is drawn from: an area of the
   *change-area catalog*, a path in the repository, an epic, or one issue
   whose area's other open issues join it.
+- **In-flight compatibility bucket** — one of four classes a *dispatcher*
+  gives a candidate pickup by weighing its *footprint* against the work
+  already in flight: `clean` (touches nothing in flight), `overlapping`
+  (shares some path with it), `over-bound` (a file it reaches already has
+  `max_per_file` pieces of work in flight), or `unknown` (its footprint, or
+  a partly unknown in-flight footprint, cannot be read). Work-batch grouping
+  joins only candidates in one bucket, so an overlapping or unknown item
+  never drags a clean sibling down an overlap tier or into a serialized hold
+  ([design/overlap-aware-admission.md](design/overlap-aware-admission.md)).
+- **Sibling affinity** — how the *dispatcher* prefers one candidate over
+  another when it has to choose which items join a work *batch* after the
+  lead: a shared file first, then a shared directory, then the lead's epic,
+  with the ranking's own order breaking ties
+  ([design/overlap-aware-admission.md](design/overlap-aware-admission.md)).
 - **Solo-only issue** — an issue that never joins a *batch* because it
   carries a *sensitivity flag*, the human-in-the-loop label or the
   manual-operations label: each starts a review gate or a human step that
@@ -3144,7 +3270,9 @@ make, use the entry's term instead.
   it, then carries on from the fresh cursor.
 - <a id="watch-credential"></a>**Watch credential** — a separate secret a
   drive pass uses to wait for updates on the hub's *change feed* for work
-  within the host's approved scope. Waiting for updates is its only permission.
+  within the host's approved scope, and to read its own pull request from
+  the hub's copy. Waiting for updates and reading pull requests are its only
+  permissions.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment.
@@ -3189,10 +3317,31 @@ make, use the entry's term instead.
   when the job is done. A run that finds it held does not run; one that
   stopped leaves it to lapse, and the next run resumes from the progress
   it stored.
-- **OpenTelemetry and OTLP** — OpenTelemetry is an open standard for a
+- <a id="opentelemetry-and-otlp"></a>**OpenTelemetry and OTLP** — OpenTelemetry is an open standard for a
   program's telemetry (logs, metrics and spans); OTLP, the OpenTelemetry
   Protocol, is the protocol that sends it to any collector that speaks it. The *hub*'s process adapter exports its
   signals this way.
+- <a id="hub-health"></a>**Hub health** — the *hub*'s one answer to "how
+  is it doing": each scheduled job's class (green, degraded, red, *stale*
+  or running), each feed's age, each budget, each threshold the hub is
+  held to (how late deliveries are applied, how slowly hosts are answered,
+  how much it reads through and spends) and its optional sinks' last
+  results, with an overall class, the worst of them. Hosts, the dashboard
+  and `jig doctor hub` read it
+  ([plugin/hub/README.md](plugin/hub/README.md#observing-it)).
+- **Percentile** — the value a given share of samples stays at or under:
+  the 95th percentile of a latency is the time 95 of every 100 calls took
+  at most, which, unlike an average, shows the slow tail a few calls meet.
+- **Emission coverage** — the check that every metric a program's
+  registry declares is really emitted: a test runs the program over
+  fixtures and fails on a declared metric no run emitted. M11's
+  no-dark-instruments check reads only the registry, so it proves each
+  metric names a source, not that the source sends it.
+- **Optional sink** — a place outside the *hub* its signals can be sent
+  to, off unless a setting names it: an OTLP collector, an external
+  heartbeat monitor. A sink that is set is a claim the signals arrive, so
+  the hub checks it when it starts and after each sweep, and reports it
+  degraded until it answers.
 - **Notification channel** — one way the *dispatcher*'s notices reach a
   person: a workspace card in Orca, an *incoming webhook*, a team's chat.
   The tick sends each notice through every channel a machine enables and
@@ -3514,6 +3663,13 @@ make, use the entry's term instead.
   unassigned item under an epic assigned to them, is ranked and picked up
   beside the *factory identity*'s, and the pickup keeps them as the
   item's assignee ([served pickups](plugin/README.md#the-dispatcher)).
+- **Released epic** — an epic assigned to a *served person* or the
+  *factory identity* whose own state is one a claim may start from
+  (`do_item.claim_from`), or in progress. Its children that have not
+  started are picked up as if they were in that state, so a person who
+  moves the epic need not move each child; a child that is blocked, held,
+  or outside the epic's execution plan still waits
+  ([served queues](plugin/CONFIGURATION.md#dispatch)).
 - **Ready pool** — the tracker states a team leaves validated items in,
   unassigned, for whoever takes them first. A repository names them in
   `dispatch.pool.states`, and the *dispatcher* picks up an item there when
@@ -3581,11 +3737,20 @@ make, use the entry's term instead.
   then dropped.
   See [computed ranking](design/priorities-and-overview.md#computed-ranking-proposes-a-shortlist).
 - **Weights file** — a host's own file, `$JIG_HOME/weights.local.yaml`, never
-  committed, that sets each *priority lane*'s weight and each subscription
-  account's share of new launches. The *dispatcher* reads it on every *tick*,
-  so a change takes effect without a pull request or a restart; a missing
-  file or entry means the defaults.
+  committed, that sets each *priority lane*'s weight, each subscription
+  account's share of new launches, and host-local *repository start policy*
+  overrides. The *dispatcher* reads it on every *tick*, so a change takes
+  effect without a pull request or a restart; a missing file or entry means
+  the defaults.
+- **Repository start policy** — a repository's constraints on starting
+  unallocated work and selected bug work when a host enables priorities
+  enforcement. It lives in the repository configuration and a host can
+  override its individual settings in the *weights file*.
   See [lanes and their weights](design/priorities-and-overview.md#lanes-and-their-weights).
+- **Brief profile** — a file of extra instructions the host adds to a
+  worker's brief. A host can choose one for a role or for a *model family*,
+  a group of model identifiers the host lists together
+  ([host workers](plugin/CONFIGURATION.md#host-workers)).
 - **Person profile** — one person's own preferences on a host, planned to
   hold their time zone, their routine with its timed override, and how chat
   reaches them (direct messages, quiet hours). It is a host-local file,
@@ -3831,6 +3996,38 @@ make, use the entry's term instead.
   asset, vendored), its language, and its *module* (the unit of the
   repository it belongs to, from the *workspace manifests*). Unrelated to
   the change-area catalog's areas.
+- **Token anatomy** — a model request's tokens split by what each bills
+  as: uncached input, input written to the prompt cache, input read back
+  from it, output, and reasoning (thinking) tokens. `jig dispatch capacity`
+  reports each stage's and account's tokens this way, so the cache's share
+  and a reasoning model's cost can be seen
+  ([capacity](plugin/skills/capacity/README.md)).
+- **Coupling ratio** — a window's total of a downstream stage (the
+  dispatcher's re-arm, follow-up and takeover launches, or an external
+  reviewer's reviews) divided by its total of pickups. It is a ratio of
+  totals: no review or follow-up is traced to a pickup, and it does not
+  show that one caused the other. The capacity simulator multiplies the measured tokens of those
+  stages, and of the pickups, by the development multiplier, which keeps
+  each ratio as measured.
+- **Capacity snapshot** — the `capacity-snapshot/v1` report
+  `jig dispatch capacity` prints: a dispatch host's accounts, stages and
+  models over a window, with their *token anatomy*, *coupling ratios* and
+  waste findings, carrying counts and names only
+  ([capacity](plugin/skills/capacity/README.md#the-report)).
+- **Plan catalog** — the list of subscription and per-token plans the
+  capacity simulator offers, each price and term with the vendor page it
+  was read from and the day; a value the page did not state is unknown. A
+  machine's own file replaces or adds plans and names each account's plan
+  ([its fields](plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
+- **Trap** (plan catalog) — an entry of the *plan catalog* that names a
+  model and the plans on which running it has a cost a person may not
+  expect, with the vendor pages that show it; the simulator shows it when
+  the mix holds one of those plans and the report ran a matching model.
+- **Review-usage export** — a SQLite file in the `jig-review-usage`
+  schema Jig defines, which an external AI reviewer writes so its reviews'
+  tokens, models and tiers join the capacity report as the `ai-review`
+  stage ([its schema](plugin/skills/capacity/references/review-usage-schema.md)).
+  Jig reads no reviewer's own database.
 - **Classify command** — a command a repository supplies to the code-stats
   skill (`code_stats.classify_command`) when globs cannot describe its
   layout: it reads the tracked paths and prints, per file, the area, kind,

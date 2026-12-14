@@ -161,7 +161,13 @@ async function reportTicks(
     seed = 1_001,
     ticks = 1,
     breakObservations = false,
-  }: { seed?: number; ticks?: number; breakObservations?: boolean } = {},
+    failHello = false,
+  }: {
+    seed?: number;
+    ticks?: number;
+    breakObservations?: boolean;
+    failHello?: boolean;
+  } = {},
 ): Promise<ReportTick[]> {
   const entry = join(w.root, "report-ticks.ts");
   const client = resolve(import.meta.dir, "../../hub/host/client.ts");
@@ -188,6 +194,7 @@ mock.module(client, () => ({
   callHub: async (_target, call, body, options) => {
     if (call === "hello") {
       hellos++;
+      ${failHello ? 'return { ok: false, failure: { code: "unreachable" } };' : ""}
       now += 100;
       return { ok: true, value: { fingerprint, body: {
         knownIncarnation: true,
@@ -344,6 +351,24 @@ describe("an enrolled tick's world view", () => {
     expect(second?.pages).toEqual([2_000]);
   }, 90_000);
 
+  it("measures the queued report when hello fails", async () => {
+    const [offline] = await reportTicks(
+      fixture(),
+      "return acknowledge(body);",
+      {
+        failHello: true,
+      },
+    );
+    expect(offline?.hellos).toBe(1);
+    expect(offline?.status?.code).toBe("unreachable");
+    expect(offline?.pages).toEqual([]);
+    expect(offline?.hubReport).toMatchObject({
+      acknowledgement: 0,
+      waiting: 1_001,
+      deferred: true,
+    });
+  }, 90_000);
+
   it("records a failure staging the tick's observations on the receipt, without holding the hub off the next tick", async () => {
     const w = fixture();
     // The observations database cannot open, so the tick cannot stage what
@@ -484,7 +509,10 @@ describe("the hub's world view", () => {
           open: false,
           confirmedAt: currentMs(),
           facts: {
-            slug: { value: target.repository, confirmedAt: currentMs() },
+            slug: {
+              value: "repository" in target ? target.repository : "",
+              confirmedAt: currentMs(),
+            },
             defaultBranch: { value: "main", confirmedAt: currentMs() },
           },
         }));
@@ -588,4 +616,112 @@ describe("the hub's world view", () => {
     // Less than a second left beside the forge's read: the forge is read at once.
     expect(cloneReadSeconds(bound(10.5))).toBeNull();
   });
+
+  it("gates Linear queue reads on the hub's read-linear-queues-v1 capability", async () => {
+    const now = currentMs();
+    const teamsAnswer = {
+      target: "linear-teams",
+      kind: "linear",
+      open: true,
+      departed: false as const,
+      copiedAt: now,
+      confirmedAt: now,
+      facts: {
+        teams: { value: ["team-eng"], confirmedAt: now },
+        served: { value: ["ENG"], confirmedAt: now },
+      },
+    };
+    const rowsAnswer = {
+      target: "rows:ENG",
+      kind: "linear",
+      open: true,
+      departed: false as const,
+      copiedAt: now,
+      confirmedAt: now,
+      facts: {
+        rows: { value: [], confirmedAt: now },
+        capped: { value: false, confirmedAt: now },
+        behind: { value: false, confirmedAt: now },
+        closedStates: { value: [], confirmedAt: now },
+        foreign: { value: false, confirmedAt: now },
+      },
+    };
+    const answerTargets = (targets: { kind: string }[]) =>
+      targets.map((target) =>
+        target.kind === "teams"
+          ? teamsAnswer
+          : target.kind === "queue-rows"
+            ? rowsAnswer
+            : null,
+      );
+    const hubTick = resolve(import.meta.dir, "../lib/hub-tick.ts");
+    const machineConfig = resolve(import.meta.dir, "../lib/machine-config.ts");
+    const probe = async (
+      capabilities: readonly string[],
+      queues: readonly string[] = ["linear:eng"],
+    ) => {
+      const w = fixture();
+      const hub = signedHub(
+        answerTargets,
+        [SLUG],
+        undefined,
+        capabilities,
+        queues,
+      );
+      const entry = join(w.root, "linear-cap.ts");
+      writeFileSync(
+        entry,
+        `const { beginHubTick } = await import(${JSON.stringify(hubTick)});
+const { readMachineConfig } = await import(${JSON.stringify(machineConfig)});
+const machine = readMachineConfig();
+if (!machine.ok) throw new Error(machine.failure.reason);
+const tick = await beginHubTick(machine.value);
+if (!tick) throw new Error("the enrolled tick is absent");
+const teams = await tick.read([{ kind: "teams" }], 0);
+const rows = await tick.read([{ kind: "queue-rows", queue: "ENG", assignees: ["u1"], states: ["Todo"] }], 0);
+console.log(JSON.stringify({ teams, rows, status: tick.status() }));
+`,
+      );
+      try {
+        enroll(w, hub.server.url.origin, hub.fingerprint);
+        const result = await w.dispatch([], entry);
+        expectSpawnExit(result, 0);
+        return {
+          out: JSON.parse(result.stdout) as {
+            teams: unknown[];
+            rows: unknown[];
+            status: unknown;
+          },
+          requests: [...hub.requests],
+        };
+      } finally {
+        await hub.server.stop(true);
+      }
+    };
+
+    const without = await probe(["report-v1", "read-v1"]);
+    expect(without.out.status).toBeUndefined();
+    expect(without.out.teams).toEqual([null]);
+    expect(without.out.rows).toEqual([null]);
+    expect(without.requests).not.toContain("/v1/read");
+
+    const unapproved = await probe(
+      ["report-v1", "read-v1", "read-linear-queues-v1"],
+      [],
+    );
+    expect(unapproved.out.status).toBeUndefined();
+    expect(unapproved.out.teams).toEqual([null]);
+    expect(unapproved.out.rows).toEqual([null]);
+    expect(unapproved.requests).not.toContain("/v1/read");
+
+    const withCap = await probe([
+      "report-v1",
+      "read-v1",
+      "read-linear-queues-v1",
+    ]);
+    expect(withCap.out.status).toBeUndefined();
+    expect(withCap.out.teams[0]).toMatchObject({ target: "linear-teams" });
+    expect(withCap.out.rows[0]).toMatchObject({ target: "rows:ENG" });
+    expect(withCap.requests.filter((p) => p === "/v1/read")).toHaveLength(2);
+  }, 90_000);
 });

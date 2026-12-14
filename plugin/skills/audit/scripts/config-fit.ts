@@ -61,6 +61,7 @@
  * Exit codes: 0 no errors; 1 at least one error; 2 usage or an unreadable
  * configuration file.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import {
   sizePointsFindings,
   skillValidation,
@@ -498,10 +499,10 @@ function listEntryFindings(
   if (
     typeof field.items === "object" &&
     "fields" in field.items &&
+    field.items.fields !== undefined &&
     isRecord(entry)
   ) {
-    const { fields } = field.items;
-    return Object.entries(fields).flatMap(([key, spec]) => {
+    return Object.entries(field.items.fields).flatMap(([key, spec]) => {
       const type = typeof spec === "string" ? spec : spec.type;
       const at = `${field.path}[${i}].${key}`;
       if (type === "command") return commandFindings(at, entry[key], root);
@@ -2329,11 +2330,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     process.stdout.write(report.draft ?? `${NOTHING_TO_SUGGEST}\n`);
     return 0;
   }
-  console.log(
-    options.output === "json"
-      ? JSON.stringify(report, null, 2)
-      : render(report),
-  );
+  console.log(options.output === "json" ? formatJson(report) : render(report));
   return report.findings.some((f) => f.severity === "error") ? 1 : 0;
 }
 

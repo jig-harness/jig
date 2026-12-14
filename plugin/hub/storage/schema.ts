@@ -195,6 +195,56 @@ export const hubReports = sqliteTable(
     index("hub_reports_receipt_time")
       .on(t.partition, t.reportedAt)
       .where(sql`${t.kind} = 'receipt'`),
+    index("hub_reports_incarnation_rev").on(
+      t.partition,
+      t.incarnation,
+      t.revision,
+    ),
+    index("hub_reports_projection")
+      .on(t.partition, t.incarnation, t.repository, t.kind, t.revision)
+      .where(isNotNull(t.body)),
+    index("hub_reports_kind_key").on(t.partition, t.kind, t.key),
+  ],
+);
+
+/**
+ * The viewer grants last applied from the hub's settings, in the directory
+ * partition: each viewer's identity and the repositories (`all`, or a sorted
+ * JSON list of `owner/name` slugs) it may read through `/feed`. Comparing
+ * the settings against these rows at startup records every grant addition,
+ * edit and removal in `hub_enrollment_audit`.
+ */
+export const hubViewerGrants = sqliteTable(
+  "hub_viewer_grants",
+  {
+    partition: text("partition").notNull(),
+    viewer: text("viewer").notNull(),
+    repositories: text("repositories").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.partition, t.viewer] })],
+);
+
+/**
+ * A cached per-host-partition, per-repository fold of `hub_reports` for
+ * the source feed (`/feed`), keyed by `(partition, repository)` in each
+ * `host:<id>` partition. Recomputed for the repositories a report changed
+ * and rebuilt when `fold_version` advances; holds no state of its own.
+ */
+export const hubFeedProjections = sqliteTable(
+  "hub_feed_projections",
+  {
+    partition: text("partition").notNull(),
+    repository: text("repository").notNull(),
+    incarnation: text("incarnation").notNull(),
+    foldVersion: integer("fold_version").notNull(),
+    revision: integer("revision").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    body: text("body").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.partition, t.repository] }),
+    index("hub_feed_projections_updated").on(t.partition, t.updatedAt),
   ],
 );
 
@@ -243,12 +293,18 @@ export const webhookDeliveries = sqliteTable(
       table.bodyHash,
     ),
     index("webhook_deliveries_received").on(table.partition, table.receivedAt),
+    // Cross-partition covering index for health source recency queries (`GROUP BY source`).
+    index("webhook_deliveries_source_received").on(
+      table.source,
+      table.receivedAt,
+    ),
   ],
 );
 
 /**
- * An admitted delivery's body, until it is applied and 24 hours after. A
- * body, a re-read marker or a departure not yet applied stays, and its
+ * An admitted delivery's body, until it is applied: applying it clears the
+ * body, and the row goes 24 hours later. A body, a re-read marker or a
+ * departure not yet applied stays, and its
  * delivery's row with it. A cleared body owes nothing and goes with its
  * delivery's row, 7 days after its arrival, read through
  * `webhook_bodies_bodiless`. `size` is the body's length in bytes, 0
@@ -309,8 +365,9 @@ export const admittedDeliveries = sqliteTable(
 
 /**
  * How many deliveries a source sent in one second, so the webhook
- * listener admits at most its cap a second without memory shared between
- * requests. Kept a minute.
+ * listener admits a burst in one second and a sustained rate over a
+ * window of seconds without memory shared between requests. Kept a
+ * minute, longer than the window it is summed over.
  */
 export const webhookRates = sqliteTable(
   "webhook_rates",

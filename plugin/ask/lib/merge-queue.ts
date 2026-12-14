@@ -54,7 +54,12 @@ async function peerLedgers(
   if (!open.ok) return failed("unreadable", open.failure.reason);
   const ledgers = new Map<number, Ledger>([[number, ledger]]);
   for (const n of open.value) {
-    const comments = await readComments(ctx.reading, ctx.address.repo, n);
+    const comments = await readComments(
+      ctx.reading,
+      ctx.address.repo,
+      n,
+      ctx.login,
+    );
     if (!comments.ok) return failed("unreadable", comments.failure.reason);
     const snapshot = snapshotFrom(
       comments.value.flatMap((c) => {
@@ -63,6 +68,11 @@ async function peerLedgers(
       }),
       ctx.login,
     );
+    if (snapshot.unreadable.length > 0)
+      return failed(
+        "unreadable",
+        `PR #${n}'s ledger author's repository permission could not be verified`,
+      );
     if (snapshot.malformed.length > 0)
       return failed("unreadable", `PR #${n}'s ledger is malformed`);
     const parsed = snapshot.canonical?.parsed;

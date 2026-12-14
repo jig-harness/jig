@@ -16,7 +16,7 @@
  * `reconcile-replied-threads.ts`, `triage-thread.ts` and the round gate all
  * skip a thread that stands on one, so a person's reversal is never undone
  * by the next round. A person reverses it by commenting on the thread as an
- * owner, member or collaborator: the next round records the reversal and
+ * verified repository writer: the next round records the reversal and
  * parks the thread under `human-thread`. An unresolve alone reverses nothing.
  *
  * Self-reconciling like `triage-thread.ts`: a provisional reply already on
@@ -55,12 +55,12 @@ import {
   qualifyingOutcome,
 } from "./lib/outcome.ts";
 import { helperTimeoutSeconds, resolvePr, run, tsArgv } from "./lib/proc.ts";
+import { runResolveThread } from "./lib/rrc-scripts.ts";
+import { runDriveState } from "./lib/state/client.ts";
 import { standsOnProvisionalReply } from "./lib/provisional.ts";
 import { isUsableState } from "./lib/state/schema.ts";
-import { TRUSTED_ASSOCIATIONS } from "./summary-findings.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const driveState = join(here, "drive-state.ts");
 const rrc = join(here, "..", "..", "resolve-review-comments", "scripts");
 
 /** The one class a provisional decision may answer: the arbiter's `escalated`. */
@@ -120,7 +120,7 @@ export function provisionalBody(body: string, parkClass: string): string {
     opened,
     ...rest,
     "",
-    `_Provisional: decided without a person, at the \`wide\` autonomy level (class \`${parkClass}\`), because the merge is still a person's. To reverse it, comment on this thread as an owner, member or collaborator: the drive then parks it for you and never decides it again. Unresolving the thread alone does not reverse it._`,
+    `_Provisional: decided without a person, at the \`wide\` autonomy level (class \`${parkClass}\`), because the merge is still a person's. To reverse it, comment on this thread as an verified repository writer: the drive then parks it for you and never decides it again. Unresolving the thread alone does not reverse it._`,
     "",
     PROVISIONAL_MARKER,
   ].join("\n");
@@ -155,18 +155,13 @@ async function existingReply(
   if (comments === null)
     fail(1, `provisional-reply: could not read thread ${thread}`);
   const found = comments.comments.findLast(
-    (c) =>
-      TRUSTED_ASSOCIATIONS.has(c.association) && isProvisionalReply(c.body),
+    (c) => c.authorRepositoryWriter === true && isProvisionalReply(c.body),
   );
   if (found === undefined) return null;
-  const listed = comments.comments.map((c) => ({
-    authorAssociation: c.association,
-    body: c.body,
-  }));
   return {
     url: found.url,
     outcome: qualifyingOutcome(found.body)?.outcome ?? "",
-    stands: standsOnProvisionalReply(listed),
+    stands: standsOnProvisionalReply(comments.comments),
   };
 }
 
@@ -203,7 +198,7 @@ interface StateView {
 }
 
 async function readState(pr: string): Promise<StateView> {
-  const r = await run(tsArgv(driveState, ["get", pr]), {
+  const r = await runDriveState(["get", pr], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
   });
@@ -264,16 +259,16 @@ async function recordOnce(
   reply: { url: string; outcome: string; posted: boolean },
 ): Promise<void> {
   if ((state.decisions ?? []).some((d) => d.key === a.thread)) return;
-  const record = await run(tsArgv(driveState, ["record-decision", pr]), {
+  const record = await runDriveState(["record-decision", pr], {
     timeoutSec: helperTimeoutSeconds(),
     stdin: JSON.stringify({
       class: "provisional-reply",
       what: a.what,
       record: reply.url,
-      reverse: "comment on the thread as an owner, member or collaborator",
+      reverse: "comment on the thread as an verified repository writer",
       key: a.thread,
       outcome: reply.outcome,
-      posted: reply.posted,
+      recovered: reply.posted,
     }),
     stderr: "inherit",
   });
@@ -302,14 +297,10 @@ async function main(): Promise<number> {
       3,
       `provisional-reply: the provisional reply on ${a.thread} (${url}) no longer stands: a person commented after it, or a later outcome superseded it. Its decision is recorded and the thread left open; the round parks it under human-thread, and it is never decided provisionally again.`,
     );
-  const resolved = await run(
-    tsArgv(join(rrc, "resolve-thread.ts"), [a.thread]),
-    {
-      timeoutSec: helperTimeoutSeconds(),
-      stdout: "ignore",
-      stderr: "inherit",
-    },
-  );
+  const resolved = await runResolveThread([a.thread], {
+    timeoutSec: helperTimeoutSeconds(),
+    stderr: "inherit",
+  });
   if (resolved.code !== 0)
     fail(
       1,

@@ -4,8 +4,9 @@ import type { LineSnapshot } from "../../dispatch/lib/dashboard-contract.ts";
 import { currentMs } from "../../shared/time.ts";
 import {
   LATEST_LINE_KEY,
-  LINE_PART_CAPABILITY,
   LINE_PART_KIND,
+  LINE_PART_LIMIT,
+  LINE_PART_UNITS,
   REPORT_BYTES,
   type ReportRecord,
 } from "../core/host-wire.ts";
@@ -44,10 +45,6 @@ export function* lineRecords(line: LineSnapshot): Iterable<LineRecord> {
   }
 }
 
-// A UTF-16 code unit in serialized JSON takes at most three UTF-8 bytes
-// when wrapped as a JSON string. Leave room for the report and part fields.
-const PART_UNITS = Math.floor((REPORT_BYTES - 4096) / 3);
-
 /** Split serialized JSON without splitting a surrogate pair. The manifest
  * follows the parts so a hub can leave the prior line visible until then. */
 function lineParts(
@@ -62,7 +59,8 @@ function lineParts(
   const parts: LineRecord[] = [];
   let start = 0;
   while (start < json.length) {
-    let end = Math.min(start + PART_UNITS, json.length);
+    if (parts.length === LINE_PART_LIMIT) return null;
+    let end = Math.min(start + LINE_PART_UNITS, json.length);
     const last = json.charCodeAt(end - 1);
     if (end < json.length && last >= 0xd800 && last <= 0xdbff) end--;
     parts.push({
@@ -91,10 +89,9 @@ export function observedReportStager(
   outbox: Database,
   incarnation: string,
   acknowledgement: number,
-  capabilities: readonly string[] | undefined,
+  acceptsParts: boolean,
   approved: ReadonlySet<string>,
 ) {
-  const acceptsParts = capabilities?.includes(LINE_PART_CAPABILITY) === true;
   if (!acceptsParts)
     outbox
       .query("DELETE FROM report_records WHERE kind = ?")
@@ -146,4 +143,69 @@ export function observedReportStager(
     for (const part of parts) remember(part);
     remember(manifest);
   };
+}
+
+/** A line generation the hub acknowledged and refused, as a host acts on it. */
+export interface RefusedLine {
+  readonly repository: string;
+  readonly generation: number;
+}
+
+function refusedLine(entry: unknown): RefusedLine | null {
+  if (typeof entry !== "object" || entry === null) return null;
+  const { repository, generation } = entry as Record<string, unknown>;
+  return typeof repository === "string" &&
+    typeof generation === "number" &&
+    Number.isSafeInteger(generation) &&
+    generation > 0
+    ? { repository: repository.toLowerCase(), generation }
+    : null;
+}
+
+/**
+ * The refused line generations a report answer names: none when it carries no
+ * list, and null when its list or an entry of it does not read, which leaves
+ * the page unacknowledged.
+ */
+export function refusedLines(value: unknown): RefusedLine[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const lines = value.map(refusedLine);
+  return lines.every((line) => line !== null) ? lines : null;
+}
+
+/**
+ * Drop the parts and manifest of each generation the hub refused, so the
+ * next staging finds no manifest for the line and stages it again under a
+ * new generation.
+ */
+export function forgetRefusedLines(
+  outbox: Database,
+  refused: readonly RefusedLine[],
+): void {
+  const forget = outbox.query(
+    "DELETE FROM report_records WHERE repository = ? AND kind = ? AND generation = ?",
+  );
+  for (const { repository, generation } of refused)
+    forget.run(repository, LINE_PART_KIND, generation);
+}
+
+/**
+ * Drop each split line whose manifest the hub's `hello` acknowledges above
+ * `answered`, the last acknowledgement whose answer the host acted on. That
+ * answer was lost and may have refused the generation, so the line is staged
+ * again.
+ */
+export function forgetUnansweredLines(
+  outbox: Database,
+  answered: number,
+  acknowledgement: number,
+): void {
+  outbox
+    .query(
+      `DELETE FROM report_records WHERE kind = ?1 AND (repository, generation) IN
+        (SELECT repository, generation FROM report_records
+          WHERE kind = ?1 AND key = ?2 AND revision > ?3 AND revision <= ?4)`,
+    )
+    .run(LINE_PART_KIND, LATEST_LINE_KEY, answered, acknowledgement);
 }

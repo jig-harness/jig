@@ -17,6 +17,10 @@ import { isMapping } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { currentIso } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
+import {
+  matchesLaunchIdentity,
+  type LaunchIdentityRow,
+} from "./launch-identity.ts";
 import { existingStateDb, inTransaction } from "./state.ts";
 
 /** One pass's session, as the launch record keeps it. */
@@ -70,16 +74,21 @@ function sessionsRead(json: string | null): boolean {
 }
 
 /** Whether a launch record's JSON is a drive's launch of pull request `pr`. */
-function drivesPr(recordJson: string, pr: number): boolean {
+type SessionRow = LaunchIdentityRow & {
+  record: string;
+  sessions: string | null;
+};
+function drivesPr(row: SessionRow, pr: number): boolean {
   let value: unknown;
   try {
-    value = JSON.parse(recordJson);
+    value = JSON.parse(row.record);
   } catch (error) {
     swallow(error, "a launch record does not read");
     return false;
   }
   return (
     isMapping(value) &&
+    matchesLaunchIdentity(row, value) &&
     (value.action === "rearm" || value.action === "takeover") &&
     value.pr === pr
   );
@@ -106,10 +115,12 @@ export function recordRoundSession(
   if (db === null) return "there is no dispatch state database";
   return inTransaction(db, () => {
     const row = db
-      .query("SELECT record, sessions FROM launches WHERE id = ?")
-      .get(id) as { record: string; sessions: string | null } | null;
+      .query(
+        "SELECT id, repo, action, pr, item, created_at, record, sessions FROM launches WHERE id = ?",
+      )
+      .get(id) as SessionRow | null;
     if (row === null) return "there is no such launch record";
-    if (!drivesPr(row.record, pr)) return "it is not this drive's record";
+    if (!drivesPr(row, pr)) return "it is not this drive's record";
     if (!sessionsRead(row.sessions))
       return "the sessions it keeps do not read, and are left as they are";
     const sessions = [

@@ -117,6 +117,14 @@ function isComment(value: unknown): value is CommentLike {
   );
 }
 
+/** The cache retains comments, while author authority is verified for each read. */
+function withoutAuthorProof({
+  authorRepositoryWriter: _,
+  ...comment
+}: CommentLike): CommentLike {
+  return comment;
+}
+
 function isThread(value: unknown): value is KeptThread {
   return (
     isRecord(value) &&
@@ -255,13 +263,23 @@ export async function keptParkThreads(
       const age = now - kept.readAt;
       if (age < 0 || age >= THREAD_BACKSTOP_MS) return null;
       if (kept.readAt - changedAt < LISTING_SETTLE_MS) return null;
-      threads[thread] = kept;
-      return kept.comments;
+      const comments = kept.comments.map(withoutAuthorProof);
+      if (
+        kept.comments.some(
+          (comment) => comment.authorRepositoryWriter !== undefined,
+        )
+      )
+        changed = true;
+      threads[thread] = { readAt: kept.readAt, comments };
+      return comments;
     },
     keep(thread, comments) {
       // A reading the listing does not confirm is not kept, so the next tick reads again.
       if (confirms(listedThreads, comments)) {
-        threads[thread] = { readAt: now, comments };
+        threads[thread] = {
+          readAt: now,
+          comments: comments.map(withoutAuthorProof),
+        };
       } else {
         delete threads[thread];
       }

@@ -18,7 +18,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { claimBody } from "../../shared/records/forge-claims.ts";
@@ -28,6 +29,7 @@ import {
 } from "../../shared/records/launch-claims.ts";
 import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import { manualMarker } from "../lib/followup-marker.ts";
+import { REARM_REQUEST } from "../lib/rearm-binding.ts";
 import { recordExit } from "../lib/launches.ts";
 import { closeStateDb, existingStateDb, stateDb } from "../lib/state.ts";
 import {
@@ -37,6 +39,7 @@ import {
   type MergeRead,
   readMergeReads,
 } from "../lib/merge-reads.ts";
+import { repositoryAuthorTrust } from "../../shared/trusted-authors.ts";
 import { tickComments, type Listing } from "../lib/tick-comments.ts";
 import { tickReads } from "../lib/tick-reads.ts";
 import type { TickReceipt } from "../receipts.ts";
@@ -177,6 +180,127 @@ describe("one tick lists each pull request's comments once", () => {
     }
   });
 
+  it("keeps the host login across ticks until the credential changes", async () => {
+    const w = fixture();
+    const args = ["--json"];
+    expectSpawnExit(await w.dispatch(args), 0);
+    expectSpawnExit(await w.dispatch(args), 0);
+    const loginReads = () =>
+      ghCalls(w).filter((call) => call === "api user --jq .login");
+    expect(loginReads()).toHaveLength(1);
+    expectSpawnExit(
+      await w.dispatch(args, undefined, { GH_TOKEN: "another-test-token" }),
+      0,
+    );
+    expect(loginReads()).toHaveLength(2);
+  });
+
+  it("rechecks a wrapper's effective credential when its origin route changes", async () => {
+    const w = fixture();
+    const gitConfig = (key: string, value: string) =>
+      expectSpawnExit(
+        Bun.spawnSync(["git", "config", key, value], {
+          cwd: w.repo,
+          env: w.env,
+          stderr: "pipe",
+        }),
+        0,
+      );
+    gitConfig("remote.upstream.gh-resolved", "same/default");
+    const bin = join(w.root, "routed-bin");
+    mkdirSync(bin);
+    writeFakeProgram(
+      join(bin, "gh"),
+      String.raw`#!/usr/bin/env bun
+const args = process.argv.slice(2);
+const origin = Bun.spawnSync(["git", "config", "--get", "remote.origin.url"]).stdout.toString();
+const route = origin.includes("other") ? "second" : "first";
+if (args.join(" ") === "auth token --no-refresh") {
+  if (process.env.ROUTED_AUTH_UNKNOWN) process.exit(1);
+  console.log("fixture-token-" + route);
+} else if (args[0] === "api" && args[1] === "user") {
+  require("node:fs").appendFileSync(process.env.DISPATCH_FAKE_DIR + "/gh-calls.log", route + "\n");
+  console.log(route);
+} else {
+  process.exit(1);
+}
+`,
+    );
+    const entry = join(w.root, "read-tick-login.ts");
+    writeFileSync(
+      entry,
+      `import { tickForgeLogin } from ${JSON.stringify(join(import.meta.dir, "../lib/tick-forge-login.ts"))};
+console.log(await tickForgeLogin());`,
+    );
+    const env = {
+      PATH: `${bin}${delimiter}${w.env.PATH ?? ""}`,
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+    };
+    const read = async (login: string, extra = {}) => {
+      const result = await w.dispatch([], entry, { ...env, ...extra });
+      expectSpawnExit(result, 0);
+      expect(result.stdout.trim()).toBe(login);
+    };
+    gitConfig("remote.origin.url", "https://github.com/origin/repo.git");
+    await read("first");
+    await read("first");
+    expect(ghCalls(w)).toEqual(["first"]);
+    gitConfig("remote.origin.url", "https://github.com/other/repo.git");
+    await read("second");
+    await read("second");
+    await read("second", { ROUTED_AUTH_UNKNOWN: "1" });
+    expect(ghCalls(w)).toEqual(["first", "second", "second"]);
+  });
+
+  it("keeps a stored login's identity when the run names no repository", async () => {
+    const w = fixture();
+    const bin = join(w.root, "stored-bin");
+    mkdirSync(bin);
+    writeFakeProgram(
+      join(bin, "gh"),
+      String.raw`#!/usr/bin/env bun
+const args = process.argv.slice(2);
+if (args.join(" ") === "auth token --no-refresh") console.log("fixture-stored-token");
+else if (args[0] === "api" && args[1] === "user") {
+  require("node:fs").appendFileSync(process.env.DISPATCH_FAKE_DIR + "/gh-calls.log", "read\n");
+  console.log("stored");
+} else process.exit(1);
+`,
+    );
+    const outside = join(w.root, "no-repository");
+    mkdirSync(outside);
+    const entry = join(w.root, "read-stored-login.ts");
+    writeFileSync(
+      entry,
+      `import { tickForgeLogin } from ${JSON.stringify(join(import.meta.dir, "../lib/tick-forge-login.ts"))};
+import { pickupReads, TICK_FORGE_LOGIN_KEY } from ${JSON.stringify(join(import.meta.dir, "../lib/pickup-reads.ts"))};
+process.chdir(${JSON.stringify(outside)});
+if (process.env.AGE_KEPT_LOGIN) {
+  const kept = pickupReads.get<{ readAtMs: number }>(TICK_FORGE_LOGIN_KEY)!;
+  pickupReads.set(TICK_FORGE_LOGIN_KEY, { ...kept, readAtMs: kept.readAtMs - 3_600_000 });
+}
+console.log(await tickForgeLogin());`,
+    );
+    const env = {
+      PATH: `${bin}${delimiter}${w.env.PATH ?? ""}`,
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+      GH_REPO: "",
+    };
+    const tick = async (extra = {}) => {
+      const result = await w.dispatch([], entry, { ...env, ...extra });
+      expectSpawnExit(result, 0);
+      expect(result.stdout.trim()).toBe("stored");
+    };
+    await tick();
+    await tick();
+    expect(ghCalls(w)).toEqual(["read"]);
+    // An hour on, the same credential is asked again: the account may be renamed.
+    await tick({ AGE_KEPT_LOGIN: "1" });
+    expect(ghCalls(w)).toEqual(["read", "read"]);
+  });
+
   it("fails each repository's runtime record alike when Orca's host-wide listing fails", async () => {
     const w = fixture();
     const second = join(w.root, "second");
@@ -197,7 +321,7 @@ describe("one tick lists each pull request's comments once", () => {
 });
 
 describe("a merge whose updatedAt has not moved", () => {
-  it("is not read again, and a new marker on it is seen at the next tick", async () => {
+  it("rechecks a trusted marker, and a new marker on it is seen at the next tick", async () => {
     const w = fixture();
     settledMerge(w, MERGED_AT_1H);
     const first = await report(w);
@@ -208,12 +332,12 @@ describe("a merge whose updatedAt has not moved", () => {
 
     resetCalls(w);
     const second = await report(w);
-    expect(listings(w, 9)).toBe(0);
+    expect(listings(w, 9)).toBe(1);
     expect(second.repos[0]?.quiet).toEqual(first.repos[0]?.quiet);
     expect(second.repos[0]?.records).toContainEqual(
       expect.objectContaining({
         record: "forge",
-        detail: expect.stringContaining("(1 unchanged since a tick read"),
+        detail: expect.stringContaining("(0 unchanged since a tick read"),
       }),
     );
 
@@ -338,7 +462,7 @@ describe("a merge whose drive launches on this host all ended", () => {
       "drive-bot",
     );
 
-  it("has its launch claims read once, and a new claim on it is seen at the next tick", async () => {
+  it("rechecks trusted launch claims, and a new claim on it is seen at the next tick", async () => {
     const w = fixture();
     settledMerge(w, MERGED_AT_1H);
     // A re-arm of this host's on PR #9 that ended, with no claim of its own on the pull request: its end is never settled.
@@ -368,7 +492,7 @@ describe("a merge whose drive launches on this host all ended", () => {
 
     resetCalls(w);
     const second = await report(w);
-    expect(listings(w, 9)).toBe(0);
+    expect(listings(w, 9)).toBe(1);
     expect(second.repos[0]?.shared?.owners).toEqual([]);
 
     // Another host claims a launch on it: the comment moves its updatedAt.
@@ -563,6 +687,68 @@ describe("a kept merge read", () => {
     expect(keptClaims(withClaims, same, 1_000_001, "someone-else")).toBeNull();
   });
 
+  it("does not reuse markers or claims that need their authors reverified", () => {
+    const trustedMarker = {
+      ...kept,
+      markers: [
+        {
+          id: 1,
+          login: "writer",
+          createdAt: "2026-10-31T13:00:00Z",
+          trusted: true,
+          run: { kind: "manual" as const, done: true },
+        },
+      ],
+    };
+    expect(
+      keptMarkers(trustedMarker, same, 1_000_001, "dispatcher"),
+    ).toBeNull();
+    const trustedClaims = {
+      ...kept,
+      claims: {
+        readAtMs: 1_000_000,
+        claims: [{ trusted: true }],
+      },
+    } as MergeRead;
+    expect(keptClaims(trustedClaims, same, 1_000_001, "dispatcher")).toBeNull();
+    const untrustedMarker: MergeRead = {
+      ...kept,
+      markers: [
+        {
+          id: 1,
+          login: "writer",
+          createdAt: "2026-10-31T13:00:00Z",
+          trusted: false,
+          run: { kind: "manual", done: true },
+        },
+      ],
+    };
+    expect(
+      keptMarkers(untrustedMarker, same, 1_000_001, "dispatcher"),
+    ).toBeNull();
+    const trustedClaimSet = trustedClaims.claims;
+    if (trustedClaimSet === null) {
+      throw new Error("test fixture must include claims");
+    }
+    expect(
+      keptClaims(
+        {
+          ...trustedClaims,
+          claims: {
+            readAtMs: 1_000_000,
+            claims: trustedClaimSet.claims.map((claim) => ({
+              ...claim,
+              trusted: false,
+            })),
+          },
+        },
+        same,
+        1_000_001,
+        "dispatcher",
+      ),
+    ).toBeNull();
+  });
+
   it("reads only rows whose markers and claims have their complete shapes", () => {
     const root = mkdtempSync(join(tmpdir(), "merge-reads-"));
     try {
@@ -644,6 +830,145 @@ describe("the tick's comment listings", () => {
     await comments.read(SLUG, 7);
     expect(asked).toEqual([7, 7]);
     expect(written).toEqual([7]);
+  });
+
+  it("asks an author's permission again after a write drops the listing", async () => {
+    let permission = "write";
+    const comments = tickComments({
+      list: async (): Promise<Listing> => ({
+        ok: true,
+        value: [ledgerComment(1, stoppedLedger(7, 0))],
+      }),
+      trust: (repo) =>
+        repositoryAuthorTrust(repo, {
+          readPermission: async () => permission,
+        }),
+    });
+    const writer = async (pr: number) => {
+      const read = await comments.read(SLUG, pr);
+      return read.ok
+        ? (read.value[0] as { authorRepositoryWriter?: boolean })
+            .authorRepositoryWriter
+        : read;
+    };
+    expect(await writer(7)).toBe(true);
+    expect(await writer(8)).toBe(true);
+    permission = "read";
+    comments.forget(SLUG, 7);
+    expect(await writer(7)).toBe(false);
+    expect(await writer(8)).toBe(false);
+  });
+
+  it("keeps ordinary discussion readable when its author's permission cannot be checked", async () => {
+    const permissions: string[] = [];
+    const comments = tickComments({
+      trust: (repo) =>
+        repositoryAuthorTrust(repo, {
+          readPermission: async (target, author) => {
+            permissions.push(`${target}:${author}`);
+            return null;
+          },
+        }),
+    });
+    const author = {
+      user: { login: "maintainer" },
+      author_association: "MEMBER",
+    };
+    comments.seed(
+      SLUG,
+      7,
+      [{ id: 1, body: "ordinary discussion", ...author }],
+      1,
+    );
+    comments.seed(
+      SLUG,
+      8,
+      [{ id: 2, body: "another ordinary discussion", ...author }],
+      1,
+    );
+    expect(permissions).toEqual([]);
+    const [a, b] = await Promise.all([
+      comments.read(SLUG, 7),
+      comments.read(SLUG, 8),
+    ]);
+    expect(a).toEqual({
+      ok: true,
+      value: [{ id: 1, body: "ordinary discussion", ...author }],
+    });
+    expect(b).toEqual({
+      ok: true,
+      value: [{ id: 2, body: "another ordinary discussion", ...author }],
+    });
+    expect(permissions).toEqual([]);
+  });
+
+  it("fails closed when a re-arm binding author's permission cannot be checked", async () => {
+    const comments = tickComments({
+      trust: () =>
+        repositoryAuthorTrust(SLUG, {
+          readPermission: async () => null,
+        }),
+    });
+    comments.seed(
+      SLUG,
+      7,
+      [
+        forgeComment(
+          1,
+          claimBody(REARM_REQUEST, {
+            key: "rearm",
+            writer: { host: "sha256:0123456789abcdef" },
+            payload: { label: "jig:rearm", stopComment: 1 },
+            text: "",
+          }),
+        ),
+      ],
+      1,
+    );
+
+    await expect(comments.read(SLUG, 7)).resolves.toEqual({
+      ok: false,
+      failure: {
+        code: "unreadable",
+        reason:
+          "a coordination record author's repository permission could not be verified",
+      },
+    });
+  });
+
+  it("uses the credential for each comment's repository", async () => {
+    const other = "example/elsewhere";
+    const requested: string[] = [];
+    const comments = tickComments({
+      login: async (repo) => (repo === SLUG ? "first-viewer" : "second-viewer"),
+      trust: (repo) =>
+        repositoryAuthorTrust(repo, {
+          readPermission: async (target) => {
+            requested.push(target);
+            return "read";
+          },
+        }),
+    });
+    const author = {
+      id: 1,
+      user: { login: "first-viewer" },
+      author_association: "MEMBER",
+    };
+    comments.seed(SLUG, 7, [author], 1);
+    comments.seed(other, 7, [author], 1);
+    const [same, different] = await Promise.all([
+      comments.read(SLUG, 7),
+      comments.read(other, 7),
+    ]);
+    expect(same).toEqual({
+      ok: true,
+      value: [author],
+    });
+    expect(different).toEqual({
+      ok: true,
+      value: [author],
+    });
+    expect(requested).toEqual([]);
   });
 });
 

@@ -7,7 +7,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -26,11 +26,20 @@ import {
   writeFixture,
 } from "./drive-pr-harness.ts";
 import { runDriveIn, skipLongDriveFixture } from "./drive-loop-harness.ts";
+import { SCRATCH_POLICY_PRELOAD } from "./scratch-policy.ts";
 
 const exits = (r: { stderr: string; exitCode: number }, code: number) =>
   expectSpawnExit({ ...r, stdout: null }, code);
 
 useDrivePrSuite();
+
+// Every case here spawns a real driver, which runs a gate, a CI verdict read
+// and a repair pass through real git subprocesses. The suite's 30s per-test
+// default is a machine-speed assumption these cases cannot make: an idle
+// laptop takes 10-15s, and a shared runner executing four of this suite's
+// files at once takes the slowest past 30s, where bun kills it mid-drive.
+// This is the end-to-end budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
 
 const JENKINS = "continuous-integration/jenkins/pr-merge";
 const BUILD_URL = "https://ci.example/job/project/PR-999/3/display/redirect";
@@ -87,7 +96,10 @@ function driveWithStatus(
     stateDir,
     ["--keep-draft", "--no-head-sync", "--", ...PASS_STATUSES],
     undefined,
-    { env: { JIG_OVERLAY: statusOverlay(dir, repairSkill), ...env } },
+    {
+      env: { JIG_OVERLAY: statusOverlay(dir, repairSkill), ...env },
+      preload: SCRATCH_POLICY_PRELOAD,
+    },
   );
 }
 

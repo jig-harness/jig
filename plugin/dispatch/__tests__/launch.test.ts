@@ -18,6 +18,7 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { processTable } from "../../shared/process-table.ts";
 import { type RunTab, readRunTabs } from "../../shared/orca-tabs.ts";
 import { bootId } from "../../shared/liveness.ts";
+import { readRecord } from "../lib/launches.ts";
 import { writeWall } from "../lib/walls.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
@@ -212,6 +213,75 @@ describe("jig dispatch --apply launches re-arms within account caps", () => {
     // A session the line started carries its launch record, so `jig send` refuses it a person's commands.
     expect(run?.launch).toBe(launched?.record);
     expect(realpathSync(run?.cwd ?? "")).toBe(realpathSync(ws));
+    await waitFor("the exit", () => exitWritten(w, launched?.record ?? ""));
+  });
+
+  it("runs a re-arm under its account's pass_timeout", async () => {
+    const { w } = fixture();
+    machineFile(w, [
+      { ...account(w, "a", "a@example.com"), passTimeout: "3h" },
+    ]);
+    const first = await tick(w);
+    const own = launches(first)[0]?.record ?? "";
+    expect(launches(first)[0]?.outcome).toBe("launched");
+    expect(readRecord(own, dispatchState(w))?.passTimeoutSec).toBe(10_800);
+    await waitFor("the drive", () => driveRuns(w).length === 1);
+    expect(driveRuns(w)[0]?.argv).toEqual([
+      "7",
+      "--bots-only",
+      "--pass-timeout",
+      "10800",
+      "--",
+      ...PASS.slice(4),
+    ]);
+    await waitFor("the exit", () => exitWritten(w, own));
+  });
+
+  it("records the account's pass_timeout on a takeover as well", async () => {
+    const { w } = fixture();
+    const ledger = stoppedLedger(7, undefined);
+    w.setComments(7, [
+      ledgerComment(701, {
+        ...ledger,
+        driver: {
+          ...ledger.driver,
+          state: "running",
+          started: "2026-10-30T21:30:00.000Z",
+          heartbeat: "2026-10-30T22:00:00.000Z",
+        },
+      }),
+    ]);
+    machineFile(w, [
+      { ...account(w, "a", "a@example.com"), max: 1, passTimeout: "7200s" },
+    ]);
+    const wedged = Bun.spawn(["sleep", "120"]);
+    cleanups.push(() => wedged.kill());
+    const row = (await processTable())?.find((r) => r.pid === wedged.pid);
+    earlierRecord(w, { id: "20261030T210000Z-bbbbbbbb", account: "a" });
+    claimed(w, "20261030T210000Z-bbbbbbbb", {
+      hostId: "",
+      host: hostname(),
+      bootId: bootId(),
+      pid: wedged.pid,
+      start: row?.start ?? "",
+      claimedAt: "2026-10-30T21:00:00.000Z",
+    });
+    const receipt = await tick(w);
+    const [launched] = launches(receipt);
+    expect(launched).toMatchObject({ action: "takeover", outcome: "launched" });
+    expect(
+      readRecord(launched?.record ?? "", dispatchState(w))?.passTimeoutSec,
+    ).toBe(7200);
+    await waitFor("the drive", () => driveRuns(w).length === 1);
+    expect(driveRuns(w)[0]?.argv).toEqual([
+      "7",
+      "--take-over",
+      "--bots-only",
+      "--pass-timeout",
+      "7200",
+      "--",
+      ...PASS.slice(4),
+    ]);
     await waitFor("the exit", () => exitWritten(w, launched?.record ?? ""));
   });
 

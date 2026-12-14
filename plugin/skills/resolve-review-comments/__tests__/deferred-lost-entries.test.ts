@@ -49,8 +49,8 @@ describe("a deferred reply whose entry the body lost", () => {
   test("an answer from an author the forge does not vouch for obliges nothing", async () => {
     const forge = fakeForge("");
     forge.answered = [
-      threadReply(THREAD, `${THREAD}-reply`, "NONE"),
-      summaryAnswer(`${PR_URL}#issuecomment-90`, ["fp-a"], "CONTRIBUTOR"),
+      threadReply(THREAD, `${THREAD}-reply`, false),
+      summaryAnswer(`${PR_URL}#issuecomment-90`, ["fp-a"], false),
     ];
     expect(await missingEntries(forge, "42")).toEqual([]);
   });
@@ -68,6 +68,7 @@ describe("a deferred reply whose entry the body lost", () => {
       url: `${PR_URL}#discussion_r${n}-reply`,
       body: `**deferred** — tracked in ${link}`,
       association: "MEMBER",
+      trustedAuthor: true,
     }));
     expect(await missingEntries(forge, "42")).toEqual([]);
     forge.answered.push(threadReply(THREAD, `${THREAD}-reply`));
@@ -92,13 +93,14 @@ describe("a deferred reply whose entry the body lost", () => {
 function threadReply(
   thread: string,
   url: string,
-  association = "MEMBER",
+  trustedAuthor = true,
 ): AnswerComment {
   return {
     thread,
     url,
     body: `**deferred** — recorded in [the Deferred section](${PR_URL}#deferred).`,
-    association,
+    association: "MEMBER",
+    trustedAuthor,
   };
 }
 
@@ -106,7 +108,7 @@ function threadReply(
 function summaryAnswer(
   url: string,
   fingerprints: string[],
-  association = "OWNER",
+  trustedAuthor = true,
 ): AnswerComment {
   return {
     url,
@@ -114,6 +116,7 @@ function summaryAnswer(
       `**deferred** — recorded in ${PR_URL}#deferred`,
       ...fingerprints.map((fp) => `<!-- drive-pr-addressed: ${fp} -->`),
     ].join("\n"),
-    association,
+    association: "MEMBER",
+    trustedAuthor,
   };
 }

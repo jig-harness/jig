@@ -16,8 +16,11 @@ relation, and writes the plan section with its block. Running it again keeps
 the plan current: the mechanical changes apply on their own, and the
 changes that need judgment wait for one approval from a person.
 
-This is the design of [plan.md](plan.md) item 56. Nothing of the planner is
-built in Jig yet. The reader side is:
+This is the design of [plan.md](plan.md) item 56. Of the
+[build order](#build-order), steps 1, 2 and 6 are built: the tracker interface
+removes a blocker (`unrelate`), the planner is the skill at
+`plugin/skills/plan-epic/`, and it keeps a plan current. Steps 3 to 5 and 7
+are open. The reader side is:
 `plugin/skills/do-item/scripts/lib/execution-plan.ts` (the format
 contract, which refuses any field it does not know),
 `select_execution_issue.ts` (the pickup's choice of the next child),
@@ -28,12 +31,12 @@ native `blocks` relations
 
 ## Where the planner comes from
 
-A [consumer repository](../GLOSSARY.md) operates the planner as a skill: a
-command-line program with its library and tests, and the instructions for
-the session that runs it. It reads and writes one tracker, Linear, through
-its own client. Jig brings it in by moving it, not by writing a new one
-([AGENTS.md](../AGENTS.md), "move, never copy"): the files come with their
-tests, and the consumer's copy is deleted in the same rollout.
+The planner is a moved tool, not a rewrite
+([AGENTS.md](../AGENTS.md), "move, never copy"): a command-line program with
+its library and tests, and the instructions for the session that runs it,
+operated first in a [consumer repository](../GLOSSARY.md) against one tracker
+through its own client. Its history stays with that source; Jig holds the
+files and their tests, and the source's copy takes no change of its own.
 
 The planner splits its work strictly in two:
 
@@ -145,7 +148,7 @@ structure hash no longer matches the tracker.
 | The check that an operator's step after a merge is complete, read from the consumer's own ledger of out-of-tree work | Becomes an optional command the repository declares (`plan_epic.ops_check_command`), as #303 records; Jig keeps no such ledger ([LIFECYCLE.md](../docs/LIFECYCLE.md), ops drain). The command runs without a shell, gets the child's key as its one argument, has a bounded run time, and prints one JSON line `{"complete": true|false, "evidence": "<text>"}`; only `complete: true` with evidence lets the planner propose the closure, as an approval row. Any other result (`false`, an empty or malformed line, a non-zero exit, a timeout) keeps the child open and is reported. Without the command, a child waiting on an operator step is never closed by the planner |
 | The handoff from filing: comments that carry a filing's judgment before the children have keys | Moves as it is, read only; a later step has `/jig:file-issue` write it |
 | The batch candidates it records | Read from the plugin's own `work-batch` proposal |
-| Its exit codes | Renumbered so that none collides with the tracker's failure classes (exit 5 to 11, [do-item](../plugin/skills/do-item/SKILL.md#tracker-operations)), which pass through unchanged; the consumer's instructions that read them switch in the same rollout |
+| Its exit codes | Renumbered so that none collides with the tracker's failure classes (exit 5 to 12, 12 being local contention, [do-item](../plugin/skills/do-item/SKILL.md#tracker-operations)), which pass through unchanged; the consumer's instructions that read them switch in the same rollout |
 | The team it reads by default, its issue keys in comments, test names and test data, its own frontmatter and metadata | Removed: the team comes from `issue_tracker.team`, the examples become neutral, and the skill carries Jig's frontmatter |
 
 ### Through Jig's tracker interface
@@ -160,7 +163,7 @@ GitHub Issues, Linear and Jira alike.
 | Each open child's relations both ways, outside the epic too | `listRelations` |
 | Comments | `listComments` |
 | Write a `blocks` relation | `relate` |
-| Remove a `blocks` relation the plan dropped, or whose source was canceled | Missing: a new `unrelate`, one native removal per adapter |
+| Remove a `blocks` relation the plan dropped, or whose source was canceled | `unrelate` |
 | Close a child as done or canceled, or as a duplicate of another issue | `transition`, `relate(…, "duplicate", …)` |
 | Change a priority | `updateIssue` with `priority`, through the facet store |
 | Write the epic's plan section | `updateIssue` with `description` |
@@ -180,12 +183,18 @@ writes nothing and says which read failed.
 Each real dependency is a native `blocks` relation before it is anything
 else, and the plan keeps its edges and mirrors them, as
 [ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)
-decides. `apply` writes the relations first and renders the section after
-them, and the block's dependency edges are exactly the relations it has
-just written and read back. The block is thus derived on every run from the
-tracker's state and `plan.json`, and never edited by hand. `plan.json` adds
-what has no native form: conflict edges, lanes, human gates and each edge's
-reason.
+decides. Only a `dependency` edge is a relation. `apply` writes those
+relations first and renders the section after them, and the block's
+dependency edges are exactly the relations it has just written and read
+back. The block is thus derived on every run from the tracker's state and
+`plan.json`, and never edited by hand. `plan.json` adds what has no native
+form: conflict edges, lanes, human gates and each edge's reason, so a
+conflict edge is in the plan and its block and never a relation. A live
+`blocks` relation over a pair the plan holds as a conflict is a relation the
+plan does not hold as a dependency: `propose` lists its removal as an approval
+row, as for any live blocker the plan dropped, and a conflict edge a prior
+run rendered is recovered from the rendered section, since no relation
+carries it.
 
 A person who changes the relations by hand between runs makes the plan
 stale, and the next run treats the change as judgment. A `blocks` relation
@@ -310,9 +319,9 @@ nobody can approve applies the mechanical rows and stops on the rest, the
 way any dispatched pass stops on a decision: it records the rows and their
 digest as one parked decision with two options, approve as shown or amend
 ([structured-answers.md](structured-answers.md)), which a person answers in
-a word. Until step 6 of the build order, that decision is a plain question
-naming the digest; from step 6, an approval writes only under that digest,
-so one given after the epic moved again writes nothing. The pass started on that answer proposes
+a word. The planner's `decision` command writes that record, and an approval
+writes only under its digest, so one given after the epic moved again writes
+nothing. The pass started on that answer proposes
 once more and parks once more when the rows changed, and after a second
 mismatch it reports the epic as moving too fast to plan unattended and asks
 a person to run the planner.
@@ -323,8 +332,7 @@ naming the planner as the remedy (#1144).
 
 ### Its place in the delivery loop
 
-The "plan the epic" stage of [docs/LIFECYCLE.md](../docs/LIFECYCLE.md)
-names `/jig:file-issue` today. When the planner moves in, the row becomes:
+The "plan the epic" stage of [docs/LIFECYCLE.md](../docs/LIFECYCLE.md) reads:
 
 | Stage | Owner | Hands on | Detail |
 | --- | --- | --- | --- |
@@ -333,9 +341,7 @@ names `/jig:file-issue` today. When the planner moves in, the row becomes:
 Upstream, `/jig:file-issue` files the epic and its children. Downstream,
 `/jig:do-item`, `/jig:work-batch` and the dispatcher pick up children in
 the order the relations and the block allow. The epic closes on an
-[acceptance verdict](../GLOSSARY.md), as `/jig:do-item` checks today. The
-row changes in the pull request that moves the planner, not before, so that
-the lifecycle never names a skill that does not exist.
+[acceptance verdict](../GLOSSARY.md), as `/jig:do-item` checks.
 
 ### Configuration
 
@@ -363,15 +369,16 @@ request that moves the planner repeats the grant in its description.
 One pull request per step. Steps 1 to 5 are sub-issues of #303, steps 6
 and 7 of #309; both issues are children of item 56's epic.
 
-1. **The tracker interface removes a relation.** `unrelate(key, "blocks",
-   target)` on the port, with a native removal on GitHub Issues, Linear and
-   Jira, and a `tracker.ts unrelate` operation; tests per adapter. Nothing
-   uses it yet.
-2. **The planner moves in.** `plugin/skills/plan-epic/` with its
+1. **The tracker interface removes a relation** (built). `unrelate(key,
+   "blocks", target)` on the port, with a native removal on GitHub Issues,
+   Linear and Jira, and a `tracker.ts unrelate` operation; tests per adapter.
+   Nothing uses it yet.
+2. **The planner moves in** (built). `plugin/skills/plan-epic/` with its
    instructions, scripts, schema document and tests, reshaped as the table
    above says: every read and write through the port, the format writer
    joined with the reader, dependency edges written as native relations
-   first and mirrored into the block, plans parallel by default, the
+   first (conflict edges stay in the plan and its block) and mirrored into
+   the block, plans parallel by default, the
    `plan_epic` settings, the lifecycle row, and the audit's view of the new
    skill. `/jig:do-item`'s instruction to run `sync-plan-blocks` on a
    dependency the tracker lacks keeps to plans without the planner's stamp;
@@ -391,10 +398,35 @@ and 7 of #309; both issues are children of item 56's epic.
    planner's JSON output for a view to read.
 5. **Footprints.** Each step's footprint, written where the design of #1179
    keeps it. It waits for that record.
-6. **Keeping a plan current.** The mechanical edits for a changed epic,
+6. **Keeping a plan current** (built). The mechanical edits for a changed epic,
    new children placed in parallel, the `is not in the plan` finding, and a
    dispatched pass's approval rows framed as one parked decision with the
-   digest. It works beside #1144, the dispatcher's need for an epic its plan
+   digest. A not-started child the epic's designed scope may not need (the
+   planning session's judgment that the goal and criteria are met without
+   it, a current priority below the rule's baseline, or waiting on work
+   outside the plan; arriving after planning is not itself a sign) becomes
+   an approval row that moves it to a follow-up epic, linked `related`.
+   Until the row is approved or refused the child is held as a human gate,
+   whatever its priority, and kept out of the applied plan. The row names
+   the destination, the dependencies and plan entries the move touches, and
+   the record on the original epic. Every approved move's child is checked
+   (state, claim, open pull request) before the run's first write, so one
+   that has started stops the whole run. Apply then writes, per move: the
+   record on the original epic (a comment carrying the row's digest, the
+   destination and a token the move's runs share, worded as an approved move
+   being carried out); the follow-up epic, found if an earlier run filed it
+   and otherwise filed unassigned and without a priority, its key recorded on
+   the original epic in a second comment at once; the `related` links of the
+   follow-up epic and the child to the original epic; and the reparenting
+   last, after one more check that the child has not started (a refusal there
+   posts a marked retraction on the epic and a rerun treats the retracted
+   record as none). A rerun looks for the follow-up epic by the key the epic
+   recorded, then by the epic's `related` links, then by searching for the
+   token, and trusts only comments the planner's credential or a trusted
+   author wrote and issues that carry the epic label; it never files a second
+   one. An existing destination must be an epic, unassigned and not started. The `plan_epic.scope` settings say how strictly
+   the planner proposes such moves; a person approves every one
+   ([ADR-0031](../docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)). It works beside #1144, the dispatcher's need for an epic its plan
    does not cover.
 7. **The doctrine: acceptance, checked claims and the plan format.**
    [M6](../modules/M6-feature-delivery-pipeline/README.md) states an

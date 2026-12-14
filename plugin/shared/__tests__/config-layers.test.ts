@@ -168,6 +168,14 @@ describe("the fields only the host sets", () => {
     ["drive.codex_pass_args", "drive:\n  codex_pass_args: []\n"],
     ["drive.codex_bypass", "drive:\n  codex_bypass: true\n"],
     ["drive.codex_bypass", "drive:\n  codex_bypass: false\n"],
+    [
+      "issue_tracker.linear.app.client_id",
+      "issue_tracker:\n  linear:\n    app:\n      client_id: op://vault/app/id\n",
+    ],
+    [
+      "issue_tracker.linear.app.client_secret",
+      "issue_tracker:\n  linear:\n    app:\n      client_secret: op://vault/app/secret\n",
+    ],
   ])("a repository's file refuses %s: %j", (field, text) => {
     repository(text);
     expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(field);
@@ -192,6 +200,52 @@ describe("the fields only the host sets", () => {
       repository(text);
       expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(
         "drive.pass_args",
+      );
+    },
+  );
+
+  test.each([
+    ["an empty issue_tracker section", "issue_tracker:\n"],
+    ["a null linear section", "issue_tracker:\n  linear: null\n"],
+    ["an empty drive section", "drive:\n"],
+  ])(
+    "a repository's file with %s loads on a host that sets none of the fields under it",
+    (_, text) => {
+      user("review:\n  bots: [user-bot]\n");
+      repository(text);
+      expect(() => loadLayeredConfig(repo, hostEnv())).not.toThrow();
+    },
+  );
+
+  test.each([
+    ["drive:\n", "drive:\n  max_rounds: 4\n"],
+    ["drive: null\n", "drive:\n  reviews_drafts: true\n"],
+    ["issue_tracker:\n", "issue_tracker:\n  adapter: linear\n"],
+  ])(
+    "a repository's file with %j is refused when the host sets any field under that section",
+    (text, userText) => {
+      user(userText);
+      repository(text);
+      expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(
+        "replace the host's whole section",
+      );
+    },
+  );
+
+  test.each([
+    ["issue_tracker:\n"],
+    ["issue_tracker: null\n"],
+    ["issue_tracker:\n  linear: null\n"],
+    ["issue_tracker:\n  linear:\n    app: []\n"],
+  ])(
+    "a repository's file that would replace the host's Linear application is refused: %j",
+    (text) => {
+      user(
+        "issue_tracker:\n  linear:\n    app:\n      client_id: op://vault/app/id\n",
+      );
+      repository(text);
+      expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(
+        "issue_tracker.linear.app.client_id",
       );
     },
   );
@@ -692,4 +746,43 @@ test("an error at a key a plain field cannot hold names the layer that set it", 
       ),
     ).message,
   ).toEndWith(join(home, "jig.yaml"));
+});
+
+test("cached config reads observe rapid same-size overwrites, deletions, env edits, and never cache errors", () => {
+  repository("review:\n  bots: [a]\n");
+  const first = loadLayeredConfig(repo);
+  const second = loadLayeredConfig(repo);
+  expect(second).toBe(first);
+  expect((second.values.review as { bots: string[] }).bots).toEqual(["a"]);
+
+  // Same byte length written immediately after must invalidate the cache.
+  repository("review:\n  bots: [b]\n");
+  const updated = loadLayeredConfig(repo);
+  expect(updated).not.toBe(first);
+  expect((updated.values.review as { bots: string[] }).bots).toEqual(["b"]);
+
+  // Invalid YAML throws and never poisons the cache.
+  repository("review: [unterminated\n");
+  expect(() => loadLayeredConfig(repo)).toThrow();
+  repository("review:\n  bots: [c]\n");
+  expect(
+    (loadLayeredConfig(repo).values.review as { bots: string[] }).bots,
+  ).toEqual(["c"]);
+
+  // Deleting the file clears the repository layer.
+  rmSync(join(repo, ".config/jig.yaml"));
+  expect(loadLayeredConfig(repo).hasRepository).toBe(false);
+
+  // Mutating JIG__* env vars invalidates immediately.
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    JIG__REVIEW__BOTS: '["x"]',
+  };
+  expect(
+    (loadLayeredConfig(repo, env).values.review as { bots: string[] }).bots,
+  ).toEqual(["x"]);
+  env.JIG__REVIEW__BOTS = '["y"]';
+  expect(
+    (loadLayeredConfig(repo, env).values.review as { bots: string[] }).bots,
+  ).toEqual(["y"]);
 });

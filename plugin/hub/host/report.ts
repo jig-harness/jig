@@ -38,34 +38,47 @@ import {
   DAY_MS,
   DRIVE_POLLS_CAPABILITY,
   DRIVE_POLLS_KIND,
+  LINE_PART_CAPABILITY,
   RECEIPT_RETENTION_MS,
   REPORT_BYTES as MAX_BYTES,
   REPORT_LIMIT as MAX_RECORDS,
   type ReportRecord,
 } from "../core/host-wire.ts";
 import { drivePollRecords } from "./drive-polls.ts";
-import { lineRecords, observedReportStager } from "./line-parts.ts";
+import {
+  forgetRefusedLines,
+  forgetUnansweredLines,
+  lineRecords,
+  observedReportStager,
+  type RefusedLine,
+} from "./line-parts.ts";
 import {
   boundOutbox,
   OUTBOX_BYTES,
   settlePendingDrop,
   stampPendingDrop,
 } from "./report-bound.ts";
-import { REPORT_DATABASE, reclaimFreedSpace } from "./report-health.ts";
+import { reclaimFreedSpace } from "../../shared/records/reclaim.ts";
+import { REPORT_DATABASE } from "./report-health.ts";
 import {
-  anyReceiptRejected,
   expireReceipts,
   numberWaitingReceipts,
+  receiptCoverage,
   returnUnacknowledgedReceipts,
   stageReceipt,
   PENDING_DROP_MIGRATION,
   RECEIPT_LOOKUP_MIGRATION,
   REJECTED_RECEIPT_REPOS_MIGRATION,
-  receiptStaged,
   rejectReceipt,
   WAITING_RECEIPTS_MIGRATION,
   waitingRecords,
 } from "./report-receipts.ts";
+import {
+  REPORT_CAPABILITIES_MIGRATION,
+  type ReportSession,
+  type ReportState,
+  reportScope,
+} from "./report-scope.ts";
 const MAX_PAGES = 10;
 const RETENTION_MS = 30 * DAY_MS;
 const OBSERVATION_DATABASE = "hub-report-observations.sqlite";
@@ -82,21 +95,6 @@ interface StoredRecord extends Omit<ReportRecord, "body"> {
 export interface ReportPage {
   incarnation: string;
   records: ReportRecord[];
-}
-
-interface ReportHello {
-  knownIncarnation: boolean;
-  acknowledgement: number;
-  repositories: readonly string[];
-  /** What the hub's `hello` answer said it accepts; a kind it does not name is never sent. */
-  capabilities?: readonly string[];
-}
-
-interface ReportState {
-  incarnation: string;
-  revision: number;
-  acknowledgement: number;
-  scope: string;
 }
 
 /** One dispatcher database, including every restart of its owner process. */
@@ -136,6 +134,7 @@ function reportDb(root: string): Outcome<Database, OpenCode> {
       { additive: true, sql: RECEIPT_LOOKUP_MIGRATION },
       { additive: true, sql: REJECTED_RECEIPT_REPOS_MIGRATION },
       { additive: true, sql: PENDING_DROP_MIGRATION },
+      { additive: true, sql: REPORT_CAPABILITIES_MIGRATION },
     ],
   });
 }
@@ -143,7 +142,7 @@ function reportDb(root: string): Outcome<Database, OpenCode> {
 function localState(db: Database): ReportState | null {
   return db
     .query<ReportState, []>(
-      "SELECT incarnation, revision, acknowledgement, scope FROM report_state WHERE id = 1",
+      "SELECT incarnation, revision, acknowledgement, scope, capabilities FROM report_state WHERE id = 1",
     )
     .get();
 }
@@ -202,14 +201,16 @@ interface LaunchProjection {
  * wrapper's authorization token and process and credential configuration. */
 function* launchRecords(db: Database, scope: string): Iterable<SourceRecord> {
   const rows = db
-    .query<LaunchProjection, [string]>(`SELECT
+    .query<LaunchProjection, [string]>(
+      `SELECT
     repo, id, action, pr, item, created_at AS createdAt, result,
     result_at AS resultAt, json_extract(claim, '$.claimedAt') AS claimedAt,
     COALESCE(json_extract(record, '$.endedAt'), json_extract(exit, '$.at')) AS endedAt,
     json_extract(record, '$.account') AS account,
     json_extract(record, '$.openedAt') AS openedAt, report
     FROM launches WHERE lower(repo) IN (SELECT value FROM json_each(?))
-    ORDER BY created_at, id`)
+    ORDER BY created_at, id`,
+    )
     .all(scope);
   for (const { repo: repository, id, report, ...launch } of rows) {
     yield {
@@ -236,13 +237,15 @@ function* launchRecords(db: Database, scope: string): Iterable<SourceRecord> {
         openedAt: string | null;
       },
       [string]
-    >(`SELECT launches.repo, launches.id, pickup_claims.item, launches.result,
+    >(
+      `SELECT launches.repo, launches.id, pickup_claims.item, launches.result,
     json_extract(launches.claim, '$.claimedAt') AS claimedAt,
     json_extract(launches.record, '$.endedAt') AS endedAt,
     json_extract(launches.record, '$.openedAt') AS openedAt
     FROM pickup_claims JOIN launches ON launches.id = pickup_claims.launch
     WHERE lower(launches.repo) IN (SELECT value FROM json_each(?))
-    ORDER BY launches.id, pickup_claims.item`)
+    ORDER BY launches.id, pickup_claims.item`,
+    )
     .all(scope);
   for (const { repo: repository, ...body } of claims)
     yield {
@@ -309,8 +312,10 @@ function* observedRecords(
         at_ms: number;
       },
       [number, string]
-    >(`SELECT repo, key, row, at_ms FROM log
-    WHERE at_ms >= ? AND lower(repo) IN (SELECT value FROM json_each(?)) ORDER BY seq`)
+    >(
+      `SELECT repo, key, row, at_ms FROM log
+    WHERE at_ms >= ? AND lower(repo) IN (SELECT value FROM json_each(?)) ORDER BY seq`,
+    )
     .iterate(cutoff, scope)) {
     const { transcript: _localPath, ...body } = JSON.parse(row);
     yield { repository, kind: "outcome", key, generation: 0, body, observedAt };
@@ -427,11 +432,10 @@ export function stageHostReportObservations(
       const db = opened.value;
       const now = currentMs();
       inTransaction(db, () => {
-        db.query(`DELETE FROM report_observations
-        WHERE incarnation <> ? OR observed_at < ?`).run(
-          incarnation,
-          now - RETENTION_MS,
-        );
+        db.query(
+          `DELETE FROM report_observations
+        WHERE incarnation <> ? OR observed_at < ?`,
+        ).run(incarnation, now - RETENTION_MS);
         const put = db.query(`INSERT INTO report_observations
         (incarnation, repository, kind, key, generation, body, observed_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -483,6 +487,7 @@ interface Trim {
   sameIncarnation: boolean;
   /** Whether the hub lost its state and asks for everything the host holds again. */
   hubReset: boolean;
+  receivedHello: boolean;
   scopeChanged: boolean;
   cutoff: number;
   receiptCutoff: number;
@@ -491,9 +496,9 @@ interface Trim {
 }
 
 /**
- * Drop what the outbox no longer sends, and put receipts numbered but not
- * acknowledged back among the waiting ones. Returns how many receipts were
- * dropped for their age.
+ * Drop what the outbox no longer sends. A fresh hello also puts receipts
+ * numbered but not acknowledged back among the waiting ones; an offline tick
+ * preserves their revisions. Returns how many receipts were dropped for age.
  */
 function trimOutbox(outbox: Database, trim: Trim): number {
   if (!trim.sameIncarnation) {
@@ -531,7 +536,9 @@ function trimOutbox(outbox: Database, trim: Trim): number {
     trim.scope,
     trim.acknowledgement,
   );
-  returnUnacknowledgedReceipts(outbox, trim.acknowledgement);
+  // A later hello can acknowledge a numbered page whose reply was lost.
+  if (trim.receivedHello)
+    returnUnacknowledgedReceipts(outbox, trim.acknowledgement);
   return expired;
 }
 
@@ -541,48 +548,51 @@ function stageReports(
   source: Database,
   root: string,
   incarnation: string,
-  hello: ReportHello,
+  session: ReportSession,
   captured: Database,
 ): Staged {
-  const repositories = [
-    ...new Set(hello.repositories.map((repo) => repo.toLowerCase())),
-  ].sort((left, right) => left.localeCompare(right));
-  const scope = JSON.stringify(repositories);
-  const approved = new Set(repositories);
   return inTransaction(outbox, () => {
-    const previous = localState(outbox);
-    const sameIncarnation = previous?.incarnation === incarnation;
-    const acknowledgement = hello.knownIncarnation ? hello.acknowledgement : 0;
-    let revision = Math.max(
-      sameIncarnation ? previous.revision : 0,
+    const stored = localState(outbox);
+    const previous = stored?.incarnation === incarnation ? stored : undefined;
+    const {
+      scope,
+      approved,
+      capabilities,
       acknowledgement,
-    );
+      receivedHello,
+      hubReset,
+    } = reportScope(session, previous);
+    const stagingScope = JSON.stringify([...approved]);
+    let revision = Math.max(previous?.revision ?? 0, acknowledgement);
     const now = currentMs();
     const cutoff = now - RETENTION_MS;
     const receiptCutoff = now - RECEIPT_RETENTION_MS;
     const expired = trimOutbox(outbox, {
-      sameIncarnation,
-      hubReset: !hello.knownIncarnation,
+      sameIncarnation: previous !== undefined,
+      receivedHello,
+      hubReset,
       scopeChanged: previous?.scope !== scope,
       cutoff,
       receiptCutoff,
       scope,
       acknowledgement,
     });
-    const reuse = sameIncarnation && previous.scope === scope;
-    // A receipt file is read while it can still change a row. A run no
-    // staged row and no rejection covers was never read; a run whose every
-    // row was dropped or rejected holds nothing to stage, so it is not read
-    // again however its file changes. A run that still holds a staged row is
-    // read only inside the settle window, so an amendment reaches the
-    // surviving rows: the rejections are per repository and run, and a row
-    // dropped for the bound is not staged again from a file read for another
-    // repository's amendment.
+    if (receivedHello && previous)
+      forgetUnansweredLines(outbox, previous.acknowledgement, acknowledgement);
+    const reuse = previous?.scope === scope;
+    // A receipt file is read whenever an approved repository has neither a
+    // staged nor a rejected row, even when another repository's row already
+    // covers the same run and the file is settled. Once every approved
+    // repository is covered, a run with only rejections is never read again;
+    // one with a staged row is read inside the settle window for amendments.
     const settled = now - RECEIPT_SETTLE_MS;
-    const skipReceipt = (runId: string, path: string): boolean =>
-      reuse &&
-      (anyReceiptRejected(outbox, runId) || receiptStaged(outbox, runId)) &&
-      (fileMtimeMs(path) < settled || !receiptStaged(outbox, runId));
+    const skipReceipt = (runId: string, path: string): boolean => {
+      if (!reuse) return false;
+      const coverage = receiptCoverage(outbox, runId, approved);
+      return (
+        coverage.complete && (!coverage.staged || fileMtimeMs(path) < settled)
+      );
+    };
     const put = outbox.query(`INSERT INTO report_records
       (repository, kind, key, generation, revision, body, observed_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -649,17 +659,19 @@ function stageReports(
       if (changed > 0) count();
       else refresh.run(observedAt, repository, kind, key, observedAt);
     };
+    // An unknown offline capability is staged optimistically: an oversized
+    // line would otherwise be discarded before hello could prove support.
     const stageObserved = observedReportStager(
       outbox,
       incarnation,
       acknowledgement,
-      hello.capabilities,
+      capabilities[LINE_PART_CAPABILITY] !== false,
       approved,
     );
     for (const record of observedRecords(
       source,
       root,
-      scope,
+      stagingScope,
       cutoff,
       receiptCutoff,
       skipReceipt,
@@ -668,13 +680,13 @@ function stageReports(
     for (const record of storedObservations(
       captured,
       incarnation,
-      scope,
+      stagingScope,
       cutoff,
     ))
       remember(record);
-    // A hub that does not name the kind refuses any page carrying it, so
-    // the counts wait on this host until a hub that accepts them.
-    if (hello.capabilities?.includes(DRIVE_POLLS_CAPABILITY) === true) {
+    // Offline support can be unknown: stage speculatively, but send nothing
+    // until hello. A hello that positively refuses the kind removes it.
+    if (capabilities[DRIVE_POLLS_CAPABILITY] !== false) {
       const polls = drivePollRecords(root, cutoff);
       if (polls.ok) for (const record of polls.value) remember(record);
       else swallow(polls.failure.cause, polls.failure.reason);
@@ -683,11 +695,20 @@ function stageReports(
         .query("DELETE FROM report_records WHERE kind = ?")
         .run(DRIVE_POLLS_KIND);
     outbox
-      .query(`INSERT INTO report_state (id, incarnation, revision, acknowledgement, scope)
-      VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+      .query(
+        `INSERT INTO report_state (id, incarnation, revision, acknowledgement, scope, capabilities)
+      VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
         incarnation = excluded.incarnation, revision = excluded.revision,
-        acknowledgement = excluded.acknowledgement, scope = excluded.scope`)
-      .run(incarnation, revision, acknowledgement, scope);
+        acknowledgement = excluded.acknowledgement, scope = excluded.scope,
+        capabilities = excluded.capabilities`,
+      )
+      .run(
+        incarnation,
+        revision,
+        acknowledgement,
+        scope,
+        JSON.stringify(capabilities),
+      );
     return { acknowledgement, oversized, staged, expired };
   });
 }
@@ -773,8 +794,11 @@ type ReportFailure =
   | "oversized-report-record"
   | "report-unavailable";
 
-/** What sending one page came to: the hub's acknowledgement, a deferral to a later tick, or null for a failure the caller records. */
-export type PageAnswer = { acknowledgement: number } | "deferred" | null;
+/** What sending one page came to: the hub's acknowledgement and the line generations it refused, a deferral to a later tick, or null for a failure the caller records. */
+export type PageAnswer =
+  | { acknowledgement: number; refused?: readonly RefusedLine[] }
+  | "deferred"
+  | null;
 
 /** How one tick's sending moved the queue. */
 interface Drain {
@@ -813,9 +837,14 @@ async function drain(
     if (answer.acknowledgement !== last.revision)
       return { ...moved, failure: "invalid-report-acknowledgement" };
     moved.checkpoint = answer.acknowledgement;
-    outbox
-      .query("UPDATE report_state SET acknowledgement = ? WHERE id = 1")
-      .run(moved.checkpoint);
+    // One write: an acknowledgement stored without its refusals would keep
+    // the refused line from ever being staged again.
+    inTransaction(outbox, () => {
+      outbox
+        .query("UPDATE report_state SET acknowledgement = ? WHERE id = 1")
+        .run(answer.acknowledgement);
+      forgetRefusedLines(outbox, answer.refused ?? []);
+    });
     moved.acknowledged.records += read.page.records.length;
     moved.acknowledged.bytes += read.bodyBytes;
   }
@@ -856,15 +885,19 @@ function drained(moved: Drain): Outcome<void, ReportFailure> {
  */
 export async function reportHostTick(
   root: string,
-  hello: ReportHello,
-  call: (page: ReportPage) => Promise<PageAnswer>,
+  session: ReportSession,
+  call: ((page: ReportPage) => Promise<PageAnswer>) | undefined,
   measured?: (counts: HubReportCounts) => void,
   {
     outboxBytes = OUTBOX_BYTES,
     reportedBy,
   }: { outboxBytes?: number; reportedBy?: string | undefined } = {},
 ): Promise<Outcome<void, ReportFailure>> {
-  if (!Number.isSafeInteger(hello.acknowledgement) || hello.acknowledgement < 0)
+  if (
+    "knownIncarnation" in session &&
+    (!Number.isSafeInteger(session.acknowledgement) ||
+      session.acknowledgement < 0)
+  )
     return failed(
       "invalid-report-acknowledgement",
       "the hub returned an invalid report acknowledgement",
@@ -886,7 +919,7 @@ export async function reportHostTick(
           source,
           root,
           incarnation,
-          hello,
+          session,
           captured.value,
         );
         for (const { repository, kind, bytes } of staged.oversized)
@@ -898,12 +931,15 @@ export async function reportHostTick(
           console.warn(
             `jig dispatch: the hub outbox stays ${Math.round(bound.over / 1024 / 1024)} MiB above its byte bound with no receipts left to drop; current-state records are kept`,
           );
-        const moved = await drain(
-          outbox,
-          incarnation,
-          staged.acknowledgement,
-          call,
-        );
+        const moved: Drain =
+          call === undefined || "offlineRepositories" in session
+            ? {
+                checkpoint: staged.acknowledgement,
+                acknowledged: { records: 0, bytes: 0 },
+                deferred: true,
+                oversized: false,
+              }
+            : await drain(outbox, incarnation, staged.acknowledgement, call);
         moved.oversized ||= staged.oversized.length > 0;
         const waiting = waitingRecords(outbox, moved.checkpoint);
         measured?.({
@@ -922,7 +958,10 @@ export async function reportHostTick(
         // before the write leaves the loss to a later receipt.
         if (measured !== undefined && reportedBy !== undefined)
           stampPendingDrop(outbox, reportedBy);
-        reclaimFreedSpace(outbox);
+        reclaimFreedSpace(
+          outbox,
+          "the outbox keeps its free pages until a later report",
+        );
         return drained(moved);
       },
       { root, name: "hub-report", waitMs: 0 },

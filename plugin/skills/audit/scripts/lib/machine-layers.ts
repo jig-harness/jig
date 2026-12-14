@@ -4,6 +4,7 @@
  * and `trackerCheck`, also read the user file and the environment.
  */
 import { readMachineConfig } from "../../../../dispatch/lib/machine-config.ts";
+import { briefProfileProblem } from "../../../../dispatch/lib/worker-profiles.ts";
 import {
   ENV_PREFIX,
   isMapping as isRecord,
@@ -86,11 +87,24 @@ export function machineLayers(config: Config, schema: Schema): Finding[] {
       message: `this machine's ${path}: ${problem}, and a drive here stops on it`,
     });
   const dispatch = readMachineConfig();
-  if (!dispatch.ok)
+  const dispatchProblem = !dispatch.ok
+    ? dispatch.failure.reason
+    : dispatch.value?.localProblem;
+  if (dispatchProblem !== undefined)
     findings.push({
       id: "fact:dispatch-machine-config-invalid",
       severity: "warning",
-      message: dispatch.failure.reason,
+      message: dispatchProblem,
+    });
+  const profileProblem =
+    !dispatch.ok || dispatch.value === null
+      ? null
+      : briefProfileProblem(dispatch.value);
+  if (profileProblem !== null)
+    findings.push({
+      id: "fact:worker-profile-invalid",
+      severity: "warning",
+      message: `a worker brief profile on this machine cannot be read, so both worker commands refuse the role: ${profileProblem}`,
     });
   const repository = new Set(leafFields(config));
   const filled = user ? leafFields(user).filter((f) => !repository.has(f)) : [];

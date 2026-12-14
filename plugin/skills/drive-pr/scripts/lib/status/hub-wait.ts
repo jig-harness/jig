@@ -56,6 +56,7 @@ import {
 } from "../../../../../hub/host/watch.ts";
 import { reviewerPollMaxSeconds } from "../overlay.ts";
 import type { StatusReport } from "./evaluate.ts";
+import { type HubReads, hubReadsFor } from "./hub-copy.ts";
 import {
   FINAL_EVALUATION_MARGIN_MS,
   pollFingerprint,
@@ -94,6 +95,8 @@ export interface HubWaitDependencies extends Clock {
 }
 
 export class HubWait {
+  /** The run's evaluations through the hub's copy of the pull request (`hub-copy.ts`). */
+  reads?: HubReads;
   private cursor: string | null = null;
   private restUntil = 0;
   private busyRetry = false;
@@ -423,10 +426,10 @@ export function waitBeforePoll(
 }
 
 /**
- * The probe's wait on the feed for `owner/repo#pr`, or undefined when it
- * does not poll (`--once`) or this host has no hub to watch through: no
- * `hub` in its machine file, or one it is not enrolled in, which the log
- * names once.
+ * The probe's wait on the feed for `owner/repo#pr`, with its evaluations'
+ * reads through the hub's copy (`reads`), or undefined when it does not
+ * poll (`--once`) or this host has no hub to watch through: no `hub` in its
+ * machine file, or one it is not enrolled in, which the log names once.
  */
 export function openHubWait(
   pacing: StatusPollPacing | undefined,
@@ -448,7 +451,7 @@ export function openHubWait(
   if (watch.value === null) return undefined;
   const hub = watch.value;
   const repository = `${owner}/${repo}`;
-  return new HubWait(baseMs, reviewerPollMaxSeconds() * 1000, pacing, {
+  const wait = new HubWait(baseMs, reviewerPollMaxSeconds() * 1000, pacing, {
     ...clock,
     watch: (cursor, holdMs, timeoutMs) =>
       watchPull(hub, { repository, pull }, { cursor, holdMs, timeoutMs }),
@@ -458,4 +461,10 @@ export function openHubWait(
     },
     note,
   });
+  wait.reads = hubReadsFor(
+    hub,
+    { owner, repo, pr },
+    { now: () => clock.now(), holds: HubWait.holds, note },
+  );
+  return wait;
 }

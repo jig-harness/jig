@@ -26,11 +26,15 @@
  * output is redacted for it before the exit is recorded. Closing the launch
  * (`endLaunch`) forgets it.
  */
+import { codexResponsesConfig } from "../../shared/agent-harness/codex.ts";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { redactExact } from "../../shared/credentials.ts";
 import { Defect, swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { git, gitIdentityEnv } from "../../shared/proc.ts";
 import { currentIso } from "../../shared/time.ts";
+import { realPath } from "../../shared/worktree-hooks.ts";
+import { dirname, resolve } from "node:path";
 import { passEnvironment, providerPassEnvironment } from "./accounts.ts";
 import {
   isDrive,
@@ -46,7 +50,7 @@ import {
   type MachineConfigCode,
   readMachineConfig,
 } from "./machine-config.ts";
-import { providerHold } from "./provider-account.ts";
+import { providerAllowedHosts, providerHold } from "./provider-account.ts";
 import {
   type HeldFailure,
   heldRefusal,
@@ -77,7 +81,9 @@ import {
   materializeProviderPinFiles,
   mirrorHostFiles,
 } from "./provider-transcripts.ts";
+import { provisionProviderPlugin } from "./provider-claude-plugin.ts";
 import { materializeProviderSkills } from "./provider-skills.ts";
+import { provisionWorkspaceTrust } from "./provider-workspace-trust.ts";
 import { forgetEscapedForms } from "./transcript-copy.ts";
 import type { Ran } from "./run-stage.ts";
 import { type UsageGateOptions, usageGate } from "./usage-windows.ts";
@@ -87,15 +93,64 @@ function providerRecordOf(
   account: Pick<MachineAccount, "identity" | "provider">,
 ): LaunchRecord["provider"] {
   const provider = account.provider;
-  return provider === undefined
-    ? undefined
-    : {
-        provider: provider.provider,
-        harness: provider.harness,
-        baseUrl: provider.baseUrl,
-        identity: account.identity,
-        ...(provider.model === undefined ? {} : { model: provider.model }),
-      };
+  if (provider === undefined) return undefined;
+  const allowedHosts = providerAllowedHosts(provider);
+  return {
+    provider: provider.provider,
+    harness: provider.harness,
+    ...(provider.protocol === undefined ? {} : { protocol: provider.protocol }),
+    baseUrl: provider.baseUrl,
+    ...(allowedHosts.length === 0 ? {} : { allowedHosts }),
+    identity: account.identity,
+    ...(provider.model === undefined ? {} : { model: provider.model }),
+    ...(provider.contextWindow === undefined
+      ? {}
+      : { contextWindow: provider.contextWindow }),
+  };
+}
+
+/** The absolute Git common directory of `path`, the identity every worktree of one repository shares. */
+async function gitCommonDir(
+  path: string,
+): Promise<Outcome<string, "workspace">> {
+  const common = await git(
+    ["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { env: gitIdentityEnv(), stderr: "pipe", timeoutSec: 10 },
+  );
+  if (common.code !== 0 || common.timedOut)
+    return failed(
+      "workspace",
+      `the Git common directory for ${path} could not be read`,
+    );
+  return ok(realPath(resolve(common.stdout.trim())));
+}
+
+/** The primary checkout Git associates with `path`, including from a linked worktree. */
+async function primaryCheckout(
+  path: string,
+): Promise<Outcome<string, "workspace">> {
+  const common = await gitCommonDir(path);
+  return common.ok ? ok(dirname(common.value)) : common;
+}
+
+/**
+ * The paths a Claude Code launch needs trusted: the primary checkout, and the
+ * workspace only when it is not a linked worktree of that checkout. Claude
+ * Code resolves a linked worktree's trust to its primary checkout root, so a
+ * fresh worktree path never needs its own entry; a workspace whose primary
+ * checkout cannot be read, or differs, is checked on its own.
+ */
+async function launchTrustPaths(
+  primary: string,
+  workspace: string | undefined,
+): Promise<readonly string[]> {
+  if (workspace === undefined) return [primary];
+  const [own, shared] = await Promise.all([
+    gitCommonDir(workspace),
+    gitCommonDir(primary),
+  ]);
+  if (own.ok && shared.ok && own.value === shared.value) return [primary];
+  return [primary, workspace];
 }
 
 /** Stamp `record` with its account's provider launch, or leave it a subscription account's. */
@@ -129,6 +184,35 @@ function hasVerifiedRoute(account: MachineAccount | undefined): boolean {
   return account?.provider !== undefined && providerHold(account) === null;
 }
 
+function sameHostList(
+  actual: readonly string[],
+  admitted: readonly string[] | undefined,
+  required: boolean,
+): boolean {
+  if (admitted === undefined) return !required;
+  return (
+    actual.length === admitted.length &&
+    actual.every((host, i) => admitted[i] === host)
+  );
+}
+
+function sameProviderRoute(
+  provider: NonNullable<MachineAccount["provider"]>,
+  admitted: ProviderLaunchRecord["provider"],
+): boolean {
+  return (
+    provider.harness === admitted.harness &&
+    provider.protocol === admitted.protocol &&
+    provider.baseUrl === admitted.baseUrl &&
+    provider.provider === admitted.provider &&
+    sameHostList(
+      providerAllowedHosts(provider),
+      admitted.allowedHosts,
+      provider.protocol !== undefined,
+    )
+  );
+}
+
 /** The machine file's account `record` was admitted on, as its canonical launch fields still describe it; `undefined` when it is no longer that account. */
 function admittedAccount(
   record: ProviderLaunchRecord,
@@ -137,16 +221,15 @@ function admittedAccount(
   const account = machine.accounts.find((a) => a.name === record.account);
   const provider = account?.provider;
   // The canonical launch fields: what the stage's environment is built from.
-  const same =
-    provider !== undefined &&
-    hasVerifiedRoute(account) &&
-    account?.identity === record.provider.identity &&
-    provider.harness === record.provider.harness &&
-    provider.baseUrl === record.provider.baseUrl &&
-    provider.provider === record.provider.provider &&
-    provider.model === record.provider.model &&
-    account.configDir === record.configDir;
-  return same ? account : undefined;
+  if (provider === undefined || !hasVerifiedRoute(account)) return undefined;
+  const admitted = record.provider;
+  return sameProviderRoute(provider, admitted) &&
+    account?.identity === admitted.identity &&
+    provider.model === admitted.model &&
+    provider.contextWindow === admitted.contextWindow &&
+    account?.configDir === record.configDir
+    ? account
+    : undefined;
 }
 
 /** A failed command holds the account, marked when its hold could not be written. */
@@ -168,26 +251,37 @@ function unresolved(
   }
 }
 
+function provisionProfileTrust(
+  name: string,
+  configDir: string,
+  mode: NonNullable<
+    ReturnType<typeof harnessNamed>
+  >["environment"]["workspaceTrust"],
+  trustPaths: readonly string[],
+): string | null {
+  if (mode === undefined) return null;
+  const trust = provisionWorkspaceTrust(configDir, mode, trustPaths);
+  return trust.ok ? null : `${name}: ${trust.failure.reason}`;
+}
+
 /**
  * Before the stage starts, write what the account's harness reads from its
  * profile: the provider-pin files (OpenCode 2.x's global policies), the
- * host's files it copies (Git's default ignore and attributes files) and
- * Jig's skill definitions. Why it could not, or `null`; the launch fails
- * closed on any of them.
+ * host's files it copies (Git's default ignore and attributes files),
+ * Jig's skill definitions, Jig's plugin registration (Claude Code's
+ * `jig@jig` profile files) and workspace trust (Claude Code's `.claude.json`).
+ * Why it could not, or `null`; the launch fails closed on any of them.
  */
 function writeProfile(
   name: string,
-  account: Pick<MachineAccount, "vendor" | "configDir">,
+  account: Pick<MachineAccount, "vendor" | "configDir" | "provider">,
   provider: string,
   headless: boolean,
+  trustPaths: readonly string[],
 ): string | null {
   const environment = harnessNamed(account.vendor)?.environment;
   if (environment === undefined) return null;
-  const pinFiles = environment.providerPinFiles(provider, headless);
-  if (
-    pinFiles !== null &&
-    !materializeProviderPinFiles(account.configDir, pinFiles)
-  )
+  if (!writeProviderPin(account, provider, headless))
     return `${name}'s provider pin files could not be written`;
   const hostFiles = environment.hostFiles?.(process.env);
   const mirrored =
@@ -196,12 +290,45 @@ function writeProfile(
       : mirrorHostFiles(account.configDir, hostFiles);
   if (mirrored !== null)
     return `${name}'s copies of the host files its harness reads could not be written: ${mirrored}`;
-  if (environment.skillsDirectory === undefined) return null;
-  const skills = materializeProviderSkills(
+  if (environment.skillsDirectory !== undefined) {
+    const skills = materializeProviderSkills(
+      account.configDir,
+      environment.skillsDirectory,
+    );
+    if (!skills.ok) return `${name}: ${skills.failure.reason}`;
+  }
+  if (environment.providerPlugin !== undefined) {
+    const plugin = provisionProviderPlugin(
+      account.configDir,
+      environment.providerPlugin,
+    );
+    if (!plugin.ok) return `${name}: ${plugin.failure.reason}`;
+  }
+  return provisionProfileTrust(
+    name,
     account.configDir,
-    environment.skillsDirectory,
+    environment.workspaceTrust,
+    trustPaths,
   );
-  return skills.ok ? null : `${name}: ${skills.failure.reason}`;
+}
+
+function writeProviderPin(
+  account: Pick<MachineAccount, "vendor" | "configDir" | "provider">,
+  provider: string,
+  headless: boolean,
+): boolean {
+  const route = account.provider;
+  if (route?.protocol === "openai-responses" && route.baseUrl !== null)
+    return materializeProviderPinFiles(
+      account.configDir,
+      { "config.toml": codexResponsesConfig(route.baseUrl) },
+      true,
+    );
+  const files = harnessNamed(account.vendor)?.environment.providerPinFiles(
+    provider,
+    headless,
+  );
+  return files == null || materializeProviderPinFiles(account.configDir, files);
 }
 
 /**
@@ -241,11 +368,19 @@ async function resolveLaunchCredential(
       "changed",
       `${record.account}'s provider directory cannot be claimed as Jig-owned`,
     );
+  const trustMode = harnessNamed(account.vendor)?.environment.workspaceTrust;
+  let trustPaths: readonly string[] = [];
+  if (trustMode !== undefined) {
+    const primary = await primaryCheckout(record.repoPath);
+    if (!primary.ok) return failed("changed", primary.failure.reason);
+    trustPaths = await launchTrustPaths(primary.value, record.workspace?.path);
+  }
   const profile = writeProfile(
     record.account,
     account,
     account.provider.provider,
     !isInteractive(record),
+    trustPaths,
   );
   if (profile !== null) return failed("changed", profile);
   // A plan whose usage windows are read is parked here when one is spent.
@@ -418,6 +553,7 @@ export function endLaunch(): void {
 export function stageEnvironment(
   base: Record<string, string | undefined>,
   record: LaunchRecord,
+  endpointOverride?: string,
 ): Record<string, string> {
   const withheld = withheldOf(record);
   if (record.provider === undefined)
@@ -434,6 +570,7 @@ export function stageEnvironment(
     held,
     withheld,
     !isDrive(record) && !isInteractive(record),
+    endpointOverride,
   );
 }
 
@@ -444,9 +581,13 @@ export function stageSecrets(record: { id: string }): string[] {
 }
 
 /** `ran` with the launch's credential and every exact secret this process holds replaced in the text it keeps. */
-export function redactedRan(ran: Ran, record: { id: string }): Ran {
+export function redactedRan(
+  ran: Ran,
+  record: { id: string },
+  extraSecrets: readonly string[] = [],
+): Ran {
   const mark = "<redacted>";
-  const secrets = stageSecrets(record);
+  const secrets = [...stageSecrets(record), ...extraSecrets];
   const out: Ran = { ...ran };
   for (const key of [
     "output",

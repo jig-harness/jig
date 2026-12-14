@@ -20,7 +20,9 @@ with no framing; a need its pass, its drive or the tick already framed as a
 decision is left as it is.
 
 The dispatcher gives the pass a private copy of its installed release. The
-pass reads the instructions and runs read, submit and report from that copy,
+pass reads the instructions and runs read (which returns a bounded summary
+index by default, with `inspect <launch-id> <token> <id>` for full transcript
+excerpts, output tails or history on demand), submit and report from that copy,
 so vendor cache updates cannot remove its runtime files. If the copy cannot
 supply those files, the dispatcher records an installation failure.
 

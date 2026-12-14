@@ -25,7 +25,6 @@ import {
 } from "./bot-confirmation.ts";
 import { reviewBotEntries } from "./overlay.ts";
 import { reversalInThread } from "./provisional.ts";
-import { TRUSTED_ASSOCIATIONS } from "../summary-findings.ts";
 import type { UnattendedDecision } from "./state/decisions.ts";
 import { countByCause, type DriveEvent } from "./state/events.ts";
 import { parseMs } from "../../../../shared/time.ts";
@@ -85,6 +84,7 @@ export function threadAutonomy(
   const comments = nodes.map((n) => ({
     author: str((n.author as Record<string, unknown> | null)?.login),
     association: str(n.authorAssociation),
+    authorRepositoryWriter: n.authorRepositoryWriter === true,
     at: str(n.createdAt),
     url: str(n.url),
     body: str(n.body),
@@ -93,7 +93,7 @@ export function threadAutonomy(
     provisional: comments.some(
       (c, i) =>
         i > 0 &&
-        TRUSTED_ASSOCIATIONS.has(c.association) &&
+        c.authorRepositoryWriter === true &&
         isProvisionalReply(c.body),
     ),
     reversedAt: reversalInThread(comments)?.at ?? null,

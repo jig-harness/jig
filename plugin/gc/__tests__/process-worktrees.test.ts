@@ -93,12 +93,10 @@ test.skipIf(
     mkdirSync(join(tree, ".context", "batch"), { recursive: true });
     writeFileSync(join(tree, ".context", "threads.json"), "[]");
     writeFileSync(join(tree, ".context", "batch", "notes"), "working notes");
-    const contextProof = await prove("finding");
-    if (!contextProof.reason.includes(".context/batch/")) throw Error("unmarked process context was not kept: " + JSON.stringify(contextProof));
-    rmSync(join(tree, ".context", "batch"), { recursive: true });
-    rmSync(join(tree, ".context", "threads.json"));
-    await prove("dead");
-    for (const name of ["unfiled", "facet-move", "scout-findings.md"]) {
+    const looseProof = await prove("dead");
+    const setAside = looseProof.details?.setAside ?? [];
+    if (setAside.length !== 1 || setAside[0].rule !== "process-context" || setAside[0].path !== ".context/") throw Error("loose context not attributed to process-context: " + JSON.stringify(looseProof));
+    for (const name of ["unfiled", "facet-move", "scout-findings.md", "decide", "explain", "intent-chain", "red-team"]) {
       const kept = join(tree, ".context", name);
       mkdirSync(kept);
       writeFileSync(join(kept, "record"), "retained work");

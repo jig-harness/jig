@@ -76,12 +76,14 @@ import {
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { settledWhy, settlesWithPerson } from "../redrive-settle.ts";
 import { redrivesAllowed } from "../redrive-config.ts";
+import { conflictHead, redriveCounter } from "../conflict-head.ts";
 import type { DrivenPr } from "../types.ts";
 import { currentMs, isoFromMs, parseMs } from "../../../shared/time.ts";
 import {
   endedOnLimit,
   FORGE_LIMIT_FALLBACK_MS,
 } from "../forge-limit-redrive.ts";
+import { sameRefusedChange } from "../../../shared/records/shared.ts";
 import type { LedgerClass } from "../../../shared/pr-labels/projection.ts";
 
 export type DriveHold =
@@ -106,6 +108,26 @@ export function factsOf(pr: DrivenPr): string {
     );
   const facts = `generation ${String(e.generation)}, exit ${String(e.exit)}, heartbeat ${String(e.heartbeat)}`;
   return isRecovery(pr) ? `${RECOVERY_FACTS}${facts}` : facts;
+}
+
+/** A re-drive's refusal applies to the change its launch targeted. */
+export function sameRefusalFacts(
+  pr: DrivenPr,
+  facts: string | null | undefined,
+  change: string | null | undefined,
+): boolean {
+  return (
+    sameFacts(facts, factsOf(pr)) && sameRefusedChange(change, pr.stale?.change)
+  );
+}
+
+export function refusalWait(pr: DrivenPr): string {
+  if (pr.stale === undefined) return "until they change";
+  // A conflict still standing is counted at its head, whatever its base (`conflict-head.ts`).
+  return pr.stale.conflictStop === true &&
+    conflictHead(pr.stale, pr.evidence.mergeable) === null
+    ? "until its head, base, mergeability or ledger changes"
+    : "until its head, mergeability or ledger changes";
 }
 
 function describe(r: ReadRecord): string {
@@ -166,13 +188,13 @@ function standingRefusal(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
   if (
     latest === undefined ||
     refused === null ||
-    !sameFacts(latest.record.facts, factsOf(pr))
+    !sameRefusalFacts(pr, latest.record.facts, latest.record.redrive?.change)
   )
     return null;
   return {
     kind: "refused",
     record: latest,
-    why: `launch record ${latest.record.id} ended ${refused}, drive.ts's refusal, on these same ledger facts; it is not launched again until they change`,
+    why: `launch record ${latest.record.id} ended ${refused}, drive.ts's refusal, on these same ledger facts; it is not launched again ${refusalWait(pr)}`,
   };
 }
 
@@ -203,6 +225,17 @@ export function driveHold(pr: DrivenPr, records: ReadRecord[]): DriveHold {
 
 function stoppedOnLimit(r: ReadRecord): boolean {
   return r.state.kind === "ended" && endedOnLimit(r.state.exit.code);
+}
+
+/**
+ * Whether a launch spent no re-drive of its change: the forge's limit stopped
+ * it, or its wrapper refused it before its stage because the account was
+ * parked or held. Such a launch is passed over when counting re-drives
+ * (`ownRedrives` here, and the conflict handoff's count in
+ * `drive-escalation.ts`).
+ */
+export function spentNoRedrive(r: ReadRecord): boolean {
+  return stoppedOnLimit(r) || parkedBeforeStage(r);
 }
 
 /** The latest launch ended on the forge's spent rate limit, on the ledger facts as they are now, less than an hour ago: the next waits. */
@@ -302,14 +335,18 @@ function armed(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
   };
 }
 
-/** This machine's launches that re-drove a stale ledger for the change it shows now, oldest first. */
+/** This machine's launches that re-drove a stale ledger for the change it shows now, oldest first; a conflict still standing counts at its head across every base (`conflict-head.ts`). */
 function redrivesOf(pr: DrivenPr, mine: ReadRecord[]): ReadRecord[] {
   const stale = pr.class === "stale" ? pr.stale : undefined;
   if (stale === undefined) return [];
+  const counts = redriveCounter(stale, pr.evidence.mergeable);
   return mine.filter(
     (r) =>
       r.record.redrive != null &&
-      redrivenChanges(r.record.redrive).includes(stale.change),
+      counts(
+        redrivenChanges(r.record.redrive),
+        r.record.redrive.conflictStop === true,
+      ),
   );
 }
 
@@ -319,8 +356,8 @@ export function ownRedrives(pr: DrivenPr, records: ReadRecord[]): number {
     (r) =>
       isDrive(r.record) &&
       r.record.pr === pr.number &&
-      !stoppedOnLimit(r) &&
-      !parkedBeforeStage(r),
+      !spentNoRedrive(r) &&
+      !cancelledBeforeExecution(r),
   );
   return redrivesOf(pr, mine).length;
 }
@@ -372,8 +409,9 @@ export function settleConflictStops(
 
 /**
  * A stop whose re-drive for the change it shows now is spent: a
- * person's. A park stays parked, so its notice still carries the decisions it
- * waits on beside the conflict; any other stop needs a person.
+ * person's. A park stays parked until its head moves, so its notice still
+ * carries the decisions it waits on beside the conflict; any other stop
+ * needs a person.
  */
 export function settledConflict(
   pr: DrivenPr,
@@ -381,7 +419,8 @@ export function settledConflict(
   reDriven = false,
 ): DrivenPr {
   const { stale, ...rest } = pr;
-  const until = "until its head or its base moves (see the drive's handoff)";
+  // A park on a conflict is re-driven once per head: its base moving is no new change.
+  const until = "until its head moves (see the drive's handoff)";
   // The ordinary allowance still settles this stop. Only the steward's
   // separately guarded flake proposal may inspect the original CI-repair
   // change; keeping it apart from `stale` prevents any ordinary re-drive

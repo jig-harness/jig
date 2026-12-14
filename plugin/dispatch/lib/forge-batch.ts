@@ -3,7 +3,7 @@
  * is and its default branch, the dispatch configuration on that branch, and
  * every open pull request with its labels, its description, its head, its
  * mergeability, its checks' rollup, its unresolved review threads, the
- * issues it closes. The full query includes comments. Between full reads
+ * issues it closes, its assignees. The full query includes comments. Between full reads
  * the state query leaves them to conditional comment listings
  * (`tick-reads.ts`).
  *
@@ -76,6 +76,9 @@ const ITEMS = 100;
 /** The issues read as each pull request's closing references in one bounded page; a partial read remains unknown. */
 const CLOSING = 100;
 
+/** The most assignees GitHub allows on a pull request. */
+const ASSIGNEES = 10;
+
 /** The most open pull requests the read takes, as the pull request listing does. */
 const PR_LIMIT = 1000;
 
@@ -93,14 +96,15 @@ const COMMENTS = `comments(first: ${ITEMS}) {
 /** Fields shared by the open listing and a pull request read on its own. */
 const PULL_FIELDS = `number url title body headRefName isCrossRepository createdAt headRefOid baseRefName baseRefOid mergeable isDraft updatedAt
         author { __typename login }
+        assignees(first: ${ASSIGNEES}) { pageInfo { hasNextPage } nodes { login } }
         labels(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { name } }
         baseRef { target { oid } }
         headRef { target { ... on Commit { statusCheckRollup { contexts(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name detailsUrl conclusion } ... on StatusContext { context targetUrl state } } } } } } }
         reviewThreads(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { isResolved } }
         closingIssuesReferences(first: ${CLOSING}) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }`;
 
-// A full page is bounded at 25,050 connection nodes:
-// PAGE * (1 + 4 * ITEMS + CLOSING), including the pull requests.
+// A full page is bounded at 25,550 connection nodes:
+// PAGE * (1 + 4 * ITEMS + CLOSING + ASSIGNEES), including the pull requests.
 // The state page omits the comments connection and fits the same bound.
 function repositoryQuery(mode: RepositoryReadMode): string {
   const name =
@@ -168,7 +172,7 @@ export interface PageSizes {
   set(key: string, size: KeptSize): void;
 }
 
-// One pull request and 3 * ITEMS + CLOSING connection nodes.
+// One pull request and 3 * ITEMS + CLOSING + ASSIGNEES connection nodes.
 const ONE_OPEN_PULL = `query DispatchOpenPull($owner: String!, $name: String!, $number: Int!) {
   rateLimit { cost remaining }
   repository(owner: $owner, name: $name) {
@@ -469,6 +473,22 @@ function closingOf(node: Record<string, unknown>): {
     : {};
 }
 
+/** The pull request's assignees in the listing's shape; nothing when the read omits them or reads them in part. */
+function assigneesOf(node: Record<string, unknown>): {
+  assignees?: Array<{ login: string }>;
+} {
+  const nodes = field(node, "assignees", "nodes");
+  if (!Array.isArray(nodes)) return {};
+  if (field(node, "assignees", "pageInfo", "hasNextPage") !== false) return {};
+  const assignees = nodes.filter(
+    (n): n is { login: string } =>
+      isRecord(n) && text(n.login) && n.login !== "",
+  );
+  return assignees.length === nodes.length
+    ? { assignees: assignees.map(({ login }) => ({ login })) }
+    : {};
+}
+
 /** One open pull request of the query in the pull request listing's shape; `unreadable` when it or its labels read in part. */
 export function listedPullRequest(
   node: unknown,
@@ -513,6 +533,7 @@ export function listedPullRequest(
       ? { isCrossRepository: node.isCrossRepository }
       : {}),
     ...(author === null ? {} : { author }),
+    ...assigneesOf(node),
     ...rollupOf(node),
     ...unresolvedOf(node),
     ...closingOf(node),

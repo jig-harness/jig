@@ -1,17 +1,18 @@
 #!/usr/bin/env bun
 import { definedFields } from "../../../shared/defined-fields.ts";
+import { trackerCommentTrust } from "./lib/tracker/comment-author.ts";
 /**
  * Fetch every comment on an issue through the consumer's tracker.
  *
  * Type: Discovery
  * Input: an issue key in the configured tracker's shape (`ENG-123`, `#123`)
- * Output: JSON array of `{ body, createdAt, author, authorAssociation }`,
+ * Output: JSON array of `{ body, createdAt, author, authorAssociation, trustedAuthor }`,
  *   oldest first, which feeds straight into
  *   `select_scout_finding.ts --current-hash <hash>` on stdin. `author` is the
  *   comment author's login and `authorAssociation` what the tracker vouches
  *   for about them (GitHub's `OWNER`, `MEMBER`, `COLLABORATOR`, `NONE`, or
  *   the adapter's nearest equivalent, `UNKNOWN` when it cannot say); both are
- *   the tracker's own words, never read from the comment's text.
+ *   the tracker's own words. `trustedAuthor` comes from the author check.
  *
  * Usage:
  *     bun list_comments.ts <issue-key>
@@ -31,17 +32,23 @@ import type { IssueComment, Tracker } from "./lib/tracker/port.ts";
 export async function listComments(
   issueId: string,
   tracker: Tracker = openTracker(),
-): Promise<IssueComment[] | null> {
+): Promise<(IssueComment & { trustedAuthor: boolean })[] | null> {
   try {
-    return (await tracker.listComments(issueId)).map((c) => ({
-      body: c.body,
-      ...definedFields({
-        createdAt: c.createdAt,
-        author: c.author,
-        authorAssociation: c.authorAssociation,
-        self: c.self,
-      }),
-    }));
+    const trust = trackerCommentTrust(tracker, issueId);
+    const comments: (IssueComment & { trustedAuthor: boolean })[] = [];
+    for (const c of await tracker.listComments(issueId)) {
+      comments.push({
+        body: c.body,
+        ...definedFields({
+          createdAt: c.createdAt,
+          author: c.author,
+          authorAssociation: c.authorAssociation,
+          self: c.self,
+        }),
+        trustedAuthor: await trust(c),
+      });
+    }
+    return comments;
   } catch (err) {
     console.error(
       `could not read the comments of ${issueId}: ${err instanceof Error ? err.message : String(err)}`,

@@ -11,15 +11,18 @@
  * 1. the fresh read: the item still assigned to the factory identity in a
  *    dispatch state, no running session joined to it, no launch record
  *    holding it;
- * 2. admit an account with a free slot and no wall, as a headless pass
- *    under the pickup's own deadline (`dispatch.pickup_deadline`), and
+ * 2. derive the item's (or batch's) complexity tier (`pickup-tier.ts`) and
+ *    admit an account that serves it, with a free slot and no wall, as a
+ *    headless pass under the pickup's own deadline (`dispatch.pickup_deadline`), and
  *    check that the wrapper's environment resolves to that account's
  *    identity; a Codex account only on a host opted in to its bypass;
  * 3. the item's workspace: the one joined to it, else a new branch named
  *    by the repository's branch rule with the issue linked, the workspace
  *    named for the pickup and the item (`dispatched` in `runtime/port.ts`)
  *    under the launch record's id minted here;
- * 4. the fresh read again, now that the workspace is open, and the route's
+ * 4. the fresh read again, now that the workspace is open, with the tier
+ *    derived again (the launch ends where the account no longer serves
+ *    it), and the route's
  *    model and effort, which the record keeps for the report and the
  *    line: the pass itself keeps the agent's own, and `do-item` forwards
  *    the route to its implementer (`session.ts`);
@@ -45,13 +48,20 @@ import {
   batchRecordFields,
 } from "../queue-batch.ts";
 import { admittedVendor, codexLaunchFields } from "../accounts.ts";
+import { tierRefusal } from "../account-tiers.ts";
+import {
+  type TierReader,
+  tierReader,
+  type TierVerdict,
+} from "../pickup-tier.ts";
 import { holding } from "../holding.ts";
 import { sessionIdFor } from "../session.ts";
 import { type LaunchRecord, newRecordId, newToken } from "../launches.ts";
 import { changedAtField } from "../launch-record-options.ts";
 import { personPickupHolds, pickupHoldReason } from "../person-pickup-holds.ts";
 import { conditionalRecords } from "../plan-pickup-conditions.ts";
-import { pickupRoute } from "../route.ts";
+import { pickupRoute, type PickupRoute } from "../route.ts";
+import { stageModel } from "../stage-model.ts";
 import {
   type Dispatched,
   dispatched,
@@ -105,6 +115,10 @@ export interface PickupContext {
   ) => Promise<void>;
   servedPolicy?: import("../sources/served.ts").ServedPolicy;
   section: DispatchSection;
+  /** Repository values read from the default branch. */
+  values?: Record<string, unknown>;
+  /** The repository's tier derivation for this apply (`pickup-tier.ts`). */
+  tiers?: TierReader;
   tracker: Tracker;
   keys: IssueKeys;
   /** `pull_requests.branch_name`. */
@@ -261,6 +275,7 @@ export async function changed(
     issue.updatedAt,
     undefined,
     issue.assignee?.name,
+    issue.state.name,
   );
   if (hold.kind !== "none") return { why: hold.why };
   let sessions: SessionsReport;
@@ -292,22 +307,23 @@ async function workspaceFor(
     : undefined;
   if (joined !== undefined)
     return {
-      workspace: {
-        id: joined.id,
-        path: joined.path,
-        ...(state.runtime.name === "process" ? { branch: joined.branch } : {}),
-      },
+      workspace: { id: joined.id, path: joined.path, branch: joined.branch },
     };
-  return openWithinBudget(state, repo, {
+  const branch = renderBranchName(
+    ctx.branchPattern,
+    ctx.keys.toBranch(issue.identifier),
+    issue.title,
+  );
+  const opened = await openWithinBudget(state, repo, {
     item: issue.identifier,
-    branch: renderBranchName(
-      ctx.branchPattern,
-      ctx.keys.toBranch(issue.identifier),
-      issue.title,
-    ),
+    branch,
     tracker: ctx.tracker.adapter,
     dispatched: named,
   });
+  // The first drive is armed only for the branch the record names.
+  return "workspace" in opened
+    ? { ...opened, workspace: { branch, ...opened.workspace } }
+    : opened;
 }
 
 /** The machine file's startup-failure threshold, carried on the record when set. */
@@ -316,6 +332,82 @@ function startupThresholdField(machine: ApplyState["machine"]): {
 } {
   const threshold = machine.failures?.startupThreshold;
   return threshold === undefined ? {} : { startupFailureThreshold: threshold };
+}
+
+/** Resolve the batch pass's stage or the anchor's implementer within the tick deadline. */
+async function pickupLaunchRoute(
+  state: ApplyState,
+  issue: PoolIssue,
+  workspace: string,
+  account: Parameters<typeof pickupRoute>[3],
+  batchConfig: Record<string, unknown> | undefined,
+): Promise<
+  | (PickupRoute & {
+      recordFields: Pick<LaunchRecord, "batchStageRoute" | "routeAgent">;
+    })
+  | string
+> {
+  const before = outOfTime(state);
+  if (before !== null) return before;
+  const stage = stageModel(
+    batchConfig,
+    account.vendor,
+    "work_batch",
+    "standard",
+  );
+  if (!stage.ok) return stage.failure.reason;
+  if (stage.value !== null) {
+    return (
+      outOfTime(state) ?? {
+        agent: null,
+        model: stage.value,
+        effort: null,
+        detail: `work_batch configured model: ${stage.value}`,
+        recordFields: { batchStageRoute: true },
+      }
+    );
+  }
+  const itemRoute = await pickupRoute(
+    issue,
+    workspace,
+    Math.ceil(state.machine.runtimeTimeoutMs / 1000),
+    account,
+  );
+  const recordFields =
+    itemRoute.agent === null ? {} : { routeAgent: itemRoute.agent };
+  return outOfTime(state) ?? { ...itemRoute, recordFields };
+}
+
+/** The tier a pickup, or its batch, is admitted under, from its fresh reads. */
+function tierDeriver(repo: RepoTarget, ctx: PickupContext, batched: boolean) {
+  const tiers =
+    ctx.tiers ??
+    tierReader({
+      values: ctx.values,
+      root: repo.path,
+      defaultBranch: repo.defaultBranch,
+    });
+  return (issue: PoolIssue, members: PoolIssue[]) =>
+    batched && members.length > 0 ? tiers.batch(members) : tiers.tier(issue);
+}
+
+/** `admitAccount` for a pickup of `verdict`'s tier; a wait names why an unread rule made it `complex`. */
+async function admitForTier(
+  state: ApplyState,
+  repo: RepoTarget,
+  action: Action,
+  { tier, why }: TierVerdict,
+  deadline: number,
+) {
+  const admitted = await admitAccount(
+    state,
+    repo.slug,
+    { ...action, tier },
+    deadline,
+  );
+  if (!("outcome" in admitted) || why === null) return admitted;
+  const detail = `${admitted.outcome.detail}; taken as complex: ${why}`;
+  return { outcome: { ...admitted.outcome, detail } };
 }
 
 /** One planned pickup, through its fresh reads, admission, workspace and launch. */
@@ -340,7 +432,10 @@ async function launchOne(
   // the red-base hold for every member's fresh checks.
   const before = await changed(state, repo, ctx, action.target, served);
   if ("why" in before) return waits(action, before.why);
-  const checkBatch = async () => {
+  const checkBatch = async (): Promise<
+    { issues: PoolIssue[] } | { why: string }
+  > => {
+    const issues: PoolIssue[] = [];
     for (const member of batch ?? []) {
       const fresh = await changed(state, repo, ctx, member.key, {
         servedPerson: member.person,
@@ -349,16 +444,19 @@ async function launchOne(
           : { ancestorEpic: member.ancestor }),
         redBasePriority: before.issue.priority,
       });
-      if ("why" in fresh) return `${member.key}: ${fresh.why}`;
+      if ("why" in fresh) return { why: `${member.key}: ${fresh.why}` };
+      issues.push(fresh.issue);
     }
-    return null;
+    return { issues };
   };
   const beforeBatch = await checkBatch();
-  if (beforeBatch !== null) return waits(action, beforeBatch);
-  const admitted = await admitAccount(
+  if ("why" in beforeBatch) return waits(action, beforeBatch.why);
+  const tierOf = tierDeriver(repo, ctx, batch !== undefined);
+  const admitted = await admitForTier(
     state,
-    repo.slug,
+    repo,
     action,
+    await tierOf(before.issue, beforeBatch.issues),
     deadlineSec(ctx),
   );
   if ("outcome" in admitted) return admitted.outcome;
@@ -387,19 +485,22 @@ async function launchOne(
   const after = await changed(state, repo, ctx, action.target, served);
   if ("why" in after) return waitsAfterOpen(after.why);
   const afterBatch = await checkBatch();
-  if (afterBatch !== null) return waitsAfterOpen(afterBatch);
-  const beforeRoute = outOfTime(state);
-  if (beforeRoute !== null) return waitsAfterOpen(beforeRoute);
+  if ("why" in afterBatch) return waitsAfterOpen(afterBatch.why);
+  const { tier: afterTier } = await tierOf(after.issue, afterBatch.issues);
+  const tierBlock = tierRefusal(slots.account, afterTier);
+  if (tierBlock !== null)
+    return waitsAfterOpen(
+      `${slots.account.name} (${tierBlock}) after the item changed while the workspace opened`,
+    );
   const vendor = admittedVendor(slots.account);
-  const route = await pickupRoute(
+  const route = await pickupLaunchRoute(
+    state,
     after.issue,
     workspace.path,
-    Math.ceil(state.machine.runtimeTimeoutMs / 1000),
     { vendor, configDir: slots.account.configDir },
+    batch === undefined ? undefined : ctx.values,
   );
-  // Deriving the route runs a child for up to the runtime timeout.
-  const pastDeadline = outOfTime(state);
-  if (pastDeadline !== null) return waitsAfterOpen(pastDeadline);
+  if (typeof route === "string") return waitsAfterOpen(route);
   const record: LaunchRecord = {
     version: 1,
     id,
@@ -418,7 +519,9 @@ async function launchOne(
     ...codexLaunchFields(state.codexOptIn),
     headless: true,
     ...served,
+    expeditedPickup: expeditedPickup(ctx.section, after.issue.priority),
     ...batchRecordFields(batch, ctx.section),
+    ...route.recordFields,
     replaces: null,
     facts: `state ${after.issue.state.name}, assignee ${after.issue.assignee?.name ?? "nobody"}`,
     ...changedAtField(after.issue.updatedAt),
@@ -428,6 +531,7 @@ async function launchOne(
     agentId: null,
     model: route.model,
     effort: route.effort,
+    tier: afterTier,
     released: false,
     command: null,
     marker: null,

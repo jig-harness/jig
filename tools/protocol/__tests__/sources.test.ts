@@ -146,11 +146,11 @@ describe("the inventory entry's sources", () => {
     );
     // The table's own imports are reached through it, not by the chapter.
     expect(directImports(DRIVE_EXITS.module)).not.toContain(
-      "plugin/shared/errors.ts",
+      "plugin/shared/outcome.ts",
     );
     expect(
       unlisted(DRIVE_EXITS.module, ["tools/protocol/**", table]),
-    ).toContain("plugin/shared/errors.ts");
+    ).toContain("plugin/shared/outcome.ts");
   });
 
   test("follow a non-.ts code module but not a data file", () => {

@@ -161,9 +161,8 @@ function committed(root: string, path: string): boolean {
 /**
  * A file of the checkout as text; `null` only when it is confirmed absent:
  * the entry itself does not exist (ENOENT on the entry, not on a link's
- * target). Any other way the lookup fails, a link whose target is missing,
- * a link that leaves the checkout and a file past the forge's inline limit
- * are unreadable, never absent.
+ * target). Failed lookups, links that leave the checkout, non-regular files,
+ * and files past the forge's inline limit are unreadable, never absent.
  */
 function fileText(
   root: string,
@@ -192,10 +191,16 @@ function fileText(
         return { refused: `${path} is a link whose target does not exist` };
       throw error;
     }
-    if (leavesCheckout(relative(base, real)))
+    const target = relative(base, real);
+    if (leavesCheckout(target))
       return { refused: `${path} resolves outside the checkout` };
-    const onDisk = statSync(real).size;
-    if (committedSize(base, path, onDisk) > INLINE_CONTENT_LIMIT)
+    const info = statSync(real);
+    if (!info.isFile()) return { refused: `${path} is not a regular file` };
+    const onDisk = info.size;
+    if (
+      committedSize(base, target.split(sep).join("/"), onDisk) >
+      INLINE_CONTENT_LIMIT
+    )
       return { refused: `${path} is larger than the forge's inline limit` };
     if (onDisk > 2 * INLINE_CONTENT_LIMIT)
       return { refused: `${path} is larger than the forge's inline limit` };

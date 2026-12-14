@@ -242,6 +242,7 @@ export function fakeTracker(
     searchIssues: unsupported("searchIssues"),
     listRelations: unsupported("listRelations"),
     relate: unsupported("relate"),
+    unrelate: unsupported("unrelate"),
     assignedIssues: unsupported("assignedIssues"),
     assignedBy: unsupported("assignedBy"),
     incompleteIssues: unsupported("incompleteIssues"),

@@ -1019,6 +1019,7 @@ export const ghCall = traceGhRunner<RunResult, RunOptions>(
   ghCallTimeoutSeconds,
   {},
   heldRun,
+  true,
 );
 
 /**

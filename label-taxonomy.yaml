@@ -95,6 +95,7 @@ categories:
       - id: reflect
       - id: changelog
       - id: code-stats
+      - id: capacity
       - id: decide
       - id: explain
       - id: gc

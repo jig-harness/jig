@@ -1,33 +1,332 @@
-/**
- * The comment authors whose answers count. A pull request comment is
- * world-writable: anyone who can read a finding can post its outcome token
- * and marker themselves. GitHub's `author_association` (`authorAssociation`
- * in GraphQL) is computed server-side and cannot be spoofed by comment
- * content, so only an author it vouches for as having write access to the
- * repository is trusted.
- *
- * Every script that decides whether a comment answers a finding reads this
- * one set; a second copy would drift.
- */
-export const TRUSTED_ASSOCIATIONS = new Set([
-  "OWNER",
-  "MEMBER",
-  "COLLABORATOR",
-]);
+/** GitHub comments count when the author owns the credential or can write to the repository. */
+import { VOUCHED_ASSOCIATIONS } from "./author-association.ts";
+import { isGithubLogin } from "./forge-logins.ts";
+import { ghRepoEnvFor } from "./gh-repo-env.ts";
+import { isRecord, valueAt } from "./guards.ts";
+import { swallow } from "./errors.ts";
+import { ghRunFailure } from "./outbound/github.ts";
+import {
+  diskPermissionStore,
+  PERMISSION_TTL_MS,
+  permissionReuse,
+  type PermissionStore,
+} from "./permission-cache.ts";
+import { ghCall } from "./proc.ts";
+import { currentMs } from "./time.ts";
+
+/** Whether a non-GitHub issue tracker's association is its membership signal. */
+export function isTrustedTrackerAssociation(association: string): boolean {
+  return VOUCHED_ASSOCIATIONS.has(association);
+}
 
 /**
- * Whether a record's comment counts: written by `self`, the forge login the
- * reading script is signed in as (`null` when it does not know it), or by an
- * author the forge vouches for. The drive ledger and every claim on the
- * forge (`records/forge-claims.ts`) are read through this one rule.
+ * GitHub computes author association server-side. It describes the author's
+ * relationship to the repository or organization and can include readers.
+ * Repository write access needs separate permission evidence.
  */
 export function isTrustedAuthor(
   login: string,
-  association: string,
+  _association: string,
   self: string | null,
+  repositoryWriter = false,
 ): boolean {
   return (
-    (self !== null && self !== "" && login === self) ||
-    TRUSTED_ASSOCIATIONS.has(association)
+    login !== "" &&
+    ((self !== null && login.toLowerCase() === self.toLowerCase()) ||
+      repositoryWriter)
+  );
+}
+
+interface PermissionRead {
+  timeoutSec?: number;
+  cwd?: string;
+  signal?: AbortSignal;
+  env?: Record<string, string | undefined>;
+}
+
+interface TrustOptions extends PermissionRead {
+  readPermission?: (
+    repo: string,
+    login: string,
+    options: PermissionRead,
+  ) => Promise<string | null>;
+  /**
+   * Where permissions are kept between reads (`permission-cache.ts`); the
+   * forge cache directory by default, `null` to keep none. Answers are kept
+   * under the host and credential `env` names, so a `readPermission` that
+   * sends anywhere else passes `null`.
+   */
+  permissionStore?: PermissionStore | null;
+  /**
+   * Awaited before each permission request this trust sends — never for an
+   * answer the store or a prior lookup already holds — and an error it
+   * throws stops the lookup and propagates to the caller, so a spender can
+   * refuse the request before it starts. It may return an after-request
+   * callback, run once the request has ended whatever its answer: the
+   * transport has killed and witnessed its subprocess dead by then, so the
+   * request was either sent or never will be, which is what a caller
+   * holding a spend reservation for it needs to know.
+   */
+  beforeRequest?: () => Promise<(() => void) | undefined>;
+}
+
+/**
+ * Whether `login` is a GitHub App's bot account. The collaborators endpoint
+ * refuses every such login as no user, so it can never write.
+ */
+function isAppBotLogin(login: string): boolean {
+  return login.toLowerCase().endsWith("[bot]");
+}
+
+function permissionEnv(
+  repo: string,
+  env: Record<string, string | undefined> | undefined,
+): Record<string, string | undefined> | undefined {
+  return env === undefined && repo !== "{owner}/{repo}"
+    ? ghRepoEnvFor(repo)
+    : env;
+}
+
+export async function readGitHubRepositoryPermission(
+  repo: string,
+  login: string,
+  options: PermissionRead,
+): Promise<string | null> {
+  if (isAppBotLogin(login)) return "none";
+  const env = permissionEnv(repo, options.env);
+  const result = await ghCall(
+    [
+      "api",
+      `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`,
+    ],
+    { ...options, ...(env === undefined ? {} : { env }) },
+  );
+  if (result.code !== 0) {
+    if (namesNoUser(result.stdout)) return "none";
+    swallow(
+      ghRunFailure(result),
+      "GitHub repository permission could not be verified",
+    );
+    return null;
+  }
+  try {
+    const permission = valueAt(JSON.parse(result.stdout), "permission");
+    return typeof permission === "string" ? permission : null;
+  } catch (error) {
+    swallow(error, "GitHub repository permission is not JSON");
+    return null;
+  }
+}
+
+/**
+ * Whether a refused permission read says the login is no user account, as an
+ * app's bot is. That is a settled "cannot write", not an unreadable answer.
+ */
+export function namesNoUser(body: string): boolean {
+  try {
+    const message = valueAt(JSON.parse(body), "message");
+    return typeof message === "string" && message.endsWith(" is not a user");
+  } catch (error) {
+    swallow(error, "the permission refusal is not JSON");
+    return false;
+  }
+}
+
+/** The login answering a repository-scoped GitHub call. */
+export async function readGitHubRepositoryLogin(
+  repo: string,
+  options: PermissionRead = {},
+): Promise<string | null> {
+  const result = await ghCall(["api", "user", "--jq", ".login"], {
+    ...options,
+    timeoutSec: Math.min(options.timeoutSec ?? 10, 10),
+    env: options.env ?? ghRepoEnvFor(repo),
+  });
+  const login = result.stdout.trim();
+  if (result.code !== 0) {
+    swallow(
+      ghRunFailure(result),
+      "the GitHub repository credential could not be verified",
+    );
+    return null;
+  }
+  return isGithubLogin(login, { bot: true }) ? login : null;
+}
+
+const WRITE_PERMISSIONS = new Set(["write", "maintain", "admin"]);
+
+/** One login's answer within a read; pending and unreadable answers do not expire. */
+interface Held {
+  writer: Promise<boolean | null>;
+  expiresAt: number;
+}
+export type RepositoryAuthorTrust = (
+  login: string,
+  association: string,
+  self?: string | null,
+) => Promise<boolean | null>;
+
+/**
+ * Resolve comment author permissions for one read. Share pending and finished
+ * answers per login, including unreadable answers; an answered permission is
+ * held no longer than `PERMISSION_TTL_MS` from when it was read, however long
+ * the read lasts. A permission kept from an
+ * earlier read of the repository under the same credential key is reused while it
+ * is fresh (`permission-cache.ts`); an app's bot is no writer without asking.
+ * Each other lookup reads a single permission through the governed forge
+ * transport under a short deadline, and keeps what GitHub answered.
+ */
+export function repositoryAuthorTrust(
+  repo: string,
+  options: TrustOptions = {},
+): RepositoryAuthorTrust {
+  const {
+    readPermission = readGitHubRepositoryPermission,
+    timeoutSec = 20,
+    permissionStore = diskPermissionStore(),
+    beforeRequest,
+    ...credential
+  } = options;
+  const reuse = permissionReuse(
+    repo,
+    permissionStore,
+    () => permissionEnv(repo, credential.env) ?? process.env,
+  );
+  const budgetSec = Number.isFinite(timeoutSec) ? Math.min(timeoutSec, 20) : 20;
+  const writerByLogin = new Map<string, Held>();
+  // Every lookup receives its own bounded deadline. A tick can encounter a
+  // new author long after it started, so a shared deadline would silently
+  // turn that author's permission into a negative answer.
+  const inSlot = lookupSlots(4);
+  async function check(login: string, held: Held): Promise<boolean | null> {
+    if (credential.signal?.aborted === true) return null;
+    // Outside the try: a stop a spender raises before the request is a stop
+    // of the whole read, not an unreadable permission.
+    const after = await beforeRequest?.();
+    try {
+      const permission = await readPermission(repo, login, {
+        ...credential,
+        timeoutSec: Math.min(10, budgetSec),
+      });
+      if (permission === null) return null;
+      reuse.keep(login, permission);
+      held.expiresAt = currentMs() + PERMISSION_TTL_MS;
+      return WRITE_PERMISSIONS.has(permission);
+    } catch (error) {
+      swallow(error, "GitHub repository permission could not be read");
+      return null;
+    } finally {
+      after?.();
+    }
+  }
+  function lookup(login: string): Held | null {
+    const kept = reuse.kept(login);
+    if (kept !== undefined)
+      return {
+        writer: Promise.resolve(WRITE_PERMISSIONS.has(kept.permission)),
+        expiresAt: kept.expiresAt,
+      };
+    if (budgetSec <= 0) return null;
+    const held: Held = { writer: Promise.resolve(null), expiresAt: Infinity };
+    held.writer = inSlot(() => check(login, held));
+    // A lookup that stopped rather than answered — a spender's refusal
+    // before the request, from `beforeRequest` — is not held: the next
+    // caller reads again, so a refusal a later probe lifts does not turn
+    // the author's permission unreadable for the rest of the read.
+    held.writer.catch(() => {
+      held.expiresAt = 0;
+    });
+    return held;
+  }
+  return async (login, association, self = null) => {
+    if (isTrustedAuthor(login, association, self)) return true;
+    if (login === "" || isAppBotLogin(login)) return false;
+    const normalized = login.toLowerCase();
+    const known = writerByLogin.get(normalized);
+    const held =
+      known !== undefined && currentMs() < known.expiresAt
+        ? known
+        : lookup(login);
+    if (held === null) return null;
+    writerByLogin.set(normalized, held);
+    return held.writer;
+  };
+}
+
+/** Run lookups `width` at a time: each waits for the one before it in its slot. */
+function lookupSlots(width: number) {
+  const slots: Array<Promise<unknown>> = Array.from({ length: width }, () =>
+    Promise.resolve(),
+  );
+  let next = 0;
+  return <T>(run: () => Promise<T>): Promise<T> => {
+    const slot = next;
+    next = (slot + 1) % width;
+    const result = (slots[slot] ?? Promise.resolve()).then(run);
+    // A rejected run answers its own caller only: the slot's chain continues
+    // from a settled promise, so a refusal never poisons the lookups after it.
+    slots[slot] = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+}
+
+/** A permission verified for this read, carried apart from GitHub's association. */
+export interface VerifiedAuthor {
+  /** `null` means the repository permission could not be read. */
+  authorRepositoryWriter?: boolean | null;
+}
+
+/** Annotate a REST or GraphQL comment with the author trust decision for this read. */
+export async function verifyGitHubComment<T>(
+  comment: T,
+  trusted: RepositoryAuthorTrust,
+  self: string | null = null,
+): Promise<T & VerifiedAuthor> {
+  const author =
+    valueAt(comment, "user", "login") ?? valueAt(comment, "author", "login");
+  const association =
+    valueAt(comment, "author_association") ??
+    valueAt(comment, "authorAssociation");
+  if (!isRecord(comment) || typeof author !== "string" || author === "")
+    return comment as T & VerifiedAuthor;
+  const authorRepositoryWriter = await trusted(
+    author,
+    typeof association === "string" ? association : "",
+    comment.viewerDidAuthor === true ? author : self,
+  );
+  return { ...comment, authorRepositoryWriter };
+}
+
+/** Verify only comments relevant to the caller's authority check. */
+export function verifyGitHubComments<T>(
+  comments: readonly T[],
+  trusted: RepositoryAuthorTrust,
+  shouldVerify: (comment: T) => boolean,
+  self: string | null = null,
+): Promise<Array<T & VerifiedAuthor>> {
+  return Promise.all(
+    comments.map((comment) =>
+      shouldVerify(comment)
+        ? verifyGitHubComment(comment, trusted, self)
+        : (comment as T & VerifiedAuthor),
+    ),
+  );
+}
+
+/** Verify a listing produced by the forge without dropping unreadable permissions. */
+export function verifyGitHubListing(
+  repo: string,
+  comments: readonly unknown[],
+  self: string | null,
+  options?: TrustOptions,
+): Promise<unknown[]> {
+  return verifyGitHubComments(
+    comments,
+    repositoryAuthorTrust(repo, options),
+    isRecord,
+    self,
   );
 }

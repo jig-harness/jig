@@ -60,6 +60,7 @@ export type StationOptionId =
   | "clear"
   | "hold"
   | "gates"
+  | "start"
   | "inspect"
   | "tag";
 
@@ -82,6 +83,12 @@ export const STATION_KEYS = {
     options: ["rerun", "done", "hold"],
     meaning:
       "A merged pull request's follow-up whose pass ended without recording done, or whose claim no session is joined to.",
+  },
+  terminals: {
+    class: "terminals-recovery",
+    options: ["start", "hold"],
+    meaning:
+      "A merged pull request's follow-up that waits because a workspace joined to it holds terminals whose agents the runtime cannot report. It recommends starting the follow-up in spite of them.",
   },
   release: {
     class: "release",
@@ -170,6 +177,14 @@ export const STATION_OPTIONS: Readonly<
       "The dispatcher clears the stuck launch record, as jig dispatch clear does, which frees its slot; a later tick may start its stage again.",
     pay: ["A session the record still describes is no longer tracked."],
   },
+  start: {
+    name: "Ignore the terminals: start the follow-up",
+    summary:
+      "The dispatcher records that the unreportable terminals of this workspace are settled for this pull request, and a later tick starts the follow-up, under its usual claim, account and hold checks. An agent the runtime reports working there, or in another workspace, still holds it back.",
+    pay: [
+      "If an agent does run in one of those terminals, the follow-up starts beside it.",
+    ],
+  },
   gates: {
     name: "Re-run the failed gates",
     summary:
@@ -256,6 +271,7 @@ export type StationFacts =
       record: string;
       /** How its pass ended, as the record says; `null` when the need names none. */
       ended: string | null;
+      unrecordedClaim?: string | null;
       carriedBy: readonly number[] | null;
     }
   | {
@@ -276,6 +292,12 @@ export type StationFacts =
       rerunSpent: boolean;
       /** Why none of them has a failed gate to re-run, as the repository's procedure says; absent while they have one. */
       noRerun?: string;
+    }
+  | {
+      kind: "followup-terminals";
+      pr: number;
+      /** The workspace whose terminals the runtime cannot report. */
+      workspace: string;
     }
   | { kind: "checkout"; target: string; branch: string; path: string }
   | {
@@ -376,6 +398,18 @@ function followupFailed(
       );
 }
 
+function followupTerminals(
+  f: Extract<StationFacts, { kind: "followup-terminals" }>,
+): StationDecision {
+  return decision(
+    "terminals",
+    `Should the follow-up of PR #${f.pr} start in spite of the terminals in ${f.workspace}?`,
+    "start",
+    "An idle shell or an editor left in a workspace reads the same as an agent the runtime cannot see; starting the follow-up settles it unless a person knows an agent works there.",
+    `Workspace ${f.workspace} is joined to merged PR #${f.pr} and holds terminals whose agents the runtime cannot report, so the follow-up has not started.`,
+  );
+}
+
 function followupStale(
   f: Extract<StationFacts, { kind: "followup-stale" }>,
 ): StationDecision {
@@ -441,6 +475,14 @@ function pickupEnded(
   f: Extract<StationFacts, { kind: "pickup-ended" }>,
 ): StationDecision {
   const { carried, free } = carriage(f.carriedBy);
+  if (free && f.unrecordedClaim != null)
+    return decision(
+      "pickup",
+      `Should ${f.item} be released back to the pickup queue?`,
+      "release",
+      "Release returns the item to the queue so a fresh pickup can claim it.",
+      `The refusal was recorded for launch ${f.record}. ${f.unrecordedClaim}.`,
+    );
   return decision(
     "pickup",
     `Should ${f.item} be picked up again after its pickup ended without moving it on?`,
@@ -596,6 +638,8 @@ export function frameStationDecision(facts: StationFacts): StationDecision {
       return followupFailed(facts);
     case "followup-stale":
       return followupStale(facts);
+    case "followup-terminals":
+      return followupTerminals(facts);
     case "stalled":
       return stalled(facts);
     case "pickup-question":

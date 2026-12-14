@@ -8,30 +8,34 @@
  * record accounts for (`host-drivers.ts`): one a pickup armed, or one
  * started by hand, which bills the account all the same. A new launch needs a free slot, a positive readable
  * weight and no wall. Equal-weight eligible accounts take turns after the
- * most recent launch's account; unequal weights divide launches using the
- * sequence in weighted-turn.ts. Launch records carry both forms of progress
- * between ticks. A takeover uses the replaced record's account and slot,
+ * most recent launch in that repository and stage. Unequal weights divide
+ * launches using weighted-turn.ts. Launch records carry both forms of progress
+ * between ticks; pruning saves each equal-weight cursor before removing its
+ * record. A takeover uses the replaced record's account and slot,
  * while its weight remains positive and readable and no wall holds. With no
  * account available the action waits, naming every account's slots and weights.
  *
  * An account the machine file narrows to some stages (`accounts[].stages`,
- * `account-stages.ts`) is passed over for an action of any other stage
- * before any of that is weighed, and an action whose stage no listed account
- * serves waits saying so. A takeover whose replaced record's account does not
+ * `account-stages.ts`) is passed over for an action of any other stage, and
+ * one narrowed to some complexity tiers (`accounts[].tiers`,
+ * `account-tiers.ts`) for a pickup of any other tier, before any of that is
+ * weighed; an action whose stage or pickup tier no listed account serves
+ * waits saying so, and a pickup's replay keeps its recorded tier. A takeover whose replaced record's account does not
  * serve its stage is admitted as a new launch of that stage, on a free slot
  * of its own (`admission.ts`): it shares the replaced record's slot only on
- * the same account.
+ * the same account. A repair re-drive also passes over accounts that escalate
+ * repairs (`account-escalation.ts`).
  *
  * The account's vendor chooses the agent a session runs in, so an account
  * is admitted only for a vendor the drive documents a pass command for
  * (`pass-command.ts`); an account of any other vendor is accepted by the
  * machine file, reported, and never admitted. A vendor whose pass has no
- * turn cap of its own (Codex) is admitted for a drive's pass only while the
- * pass deadline the launch runs under is positive, since nothing else would
- * bound a pass that runs on. A Codex account is admitted for any launch only
- * on a host that set `drive.codex_bypass`: a pass needs that bypass to push
- * and write its worktree's git directory, a pickup's session goes on to arm
- * such a pass, and the dispatcher starts them with nobody there to approve.
+ * turn cap of its own (Codex) is admitted for a drive's or follow-up's pass
+ * only while its deadline (its `pass_timeout`, else the launch's) is positive,
+ * since nothing else would bound it. A Codex account is admitted for any
+ * launch only on a host that set `drive.codex_bypass`: a pass needs that
+ * bypass to push and write its worktree's git directory, a pickup's session
+ * goes on to arm such a pass, and the dispatcher starts them unattended.
  * The tick reads that setting once, with `drive.codex_pass_args` (the extra
  * words a Codex pass gets, a value that does not read admitting no Codex
  * account), and a launch record keeps what was judged, so its wrapper never
@@ -59,6 +63,11 @@
  */
 import { resolve } from "node:path";
 import type { AccountWeights } from "./local-weights.ts";
+import {
+  launchStage,
+  savedRotationAccount,
+  type RotationCursors,
+} from "./account-cursor.ts";
 import { weightedTurn } from "./weighted-turn.ts";
 import {
   isMapping,
@@ -82,7 +91,10 @@ import {
   isPassVendor,
   onlyDeadlineBounds,
 } from "../../skills/drive-pr/scripts/lib/pass-command.ts";
-import { codexPassArgsProblem } from "../../skills/drive-pr/scripts/lib/codex-pass-args.ts";
+import {
+  codexPassArgsProblem,
+  codexProfileRoutingArgProblem,
+} from "../../skills/drive-pr/scripts/lib/codex-pass-args.ts";
 import {
   holds,
   type LaunchRecord,
@@ -96,10 +108,25 @@ import {
   type ProcessSettings,
 } from "./runtime/process-environment.ts";
 import type { MachineAccount } from "./machine-config.ts";
-import { serves, type ServedStage } from "./account-stages.ts";
-import { accountWall, type Wall } from "./walls.ts";
+import type { ServedStage } from "./account-stages.ts";
+import {
+  launchEligibilityRefusal,
+  type Tier,
+  tierRefusal,
+  unservedReason,
+} from "./account-tiers.ts";
+import {
+  evaluateReserve,
+  formatWallBlock,
+  hasReserve,
+  isSharedAccount,
+} from "./account-reserve.ts";
+import { readSubscriptionUsage } from "./codex-usage.ts";
+import { outsideQuotaWall } from "./outside-quota.ts";
+import { accountWall, latestOf, type Wall } from "./walls.ts";
 import {
   interactiveProviderRefusal,
+  providerAllowedHosts,
   providerHold,
 } from "./provider-account.ts";
 import { isInteractive } from "./launch-kind.ts";
@@ -186,12 +213,14 @@ export function providerPassEnvironment(
   credential: string | null,
   withheld: readonly string[],
   headless = true,
+  endpointOverride?: string,
 ): Record<string, string> {
   return withProviderVariables(
     passEnvironment(base, account, withheld),
     launch,
     credential,
     headless,
+    endpointOverride,
   );
 }
 
@@ -199,16 +228,20 @@ export function providerPassEnvironment(
 export function providerLaunchOf(
   account: Pick<MachineAccount, "identity" | "provider">,
 ): ProviderLaunch | undefined {
-  return account.provider === undefined
-    ? undefined
-    : {
-        harness: account.provider.harness,
-        provider: account.provider.provider,
-        baseUrl: account.provider.baseUrl,
-        identity: account.identity,
-      };
+  const p = account.provider;
+  if (p === undefined) return undefined;
+  const hosts = providerAllowedHosts(p);
+  return {
+    harness: p.harness,
+    provider: p.provider,
+    baseUrl: p.baseUrl,
+    identity: account.identity,
+    ...(p.protocol === undefined ? {} : { protocol: p.protocol }),
+    ...(hosts.length === 0 ? {} : { allowedHosts: hosts }),
+    ...(p.model === undefined ? {} : { model: p.model }),
+    ...(p.contextWindow ? { contextWindow: p.contextWindow } : {}),
+  };
 }
-
 /** Whether this host opted in to Codex's bypass, with the extra words a Codex pass gets, and why not when it did not. */
 export type CodexOptIn =
   | { on: true; passArgs?: readonly string[] }
@@ -269,27 +302,21 @@ export type LaunchKind = { codex: CodexOptIn } & {
   kind: "pass";
   deadlineSec: number;
   stage?: ServedStage;
+  /** The pickup's derived complexity tier (`account-tiers.ts`); ignored for non-pickup stages. */
+  tier?: Tier;
   /** Whether the launch is an interactive session a person attaches to, which no provider account runs. */
   interactive?: boolean;
+  /** A repair re-drive that passes over accounts that escalate repairs, as a non-escalating one could take it (`account-escalation.ts`). */
+  passOverEscalating?: boolean;
   /** The allow list of the repository the launch works on; absent where no repository is named (a report). */
   allowed?: AllowList;
 };
 
-/** Why an account is passed over for `launch`'s stage; `null` when it serves it or no stage is named. */
-function stageRefusal(
-  account: MachineAccount,
+/** Why `account` is never admitted for `launch` from its vendor, whatever its slots; `null` when it may be. A drive's or follow-up's pass is bound by the account's `pass_timeout` first. */
+function vendorRefusal(
+  { vendor, passTimeoutSec }: Pick<MachineAccount, "vendor" | "passTimeoutSec">,
   launch: LaunchKind,
 ): string | null {
-  return launch.stage === undefined || serves(account, launch.stage)
-    ? null
-    : `serves ${(account.stages ?? []).join(", ")}, not ${launch.stage}`;
-}
-
-/**
- * Why an account of `vendor` is never admitted for `launch`, whatever its
- * slots; `null` when it may be.
- */
-function vendorRefusal(vendor: string, launch: LaunchKind): string | null {
   if (!isPassVendor(vendor))
     return `the drive documents no pass command for its vendor ${vendor}, so it is accepted and not admitted`;
   if (
@@ -297,13 +324,28 @@ function vendorRefusal(vendor: string, launch: LaunchKind): string | null {
     !launch.codex.on
   )
     return `${launch.codex.why}: not admitted`;
-  if (
-    launch.kind === "pass" &&
-    launch.deadlineSec === 0 &&
-    onlyDeadlineBounds(vendor)
-  )
-    return `a ${vendor} pass has no turn cap of its own and the pass deadline (DRIVE_PR_PASS_TIMEOUT) is 0, so nothing would bound it: not admitted for a drive's pass`;
+  const drive = launch.stage !== "pickup" && launch.stage !== "steward";
+  const bound = (drive ? passTimeoutSec : undefined) ?? launch.deadlineSec;
+  if (launch.kind === "pass" && bound === 0 && onlyDeadlineBounds(vendor))
+    return `a ${vendor} pass has no turn cap of its own and the pass deadline (DRIVE_PR_PASS_TIMEOUT) is 0${drive ? " and the account sets no pass_timeout" : ""}, so nothing would bound it: not admitted for a drive's pass`;
   return null;
+}
+
+/** Why the host's Codex pass args cannot run on a redirect-guarded Codex compatible profile; `null` when compatible. */
+function codexProfileArgsRefusal(
+  account: Pick<MachineAccount, "provider">,
+  codex: CodexOptIn,
+): string | null {
+  if (
+    account.provider?.protocol !== "openai-responses" ||
+    !codex.on ||
+    codex.passArgs === undefined
+  )
+    return null;
+  const problem = codexProfileRoutingArgProblem(codex.passArgs);
+  return problem === undefined
+    ? null
+    : `configured, not admitted: drive.codex_pass_args ${problem}`;
 }
 
 /**
@@ -311,14 +353,15 @@ function vendorRefusal(vendor: string, launch: LaunchKind): string | null {
  * provider accounts' hold, its vendor, or the repository's allow list;
  * `null` when it may be.
  */
-function accountRefusal(
+export function accountRefusal(
   account: MachineAccount,
   launch: LaunchKind,
 ): string | null {
   return (
     providerHold(account) ??
+    codexProfileArgsRefusal(account, launch.codex) ??
     interactiveProviderRefusal(account, launch.interactive === true) ??
-    vendorRefusal(account.vendor, launch) ??
+    vendorRefusal(account, launch) ??
     (launch.allowed === undefined
       ? null
       : providerRefusal(account, launch.allowed))
@@ -342,17 +385,19 @@ export interface NotAdmitted {
   reason: string;
 }
 
-/** The accounts a drive's pass under the pass deadline `deadlineSec`, on this host's opt-in, is never admitted on. */
+/** The accounts a pass of `stage` (a drive's, when none) under the deadline `deadlineSec`, on this host's opt-in, is never admitted on. */
 export function notAdmitted(
   accounts: MachineAccount[],
   deadlineSec: number,
   codex: CodexOptIn,
+  stage?: ServedStage | undefined,
 ): NotAdmitted[] {
   return accounts.flatMap((account) => {
     const reason = accountRefusal(account, {
       kind: "pass",
       deadlineSec,
       codex,
+      ...(stage === undefined ? {} : { stage }),
     });
     return reason === null
       ? []
@@ -467,6 +512,30 @@ function unrecordedAccounts(
   );
 }
 
+/** Default backoff used when evaluating reserve/outside-consumer walls without an explicit machine wallBackoffMs. */
+const DEFAULT_WALL_BACKOFF_MS = 60 * 60_000;
+
+/** Effective wall on `account`: explicit walls, outside-consumer quota-failure reports, and reserve/unread holds. */
+export function effectiveAccountWall(
+  account: MachineAccount,
+  nowMs: number,
+  root: string | undefined,
+  wallBackoffMs: number,
+  prune = true,
+): Wall | null {
+  const walls: Wall[] = [];
+  const explicit = accountWall(account, nowMs, root, prune);
+  if (explicit !== null) walls.push(explicit);
+  const outside = outsideQuotaWall(account, nowMs, wallBackoffMs, root, prune);
+  if (outside !== null) walls.push(outside);
+  if (isSharedAccount(account) || hasReserve(account)) {
+    const reading = readSubscriptionUsage(account);
+    const reserved = evaluateReserve(account, reading, nowMs, wallBackoffMs);
+    if (reserved.wall !== null) walls.push(reserved.wall);
+  }
+  return latestOf(walls);
+}
+
 export function slotTable(
   accounts: MachineAccount[],
   records: ReadRecord[],
@@ -474,6 +543,7 @@ export function slotTable(
   root?: string,
   weights?: AccountWeights,
   drivers: readonly HostDriver[] = [],
+  wallBackoffMs = DEFAULT_WALL_BACKOFF_MS,
 ): Slots[] {
   const held = heldByAccount(accounts, records, drivers);
   const unrecorded = unrecordedAccounts(accounts, records, root);
@@ -487,7 +557,7 @@ export function slotTable(
             configured: null,
             reason: "account weight was not read",
           }),
-    wall: accountWall(account, nowMs, root),
+    wall: effectiveAccountWall(account, nowMs, root, wallBackoffMs),
     wallUnrecorded: unrecorded.has(account.name),
     spend: spendOf(account, nowMs),
   }));
@@ -503,6 +573,7 @@ export function refreshWalls(
   records: ReadRecord[],
   nowMs: number,
   root?: string,
+  wallBackoffMs = DEFAULT_WALL_BACKOFF_MS,
 ): void {
   const unrecorded = unrecordedAccounts(
     table.map((s) => s.account),
@@ -510,7 +581,12 @@ export function refreshWalls(
     root,
   );
   for (const slots of table) {
-    slots.wall = accountWall(slots.account, nowMs, root);
+    slots.wall = effectiveAccountWall(
+      slots.account,
+      nowMs,
+      root,
+      wallBackoffMs,
+    );
     slots.spend = spendOf(slots.account, nowMs);
     if (unrecorded.has(slots.account.name)) slots.wallUnrecorded = true;
   }
@@ -535,13 +611,13 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
   if (table.length === 0) return "the machine file lists no accounts";
   return table
     .map((s) => {
-      const passed = stageRefusal(s.account, launch);
+      const passed = launchEligibilityRefusal(s.account, launch);
       if (passed !== null) return `${s.account.name} (${passed})`;
       const refused = accountRefusal(s.account, launch);
       const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
       if (refused !== null) return `${weight} (${refused})`;
       const capped = capRefusal(s.spend);
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
+      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (${formatWallBlock(s.wall)})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
     })
     .join(", ");
 }
@@ -564,7 +640,7 @@ function zeroCapBlock(slots: Slots): string | null {
 export function replaySlotBlock(
   slots: Slots,
   record: Pick<LaunchRecord, "vendor" | "configDir"> &
-    Partial<Pick<LaunchRecord, "action" | "headless">>,
+    Partial<Pick<LaunchRecord, "action" | "headless" | "tier">>,
   codex: CodexOptIn,
   allowed?: AllowList,
 ): string | null {
@@ -573,8 +649,14 @@ export function replaySlotBlock(
     slots.account.configDir !== record.configDir
   )
     return `${slots.account.name} no longer has the vendor and directory the launch was recorded with`;
+  const narrowed =
+    record.action === "pickup"
+      ? tierRefusal(slots.account, record.tier ?? "complex")
+      : null;
+  if (narrowed !== null) return `${slots.account.name}: ${narrowed}`;
   const refused =
     providerHold(slots.account) ??
+    codexProfileArgsRefusal(slots.account, codex) ??
     interactiveProviderRefusal(
       slots.account,
       record.action !== undefined &&
@@ -594,13 +676,13 @@ export function replaySlotBlock(
   if (slots.wallUnrecorded)
     return `${slots.account.name} ended on a wall that was not recorded`;
   if (slots.wall !== null)
-    return `${slots.account.name} is walled until ${slots.wall.resetAt}`;
+    return `${slots.account.name} is ${formatWallBlock(slots.wall)}`;
   return null;
 }
 
 /** Why an account cannot take `launch` now; `null` when it can. */
 function closed(slots: Slots, launch: LaunchKind): string | null {
-  const passed = stageRefusal(slots.account, launch);
+  const passed = launchEligibilityRefusal(slots.account, launch);
   if (passed !== null) return passed;
   const refused = accountRefusal(slots.account, launch);
   if (refused !== null) return refused;
@@ -608,7 +690,7 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (weightBlock !== null) return weightBlock;
   if (slots.wallUnrecorded)
     return "its wall was not recorded; it stays closed until that launch record is cleared";
-  if (slots.wall !== null) return `walled until ${slots.wall.resetAt}`;
+  if (slots.wall !== null) return formatWallBlock(slots.wall);
   const capped = capRefusal(slots.spend);
   if (capped !== null) return capped;
   return (
@@ -631,13 +713,14 @@ export function hasFullAccount(
 
 export type Admission = { admitted: Slots } | { waits: string };
 
-/** A new launch follows weighted shares, or the turn after `last` when eligible weights are equal. */
+/** A new launch follows weighted shares or rotates within its repository and stage. */
 export function admitRearm(
   table: Slots[],
   last: string | null,
   launch: LaunchKind,
   excluded: ReadonlySet<string> = new Set(),
   records: readonly ReadRecord[] = [],
+  rotationCursors?: RotationCursors,
 ): Admission {
   const eligible = table.filter(
     (s) => !excluded.has(s.account.name) && closed(s, launch) === null,
@@ -653,25 +736,26 @@ export function admitRearm(
         records,
       ),
     };
-  const start = table.findIndex((s) => s.account.name === last) + 1;
+  const cursor =
+    launch.allowed === undefined
+      ? last
+      : lastAccount(
+          records,
+          launch.allowed.repo,
+          launch.stage,
+          rotationCursors,
+        );
+  const start = table.findIndex((s) => s.account.name === cursor) + 1;
   for (let i = 0; i < table.length; i++) {
     const slots = table[(start + i) % table.length] as Slots;
     if (!excluded.has(slots.account.name) && closed(slots, launch) === null)
       return { admitted: slots };
   }
-  const stage = launch.stage;
-  const unserved =
-    stage !== undefined &&
-    table.length > 0 &&
-    table.every((s) => !serves(s.account, stage));
-  const disallowed = unallowed(table, launch, excluded);
-  return {
-    waits: unserved
-      ? `no account serves the ${stage} stage: ${describeSlots(table, launch)}`
-      : disallowed !== null
-        ? `${disallowed}: ${describeSlots(table, launch)}`
-        : `${slotWait(table, launch, excluded)}: ${describeSlots(table, launch)}`,
-  };
+  const why =
+    unservedReason(table, launch) ??
+    unallowed(table, launch, excluded) ??
+    slotWait(table, launch, excluded);
+  return { waits: `${why}: ${describeSlots(table, launch)}` };
 }
 
 /**
@@ -690,7 +774,7 @@ function slotWait(
     table.some(
       (s) =>
         !excluded.has(s.account.name) &&
-        stageRefusal(s.account, launch) === null &&
+        launchEligibilityRefusal(s.account, launch) === null &&
         providerRefusal(s.account, allowed) !== null,
     );
   if (refusedByList)
@@ -698,7 +782,7 @@ function slotWait(
   const capped = table.some(
     (s) =>
       !excluded.has(s.account.name) &&
-      stageRefusal(s.account, launch) === null &&
+      launchEligibilityRefusal(s.account, launch) === null &&
       capRefusal(s.spend) !== null,
   );
   return capped
@@ -720,7 +804,8 @@ function unallowed(
   if (allowed === undefined) return null;
   const candidates = table.filter(
     (s) =>
-      !excluded.has(s.account.name) && stageRefusal(s.account, launch) === null,
+      !excluded.has(s.account.name) &&
+      launchEligibilityRefusal(s.account, launch) === null,
   );
   if (
     candidates.length === 0 ||
@@ -738,7 +823,7 @@ function takenSlotBlock(slots: Slots): string | null {
   if (slots.wallUnrecorded)
     return `${slots.account.name}, whose slot it takes, ended on a wall that was not recorded`;
   if (slots.wall !== null)
-    return `${slots.account.name}, whose slot it takes, is walled until ${slots.wall.resetAt}`;
+    return `${slots.account.name}, whose slot it takes, is ${formatWallBlock(slots.wall)}`;
   const capped = capRefusal(slots.spend);
   return capped === null ? null : `${slots.account.name}: ${capped}`;
 }
@@ -801,7 +886,7 @@ export function admitHostDriverTakeover(
     ...(allowed === undefined ? {} : { allowed }),
   };
   const refusal =
-    stageRefusal(slots.account, launch) ??
+    launchEligibilityRefusal(slots.account, launch) ??
     accountRefusal(slots.account, launch) ??
     accountWeightBlock(slots);
   if (refusal !== null) return { waits: `${slots.account.name}: ${refusal}` };
@@ -812,13 +897,26 @@ export function admitHostDriverTakeover(
   return { admitted: slots };
 }
 
-/** The most recent launch's account, where an equal-weight turn resumes. */
-export function lastAccount(records: ReadRecord[]): string | null {
+/** The most recent launch's account, optionally within a repository and stage, including cursors saved by pruning. */
+export function lastAccount(
+  records: readonly ReadRecord[],
+  repo?: string,
+  stage?: ServedStage,
+  rotationCursors?: RotationCursors,
+): string | null {
   let latest: ReadRecord | null = null;
-  for (const r of records)
+  for (const r of records) {
+    const record = r.record;
+    if (repo !== undefined && record.repo !== repo) continue;
+    if (stage !== undefined && launchStage(record) !== stage) continue;
     if (latest === null || r.record.createdAt >= latest.record.createdAt)
       latest = r;
-  return latest?.record.account ?? null;
+  }
+  return (
+    savedRotationAccount(rotationCursors, repo, stage, latest) ??
+    latest?.record.account ??
+    null
+  );
 }
 
 const RUN_TS = resolve(import.meta.dir, "../run.ts");

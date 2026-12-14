@@ -59,6 +59,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { type Clock, systemClock } from "../../../../shared/clock.ts";
+import { launchOf } from "../../../../shared/launched-session.ts";
 import { markerOverride, type BlockerOverride } from "./blocker-override.ts";
 import { claimStillStands, type ClaimResult } from "./claim.ts";
 import { servedClaimStillStands, type ServedClaim } from "./served-claim.ts";
@@ -141,6 +142,7 @@ interface Marker {
   /** The attempt it stands for; for a marker that names none, its comment id, which no outcome ever names. */
   attempt: string;
   createdAt: number;
+  session: string;
 }
 
 /** One listing of the item's trusted claim markers and outcome records. */
@@ -168,9 +170,66 @@ async function view(tracker: TokenTracker, key: string): Promise<View> {
         id: c.id,
         attempt: read.attempt ?? `comment:${c.id ?? markers.length}`,
         createdAt: parseMs(c.createdAt),
+        session: read.session,
       });
   }
   return { markers, outcomes };
+}
+
+/** A tracker marker still holding the item for another session, read without posting a new marker. */
+export async function foreignHoldingClaimMarker(
+  tracker: TokenTracker,
+  key: string,
+  launch: string,
+  noted: boolean,
+): Promise<boolean> {
+  const claims = await view(tracker, key);
+  const session = claimSession();
+  const cutoff = systemClock.now() - CLAIM_LAPSE_MS;
+  return claims.markers.some(
+    (marker) =>
+      marker.createdAt >= cutoff &&
+      !released(claims, marker.attempt) &&
+      marker.session !== launch &&
+      (marker.session === "unknown" ? !noted : marker.session !== session),
+  );
+}
+
+/** Whether this pickup launch left a live tracker marker for the claim it is replaying. */
+export async function holdingClaimMarkerForLaunch(
+  tracker: TokenTracker,
+  key: string,
+  launch: string,
+): Promise<boolean> {
+  const claims = await view(tracker, key);
+  const cutoff = systemClock.now() - CLAIM_LAPSE_MS;
+  return claims.markers.some(
+    (marker) =>
+      marker.createdAt >= cutoff &&
+      !released(claims, marker.attempt) &&
+      marker.session === launch,
+  );
+}
+
+/**
+ * The recorded result of this launch's still-visible marker. A marker alone
+ * only proves that a claim was about to be attempted; `claimed` is the
+ * post-write evidence that permits a dispatched pickup to reconcile it.
+ */
+export async function claimMarkerOutcomeForLaunch(
+  tracker: TokenTracker,
+  key: string,
+  launch: string,
+): Promise<ClaimOutcome | "unrecorded" | null> {
+  const claims = await view(tracker, key);
+  const cutoff = systemClock.now() - CLAIM_LAPSE_MS;
+  const marker = claims.markers.find(
+    (candidate) =>
+      candidate.createdAt >= cutoff && candidate.session === launch,
+  );
+  return marker === undefined
+    ? null
+    : (claims.outcomes.get(marker.attempt) ?? "unrecorded");
 }
 
 /** An attempt that recorded it holds nothing. */
@@ -256,6 +315,7 @@ export async function claimWithMarker(
     outcome: ClaimOutcome = "released",
   ) => {
     await record(outcome, reason);
+    if (outcome === "unresolved") return;
     try {
       const own = (seen ?? (await view(tracker, key))).markers.find(
         (m) => m.attempt === attempt,
@@ -313,7 +373,14 @@ export async function claimWithMarker(
   try {
     result = await claim();
   } catch (error) {
-    await withdraw(`the claim failed: ${reasonOf(error)}`);
+    // A transport failure can follow a tracker write. Keep the marker and
+    // record the ambiguity so a retry cannot mistake its pre-write marker for
+    // proof that this launch owns an independently-started item.
+    await withdraw(
+      `the claim may have landed: ${reasonOf(error)}`,
+      undefined,
+      "unresolved",
+    );
     throw error;
   }
   if (result.outcome !== "claimed") {
@@ -491,7 +558,7 @@ export async function claimWithMarkerFor(
     tracker,
     key,
     {
-      session: claimSession(),
+      session: launchOf() ?? claimSession(),
       branch: await claimBranch(root),
       claimant,
       ...markerOverride(override),

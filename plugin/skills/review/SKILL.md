@@ -1,7 +1,8 @@
 ---
 name: review
-description: "Review a diff, a plan or a pull request against the repository's standards in tiers (pattern checks, contract checks, semantic review); use before pushing, before opening a pull request, or to check a change against the repository's architecture decisions."
+description: "Review a diff, plan, or PR in tiers (pattern, contract, semantic) against repo standards and decisions. Use before pushing or opening a PR."
 argument-hint: "[files...] [--tier=N] [--quick] [--skip-t3] [--lens=<id>] [--pr]"
+allowed-tools: "Read Grep Glob Write Agent Task Bash(bun *)"
 context: fork
 ---
 
@@ -125,25 +126,10 @@ environment assignments:
   60 seconds and reaps descendants; ambient tracing variables are not
   forwarded. A policy command that leaves unfinished descendants fails even
   when its direct process exits successfully.
-- One effective file list is stored outside both trees, separated by null
-  bytes. Git supplies null-byte-delimited output; no shell splits or unquotes it.
-  The helper deduplicates it and rejects line breaks because a configured
-  validation plan receives one path per line. Deleted paths remain in the
-  list for classification and catalog routing; content checks skip files
-  that no longer exist. Every later step reads this same list.
-- Beside it, setup writes the effective diff: the tracked paths against the
-  merge base, then each untracked file, and under `--files` each named
-  file, against nothing (so all its lines count as added). Every setting
-  that could change what the diff or the list shows is fixed on the command
-  line: no colour, external diff or textconv, no rename detection, paths
-  from the root with the `a/` and `b/` prefixes, submodules never ignored
-  and written as one-line commit moves, and attributes read from the merge
-  base (`--attr-source`), so neither the caller's configuration nor a clean
-  filter the change assigns in its own attributes file can hide an edit.
-  `--attr-source` needs git 2.41 or later: setup checks the version first
-  and stops, naming that requirement, on an older git. Each git call runs
-  alone and its exit status is checked; any failure discards the diff and
-  stops the review.
+- Setup writes one effective file list and, beside it, the effective diff,
+  both fixed on the command line and bounded; a lens reads the complete
+  diff for every file the bound leaves out, so read the
+  [effective diff](references/effective-diff.md) before consuming either.
 
 Set up once per review:
 
@@ -229,20 +215,11 @@ the summary.
 ## Quick start
 
 ```text
-# Review uncommitted changes (most common)
-/jig:review
-
-# Review specific files
-/jig:review src/orders/orders.service.ts
-
-# Tier 1 only (fast pattern checks)
-/jig:review --tier=1
-
-# Review a plan document
-/jig:review docs/plans/checkout-redesign.md
-
-# Full pull request review
-/jig:review --pr
+/jig:review                                  # uncommitted changes (most common)
+/jig:review src/orders/orders.service.ts     # specific files
+/jig:review --tier=1                         # Tier 1 only (fast pattern checks)
+/jig:review docs/plans/checkout-redesign.md  # a plan document
+/jig:review --pr                             # full pull request review
 ```
 
 ## Tier overview
@@ -342,7 +319,28 @@ each changed file its `exclude` globs do not exclude, and every entry in
 
 ### Step 3: Run tiered checks
 
-**Tier 1, pattern checks (fast model):** run the applicable rules' patterns
+When delegating a review, resolve its model from the base snapshot:
+
+```sh
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" role "<session>" "<role>" "<runtime>"
+```
+
+Use `review_high_risk` for changes triggering mandatory specialist review
+or affecting security, isolation, breaking interfaces, migrations or state
+transitions. Use `review_standard` for routine reviews. When a caller
+supplies the launch stage, pass it after the runtime. Use the returned
+`model` when the delegated harness accepts it and its effective reviewer
+definition leaves its model open. A null result or a pinned reviewer
+keeps the existing model. When the harness cannot accept a configured
+model in an open field, stop the review and report the unsupported model.
+A failed resolution also stops the review. Before Tier 3 starts a read-only
+reviewer (a lens, a plan's design reviewer), read
+[references/worker.md](references/worker.md): where the host admits a
+`jig worker` role for the review's risk, those passes run on it (routine:
+any resolved model), and a refusal falls back to the ways below. A high-risk
+review stays with this session unless the host configures that role.
+
+**Tier 1, pattern checks (fast model when the role is unset):** run the applicable rules' patterns
 with grep or a regular expression against the files in `<effective-files>`,
 skipping only the files each rule's own `exclude` globs carve out. A
 `require-nearby` rule (one with a `follow_check`) is violated when its `pattern` matches without the companion
@@ -416,7 +414,8 @@ repository gives it: a failing check that is one of its gates, a required CI
 status, or a rule marked `critical` blocks the review; findings from any other
 check are warnings (non-blocking).
 
-**Tier 3, semantic review (strongest model):** triggered conditionally:
+**Tier 3, semantic review (strongest model when the role is unset):**
+triggered conditionally:
 
 - `db_migration` detected → invoke the repository's database-migration review
   skill, if it has one (mandatory).
@@ -426,8 +425,9 @@ check are warnings (non-blocking).
   invariants and surface its post-deploy runbook).
 - State-transition code → verify it against the repository's state-machine
   decisions, if it has any.
-- Plan document → spawn a design reviewer: a subagent briefed as the
-  architect, with the plan and the ADRs it touches.
+- Plan document → prepare a design reviewer briefed as the architect, with
+  the plan and the decisions it touches: on an admitted worker, run it in
+  the lens step's one worker run below; otherwise spawn it as a subagent.
 - **Any applicable semantic rule** (an entry in the ADR rules file's
   `semantic_rules`, selected in Step 2) → verify it directly against its own
   `trigger` and `prompt`, including a rule that no dedicated skill owns. This
@@ -438,10 +438,9 @@ check are warnings (non-blocking).
   rule's `trigger` alone decides.
 - **The lens step**, after the bullets above: select the lenses this diff
   triggers, run each selected lens as its own reviewer with fresh context
-  (one subagent per lens where the harness has them; otherwise a fresh
-  non-interactive run of the harness's agent command inside the base
-  snapshot; otherwise in this session, saying so), give each Tier 1's and
-  Tier 2's findings, and summarize. Read
+  (on an admitted worker, else one subagent per lens, else the harness's
+  agent command in the base snapshot, else this session, saying so), give
+  each Tier 1's and Tier 2's findings, and summarize. Read
   [references/lenses.md](references/lenses.md) for the commands. A lens's
   finding carries the quality bar's fields plus the lens's `id@version`
   and its evidence field; no lens is promoted to blocking, so a finding's

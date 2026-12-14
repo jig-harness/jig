@@ -8,6 +8,7 @@
  * not start names why it passed its start on, and a pickup held back names
  * its paused lane.
  */
+import { startPolicySummary } from "./start-policy-summary.ts";
 import type { EnforcedOrder, OrderedStart } from "./priorities-order.ts";
 import type { LocalPrioritiesPart } from "./tick-priorities.ts";
 import type { RepoReport } from "./types.ts";
@@ -20,6 +21,7 @@ export function priorityLines(r: RepoReport, verb: string): string[] {
   if (p === undefined) return [];
   if ("failed" in p) return [`  priorities ${p.failed}`];
   const lines: string[] = recordLines(p.record);
+  lines.push(`  priorities start policy: ${startPolicySummary(p.policy)}`);
   if (p.local !== undefined) lines.push(...localLines(p.local));
   for (const problem of p.weights.problems)
     lines.push(`  priorities weights: ${problem}`);

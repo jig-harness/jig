@@ -107,6 +107,54 @@ export function preciseLinuxIdentity(
   return row;
 }
 
+function childrenByParent(rows: readonly ProcessRow[]): Map<number, number[]> {
+  const byPpid = new Map<number, number[]>();
+  for (const row of rows) {
+    let children = byPpid.get(row.ppid);
+    if (children === undefined) {
+      children = [];
+      byPpid.set(row.ppid, children);
+    }
+    children.push(row.pid);
+  }
+  return byPpid;
+}
+
+function reachablePids(
+  rows: readonly ProcessRow[],
+  seedPids: Iterable<number>,
+): Set<number> {
+  const byPpid = childrenByParent(rows);
+  const reachable = new Set<number>(seedPids);
+  const queue = [...reachable];
+  for (let i = 0; i < queue.length; i++) {
+    for (const child of byPpid.get(queue[i] as number) ?? []) {
+      if (!reachable.has(child)) {
+        reachable.add(child);
+        queue.push(child);
+      }
+    }
+  }
+  return reachable;
+}
+
+/**
+ * Enrich only `seedPids` and their descendants in `rows` with `/proc` start
+ * ticks on Linux, avoiding a host-wide `/proc/<pid>/stat` read on every poll.
+ */
+export function preciseLinuxSubtree(
+  rows: ProcessRow[],
+  seedPids: Iterable<number>,
+  readProc: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): ProcessRow[] {
+  if (process.platform !== "linux") return rows;
+  const reachable = reachablePids(rows, seedPids);
+  if (reachable.size === 0) return rows;
+  return rows.map((row) =>
+    reachable.has(row.pid) ? preciseLinuxIdentity(row, readProc) : row,
+  );
+}
+
 /** Decode one CIM row; inaccessible properties retain an explicit unknown identity. */
 function windowsProcessRow(item: unknown): ProcessRow | null {
   if (item === null || typeof item !== "object") return null;

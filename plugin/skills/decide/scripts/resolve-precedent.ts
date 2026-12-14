@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { formatJson } from "../../../shared/json-out.ts";
 import { definedFields } from "../../../shared/defined-fields.ts";
 /**
  * resolve-precedent.ts — the mechanical first phase of `/decide`.
@@ -1233,9 +1234,7 @@ export function main(
     throw err;
   }
 
-  console.log(
-    args.json ? JSON.stringify(report, null, 2) : renderMarkdown(report),
-  );
+  console.log(args.json ? formatJson(report) : renderMarkdown(report));
   return 0;
 }
 

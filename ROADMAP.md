@@ -21,15 +21,14 @@ programs.
 
 An agent that works one round of a pull request's review with nobody
 watching, a [drive pass](plugin/MECHANISMS.md#the-two-kinds-of-part),
-usually uses the login of the person who started the drive. Only its
-instructions stop it from a few things it must never do. It could answer a
-question it left for a person, push while a person holds pushes, or merge.
-It could also loosen a check, resolve a review thread nobody answered, or
-edit the records the dispatcher reads and the plugin copy its timers run.
-Each of these gets a mechanism that runs instead: a hook, a permission rule
-or a credential of its own. The
+usually uses the login of the person who started the drive. The shared
+login leaves two accepted risks. A script can trust a comment from the
+agent as if the person wrote it, and an agent's commit can loosen a check.
+This work addresses pushes and merges, unanswered review threads, and
+changes to the installed software and site sync record that Jig relies
+on. The
 [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-then names what holds each one, or records its risk as accepted.
+records which safeguards enforce those limits and which risks are accepted.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 
@@ -60,14 +59,36 @@ with others through the same interface.
 
 ### 56. The epic planner: every epic planned, and its plan kept current
 
-An epic's children run side by side only when the epic carries an execution
-plan, and today nothing writes one. `/jig:plan-epic` reads an epic and its
-children on GitHub Issues, Linear or Jira. It records each real dependency
-as the tracker's own relation, and writes the plan the pickup and the
-dispatcher read. Run again, it keeps the plan current: mechanical changes
-apply on their own, and changes that need judgment wait for one approval.
-The feature delivery module gains an acceptance stage and the execution
-plan as a stated practice.
+`/jig:plan-epic` reads an epic and its children on GitHub Issues, Linear or
+Jira. It records each real dependency as the tracker's own relation, and
+writes the plan the pickup and the dispatcher read. Children start side by
+side where nothing orders them. Run again when the epic changes, it applies
+the mechanical changes on its own. One approval covers the rest. A child added
+after the plan waits until someone has read it.
+
+Next, filing hands its epic to the planner, and the holds and order become
+data a view can show. After that come each step's expected paths. The feature
+delivery module then gains an acceptance stage and the execution-plan
+practice.
+
+### 61. Epic delivery: acceptance review and line-steering
+
+Once an epic's children finish, a fresh agent checks the merged code, tests,
+documents and open follow-up items against the epic's scope. It records a
+sourced verdict (`ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`) through
+`/jig:accept-epic`. A later verdict that was edited or cannot be trusted
+blocks every older one. The [dispatcher](GLOSSARY.md) spots finished epics,
+runs that review once per child state, and sends a person a clear choice to
+close the epic or file gaps. Only a clean `ACCEPT` closes an epic: after
+`ACCEPT-WITH-FOLLOWUPS`, a person moves the open follow-up items out and
+removes the epic's plan and roadmap entries, then a fresh review must
+`ACCEPT`. A re-run a person asks for is recorded before its review starts,
+so a host crash repeats only a review that never finished. Opt-in automatic
+closure on a clean `ACCEPT` waits on
+[the pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms). Next,
+`jig ask --epic` combines one epic's tracker and line state. `/jig:do-epic`
+then lets a person steer one epic from planning to closure, on a dispatch
+host or locally without one.
 
 ### 50. What the line hands a person: each class of need settled at its source
 
@@ -474,9 +495,8 @@ See the [distribution design](design/distribution.md).
   in step with decisions and audits them
   ([M0](modules/M0-instruction-architecture/README.md)), and a review skill
   for SOLID design principles.
-- **Tracker planning.** Prioritisation, the epic acceptance review, a
-  review-debt report and a skill that applies approved learnings, as skills
-  on the tracker interface.
+- **Tracker planning.** Prioritisation, a review-debt report and a skill that
+  applies approved learnings, as skills on the tracker interface.
 - **A forge interface.** GitHub is the only forge the pull-request skills
   work with; an interface with GitHub behind it, then GitLab as the second
   ([what it covers](plugin/EXTENDING.md#forge-github)).

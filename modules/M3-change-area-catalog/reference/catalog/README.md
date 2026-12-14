@@ -37,7 +37,7 @@ Each area:
 | `agent` | optional | owning-agent label |
 | `serialize` | optional | `true` or `false` (the default): the pull requests that touch the area conflict with each other when two move at once, so the tool that drives pull requests unattended drives them one at a time, and starts no new work predicted to touch the area while other work does (read from the seeds; see [§ Seeds vs. closure](#seeds-vs-closure--which-side-each-projection-reads)) |
 | `validation` | optional | `{ profile?, ownTests?, notes? }`, plus the fields a [composer](../../../../GLOSSARY.md) declares — `profile` names one of `profiles` (absent: the deepest), and `ownTests` is the area's own test command; see [§ Agent gate depth](#agent-gate-depth-validation) |
-| `generated` | optional | a list of `{ outputs: [..] (≥1), source: [..] (globs, ≥1), command: "<regenerate command>", check: "<freshness check>", notes? }` — the derived files this area owns, in [M2's inventory format](../../../M2-generated-artifact-freshness/reference/inventory/README.md); see [§ Generated-output coupling](#generated-output-coupling-generated) |
+| `generated` | optional | a list of `{ outputs: [..] (≥1), source: [..] (globs, ≥1), command: "<regenerate command>", check: "<freshness check>", parallel?: true, notes? }` — the derived files this area owns, in [M2's inventory format](../../../M2-generated-artifact-freshness/reference/inventory/README.md); see [§ Generated-output coupling](#generated-output-coupling-generated) |
 
 Reserved-but-loosely-typed blocks (`ci`, `deploy`, `scaffolding`, `owner`) let
 later consumers attach their own projection without a schema break — leave them
@@ -69,10 +69,12 @@ field at fault:
   `postDeploy[]` each carry ≥1 `envs`; each profile lists `localChecks` and
   `verificationChecks`; each `generated[]` entry carries ≥1 `outputs`, each
   a literal repository-relative file path (no glob or shell character), ≥1
-  `source` glob, a non-empty `command` and a non-empty `check` — an empty
-  `command` passes every filesystem-level check below while leaving nothing
-  to run the freshness regeneration, and an entry without a `check` is a
-  generator CI cannot run.
+  `source` glob, a non-empty `command` and a non-empty `check`, and
+  `parallel`, when present, is `true` or `false` — an empty `command` passes
+  every filesystem-level check below while leaving nothing to run the
+  freshness regeneration, and an entry without a `check` is a generator CI
+  cannot run. A check runs concurrently only when every entry declaring it
+  sets `parallel: true`; absent, it keeps the serial order.
 - A key repeated in the file (two areas with one id) is an error, not a
   silent last-one-wins.
 
