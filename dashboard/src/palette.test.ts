@@ -18,10 +18,11 @@ const entries = () =>
 describe("the palette", () => {
   it("lists the views first, each with its count where it has one", () => {
     const labels = entries().map((e) => e.label);
-    expect(labels.slice(0, 6)).toEqual([
+    expect(labels.slice(0, 7)).toEqual([
       "Go to Merge (4)",
       "Go to Needs you",
       "Go to Running",
+      "Go to Capacity",
       "Go to Queue",
       "Go to History",
       "Go to Help",

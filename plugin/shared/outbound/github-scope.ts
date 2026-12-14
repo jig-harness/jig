@@ -33,6 +33,7 @@ import { apiRoute, VALUED } from "./gh-route.ts";
 import { githubToken } from "./github-credential.ts";
 import { gitConfigEnvOverride, gitIdentityEnv } from "../git-env.ts";
 import { swallow } from "../errors.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
 import { currentMs } from "../time.ts";
 
 type Env = Record<string, string | undefined>;
@@ -191,10 +192,10 @@ const ORIGIN_TTL_MS = 30_000;
 /** What this process read of each directory's repository, by its resolved path. */
 const origins = new Map<string, { repo: string | null; at: number }>();
 
-/** One local `git config` read of `dir`: its stdout, or `null` when the read failed (a spawn error, a timeout), which is not an absence. */
-function gitConfig(
+/** One local `git` read in `dir`: its stdout, or `null` when the read failed (a spawn error, a timeout), which is not an absence. */
+function gitRead(
   dir: string,
-  args: readonly string[],
+  argv: readonly string[],
   env: Env = process.env,
 ): string | null {
   try {
@@ -204,7 +205,7 @@ function gitConfig(
     // the answer is about the directory asked about. The base environment is
     // the caller's, so an in-process invocation's `HOME`/`XDG_CONFIG_HOME`
     // select the config files this read sees.
-    const read = spawnSync(git, ["-C", dir, "config", ...args], {
+    const read = spawnSync(git, ["-C", dir, ...argv], {
       env: gitIdentityEnv(env),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -213,12 +214,22 @@ function gitConfig(
     });
     if (read.error !== undefined || typeof read.stdout !== "string")
       return null;
-    // Exit 1 is git's "no such key"; anything else is a failed read.
+    // Exit 1 is git's own "no such value" (a `config` key, say);
+    // anything else is a failed read.
     return read.status === 0 || read.status === 1 ? read.stdout : null;
   } catch (error) {
     swallow(error, "a directory whose remote cannot be read addresses none");
     return null;
   }
+}
+
+/** One local `git config` read of `dir`: its stdout, or `null` when the read failed (a spawn error, a timeout), which is not an absence. */
+function gitConfig(
+  dir: string,
+  args: readonly string[],
+  env: Env = process.env,
+): string | null {
+  return gitRead(dir, ["config", ...args], env);
 }
 
 /**
@@ -288,6 +299,12 @@ function gitConfigAsync(
  * the remote `gh repo set-default` chose (`remote.<name>.gh-resolved`),
  * else the `origin` remote; `null` when there is none or it cannot be read.
  * A successful read is reused for a short while; a failed one is not kept.
+ *
+ * The read is of `dir`'s whole effective configuration — the global layer
+ * and a linked worktree's included — as `gh` itself reads it, since every
+ * caller mirrors the answer `gh` would give for a run in `dir`: enrollment
+ * and the hub's reads resolve the machine's checkout, and quote-owner
+ * attribution resolves the run's own working directory.
  */
 export function originRepo(dir: string): string | null {
   const at = resolve(dir);
@@ -296,6 +313,22 @@ export function originRepo(dir: string): string | null {
     return known.repo;
   const repo = readOriginRepo(at);
   return repo === null ? null : keep(at, repo);
+}
+
+/**
+ * The repository a configured checkout `dir` addresses, saying which of the
+ * two nulls `originRepo` folds together: `null` for a checkout whose
+ * remote names no repository (a checkout that names no remote at all
+ * included), and `unreadable` when the checkout cannot be read — it was
+ * moved, unmounted or replaced, or its directory is now inside another
+ * checkout, whose remote would otherwise pass for it. A caller that holds
+ * what a change names back to the next probe asks which, so a checkout it
+ * could not read never reads as one that addresses nothing.
+ */
+export function originRepoOutcome(
+  dir: string,
+): Outcome<string | null, "unreadable"> {
+  return readOriginRepoOutcome(resolve(dir));
 }
 
 /**
@@ -332,36 +365,90 @@ function resolvedRemote(resolved: string): {
   remote: string;
 } {
   let remote = "origin";
+  let repo: string | null = null;
   for (const line of resolved.split("\n")) {
     const match = /^remote\.(.+)\.gh-resolved\s+(\S+)/.exec(line);
     if (match === null) continue;
-    if (match[2] === "base") remote = match[1] ?? remote;
-    else {
-      const named = repoOfName(match[2]);
-      if (named !== null) return { repo: named, remote };
-    }
+    // `git config --get-regexp` lists a key once per layer, lowest
+    // precedence first, and its effective value is the last one: a
+    // checkout's own `gh-resolved` overrides the global layer's.
+    remote = match[1] ?? remote;
+    repo = match[2] === "base" ? null : repoOfName(match[2]);
   }
-  return { repo: null, remote };
+  return { repo, remote };
 }
 
-/** One uncached read of the repository `dir` addresses: the resolved remote, else `origin`. */
+/**
+ * One uncached read of the repository `at` addresses: the resolved remote,
+ * else `origin`, of `at`'s whole effective configuration — the global
+ * layer and a linked worktree's included, as `gh` reads it. Its two nulls
+ * stay apart: `null` for a checkout whose remote names no repository, and
+ * `unreadable` for a read it could not make.
+ */
+function readOriginRepoConfig(
+  at: string,
+  env: Record<string, string | undefined> = process.env,
+): Outcome<string | null, "unreadable"> {
+  const resolved = gitConfig(
+    at,
+    ["--includes", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
+    env,
+  );
+  if (resolved === null)
+    return failed("unreadable", `${at}: the remote could not be read`);
+  const { repo, remote } = resolvedRemote(resolved);
+  if (repo !== null) return ok(repo);
+  const url = gitConfig(
+    at,
+    ["--includes", "--get", `remote.${remote}.url`],
+    env,
+  );
+  return url === null
+    ? failed("unreadable", `${at}: the remote could not be read`)
+    : ok(repoOfRemote(url));
+}
+
+/** `readOriginRepoConfig` with its failed read folded into `null`, as `originRepo` answers. */
 function readOriginRepo(
   at: string,
   env: Record<string, string | undefined> = process.env,
 ): string | null {
-  const resolved = gitConfig(
-    at,
-    ["--get-regexp", "^remote\\..*\\.gh-resolved$"],
-    env,
-  );
-  if (resolved === null) return null;
-  const { repo, remote } = resolvedRemote(resolved);
-  if (repo !== null) return repo;
-  const url = gitConfig(at, ["--get", `remote.${remote}.url`], env);
-  return url === null ? null : repoOfRemote(url);
+  const repo = readOriginRepoConfig(at, env);
+  return repo.ok ? repo.value : null;
 }
 
-/** The asynchronous twin of `readOriginRepo`, sharing its parsing and bounds. */
+/**
+ * One uncached read of the repository the configured checkout `at`
+ * addresses, that says which of its two nulls it is: `null` for a checkout
+ * whose remote names no repository, and `unreadable` for one it could not
+ * read.
+ *
+ * The checkout is verified before it is read, since git's discovery walks
+ * up for one: a directory that lost its `.git` while it remains inside
+ * another checkout answers for that repository, whose change would then
+ * read as covered while its own wake is skipped.
+ */
+function readOriginRepoOutcome(
+  at: string,
+  env: Record<string, string | undefined> = process.env,
+): Outcome<string | null, "unreadable"> {
+  const prefix = gitRead(at, ["rev-parse", "--show-prefix"], env);
+  if (prefix === null)
+    return failed("unreadable", `${at}: the checkout could not be read`);
+  if (prefix.trim() !== "")
+    return failed(
+      "unreadable",
+      `${at}: Git finds the repository above it, so the checkout could not be read`,
+    );
+  return readOriginRepoConfig(at, env);
+}
+
+/**
+ * The asynchronous twin of `readOriginRepo`, sharing its parsing and bounds
+ * over the invocation's whole configuration — the global layer and a linked
+ * worktree's included, as `gh` itself reads it — since it answers for the
+ * run's own working directory, which may be any directory of its checkout.
+ */
 async function readOriginRepoAsync(
   at: string,
   env: Record<string, string | undefined>,

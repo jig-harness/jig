@@ -66,7 +66,7 @@ export interface StageAnatomy {
   launches: number | null;
   /** Sessions (or reviews) whose tokens were read. */
   sessions: number;
-  /** Launches none of whose sessions' tokens could be read. */
+  /** Launches without measured transcript usage or a complete pass-usage fallback. */
   launchesWithoutUsage: number;
   tokens: TokenAnatomy;
   /** Cache reads as a share of input, in percent; `null` with no input. */

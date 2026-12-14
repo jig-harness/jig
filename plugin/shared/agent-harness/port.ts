@@ -264,6 +264,7 @@ export interface LiveQuotaWindow {
   status: string;
   percent: number;
   resetsAt: string;
+  durationSec?: number;
 }
 
 /** Result of reading live quota windows for an account directory. */

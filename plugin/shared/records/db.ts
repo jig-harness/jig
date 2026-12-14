@@ -65,10 +65,11 @@
  * ([ADR-0012](../../../docs/adr/ADR-0012-failures-as-values.md)); a throw out
  * of a migration's SQL is a defect in the plugin, not in the database.
  */
-import { Database } from "bun:sqlite";
+import { constants, Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
+import { pathToFileURL } from "node:url";
 import { errnoCode, swallow } from "../errors.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import {
@@ -706,16 +707,26 @@ export interface ReadOnlyDatabase {
  * refused (`newer-schema`) as `openDatabase` refuses it; an older one is
  * returned as it is, `behind` set, for the caller to read what its schema
  * holds.
+ * `immutable` leaves even SQLite's WAL sidecars alone. The caller must
+ * verify that there is no active journal and the file stays unchanged for
+ * the whole read.
  */
 export function openReadOnly(
   spec: DatabaseSpec,
+  mode: "live" | "immutable" = "live",
 ): Outcome<ReadOnlyDatabase | null, OpenCode> {
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
   if (!existsSync(spec.path)) return ok(null);
   let db: Database | undefined;
   try {
-    db = new Database(spec.path, { readonly: true });
+    db =
+      mode === "immutable"
+        ? new Database(
+            `${pathToFileURL(spec.path).href}?immutable=1`,
+            constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI,
+          )
+        : new Database(spec.path, { readonly: true });
     db.run(`PRAGMA busy_timeout = ${BUSY_MS}`);
     const inspected = inspectDatabase(db, spec);
     if (inspected.refusal !== null) {

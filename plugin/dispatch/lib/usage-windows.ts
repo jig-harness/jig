@@ -46,6 +46,7 @@ import {
   parseUsage,
   readUsage,
   USAGE_PROVIDER,
+  USAGE_WINDOW_DURATION_SEC,
   USAGE_WINDOWS,
   type UsageWindows,
   windowCapped,
@@ -406,19 +407,41 @@ export function lineUsage(
   root = stateRoot(),
   nowMs = currentMs(),
 ): LineUsage | null {
-  if (account.provider === undefined)
-    return subscriptionLineUsage(account, nowMs);
+  if (account.provider === undefined) {
+    const usage = subscriptionLineUsage(account, nowMs);
+    // A subscription reading carries when it was observed but no lifetime of
+    // its own: it stops being current on the same interval a launch waits
+    // before asking again, so an old reading is never shown as this one.
+    if (usage === null || usage.expiresAt !== undefined) return usage;
+    const readAtMs = usage.readAt === null ? Number.NaN : parseMs(usage.readAt);
+    return Number.isFinite(readAtMs)
+      ? { ...usage, expiresAt: isoFromMs(readAtMs + USAGE_TTL_MS) }
+      : usage;
+  }
   const reading = readUsageReading(account, root);
   if (reading === null) return null;
   const windows = reading.windows;
+  const readAtMs =
+    reading.readAt === null ? Number.NaN : parseMs(reading.readAt);
   return {
     readAt: reading.readAt,
+    ...(Number.isFinite(readAtMs)
+      ? { expiresAt: isoFromMs(readAtMs + USAGE_TTL_MS) }
+      : {}),
     windows:
       windows === null
         ? []
-        : USAGE_WINDOWS.map((name) =>
-            displayUsageWindow({ name, ...windows[name] }, nowMs),
-          ),
+        : USAGE_WINDOWS.map((name) => {
+            const durationSec = USAGE_WINDOW_DURATION_SEC[name];
+            return displayUsageWindow(
+              {
+                name,
+                ...windows[name],
+                ...(durationSec === undefined ? {} : { durationSec }),
+              },
+              nowMs,
+            );
+          }),
     failure: reading.failure,
   };
 }

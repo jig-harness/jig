@@ -47,6 +47,7 @@ interface ParsedWindow {
   name: "short" | "weekly";
   usedPercent: number;
   resetsAt: string;
+  durationSec?: number;
 }
 
 interface CandidateFile {
@@ -91,10 +92,12 @@ function parseWindowSlot(value: unknown): ParsedWindow | null {
   const resetMs = Math.trunc(resetsAtSec * 1000);
   if (Math.abs(resetMs) > INSTANT_LIMIT_MS) return null;
   if (usedPercent < 0 || usedPercent > 100) return null;
+  const durationSec = windowMinutes * 60;
   return {
     name: windowMinutes <= 24 * 60 ? "short" : "weekly",
     usedPercent,
     resetsAt: isoFromMs(resetMs),
+    ...(Number.isFinite(durationSec) ? { durationSec } : {}),
   };
 }
 
@@ -262,6 +265,9 @@ function orderedWindows(
         status: isReached ? "rate-limited" : "ok",
         percent: parsedWin.usedPercent,
         resetsAt: parsedWin.resetsAt,
+        ...(parsedWin.durationSec === undefined
+          ? {}
+          : { durationSec: parsedWin.durationSec }),
       });
     }
   }

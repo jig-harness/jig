@@ -404,6 +404,34 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.423.0] - 2026-12-14
+
+### Added
+
+- The dispatch dashboard shows which models and worker roles each account runs, how much quota and daily budget remain, and how dispatcher sessions and workers share slots. Compare their recent token use and costs on the same page.
+
+## [0.422.1] - 2026-12-14
+
+### Fixed
+
+- A dispatched drive on a provider account whose harness cannot name a model on that provider (Claude Code, Codex) keeps the model its pass command names on CI-repair passes, instead of replacing it with the repository's `routing.subagents.ci_repair` alias (such as `sonnet`) or stopping with a routing error when `accounts[].context_window` is declared. The pass command therefore keeps the model the launch requested; `pass_usage.model` records the model the session's transcript reports, which a provider may name differently.
+
+## [0.422.0] - 2026-12-14
+
+### Added
+
+- Enrolled dispatchers wake repositories from the hub’s change feed (`probe:hub`),
+  bounding each held scope request inside the shortest enabled probe interval and
+  sharing same-cycle answers across sibling service probes. When the hub does not
+  answer, each due service probe immediately activates the hub’s shared-budget
+  host counts and falls back within its divided request budget, and a probe that
+  cannot keep its record says on stderr what it saw was not kept. The feed carries
+  forge and Linear changes only, so a Jira probe keeps its own job and reads with
+  the host's divided share of the budget the hosts share, and a Linear queue wakes
+  the checkout its `serve_defaults` namespace names it for. A configured checkout
+  whose repository cannot be read, or that is no longer a repository, is reported
+  unread and the cursor holds for the next run.
+
 ## [0.421.0] - 2026-12-14
 
 Route shared-record callers through one `records.shared` factory and widen shared-record targets for multi-host pickup work keys.
@@ -15206,7 +15234,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.421.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.423.0...HEAD
+[0.423.0]: https://github.com/jig-harness/jig/compare/v0.422.1...v0.423.0
+[0.422.1]: https://github.com/jig-harness/jig/compare/v0.422.0...v0.422.1
+[0.422.0]: https://github.com/jig-harness/jig/compare/v0.421.0...v0.422.0
 [0.421.0]: https://github.com/jig-harness/jig/compare/v0.420.2...v0.421.0
 [0.420.2]: https://github.com/jig-harness/jig/compare/v0.420.1...v0.420.2
 [0.420.1]: https://github.com/jig-harness/jig/compare/v0.420.0...v0.420.1
