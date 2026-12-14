@@ -25,6 +25,7 @@ import { feedRoute } from "../core/feed-routes.ts";
 import { loadIdentity } from "../core/host-enrollment.ts";
 import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import { observedHostRoutes } from "../core/host-observed.ts";
+import { beginQuarantine } from "../core/claims.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { hostWorldReader } from "../core/world-host-read.ts";
 import { worldReader } from "./world-reader.ts";
@@ -370,6 +371,17 @@ export async function startHub(
   // Give webhook admissions and scheduled writes time to take the lock.
   // Host calls use the same connection directly and can still fail fast.
   const base = { ...hostBase, storage: retryBusyStorage(storage, systemClock) };
+  // Before the identity exists and before any host is served: a database
+  // with no quarantine row is new, or restored from the enrollment backup.
+  const quarantined = await runUnit(
+    base,
+    { name: "hub:quarantine", timeoutMs: 2_000 },
+    (context) => beginQuarantine(base, context, systemClock.now()),
+  );
+  if (!quarantined.ok) {
+    sqlite.close();
+    return failed("unavailable", quarantined.failure.reason);
+  }
   const identity = await runUnit(
     base,
     { name: "hub:identity", timeoutMs: 2_000 },

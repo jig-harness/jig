@@ -566,3 +566,66 @@ export const changeHolds = sqliteTable(
     index("change_holds_until").on(table.partition, table.untilAt),
   ],
 );
+
+/**
+ * The claim on one target of a repository for one stage (`drive` or
+ * `followup` on a pull request, `pickup` on a tracker item's work key), in
+ * the repository's partition: its latest attempt, the enrolled host it was
+ * granted to and the launch metadata that host sent, when it was granted,
+ * the lease the host renews, and the end the host wrote onto it. A claim
+ * with no end holds its target until `lease_until` plus the drain margin
+ * passes; another grant then takes the next attempt over the same row.
+ */
+export const claims = sqliteTable(
+  "claims",
+  {
+    partition: text("partition").notNull(),
+    stage: text("stage").notNull(),
+    target: text("target").notNull(),
+    attempt: integer("attempt").notNull(),
+    host: text("host").notNull(),
+    claim: text("claim").notNull(),
+    grantedAt: integer("granted_at").notNull(),
+    leaseUntil: integer("lease_until").notNull(),
+    endedAt: integer("ended_at"),
+    end: text("end"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.stage, table.target] }),
+  ],
+);
+
+/**
+ * The free claim slots a host declared in its latest `hello`, in that
+ * host's partition: how many it declared, how many grants since took one,
+ * and when it declared them. A grant takes a slot first and gives it back
+ * when it was not granted; an end gives back the slot of a claim granted
+ * since that `hello`.
+ */
+export const claimSlots = sqliteTable(
+  "claim_slots",
+  {
+    partition: text("partition").notNull(),
+    declared: integer("declared").notNull(),
+    taken: integer("taken").notNull(),
+    declaredAt: integer("declared_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.partition] })],
+);
+
+/**
+ * The hub's claim quarantine, in the directory: why it began (a new
+ * database, or one that holds enrollments but no record of the claims it
+ * granted, as a restored backup does), when, and until when the hub grants
+ * no new claim. Written once, by the first start that finds no row.
+ */
+export const quarantine = sqliteTable(
+  "quarantine",
+  {
+    partition: text("partition").notNull(),
+    reason: text("reason").notNull(),
+    startedAt: integer("started_at").notNull(),
+    quarantineUntil: integer("quarantine_until").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.partition] })],
+);

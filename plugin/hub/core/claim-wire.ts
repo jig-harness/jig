@@ -1,0 +1,182 @@
+/**
+ * The claim calls' bodies on the host protocol, read and bounded
+ * ([design/control-plane.md § The host protocol](../../../design/control-plane.md#the-host-protocol)):
+ * a claim's target (a repository and a stage's pull request or item key),
+ * the attempt a call names, the launch metadata and end a host writes, the
+ * leases one `renew` names, and what a `hello` adds for claims: the free
+ * slots the host declares and the claims it replays.
+ */
+import { CLAIM_STAGES, type ClaimStage } from "./claim-operations.ts";
+import { asObject, repoSlug } from "./host-wire.ts";
+
+/** The capability a hub's `hello` answer names when it serves `claim`, `check`, `renew` and `end`. */
+export const CLAIMS_CAPABILITY = "claims-v1";
+/** The most leases one `renew` names, and the most claims one `hello` replays. */
+export const RENEW_LIMIT = 500;
+export const REPLAY_LIMIT = 100;
+/** The most free slots a host declares. */
+export const SLOTS_LIMIT = 1_000;
+/** The most bytes of JSON a claim's launch metadata or its end holds. */
+export const CLAIM_JSON_BYTES = 4_096;
+
+/** A claim's target as a call names it. */
+export interface ClaimTarget {
+  readonly repository: string;
+  readonly stage: ClaimStage;
+  /** The pull request of a drive or a follow-up; null for a pickup. */
+  readonly pr: number | null;
+  /** The tracker item's work key of a pickup; null for a pull request's stage. */
+  readonly item: string | null;
+  /** The target's name in the repository's partition: `pull:<pr>` or `item:<key>`. */
+  readonly target: string;
+}
+
+/** A claim of one attempt, as `check`, `renew`, `end` and a replay name it. */
+export interface AttemptTarget extends ClaimTarget {
+  readonly attempt: number;
+}
+
+const ITEM = /^[^\p{Cc}\p{Cf}]{1,128}$/u;
+
+function count(value: unknown, least = 1): value is number {
+  return (
+    typeof value === "number" && Number.isSafeInteger(value) && value >= least
+  );
+}
+
+/** A claim's target in `input`, or null where it names none. */
+export function readClaimTarget(
+  input: Record<string, unknown>,
+): ClaimTarget | null {
+  const { repository, stage, pr, item } = input;
+  if (typeof repository !== "string") return null;
+  const slug = repoSlug(repository);
+  if (slug === null || !(CLAIM_STAGES as readonly unknown[]).includes(stage))
+    return null;
+  if (stage === "pickup") {
+    if (typeof item !== "string" || !ITEM.test(item) || pr !== undefined)
+      return null;
+    return {
+      repository: slug,
+      stage,
+      pr: null,
+      item,
+      target: `item:${item}`,
+    };
+  }
+  if (!count(pr) || pr > 9_999_999_999 || item !== undefined) return null;
+  return {
+    repository: slug,
+    stage: stage as ClaimStage,
+    pr,
+    item: null,
+    target: `pull:${pr}`,
+  };
+}
+
+/** A claim's target and attempt in `input`, or null. */
+export function readAttemptTarget(
+  input: Record<string, unknown>,
+): AttemptTarget | null {
+  const target = readClaimTarget(input);
+  return target !== null && count(input.attempt)
+    ? { ...target, attempt: input.attempt }
+    : null;
+}
+
+/** `value`, an optional JSON object, as bounded JSON text; `"{}"` when absent, null when it is no object or too large. */
+export function boundedJson(value: unknown, required = false): string | null {
+  if (value === undefined) return required ? null : "{}";
+  const object = asObject(value);
+  if (object === null) return null;
+  const text = JSON.stringify(object);
+  return new TextEncoder().encode(text).byteLength <= CLAIM_JSON_BYTES
+    ? text
+    : null;
+}
+
+/** What one `claim` call asks. */
+export interface ClaimRequest {
+  readonly target: ClaimTarget;
+  /** The attempt the host asks for at the least, as the forge numbers a drive's launches. */
+  readonly attempt?: number;
+  readonly claim: string;
+}
+
+export function readClaimRequest(
+  input: Record<string, unknown>,
+): ClaimRequest | null {
+  const target = readClaimTarget(input);
+  const claim = boundedJson(input.claim);
+  if (target === null || claim === null) return null;
+  if (input.attempt === undefined) return { target, claim };
+  return count(input.attempt)
+    ? { target, attempt: input.attempt, claim }
+    : null;
+}
+
+/** What one `end` call asks. */
+export interface EndRequest {
+  readonly target: AttemptTarget;
+  readonly end: string;
+}
+
+export function readEndRequest(
+  input: Record<string, unknown>,
+): EndRequest | null {
+  const target = readAttemptTarget(input);
+  const end = boundedJson(input.end, true);
+  return target === null || end === null ? null : { target, end };
+}
+
+/** The leases one `renew` names, each a claim's target and attempt; null where one does not read or there are too many. */
+export function readLeases(
+  input: Record<string, unknown>,
+): AttemptTarget[] | null {
+  const { leases } = input;
+  if (!Array.isArray(leases) || leases.length > RENEW_LIMIT) return null;
+  const read: AttemptTarget[] = [];
+  for (const lease of leases) {
+    const object = asObject(lease);
+    const target = object === null ? null : readAttemptTarget(object);
+    if (target === null) return null;
+    read.push(target);
+  }
+  return read;
+}
+
+/** What a `hello` adds for claims: the free slots it declares, and the claims it replays; each absent when the host sent none. */
+export interface HelloClaims {
+  readonly slots: number | null;
+  readonly replayed: readonly AttemptTarget[];
+}
+
+/** A `hello`'s claim fields, or null where one is present and does not read. */
+export function readHelloClaims(
+  input: Record<string, unknown>,
+): HelloClaims | null {
+  const { slots, claims } = input;
+  if (slots !== undefined && (!count(slots, 0) || slots > SLOTS_LIMIT))
+    return null;
+  if (claims !== undefined) {
+    if (!Array.isArray(claims) || claims.length > REPLAY_LIMIT) return null;
+    const replayed: AttemptTarget[] = [];
+    for (const claim of claims) {
+      const object = asObject(claim);
+      const target = object === null ? null : readAttemptTarget(object);
+      if (target === null) return null;
+      replayed.push(target);
+    }
+    return { slots: slots ?? null, replayed };
+  }
+  return { slots: slots ?? null, replayed: [] };
+}
+
+/** How a call names a claim back to its host. */
+export function named(target: ClaimTarget): Record<string, unknown> {
+  return {
+    repository: target.repository,
+    stage: target.stage,
+    ...(target.pr === null ? { item: target.item } : { pr: target.pr }),
+  };
+}
