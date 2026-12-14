@@ -193,7 +193,8 @@ describe.skipIf(
 
     // hub forwards unknown subcommands to git, so its push, merge and pull are
     // refused as the git operations they are; git pull, an inline alias
-    // definition and both ATTACHED spellings of one are refused the same way.
+    // definition and both ATTACHED spellings of one are refused the same way,
+    // in every casing git accepts for the section name.
     for (const cmd of [
       "hub push origin main",
       "hub merge side",
@@ -201,7 +202,14 @@ describe.skipIf(
       "git pull origin main",
       "git -c alias.p=push p origin main",
       "git -calias.p=push p origin main",
+      "git --config-env alias.p=ENV p origin main",
       "git --config-env=alias.p=ENV p origin main",
+      "git -c Alias.p=push p origin main",
+      "git -cAlias.p=push p origin main",
+      "git --config-env=Alias.p=ENV p origin main",
+      "git -c ALIAS.P=push p origin main",
+      "git config Alias.P push",
+      "hub -cAlias.p=push p origin main",
     ]) {
       const blocked = runSh(cmd);
       expectSpawnExit(blocked, 2, cmd);
@@ -380,11 +388,33 @@ describe.skipIf(
       "git push --mirror https://example.invalid/repo.git",
       "git push --force-with-lease https://example.invalid/repo.git HEAD:main",
       "git push --signed https://example.invalid/repo.git HEAD:main",
+      // Git accepts unambiguous abbreviations of its long options, so an
+      // abbreviated `--repo` is a destination the parser cannot classify:
+      // the push is refused rather than validated against the configured
+      // remotes, which the abbreviation would override.
+      "git push --rep=https://example.invalid/repo.git",
+      "git push --re=https://example.invalid/repo.git",
+      "git push --rep https-destination-never-validated",
     ]) {
       const blockedPush = runSh(cmd, scratchRepo.tree);
       expectSpawnExit(blockedPush, 2, cmd);
       expect(blockedPush.stderr).toContain("refusing direct git push");
     }
+
+    // The full `--repo` spelling the parser recognizes is validated for what
+    // it names (a positional beside `--repo` is a repository for git, never
+    // a refspec, so the recognized spelling is exercised without one): with
+    // an upstream set, pushing to the scratch repo's own remote stays allowed.
+    expectSpawnExit(
+      runSh("git push -q -u origin main", scratchRepo.tree),
+      0,
+      "scratch -u push to own remote",
+    );
+    expectSpawnExit(
+      runSh("git push -q --repo=origin", scratchRepo.tree),
+      0,
+      "scratch --repo=origin push",
+    );
 
     // Pushing from the scratch repo to a network URL is still refused.
     const networkPush = runSh(

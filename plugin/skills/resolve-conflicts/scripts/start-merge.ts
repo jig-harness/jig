@@ -20,23 +20,30 @@
  * base section (`merge.conflictStyle=zdiff3`). A forge that cannot be read
  * leaves git's own merge, and the report says why — inside a guarded drive
  * pass, however, that answer also refuses the merge: this script's merge is
- * the pass guard's exempt entry point, so it runs only for a pull request's
- * forge-verified base branch, never a caller-chosen one.
+ * the pass guard's exempt entry point, so it runs only for the driven pull
+ * request's forge-verified base — the pull request the pass drives, its
+ * worktree, the repository's configured remote, and the base branch and
+ * commit the forge names — never a caller-chosen spelling of any of them.
  *
  * Exit codes: 0 merged and committed; 9 stopped on conflicts, the merge left
  * open for resolution; 3 refused before touching anything (an operation
  * already open, staged changes, local changes git would overwrite, or a
- * guarded pass whose `--base` the forge does not confirm as the pull
- * request's base); 1 a step failed (the report names it); 2 usage, or not
+ * guarded pass whose pull request, remote or `--base` the forge does not
+ * confirm as the driven pull request's verified base); 1 a step failed (the report names it); 2 usage, or not
  * inside a git work tree. `--json` prints the report on stdout; the prose
  * goes to stderr either way.
  */
 import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { readRemoteName } from "../../../shared/consumer.ts";
 import { PASS_GUARD_ENV } from "../../../shared/drive-pass-guard.ts";
-import { realBinaryForAuthorizedCall } from "../../../shared/drive-pass-shim.ts";
+import {
+  PASS_GUARD_SHIM_DIR_ENV,
+  realBinaryForAuthorizedCall,
+} from "../../../shared/drive-pass-shim.ts";
 import { isRecord, isString, valueAt } from "../../../shared/guards.ts";
 import { resolvePr } from "../../drive-pr/scripts/lib/proc.ts";
 import {
@@ -208,33 +215,106 @@ function authorizedMergeProgram(): string {
   return realBinaryForAuthorizedCall("git", process.env) ?? "git";
 }
 
+/** Whether two worktree paths name the same directory, however each was written. */
+function sameWorktree(left: string, right: string): boolean {
+  const real = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  const a = real(left);
+  const b = real(right);
+  return process.platform === "win32"
+    ? a.toLowerCase() === b.toLowerCase()
+    : a === b;
+}
+
+/**
+ * Why the exempt merge cannot be bound to the identity the driver drives:
+ * the pull request the pass drives (`--pr` must name `$DRIVE_PR_TARGET`),
+ * the driven worktree, and the repository's configured remote — the remote
+ * the forge resolves the pull request in. Null when every binding holds.
+ */
+function drivenIdentityRefusal(input: StartMergeInput): string | null {
+  const driven = process.env.DRIVE_PR_TARGET ?? "";
+  if (driven === "")
+    return "this merge runs inside a guarded drive pass with no driven pull request to bind it to, so its base branch cannot be verified";
+  if (input.pr === null || String(input.pr) !== driven)
+    return `--pr ${input.pr ?? "none"} is not the pull request this pass drives (#${driven}); the exempt merge is bound to the driven pull request`;
+  const drivenWorktree = process.env.DRIVE_PR_WORKTREE ?? "";
+  if (drivenWorktree !== "" && !sameWorktree(drivenWorktree, input.root))
+    return `this worktree (${input.root}) is not the driven one (${drivenWorktree}); the exempt merge is bound to the driven worktree`;
+  const configured = readRemoteName(input.root);
+  if ("error" in configured)
+    return `the repository's configured remote could not be read (${configured.error}), so the merge's remote cannot be bound to it`;
+  const { remote } = configured;
+  if (remote !== input.remote)
+    return `--remote ${input.remote} is not the repository's configured remote (${remote}); the exempt merge is bound to the driven repository's own remote`;
+  return null;
+}
+
+/**
+ * Why the forge does not confirm the bound merge's base: it must name the
+ * pull request's base branch and the base head commit, and the local
+ * remote-tracking ref must carry that very commit, so a fetched base the
+ * pull request no longer has cannot be merged through the exempt path.
+ * Null when the base is verified.
+ */
+async function verifiedBaseRefusal(
+  input: StartMergeInput,
+): Promise<string | null> {
+  const pr = input.pr as number;
+  const answer = await input.ask("retarget", { number: pr });
+  if (!answer.ok)
+    return `the forge could not verify #${pr}'s base branch (${answer.failure.reason}), so the merge is refused rather than run unverified`;
+  const shape = valueAt(answer.value, "data", "repository", "pullRequest");
+  if (!isRecord(shape))
+    return `the forge's answer names no pull request #${pr}, so its base branch cannot be verified`;
+  const baseRefName = shape.baseRefName;
+  if (!isString(baseRefName) || baseRefName === "")
+    return `the forge's answer for #${pr} names no base branch, so the merge is refused rather than run unverified`;
+  if (baseRefName !== input.base)
+    return `--base ${input.base} is not #${pr}'s base branch (${baseRefName}); this script merges only the pull request's verified base`;
+  const baseRefOid = shape.baseRefOid;
+  if (!isString(baseRefOid) || baseRefOid === "")
+    return `the forge's answer for #${pr} names no base commit, so the merge is refused rather than run unverified`;
+  const ref = `refs/remotes/${input.remote}/${input.base}`;
+  const localBase = resolveCommit(input.root, ref);
+  if (localBase === null)
+    return `${ref} does not name a commit; fetch the verified base first`;
+  if (localBase !== baseRefOid)
+    return `${ref} is not #${pr}'s base branch head (${baseRefOid.slice(0, 12)}); fetch the verified base first`;
+  return null;
+}
+
 /**
  * Why the guarded-pass exemption this script's merge carries is refused, or
  * null when it may run. The pass guard refuses a pass's direct merges; this
- * script's own merge is exempt, so the exemption must be bound to a pull
- * request's verified base: a caller-chosen `--base` (and a forge that cannot
- * say which base the pull request targets) is refused rather than merged
- * through the exempt path. Outside a guarded pass nothing changes: a person
- * runs this script directly, and their merges were never refused.
+ * script's own merge is exempt, so the exemption must be bound to what the
+ * driver verified: the driven pull request (`--pr` must name
+ * `$DRIVE_PR_TARGET`), the driven worktree, the repository's configured
+ * remote, and the forge-confirmed base branch with the base commit the
+ * forge names — a caller-chosen pull request, remote or `--base`, and a
+ * local base ref that is not the pull request's actual base head, are all
+ * refused rather than merged through the exempt path.
+ *
+ * The verification runs inside a guarded pass (`JIG_DRIVE_PASS_GUARD=1`) AND
+ * while a pass-guard shim directory is active: unsetting only the guard
+ * marker leaves the exempt absolute-path merge resolving the real git
+ * binary, so the marker alone cannot be what gates it. Outside both — a
+ * person's own session — nothing changes: their merges were never refused.
  */
 async function refusedAuthorizedBase(
   input: StartMergeInput,
 ): Promise<string | null> {
-  if (process.env[PASS_GUARD_ENV] !== "1") return null;
-  if (input.pr === null)
-    return "no pull request was named, and none could be read for this branch, so its base branch cannot be verified";
-  const answer = await input.ask("retarget", { number: input.pr });
-  if (!answer.ok)
-    return `the forge could not verify #${input.pr}'s base branch (${answer.failure.reason}), so the merge is refused rather than run unverified`;
-  const shape = valueAt(answer.value, "data", "repository", "pullRequest");
-  if (!isRecord(shape))
-    return `the forge's answer names no pull request #${input.pr}, so its base branch cannot be verified`;
-  const baseRefName = shape.baseRefName;
-  if (!isString(baseRefName) || baseRefName === "")
-    return `the forge's answer for #${input.pr} names no base branch, so the merge is refused rather than run unverified`;
-  if (baseRefName !== input.base)
-    return `--base ${input.base} is not #${input.pr}'s base branch (${baseRefName}); this script merges only the pull request's verified base`;
-  return null;
+  const shimDir = process.env[PASS_GUARD_SHIM_DIR_ENV];
+  const shimActive = typeof shimDir === "string" && shimDir !== "";
+  if (process.env[PASS_GUARD_ENV] !== "1" && !shimActive) return null;
+  const identity = drivenIdentityRefusal(input);
+  if (identity !== null) return identity;
+  return await verifiedBaseRefusal(input);
 }
 
 /** Run git's own merge of `ref`. */

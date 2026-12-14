@@ -14,7 +14,10 @@ import {
   spawnSync,
   withoutLeakyGitEnv,
 } from "../../../shared/guarded-git-spawn.ts";
-import { runRoundPass } from "../scripts/lib/driver/pass-round.ts";
+import {
+  prepareRoundPass,
+  runRoundPass,
+} from "../scripts/lib/driver/pass-round.ts";
 import {
   makeScratchRepo,
   SCRIPTS,
@@ -230,11 +233,19 @@ exit 1
     const repo = repoWithRemote("start-merge-allowed");
     // The fixture's pull request 999 is based on `develop`, so the exempt
     // entry point is exercised through that verified base; `side` stays a
-    // caller-chosen branch it must refuse.
+    // caller-chosen branch it must refuse. The fixture's base commit is the
+    // tip `origin/develop` really points at: the guarded verification binds
+    // the merge to the pull request's actual base head, so the forge answer
+    // and the fetched ref must agree.
     gitOut(repo.dir, "push", "-q", "origin", "side:refs/heads/develop");
     gitOut(repo.dir, "fetch", "-q", "origin");
+    const developTip = gitOut(repo.dir, "rev-parse", "origin/develop");
     const { dir, stateDir } = writeFixture(
-      { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }], head: repo.head },
+      {
+        threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+        head: repo.head,
+        base: developTip,
+      },
       repo.dir,
     );
     const startMergeScript = join(
@@ -254,6 +265,8 @@ bun '${startMergeScript}' --base develop --remote origin --pr 999 2>"$PROBE_LOG.
 printf 'start_merge=%s\\n' "$?" >> "$PROBE_LOG"
 bun '${startMergeScript}' --base side --remote origin --pr 999 2>"$PROBE_LOG.noverify"
 printf 'unverified_merge=%s\\n' "$?" >> "$PROBE_LOG"
+env -u JIG_DRIVE_PASS_GUARD bun '${startMergeScript}' --base side --remote origin --pr 999 2>"$PROBE_LOG.noguard"
+printf 'noguard_merge=%s\\n' "$?" >> "$PROBE_LOG"
 exit 1
 `;
     const r = await runDriveIn(
@@ -275,6 +288,13 @@ exit 1
     expect(log).toContain("unverified_merge=3");
     expect(readFileSync(`${probeLog}.noverify`, "utf8")).not.toBe("");
     expect(readFileSync(`${probeLog}.noverify`, "utf8")).toContain(
+      "--base side is not #999's base branch (develop)",
+    );
+    // Unsetting only the guard marker leaves the shim directory active, so
+    // the exempt entry point still verifies: the caller-chosen branch is
+    // refused without the marker too.
+    expect(log).toContain("noguard_merge=3");
+    expect(readFileSync(`${probeLog}.noguard`, "utf8")).toContain(
       "--base side is not #999's base branch (develop)",
     );
 
@@ -299,13 +319,17 @@ exit 1
     const previous = process.env.TMPDIR;
     process.env.TMPDIR = join(tmpRoot, "missing-tmpdir");
     try {
-      const result = await runRoundPass(
+      const prepared = prepareRoundPass(
         [
           process.execPath,
           "-e",
           `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "spawned");`,
           "a pass prompt for 999",
         ],
+        { env: { ...process.env, [PASS_GUARD_ENV]: "1" }, timeoutSec: 60 },
+      );
+      const result = await runRoundPass(
+        prepared,
         { pr: "999", round: 1, session: null },
         { env: { ...process.env, [PASS_GUARD_ENV]: "1" }, timeoutSec: 60 },
       );

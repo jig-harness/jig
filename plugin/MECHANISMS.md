@@ -1121,7 +1121,11 @@ stops a model. A team that runs passes unattended should know which:
   resolved through `url.*.pushInsteadOf` / `insteadOf` rewrites exactly as
   git applies them, never in its unreadable local spelling — and
   optional-value options (`--force-with-lease`, `--signed` and their kind)
-  never consume the following argument. Installing the shims is
+  never consume the following argument. Git accepts unambiguous
+  abbreviations of its long options (`--rep=` for `--repo=`), so any
+  option token the destination parser cannot classify leaves the push's
+  destination unreadable and the push is refused rather than validated
+  against remotes the invocation may override. Installing the shims is
   load-bearing: when they cannot be installed, the driver refuses to spawn
   the pass rather than run it with the boundary silently disarmed. The
   guarded push (`skills/drive-pr/scripts/guarded-push.ts`) owns its own Git
@@ -1129,9 +1133,15 @@ stops a model. A team that runs passes unattended should know which:
   (`realBinaryForAuthorizedCall`), so that one call bypasses the shims
   while each child it launches keeps the shimmed `PATH` — and arms the
   mailbox's `hold-push` recheck; `start-merge.ts` merges only the pull
-  request's validated base: inside a guarded pass the forge must confirm
-  `--base` as the pull request's actual base branch (a caller-chosen
-  branch, or a forge that cannot answer, is refused), and
+  request's validated base: inside a guarded pass (or while a pass-guard
+  shim directory is active — unsetting the marker alone leaves the exempt
+  absolute-path merge resolving the real binary, so the shim demands the
+  same verification) the merge is bound to the driven pull request
+  (`--pr` must name `$DRIVE_PR_TARGET`), its worktree, the repository's
+  configured remote, and the forge-confirmed base branch whose head commit
+  the local remote ref must carry (a caller-chosen pull request, remote or
+  `--base`, a forge that cannot answer, or a fetched base ref that is not
+  the pull request's base head, is refused), and
   `base-sync.ts` reaches that same merge through `prepared-merge.ts`.
   **Accepted risks:** a pass still runs as the same operating-system user
   with the host's forge and Git credentials, so an unrestricted pass that
@@ -1143,7 +1153,8 @@ stops a model. A team that runs passes unattended should know which:
   the pass resolve to commands whose names never appear in the arguments,
   so both layers refuse the literal subcommands and the inline alias
   definitions they can read — attached spellings included
-  (`-c<alias.…>=…`, `--config-env=<alias.…>=…`) — and treat pre-arranged
+  (`-c<alias.…>=…`, `--config-env=<alias.…>=…`), in every casing git
+  accepts for the section name — and treat pre-arranged
   aliases like every other same-user escape; git prepends its own
   exec-path directory ahead of `PATH` for every child it spawns, so a
   hook that an authorized Git call launches resolves a bare `git` name

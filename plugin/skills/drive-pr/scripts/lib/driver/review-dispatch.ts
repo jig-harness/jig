@@ -32,6 +32,8 @@ import {
 
 import {
   type RoundPassResult,
+  cleanupPreparedPass,
+  prepareRoundPass,
   runRoundPass,
   withPassRound,
 } from "./pass-round.ts";
@@ -221,6 +223,68 @@ export async function prepareReviewPass(
   };
 }
 
+/**
+ * Commit the durable charge and the local pass counter for a review pass,
+ * or the drive's exit when the round must stop instead (a spent wall-clock
+ * cap, a head that cannot be recorded). Nothing above the caller's final
+ * mailbox checkpoint may spend real budget, so the charge runs after it:
+ * "never charge until certain" needs no compensating refund (the earlier
+ * charge-then-refund design's compensating action had its own ABA gap on
+ * the compare-and-swap). The `bump-attempt` round-trip is the one
+ * irreducible await between that checkpoint and the spawn: a directive
+ * landing in it is caught only at the next checkpoint — accepted
+ * deliberately, because closing it would need the charge and the spawn to
+ * be literally the same operation, which they cannot be.
+ */
+async function chargeReviewPass(
+  context: DriveRoundContext,
+  apiHead: string,
+  round: number,
+): Promise<number | null> {
+  // The wall-clock cap is read here, after every await above it in the
+  // dispatch, so the time those reads took is not lost to the pass: a spent
+  // cap stops the drive before any budget is charged.
+  if (context.circuit !== undefined && wallClockReached(context.circuit)) {
+    return await stopAtCeiling(context.circuit, "wall-clock", round, false);
+  }
+  context.passes += 1;
+  const bump = await runDriveState(
+    ["bump-attempt", context.pr, "--head", apiHead],
+    { stderr: "inherit" },
+  );
+  // A PR-wide refusal is not a persistence fault, and flattening it into
+  // one costs exactly what the gate provides. `drive.ts`'s own per-PR
+  // lock does NOT cover this case: that lock is only ever held by another
+  // `drive.ts`, so an INTERACTIVE pass in another worktree — an agent
+  // walking SKILL.md by hand, which takes no lock at all — is invisible
+  // to it, and this is the first call that meets that session's lease.
+  // Propagated with its own code so a log reads as "another tree is
+  // driving this PR" rather than "the state dir is unwritable"; the
+  // child's stderr is already inherited and names the tree, its session
+  // and how to check it.
+  if (bump.code === DRIVE_HELD_ELSEWHERE_EXIT) {
+    fail(
+      DRIVE_HELD_ELSEWHERE_EXIT,
+      `PR #${context.pr} is being driven from another working tree; stopping rather than becoming the second resolver`,
+    );
+  }
+  if (bump.code !== 0) {
+    fail(
+      1,
+      `cannot record this pass against PR #${context.pr}'s head; stopping rather than driving unbounded`,
+    );
+  }
+  // The attempt write above is the last await before the spawn; a cap that
+  // ran out during it stops the drive here instead of starting an agent
+  // with a one-second deadline. The write landed, so the local pass counter
+  // is given back to stay in step with what ran.
+  if (context.circuit !== undefined && wallClockReached(context.circuit)) {
+    context.passes -= 1;
+    return await stopAtCeiling(context.circuit, "wall-clock", round, false);
+  }
+  return null;
+}
+
 export async function dispatchReviewPass(
   context: DriveRoundContext,
   apiHead: string,
@@ -245,106 +309,80 @@ export async function dispatchReviewPass(
   // is load-bearing.
   let passSpawnProgressStamp: Promise<unknown> | null = null;
   let passStartTicks: number | undefined;
-  // Several awaited state/account reads separate the earlier round check
-  // from this spawn, and a directive sent during one of them must still
-  // prevent a new pass — this checkpoint is the LAST await before the
-  // charge below and the spawn that follows it, and it reads the ledger's
-  // claims too.
-  const mailboxAtSpawn = await context.mailboxCheckpoint({ beforePass: true });
-  if (typeof mailboxAtSpawn === "number") return mailboxAtSpawn;
-  if (mailboxAtSpawn === "resumed") return "continue";
-  // Commit the durable charge and the local pass counter HERE, not
-  // earlier: everything above this line can still abort without a pass
-  // running, so nothing above it may spend real budget. This replaced an
-  // earlier charge-then-refund design whose compensating refund had its
-  // own correctness gap (an ABA case on its compare-and-swap) — "never
-  // charge until certain" needs no compensating action at all. The one
-  // irreducible residual is the `bump-attempt` call's own round-trip
-  // immediately below: a directive landing in that single await is not
-  // caught before this dispatch, only at the next checkpoint — accepted
-  // deliberately, because closing it would need the charge and the spawn
-  // to be literally the same operation, which they cannot be.
-  // The wall-clock cap is read again here, after every await above, so the
-  // time those reads took is not lost to the pass: a spent cap stops the
-  // drive before any budget is charged.
-  if (context.circuit !== undefined && wallClockReached(context.circuit)) {
-    return await stopAtCeiling(context.circuit, "wall-clock", round, false);
-  }
-  context.passes += 1;
-  const bump = await runDriveState(
-    ["bump-attempt", context.pr, "--head", apiHead],
-    { stderr: "inherit" },
-  );
-  // A PR-wide refusal is not a persistence fault, and flattening it into
-  // one costs exactly what the gate provides. `drive.ts`'s own
-  // per-PR lock does NOT cover this case: that lock is only ever held by
-  // another `drive.ts`, so an INTERACTIVE pass in another worktree — an
-  // agent walking SKILL.md by hand, which takes no lock at all — is
-  // invisible to it, and this is the first call that meets that session's
-  // lease. Propagated with its own code so a log reads as "another tree is
-  // driving this PR" rather than "the state dir is unwritable"; the child's
-  // stderr is already inherited and names the tree, its session and how to
-  // check it.
-  if (bump.code === DRIVE_HELD_ELSEWHERE_EXIT) {
-    fail(
-      DRIVE_HELD_ELSEWHERE_EXIT,
-      `PR #${context.pr} is being driven from another working tree; stopping rather than becoming the second resolver`,
+  // The pass is prepared — harness argv and the pass-guard shims, whose
+  // installation probes git synchronously — BEFORE the checkpoint below:
+  // while a probe blocks, the event loop can process no heartbeat, takeover
+  // notification or directive, so an install placed after the checkpoint
+  // would let a claim revoked or a directive posted during its probes still
+  // spawn a pass. Prepared first, the checkpoint below stays the last await
+  // before the charge and the spawn, exactly as its own comment promises.
+  const passPrepared = prepareRoundPass(prepared?.argv ?? context.agent, {
+    env: prepared?.env ?? baseEnv,
+  });
+  let passRes: RoundPassResult;
+  let passHandle: RunHandle | null;
+  let ancestors: number[] | undefined;
+  let passCgroup: string | undefined;
+  let passCgroupNamespace: string | undefined;
+  try {
+    // Several awaited state/account reads separate the earlier round check
+    // from this spawn, and a directive sent during one of them must still
+    // prevent a new pass — this checkpoint is the LAST await before the
+    // charge below and the spawn that follows it, and it reads the ledger's
+    // claims too.
+    const mailboxAtSpawn = await context.mailboxCheckpoint({
+      beforePass: true,
+    });
+    if (typeof mailboxAtSpawn === "number") return mailboxAtSpawn;
+    if (mailboxAtSpawn === "resumed") return "continue";
+    const charged = await chargeReviewPass(context, apiHead, round);
+    if (charged !== null) return charged;
+    context.passIdentity = resolveAccountIdentity(context.agent);
+    const session = prepared?.correlation.sessionId ?? null;
+    // Recalculated immediately before the spawn: the preparation, the mailbox
+    // checkpoint and the attempt write all ran after the first calculation.
+    const spawnDeadlineSec = passDeadlineUnderCap(
+      context.circuit,
+      passTimeoutSeconds(),
     );
-  }
-  if (bump.code !== 0) {
-    fail(
-      1,
-      `cannot record this pass against PR #${context.pr}'s head; stopping rather than driving unbounded`,
-    );
-  }
-  // The attempt write above is the last await before the spawn; a cap that
-  // ran out during it stops the drive here instead of starting an agent with
-  // a one-second deadline. The write landed, so the local pass counter is
-  // given back to stay in step with what ran.
-  if (context.circuit !== undefined && wallClockReached(context.circuit)) {
-    context.passes -= 1;
-    return await stopAtCeiling(context.circuit, "wall-clock", round, false);
-  }
-  context.passIdentity = resolveAccountIdentity(context.agent);
-  const session = prepared?.correlation.sessionId ?? null;
-  // Recalculated immediately before the spawn: the preparation, the mailbox
-  // checkpoint and the attempt write all ran after the first calculation.
-  const spawnDeadlineSec = passDeadlineUnderCap(
-    context.circuit,
-    passTimeoutSeconds(),
-  );
-  const ancestors = passAncestors();
-  const passCgroup = pendingPassCgroup();
-  const passCgroupNamespace = currentCgroupNamespace();
-  const passRes = await span("pass", { round }, () =>
-    runRoundPass(
-      prepared?.argv ?? context.agent,
-      { pr: context.pr, round, session },
-      {
-        env: prepared?.env ?? baseEnv,
-        // `0` disables, matching every other deadline knob in this skill; `run()`
-        // takes the absence of the field as "no deadline" rather than a zero.
-        ...(spawnDeadlineSec > 0 ? { timeoutSec: spawnDeadlineSec } : {}),
-        onSpawn: (handle) => {
-          passStartTicks = pendingPassStart(handle.pid);
-          passSpawnProgressStamp = runDriveState(
-            ["progress", context.pr, "--phase", "pass-spawned"],
-            { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
-          ).then((progressStamp) => {
-            if (progressStamp.code !== 0) {
-              console.error(
-                `drive.ts: could not stamp progress for round ${round}'s pass (drive-state.ts exited ${progressStamp.code}) — continuing anyway.`,
-              );
-            }
-          });
+    ancestors = passAncestors();
+    passCgroup = pendingPassCgroup();
+    passCgroupNamespace = currentCgroupNamespace();
+    passRes = await span("pass", { round }, () =>
+      runRoundPass(
+        passPrepared,
+        { pr: context.pr, round, session },
+        {
+          env: prepared?.env ?? baseEnv,
+          // `0` disables, matching every other deadline knob in this skill; `run()`
+          // takes the absence of the field as "no deadline" rather than a zero.
+          ...(spawnDeadlineSec > 0 ? { timeoutSec: spawnDeadlineSec } : {}),
+          onSpawn: (handle) => {
+            passStartTicks = pendingPassStart(handle.pid);
+            passSpawnProgressStamp = runDriveState(
+              ["progress", context.pr, "--phase", "pass-spawned"],
+              { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
+            ).then((progressStamp) => {
+              if (progressStamp.code !== 0) {
+                console.error(
+                  `drive.ts: could not stamp progress for round ${round}'s pass (drive-state.ts exited ${progressStamp.code}) — continuing anyway.`,
+                );
+              }
+            });
+          },
         },
-      },
-    ),
-  );
-  // Captured before `activePass` is cleared: the PASS_DEADLINE branch below
-  // needs it to witness the pass tree's termination, which happens after
-  // this point.
-  const passHandle = driverRuntime.activePass;
+      ),
+    );
+    // Captured before `activePass` is cleared: the PASS_DEADLINE branch below
+    // needs it to witness the pass tree's termination, which happens after
+    // this point.
+    passHandle = driverRuntime.activePass;
+  } finally {
+    // The pass is spawned (or the dispatch refused before it); the shims
+    // `prepareRoundPass` installed are this dispatch's to remove. Idempotent
+    // with `runRoundPass`'s own cleanup, which runs when the pass ends.
+    cleanupPreparedPass(passPrepared);
+  }
   await requireDriverPassRegistrations(context.held);
   driverRuntime.activePass = null;
   // Joined here, before the pass result is interpreted or anything below

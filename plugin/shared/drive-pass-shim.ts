@@ -48,15 +48,33 @@ export const PASS_GUARD_SHIM_DIR_ENV = "JIG_DRIVE_PASS_SHIM_DIR";
 const GUARDED_TOOLS = [
   {
     name: "git",
-    trigger: "push|merge|pull|alias.*|-calias.*|--config-env=alias.*",
+    trigger: gitAliasTrigger(),
   },
   { name: "gh", trigger: "merge|api" },
   { name: "glab", trigger: "merge" },
   {
     name: "hub",
-    trigger: "push|merge|pull|alias.*|-calias.*|--config-env=alias.*",
+    trigger: gitAliasTrigger(),
   },
 ] as const;
+
+/**
+ * The shell `case` pattern a POSIX shell matches case-sensitively, while git
+ * folds the case of `alias.*` configuration keys (`Alias.p=push` is a valid
+ * inline alias): every letter of the section name becomes a bracket class so
+ * the fast path forwards any casing of an alias key into the module instead
+ * of running it as a real command.
+ */
+function caseFoldedGlob(word: string): string {
+  return [...word]
+    .map((ch) => `[${ch.toLowerCase()}${ch.toUpperCase()}]`)
+    .join("");
+}
+
+function gitAliasTrigger(): string {
+  const alias = caseFoldedGlob("alias");
+  return `push|merge|pull|${alias}.*|-c${alias}.*|--config-env=${alias}.*`;
+}
 
 type GuardedTool = (typeof GUARDED_TOOLS)[number]["name"];
 
@@ -97,21 +115,60 @@ const GIT_PREFIX_OPTIONS_WITH_VALUE = new Set([
   "--config-env",
 ]);
 
+/** Push options whose value git requires as a separate token, so the token
+ * after them is never a refspec or a destination (`--repo` is handled
+ * separately as the destination it names). */
 const GIT_PUSH_OPTIONS_WITH_VALUE = new Set([
-  "--repo",
   "-o",
   "--push-option",
   "--receive-pack",
   "--exec",
 ]);
 
-// `--force-with-lease`, `--signed`, `--recurse-submodules` and
-// `--negotiation-tip` take an OPTIONAL value, and only one ATTACHED with `=`;
-// written detached (`--force-with-lease <ref>`) the next argument is a refspec
-// or a destination, never the option's value, so consuming it as one would let
-// a push destination past `parsePushTargets` by mistaking it for an option
-// value. Their attached spellings are single arguments either way, which the
-// one-step default below already handles.
+/** Push options that take an optional value, only attached with `=`: written
+ * detached (`--force-with-lease <ref>`) the next argument is a refspec or a
+ * destination, never the option's value, so consuming it as one would let a
+ * push destination past `parsePushTargets` by mistaking it for an option
+ * value. */
+const GIT_PUSH_OPTIONS_WITH_OPTIONAL_VALUE = new Set([
+  "--force-with-lease",
+  "--signed",
+  "--recurse-submodules",
+  "--negotiation-tip",
+]);
+
+/** Push options that take no value at all: refspecs and the destination may
+ * follow them freely. */
+const GIT_PUSH_FLAGS = new Set([
+  "--all",
+  "--branches",
+  "--mirror",
+  "--tags",
+  "--follow-tags",
+  "--atomic",
+  "--delete",
+  "-d",
+  "--dry-run",
+  "-n",
+  "--porcelain",
+  "--progress",
+  "--verbose",
+  "-v",
+  "--quiet",
+  "-q",
+  "--force",
+  "-f",
+  "--force-if-includes",
+  "--set-upstream",
+  "-u",
+  "--thin",
+  "--verify",
+  "--ipv4",
+  "-4",
+  "--ipv6",
+  "-6",
+  "--prune",
+]);
 
 function pathEnvKey(env: Record<string, string | undefined>): string {
   for (const key of Object.keys(env)) {
@@ -524,28 +581,72 @@ function isSameOrNested(pathA: string, pathB: string): boolean {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
+/** Whether a `--name` this parser recognizes precedes an attached `=value`,
+ * or the `--no-` negation of a flag: neither names a destination. */
+function knownAttachedName(name: string): boolean {
+  return (
+    GIT_PUSH_OPTIONS_WITH_VALUE.has(name) ||
+    GIT_PUSH_OPTIONS_WITH_OPTIONAL_VALUE.has(name) ||
+    GIT_PUSH_FLAGS.has(name) ||
+    name.startsWith("--no-")
+  );
+}
+
+/** How many arguments the push option `arg` consumes, or null when its
+ * spelling is one this parser does not recognize — git accepts unambiguous
+ * abbreviations of its long options, so an unclassified token may name a
+ * destination (`--rep=` for `--repo=`) and the caller must refuse the push
+ * rather than validate a destination the invocation may override. */
+function pushOptionStep(arg: string): number | null {
+  if (GIT_PUSH_OPTIONS_WITH_VALUE.has(arg)) return 2;
+  if (
+    GIT_PUSH_OPTIONS_WITH_OPTIONAL_VALUE.has(arg) ||
+    GIT_PUSH_FLAGS.has(arg) ||
+    arg.startsWith("--no-")
+  )
+    return 1;
+  // An attached `--name=value`: classify by the name before `=`, so
+  // `--push-option=x` or `--force-with-lease=<ref>` is one argument.
+  const equals = arg.indexOf("=");
+  if (equals > 1 && knownAttachedName(arg.slice(0, equals))) return 1;
+  return null;
+}
+
+/**
+ * How far `arg` moves the scan and whether it names a destination, for the
+ * exact spellings this parser recognizes: `--repo` is collected as the
+ * destination it names, everything recognized steps as git steps it, and
+ * any spelling this parser cannot classify leaves the destination
+ * UNREADABLE — the caller then refuses the push instead of validating a
+ * destination the invocation may not name.
+ */
 function stepPushOption(
   subArgs: string[],
   index: number,
   explicit: string[],
-): number {
+): number | null {
   const arg = subArgs[index] ?? "";
-  if (arg.startsWith("--repo=")) {
-    explicit.push(arg.slice("--repo=".length));
-    return index + 1;
+  if (arg === "--repo" || arg.startsWith("--repo=")) {
+    explicit.push(
+      arg === "--repo"
+        ? (subArgs[index + 1] ?? "")
+        : arg.slice("--repo=".length),
+    );
+    return arg === "--repo" ? index + 2 : index + 1;
   }
-  if (arg === "--repo" && index + 1 < subArgs.length) {
-    explicit.push(subArgs[index + 1] ?? "");
-    return index + 2;
-  }
-  return index + (GIT_PUSH_OPTIONS_WITH_VALUE.has(arg) ? 2 : 1);
+  const step = pushOptionStep(arg);
+  return step === null ? null : index + step;
 }
 
 /** The destinations `git push` names: `--all` and `--mirror` select refs,
  * never remotes, so the first positional is the destination even beside
- * them; without one, git pushes to the default remote. */
+ * them; without one, git pushes to the default remote. `unreadable` names
+ * an option token no rule classified, so the destination cannot be
+ * established — the caller refuses rather than approve a remote the
+ * invocation may override. */
 function parsePushTargets(subArgs: string[]): {
   explicit: string[];
+  unreadable: string | null;
 } {
   const explicit: string[] = [];
   let sawFirstPositional = false;
@@ -558,7 +659,9 @@ function parsePushTargets(subArgs: string[]): {
       continue;
     }
     if (!afterDoubleDash && arg.startsWith("-")) {
-      i = stepPushOption(subArgs, i, explicit);
+      const step = stepPushOption(subArgs, i, explicit);
+      if (step === null) return { explicit, unreadable: arg };
+      i = step;
       continue;
     }
     if (!sawFirstPositional) {
@@ -567,7 +670,7 @@ function parsePushTargets(subArgs: string[]): {
     }
     i++;
   }
-  return { explicit };
+  return { explicit, unreadable: null };
 }
 
 function remotePushUrls(
@@ -691,7 +794,12 @@ function resolvePushUrls(
   prefixArgs: string[],
   subArgs: string[],
 ): string[] | null {
-  const { explicit } = parsePushTargets(subArgs);
+  const { explicit, unreadable } = parsePushTargets(subArgs);
+  // An option spelling this parser cannot classify (git accepts unambiguous
+  // abbreviations of its long options) may name a destination it never saw:
+  // refuse the push rather than validate a remote the invocation may
+  // override, exactly as an unreadable remote listing already does.
+  if (unreadable !== null) return null;
   if (explicit.length === 0) return allRemotePushUrls(realGit, prefixArgs);
   const rewrites = urlRewrites(realGit, prefixArgs);
   const urls = explicit.flatMap((target) => {

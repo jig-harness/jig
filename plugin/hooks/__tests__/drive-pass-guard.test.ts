@@ -578,6 +578,26 @@ test("refusalForArgv refuses git pull, inline git aliases, and hub's git-forward
   expect(refusalForArgv(["hub", "-calias.p=push", "p"], pass)).toContain(
     "refusing a git alias.* configuration",
   );
+  // Git folds the case of configuration section and variable names, so
+  // `Alias.P` is the same key as `alias.p`: every casing is refused.
+  expect(refusalForArgv(["git", "-c", "Alias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["git", "-c", "ALIAS.P=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["git", "-cAlias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(
+    refusalForArgv(["git", "--config-env=Alias.p=V", "p"], pass),
+  ).toContain("refusing a git alias.* configuration");
+  expect(refusalForArgv(["git", "config", "Alias.p", "push"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["hub", "-cAlias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
   // `hub` forwards unknown subcommands to git, so the git rules apply to it.
   expect(refusalForArgv(["hub", "push", "origin", "HEAD"], pass)).toContain(
     "refusing direct git push",

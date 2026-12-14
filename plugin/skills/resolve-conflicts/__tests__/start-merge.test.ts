@@ -27,7 +27,7 @@ if (forge.fail) { console.error("HTTP 401: Bad credentials"); process.exit(1); }
 const query = args.find((a) => a.startsWith("query=")) ?? "";
 const rateLimit = { cost: 1, remaining: 4999, resetAt: new Date().toISOString(), limit: 5000 };
 const repository = query.includes("EarlierBaseRetarget")
-  ? { pullRequest: { baseRefName: "main", timelineItems: { nodes: forge.retargets ?? [] } } }
+  ? { pullRequest: { baseRefName: "main", baseRefOid: forge.baseOid ?? "f".repeat(40), timelineItems: { nodes: forge.retargets ?? [] } } }
   : { pullRequests: { nodes: forge.landings ?? [] } };
 console.log(JSON.stringify({ data: { rateLimit, repository } }));
 `;
@@ -58,6 +58,7 @@ const rev = (ref: string) => s.git("rev-parse", ref).trim();
 interface Report {
   outcome: string;
   mode: string;
+  reason: string;
   mergeBase: string | null;
   earlierBase: { ref: string; pr: number; tip: string } | null;
   detection: string | null;
@@ -455,5 +456,127 @@ describe("reading the forge's answers", () => {
       tip: oid("a"),
       landed: oid("1"),
     });
+  });
+});
+
+describe("the exempt entry point inside a guarded drive pass", () => {
+  /** A feature branch on `main` whose `origin/main` is main's later tip. */
+  function guardedFixture(): void {
+    s.commit("Base", { "f.txt": "base\n" });
+    s.git("checkout", "-q", "-b", "feature");
+    s.commit("Feature", { "g.txt": "feature\n" });
+    s.git("checkout", "-q", "main");
+    s.commit("Main work", { "f.txt": "base\nmain\n" });
+    s.git("update-ref", "refs/remotes/origin/main", "main");
+    s.git("checkout", "-q", "feature");
+  }
+
+  interface GuardedArgs {
+    base?: string;
+    pr?: string;
+    remote?: string;
+  }
+
+  /**
+   * Run start-merge as the driven pass runs it: the guard env the driver
+   * stamped (`--pr` defaults to the driven pull request there), with the
+   * forge answering the base branch and commit the verification binds to.
+   */
+  function guardedRun(
+    code: number,
+    args: GuardedArgs = {},
+    forgeBase: string | undefined = undefined,
+    env: Record<string, string | undefined> = {},
+  ): Report {
+    s.env.JIG_DRIVE_PASS_GUARD = "1";
+    s.env.DRIVE_PR_TARGET = "7";
+    s.env.DRIVE_PR_WORKTREE = s.root;
+    s.env.JIG_DRIVE_PASS_SHIM_DIR = join(s.home, "shim");
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete s.env[key];
+      else s.env[key] = value;
+    }
+    forge({
+      retargets: [],
+      landings: [],
+      ...(forgeBase === undefined ? {} : { baseOid: forgeBase }),
+    });
+    const r = s.script("start-merge.ts", [
+      "--base",
+      args.base ?? "main",
+      "--remote",
+      args.remote ?? "origin",
+      "--pr",
+      args.pr ?? "7",
+      "--json",
+    ]);
+    expectSpawnExit({ ...r, exitCode: r.code }, code);
+    return JSON.parse(r.stdout);
+  }
+
+  it("merges the verified base of the pull request the pass drives", () => {
+    guardedFixture();
+    const feature = rev("HEAD");
+    const r = guardedRun(0, {}, rev("main"));
+    expect(r.outcome).toBe("merged");
+    expect(s.git("log", "-1", "--format=%P").trim()).toBe(
+      `${feature} ${rev("main")}`,
+    );
+  });
+
+  it("refuses a caller-chosen pull request that is not the driven one", () => {
+    guardedFixture();
+    const r = guardedRun(3, { pr: "8" }, rev("main"));
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain(
+      "--pr 8 is not the pull request this pass drives (#7)",
+    );
+    expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("refuses a merge run outside the driven worktree", () => {
+    guardedFixture();
+    const r = guardedRun(3, {}, rev("main"), {
+      DRIVE_PR_WORKTREE: join(s.home, "elsewhere"),
+    });
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain("is not the driven one");
+    expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("refuses a remote that is not the repository's configured one", () => {
+    guardedFixture();
+    const r = guardedRun(3, { remote: "upstream" }, rev("main"));
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain(
+      "--remote upstream is not the repository's configured remote (origin)",
+    );
+    expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("refuses a base ref the forge does not name as the base head", () => {
+    guardedFixture();
+    const r = guardedRun(3, {}, "e".repeat(40));
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain("is not #7's base branch head");
+    expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("refuses a caller-chosen base with only the guard marker removed, while the shim stays active", () => {
+    guardedFixture();
+    const r = guardedRun(3, { base: "side" }, rev("main"), {
+      JIG_DRIVE_PASS_GUARD: undefined,
+    });
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain("--base side is not #7's base branch (main)");
+    expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("refuses a merge with no driven pull request to bind it to", () => {
+    guardedFixture();
+    const r = guardedRun(3, {}, rev("main"), { DRIVE_PR_TARGET: undefined });
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain("no driven pull request to bind it to");
+    expect(s.git("status", "--porcelain")).toBe("");
   });
 });

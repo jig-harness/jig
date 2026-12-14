@@ -433,18 +433,27 @@ for `git`, `gh`, `glab` and `hub` around every spawned pass. Those shims
 enforce the same Git and forge refusal rules — direct pushes, direct
 merges (other than `--abort` and `--quit`), `git pull` (it fetches and
 merges), inline `alias.*` definitions in both their detached and attached
-spellings, and `hub`'s git-forwarded push, merge and pull — for OpenCode
+spellings and in every casing git accepts for the section name, and
+`hub`'s git-forwarded push, merge and pull — for OpenCode
 passes, custom pass commands, Codex passes whose hook is not loaded, and
 commands invoked from script files inside a pass, while still allowing
 test operations in positively identified scratch repositories, those
-rooted in the OS temp directory. A guarded POSIX pass whose shims cannot
+rooted in the OS temp directory. A push destination the parser cannot
+read — including a long option spelled as one of git's unambiguous
+abbreviations, such as `--rep=` for `--repo=` — refuses the push rather
+than validating remotes the invocation may override. A guarded POSIX pass
+whose shims cannot
 be installed is never spawned: the driver refuses the spawn with the
 reason instead of running the pass with the boundary silently disarmed.
 The guarded push updates the pull request's head branch after
 checking its target and the push hold, and the local base merge
 (`base-sync.ts` through `start-merge.ts`) still runs its own authorized
-`git merge` — inside a pass, for the pull request's forge-verified base
-branch only, and by invoking the real binary by absolute path so the
+`git merge` — inside a pass, for the driven pull request's forge-verified
+base only: the pull request the pass drives, its worktree, the
+repository's configured remote, and the base branch whose head commit the
+fetched remote ref carries, and it demands the same verification while a
+pass-guard shim directory is active even without the guard marker; the
+merge invokes the real binary by absolute path so the
 children it launches keep the shimmed `PATH`. Commands from a person's
 own session are outside both layers.
 Claude Code uses the plugin hook; Codex loads the registered hook according

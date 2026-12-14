@@ -597,12 +597,14 @@ function githubApiMerge(args: string[]): string | null {
  * inline (`git -c alias.p=push p`, `git -calias.p=push p`,
  * `git --config-env alias.p=V p`, `git --config-env=alias.p=V p`) or writes
  * one (`git config alias.p push`): the guarded subcommand hides behind a name
- * the guard cannot resolve, so any such invocation is refused.
+ * the guard cannot resolve, so any such invocation is refused. Git folds the
+ * case of configuration section and variable names, so `Alias.P` is the same
+ * key as `alias.p` and every matcher is case-insensitive.
  */
-const GIT_ALIAS_ARG = /^alias\./;
+const GIT_ALIAS_ARG = /^alias\./i;
 
 /** The same key attached to its configuration option, as git accepts both. */
-const GIT_ATTACHED_ALIAS_ARG = /^(?:-c|--config-env=)alias\./;
+const GIT_ATTACHED_ALIAS_ARG = /^(?:-c|--config-env=)alias\./i;
 
 function refuseGit(args: string[]): string | null {
   if (
