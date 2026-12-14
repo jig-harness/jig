@@ -6,7 +6,6 @@ import {
   LINEAR_QUEUES_CAPABILITY,
   OWNER_LEASES_CAPABILITY,
   linearTeams,
-  readOwnerChallenges,
   REPORT_BUSY_CODE,
 } from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
@@ -45,9 +44,7 @@ import {
   keepFallbackCounts,
   useFallbackCounts,
 } from "./hub-budget-counts.ts";
-import { OWNER_CALL_MS, ownerSession, readOwnerLeases } from "./hub-owner.ts";
-import { keepOwnerMode, ownerModeKnown } from "./hub-owner-mode.ts";
-import { ownerClaimsOf } from "./owner-ticks.ts";
+import { attachOwnerSession, sayOwnerHello } from "./hub-owner.ts";
 import type { OwnerPermit } from "./owner-effects.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
@@ -578,7 +575,8 @@ export async function beginHubTick(
     stop("credentials-unavailable");
     return fallBack();
   }
-  let credential = credentials.value.credential;
+  const enrolled = credentials.value;
+  let credential = enrolled.credential;
 
   // The tick's report pages share one send window, beside the world reads.
   const remaining = () => TICK_MS - WORLD_READ_MS - spent;
@@ -601,6 +599,59 @@ export async function beginHubTick(
     if (answer.ok) return answer.value.body;
     stop(answer.failure.protocolCode ?? answer.failure.code);
     return null;
+  }
+
+  async function connect(machine: MachineConfig): Promise<Hello | null> {
+    const body = {
+      incarnation: hostIncarnation(root),
+      ...hubVersion(),
+      ...scope,
+      capabilities: ["report-v1", OWNER_LEASES_CAPABILITY],
+    };
+    const { answer, began } = await sayOwnerHello(machine, body, sayHello);
+    const parsed = readHello(answer);
+    if (parsed === null) {
+      if (failure === undefined) stop("invalid-hello");
+      return null;
+    }
+    if (parsed.credential !== undefined && parsed.expiresAt !== undefined) {
+      const updated = rotateHubCredentials(
+        enrolled,
+        parsed.credential,
+        parsed.expiresAt,
+      );
+      if (!updated.ok) {
+        stop("credentials-unwritable");
+        return null;
+      }
+      credential = updated.value.credential;
+    }
+    const session = attachOwnerSession({
+      root,
+      target,
+      host: enrolled.host,
+      credential,
+      capable: parsed.capabilities.includes(OWNER_LEASES_CAPABILITY),
+      answer,
+      began,
+      connected: () => failure === undefined,
+      canRenew: () => firstReadFailure?.code !== "unreachable",
+      stop,
+    });
+    if (!session.ok) {
+      stop(session.failure.code);
+      return null;
+    }
+    ownership = {
+      owner: session.value.owner,
+      permitOwner: session.value.permit,
+    };
+    return {
+      ...parsed,
+      repositories: parsed.repositories.filter((repo) =>
+        scope.repositories.includes(repo),
+      ),
+    };
   }
 
   let reportFailure: { code: string; reason: string } | undefined;
@@ -782,100 +833,9 @@ export async function beginHubTick(
   // Allow the one probe after the retry time while keeping the original failure time.
   failure = undefined;
   try {
-    const helloBody = {
-      incarnation: hostIncarnation(root),
-      ...hubVersion(),
-      ...scope,
-      capabilities: ["report-v1", OWNER_LEASES_CAPABILITY],
-    };
-    let began = performance.now();
-    let answer = await sayHello({
-      ...helloBody,
-      ownerClaims: ownerClaimsOf(machine),
-    });
-    const challenges =
-      isMapping(answer) &&
-      capabilitiesOf(answer.capabilities).includes(OWNER_LEASES_CAPABILITY)
-        ? readOwnerChallenges(answer.ownerChallenges)
-        : null;
-    if (challenges !== null && challenges.length > 0) {
-      began = performance.now();
-      answer = await sayHello({
-        ...helloBody,
-        ownerClaims: ownerClaimsOf(machine, challenges),
-      });
-    }
-    const parsed = readHello(answer);
-    if (parsed === null) {
-      if (failure === undefined) stop("invalid-hello");
-      return fallBack();
-    }
-    hello = {
-      ...parsed,
-      repositories: parsed.repositories.filter((repo) =>
-        scope.repositories.includes(repo),
-      ),
-    };
-    if (hello.credential !== undefined && hello.expiresAt !== undefined) {
-      const updated = rotateHubCredentials(
-        credentials.value,
-        hello.credential,
-        hello.expiresAt,
-      );
-      if (!updated.ok) {
-        stop("credentials-unwritable");
-        return fallBack();
-      }
-      credential = updated.value.credential;
-    }
-    if (hello.capabilities.includes(OWNER_LEASES_CAPABILITY)) {
-      if (!keepOwnerMode(root, target.fingerprint).ok) {
-        stop("owner-mode-unwritable");
-        return fallBack();
-      }
-      const { host } = credentials.value;
-      const owners = readOwnerLeases(answer, host);
-      if (owners === null) {
-        stop("invalid-owner-leases");
-        return fallBack();
-      }
-      const session = ownerSession(owners, began, async (repository) => {
-        if (failure !== undefined || firstReadFailure?.code === "unreachable")
-          return null;
-        const renewed = await callHub<unknown>(
-          target,
-          "renew",
-          {
-            leases: [],
-            ownerRepositories: [repository],
-          },
-          { credential, timeoutMs: OWNER_CALL_MS },
-        );
-        if (!renewed.ok) {
-          stop(renewed.failure.protocolCode ?? renewed.failure.code);
-          return null;
-        }
-        const read = readOwnerLeases(renewed.value.body, host);
-        if (read === null) stop("invalid-owner-renewal");
-        return read;
-      });
-      ownership = { owner: session.owner, permitOwner: session.permit };
-    } else if (ownerModeKnown(root, target.fingerprint)) {
-      stop("owner-capability-lost");
-      return fallBack();
-    } else {
-      ownership = {
-        owner: (_repo, localClaim, releaseGeneration) =>
-          localClaim &&
-          releaseGeneration === undefined &&
-          failure === undefined,
-        permitOwner: (_repo, localClaim, releaseGeneration) => async () =>
-          localClaim &&
-          releaseGeneration === undefined &&
-          failure === undefined &&
-          firstReadFailure?.code !== "unreachable",
-      };
-    }
+    const connected = await connect(machine);
+    if (connected === null) return fallBack();
+    hello = connected;
     try {
       rmSync(path, { force: true });
     } catch (error) {

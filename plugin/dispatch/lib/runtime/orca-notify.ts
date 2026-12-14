@@ -194,6 +194,39 @@ function spentReceipt(
   };
 }
 
+async function writeNoticeComment(
+  target: NotifyTarget,
+  selector: string,
+  card: NonNullable<ReturnType<typeof cardOf>>,
+  comment: string,
+  remaining: () => number,
+): Promise<boolean | RuntimeReceipt> {
+  if (comment.length > MAX_COMMENT)
+    return {
+      ok: false,
+      lost: false,
+      detail: `${target.path}: the retained comment and the message would pass ${MAX_COMMENT} characters; nothing written, read unread notices or shorten personal additions`,
+    };
+  if (target.ownerWrite !== undefined && !(await target.ownerWrite()))
+    return { ok: false, lost: false, detail: OWNER_WAIT };
+  const owned = prepareProjection(target, card, comment);
+  const late = spentReceipt(target, remaining, false);
+  if (late !== null) return late;
+  const set = await call(
+    [
+      "worktree",
+      "set",
+      "--worktree",
+      selector,
+      "--comment",
+      comment,
+      "--unread",
+    ],
+    remaining(),
+  );
+  return set.ok ? owned : { ok: false, lost: set.lost, detail: set.why };
+}
+
 async function notifyUnlocked(
   target: NotifyTarget,
   message: string,
@@ -219,33 +252,15 @@ async function notifyUnlocked(
   );
   let ownedComment = false;
   if (merge !== null) {
-    const comment = merge;
-    // The budget the sender computed from an earlier listing; the card read
-    // under the lock is the one the written comment is measured on.
-    if (comment.length > MAX_COMMENT)
-      return {
-        ok: false,
-        lost: false,
-        detail: `${target.path}: the retained comment and the message would pass ${MAX_COMMENT} characters; nothing written, read unread notices or shorten personal additions`,
-      };
-    if (target.ownerWrite !== undefined && !(await target.ownerWrite()))
-      return { ok: false, lost: false, detail: OWNER_WAIT };
-    ownedComment = prepareProjection(target, card, comment);
-    late = spent();
-    if (late !== null) return late;
-    const set = await call(
-      [
-        "worktree",
-        "set",
-        "--worktree",
-        selector,
-        "--comment",
-        comment,
-        "--unread",
-      ],
-      remaining(),
+    const written = await writeNoticeComment(
+      target,
+      selector,
+      card,
+      merge,
+      remaining,
     );
-    if (!set.ok) return { ok: false, lost: set.lost, detail: set.why };
+    if (typeof written !== "boolean") return written;
+    ownedComment = written;
   }
   late = spent(merge !== null);
   if (late !== null)

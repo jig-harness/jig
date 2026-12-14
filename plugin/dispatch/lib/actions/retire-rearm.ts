@@ -30,7 +30,7 @@ import type {
 } from "../types.ts";
 import { timeLeftMs, type ApplyState } from "./launch.ts";
 import { pendingRearm } from "../rearm-state.ts";
-import { OWNER_EFFECT_MS } from "../owner-effects.ts";
+import { OWNER_EFFECT_MS, runOwnerEffect } from "../owner-effects.ts";
 import {
   clearRearmRequest,
   rearmWaitAge,
@@ -265,6 +265,48 @@ async function stillNewest(
   );
 }
 
+function writeRetirement<T>(
+  run: Retirement,
+  write: (room: NonNullable<ReturnType<typeof deadline>>) => Promise<T>,
+): Promise<T | undefined> {
+  const owner = run.state.ownerPermits?.get(run.slug);
+  return runOwnerEffect(owner, "labels", () => {
+    const room = deadline(run.state);
+    if (room === null) return Promise.resolve(undefined);
+    if (owner === undefined) return write(room);
+    return write({
+      timeoutSec: Math.min(
+        room.timeoutSec ?? Infinity,
+        OWNER_EFFECT_MS / 1_000,
+      ),
+    });
+  });
+}
+
+async function endRetiredBinding(
+  run: Retirement,
+  pr: number,
+  requestId: number,
+  why: string,
+  evidence: Evidence,
+): Promise<boolean> {
+  const ended = await writeRetirement(run, (room) =>
+    writeRearmBinding(
+      { repo: run.slug, number: pr },
+      run.login,
+      run.label,
+      null,
+      endedBinding(requestId, why, evidence, room),
+    ),
+  );
+  if (ended === undefined) return false;
+  if (!ended.ok) {
+    recordFault(run, `PR #${pr} rearm request`, ended.failure);
+    return false;
+  }
+  return stillNewest(run, pr, requestId);
+}
+
 /** End this exact request before removing its shared label. */
 async function retire(
   run: Retirement,
@@ -272,36 +314,19 @@ async function retire(
   why: string,
   evidence: Evidence,
 ): Promise<void> {
-  const { state, slug, report, label, login } = run;
-  const target = { repo: slug, number: pr };
+  const { state, slug, report, label } = run;
   const source = `PR #${pr} rearm request`;
   const requestId = evidence.rearmRequestId;
-  const owner = state.ownerPermits?.get(slug);
-  let room = deadline(state);
-  if (room === null) return;
-  if (typeof requestId === "number" && evidence.rearmCancelled !== true) {
-    if (owner !== undefined && !(await owner("labels"))) return;
-    const ended = await writeRearmBinding(
-      target,
-      login,
-      label,
-      null,
-      endedBinding(requestId, why, evidence, room),
-    );
-    if (!ended.ok) {
-      recordFault(run, source, ended.failure);
-      return;
-    }
-    if (!(await stillNewest(run, pr, requestId))) return;
-  }
-  room = deadline(state);
-  if (room === null) return;
-  if (owner !== undefined && !(await owner("labels"))) return;
-  const timeoutSec =
-    owner === undefined
-      ? room.timeoutSec
-      : Math.min(room.timeoutSec ?? Infinity, OWNER_EFFECT_MS / 1_000);
-  const removed = await editLabels(slug, pr, [], [label], timeoutSec);
+  if (
+    typeof requestId === "number" &&
+    evidence.rearmCancelled !== true &&
+    !(await endRetiredBinding(run, pr, requestId, why, evidence))
+  )
+    return;
+  const removed = await writeRetirement(run, (room) =>
+    editLabels(slug, pr, [], [label], room.timeoutSec),
+  );
+  if (removed === undefined) return;
   if (!removed.ok) {
     recordFault(run, source, removed.failure);
     return;

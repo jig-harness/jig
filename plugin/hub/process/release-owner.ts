@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { readMachineConfig } from "../../dispatch/lib/machine-config.ts";
 import { type Clock, systemClock } from "../../shared/clock.ts";
 import { withFileLock } from "../../shared/file-lock.ts";
@@ -17,17 +17,10 @@ import {
 } from "../core/owner-disables.ts";
 import { runUnit, type UnitContext } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
-import { configuredHubUid, runningUid } from "./account.ts";
-import { DATABASE_FILE } from "./backup.ts";
+import { openHubAdmin } from "./admin-storage.ts";
 import { processObservability } from "./observability.ts";
 import { disableRecordFile, ownerDisablePath } from "./owner-disable-file.ts";
 import { ownerPresence } from "./owner-presence.ts";
-import {
-  checkPrivate,
-  defaultSettingsPath,
-  readHubSettings,
-} from "./settings.ts";
-import { openHubSqlite } from "./sqlite.ts";
 
 interface ReleaseArguments {
   readonly repository: string;
@@ -216,28 +209,15 @@ async function runReleaseOwner(args: ReleaseArguments): Promise<Outcome<void>> {
   const repository = repoSlug(args.repository);
   if (repository === null)
     return failed("invalid-repository", "use an owner/name repository slug");
-  const settings = readHubSettings(args.settings ?? defaultSettingsPath());
-  if (!settings.ok) return settings;
-  const account = configuredHubUid(settings.value);
-  if (!account.ok) return account;
-  const uid = runningUid();
-  if (uid !== account.value)
-    return failed(
-      "wrong-user",
-      `this command runs as the configured hub user (${settings.value.user})`,
-    );
-  const kept = checkPrivate(settings.value, { uid });
-  if (!kept.ok) return kept;
-  const database = join(settings.value.database, DATABASE_FILE);
-  const opened = openHubSqlite(database);
+  const opened = openHubAdmin(args.settings);
   if (!opened.ok) return opened;
-  const sqlite = opened.value;
+  const { database, settings, sqlite } = opened.value;
   const admin: Admin = {
     database,
     storage: createStorage(sqlite.db, sqlite),
     observability: processObservability(),
     clock: systemClock,
-    disableRecords: disableRecordFile(ownerDisablePath(settings.value.path)),
+    disableRecords: disableRecordFile(ownerDisablePath(settings.path)),
   };
   try {
     return await (args.undo

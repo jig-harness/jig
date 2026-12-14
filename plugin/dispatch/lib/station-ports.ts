@@ -34,6 +34,7 @@ import { type OpenPort, orcaAnswer } from "../../shared/orca-workspace/port.ts";
 import { localContext, withLimit } from "../../shared/orca-workspace/runner.ts";
 import { supervisedHook } from "../../shared/orca-workspace/supervised-hook.ts";
 import { listCommentsKept } from "../../shared/records/comment-pages.ts";
+import type { ClaimTarget } from "../../shared/records/forge-claims.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { stateRoot } from "../receipts.ts";
 import { readMarkers } from "./followup-marker.ts";
@@ -43,6 +44,7 @@ import {
   OWNER_EFFECT_MS,
   OWNER_WAIT,
   type OwnerPermit,
+  runOwnerEffect,
 } from "./owner-effects.ts";
 import { holding } from "./holding.ts";
 import { commandLabel, hasCommand } from "./labels.ts";
@@ -63,7 +65,11 @@ import { type TickBound, within } from "./sources/bounded.ts";
 import { rerunReleaseGates } from "./release-gates.ts";
 import { recordReleasesTaken } from "./release-needs.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
-import { rearmableStop, writeRearmBinding } from "./rearm-binding.ts";
+import {
+  rearmableStop,
+  type RearmStop,
+  writeRearmBinding,
+} from "./rearm-binding.ts";
 import { writeCommandLabel } from "./requests.ts";
 import type { SessionsReport, Workspace } from "./runtime/port.ts";
 import type { SharedContext } from "./shared-launches.ts";
@@ -88,7 +94,7 @@ const refused = (reason: string) => failed("refused", reason);
 
 /** What the ports read and write through, for one repository's tick. */
 export interface StationInputs {
-  ownerPermit?: OwnerPermit;
+  ownerPermit?: OwnerPermit | undefined;
   repo: RepoTarget;
   /** The stages the machine file switches on for the repository. */
   enabled: ReadonlySet<string>;
@@ -798,36 +804,41 @@ async function rearmDrive(
     !rearmableStop(canonical.parsed.ledger)
   )
     return refused(`PR #${pr} has no eligible stopped drive to re-arm`);
-  const permit = inputs.ownerPermit;
-  if (permit !== undefined && !(await permit("labels")))
-    return refused(OWNER_WAIT);
-  const bound = await writeRearmBinding(
-    target,
-    inputs.login,
-    label,
-    {
-      comment: canonical.comment.id,
-      generation: canonical.parsed.ledger.generation,
-    },
-    permit === undefined
-      ? undefined
-      : { deadline: { timeoutSec: OWNER_EFFECT_MS / 1_000 } },
+  return publishStationRearm(inputs.ownerPermit, inputs.login, target, label, {
+    comment: canonical.comment.id,
+    generation: canonical.parsed.ledger.generation,
+  });
+}
+
+/** Publish the stopped drive's binding before signaling it with the label. */
+async function publishStationRearm(
+  permit: OwnerPermit | undefined,
+  login: string | null,
+  target: ClaimTarget,
+  label: string,
+  stop: RearmStop,
+): Promise<Outcome<string, "refused">> {
+  const timeoutSec = OWNER_EFFECT_MS / 1_000;
+  const options =
+    permit === undefined ? undefined : { deadline: { timeoutSec } };
+  const bound = await runOwnerEffect(permit, "labels", () =>
+    writeRearmBinding(target, login, label, stop, options),
   );
+  if (bound === undefined) return refused(OWNER_WAIT);
   if (!bound.ok) return bound;
-  if (permit !== undefined && !(await permit("labels")))
-    return refused(OWNER_WAIT);
-  const written = await writeCommandLabel(
-    inputs.repo.slug,
-    pr,
-    label,
-    true,
+  const edit: Parameters<typeof writeCommandLabel>[4] =
     permit === undefined
       ? undefined
       : (repo, number, add, remove) =>
-          editLabels(repo, number, add, remove, OWNER_EFFECT_MS / 1_000),
+          editLabels(repo, number, add, remove, timeoutSec);
+  const written = await runOwnerEffect(permit, "labels", () =>
+    writeCommandLabel(target.repo, target.number, label, true, edit),
   );
+  if (written === undefined) return refused(OWNER_WAIT);
   return written.ok
-    ? ok(`added ${label} to PR #${pr}; the next tick re-arms its drive`)
+    ? ok(
+        `added ${label} to PR #${target.number}; the next tick re-arms its drive`,
+      )
     : refused(written.failure.reason);
 }
 

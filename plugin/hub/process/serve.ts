@@ -300,6 +300,27 @@ async function startIdentity(
   return restored.ok ? loadIdentity(ports.storage, context) : restored;
 }
 
+async function prepareHostServing(
+  ports: Pick<
+    HubPorts,
+    "storage" | "clock" | "observability" | "disableRecords"
+  >,
+  settings: HubSettings,
+) {
+  const identity = await runUnit(
+    ports,
+    { name: "hub:identity", timeoutMs: 2_000 },
+    (context) => startIdentity(ports, context),
+  );
+  if (!identity.ok) return failed("unavailable", identity.failure.reason);
+  const synced = await syncStartupGrants(ports, settings);
+  if (!synced.ok) return synced;
+  const presence = serveOwnerPresence(settings.database);
+  return presence.ok
+    ? ok({ identity: identity.value, stopPresence: presence.value })
+    : presence;
+}
+
 /** Starts the hub; it runs until `options.stop` aborts. */
 export async function startHub(
   options: HubOptions,
@@ -397,25 +418,12 @@ export async function startHub(
   // Give webhook admissions and scheduled writes time to take the lock.
   // Host calls use the same connection directly and can still fail fast.
   const base = { ...hostBase, storage: retryBusyStorage(storage, systemClock) };
-  const identity = await runUnit(
-    base,
-    { name: "hub:identity", timeoutMs: 2_000 },
-    (context) => startIdentity(base, context),
-  );
-  if (!identity.ok) {
+  const prepared = await prepareHostServing(base, settings);
+  if (!prepared.ok) {
     sqlite.close();
-    return failed("unavailable", identity.failure.reason);
+    return prepared;
   }
-  const grantsSynced = await syncStartupGrants(base, settings);
-  if (!grantsSynced.ok) {
-    sqlite.close();
-    return grantsSynced;
-  }
-  const presence = serveOwnerPresence(settings.database);
-  if (!presence.ok) {
-    sqlite.close();
-    return presence;
-  }
+  const { identity, stopPresence } = prepared.value;
   const restoreReporter = installDropReporter(observability);
   const scheduling = processScheduling({
     ports: base,
@@ -441,11 +449,11 @@ export async function startHub(
       settings,
       base,
       markBound,
-      options.routes ? undefined : identity.value,
+      options.routes ? undefined : identity,
     ),
   };
   const shutdown = async () => {
-    presence.value();
+    stopPresence();
     observer.stop();
     scheduling.stop();
     await runner.stop();
@@ -469,7 +477,7 @@ export async function startHub(
       hostBase,
       hostRoutes({
         ports: hostBase,
-        identity: identity.value,
+        identity,
         releaseAt: version.ok ? version.value.releaseAt : 0,
         readWorld: hostWorldReader(
           { ...ports, ...hostBase },
@@ -481,7 +489,7 @@ export async function startHub(
           linearQueues,
         ),
         linearQueues: linearQueues.length > 0,
-        changes: hostChanges({ ports: hostBase, identity: identity.value }),
+        changes: hostChanges({ ports: hostBase, identity }),
         health: observer.hostHealth,
       }),
     ),

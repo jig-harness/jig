@@ -272,9 +272,7 @@ export async function actObserved(
       context.nowMs,
       apply.root ?? stateRoot(),
     ),
-    ...(opened.ownerPermit === undefined
-      ? {}
-      : { ownerPermit: opened.ownerPermit }),
+    ownerPermit: opened.ownerPermit,
     forge,
     repo,
     runtime: context.runtime,
@@ -326,9 +324,7 @@ export async function actObserved(
           tagPrefix: tagPrefixOf(opened.values),
           links: lineInput?.links,
           sessions: () => readSessions(context.runtime, repo, observation.join),
-          ...(opened.ownerPermit === undefined
-            ? {}
-            : { ownerPermit: opened.ownerPermit }),
+          ownerPermit: opened.ownerPermit,
         }),
       );
     },
@@ -384,7 +380,7 @@ export function withheldFromReplay(
 
 /** What `--apply` acts on for one repository, as its tick read it. */
 interface ApplyInputs {
-  ownerPermit?: OwnerPermit;
+  ownerPermit: OwnerPermit | undefined;
   forge: ForgeRead;
   pickupArms: PickupArms;
   repo: RepoTarget;

@@ -14,6 +14,7 @@ import {
   observeOwnerUndo,
   pendingOwnerUndos,
   readOwnerUndo,
+  type OwnerDecision,
   type OwnerDisable,
 } from "./owner-operations.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "./partitions.ts";
@@ -71,25 +72,25 @@ export async function ownerHello(
     const report = reportsByRepo.get(repository);
     const claimed = report?.local === true || report?.running === true;
     const echoed = echoes.get(repository) === token;
-    if (claimed || (echoed && reports.complete)) {
-      const observed = await ports.storage.run(
-        context,
-        DIRECTORY_PARTITION,
-        observeOwnerUndo,
-        {
-          repository,
-          token,
-          host: auth.host,
-          now,
-          state: claimed ? "claimed" : "clean",
-        },
-      );
-      if (!observed.ok) return observed;
-      if (claimed && observed.value)
-        ownerControl(ports, context, now, "undo-cancelled");
-    } else {
+    if (!claimed && !(echoed && reports.complete)) {
       challenges.push({ repository, token });
+      continue;
     }
+    const observed = await ports.storage.run(
+      context,
+      DIRECTORY_PARTITION,
+      observeOwnerUndo,
+      {
+        repository,
+        token,
+        host: auth.host,
+        now,
+        state: claimed ? "claimed" : "clean",
+      },
+    );
+    if (!observed.ok) return observed;
+    if (claimed && observed.value)
+      ownerControl(ports, context, now, "undo-cancelled");
   }
   return ok(challenges);
 }
@@ -116,54 +117,22 @@ export async function ownerAnswers(
   const records = new Map(outside.value.map((row) => [row.repository, row]));
   const answers: OwnerLeaseAnswer[] = [];
   const counts = new Map<string, number>();
-  const allowed = ownerAware && !quarantine.value.active;
+  const quarantined = quarantine.value.active;
+  const allowed = ownerAware && !quarantined;
   for (const repository of repositories) {
-    const external = records.get(repository);
-    if (external !== undefined) {
-      const synced = await syncOwnerDisable(ports, context, external);
-      if (!synced.ok) return synced;
-    }
-    const decision = await ports.storage.run(
-      context,
-      repositoryPartition(repository),
-      decideOwner,
-      {
-        host: auth.host,
-        now,
-        claim: allowed && call === "hello" && claims.has(repository),
-        renew: allowed,
-      },
-    );
-    if (!decision.ok) return decision;
-    const { disable, lease, outcome } = decision.value;
-    const disabled = await ownerDisabledStatus(
-      ports,
-      context,
-      disable,
-      external,
-      now,
-    );
-    if (!disabled.ok) return disabled;
-    const status =
-      disabled.value ??
-      (quarantine.value.active
-        ? "quarantine"
-        : lease === null
-          ? "none"
-          : "leased");
-    const counted =
-      disabled.value ?? (status === "quarantine" ? status : outcome);
-    counts.set(counted, (counts.get(counted) ?? 0) + 1);
-    answers.push({
+    const result = await repositoryOwnerAnswer(ports, context, {
       repository,
-      owner: status === "leased" ? (lease?.host ?? null) : null,
-      leaseUntil: status === "leased" ? (lease?.leaseUntil ?? null) : null,
-      drainMs: DRAIN_MS,
-      status,
-      ...(status === "disabled" && disable !== null
-        ? { releaseGeneration: disable.generation }
-        : {}),
+      external: records.get(repository),
+      host: auth.host,
+      now,
+      claim: allowed && call === "hello" && claims.has(repository),
+      renew: allowed,
+      quarantined,
     });
+    if (!result.ok) return result;
+    const { answer, outcome } = result.value;
+    counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+    answers.push(answer);
   }
   for (const [outcome, value] of counts)
     ports.observability.metric(context, {
@@ -173,6 +142,78 @@ export async function ownerAnswers(
       labels: { call, outcome },
     });
   return ok(answers);
+}
+
+interface RepositoryOwnerRequest {
+  repository: string;
+  external: OwnerDisable | undefined;
+  host: string;
+  now: number;
+  claim: boolean;
+  renew: boolean;
+  quarantined: boolean;
+}
+
+async function repositoryOwnerAnswer(
+  ports: OwnerPorts,
+  context: UnitContext,
+  {
+    repository,
+    external,
+    host,
+    now,
+    claim,
+    renew,
+    quarantined,
+  }: RepositoryOwnerRequest,
+): Promise<Outcome<{ answer: OwnerLeaseAnswer; outcome: string }>> {
+  if (external !== undefined) {
+    const synced = await syncOwnerDisable(ports, context, external);
+    if (!synced.ok) return synced;
+  }
+  const decision = await ports.storage.run(
+    context,
+    repositoryPartition(repository),
+    decideOwner,
+    { host, now, claim, renew },
+  );
+  if (!decision.ok) return decision;
+  const disabled = await ownerDisabledStatus(
+    ports,
+    context,
+    decision.value.disable,
+    external,
+    now,
+  );
+  if (!disabled.ok) return disabled;
+  return ok(
+    ownerReply(repository, decision.value, quarantined, disabled.value),
+  );
+}
+
+function ownerReply(
+  repository: string,
+  { disable, lease, outcome }: OwnerDecision,
+  quarantine: boolean,
+  disabled: OwnerStatus | null,
+): { answer: OwnerLeaseAnswer; outcome: string } {
+  const status =
+    disabled ??
+    (quarantine ? "quarantine" : lease === null ? "none" : "leased");
+  const visible = status === "leased" ? lease : null;
+  return {
+    outcome: disabled ?? (quarantine ? "quarantine" : outcome),
+    answer: {
+      repository,
+      owner: visible?.host ?? null,
+      leaseUntil: visible?.leaseUntil ?? null,
+      drainMs: DRAIN_MS,
+      status,
+      ...(status === "disabled" && disable !== null
+        ? { releaseGeneration: disable.generation }
+        : {}),
+    },
+  };
 }
 
 async function ownerDisabledStatus(

@@ -92,6 +92,35 @@ export function trackOwnerTick(machine: MachineConfig | null): {
   return { kept: kept.ok, release: () => remove(file) };
 }
 
+function addRunningClaims(file: string, running: Set<string>): boolean {
+  const decoded = attempt(
+    "unavailable",
+    "cannot read a running tick's owner claims",
+    (): unknown => JSON.parse(readFileSync(file, "utf8")),
+  );
+  if (!decoded.ok) return errnoCode(decoded.failure.cause) === "ENOENT";
+  const value = asObject(decoded.value);
+  const identity = decodeIdentity(value?.identity);
+  if (
+    identity === null ||
+    value?.version !== 1 ||
+    !Array.isArray(value.repositories)
+  )
+    return false;
+  const alive = isAliveSync(identity);
+  if (alive.ok && alive.value.state === "dead") {
+    remove(file);
+    return true;
+  }
+  let complete = alive.ok && value.complete === true;
+  for (const name of value.repositories) {
+    const slug = typeof name === "string" ? repoSlug(name) : null;
+    if (slug === null) complete = false;
+    else running.add(slug);
+  }
+  return complete;
+}
+
 function runningClaims(): { running: Set<string>; complete: boolean } {
   const running = new Set<string>();
   let complete = true;
@@ -105,37 +134,7 @@ function runningClaims(): { running: Set<string>; complete: boolean } {
     return { running, complete: errnoCode(found.failure.cause) === "ENOENT" };
   for (const name of found.value) {
     if (!name.endsWith(".json")) continue;
-    const file = join(root, name);
-    const decoded = attempt(
-      "unavailable",
-      "cannot read a running tick's owner claims",
-      (): unknown => JSON.parse(readFileSync(file, "utf8")),
-    );
-    if (!decoded.ok) {
-      if (errnoCode(decoded.failure.cause) !== "ENOENT") complete = false;
-      continue;
-    }
-    const value = asObject(decoded.value);
-    const identity = decodeIdentity(value?.identity);
-    if (
-      identity === null ||
-      value?.version !== 1 ||
-      !Array.isArray(value.repositories)
-    ) {
-      complete = false;
-      continue;
-    }
-    const alive = isAliveSync(identity);
-    if (alive.ok && alive.value.state === "dead") {
-      remove(file);
-      continue;
-    }
-    if (!alive.ok || value.complete !== true) complete = false;
-    for (const name of value.repositories) {
-      const slug = typeof name === "string" ? repoSlug(name) : null;
-      if (slug === null) complete = false;
-      else running.add(slug);
-    }
+    if (!addRunningClaims(join(root, name), running)) complete = false;
   }
   return { running, complete };
 }
