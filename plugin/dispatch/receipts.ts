@@ -150,6 +150,8 @@ export interface TickReceipt {
   hubReport?: HubReportCounts;
   /** Why the tick's hub report failed, in staging or in sending; it leaves `hub` and the next ticks' hub reads alone, which only a failed hello or read sets. */
   hubReportFailure?: { code: string; reason: string };
+  /** For `records.shared: hub`: the tick's batched renewal of the hub leases this host holds (`plugin/hub/host/renew.ts`); absent when it held none to renew or the hub serves no claims. */
+  hubClaims?: import("../hub/host/renew.ts").RenewSummary;
   /** The outside systems that did not answer in this tick, so no further request went to them in it; the next tick probes each once before it reads on. */
   unanswered?: { system: string; class: string; reason: string }[];
   /** The trackers this tick had no credential for, each named once: it sent such a tracker nothing after its first call, and exits with the `unauthorized` class's status (`lib/no-credential.ts`). */

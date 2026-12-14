@@ -149,7 +149,7 @@ development and shipped as a version.
 | [Dispatcher's tick](#the-dispatchers-tick) | `dispatch/tick.ts`, `dispatch/run.ts` | the sessions it starts | its receipt; the morning report | a person; a Jig change |
 | [Dispatcher's records](#the-dispatchers-records-receipts-outcome-log-dashboard-notifications) | `dispatch/receipts.ts`, `dispatch/lib/log.ts`, `dispatch/dashboard.ts`, `dispatch/lib/notices.ts` | a dispatched session records its result | the dashboard; the morning report | a person, through `/jig:reflect` |
 | [Follow-up marker](#the-follow-up-marker) | `dispatch/marker.ts`, `dispatch/lib/followup-marker.ts`, `shared/records/shared-forge.ts` | the follow-up session | the follow-up session (exit 1, 2 or 3) | a person deletes or marks the marker |
-| [Shared records](#shared-records-several-hosts-on-one-repository) | `shared/records/shared.ts`, `shared/records/shared-factory.ts`, `shared/records/shared-forge.ts`, `dispatch/lib/shared-launches.ts`, `dispatch/run.ts` | none | the wrapper's output; the tick's report and receipt | a person (a claim to delete, an `owner` to set); a Jig change |
+| [Shared records](#shared-records-several-hosts-on-one-repository) | `shared/records/shared.ts`, `shared/records/shared-factory.ts`, `shared/records/shared-forge.ts`, `hub/host/shared-records.ts`, `hub/host/claim-session.ts`, `hub/host/renew.ts`, `dispatch/lib/shared-launches.ts`, `dispatch/lib/pickup-claims.ts`, `dispatch/run.ts` | none | the wrapper's output; the tick's report and receipt | a person (a claim to delete, an `owner` to set); a Jig change |
 | [The drive](#the-drive-driver-locks-leases-ledger) | `skills/drive-pr/scripts/drive.ts` and its libraries | drive passes; the session that arms it | its exit state; the dispatcher; the morning report | the dispatcher re-arms mechanical stops; a person the rest |
 | [Steering a drive](#steering-a-running-drive-the-mailbox-and-the-ci-hold) | `skills/drive-pr/scripts/mailbox.ts`, `skills/drive-pr/scripts/ci-hold.ts` | the session that armed the drive; a person | `guarded-push.ts`'s exit 17; the drive's exit 18, 19 or 1 | the sender resumes the directive; a person removes a leftover label |
 | [Review threads](#review-threads-and-the-arbiter) | `skills/resolve-review-comments/scripts/` | drive pass; the arbiter | the pass (non-zero exit), then `drive.ts` | the next pass, or a person on a park |
@@ -606,14 +606,35 @@ development and shipped as a version.
   heartbeat past the lease window, never a claim alone. One host owns each
   repository (`owner` in the machine file): only it notifies, writes the
   dispatch labels and writes outcome-log rows for what it did not launch.
+  With `records.shared: hub` the hub's grant comes before each forge claim
+  (`hub/host/shared-records.ts`): the tick asks the hub's `claim` first and
+  stops at once on another host's grant, writes and reads back the forge
+  claim as before, and ends its grant when the forge awards the launch
+  elsewhere; `end` and `release` end the grant after the forge's write. A
+  repository listed in `records.pickup_claims` claims each pickup's work
+  key through the hub before its workspace opens
+  (`dispatch/lib/pickup-claims.ts`). The grants the host holds are kept in
+  its state directory (`hub/host/leases.ts`); each tick ends those of
+  launches that have ended and renews the rest in one `renew`, as does each
+  change-probe cycle (`hub/host/renew.ts`), and the first `hello` after an
+  outage replays them. Each claim call is an ordinary hub call
+  (`hub/host/claim-session.ts`): 2 seconds, within the tick's 10-second
+  budget, and the first that fails, times out or meets the hub's quarantine
+  sends the rest of the tick to the forge alone, recorded as a fallback on
+  the receipt.
 - **Reasoned.** None. The claims coordinate launches and never authorize an
   act a person takes.
 - **Boundary.** The forge offers no conditional create for a comment, so two
   hosts whose read-backs both lag can each read themselves the holder of one
   launch; the stage's own refusal (the drive's lock and ledger claim,
   `do-item`'s claim, a follow-up's re-check before each act) is the
-  backstop.
-- **If it fails.** An end the wrapper could not write is one line on its
+  backstop. The hub's grant narrows that window and never replaces the
+  forge claim or the tracker claim: two hosts can still each hold a grant
+  after a hub outage, and the stage's refusal stays the backstop.
+- **If it fails.** A hub that does not answer costs a tick one 2-second
+  deadline, and the tick claims on the forge and the tracker alone; a grant
+  it can no longer renew lapses in the hub after its 5-minute lease and the
+  60-second drain margin. An end the wrapper could not write is one line on its
   output, and the next tick writes it. A claim whose host never writes its
   end holds its pull request until a person deletes the comment; a forge that
   cannot be read leaves the pull request unplaced for the tick. A defect is a

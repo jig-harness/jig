@@ -56,7 +56,7 @@ function walkTs(dir: string): string[] {
 
 describe("records.shared factory (Seam 1)", () => {
   it("defaults omitted media to forge and accepts explicit forge", () => {
-    expect(SHARED_MEDIA).toEqual(["forge"]);
+    expect(SHARED_MEDIA).toEqual(["forge", "hub"]);
 
     const omitted = openSharedRecords(undefined, { login: "drive-bot" });
     expect(omitted.ok).toBe(true);
@@ -68,7 +68,7 @@ describe("records.shared factory (Seam 1)", () => {
   });
 
   it("refuses unknown media as an Outcome failure without throwing", () => {
-    for (const bad of ["hub", "memory", "", 42]) {
+    for (const bad of ["memory", "", 42]) {
       const opened = openSharedRecords(bad, { login: "drive-bot" });
       expect(opened.ok).toBe(false);
       if (!opened.ok) {

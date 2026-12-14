@@ -64,6 +64,7 @@ function enrolledMachine(
     dashboardSocket: null,
     dashboardActs: null,
     sharedRecords: "forge",
+    pickupClaims: [],
     send: true,
     changeProbe: true,
     load: LOAD_DEFAULTS,

@@ -18,7 +18,10 @@ import {
   type SharedRecords,
   unreadable,
 } from "../../shared/records/shared.ts";
-import { openSharedRecords } from "../../shared/records/shared-factory.ts";
+import {
+  openSharedRecords,
+  type SharedHubSession,
+} from "../../shared/records/shared-factory.ts";
 import { settleNoCauseStops } from "./no-cause-stops.ts";
 import { withToolFailureRearm } from "./drive-report-need.ts";
 import { settleFailedRearms, withRearmHeads } from "./failed-rearms.ts";
@@ -81,12 +84,13 @@ export interface TickShared {
   ops: SharedOp[];
 }
 
-/** Open a repository's shared records for one tick, as this host, owning it or not, reading through the tick's comment listings. */
+/** Open a repository's shared records for one tick, as this host, owning it or not, reading through the tick's comment listings; `hub` is the tick's hub claim session for `records.shared: hub`. */
 export function openShared(
   slug: string,
   owner: boolean,
   comments: TickComments,
   medium: SharedMedium = "forge",
+  hub?: SharedHubSession,
 ): TickShared {
   const ops: SharedOp[] = [];
   const note = (op: SharedOp) => ops.push(op);
@@ -94,7 +98,11 @@ export function openShared(
   let reader: SharedRecords | null = null;
   const context = (login: string | null): SharedContext => {
     if (ctx === null) {
-      const opened = openSharedRecords(medium, { login, record: note });
+      const opened = openSharedRecords(medium, {
+        login,
+        record: note,
+        ...(hub === undefined ? {} : { hub }),
+      });
       if (!opened.ok) throw new Defect(opened.failure.reason);
       ctx = {
         records: forgettingWrites(opened.value, comments),

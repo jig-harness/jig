@@ -95,7 +95,7 @@ async function claim(
     record: null,
     host: null,
     owner: null,
-    writer: localWriter(shared.medium, login),
+    writer: localWriter("forge", login),
   });
   if (!answer.ok)
     return stop(1, `the marker could not be posted: ${answer.failure.reason}`);

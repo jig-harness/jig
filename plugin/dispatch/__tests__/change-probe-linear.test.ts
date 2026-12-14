@@ -256,6 +256,7 @@ function machine(linear: number | null = 60_000): MachineConfig {
     dashboardSocket: null,
     dashboardActs: null,
     sharedRecords: "forge",
+    pickupClaims: [],
     send: true,
     changeProbe: true,
     probeIntervals: { forge: 60_000, linear, jira: 300_000 },

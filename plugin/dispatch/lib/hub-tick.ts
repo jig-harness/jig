@@ -7,7 +7,19 @@ import {
   linearTeams,
   REPORT_BUSY_CODE,
 } from "../../hub/core/host-wire.ts";
+import { CLAIMS_CAPABILITY } from "../../hub/core/claim-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
+import {
+  type HubClaims,
+  hubCaller,
+  hubClaims,
+} from "../../hub/host/claim-session.ts";
+import {
+  type ActiveRecord,
+  type RenewSummary,
+  renewHeld,
+  replayed,
+} from "../../hub/host/renew.ts";
 import {
   readHubCredentials,
   rotateHubCredentials,
@@ -43,6 +55,7 @@ import {
   keepFallbackCounts,
   useFallbackCounts,
 } from "./hub-budget-counts.ts";
+import type { ReadRecord } from "./launches.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
 
@@ -159,6 +172,39 @@ export interface HubTick {
    * read does.
    */
   report(receipt?: TickReceipt): Promise<void>;
+  /**
+   * The tick's hub claim session, for `records.shared: hub`: absent when the
+   * machine shares on the forge, the hub did not answer `hello`, or it does
+   * not serve claims.
+   */
+  claims?: TickClaims;
+}
+
+/** The tick's hub claim session and what it serves. */
+export interface TickClaims {
+  claims: HubClaims;
+  root: string;
+  /** Whether the hub serves `repo` for this host, as `hello` answered. */
+  serves(repo: string): boolean;
+}
+
+/** Whether a launch record still runs or waits to: its hub grant is kept and renewed. */
+export function activeRecords(records: readonly ReadRecord[]): ActiveRecord {
+  const active = new Set(
+    records
+      .filter((r) => r.state.kind !== "ended" && r.state.kind !== "died")
+      .map((r) => r.record.id),
+  );
+  return (record) => active.has(record);
+}
+
+/**
+ * The claims this host may be granted in one tick, which its `hello`
+ * declares as its free slots: the workspaces a tick may open, the
+ * follow-ups' own lane's among them.
+ */
+export function freeSlots(machine: MachineConfig): number {
+  return Math.min(1_000, machine.opensPerTick + machine.followupOpensPerTick);
 }
 
 /** The targets of a read as its failure's log names them. */
@@ -453,12 +499,18 @@ function keepFailure(path: string, failure: Failure): void {
 
 export async function beginHubTick(
   machine: MachineConfig | null,
+  launches: readonly ReadRecord[] = [],
 ): Promise<HubTick | undefined> {
   if (machine === null || machine.hub === undefined) return undefined;
   const target = machine.hub;
   const root = stateRoot();
   const path = hubRetryPath(root, target.fingerprint);
   let failure = readFailure(path);
+  // The first `hello` after the hub was unreachable replays the claims held.
+  const returning = failure !== undefined;
+  const claimsOn = machine.sharedRecords === "hub";
+  const active = activeRecords(launches);
+  let renewal: RenewSummary | undefined;
   let firstReadFailure: HubStatus | undefined;
   let sizeFailure: HubStatus | undefined;
   let answeredRead = false;
@@ -752,11 +804,14 @@ export async function beginHubTick(
   // Allow the one probe after the retry time while keeping the original failure time.
   failure = undefined;
   try {
+    const replay = claimsOn && returning ? replayed(root, active) : [];
     const answer = await sayHello({
       incarnation: hostIncarnation(root),
       ...hubVersion(),
       ...scope,
       capabilities: ["report-v1"],
+      ...(claimsOn ? { slots: freeSlots(machine) } : {}),
+      ...(replay.length === 0 ? {} : { claims: replay }),
     });
     const parsed = readHello(answer);
     if (parsed === null) {
@@ -801,12 +856,49 @@ export async function beginHubTick(
     return fallBack();
   }
 
+  let claims: TickClaims | undefined;
+  if (claimsOn && hello.capabilities.includes(CLAIMS_CAPABILITY)) {
+    const session = hubClaims(
+      hubCaller(target, credential),
+      {
+        left: () => TICK_MS - spent,
+        spend: (ms) => {
+          spent += ms;
+        },
+      },
+      (code) => {
+        log.warn(
+          "the hub's claims did not answer, so this tick claims on the forge and the tracker alone",
+          { code },
+        );
+        stop(code);
+      },
+    );
+    claims = {
+      claims: session,
+      root,
+      serves: (repo) =>
+        hello.repositories.some(
+          (served) => served.toLowerCase() === repo.toLowerCase(),
+        ),
+    };
+    renewal = await renewHeld(session, root, active);
+  }
+
   return {
     status,
     observe,
     read,
     unheld: unheld.get,
+    ...(claims === undefined ? {} : { claims }),
     async report(receipt) {
+      if (
+        receipt !== undefined &&
+        renewal !== undefined &&
+        (renewal.renewed + renewal.lost + renewal.ended > 0 ||
+          renewal.unreachable !== undefined)
+      )
+        receipt.hubClaims = renewal;
       const measured = (counts: HubReportCounts) => {
         if (receipt !== undefined) receipt.hubReport = counts;
       };

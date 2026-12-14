@@ -28,6 +28,8 @@
  * credential's run refused it wakes nothing, as with a run that starts too
  * soon after the last for the floor under its interval.
  */
+import type { RenewSummary } from "../hub/host/renew.ts";
+import { renewFromProbe } from "./lib/hub-probe-renew.ts";
 import { formatJson } from "../shared/json-out.ts";
 import { ExitError } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
@@ -439,7 +441,7 @@ function formatHubProbe(
   report: Exclude<
     Awaited<ReturnType<typeof probeHub>>,
     { status: "unavailable" } | null
-  >,
+  > & { claims?: RenewSummary },
 ): string {
   if (report.status !== "probed")
     return "probe hub: another probe is reading the feed or already received this cycle's answer";
@@ -450,7 +452,16 @@ function formatHubProbe(
         `  ${path}: ${report.wakes?.[path] ?? "would be woken (no --apply)"}`,
     ),
     ...keptLines(report),
+    ...(report.claims === undefined ? [] : [renewalLine(report.claims)]),
   ].join("\n");
+}
+
+/** What the probe's renewal of the hub leases did. */
+function renewalLine(renewal: RenewSummary): string {
+  const done = `${renewal.renewed} renewed, ${renewal.lost} lost`;
+  return renewal.unreachable === undefined
+    ? `  hub leases: ${done}`
+    : `  hub leases: ${done}; the hub did not answer (${renewal.unreachable})`;
 }
 
 /**
@@ -510,7 +521,12 @@ async function hubProbeMain(
       console.error(`jig dispatch probe: ${line.trim()}`);
     return null;
   }
-  console.log(options.json ? formatJson(report) : formatHubProbe(report));
+  const renewal =
+    options.apply && report.status === "probed"
+      ? await renewFromProbe(machine)
+      : null;
+  const shown = renewal === null ? report : { ...report, claims: renewal };
+  console.log(options.json ? formatJson(shown) : formatHubProbe(shown));
   return report.status === "probed" && report.unkept !== undefined
     ? PROBE_UNKEPT_EXIT
     : 0;

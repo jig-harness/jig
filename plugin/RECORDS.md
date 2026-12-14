@@ -418,7 +418,14 @@ authorize an act a person takes. Since the forge has no conditional create,
 two hosts can each read themselves the holder of one launch; the stage's
 own refusal (the drive's lock and ledger claim, `do-item`'s claim, a
 follow-up's re-check before each act) is the backstop. A pickup has no
-claim here: the tracker claim `do-item` makes is its shared record.
+claim on the forge: the tracker claim `do-item` makes is its shared record.
+With `records.shared: hub`, the hub's grant comes before each forge claim
+and, for a repository listed in `records.pickup_claims`, before each
+pickup's workspace opens; the hub keeps the grants, and the host keeps the
+ones it holds under its state directory (`hub/leases/`, one file per grant,
+`hub/host/leases.ts`) only to renew, end and replay them. That copy is no
+fence and no cache of the forge: a file that does not read is skipped, and
+its grant lapses in the hub on its own.
 
 A newly framed park stores a `digest` of its decision, of the length and
 form [the needs and answers chapter](protocol/needs-and-answers.md#answering-a-decision)

@@ -155,6 +155,8 @@ export interface ObserveContext {
   world?: WorldView | undefined;
   /** The tick's bound: when it must have ended, less its receipt's time, and the signal that fires then; absent for a tick no launcher bounds. */
   bound?: TickBound;
+  /** The tick's hub claim session, for `records.shared: hub` (`hub-tick.ts`); absent otherwise. */
+  hubClaims?: import("./hub-tick.ts").TickClaims;
 }
 
 /** A repository opened for its tick: its target, its dispatch section, its machine-file entry and the report the tick fills. */
@@ -387,6 +389,7 @@ export async function observeRepo(
     opened.owner,
     reads.comments,
     context.options.machine?.sharedRecords,
+    context.hubClaims,
   );
   let tracked: Tracked;
   let forge: ForgeRead;

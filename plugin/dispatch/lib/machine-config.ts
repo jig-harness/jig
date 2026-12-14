@@ -60,7 +60,7 @@
  *   # socket: /run/user/1000/jig-dashboard.sock # a second listener, mode 0600, for a front to target
  *   # acts: {logins: [me@example.com]} # the act route on that socket: dashboard-acts.ts
  * records:
- *   shared: forge
+ *   shared: forge         # or hub, with the hub enrollment: records-config.ts
  * send: true
  * change_probe: true    # or per service: {forge: 2m, linear: false}; probe-config.ts
  * probe_share: 0.1      # the change probes' part of each hourly allowance
@@ -89,11 +89,8 @@ import { isMapping, jigHome } from "../../shared/config-layers.ts";
 import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
-import {
-  isSharedMedium,
-  SHARED_MEDIA,
-  type SharedMedium,
-} from "../../shared/records/shared.ts";
+import type { SharedMedium } from "../../shared/records/shared.ts";
+import { recordsSettings } from "./records-config.ts";
 import { load } from "../../shared/yaml.ts";
 import {
   type DashboardActs,
@@ -284,8 +281,10 @@ export interface MachineConfig {
   dashboardActs: DashboardActs | null;
   /** Optional hub feed source (`dashboard.hub`); when set, the dashboard reads every enrolled host through the hub's `/feed`. */
   dashboardHub?: DashboardHub | null;
-  /** Where the records another host reads are shared (`records.shared`). */
+  /** Where the records another host reads are shared (`records.shared`): `hub` needs `hub`. */
   sharedRecords: SharedMedium;
+  /** Repositories (`owner/name`, lower case) whose pickups claim their work key through the hub first (`records.pickup_claims`); empty by default. */
+  pickupClaims: string[];
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */
   send: boolean;
   /** Whether the forge's change probe wakes the ticks of repositories that changed on the forge (`change_probe`); `true` unless the file turns it off. */
@@ -375,7 +374,6 @@ const TOP_KEYS = [
   "workers",
   ...HOLDER_KEYS,
 ];
-const RECORDS_KEYS = ["shared"];
 const REPOSITORY_KEYS = ["path", "stages", "followup_since", "owner"];
 
 /**
@@ -569,6 +567,10 @@ function parseValues(values: unknown, where: string): Checked<MachineConfig> {
   if (!timing.ok) return timing;
   const shared = surfaces(top);
   if (!shared.ok) return shared;
+  if (shared.value.sharedRecords === "hub" && hub.value === undefined)
+    return invalid(
+      `${where}: records.shared: hub needs the hub enrollment (hub)`,
+    );
   const policy = hostPolicies(top);
   if (!policy.ok) return policy;
   return ok({
@@ -807,6 +809,7 @@ function surfaces(
     | "dashboardSocket"
     | "dashboardActs"
     | "sharedRecords"
+    | "pickupClaims"
     | "send"
     | "changeProbe"
     | "probeIntervals"
@@ -819,8 +822,8 @@ function surfaces(
   if (!failureSettings.ok) return failureSettings;
   const dash = dashboardSettings(top.dashboard);
   if (!dash.ok) return dash;
-  const sharedRecords = records(top.records);
-  if (!sharedRecords.ok) return sharedRecords;
+  const records = recordsSettings(top.records);
+  if (!records.ok) return records;
   const send = flag(top.send, "send", true);
   if (!send.ok) return send;
   const probes = probeSettings(top);
@@ -830,26 +833,11 @@ function surfaces(
   return ok({
     failures: failureSettings.value,
     ...dash.value,
-    sharedRecords: sharedRecords.value,
+    ...records.value,
     send: send.value,
     ...probes.value,
     localLoop: localLoop.value,
   });
-}
-
-/** Where the shared records live: `forge` when the file names none; a medium this version does not know is refused. */
-function records(value: unknown): Checked<SharedMedium> {
-  if (value === undefined || value === null) return ok("forge");
-  if (!isMapping(value)) return invalid("records must be a mapping");
-  const known = only(value, RECORDS_KEYS, "records");
-  if (!known.ok) return known;
-  const shared = value.shared;
-  if (shared === undefined || shared === null) return ok("forge");
-  if (!isSharedMedium(shared))
-    return invalid(
-      `records.shared must be one of ${SHARED_MEDIA.join(", ")}: ${String(shared)}`,
-    );
-  return ok(shared);
 }
 
 /** The machine file's `failures` settings, the defaults where it has none. */

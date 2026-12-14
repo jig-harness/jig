@@ -262,7 +262,7 @@ async function startTick(
     unreadableLaunches: read.unreadable,
     repos: [],
   };
-  const hub = await beginHubTick(machine);
+  const hub = await beginHubTick(machine, read.records);
   const medium = machine?.sharedRecords;
   // An enrolled tick reads refs and files through its checkouts' clones.
   const reads = tickReads(runtime, options.poolSize, bound, !!hub, medium);

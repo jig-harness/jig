@@ -225,6 +225,9 @@ export async function observeOpenedTurn(
       reads: context.reads,
       world: context.world,
       ...(bound === undefined ? {} : { bound }),
+      ...(context.hub?.claims === undefined
+        ? {}
+        : { hubClaims: context.hub.claims }),
     },
     timer,
   );

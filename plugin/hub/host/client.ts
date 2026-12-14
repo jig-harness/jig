@@ -38,7 +38,14 @@ interface HubCallOptions {
 
 type HubCallResult<T> =
   | { ok: true; value: { body: T; fingerprint: string } }
-  | { ok: false; failure: OutboundFailure & { protocolCode?: string } };
+  | {
+      ok: false;
+      failure: OutboundFailure & {
+        protocolCode?: string;
+        /** A signed refusal's `error` object, for the fields beside its code. */
+        protocolDetail?: Record<string, unknown>;
+      };
+    };
 
 const CALL_DEADLINE_MS = 2_000;
 
@@ -219,6 +226,7 @@ export async function callHub<T>(
       "the hub request must carry JSON of at most 1 MiB",
     );
   let protocolCode: string | undefined;
+  let protocolDetail: Record<string, unknown> | undefined;
   const answer = await sendServiceHttp(
     httpRequest(
       new URL(`/v1/${call}`, origin.value),
@@ -234,8 +242,16 @@ export async function callHub<T>(
         nonce,
         target.fingerprint,
       );
-      if (verified.ok && !response.ok)
+      if (verified.ok && !response.ok) {
         protocolCode = refusalCode(verified.value.body);
+        const body: unknown = verified.value.body;
+        if (
+          protocolCode !== undefined &&
+          isMapping(body) &&
+          isMapping(body.error)
+        )
+          protocolDetail = body.error;
+      }
       return verified;
     },
     {
@@ -246,5 +262,12 @@ export async function callHub<T>(
     },
   );
   if (answer.ok || protocolCode === undefined) return answer;
-  return { ok: false, failure: { ...answer.failure, protocolCode } };
+  return {
+    ok: false,
+    failure: {
+      ...answer.failure,
+      protocolCode,
+      ...(protocolDetail === undefined ? {} : { protocolDetail }),
+    },
+  };
 }

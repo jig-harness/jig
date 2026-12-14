@@ -168,6 +168,7 @@ function machine(changeProbe = true): MachineConfig {
     dashboardSocket: null,
     dashboardActs: null,
     sharedRecords: "forge",
+    pickupClaims: [],
     send: true,
     changeProbe,
     load: LOAD_DEFAULTS,

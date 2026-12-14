@@ -110,6 +110,7 @@ import type {
 import { currentMs } from "../../shared/time.ts";
 import { redriveAllowanceOf } from "./redrive-config.ts";
 import { tagPrefixOf } from "./release-needs.ts";
+import { pickupClaimer } from "./pickup-claims.ts";
 
 /**
  * The apply state of a tick run with `--apply` and a machine file; why it was
@@ -564,6 +565,7 @@ async function applyStages(
             sessions: fresh,
             rerunsHeld: inputs.rerunsHeld,
             serialUndecided: inputs.serialUndecided,
+            ...pickupClaim(inputs.shared, apply.machine),
             linkedPrChanged: async (item) => {
               const left = timeLeftMs(apply);
               if (left !== null && left <= 0)
@@ -728,4 +730,13 @@ async function freshDriveReading(
   if (again === undefined) return ok(null);
   if (steward) return ok({ ...again, labels: listed.labels ?? [] });
   return ok(again);
+}
+
+/** The pickups' hub claim on their work key, where the machine file opts the repository in. */
+function pickupClaim(
+  shared: SharedContext,
+  machine: Parameters<typeof pickupClaimer>[1],
+): { claimPickup?: NonNullable<ReturnType<typeof pickupClaimer>> } {
+  const claimer = pickupClaimer(shared, machine);
+  return claimer === undefined ? {} : { claimPickup: claimer };
 }

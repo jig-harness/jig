@@ -52,8 +52,12 @@ import type { Outcome } from "../outcome.ts";
 import type { TickOutcome } from "./followup-values.ts";
 import type { Writer } from "./writer.ts";
 
-/** Where the records another host reads are shared (`records.shared`). */
-export const SHARED_MEDIA = ["forge"] as const;
+/**
+ * Where the records another host reads are shared (`records.shared`): the
+ * forge alone, or the hub in front of the forge (`hub`), whose grant comes
+ * before each forge claim while the forge's claim stays the fence.
+ */
+export const SHARED_MEDIA = ["forge", "hub"] as const;
 export type SharedMedium = (typeof SHARED_MEDIA)[number];
 
 /** Whether `value` is a shared-records medium this version knows. */
@@ -255,10 +259,16 @@ export interface CheckAnswer {
 
 /** One read or write a host made through the interface, for its receipt. */
 export interface SharedOp {
-  op: "list" | "claim" | "check" | "end" | "release" | "budget";
+  op: "list" | "claim" | "check" | "end" | "release" | "budget" | "renew";
   /** What it was about: `PR #<n>`, `item <key>`, or the repository. */
   target: string;
   ok: boolean;
+  /**
+   * For the `hub` medium: `hub` for a call the hub answered, `fallback` for
+   * one the host made on the forge alone because the hub did not answer in
+   * this tick. Absent on the forge's own reads and writes.
+   */
+  via?: "hub" | "fallback";
 }
 
 /** What is left of the medium's budget, as the medium reports it. */

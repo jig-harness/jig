@@ -545,7 +545,7 @@ function launchDraft(
     ...(replay ? { replay } : {}),
     ...(initialArmRequest(record.facts) ? { onceOnFacts: true } : {}),
     refusals: record.rearmLabel != null ? [] : [...DRIVER_REFUSAL_EXITS],
-    writer: localWriter(ctx.records.medium, ctx.login),
+    writer: localWriter("forge", ctx.login),
   };
 }
 

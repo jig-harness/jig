@@ -287,7 +287,7 @@ export async function claim(
       record: record.id,
       host: ctx.shared.host,
       owner: ctx.shared.owner,
-      writer: localWriter(ctx.shared.records.medium, ctx.login),
+      writer: localWriter("forge", ctx.login),
     },
     ctx.shared.rule,
   );

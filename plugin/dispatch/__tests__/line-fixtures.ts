@@ -54,6 +54,7 @@ const MACHINE: MachineConfig = {
   dashboardSocket: null,
   dashboardActs: null,
   sharedRecords: "forge",
+  pickupClaims: [],
   changeProbe: true,
   send: true,
   load: LOAD_DEFAULTS,

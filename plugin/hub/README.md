@@ -452,6 +452,19 @@ world view holds their pull requests' comments. A restart on the same
 database keeps the quarantine it recorded and starts no other; the first
 start after an upgrade from a release without claims records one too.
 
+A dispatcher takes these claims when its machine file sets
+`records.shared: hub` ([CONFIGURATION.md](../CONFIGURATION.md), the
+`records` rows). Its tick declares `opens_per_tick` plus
+`followup_opens_per_tick` as its free slots, asks for a drive's claim at
+the attempt its forge claim will take so a replay can be backed, and asks
+for a pickup's only in the repositories `records.pickup_claims` lists. It
+keeps the claims it holds under its state directory, renews them in one
+`renew` at each tick and each change-probe cycle, ends those of launches
+that have ended, and replays the rest on its first `hello` after the hub
+was unreachable. A claim call that fails, passes its 2-second deadline or
+meets the quarantine sends the rest of the tick to the forge and the
+tracker alone.
+
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining

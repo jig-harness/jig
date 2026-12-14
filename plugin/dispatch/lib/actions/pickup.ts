@@ -133,6 +133,8 @@ export interface PickupContext {
   recoveredRedRuns?: ReadonlySet<string>;
   /** Fresh forge check that no linked pull request opened before a failed pickup retries. */
   linkedPrChanged: (item: string) => Promise<string | null>;
+  /** The hub claim on the item's work key before its workspace opens (`pickup-claims.ts`); absent for a repository one host dispatches. */
+  claimPickup?: import("../pickup-claims.ts").PickupClaimer;
 }
 
 /** Whether a workspace is `key`'s: joined to it, and not one a batch pickup left it out of. */
@@ -462,6 +464,9 @@ async function launchOne(
   if ("outcome" in admitted) return admitted.outcome;
   const slots = admitted.slots;
   const id = newRecordId();
+  const claimed = await ctx.claimPickup?.(action.target, id);
+  if (typeof claimed === "string")
+    return waits(action, claimed, slots.account.name);
   const named = dispatched("pickup", action.target, id);
   const opened = await openedFor(
     state,

@@ -164,6 +164,31 @@ describe("the machine file's shared records and owner", () => {
       invalid("records has unknown key(s): board"),
     );
   });
+
+  const hub = `hub:\n  url: https://hub.example.test\n  fingerprint: ${"a".repeat(64)}\n`;
+
+  it("puts the hub in front of the forge only with the hub enrollment", () => {
+    const read = machine(`${hub}records:\n  shared: hub\n`);
+    expect(read.sharedRecords).toBe("hub");
+    expect(read.pickupClaims).toEqual([]);
+    expect(config("records:\n  shared: hub\n")).toEqual(
+      invalid("records.shared: hub needs the hub enrollment"),
+    );
+  });
+
+  it("opts repositories into pickup claims, with the hub in front only", () => {
+    const read = machine(
+      `${hub}records:\n  shared: hub\n  pickup_claims: [Acme/Web, acme/web, acme/api]\n`,
+    );
+    expect(read.pickupClaims).toEqual(["acme/web", "acme/api"]);
+    expect(machine("").pickupClaims).toEqual([]);
+    expect(config("records:\n  pickup_claims: [acme/web]\n")).toEqual(
+      invalid("records.pickup_claims needs records.shared: hub"),
+    );
+    expect(
+      config(`${hub}records:\n  shared: hub\n  pickup_claims: [web]\n`),
+    ).toEqual(invalid("records.pickup_claims must be a list of repositories"));
+  });
 });
 
 describe("the machine file's send switch", () => {
