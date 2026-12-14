@@ -300,10 +300,11 @@ repository names its watched workflows on its default branch, and the
 [hub](GLOSSARY.md) tracks them through read-only [webhooks](GLOSSARY.md),
 storing run links and never raw logs. The repository's owner host confirms each
 failure on the forge and scrubs every log excerpt before any model or tracker
-reads it. It keeps one tracker item for each distinct cause, using a
+reads it, keeping stored evidence only until it expires. It keeps one tracker
+item for each distinct cause, using a
 [cause fingerprint](GLOSSARY.md). A transient runner fault gets at most one
 rerun within a cap, repeated failures mute noisy comments, and a later complete
-pass closes the item.
+pass covering the failing job closes the item.
 
 An enrolled [dispatcher](GLOSSARY.md) host with a free slot claims that item
 and runs a bounded debugging pass. A code regression opens a draft pull request

@@ -926,14 +926,15 @@ pull request per step:
   normalization (`plugin/shared/remediation-fingerprint.ts`) stripping run IDs,
   SHAs, timestamps and transient IDs, plus a fail-closed consumer sanitizer
   (`plugin/shared/remediation-sanitizer.ts`) so raw or unsanitized output never
-  reaches durable state, model prompts or tracker comments.
+  reaches durable state, model prompts or tracker comments, and stored
+  evidence is deleted on its consumer-selected expiry.
 - **Owner-leased M11 canonical-issue reconciler** (after `#3219`): read
   `ci.watch_workflows` strictly from the repository's default branch, confirm
   failed runs on the forge at use, run `plugin/shared/ci-infra.ts` with at most
   one capped rerun on verified infrastructure faults, keep one creator-verified
   canonical tracker issue per cause with flood-breaker suppression after `N`
-  consecutive failures, close automatically on a complete passing run, and
-  suspend on hub outage or lapsed owner lease.
+  consecutive failures, close automatically on a complete passing run that
+  covers the failing job, and suspend on hub outage or lapsed owner lease.
 - **Bounded investigation pickup** (after `#3217`, `#3218` and `#240`): claim
   the canonical issue through hub-fronted `SharedRecords` and the tracker
   fence, inspect bounded redacted logs via `parse-ci-log.ts` and
@@ -952,8 +953,9 @@ pull request per step:
 Done when a watched non-PR workflow failure wakes an enrolled owner host
 through the hub's `changes` feed without adding App permissions or storing raw
 logs on the hub, a missing or failing sanitizer fails visibly without leaking
-output, the reconciler maintains one canonical issue per cause across
-recurrences and closes it on a complete passing run, a claimed investigation
+output and expired stored evidence is deleted on schedule, the reconciler
+maintains one canonical issue per cause across recurrences and closes it on a
+complete passing run that covers the failing job, a claimed investigation
 pickup terminates cleanly in each closed exit outcome with draft-only
 pull requests and framed `Do`/`Investigate` cards, and silent-host telemetry
 produces a framed ops card without remote host access.

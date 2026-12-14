@@ -67,11 +67,17 @@ boundary intact: it stores no remediation phase, starts no session, and writes
 nothing on the forge or the tracker. It only caches signed forge facts and
 signals enrolled hosts when watched workflow state moves.
 
-- **Zero new GitHub App permissions.** The hub's read-only
-  [GitHub App](../GLOSSARY.md) already holds `Actions: read`
-  ([control-plane.md § Enrollment](control-plane.md#enrollment-and-whose-credential-acts))
-  and receives `workflow_run` webhook deliveries. No repository `Contents` or
-  write permission is added.
+- **Zero new GitHub App permissions, and a named event subscription.** The
+  hub's read-only [GitHub App](../GLOSSARY.md) already holds `Actions: read`
+  ([control-plane.md § Enrollment](control-plane.md#enrollment-and-whose-credential-acts)),
+  so no repository `Contents` or write permission is added. Receiving
+  `workflow_run` deliveries is a separate App setting, not a permission: the
+  App's webhook event subscription must include `workflow_run` before this
+  feature ships, because `Actions: read` alone lets the hub ask the API and
+  subscribes it to nothing. A watched workflow whose deliveries are absent
+  while the conditional sweep finds runs is reported as that configuration
+  gap in the hub's diagnostics, never passed off as a quiet workflow; the
+  sweep is what carries the feature in the meantime.
 - **Non-pull-request `workflow_run` intake.** Extend
   `plugin/hub/core/webhooks.ts`, `plugin/hub/core/apply-deliveries.ts`, and
   `plugin/hub/core/world-facts.ts` to parse signed `workflow_run` deliveries
@@ -144,7 +150,11 @@ Evidence handling and identity normalization live in shared plugin modules
   unsanitized output never enters durable state, model context, or tracker
   comments. Tracker issues and comments carry the classification, fingerprint,
   and links to the CI run's own URL (keeping the forge's access control and
-  retention), never raw log dumps.
+  retention), never raw log dumps. Sanitized evidence in durable state
+  carries a consumer-selected expiry, and a scheduled deletion pass removes
+  expired evidence while keeping the fingerprint, the canonical issue
+  binding, and the streak and breaker state the lifecycle needs; sanitizing
+  an excerpt does not licence keeping it.
 - **Versioned cause fingerprint.** Sanitized diagnostics extracted via
   `plugin/skills/fix-ci/scripts/parse-ci-log.ts` and `plugin/shared/ci-log.ts`
   reduce to a deterministic [cause fingerprint](../GLOSSARY.md) containing:
@@ -186,9 +196,17 @@ other owner duties.
   `infra_rerun_max` permits, the owner host requests at most one rerun of the
   failed jobs for that run (matching
   [ADR-0018](../docs/adr/ADR-0018-the-steward-proposes-within-a-remit-the-host-widens.md)'s
-  capped CI action rule and gated on repository `autonomy.max_level`) and
-  records the rerun key in durable state so no later tick loops. If the failure
-  is not infrastructure, or fails again after the capped rerun, reconciliation
+  capped CI action rule and gated on repository `autonomy.max_level`). It
+  reserves the rerun in durable state under the run's key before calling the
+  forge, so a tick that crashes or times out after the forge accepted the
+  request cannot ask for a second rerun. A reservation whose outcome was
+  never recorded is reconciled against the forge's attempts for that run
+  before any retry, as the tracker journal reconciles its own pending
+  operations
+  ([scheduled-failure-reconciliation.md § Tracker interface and retry
+  safety](scheduled-failure-reconciliation.md#tracker-interface-and-retry-safety)),
+  and a `flake` rerun follows the same rule. If the failure is not
+  infrastructure, or fails again after the capped rerun, reconciliation
   proceeds to tracker state.
 - **One canonical issue per cause with retry safety and recovery.** Calling the
   shared `Tracker` interface
@@ -209,8 +227,15 @@ other owner duties.
   - **Automatic recovery closure:** a subsequent **complete** passing run of
     that workflow covering the same branch and scope posts a recovery comment
     linking the green run, closes the canonical issue, and clears the streak
-    and suppression state. Skipped, cancelled, timed-out, or partial runs never
-    prove recovery and leave both streak and suppression untouched.
+    and suppression state. A green conclusion alone does not prove recovery:
+    the run must have executed the job, step, or check whose failure opened
+    the issue, so a passing run that skipped it, or that covers a narrower
+    scope, proves nothing. Observations are read in source order and a
+    recovery older than the latest failure it would close never closes it:
+    a stale green run delivered after a newer failure leaves the issue open
+    and both streak and suppression untouched. Skipped, cancelled,
+    timed-out, partial, or missing runs never prove recovery and leave both
+    states untouched.
 
 ### Bounded investigation pickup and exit contract
 
@@ -223,15 +248,21 @@ claims `pickup@<owner>/<name>#<KEY>` through Hub Wave 2's hub-fronted
 [#3218](https://github.com/jig-harness/jig/issues/3218)), with the tracker
 claim remaining the authoritative fence.
 
-- **Bounded execution.** The pickup session runs in an isolated worktree on the
-  watched branch, reads bounded redacted logs via `parse-ci-log.ts`, runs
-  `probe-base.ts` where attribution against a fresh base is needed, and follows
+- **Bounded execution.** The pickup session runs in an isolated worktree from
+  the confirmed run's head commit, which it reads from the canonical issue's
+  evidence rather than from the watched branch, so the failure it reproduces
+  is the one the issue records even when that branch has advanced since. It
+  reads bounded redacted logs via `parse-ci-log.ts`, runs `probe-base.ts`
+  where attribution against a fresh base is needed, and follows
   the bounded debugging protocol of [verify-and-debug.md](verify-and-debug.md)
   ([#240](https://github.com/jig-harness/jig/issues/240)): at most
   `debug.max_hypotheses` (default 3) failed hypotheses and
   `debug.time_budget_minutes` (default 45), capped by
-  `ci.remediation.investigation_budget` and the host's machine file. Every
-  outbound call goes through the governed transport
+  `ci.remediation.investigation_budget` and the host's machine file. A
+  proposed fix is rebased onto the current watched branch and its
+  validation plan runs there before any draft pull request opens, so a fix
+  that passes only on the recorded head is never offered as reproducing.
+  Every outbound call goes through the governed transport
   ([ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md)) and every
   check claim rests on an [evidence record](../GLOSSARY.md).
 - **Strict exit contract.** The closing report of a remediation pickup must
@@ -246,12 +277,20 @@ claim remaining the authoritative fence.
 | `uncertain` | Stops when the hypothesis or time budget runs out without guessing further. Posts the sanitized hypothesis ledger (ruled-out causes, evidence record IDs, and suggested next check) as a framed `parked-decision/v1` record (`act: Investigate`) on `pickup@<owner>/<name>#<KEY>` | Places the item in `Needs you` for a person to inspect or answer (`jig send pickup@<owner>/<name>#<KEY> answer …`), with `cooldown_minutes` preventing immediate re-pickup of the same unchanged failure. |
 
 - **Trust boundary.** CI logs can contain untrusted external text (test
-  fixtures, third-party API responses, or upstream error messages). Running the
-  sanitizer before prompt construction prevents secret leaks; reading
-  `ci.watch_workflows` strictly from the default branch prevents policy
-  tampering; forbidding operations mutations keeps `ops-or-env` strictly
-  read-and-frame; and opening draft pull requests keeps human merge control
-  intact.
+  fixtures, third-party API responses, or upstream error messages), and that
+  text can carry instructions addressed to the pickup. Log content is data,
+  never a directive: the pickup reads an excerpt as evidence for a
+  hypothesis and takes its actions from the repository's configuration, the
+  canonical issue, and the failed run's facts, so an instruction embedded in
+  an excerpt cannot widen its remit. The limits that hold even when a pass is
+  steered are enforced where the log cannot reach: `code-regression` opens
+  only a draft pull request that a person merges, and only after a
+  seen-to-fail regression test and the repository's validation plan pass;
+  `ops-or-env` and `uncertain` only frame a card for a person; no pickup
+  mutates operations; and `ci.watch_workflows` is read strictly from the
+  default branch, so a pull-request head cannot widen what is watched.
+  Running the sanitizer before prompt construction keeps secrets out of the
+  excerpt; it is not what makes an instruction harmless.
 
 ### Host-health extension (silent or unhealthy dispatch hosts)
 
@@ -317,7 +356,11 @@ merged):
    (stripping run IDs, commit SHAs, timestamps, and transient IDs), fail-closed
    handling when sanitizer configuration is missing or fails, and
    planted-secret tests proving raw credentials never reach durable state,
-   model prompts, or tracker comments.
+   model prompts, or tracker comments. Each stored observation carries a
+   consumer-selected expiry, and a scheduled deletion pass removes expired
+   evidence while keeping the fingerprint, issue binding, streak and breaker
+   state, with a test proving an expired observation is gone once the pass
+   runs.
 3. **Owner-leased M11 canonical-issue reconciler.** Prerequisite: Hub Wave 2
    owner leases ([#3219](https://github.com/jig-harness/jig/issues/3219)). Add
    default-branch `ci.watch_workflows` reading, forge confirmation at use,
