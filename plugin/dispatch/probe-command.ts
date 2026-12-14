@@ -501,6 +501,10 @@ async function hubProbeMain(
     hubProbeService(options),
   );
   if (report === null) return null;
+  if (report.ownerRenewal !== undefined)
+    console.error(
+      `jig dispatch probe: owner lease renewal failed: ${report.ownerRenewal}`,
+    );
   if (report.status === "unavailable") {
     useFallbackCountsFor(machine, true);
     console.error(

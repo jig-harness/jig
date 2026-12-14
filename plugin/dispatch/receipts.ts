@@ -145,7 +145,7 @@ export interface TickReceipt {
   /** The repositories another tick held the observe lock of, so this tick neither read nor acted on them. */
   busy?: { path: string; heldBy: string }[];
   /** The hub has not answered successfully since this time. The tick reads directly. */
-  hub?: { since: string; code: string };
+  hub?: { since: string; code: string; needsAttention?: true };
   /** How the host's report queue to the hub moved in this tick (`hub/host/report.ts`). */
   hubReport?: HubReportCounts;
   /** Why the tick's hub report failed, in staging or in sending; it leaves `hub` and the next ticks' hub reads alone, which only a failed hello or read sets. */

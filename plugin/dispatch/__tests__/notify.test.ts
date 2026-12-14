@@ -14,9 +14,26 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  generateIdentity,
+  hashText,
+  openIdentity,
+  randomToken,
+} from "../../hub/core/host-crypto.ts";
+import {
+  writeHubCredentials,
+  type HubCredentials,
+} from "../../hub/host/credentials.ts";
+import { thisHost } from "../../shared/liveness.ts";
+import { currentMs } from "../../shared/time.ts";
+import { OWNER_LEASES_CAPABILITY } from "../../hub/core/host-wire.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/schema.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { statePath } from "../lib/state.ts";
+import { ownerProofState } from "../lib/owner-proof-state.ts";
+import { sayOwnerHello } from "../lib/hub-owner.ts";
+import { ownerInventory } from "../lib/owner-ticks.ts";
+import { readMachineConfig } from "../lib/machine-config.ts";
 import {
   ledgerComment,
   openPr,
@@ -34,6 +51,7 @@ import {
   waitFor,
 } from "./launch-fixtures.ts";
 import { notifyWrites, orcaCalls, withOrigin } from "./pickup-fixtures.ts";
+import { publishConfig } from "./hub-copy-fixture.ts";
 
 const CONFIG = `issue_tracker:
   adapter: github
@@ -119,6 +137,124 @@ function agedBy(w: World, hours: number): void {
 }
 
 describe("jig dispatch --apply notifies a person", () => {
+  it("works disconnected only with the designated enrollment's unrevoked proof", async () => {
+    const { w } = fixture();
+    publishConfig(w, CONFIG);
+    const identity = await openIdentity(await generateIdentity());
+    const unavailable = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(),
+    });
+    const url = unavailable.url.origin;
+    await unavailable.stop(true);
+    const root = dispatchState(w);
+    const credentials: HubCredentials = {
+      host: "a".repeat(32),
+      credential: randomToken(),
+      watchCredential: randomToken(),
+      expiresAt: currentMs() + 6 * 60_000,
+      url,
+      fingerprint: identity.fingerprint,
+    };
+    const credentialFile = join(root, "hub", "credentials.json");
+    const state = ownerProofState(root, credentials);
+    const epoch = state.initialize();
+    if (epoch === undefined)
+      throw new Error("owner release state was not initialized");
+    const proof = {
+      repository: SLUG,
+      generation: 1,
+      host: credentials.host,
+      machineId: thisHost().hostId,
+      fingerprint: credentials.fingerprint,
+      epoch,
+      expiresAt: credentials.expiresAt,
+      credentialHash: await hashText(credentials.credential),
+      watchHash: await hashText(credentials.watchCredential),
+    };
+    const signed = await identity.signOwnerRelease(proof);
+    const configure = (token: string | null, owner = true) =>
+      machineFile(w, [account(w, "a", "a@example.com")], {}, ["notify"], {
+        ...(token === null ? {} : { owner_release_proof: token }),
+        owner,
+      });
+    configure(signed);
+    await tick(w);
+    expect(notifyWrites(w)).toEqual([]);
+
+    expect(writeHubCredentials(credentials, credentialFile).ok).toBe(true);
+    configure(
+      await identity.signOwnerRelease({ ...proof, host: "b".repeat(32) }),
+    );
+    expect((await tick(w)).hub?.code).toBe("unreachable");
+    expect(notifyWrites(w)).toEqual([]);
+
+    configure(
+      await identity.signOwnerRelease({
+        ...proof,
+        expiresAt: currentMs() + 3_000,
+      }),
+    );
+    await tick(w);
+    expect(notifyWrites(w)).toEqual([]);
+
+    configure(signed);
+    expect(
+      writeHubCredentials(
+        { ...credentials, credential: randomToken() },
+        credentialFile,
+      ).ok,
+    ).toBe(true);
+    await tick(w);
+    expect(notifyWrites(w)).toEqual([]);
+    expect(writeHubCredentials(credentials, credentialFile).ok).toBe(true);
+    expect(notifications(await tick(w))).toContainEqual(
+      expect.objectContaining({ cause: "parked", outcome: "sent" }),
+    );
+    expect(notifyWrites(w)).toHaveLength(1);
+
+    configure(null, false);
+    const read = readMachineConfig(join(w.home, ".jig", "dispatch.yaml"));
+    if (!read.ok || read.value === null)
+      throw new Error("machine file did not read");
+    const { path } = read.value;
+    const challenge = {
+      repository: SLUG,
+      token: "after-undo-request",
+      releaseGeneration: proof.generation,
+    };
+    const opaque = { token: "host-specific-challenge" };
+    const replies: unknown[] = [];
+    await sayOwnerHello(
+      await ownerInventory(read.value, undefined, root),
+      path,
+      {},
+      async (body) => {
+        replies.push(body);
+        if (replies.length === 2)
+          expect(state.allows(SLUG, signed)).toBe(false);
+        return {
+          capabilities: [OWNER_LEASES_CAPABILITY],
+          ownerChallenges: [challenge, opaque],
+        };
+      },
+      state,
+    );
+    expect(replies[1]).toMatchObject({
+      ownerClaims: { complete: true, challenges: [challenge, opaque] },
+    });
+    configure(signed);
+    w.setComments(7, [
+      ledgerComment(
+        701,
+        stoppedLedger(7, 8, { parked: [{ ...PARK, key: "F2" }] }),
+      ),
+    ]);
+    await tick(w);
+    expect(notifyWrites(w)).toHaveLength(1);
+  }, 20_000);
+
   it("notifies a parked drive once across three ticks in the notices workspace, naming the drive's own, and re-arms it at the tick after the answer", async () => {
     const { w, ws } = fixture();
 

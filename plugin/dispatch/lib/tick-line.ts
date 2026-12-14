@@ -637,21 +637,28 @@ function updateHostHealthNeeds(
       ...stateStorageNeeds(storage, previous, receipt.finishedAt),
     ];
   }
-  const target = "hub-version";
   line.needs = line.needs.filter(
-    (need) => need.repo !== "host" || need.target !== target,
+    (need) =>
+      need.repo !== "host" ||
+      (need.target !== "hub-version" && need.target !== "hub-unreachable"),
   );
-  if (receipt.hub?.code !== "incompatible-version") return;
+  const hub = receipt.hub;
+  if (hub === undefined) return;
+  const incompatible = hub.code === "incompatible-version";
+  if (!incompatible && hub.needsAttention !== true) return;
   line.needs.push({
     cause: "calls-failing",
     act: "Investigate",
     stage: "steer",
     repo: "host",
-    target,
-    title: "Hub and dispatcher versions are too far apart",
-    reason:
-      "Update the older Jig installation to fall within the 60-day compatibility window.",
-    since: receipt.hub.since,
+    target: incompatible ? "hub-version" : "hub-unreachable",
+    title: incompatible
+      ? "Hub and dispatcher versions are too far apart"
+      : "Hub unavailable for 30 minutes",
+    reason: incompatible
+      ? "Update the older Jig installation to fall within the 60-day compatibility window."
+      : "Restore the hub or run jig hub release-owner for a repository that needs a local owner.",
+    since: hub.since,
     pr: null,
     item: null,
     url: null,

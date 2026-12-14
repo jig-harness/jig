@@ -89,6 +89,12 @@ import {
   heldDetail,
   type Preflight,
 } from "../preflight.ts";
+import {
+  OWNER_WAIT,
+  ownerLaunchDeadline,
+  type OwnerPermit,
+  runOwnerLaunch,
+} from "../owner-effects.ts";
 
 export {
   enforcedDeadlineMs,
@@ -143,6 +149,7 @@ export interface ApplyState {
   load?: LoadState;
   /** The checks run on an account before a tracker stage launches on it, and their answers this tick (`preflight.ts`). */
   preflight?: Preflight;
+  ownerPermits?: Map<string, OwnerPermit>;
   signInChecks?: SignInChecks;
   /** Each repository's `dispatch.allowed_providers` as this tick read it, by slug; `null`, or a slug it lacks, for none (`provider-allow.ts`). */
   allowedProviders?: Map<string, string[] | null>;
@@ -280,35 +287,39 @@ function stageOf(record: LaunchRecord): LaunchStage {
 async function callLaunch(
   state: ApplyState,
   record: LaunchRecord,
-): Promise<LaunchAttempt> {
-  const workspace = record.workspace as { id: string; path: string };
-  // A record an older plugin wrote has no mark; the launch marks its workspace, so the record keeps the same one.
-  record.mark = markOf(record);
-  // A tick that lost the act lock writes no record and calls nothing.
-  state.actYield?.check();
-  record.launchCalled = true;
-  // Persist before the runtime is called: a tick that dies awaiting its answer must still find what this launch acts on (a replay's change history included).
-  writeRecord(record, state.root);
-  let receipt: RuntimeReceipt;
-  try {
-    receipt = await slowly(state, { slug: record.repo }, () =>
-      state.runtime.launch(
-        workspace,
-        stageOf(record),
-        record.account,
-        record.token,
-        record.sessionId ?? undefined,
-      ),
-    );
-  } catch (error) {
-    if (error instanceof Defect) throw error;
-    receipt = { ok: false, lost: true, detail: failureText(error) };
-  }
-  const attempt = attemptOf(receipt);
-  record.attempts.push(attempt);
-  if (receipt.agentId !== undefined) record.agentId = receipt.agentId;
-  writeRecord(record, state.root);
-  return attempt;
+): Promise<LaunchAttempt | undefined> {
+  const permit = state.ownerPermits?.get(record.repo);
+  return runOwnerLaunch(permit, record, async () => {
+    const workspace = record.workspace as { id: string; path: string };
+    // A record an older plugin wrote has no mark; the launch marks its workspace, so the record keeps the same one.
+    record.mark = markOf(record);
+    // A tick that lost the act lock writes no record and calls nothing.
+    state.actYield?.check();
+    record.launchCalled = true;
+    // Persist before the runtime is called: a tick that dies awaiting its answer must still find what this launch acts on (a replay's change history included).
+    writeRecord(record, state.root);
+    let receipt: RuntimeReceipt;
+    try {
+      receipt = await slowly(state, { slug: record.repo }, () =>
+        state.runtime.launch(
+          workspace,
+          stageOf(record),
+          record.account,
+          record.token,
+          record.sessionId ?? undefined,
+          ownerLaunchDeadline(permit, record),
+        ),
+      );
+    } catch (error) {
+      if (error instanceof Defect) throw error;
+      receipt = { ok: false, lost: true, detail: failureText(error) };
+    }
+    const attempt = attemptOf(receipt);
+    record.attempts.push(attempt);
+    if (receipt.agentId !== undefined) record.agentId = receipt.agentId;
+    writeRecord(record, state.root);
+    return attempt;
+  });
 }
 /** Whether a takeover shares the slot of the record or live host driver it replaces on the same account. */
 function sharesSlot(state: ApplyState, record: LaunchRecord): boolean {
@@ -504,6 +515,8 @@ export async function replay(
       record: record.id,
     };
   const attempt = await callLaunch(state, record);
+  if (attempt === undefined)
+    return { ...waits(action, OWNER_WAIT, record.account), record: record.id };
   if (attempt.outcome === "failed" && releasable(record))
     release(state, record);
   return outcome(record, attempt, true);
@@ -907,21 +920,25 @@ export async function launchHeld(
 ): Promise<LaunchOutcome> {
   // The claim and every wait before this point may have spent the time admitted for the launch.
   const late = personPickupBlock(record, state.root) ?? launchRoom(state);
-  if (late !== null) {
-    release(state, record);
+  const attempt = late === null ? await callLaunch(state, record) : undefined;
+  if (attempt === undefined) {
+    const pending =
+      late === null &&
+      record.stewardResume !== undefined &&
+      record.marker !== null;
+    if (!pending) release(state, record);
     return {
       target: targetOfRecord(record),
       action: record.action,
       outcome: "waits",
       account: record.account,
-      record: null,
-      detail: late,
+      record: pending ? record.id : null,
+      detail: late ?? OWNER_WAIT,
       ...(record.action === "followup"
         ? { waitsOn: "tick-deadline" as const }
         : {}),
     };
   }
-  const attempt = await callLaunch(state, record);
   if (attempt.outcome === "failed" && releasable(record))
     release(state, record);
   return outcome(record, attempt, false);

@@ -94,6 +94,19 @@ test("every metric the registry declares is emitted by some run", () => {
   );
 });
 
+test("owner control emits each transition without host claims or challenges", () => {
+  const controls = rec.records.filter(
+    (record) => record.name === "hub.owner.control",
+  );
+  expect(controls.map((record) => record.fields)).toEqual([
+    { outcome: "disabled" },
+    { outcome: "undo-requested" },
+    { outcome: "undo-cancelled" },
+    { outcome: "undo-requested" },
+    { outcome: "undone" },
+  ]);
+});
+
 test("a metric declared but never emitted fails the coverage", () => {
   const declared = declaredMetrics(join(TELEMETRY, "metrics-registry.yaml"));
   expect(unemitted([...declared, "hub_never_emitted"], rec.metrics)).toEqual([

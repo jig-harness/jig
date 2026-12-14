@@ -229,6 +229,8 @@ export interface MachineRepository {
    * none of those.
    */
   owner: boolean;
+  /** The completed hub release chosen for local ownership on this host. */
+  ownerReleaseProof?: string;
 }
 
 export interface MachineHub {
@@ -382,7 +384,13 @@ const TOP_KEYS = [
   ...HOLDER_KEYS,
 ];
 const RECORDS_KEYS = ["shared"];
-const REPOSITORY_KEYS = ["path", "stages", "followup_since", "owner"];
+const REPOSITORY_KEYS = [
+  "path",
+  "stages",
+  "followup_since",
+  "owner",
+  "owner_release_proof",
+];
 
 /**
  * Why the machine file, or one of its values, is refused: `unreadable` for a
@@ -427,11 +435,23 @@ function repository(value: unknown, i: number): Checked<MachineRepository> {
   if (!followupSince.ok) return followupSince;
   const owner = flag(value.owner, `${where}.owner`, true);
   if (!owner.ok) return owner;
+  const proof = value.owner_release_proof;
+  if (
+    proof !== undefined &&
+    proof !== null &&
+    (typeof proof !== "string" ||
+      proof.length > 2_048 ||
+      !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{59}\.[A-Za-z0-9_-]{86}$/.test(proof))
+  )
+    return invalid(
+      `${where}.owner_release_proof must be the proof printed by jig hub release-owner`,
+    );
   return ok({
     path: repoPath.value,
     stages: enabled.value,
     followupSince: followupSince.value,
     owner: owner.value,
+    ...(typeof proof === "string" ? { ownerReleaseProof: proof } : {}),
   });
 }
 

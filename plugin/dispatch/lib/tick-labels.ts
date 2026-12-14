@@ -188,7 +188,11 @@ async function projectLabels(
     serialized: NonNullable<ProjectionInput["serialized"]>;
     board?: BoardRead | undefined;
   },
-  { values, section }: Pick<RepoObservation["opened"], "values" | "section">,
+  {
+    values,
+    section,
+    ownerPermit,
+  }: Pick<RepoObservation["opened"], "values" | "section" | "ownerPermit">,
   tracked?: Pick<RepoObservation["tracked"], "tracker" | "keys">,
 ): Promise<void> {
   if (!forge.ok) return;
@@ -252,17 +256,20 @@ async function projectLabels(
   );
   const late = () => (apply === null ? null : outOfTime(apply));
   const current = freshness(slug, forge);
+  const owner = ownerPermit === undefined ? {} : { ownerPermit };
   planned.report.writes = await writeLabels(slug, planned.changes, {
     apply: writing,
     late,
     book,
     current,
-    create: { specs },
+    ...owner,
+    create: { specs, ...owner },
   });
   const blocked = await writeBlocked(blockedInput(labels, forge, tracked), {
     apply: writing,
     late,
     current,
+    ...owner,
   });
   if (blocked.length > 0) planned.report.blocked = blocked;
   report.labels = planned.report;
