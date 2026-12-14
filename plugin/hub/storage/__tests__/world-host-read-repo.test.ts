@@ -574,3 +574,53 @@ test("an open pull the listing omits on its last page keeps the repo copy stale"
     close();
   }
 });
+
+test("an open pull applied after the listing keeps the repo copy stale whatever its version", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = ports.clock.now();
+    const listed = Array.from({ length: MOST }, (_, index) => index + 1);
+    await confirmRepoInBatches(ports, context, listed, at);
+    // A delivery lands after the listing, so its pull's row is the newest in
+    // the partition and no version-ordered cursor would reach it again: the
+    // check still sees it because it reads the whole open set at once.
+    const later = at + MINUTE;
+    const applied = await ports.storage.run(context, PARTITION, writeWorld, {
+      writes: [
+        {
+          target: `pull:${MOST + 1}`,
+          kind: "pull",
+          open: { value: true, version: later },
+          facts: [{ fact: "state", value: "open", version: later }],
+        },
+      ],
+      read: { at: later, swept: false },
+      now: later,
+      applied: [],
+    });
+    expect(applied.ok).toBe(true);
+
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => ok({ writes: [], notModified: true })),
+    );
+    const answer = await read(
+      { ...context, deadlineAt: later + 1_500 },
+      host("a"),
+      {
+        targets: [REPO_TARGET],
+        notOlderThan: later - 15 * MINUTE,
+        copyOnly: true,
+      },
+    );
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    const body = JSON.parse(answer.value.body);
+    expect(body.failures).toEqual([
+      { index: 0, code: "unreachable", cause: "refresh-late" },
+    ]);
+    expect(body.targets[0]).not.toHaveProperty("openPullsBehind");
+  } finally {
+    close();
+  }
+});

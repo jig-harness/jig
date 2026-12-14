@@ -492,7 +492,9 @@ function unlistedPull(
  * returns the old listing must not pass for current just because the pull's
  * confirmation or version predates that refresh. `page` reads the open rows
  * from `after` on, so a partition with more open pull requests than one page
- * is checked in full rather than judged from an arbitrary sample.
+ * is checked in full rather than judged from an arbitrary sample; the caller
+ * runs the listing and every page in one transaction, so a delivery landing
+ * between pages cannot move a pull across the cursor and out of the check.
  */
 function repoOpenPullsBehind(
   repo: HeldTarget,
@@ -602,47 +604,60 @@ const readWorldTargetsImpl = implement(
         ...(openPullRows === null ? [] : [openPullRows]),
         ...members.map(([, query]) => query),
       ],
-      run: () => {
-        const issues = new Map(
-          members.map(([queue, query]) => [queue, queueMembers(query.all())]),
-        );
-        const held = new Map<string, HeldTarget>();
-        for (const row of rows.all())
-          held.set(
-            row.target,
-            heldTarget(row, activeSince, issues.get(row.target)),
-          );
-        for (const fact of facts.all()) {
-          const target = held.get(fact.target);
-          if (target === undefined || fact.droppedAt !== null) continue;
-          (target.facts as Record<string, unknown>)[fact.fact] = {
-            value: fact.value === null ? null : JSON.parse(fact.value),
-            version: fact.version,
-            copiedAt: fact.copiedAt,
-            confirmedAt: fact.confirmedAt,
-          };
-        }
-        const openPullsPage = (after: OpenPullCursor) =>
-          openPullRows?.all({
-            openVersion: after.openVersion,
-            target: after.target,
-          }) ?? [];
-        return targets.flatMap((target) => {
-          const found = held.get(target);
-          if (found === undefined) return [];
-          const withRepoFreshness =
-            found.target === "repo" && repoOpenPullsBehind(found, openPullsPage)
-              ? { ...found, openPullsBehind: true as const }
-              : found;
-          return [
-            withRepoFreshness.open &&
-            withRepoFreshness.active === false &&
-            withRepoFreshness.facts[DRIVE_ACTIVITY]?.value === true
-              ? { ...withRepoFreshness, active: true }
-              : withRepoFreshness,
-          ];
-        });
-      },
+      // The listing, the facts and every page of open pulls must describe one
+      // instant: a delivery that lands between two reads on another connection
+      // could move an unlisted pull's `openVersion` ahead of the cursor the
+      // previous page left, and the next page would skip it. A deferred
+      // transaction takes no write lock, so writers still run beside it.
+      run: () =>
+        db.transaction(
+          () => {
+            const issues = new Map(
+              members.map(([queue, query]) => [
+                queue,
+                queueMembers(query.all()),
+              ]),
+            );
+            const held = new Map<string, HeldTarget>();
+            for (const row of rows.all())
+              held.set(
+                row.target,
+                heldTarget(row, activeSince, issues.get(row.target)),
+              );
+            for (const fact of facts.all()) {
+              const target = held.get(fact.target);
+              if (target === undefined || fact.droppedAt !== null) continue;
+              (target.facts as Record<string, unknown>)[fact.fact] = {
+                value: fact.value === null ? null : JSON.parse(fact.value),
+                version: fact.version,
+                copiedAt: fact.copiedAt,
+                confirmedAt: fact.confirmedAt,
+              };
+            }
+            const openPullsPage = (after: OpenPullCursor) =>
+              openPullRows?.all({
+                openVersion: after.openVersion,
+                target: after.target,
+              }) ?? [];
+            return targets.flatMap((target) => {
+              const found = held.get(target);
+              if (found === undefined) return [];
+              const withRepoFreshness =
+                found.target === "repo" &&
+                repoOpenPullsBehind(found, openPullsPage)
+                  ? { ...found, openPullsBehind: true as const }
+                  : found;
+              return [
+                withRepoFreshness.open &&
+                withRepoFreshness.active === false &&
+                withRepoFreshness.facts[DRIVE_ACTIVITY]?.value === true
+                  ? { ...withRepoFreshness, active: true }
+                  : withRepoFreshness,
+              ];
+            });
+          },
+          { behavior: "deferred" },
+        ),
     });
   },
 );
