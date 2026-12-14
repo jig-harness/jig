@@ -19,21 +19,19 @@
  * it reads the comments as they were before it.
  */
 import { coalesce } from "../../shared/outbound/coalesce.ts";
-import { swallow } from "../../shared/errors.ts";
+import { Defect, swallow } from "../../shared/errors.ts";
 import { failed, type Outcome, ok } from "../../shared/outcome.ts";
 import {
   type Deadline,
   listComments,
 } from "../../shared/records/forge-claims.ts";
-import type {
-  SharedOp,
-  SharedRecords,
-  SharedTarget,
-} from "../../shared/records/shared.ts";
 import {
-  listEach,
-  sharedClaimsFrom,
-} from "../../shared/records/shared-forge.ts";
+  isPullTarget,
+  type SharedOp,
+  type SharedRecords,
+  type SharedTarget,
+} from "../../shared/records/shared.ts";
+import { openSharedRecords } from "../../shared/records/shared-factory.ts";
 import { currentMs } from "../../shared/time.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { readClaim } from "../../shared/records/forge-claims.ts";
@@ -204,17 +202,17 @@ export function listingReader(
   self: string | null,
   note: (op: SharedOp) => void,
 ): SharedRecords {
-  const list: SharedRecords["list"] = async (target, stage) => {
-    const listing = await comments.read(target.repo, target.pr);
-    note({ op: "list", target: `PR #${target.pr}`, ok: listing.ok });
-    return listing.ok
-      ? {
-          ok: true,
-          value: sharedClaimsFrom(stage, listing.value, target, self),
-        }
-      : listing;
+  const opened = openSharedRecords(records.medium, {
+    login: self,
+    record: note,
+    readComments: (target) => comments.read(target.repo, target.pr),
+  });
+  if (!opened.ok) throw new Defect(opened.failure.reason);
+  return {
+    ...records,
+    list: opened.value.list,
+    listRepository: opened.value.listRepository,
   };
-  return { ...records, list, listRepository: listEach(list) };
 }
 
 /** The shared records with every write dropping its pull request's listing, whatever the write's answer. */
@@ -226,7 +224,7 @@ export function forgettingWrites(
     try {
       return await write;
     } finally {
-      comments.forget(target.repo, target.pr);
+      if (isPullTarget(target)) comments.forget(target.repo, target.pr);
     }
   };
   return {

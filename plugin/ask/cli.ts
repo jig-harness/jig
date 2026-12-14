@@ -20,7 +20,7 @@ import {
 import { lineHiddenCards, lineShadowMerges } from "./lib/line-needs.ts";
 import { ExitError } from "../shared/cli.ts";
 import { layeredConfig } from "../shared/consumer.ts";
-import { attempt } from "../shared/outcome.ts";
+import { attempt, failed, ok } from "../shared/outcome.ts";
 import { dispatchSection } from "../dispatch/lib/section.ts";
 import {
   type Address,
@@ -148,7 +148,7 @@ export function contextFor(
     window: { since: null, all: false },
   },
 ): AskContext {
-  const { address, choices, checkout } = found;
+  const { address, machine, choices, checkout } = found;
   const dispatcher = dispatcherRoot();
   return {
     reading: r,
@@ -161,6 +161,9 @@ export function contextFor(
     checkout,
     dispatches: choices.known.some((k) => k.slug === address.repo),
     labelPrefix: labelPrefixAt(checkout),
+    sharedMedium: machine.ok
+      ? ok(machine.value?.sharedRecords ?? "forge")
+      : failed("unreadable", machine.failure.reason),
   };
 }
 
