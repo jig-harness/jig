@@ -1,3 +1,4 @@
+import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -110,7 +111,7 @@ describe("a dead driver's removed or unreadable worktree", () => {
       mkdirSync(bin);
       writeFakeProgram(
         join(bin, "git"),
-        `#!/usr/bin/env bun\nif (${JSON.stringify(failure)} === "malformed" && process.argv.includes("worktree")) { process.stdout.write(${JSON.stringify(`worktree ${scratchClean.dir}-other\0HEAD ${"a".repeat(40)}\0\0partial`)}); process.exit(0); }\nif (process.argv.includes(${JSON.stringify(failure)})) process.exit(1);\nconst r = Bun.spawnSync([${JSON.stringify(Bun.which("git"))}, ...process.argv.slice(2)], { stdout: "inherit", stderr: "inherit" }); process.exit(r.exitCode);`,
+        `#!/usr/bin/env bun\nif (${JSON.stringify(failure)} === "malformed" && process.argv.includes("worktree")) { process.stdout.write(${JSON.stringify(`worktree ${scratchClean.dir}-other\0HEAD ${"a".repeat(40)}\0\0partial`)}); process.exit(0); }\nif (process.argv.includes(${JSON.stringify(failure)})) process.exit(1);\nconst r = Bun.spawnSync([${JSON.stringify(unshimmedGit())}, ...process.argv.slice(2)], { stdout: "inherit", stderr: "inherit" }); process.exit(r.exitCode);`,
       );
       const r = await runDriveIn(
         dir,

@@ -35,6 +35,7 @@
  * credential_command: [op, read, --no-newline]  # resolves a provider account's reference
  * credential_timeout: 10s
  * credential_env: [OP_SERVICE_ACCOUNT_TOKEN]    # the host's variables that command needs; no pass carries them
+ * process: {tasks_max: 8192, memory_max: 32G} # one session's limits: process-environment.ts
  * interval: 5m
  * wall_backoff: 1h
  * runtime_timeout: 1m

@@ -4,6 +4,7 @@
  * range, the hotspot threshold, the JSON shape, and the guarantee that the
  * repository is left as it was.
  */
+import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -933,7 +934,7 @@ describe("what the replay must not trust or run", () => {
 
   it("refuses a partial clone when git cannot be kept from fetching", () => {
     merge({ "a.txt": "x\n" }, { "a.txt": "y\n" }, { "a.txt": "z\n" });
-    const real = Bun.which("git", { PATH: s.env.PATH ?? "" }) as string;
+    const real = unshimmedGit(s.env.PATH ?? "") as string;
     const fake = (version: string) => {
       const bin = join(s.home, `bin-${version}`);
       mkdirSync(bin);

@@ -1,3 +1,4 @@
+import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 /** Operator listing, SessionStart banner and stop behavior over driver locks.
@@ -1117,7 +1118,7 @@ describe("drives.ts --stop", () => {
     const empty = mkdtempSync(join(tmpdir(), "drives-nops-"));
     writeFakeProgram(
       join(empty, "git"),
-      `#!/bin/sh\nexec ${JSON.stringify(Bun.which("git"))} "$@"\n`,
+      `#!/bin/sh\nexec ${JSON.stringify(unshimmedGit())} "$@"\n`,
     );
     try {
       plantLock(
@@ -1154,7 +1155,7 @@ describe("drives.ts --stop", () => {
     const shim = mkdtempSync(join(tmpdir(), "drives-hungps-"));
     writeFakeProgram(
       join(shim, "git"),
-      `#!/bin/sh\nexec ${JSON.stringify(Bun.which("git"))} "$@"\n`,
+      `#!/bin/sh\nexec ${JSON.stringify(unshimmedGit())} "$@"\n`,
     );
     try {
       const executable = join(

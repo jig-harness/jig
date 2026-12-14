@@ -37,7 +37,33 @@ export interface ProcessSettings {
   envKeep: string[];
   /** The credential command's variables (`credential_env`), which only a provider account's wrapper gets, to resolve its credential with. */
   credentialEnv?: string[];
+  /** The most tasks (processes and threads) one session's service may hold (`process.tasks_max`); `DEFAULT_SESSION_TASKS_MAX` when absent. */
+  tasksMax?: number | "infinity";
+  /** The most memory one session's service may use (`process.memory_max`); unlimited when absent. */
+  memoryMax?: string;
 }
+
+/**
+ * A session that starts processes without end is stopped inside its own
+ * service before it takes the host's memory from every other one. A full test
+ * run holds a few thousand tasks at most.
+ */
+const DEFAULT_SESSION_TASKS_MAX = 8192;
+
+/** The `systemd-run` properties that bound one session's service. */
+export function sessionLimitProperties(settings: ProcessSettings): string[] {
+  return [
+    `--property=TasksMax=${settings.tasksMax ?? DEFAULT_SESSION_TASKS_MAX}`,
+    ...(settings.memoryMax === undefined
+      ? []
+      : [`--property=MemoryMax=${settings.memoryMax}`]),
+  ];
+}
+
+const PROCESS_KEYS = ["path", "env_keep", "tasks_max", "memory_max"];
+
+/** A size as systemd reads one: bytes, a binary suffix or a share of the host's memory. */
+const MEMORY_SIZE = /^[1-9]\d*[KMGT%]?$/;
 
 type Environment = Record<string, string | undefined>;
 
@@ -94,9 +120,7 @@ export function processSettings(
   const invalid = (reason: string) => failed("invalid", reason);
   if (value === undefined) return ok({ envKeep: [] });
   if (!isMapping(value)) return invalid("process must be a mapping");
-  const unknown = Object.keys(value).find(
-    (key) => key !== "path" && key !== "env_keep",
-  );
+  const unknown = Object.keys(value).find((key) => !PROCESS_KEYS.includes(key));
   if (unknown !== undefined) return invalid(`process.${unknown} is unknown`);
   const path = value.path;
   if (
@@ -115,9 +139,34 @@ export function processSettings(
     if (isBlockedVariable(name))
       return invalid(`process.env_keep cannot keep ${name}`);
   }
+  const tasksMax = value.tasks_max;
+  if (
+    tasksMax !== undefined &&
+    tasksMax !== "infinity" &&
+    !(
+      typeof tasksMax === "number" &&
+      Number.isInteger(tasksMax) &&
+      tasksMax > 0
+    )
+  )
+    return invalid(
+      'process.tasks_max must be a positive integer or "infinity"',
+    );
+  const memoryMax = value.memory_max;
+  if (
+    memoryMax !== undefined &&
+    !(typeof memoryMax === "string" && MEMORY_SIZE.test(memoryMax))
+  )
+    return invalid(
+      "process.memory_max must be a size such as 32G, or a share such as 50%",
+    );
   return ok({
     ...(path === undefined ? {} : { path }),
     envKeep: [...new Set(keep as string[])],
+    ...(tasksMax === undefined
+      ? {}
+      : { tasksMax: tasksMax as number | "infinity" }),
+    ...(memoryMax === undefined ? {} : { memoryMax: memoryMax as string }),
   });
 }
 
