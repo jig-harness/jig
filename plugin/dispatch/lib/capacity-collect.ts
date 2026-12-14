@@ -15,7 +15,6 @@
  * worker section (`capacity-workers.ts`).
  */
 import { realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
 import type {
   CapacitySnapshot,
   StandingWall,
@@ -37,8 +36,9 @@ import {
   readWorkerTelemetry,
   summarizeWorkers,
   workerTelemetryPath,
+  workersDirectory,
 } from "./capacity-workers.ts";
-import { readState, readTicks } from "./capacity-state.ts";
+import { type DispatchCost, readState, readTicks } from "./capacity-state.ts";
 import { type UnreadItem, UnreadLog } from "./capacity-unread.ts";
 import {
   type MachineAccount,
@@ -72,6 +72,11 @@ export interface CapacityOptions {
   nowMs?: number;
   /** Handed each input left out, with its path and cause; the report counts them only. */
   onUnread?: (item: UnreadItem) => void;
+}
+
+interface CapacityCollection {
+  snapshot: CapacitySnapshot;
+  dispatchCost: DispatchCost | undefined;
 }
 
 /**
@@ -159,6 +164,28 @@ function usageOf(
   return readings;
 }
 
+function readAccountQuota(
+  accounts: readonly MachineAccount[],
+  names: ReadonlyMap<string, string>,
+  root: string,
+  window: CapacityWindow,
+  nowMs: number,
+  consumptionOnly = false,
+): Outcome<
+  { walls: Map<string, StandingWall>; usage: Map<string, QuotaReading> },
+  "unreadable"
+> {
+  if (consumptionOnly) return ok({ walls: new Map(), usage: new Map() });
+  const walls = attempt("unreadable", "the account walls did not read", () =>
+    wallsOf(accounts, names, root, nowMs),
+  );
+  if (!walls.ok) return walls;
+  const usage = attempt("unreadable", "the usage windows did not read", () =>
+    usageOf(accounts, names, root, window, nowMs),
+  );
+  return usage.ok ? ok({ walls: walls.value, usage: usage.value }) : usage;
+}
+
 /** A path as the file it names, so one export given twice is read once. */
 function sameFile(path: string): string {
   const real = attempt("unreadable", "its real path did not read", () =>
@@ -205,10 +232,35 @@ function machineOf(
       );
 }
 
-/** This host's `capacity-snapshot/v1` report over the `days` before now; or why it could not be made. */
-export function collectCapacity(
-  options: CapacityOptions = {},
-): Outcome<CapacitySnapshot, CapacityCode> {
+function completeReport(
+  snapshot: CapacitySnapshot,
+  workersDir: string,
+  window: CapacityWindow,
+  names: ReadonlyMap<string, string>,
+  unread: UnreadLog,
+  dispatchCost: DispatchCost | undefined,
+): Outcome<CapacityCollection, CapacityCode> {
+  const workerFile = workerTelemetryPath(workersDir);
+  const workerUnread = (cause: string) =>
+    unread.add("workerTelemetry", workerFile, cause);
+  const workerRead = readWorkerTelemetry(
+    workerFile,
+    window,
+    names,
+    workerUnread,
+  );
+  if (workerRead.file === "unreadable") workerUnread(workerRead.cause);
+  const workers = summarizeWorkers(workerRead);
+  const checked = validateSnapshot(
+    workers === undefined ? snapshot : { ...snapshot, workers },
+  );
+  return checked.ok ? ok({ snapshot: checked.value, dispatchCost }) : checked;
+}
+
+function collectReport(
+  options: CapacityOptions,
+  consumptionOnly: boolean,
+): Outcome<CapacityCollection, CapacityCode> {
   const nowMs = options.nowMs ?? currentMs();
   const root = options.root ?? stateRoot();
   const window = {
@@ -222,36 +274,38 @@ export function collectCapacity(
   const reviews = readReviews(options.reviewDatabases ?? [], window);
   if (!reviews.ok) return reviews;
   const unread = new UnreadLog(options.onUnread);
-  const state = readState(root, window, accounts, names, unread);
+  const state = readState(
+    root,
+    window,
+    accounts,
+    names,
+    unread,
+    consumptionOnly,
+  );
   if (!state.ok)
     return failed(
       "unreadable",
       state.failure.reason,
       state.failure.cause ?? state.failure,
     );
-  const ticks = attempt("unreadable", "the tick receipts did not read", () =>
-    readTicks(root, window, names, unread),
-  );
+  const ticks = consumptionOnly
+    ? ok([])
+    : attempt("unreadable", "the tick receipts did not read", () =>
+        readTicks(root, window, names, unread),
+      );
   if (!ticks.ok) return ticks;
   const listed = listSessionFiles(accounts, names, window, unread);
   const sessions = readSessions(listed.files, window, unread, listed.partial);
   const gaps = listed.gaps;
-  const walls = attempt("unreadable", "the account walls did not read", () =>
-    wallsOf(accounts, names, root, nowMs),
+  const quota = readAccountQuota(
+    accounts,
+    names,
+    root,
+    window,
+    nowMs,
+    consumptionOnly,
   );
-  if (!walls.ok) return walls;
-  const usage = attempt("unreadable", "the usage windows did not read", () =>
-    usageOf(accounts, names, root, window, nowMs),
-  );
-  if (!usage.ok) return usage;
-  const workerFile = workerTelemetryPath(
-    options.workersDir ?? join(dirname(root), "workers"),
-  );
-  const workerRead = readWorkerTelemetry(workerFile, window, names, (cause) =>
-    unread.worker(workerFile, cause),
-  );
-  if (workerRead.file === "unreadable")
-    unread.worker(workerFile, workerRead.cause);
+  if (!quota.ok) return quota;
   const snapshot = buildCapacitySnapshot({
     window,
     nowMs,
@@ -262,20 +316,39 @@ export function collectCapacity(
         harness: NAME_SHAPE.test(a.vendor) ? a.vendor : "unknown",
         gap: gaps.get(name) ?? null,
         partial: listed.partial.has(name),
-        usage: usage.value.get(name) ?? null,
+        usage: quota.value.usage.get(name) ?? null,
       };
     }),
     launches: state.value.launches,
     ticks: ticks.value,
     startup: state.value.startup,
-    walls: walls.value,
+    walls: quota.value.walls,
     sessions,
     reviews: reviews.value.rows,
     reviewSources: reviews.value.sources,
     unread: unread.counts,
   });
-  const workers = summarizeWorkers(workerRead);
-  return validateSnapshot(
-    workers === undefined ? snapshot : { ...snapshot, workers },
+  return completeReport(
+    snapshot,
+    options.workersDir ?? workersDirectory(root),
+    window,
+    names,
+    unread,
+    state.value.dispatchCost,
   );
+}
+
+/** This host's `capacity-snapshot/v1` report over the `days` before now; or why it could not be made. */
+export function collectCapacity(
+  options: CapacityOptions = {},
+): Outcome<CapacitySnapshot, CapacityCode> {
+  const report = collectReport(options, false);
+  return report.ok ? ok(report.value.snapshot) : report;
+}
+
+/** The dashboard reads consumption and dispatch prices. Its account quota details come from the line. */
+export function collectDispatchConsumption(
+  options: Pick<CapacityOptions, "root" | "days" | "nowMs" | "onUnread">,
+): Outcome<CapacityCollection, CapacityCode> {
+  return collectReport(options, true);
 }

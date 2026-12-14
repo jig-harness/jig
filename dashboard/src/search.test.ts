@@ -154,7 +154,7 @@ describe("what the page was opened with", () => {
 
   it("gives every view but Help a key after g, each its own", () => {
     const keys = VIEWS.flatMap((v) => (v.key === null ? [] : [v.key]));
-    expect(keys).toEqual(["m", "n", "r", "q", "h"]);
+    expect(keys).toEqual(["m", "n", "r", "c", "q", "h"]);
     expect(new Set(keys).size).toBe(keys.length);
   });
 });

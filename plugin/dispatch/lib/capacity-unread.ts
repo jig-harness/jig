@@ -10,8 +10,8 @@ import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
 export type UnreadKind = keyof CapacitySnapshot["unread"];
 
 export interface UnreadItem {
-  /** `workerTelemetry` for the worker telemetry file or a line of it, which the report's worker section counts, not `unread`. */
-  kind: UnreadKind | "workerTelemetry";
+  /** Worker telemetry and dispatch cost report their own coverage. */
+  kind: UnreadKind | "workerTelemetry" | "dispatchCost";
   path: string;
   cause: string;
 }
@@ -28,13 +28,10 @@ export class UnreadLog {
   constructor(onUnread: (item: UnreadItem) => void = () => undefined) {
     this.onUnread = onUnread;
   }
-  add(kind: UnreadKind, path: string, cause: string): void {
-    this.counts[kind]++;
+  add(kind: UnreadItem["kind"], path: string, cause: string): void {
+    if (kind !== "workerTelemetry" && kind !== "dispatchCost")
+      this.counts[kind]++;
     this.onUnread({ kind, path, cause });
-  }
-  /** Hand on what the worker telemetry left out, without counting it here. */
-  worker(path: string, cause: string): void {
-    this.onUnread({ kind: "workerTelemetry", path, cause });
   }
 }
 

@@ -4,8 +4,12 @@
  * forge's (`lib/change-probe.ts`) by default, or Linear's
  * (`lib/change-probe-linear.ts`), which asks each Linear scope the tick
  * recorded once and wakes every repository of a scope that changed, each
- * on its own timer. Without `--apply` it reads the forge and says which
- * repositories it would wake, and writes nothing. With it, it wakes each
+ * on its own timer. An enrolled host reads its hub's change feed first.
+ * Its scheduled probes share that answer and fall back to their own
+ * service when the feed fails. The feed carries forge and Linear changes,
+ * so a Jira probe always runs its own, with the host's divided share.
+ * Without `--apply` the command says which
+ * repositories it would wake and writes nothing. With it, it wakes each
  * changed repository's tick and keeps what it saw for the next probe: the
  * probe's own timer runs it once a minute (`install.ts`).
  *
@@ -33,10 +37,12 @@ import {
   setDispatcherShare,
 } from "../shared/outbound/budget.ts";
 import { setProbeShare } from "../shared/outbound/probe-share.ts";
+import type { WaitEnd } from "../shared/wake.ts";
 import { probe, type ProbeDeps, type ProbeReport } from "./lib/change-probe.ts";
 import { githubProbeForge } from "./lib/change-probe-github.ts";
 import { useFallbackCountsFor } from "./lib/hub-budget-counts.ts";
 import {
+  type JiraProbeDeps,
   type JiraProbeReport,
   liveJiraProbe,
   probeJira,
@@ -54,9 +60,19 @@ import {
   SIGNED_IN_ACCOUNT,
 } from "./lib/change-probe-credentials.ts";
 import { type MachineConfig, machineConfigPath } from "./lib/machine-config.ts";
-import { jiraProbeMs } from "./lib/probe-config.ts";
+import {
+  forgeProbeMs,
+  jiraProbeMs,
+  linearProbeMs,
+} from "./lib/probe-config.ts";
+import {
+  type HubProbeDeps,
+  type HubProbeService,
+  liveHubProbe,
+  probeHub,
+} from "./lib/hub-probe.ts";
 import { failureText } from "./lib/text.ts";
-import { wakeTickHere } from "./lib/wake-tick.ts";
+import { requestTickHere, wakeTickHere } from "./lib/wake-tick.ts";
 import { trackerConfigOf } from "./lib/section.ts";
 import { openTracker } from "../skills/do-item/scripts/lib/tracker/index.ts";
 import type { PROBE_COMMAND_SERVICES } from "./lib/command-constants.ts";
@@ -89,7 +105,22 @@ export async function wakeHere(
   reason: string,
   by: string = PROBE_REQUESTER,
 ): Promise<Outcome<string, "failed">> {
-  const woke = await wakeTickHere(path, reason, by);
+  return describeWake(await wakeTickHere(path, reason, by));
+}
+
+function requestProbeWake(
+  path: string,
+  reason: string,
+  by: string,
+): Outcome<() => Promise<Outcome<string, "failed">>, "failed"> {
+  const request = requestTickHere(path, reason, by);
+  if (!request.ok) return request;
+  return ok(async () => describeWake(await request.value()));
+}
+
+function describeWake(
+  woke: Outcome<WaitEnd, "failed">,
+): Outcome<string, "failed"> {
   if (!woke.ok) return woke;
   switch (woke.value) {
     case "elsewhere":
@@ -404,34 +435,94 @@ function printProbe(
   if (jira !== null) console.log(formatJira(jira));
 }
 
-/** One probe over `machine`'s repositories, printed; `deps` replaces the forge, the wake or the state directory. */
-export async function probeMain(
+function formatHubProbe(
+  report: Exclude<
+    Awaited<ReturnType<typeof probeHub>>,
+    { status: "unavailable" } | null
+  >,
+): string {
+  if (report.status !== "probed")
+    return "probe hub: another probe is reading the feed or already received this cycle's answer";
+  return [
+    `probe hub: ${repositories(report.paths.length)} named by the change feed`,
+    ...report.paths.map(
+      (path) =>
+        `  ${path}: ${report.wakes?.[path] ?? "would be woken (no --apply)"}`,
+    ),
+    ...keptLines(report),
+  ].join("\n");
+}
+
+/**
+ * Whether the feed can answer this job. It carries forge and Linear
+ * changes and no Jira partition, so a Jira probe never reads it and keeps
+ * its own service instead.
+ */
+function hubProbeEnabled(
   options: ProbeOptions,
-  machine: MachineConfig | null,
-  deps: Partial<ProbeDeps> = {},
-  linearDeps: Partial<LinearProbeDeps> = {},
-): Promise<number> {
-  if (machine === null)
-    throw new ExitError(
-      USAGE_EXIT,
-      `jig dispatch probe needs the machine file ${machineConfigPath()}: the repositories it reads are the ones that file dispatches`,
+  machine: MachineConfig,
+): boolean {
+  if (options.jira === true) return false;
+  if (options.service === "linear") return linearProbeMs(machine) !== null;
+  if (forgeProbeMs(machine) !== null) return true;
+  return !options.apply && jiraProbeMs(machine) !== null;
+}
+
+function hubProbeService(options: ProbeOptions): HubProbeService {
+  if (options.service === "linear") return "linear";
+  return "forge";
+}
+
+/**
+ * Whether this job may read Jira, the one service the feed never carries.
+ * Its answer is always the host's own, so it spends the divided share of
+ * the hosts' budget whether or not the hub answers — a dry run's preview
+ * reads it beside the forge's, and `--jira` reads it as its whole job.
+ */
+function readsJira(options: ProbeOptions, machine: MachineConfig): boolean {
+  return options.jira === true || jiraProbeMs(machine) !== null;
+}
+
+/** Print the feed's result. A missing result leaves this job to its own service. */
+async function hubProbeMain(
+  options: ProbeOptions,
+  machine: MachineConfig,
+  deps: Partial<HubProbeDeps>,
+): Promise<number | null> {
+  if (!hubProbeEnabled(options, machine)) return null;
+  const report = await probeHub(
+    machine,
+    options.apply,
+    {
+      ...liveHubProbe,
+      requestWake: requestProbeWake,
+      ...deps,
+    },
+    hubProbeService(options),
+  );
+  if (report === null) return null;
+  if (report.status === "unavailable") {
+    useFallbackCountsFor(machine, true);
+    console.error(
+      `jig dispatch probe: the hub did not answer (${report.reason}), so this probe uses its own service`,
     );
-  // The probe's requests are the dispatcher's, as the tick's are, and the probes'.
-  setDispatcherShare(machine.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
-  setProbeShare(machine.probeShare ?? null);
-  useFallbackCountsFor(machine);
-  const jira = () =>
-    probeJira(machine, options.apply, {
-      ...liveJiraProbe,
-      wake: (path, reason) => wakeHere(path, reason, "probe:jira"),
-    });
-  if (options.jira === true) {
-    const report = await jira();
-    console.log(options.json ? formatJson(report) : formatJira(report));
-    return jiraProbeExit(report);
+    for (const line of keptLines(report))
+      console.error(`jig dispatch probe: ${line.trim()}`);
+    return null;
   }
-  if (options.service === "linear")
-    return linearProbeMain(options, machine, linearDeps);
+  console.log(options.json ? formatJson(report) : formatHubProbe(report));
+  return report.status === "probed" && report.unkept !== undefined
+    ? PROBE_UNKEPT_EXIT
+    : 0;
+}
+
+/** Print the forge probe and any Jira preview requested alongside it. */
+async function forgeProbeMain(
+  options: ProbeOptions,
+  machine: MachineConfig,
+  deps: Partial<ProbeDeps>,
+  jira: () => Promise<JiraProbeReport>,
+): Promise<number> {
   const tracker = options.apply ? null : await jiraDryRun(machine, jira);
   const result = await probe(machine, options.apply, {
     forge: githubProbeForge,
@@ -448,4 +539,43 @@ export async function probeMain(
   printProbe(result.value, tracker, options.json);
   if (result.value.unkept !== undefined) return PROBE_UNKEPT_EXIT;
   return tracker === null ? 0 : jiraProbeExit(tracker);
+}
+
+/** One probe over `machine`'s repositories, printed; `deps` replaces the forge, the wake or the state directory. */
+export async function probeMain(
+  options: ProbeOptions,
+  machine: MachineConfig | null,
+  deps: Partial<ProbeDeps> = {},
+  linearDeps: Partial<LinearProbeDeps> = {},
+  hubDeps: Partial<HubProbeDeps> = {},
+  jiraDeps: Partial<JiraProbeDeps> = {},
+): Promise<number> {
+  if (machine === null)
+    throw new ExitError(
+      USAGE_EXIT,
+      `jig dispatch probe needs the machine file ${machineConfigPath()}: the repositories it reads are the ones that file dispatches`,
+    );
+  // The probe's requests are the dispatcher's, as the tick's are, and the probes'.
+  setDispatcherShare(machine.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
+  setProbeShare(machine.probeShare ?? null);
+  // A Jira read is never the feed's, so it is always the host's own; the rest
+  // of the job falls back only while the hub does not answer.
+  const ownService = readsJira(options, machine);
+  useFallbackCountsFor(machine, ownService ? true : undefined);
+  const hubExit = await hubProbeMain(options, machine, hubDeps);
+  if (hubExit !== null) return hubExit;
+  const jira = () =>
+    probeJira(machine, options.apply, {
+      ...liveJiraProbe,
+      wake: (path, reason) => wakeHere(path, reason, "probe:jira"),
+      ...jiraDeps,
+    });
+  if (options.jira === true) {
+    const report = await jira();
+    console.log(options.json ? formatJson(report) : formatJira(report));
+    return jiraProbeExit(report);
+  }
+  if (options.service === "linear")
+    return linearProbeMain(options, machine, linearDeps);
+  return forgeProbeMain(options, machine, deps, jira);
 }

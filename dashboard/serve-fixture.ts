@@ -17,6 +17,8 @@ import { writeLine } from "../plugin/dispatch/lib/line-store.ts";
 import { insertRow } from "../plugin/dispatch/lib/log.ts";
 import { writeLocalView } from "../plugin/dispatch/lib/local-view-store.ts";
 import { closeStateDb, stateDb } from "../plugin/dispatch/lib/state.ts";
+import { ok } from "../plugin/shared/outcome.ts";
+import { emptyCapacity } from "./fixture-capacity.ts";
 import { fixture, SCENARIOS, type ScenarioId } from "./fixtures.ts";
 
 const USAGE =
@@ -64,7 +66,12 @@ async function main(): Promise<number> {
     root,
     token: FIXTURE_TOKEN,
     now: () => fixed,
+    // The scenario's line is recorded, and no worker leases sit beside its
+    // temporary root, so a live overlay would replace the slots it pins with
+    // zero: the fixture reads the line as a snapshot, with its own capacity.
     readPr: async () => null,
+    liveWorkers: false,
+    readCapacity: () => ok(chosen.capacity ?? emptyCapacity(chosen.now)),
   });
   // The handler is in place before the address is printed: a reader that
   // stops the server the moment it sees the address must not meet a process

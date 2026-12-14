@@ -128,10 +128,18 @@ interface EntryFile {
   entry: ScopeEntry;
 }
 
+/**
+ * The entry file's name for the repository at `path`, a digest of the path:
+ * the name a dropped entry still carries, so a file that does not read can
+ * be attributed to the checkout it was written for.
+ */
+export function entryName(path: string): string {
+  return `${createHash("sha256").update(path).digest("hex").slice(0, 16)}.json`;
+}
+
 /** The entry file of the repository at `path`, by a digest of the path. */
 function entryPath(dir: string, path: string): string {
-  const name = createHash("sha256").update(path).digest("hex").slice(0, 16);
-  return join(registerDir(dir), `${name}.json`);
+  return join(registerDir(dir), entryName(path));
 }
 
 /**
