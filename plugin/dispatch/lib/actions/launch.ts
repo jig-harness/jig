@@ -289,7 +289,7 @@ async function callLaunch(
   record: LaunchRecord,
 ): Promise<LaunchAttempt | undefined> {
   const permit = state.ownerPermits?.get(record.repo);
-  return runOwnerLaunch(permit, record.action, async () => {
+  return runOwnerLaunch(permit, record, async () => {
     const workspace = record.workspace as { id: string; path: string };
     // A record an older plugin wrote has no mark; the launch marks its workspace, so the record keeps the same one.
     record.mark = markOf(record);
@@ -307,7 +307,7 @@ async function callLaunch(
           record.account,
           record.token,
           record.sessionId ?? undefined,
-          ownerLaunchDeadline(permit, record.action),
+          ownerLaunchDeadline(permit, record),
         ),
       );
     } catch (error) {
@@ -922,13 +922,17 @@ export async function launchHeld(
   const late = personPickupBlock(record, state.root) ?? launchRoom(state);
   const attempt = late === null ? await callLaunch(state, record) : undefined;
   if (attempt === undefined) {
-    release(state, record);
+    const pending =
+      late === null &&
+      record.stewardResume !== undefined &&
+      record.marker !== null;
+    if (!pending) release(state, record);
     return {
       target: targetOfRecord(record),
       action: record.action,
       outcome: "waits",
       account: record.account,
-      record: null,
+      record: pending ? record.id : null,
       detail: late ?? OWNER_WAIT,
       ...(record.action === "followup"
         ? { waitsOn: "tick-deadline" as const }

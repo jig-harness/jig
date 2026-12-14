@@ -222,6 +222,8 @@ export type LaunchDraft = PullLaunchDraft | PickupLaunchDraft;
 export interface ReadBackRule {
   retries?: number;
   delayMs?: number;
+  /** A shorter deadline for this claim's publication and its read-back calls. */
+  timeoutSec?: number;
 }
 
 /**

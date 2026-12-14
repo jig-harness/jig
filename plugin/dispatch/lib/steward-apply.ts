@@ -159,10 +159,13 @@ async function applyFacet(
     releaseStewardRecord(kept.id, state.root);
   }
   if (!claimStewardRecord(kept.id, state.root)) return;
-  const done = await applyStewardFacet(tracker, record, digest.queue, {
-    hitl: labels.hitl,
-    manualOps: labels.manualOps,
-  });
+  const done = await applyStewardFacet(
+    tracker,
+    record,
+    digest.queue,
+    { hitl: labels.hitl, manualOps: labels.manualOps },
+    observation.opened.ownerPermit,
+  );
   if (done.ok) {
     markStewardEffect(kept.id, done.value, state.root);
   } else {

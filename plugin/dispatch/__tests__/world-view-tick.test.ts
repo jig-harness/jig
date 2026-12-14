@@ -426,6 +426,20 @@ describe("each forge fact's freshness class", () => {
 });
 
 describe("an enrolled tick's direct fallback", () => {
+  it("holds owner effects when an unlisted enrollment's credentials cannot be read", async () => {
+    const w = fixture();
+    const credentials = join(dispatchState(w), "hub", "credentials.json");
+    mkdirSync(join(dispatchState(w), "hub"), { recursive: true });
+    writeFileSync(credentials, "invalid private state", { mode: 0o600 });
+    const r = await w.dispatch(["--json"]);
+    expectSpawnExit(r, 0);
+    const receipt = JSON.parse(r.stdout) as TickReceipt;
+    expect(receipt.hub?.code).toBe("credentials-unavailable");
+    expect(
+      receipt.repos[0]?.actions.some((action) => action.target === "#12"),
+    ).toBe(true);
+  });
+
   for (const defect of [
     "unsigned",
     "wrong key",

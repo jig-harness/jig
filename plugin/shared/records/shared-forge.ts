@@ -474,11 +474,21 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     attempt: number,
     rule: ReadBackRule,
   ): Promise<Outcome<ClaimAnswer, ClaimCode>> {
+    const time =
+      rule.timeoutSec === undefined
+        ? deadline
+        : {
+            ...deadline,
+            timeoutSec: Math.min(
+              deadline.timeoutSec ?? Infinity,
+              rule.timeoutSec,
+            ),
+          };
     const posted = await postClaim(
       targetOf(target),
       kindOf(draft.stage),
       draftClaim(draft, attempt),
-      { self, rule, ...deadline },
+      { self, rule, ...time },
     );
     note("claim", named(target), posted.ok);
     if (!posted.ok)

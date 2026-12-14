@@ -7,6 +7,7 @@ import {
 } from "../lib/hub-owner.ts";
 import {
   type OwnerDuty,
+  ownerLaunchDeadline,
   runOwnerEffect,
   runOwnerLaunch,
 } from "../lib/owner-effects.ts";
@@ -68,6 +69,22 @@ test("a failed renewal suspends every owner duty while drive and pickup launch c
   await runOwnerLaunch(check, "pickup", run("pickup"));
   expect(effects).toEqual([...duties, "rearm", "pickup"]);
   expect(renewed).toBe(duties.length + 1);
+});
+
+test("steward resumes and decisions require a fresh permit at launch and replay", async () => {
+  const deny = async () => false;
+  const start = async () => "started";
+  for (const record of [
+    { action: "pickup", stewardResume: "old-pickup" },
+    { action: "followup", stewardResume: "old-followup" },
+    { action: "rearm", stewardDecision: 1 },
+  ]) {
+    expect(await runOwnerLaunch(deny, record, start)).toBeUndefined();
+    expect(ownerLaunchDeadline(deny, record)).toBe(30_000);
+    expect(await runOwnerLaunch(async () => true, record, start)).toBe(
+      "started",
+    );
+  }
 });
 
 test("a long tick uses its renewed lease and still requires a full drain margin at start", async () => {

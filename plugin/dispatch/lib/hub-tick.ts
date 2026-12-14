@@ -465,14 +465,33 @@ function keepFailure(path: string, failure: Failure): void {
   }
 }
 
+function unreadableEnrollment(reason: string): HubTick {
+  log.warn("the dispatcher could not read its hub enrollment", { reason });
+  const status = {
+    since: isoFromMs(currentMs()),
+    code: "credentials-unavailable",
+  };
+  return {
+    status: () => status,
+    owner: () => false,
+    permitOwner: () => async () => false,
+    observe: (work) => work(),
+    read: async () => null,
+    report: async () => undefined,
+  };
+}
+
 export async function beginHubTick(
   machine: MachineConfig | null,
 ): Promise<HubTick | undefined> {
   if (machine === null) return undefined;
   // A file edit alone does not remove a pinned enrollment. Leaving clears both.
-  const kept = machine.hub === undefined ? readHubCredentials() : undefined;
-  const enrollment = machine.hub ?? (kept?.ok === true ? kept.value : null);
-  if (enrollment === null) return undefined;
+  const credentials = readHubCredentials();
+  const enrollment = machine.hub ?? (credentials.ok ? credentials.value : null);
+  if (enrollment === null)
+    return credentials.ok
+      ? undefined
+      : unreadableEnrollment(credentials.failure.reason);
   const target = enrollment;
   const root = stateRoot();
   const path = hubRetryPath(root, target.fingerprint);
@@ -565,7 +584,6 @@ export async function beginHubTick(
   let spent = 0;
   let hello: Hello;
   let ownership: Pick<HubTick, "owner" | "permitOwner"> = local;
-  const credentials = kept ?? readHubCredentials();
   if (
     !credentials.ok ||
     credentials.value === null ||
