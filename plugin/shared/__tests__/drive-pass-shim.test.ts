@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -16,6 +17,7 @@ import { PASS_GUARD_ENV } from "../drive-pass-guard.ts";
 import {
   installPassGuardShims,
   PASS_GUARD_SHIM_DIR_ENV,
+  readPassGuardShimConfig,
   realBinaryForAuthorizedCall,
 } from "../drive-pass-shim.ts";
 import { spawnSync, withoutLeakyGitEnv } from "../guarded-git-spawn.ts";
@@ -112,6 +114,34 @@ describe("realBinaryForAuthorizedCall", () => {
     cleanups.push(installed.cleanup);
     expect(installed.shimDir).toBeNull();
     expect(installed.env[PASS_GUARD_SHIM_DIR_ENV]).toBeUndefined();
+  });
+});
+
+describe("recorded pass-guard identity", () => {
+  it("records the driven repository through the platform's own git executable", () => {
+    const root = scratch("pass-shim-identity-");
+    const { tree } = initRepo(root, "driven");
+    const installed = installPassGuardShims(
+      cleanEnv({
+        [PASS_GUARD_ENV]: "1",
+        DRIVE_PR_TARGET: "3229",
+        DRIVE_PR_WORKTREE: tree,
+      }),
+      tree,
+    );
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
+    cleanups.push(installed.cleanup);
+    const shimDir = installed.shimDir;
+    if (shimDir === null)
+      throw new Error("a guarded pass installs a shim directory");
+    const config = readPassGuardShimConfig(shimDir);
+    expect(config?.drivenPr).toBe("3229");
+    // A Windows installation exposes `git.exe`, not `git`: the identity is
+    // recorded there as on every other platform, so the exempt base merge
+    // is not refused on a machine whose git is installed.
+    expect(config?.drivenWorktree).toBe(realpathSync(tree));
+    expect(config?.drivenCommonDir).toBe(realpathSync(join(tree, ".git")));
   });
 });
 

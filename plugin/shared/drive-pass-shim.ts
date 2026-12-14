@@ -36,7 +36,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PASS_GUARD_ENV, refusalForArgv } from "./drive-pass-guard.ts";
 import {
@@ -51,6 +51,7 @@ import {
 import { swallow } from "./errors.ts";
 import { gitAliasCapableConfigEnv, gitIdentityEnv } from "./git-env.ts";
 import { isRecord } from "./guards.ts";
+import { resolveWindowsCommand } from "./windows-command.ts";
 
 /** Environment variable naming the active pass's shim directory. */
 export const PASS_GUARD_SHIM_DIR_ENV = "JIG_DRIVE_PASS_SHIM_DIR";
@@ -185,11 +186,28 @@ function isExecutableFile(path: string): boolean {
   return process.platform === "win32" || (stat.mode & 0o111) !== 0;
 }
 
+/**
+ * The absolute path of the real `tool` binary outside the shim directory, or
+ * null when the platform's own search finds none. A Windows installation
+ * exposes `git.exe` through `PATH` and `PATHEXT`, so the name is resolved
+ * there the way native spawning resolves it, not as the bare file name a
+ * POSIX host uses.
+ */
 function findRealBinary(
   tool: string,
   env: Record<string, string | undefined>,
   skipDir: string | null,
 ): string | null {
+  if (process.platform === "win32") {
+    const resolved = resolveWindowsCommand(tool, {
+      cwd: process.cwd(),
+      env,
+      isFile: (candidate) =>
+        isExecutableFile(candidate) &&
+        (skipDir === null || !sameDir(dirname(candidate), skipDir)),
+    });
+    return resolved === tool ? null : resolved;
+  }
   const pathValue = env[pathEnvKey(env)] ?? "";
   for (const rawEntry of pathValue.split(delimiter)) {
     const dir = rawEntry === "" ? "." : rawEntry;
