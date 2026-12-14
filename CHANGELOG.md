@@ -404,6 +404,19 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.420.1] - 2026-12-14
+
+### Fixed
+
+- A conflict repair pass in `/jig:drive-pr` could end without trying to merge
+  because the working tree was clean. It now attempts the merge whenever it
+  successfully fetches an advanced base, even if the round has no other edits,
+  and it makes that merge the way `/jig:resolve-conflicts` Step 1 does: the
+  branch's changelog edits are converted and committed first where the
+  repository opted in, and a pull request stacked on an earlier base that has
+  since landed is merged from where it left that base.
+- When a merged pull request mentions an archived Linear issue without closing it, `/jig:followup` now records why it skipped the reference comment and continues. Previously, Linear rejected the comment and every retry failed.
+
 ## [0.420.0] - 2026-12-13
 
 ### Added
@@ -15165,7 +15178,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.420.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.420.1...HEAD
+[0.420.1]: https://github.com/jig-harness/jig/compare/v0.420.0...v0.420.1
 [0.420.0]: https://github.com/jig-harness/jig/compare/v0.419.1...v0.420.0
 [0.419.1]: https://github.com/jig-harness/jig/compare/v0.419.0...v0.419.1
 [0.419.0]: https://github.com/jig-harness/jig/compare/v0.418.1...v0.419.0
