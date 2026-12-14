@@ -114,6 +114,47 @@ export function isBlockedVariable(name: string): boolean {
   );
 }
 
+function isTasksMax(value: unknown): value is number | "infinity" {
+  return (
+    value === "infinity" ||
+    (typeof value === "number" && Number.isInteger(value) && value > 0)
+  );
+}
+
+function isMemoryMax(value: unknown): value is string {
+  return typeof value === "string" && MEMORY_SIZE.test(value);
+}
+
+/** A search path of absolute directories on one line. */
+function isSearchPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    !/[\r\n\0]/.test(value) &&
+    value.split(delimiter).every(isAbsolute)
+  );
+}
+
+/** The machine file's `process.tasks_max` and `process.memory_max`. */
+function sessionLimits(
+  value: Record<string, unknown>,
+): Outcome<Pick<ProcessSettings, "tasksMax" | "memoryMax">, "invalid"> {
+  const { tasks_max: tasks, memory_max: memory } = value;
+  if (tasks !== undefined && !isTasksMax(tasks))
+    return failed(
+      "invalid",
+      'process.tasks_max must be a positive integer or "infinity"',
+    );
+  if (memory !== undefined && !isMemoryMax(memory))
+    return failed(
+      "invalid",
+      "process.memory_max must be a size such as 32G, or a share such as 50%",
+    );
+  return ok({
+    ...(tasks === undefined ? {} : { tasksMax: tasks }),
+    ...(memory === undefined ? {} : { memoryMax: memory }),
+  });
+}
+
 export function processSettings(
   value: unknown,
 ): Outcome<ProcessSettings, "invalid"> {
@@ -123,12 +164,7 @@ export function processSettings(
   const unknown = Object.keys(value).find((key) => !PROCESS_KEYS.includes(key));
   if (unknown !== undefined) return invalid(`process.${unknown} is unknown`);
   const path = value.path;
-  if (
-    path !== undefined &&
-    (typeof path !== "string" ||
-      /[\r\n\0]/.test(path) ||
-      !path.split(delimiter).every(isAbsolute))
-  )
+  if (path !== undefined && !isSearchPath(path))
     return invalid("process.path must contain only absolute directories");
   const keep = value.env_keep === undefined ? [] : value.env_keep;
   if (!Array.isArray(keep))
@@ -139,34 +175,12 @@ export function processSettings(
     if (isBlockedVariable(name))
       return invalid(`process.env_keep cannot keep ${name}`);
   }
-  const tasksMax = value.tasks_max;
-  if (
-    tasksMax !== undefined &&
-    tasksMax !== "infinity" &&
-    !(
-      typeof tasksMax === "number" &&
-      Number.isInteger(tasksMax) &&
-      tasksMax > 0
-    )
-  )
-    return invalid(
-      'process.tasks_max must be a positive integer or "infinity"',
-    );
-  const memoryMax = value.memory_max;
-  if (
-    memoryMax !== undefined &&
-    !(typeof memoryMax === "string" && MEMORY_SIZE.test(memoryMax))
-  )
-    return invalid(
-      "process.memory_max must be a size such as 32G, or a share such as 50%",
-    );
+  const limits = sessionLimits(value);
+  if (!limits.ok) return limits;
   return ok({
     ...(path === undefined ? {} : { path }),
     envKeep: [...new Set(keep as string[])],
-    ...(tasksMax === undefined
-      ? {}
-      : { tasksMax: tasksMax as number | "infinity" }),
-    ...(memoryMax === undefined ? {} : { memoryMax: memoryMax as string }),
+    ...limits.value,
   });
 }
 

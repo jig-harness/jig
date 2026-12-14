@@ -144,6 +144,8 @@ function freshStateDir(cwd = process.cwd()): string {
   return scopedStateDir(dir, cwd);
 }
 
+const FORWARD_GIT = `#!/bin/sh\nexec ${JSON.stringify(unshimmedGit())} "$@"\n`;
+
 describe("lib/claim.ts — a driver lock's holder and diagnostics", () => {
   it("keeps a same-host owner from another PID namespace live", () => {
     expect(
@@ -1116,10 +1118,7 @@ describe("drives.ts --stop", () => {
     const stateDir = freshStateDir();
     const child = markerDriver();
     const empty = mkdtempSync(join(tmpdir(), "drives-nops-"));
-    writeFakeProgram(
-      join(empty, "git"),
-      `#!/bin/sh\nexec ${JSON.stringify(unshimmedGit())} "$@"\n`,
-    );
+    writeFakeProgram(join(empty, "git"), FORWARD_GIT);
     try {
       plantLock(
         stateDir,
@@ -1153,10 +1152,7 @@ describe("drives.ts --stop", () => {
     const stateDir = freshStateDir();
     const child = markerDriver();
     const shim = mkdtempSync(join(tmpdir(), "drives-hungps-"));
-    writeFakeProgram(
-      join(shim, "git"),
-      `#!/bin/sh\nexec ${JSON.stringify(unshimmedGit())} "$@"\n`,
-    );
+    writeFakeProgram(join(shim, "git"), FORWARD_GIT);
     try {
       const executable = join(
         shim,

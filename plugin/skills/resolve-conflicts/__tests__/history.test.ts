@@ -934,7 +934,7 @@ describe("what the replay must not trust or run", () => {
 
   it("refuses a partial clone when git cannot be kept from fetching", () => {
     merge({ "a.txt": "x\n" }, { "a.txt": "y\n" }, { "a.txt": "z\n" });
-    const real = unshimmedGit(s.env.PATH ?? "") as string;
+    const path = s.env.PATH ?? "";
     const fake = (version: string) => {
       const bin = join(s.home, `bin-${version}`);
       mkdirSync(bin);
@@ -944,14 +944,13 @@ describe("what the replay must not trust or run", () => {
           "#!/usr/bin/env bun",
           "const args = process.argv.slice(2);",
           `if (args.includes("--version")) { console.log("git version ${version}"); process.exit(0); }`,
-          `const r = Bun.spawnSync([${JSON.stringify(real)}, ...args], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });`,
+          `const r = Bun.spawnSync([${JSON.stringify(unshimmedGit(path))}, ...args], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });`,
           "process.exit(r.exitCode ?? 1);",
           "",
         ].join("\n"),
       );
       return bin;
     };
-    const path = s.env.PATH ?? "";
     const config = join(s.root, ".git", "config");
     const plain = readFileSync(config, "utf8");
     s.env.PATH = `${fake("2.44.0")}${delimiter}${path}`;
