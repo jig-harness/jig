@@ -790,8 +790,9 @@ local file in it, which a gate holds; its state partitioned per repository
 and per host, sized for about 50 hosts, 30 repositories, 500 open items
 and 10,000 deliveries a day; a process adapter first (`jig hub serve` in
 `plugin/hub/`, Bun with SQLite, in a container under its own OS user on a
-machine that runs sessions) and a Cloudflare adapter second (Workers with
-one Durable Object per partition, alarms and cron triggers); storage
+machine that runs sessions) and a Cloudflare adapter planned after the
+claims and owner-leases wave (Workers with one Durable Object per
+partition, alarms and cron triggers); storage
 through Drizzle in SQLite's SQL, JSON functions included, with a
 PostgreSQL adapter built, with rework, when a team needs it; errors as
 `Outcome` values with a defect boundary per unit of work (ADR-0012 kept);
@@ -824,26 +825,31 @@ list of named rankers, a `command` ranker for a team's own strategy on the
 process adapter, and named policies a repository chooses among). No level
 of use requires it: the skills never call it (bar an enrolled drive's optional watch call), and a host whose hub does not
 answer reads and claims by itself. Built in waves, one pull request per
-step: seams in the dispatcher first, each worth building alone (one shared
-records implementation chosen by `records.shared`, the world view apart
-from the machine view, a pickup claim, the GraphQL budget gated); then,
-once a week of the cost ledger taken after
-[#1432](https://github.com/jig-harness/jig/pull/1432) and
-[#1436](https://github.com/jig-harness/jig/issues/1436) land, splitting
-dispatcher from session reads and counting real multi-host deployments,
-shows the dispatcher's reads and drive passes' polling are at least a third
-of a shared credential's spend, the first wave: the portable core and its
-gate, the process adapter and container image, webhook intake with
-signatures, the world view and the sweep, enrollment and reporting, the
-change feed for dispatchers and drive passes, observability,
-and one dashboard across hosts; then the Cloudflare adapter; then claims and owner leases with
-the silent host; the chat bridge inside the hub;
-offers; and the PostgreSQL adapter on demand. Each wave after the first is
-planned in detail, and built or not, by the person who asked for the hub
-once the wave before it is in use.
-
-The measurement tracks drive polling's share separately. Drive passes
-join the feed in the first wave whatever that share.
+step: the first wave (portable core and portability gate, Drizzle SQLite
+storage, process adapter and container image, host enrollment and
+reporting, signed GitHub and Linear webhooks with redrive, world view and
+reconciliation sweep, change feed for dispatchers and waiting drive passes,
+observability, and one dashboard across hosts) is built in `plugin/hub/`
+with its live acceptance week
+([#1471](https://github.com/jig-harness/jig/issues/1471)) and correctness
+and scope tails ([#3090](https://github.com/jig-harness/jig/issues/3090),
+[#1899](https://github.com/jig-harness/jig/issues/1899),
+[#2438](https://github.com/jig-harness/jig/issues/2438),
+[#2460](https://github.com/jig-harness/jig/issues/2460)) open. Next is the
+claims and owner-leases wave on the process adapter ahead of the Cloudflare
+adapter
+([ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)),
+proceeding in parallel with first-wave acceptance: the `records.shared`
+factory and pickup work keys (seams 1 and 3), partitioned hub claims and
+renewable leases with 6-minute startup/restore quarantine, hub-fronted
+`SharedRecords` with batched renewal, repository owner leases and
+`DisableRecordPort` with `jig hub release-owner [--undo]` (gating
+non-repeatable owner duties including `epic-accept`), silent-host detection
+and notice, and the 50-host load test. Later waves, each planned when the
+one before is in use: work offers, the chat bridge inside the hub, the
+Cloudflare Workers and Durable Objects adapter (portability held throughout
+by `scripts/check-portability.ts` and single-partition Drizzle SQLite), and
+the PostgreSQL adapter on demand.
 
 Done when, for the first wave, on about 5 hosts dispatching the same
 repositories through one hub, the hub's GitHub spend over 7 days, per
@@ -852,9 +858,15 @@ one host spends reading them alone (0.3 to 0.5 expected), the hosts' own
 dispatcher reads that spend a forge limit are about zero, a dropped
 webhook delivery is found within its freshness bound and counted as
 drift, and stopping the hub during a tick costs that tick only a note on
-its receipt. The claims wave's load test proves 50 hosts. From the claims wave a stopped hub also
-suspends the owner duties a host cannot do without its lease, the one
-exception to a host working as it does today.
+its receipt. For the claims and owner-leases wave, done when no two hosts
+execute a non-repeatable owner duty (notices, labels, board writes,
+steward, reflection findings or `epic-accept`) at once across a partition,
+restore or restart, multi-host pickups coordinate through hub claims while
+the forge and tracker fences hold, a silent host is noticed with its
+unfinished follow-ups, the portability gate passes, and the 50-host load
+test passes on the process adapter. From the claims wave a stopped hub
+also suspends the non-repeatable owner duties a host cannot do without its
+lease, the one exception to a host working as it does today.
 
 ### 54. The line in a team's chat
 
