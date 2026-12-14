@@ -554,18 +554,21 @@ describe("what a reader is shown", () => {
     const line = lineUsage(acct, root);
     expect(line).toEqual({
       readAt: isoFromMs(now),
+      expiresAt: isoFromMs(now + USAGE_TTL_MS),
       windows: [
         {
           name: "rolling",
           status: "ok",
           percent: 20,
           resetsAt: body.usage.rolling.resetsAt,
+          durationSec: 18_000,
         },
         {
           name: "weekly",
           status: "ok",
           percent: 100,
           resetsAt: body.usage.weekly.resetsAt,
+          durationSec: 604_800,
         },
         {
           name: "monthly",
@@ -611,12 +614,14 @@ describe("what a reader is shown", () => {
         resetsAt: usage.rolling.resetsAt,
         status: "reset",
         percent: null,
+        durationSec: 18_000,
       },
       {
         name: "weekly",
         resetsAt: usage.weekly.resetsAt,
         status: "reset",
         percent: null,
+        durationSec: 604_800,
       },
       { name: "monthly", ...usage.monthly },
     ]);

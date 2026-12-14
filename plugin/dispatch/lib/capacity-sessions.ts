@@ -135,7 +135,7 @@ export function listSessionFiles(
 ): {
   files: Map<string, ListedFile>;
   gaps: Map<string, TelemetryGap | null>;
-  /** The accounts with a session file or directory that did not read. */
+  /** The accounts with a session file or directory that did not read, or a listing that reached its bound. */
   partial: Set<string>;
 } {
   const partial = new Set<string>();
@@ -149,6 +149,16 @@ export function listSessionFiles(
       continue;
     }
     gaps.set(name, listed.listing.truncated ? "truncated" : null);
+    if (listed.listing.truncated) {
+      // Files past the listing's bound were not listed, so this account's
+      // sessions and the totals they feed are a floor, never exact.
+      unread.add(
+        "sessionFiles",
+        account.configDir,
+        "its session listing reached its bound, so files past it were not listed",
+      );
+      partial.add(name);
+    }
     addFiles(files, listed.listing, name, listed.reader, unread, partial);
   }
   return { files, gaps, partial };

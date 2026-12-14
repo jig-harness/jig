@@ -4,6 +4,7 @@
  * UTC on 2026-11-03, with the server's clock held at 16:47:30.
  */
 import type {
+  DashboardCapacity,
   LineNeed,
   LineQueued,
   LineSession,
@@ -11,6 +12,7 @@ import type {
   LocalView,
 } from "../plugin/dispatch/lib/dashboard-contract.ts";
 import type { LogRow } from "../plugin/dispatch/lib/log.ts";
+import { capacityLine, capacityReport } from "./fixture-capacity.ts";
 import {
   busyLoad,
   drive,
@@ -54,6 +56,7 @@ export const SCENARIOS = [
   "partial",
   "linked",
   "overload",
+  "capacity",
 ] as const;
 export type ScenarioId = (typeof SCENARIOS)[number];
 
@@ -61,6 +64,7 @@ export interface Fixture {
   now: string;
   line: LineSnapshot | null;
   rows: LogRow[];
+  capacity?: DashboardCapacity;
   /** The local loop's view of the host; absent where the loop wrote none. */
   local?: LocalView;
 }
@@ -825,6 +829,13 @@ export function fixture(id: ScenarioId): Fixture {
         }),
         rows: nightly(),
         local: localView(),
+      };
+    case "capacity":
+      return {
+        now,
+        line: capacityLine(),
+        rows: nightly(),
+        capacity: capacityReport(now),
       };
   }
 }

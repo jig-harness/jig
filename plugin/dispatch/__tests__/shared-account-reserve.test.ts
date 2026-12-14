@@ -815,12 +815,14 @@ describe("jig dispatch line --json output for Codex usage and reserve", () => {
         status: "ok",
         percent: 45,
         resetsAt: SHORT_RESET_ISO,
+        durationSec: 18_000,
       },
       {
         name: "weekly",
         status: "ok",
         percent: 72,
         resetsAt: WEEKLY_RESET_ISO,
+        durationSec: 604_800,
         reserve: 20,
       },
     ]);
