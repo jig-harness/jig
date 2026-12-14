@@ -74,14 +74,15 @@ still see each other's. A comment whose author the read cannot settle fails
 the whole read closed, since ignoring it could let a competing claim win
 while its authority is unknown. A GitHub App bot is the exception: its
 permission cannot be read by any credential other than its own, so it is
-never a claim the reader acts on, and it stays in the listing with its
-authority unverified, never failing the read that no other credential
-could ever settle. Its record still holds the key and generation it names
-against a claim the reader posts, since ignoring it would let the reader
-post and then act on what the app holds, until the lapse window replaces
-it; a one-key kind's claim is never weighed, since nothing would replace
-it. Of the claims weighed on one key and generation, the earliest comment
-wins:
+never a claim the reader acts on as its own, and it stays in the listing
+with its authority unverified, never failing the read that no other
+credential could ever settle. It is weighed for every kind, a one-key kind's
+included: its record holds the key and generation it names against a claim
+any credential posts, since ignoring it would let that credential post and
+then act on what the app holds, beside the app's run or again after it. A
+lapse window, a takeover past the wedged driver it replaces, or a person
+reconciles it. Of the claims weighed on one key and generation, the earliest
+comment wins:
 
 - **Takeover**: the key is `takeover:<generation>`, the ledger generation the
   claimant read. A driver that finds a claim in force from another clone,

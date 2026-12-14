@@ -338,7 +338,7 @@ return { posted: brief(r.value.standing.value), after: brief(lapsed.value) };`,
     });
   });
 
-  it("does not weigh an app bot's one-key marker for another credential", async () => {
+  it("keeps an app bot's one-key marker holding the follow-up against another credential", async () => {
     const forge = fakeForge(
       [forgeComment(50, manualMarker(false, POST), "drive-app[bot]", "NONE")],
       { login: "drive-bot" },
@@ -349,15 +349,33 @@ return { posted: brief(r.value.standing.value), after: brief(lapsed.value) };`,
 return brief(r.value.standing.value);`,
     );
     expect(out).toEqual({
-      verdict: "holds",
-      winner: 101,
+      verdict: "lost-to",
+      winner: 50,
       own: 101,
       reason: "",
     });
   });
 
-  it("counts an app bot's attempt so a competing launch claims the next one", async () => {
-    const app = claimBody(
+  it("keeps an app bot's finished one-key marker from being run again", async () => {
+    const forge = fakeForge(
+      [forgeComment(50, manualMarker(true, POST), "drive-app[bot]", "NONE")],
+      { login: "drive-bot" },
+    );
+    const out = await probe(
+      forge,
+      `const r = await m.post(pr, f.FOLLOWUP_CLAIM, f.manualClaim(false, { pr: 999, writer }), { self: "drive-bot", rule: fast });
+return brief(r.value.standing.value);`,
+    );
+    expect(out).toEqual({
+      verdict: "lost-to",
+      winner: 50,
+      own: 101,
+      reason: "",
+    });
+  });
+
+  const appLaunch = () =>
+    claimBody(
       kindOf("drive"),
       launchClaim(
         {
@@ -373,13 +391,31 @@ return brief(r.value.standing.value);`,
         2,
       ),
     );
-    const forge = fakeForge([forgeComment(50, app, "drive-app[bot]", "NONE")], {
-      login: "drive-bot",
-    });
+
+  it("stands a competing launch down behind an app bot's open claim", async () => {
+    const forge = fakeForge(
+      [forgeComment(50, appLaunch(), "drive-app[bot]", "NONE")],
+      { login: "drive-bot" },
+    );
     const out = await probe(
       forge,
       `const shared = s.forgeShared({ login: "drive-bot" });
 const r = await shared.claim({ repo: pr.repo, pr: 999 }, { stage: "drive", pr: 999, action: "rearm", run: "tick", record: "20261214T120500Z-abcdef02", host: "host-b", owner: true, writer }, fast);
+return r.ok ? { kind: r.value.kind } : { failure: r.failure };`,
+    );
+    expect(out).toEqual({ kind: "held" });
+    expect(forge.comments()).toHaveLength(1);
+  });
+
+  it("counts an app bot's attempt so a competing takeover claims the next one", async () => {
+    const forge = fakeForge(
+      [forgeComment(50, appLaunch(), "drive-app[bot]", "NONE")],
+      { login: "drive-bot" },
+    );
+    const out = await probe(
+      forge,
+      `const shared = s.forgeShared({ login: "drive-bot" });
+const r = await shared.claim({ repo: pr.repo, pr: 999 }, { stage: "drive", pr: 999, action: "takeover", run: "tick", record: "20261214T120500Z-abcdef02", host: "host-b", owner: true, writer }, fast);
 return r.ok
   ? { kind: r.value.kind, posted: r.value.id, attempt: r.value.kind === "holds" ? r.value.attempt : null }
   : { failure: r.failure };`,

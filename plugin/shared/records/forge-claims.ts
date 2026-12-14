@@ -33,9 +33,10 @@
  * unknown — except a GitHub App bot's, whose permission no other credential
  * can ever read: its claim is listed with its authority unverified and
  * never fails a later read of the pull request, so the reader never acts
- * on it as its own claim. Its record still holds the key and generation it
- * names against a competing claim until the lapse window replaces it. A
- * one-key kind's claim is never weighed, since nothing would replace it.
+ * on it as its own claim. It is weighed for every kind, a one-key kind's
+ * included (`weighedClaim`), so its record still holds the key and
+ * generation it names against a competing claim until the lapse window, a
+ * takeover past the wedged driver it replaces, or a person reconciles it.
  *
  * The forge offers no conditional create for a comment, and its listing can
  * lag behind a post, so a claim is a post followed by a read-back. When the
@@ -68,6 +69,7 @@ import { failedBy, outboundOf } from "../outbound/failure.ts";
 import { ghRunFailure } from "../outbound/github.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import { ghCall } from "../proc.ts";
+import { weighedClaim } from "./shared.ts";
 import {
   isAppBotLogin,
   isTrustedAuthor,
@@ -358,19 +360,15 @@ function lapsed(winner: Arbitrable, later: Arbitrable, lapseMs?: number) {
 
 /**
  * A listed comment as the rule weighs it, or `null` when it does not claim
- * anything it can weigh. A claim whose author's authority the read could not
- * settle is weighed where its own record names the key it claims: ignoring
- * it would let a competing credential post and then act on the key and
- * generation an app bot already holds. A one-key kind's is not weighed,
- * since nothing would ever replace it and a competing credential would
- * then never act again.
+ * anything it can weigh. A claim whose author's authority the read could
+ * not settle is weighed like a trusted one for every kind, a one-key kind's
+ * included: ignoring it would let a competing credential post and then act
+ * on the key and generation an app bot already holds, or run a follow-up
+ * beside the app's or again after it. A takeover past the lapse window and
+ * a person are how such a claim is reconciled.
  */
 function weighed(kind: ClaimKind, c: ListedClaim): Claim | null {
-  if (
-    !c.trusted &&
-    !(c.authorityUnverified === true && kind.onlyKey === undefined)
-  )
-    return null;
+  if (!weighedClaim(c)) return null;
   const who = { id: c.id, login: c.login, createdAt: c.createdAt };
   if (c.record.ok) return { ...c.record.value, ...who };
   if (kind.onlyKey === undefined) return null;
