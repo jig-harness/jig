@@ -320,6 +320,8 @@ test.each([
   "gh api graphql -f query='mutation { unresolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
   "gh api graphql -f query='mutation($body:String!){ addComment(input:{subjectId:\"x\",body:$body}){ clientMutationId } }' -f body='use resolve-thread.ts instead of resolveReviewThread'",
   "gh api repos/example/project/issues -f query=resolveReviewThread",
+  'gh api graphql -f query=\'mutation { addComment(input:{subjectId:"x",body:"use resolveReviewThread only after replying"}){ clientMutationId } }\'',
+  "gh api graphql -f query='query { viewer { login } } # resolveReviewThread'",
   "bun plugin/skills/resolve-review-comments/scripts/resolve-thread.ts PRRT_123",
 ])(
   "literal data, comments, non-command keywords, and read-only queries are allowed (%s)",
@@ -487,6 +489,7 @@ test.each([
   "gh api graphql -if query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
   "gh api graphql -iF query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
   "gh api --hostname ghe.example.com graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  'eval \'gh api graphql -f query="mutation { resolveReviewThread(input:{threadId:\\"t\\"}){ thread{ isResolved } } }"\'',
   "gh api graphql -f 'query=mutation{a:resolveReviewThread(input:{threadId:\"t\"}){thread{isResolved}}}'",
   'sh -c \'gh api graphql -f query="mutation { resolveReviewThread(input:{threadId:\\"t\\"}){ thread{ isResolved } } }"\'',
   "env gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",

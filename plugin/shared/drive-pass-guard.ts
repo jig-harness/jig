@@ -555,6 +555,13 @@ function graphqlRefusal(args: string[]): string | null {
  * the hook command layer so `resolve-thread.ts` itself can still run its own
  * `gh api graphql` subprocess once the reply check passes.
  */
+function stripGraphqlLiterals(query: string): string {
+  return query
+    .replace(/"""[\s\S]*?"""/g, " ")
+    .replace(/"(?:\\.|[^"\\\n])*"/g, " ")
+    .replace(/#[^\n]*/g, " ");
+}
+
 function threadResolutionRefusal(name: string, args: string[]): string | null {
   if (name !== "gh" || args[0] !== "api" || !isGraphqlEndpoint(args)) {
     return null;
@@ -564,7 +571,7 @@ function threadResolutionRefusal(name: string, args: string[]): string | null {
     if (eq < 0) return false;
     return (
       text.slice(0, eq) === "query" &&
-      /\bresolveReviewThread\b/i.test(text.slice(eq + 1))
+      /\bresolveReviewThread\b/i.test(stripGraphqlLiterals(text.slice(eq + 1)))
     );
   });
   return resolvesThread ? THREAD_RESOLUTION_REFUSAL : null;
@@ -683,6 +690,21 @@ function unwrapCommandStep(
   };
 }
 
+function inspectShell(
+  name: string,
+  args: string[],
+  depth: number,
+  stdin: CommandInput,
+): string | null {
+  return name === "eval"
+    ? inspectScript(args.join(" "), depth)
+    : inspectShellCommand(args, depth, stdin);
+}
+
+function directActionRefusal(name: string, args: string[]): string | null {
+  return forgeRefusal(name, args) ?? threadResolutionRefusal(name, args);
+}
+
 function refusalForCommand(
   argv: string[],
   depth: number,
@@ -695,12 +717,10 @@ function refusalForCommand(
     const [program = "", ...args] = current;
     const name = programName(program);
     if (name === "git") return refuseGit(args);
-    const forge = forgeRefusal(name, args);
-    if (forge !== null) return forge;
-    const threadResolution = threadResolutionRefusal(name, args);
-    if (threadResolution !== null) return threadResolution;
-    if (SHELL_EXECUTABLES.has(name))
-      return inspectShellCommand(args, depth, stdin);
+    const direct = directActionRefusal(name, args);
+    if (direct !== null) return direct;
+    if (name === "eval" || SHELL_EXECUTABLES.has(name))
+      return inspectShell(name, args, depth, stdin);
     const next = unwrapCommandStep(name, args, current, stdin);
     if (next === null) return null;
     if (next.kind === "depth-limit") return DEPTH_LIMIT_REFUSAL;

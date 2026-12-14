@@ -1100,9 +1100,9 @@ stops a model. A team that runs passes unattended should know which:
   refuses direct `gh api graphql` calls carrying `resolveReviewThread` (and
   unreadable or file-backed GraphQL queries) on Claude Code and Codex (when
   its registered hook is trusted), so thread resolution goes through
-  `resolve-thread.ts`. Two limits remain and are recorded as accepted risks:
+  `resolve-thread.ts`. These limits remain and are recorded as accepted risks:
   first, a pass running outside the pre-tool hook (OpenCode, custom pass
-  commands, an untrusted Codex hook, a script file, or a direct HTTP/GraphQL
+  commands, an untrusted Codex hook, a script file, an executable name built by an expansion, or a direct HTTP/GraphQL
   client using the forge credential) can still send `resolveReviewThread`
   directly because the forge credential does not enforce a prior-reply check;
   second, `resolve-thread.ts` verifies the posted reply rather than whether a
