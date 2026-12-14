@@ -260,7 +260,7 @@ describe("GitHub write-verified comment trust", () => {
     expect(newestEpicVerdict(comments)).toBe("ACCEPT");
   });
 
-  it("reads back its own app bot token's comment without a permission lookup", async () => {
+  it("reads back its own app bot token's comment without a permission lookup and without write-verified authority", async () => {
     let collaboratorCalls = 0;
     const { t } = gitHub((c) => {
       if (c.op === "TrackerComments")
@@ -277,6 +277,14 @@ describe("GitHub write-verified comment trust", () => {
                   viewerDidAuthor: true,
                   author: { login: "jig[bot]", id: "U_bot" },
                 },
+                {
+                  id: "C2",
+                  body: "Newer verdict\n<!-- epic-acceptance-verdict: REJECT -->",
+                  createdAt: "2026-12-02T00:00:00Z",
+                  authorAssociation: "NONE",
+                  viewerDidAuthor: true,
+                  author: { login: "jig[bot]", id: "U_bot" },
+                },
               ]),
             },
           },
@@ -289,8 +297,60 @@ describe("GitHub write-verified comment trust", () => {
     });
 
     const { comments } = await t.issueComments("#42");
-    expect(comments[0]?.trusted).toBe(true);
+    // Its own writes are read back, but the app's permission cannot be read.
+    expect(comments.map((c) => c.trusted)).toEqual([true, true]);
+    expect(comments.map((c) => c.authorRepositoryWriter)).toEqual([null, null]);
     expect(collaboratorCalls).toBe(0);
+    // An app credential's verdict carries no write-verified authority.
+    expect(newestEpicVerdict(comments)).toBe("invalid");
+  });
+
+  it("reads back an own comment GitHub does not name an author for without write-verified authority", async () => {
+    const { t } = gitHub((c) => {
+      if (c.op === "TrackerComments")
+        return {
+          repository: {
+            issue: {
+              id: "I_42",
+              comments: conn([
+                {
+                  id: "C1",
+                  body: "Older accept\n<!-- epic-acceptance-verdict: ACCEPT -->",
+                  createdAt: "2026-12-01T00:00:00Z",
+                  authorAssociation: "MEMBER",
+                  author: { login: "writer", id: "U_w" },
+                },
+                {
+                  id: "C2",
+                  body: "Newer verdict\n<!-- epic-acceptance-verdict: REJECT -->",
+                  createdAt: "2026-12-02T00:00:00Z",
+                  authorAssociation: "MEMBER",
+                  viewerDidAuthor: true,
+                  author: { id: "U_ghost" },
+                },
+              ]),
+            },
+          },
+        };
+      if (c.op === "TrackerCollaborator")
+        return {
+          repository: {
+            collaborators: {
+              edges: [{ permission: "WRITE", node: { login: "writer" } }],
+            },
+          },
+        };
+      throw new Error(`unexpected ${c.op}`);
+    });
+
+    const { comments } = await t.issueComments("#42");
+    // The reader's own comment is read back, but an author GitHub names no
+    // login for proves nothing about write permission, so it carries no
+    // write-verified authority.
+    expect(comments[1]?.trusted).toBe(true);
+    expect(comments[1]?.authorRepositoryWriter).toBeNull();
+    expect(comments[1]?.unverifiedAuthority).toBeUndefined();
+    expect(newestEpicVerdict(comments)).toBe("invalid");
   });
 });
 

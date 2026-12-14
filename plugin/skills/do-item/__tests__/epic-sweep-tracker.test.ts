@@ -318,6 +318,18 @@ describe("sweep tracker integration", () => {
     ).rejects.toThrow("comment URL");
     notes.set("#1", [fact("accept all", { trusted: false, url: replyUrl })]);
     await expect(readSweepReply(tracker, replyUrl)).rejects.toThrow("trusted");
+    // An unreadable write permission carries no authority either.
+    notes.set("#1", [
+      fact("accept all", { url: replyUrl, authorRepositoryWriter: null }),
+    ]);
+    await expect(readSweepReply(tracker, replyUrl)).rejects.toThrow("trusted");
+    notes.set("#1", [
+      fact("accept all", { url: replyUrl, authorRepositoryWriter: true }),
+    ]);
+    await expect(readSweepReply(tracker, replyUrl)).resolves.toEqual({
+      body: "accept all",
+      precedingBodies: [],
+    });
   });
 
   test("a remainder must already exist in backlog and link to the epic", async () => {

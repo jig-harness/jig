@@ -337,6 +337,37 @@ describe("newestEpicVerdict", () => {
     ).toBe("ACCEPT");
   });
 
+  it("keeps the block when an edit appends a second verdict marker", () => {
+    const olderAccept = {
+      body: "Older acceptance\n<!-- epic-acceptance-verdict: ACCEPT -->",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      editedAt: null,
+      trusted: true,
+    };
+    // A legacy REJECT edited to end in an appended ACCEPT marker: the
+    // rejection is displaced, so the comment stays invalid.
+    const appended = {
+      body: [
+        "Rejected",
+        "<!-- epic-acceptance-verdict: REJECT -->",
+        "<!-- epic-acceptance-verdict: ACCEPT -->",
+      ].join("\n"),
+      createdAt: "2026-12-02T00:00:00.000Z",
+      editedAt: "2026-12-02T01:00:00.000Z",
+      trusted: true,
+    };
+    expect(newestEpicVerdict([olderAccept, appended])).toBe("invalid");
+    expect(newestEpicVerdict([appended, olderAccept])).toBe("invalid");
+    // An unedited comment quoting a marker still reads its last line.
+    expect(newestEpicVerdict([{ ...appended, editedAt: null }])).toBe("ACCEPT");
+    // A later valid verdict with a readable timestamp still supersedes it.
+    const laterAccept = {
+      ...olderAccept,
+      createdAt: "2026-12-03T00:00:00.000Z",
+    };
+    expect(newestEpicVerdict([appended, laterAccept])).toBe("ACCEPT");
+  });
+
   it("breaks equal-timestamp ties in favor of invalid over REJECT over ACCEPT", () => {
     const at = "2026-12-02T00:00:00.000Z";
     const validAccept = {

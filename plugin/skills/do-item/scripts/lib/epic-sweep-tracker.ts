@@ -67,6 +67,9 @@ function trustedReply(comment: CommentFact): boolean {
     comment.trusted &&
     comment.unverifiedAuthority !== true &&
     comment.authorRepositoryWriter !== false &&
+    // An unreadable write permission is not a verified one, so the reply
+    // carries no authority to authorize the sweep, as a verdict does not.
+    comment.authorRepositoryWriter !== null &&
     comment.author != null &&
     !comment.author.name.toLowerCase().endsWith("[bot]")
   );

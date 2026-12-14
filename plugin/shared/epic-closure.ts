@@ -139,6 +139,29 @@ function displacedVerdict(comment: DatedComment): EvaluatedVerdict {
   );
 }
 
+/**
+ * An edited verdict that still ends in a verdict marker but carries another
+ * one before it: appending a second marker leaves the verdict the comment
+ * was written as displaced. It stays in the ordering as invalid rather than
+ * letting the appended marker win, as a removed marker does.
+ */
+function appendedVerdict(comment: DatedComment): EvaluatedVerdict | undefined {
+  const time = parseVerdictTime(comment);
+  if (!time.ok || !time.hasEditedAt) return undefined;
+  const lines = comment.body.split("\n");
+  lines.pop();
+  if (!lines.some((line) => VERDICT_MARKER.exec(line.trim()) !== null))
+    return undefined;
+  return invalidVerdict(
+    comment,
+    time.effectiveMs,
+    time.effectiveAt,
+    isUnverifiedAuthor(comment)
+      ? "verdict comment author write permission could not be verified"
+      : "epic acceptance comment was edited to carry more than one verdict marker",
+  );
+}
+
 function normalizeTrackerKey(key: string): string {
   const trimmed = key.trim();
   const repoMatch = /^([^/\s]+\/[^#\s]+)#([1-9]\d*)$/.exec(trimmed);
@@ -460,6 +483,31 @@ function isNewerVerdict(
   return commentTieKey(candidate.comment) > commentTieKey(current.comment);
 }
 
+/** The verdict one comment carries, or `null` when it is no verdict comment. */
+function commentVerdict(
+  comment: DatedComment,
+  requireMeta: boolean,
+  expectedKey?: string,
+): EvaluatedVerdict | null {
+  const verdict = lastLineVerdict(comment.body);
+  if (verdict === undefined) {
+    // An edit to a verdict comment can remove its last-line marker or
+    // append a line after it. The comment still carries the verdict it
+    // was written as, so it enters the ordering as invalid instead of
+    // disappearing and letting an older ACCEPT become the newest verdict.
+    if (!carriesVerdictEvidence(comment.body)) return null;
+    return displacedVerdict(comment);
+  }
+  // An edit can also append another verdict marker after the last line,
+  // leaving the comment ending in a verdict that displaced the one it
+  // carried. It enters the ordering as invalid rather than letting the
+  // appended marker win.
+  return (
+    appendedVerdict(comment) ??
+    evaluateVerdictComment(comment, verdict, requireMeta, expectedKey)
+  );
+}
+
 function selectNewestVerdict(
   comments: readonly DatedComment[],
   requireMeta: boolean,
@@ -470,24 +518,9 @@ function selectNewestVerdict(
     // Skip verified non-writers so a reader without write permission cannot
     // stall an epic; unverifiable authors enter ordering and yield invalid.
     if (!isVerifiedWriter(comment) && !isUnverifiedAuthor(comment)) continue;
-    const verdict = lastLineVerdict(comment.body);
-    if (verdict === undefined) {
-      // An edit to a verdict comment can remove its last-line marker or
-      // append a line after it. The comment still carries the verdict it
-      // was written as, so it enters the ordering as invalid instead of
-      // disappearing and letting an older ACCEPT become the newest verdict.
-      if (!carriesVerdictEvidence(comment.body)) continue;
-      const displaced = displacedVerdict(comment);
-      if (isNewerVerdict(displaced, newest)) newest = displaced;
-      continue;
-    }
-    const candidate = evaluateVerdictComment(
-      comment,
-      verdict,
-      requireMeta,
-      expectedKey,
-    );
-    if (isNewerVerdict(candidate, newest)) newest = candidate;
+    const candidate = commentVerdict(comment, requireMeta, expectedKey);
+    if (candidate !== null && isNewerVerdict(candidate, newest))
+      newest = candidate;
   }
   return newest;
 }

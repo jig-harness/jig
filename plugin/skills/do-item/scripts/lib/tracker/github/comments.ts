@@ -9,9 +9,10 @@
  * cannot be verified. Authorship proves no permission, so a decision a kind
  * records as write-verified (`epic-acceptance-verdict`, `epic-waiver`) reads
  * the viewer's own authority too, while every kind's read-back keeps
- * counting the reader's own credential. Only a GitHub App bot's writes are
- * read back without a lookup, since the collaborators endpoint refuses
- * every app bot login and the adapter must read back what it wrote.
+ * counting the reader's own credential. A GitHub App bot's writes are read
+ * back without a lookup, since the collaborators endpoint refuses every app
+ * bot login; that read-back carries no write-verified authority, because
+ * the app's own permission cannot be read.
  */
 import {
   diskPermissionStore,
@@ -169,12 +170,15 @@ export async function readComments(
   const comments = await Promise.all(
     parsed.map(async ({ node, rawAuthor, login }): Promise<CommentNode> => {
       if (!verify(node)) return node;
-      // The adapter must read back what its own app bot token wrote; every
-      // other viewer's own comment proves nothing about write permission,
-      // so its authority is measured below like any other author's.
+      // The adapter must read back what its own credential wrote, but its
+      // own comment proves nothing about write permission: an app bot's
+      // permission cannot be read at all, and an author GitHub does not
+      // name cannot be measured. Every other viewer's own comment is
+      // measured like any other author's, so a read-only credential's own
+      // verdict carries no authority.
       if (node.self) {
         if (login === null || isAppBotLogin(login))
-          return { ...node, trusted: true };
+          return { ...node, trusted: true, authorRepositoryWriter: null };
         const writer = await trustOf()(login, node.association, null);
         return { ...node, trusted: true, authorRepositoryWriter: writer };
       }

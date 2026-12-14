@@ -119,7 +119,10 @@ reply enforces the repository-writer rule:
   read-only credential's own verdict, waiver or sweep reply carries no
   authority, while every kind's read-back still counts the reader's own
   credential. The adapter's own app bot token's writes are read back without
-  a lookup, because the collaborators endpoint refuses every app bot login.
+  a lookup, because the collaborators endpoint refuses every app bot login:
+  the app's repository write permission cannot be read, so that read-back
+  carries no write-verified authority. An own comment whose author GitHub
+  names no login for is read back too, and carries none either.
 - **Linear and Jira:** require verified non-guest team/project write
   membership, failing closed whenever author membership cannot be established.
 
@@ -186,6 +189,9 @@ matching `commentTimes` in
   `epic-acceptance-meta` envelope remains, or the marker itself survives
   off the last line. It stays in the ordering as invalid rather than
   disappearing and letting an older `ACCEPT` become the newest verdict.
+  An appended verdict marker displaces the one the comment carried, so a
+  comment that still ends in a marker while carrying another stays invalid
+  too, rather than letting the appended marker win.
 - **An invalid newer verdict blocks every older one.** The readers order every
   comment carrying the verdict marker, then take the newest. When that newest
   comment is invalid (edited, an unreadable or inconsistent timestamp, a
