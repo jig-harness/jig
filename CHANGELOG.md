@@ -404,6 +404,22 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.426.0] - 2026-12-14
+
+### Added
+
+- The hub assigns a renewable owner lease to one dispatcher per repository.
+  Owner duties pause when the hub cannot confirm permission. Drives and
+  pickups continue. `jig hub release-owner --to HOST-ID` drains the lease
+  and gives one enrolled host a signed proof for offline ownership until
+  its fixed cutoff. An interrupted release can be retried for the same
+  host. Undo revokes the proof and waits for every enrolled host.
+  **Consumer action:** required at machine. Upgrade enrolled dispatchers
+  and let earlier ticks and owner-only passes finish before upgrading the
+  hub. Keep one explicit owner until the other candidates verify lease
+  support.
+  [Repository owners](plugin/hub/README.md#repository-owners).
+
 ## [0.425.0] - 2026-12-14
 
 Verify repository and workspace write permissions on tracker comments, harden epic acceptance verdict reading against edited or unverifiable comments, expose immutable terminal transition timestamps for deterministic child watermarks, and register the `epic-acceptance-meta`, `epic-accept-claim`, and `epic-accept-request` tracker records.
@@ -15297,7 +15313,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.425.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.426.0...HEAD
+[0.426.0]: https://github.com/jig-harness/jig/compare/v0.425.0...v0.426.0
 [0.425.0]: https://github.com/jig-harness/jig/compare/v0.424.1...v0.425.0
 [0.424.1]: https://github.com/jig-harness/jig/compare/v0.424.0...v0.424.1
 [0.424.0]: https://github.com/jig-harness/jig/compare/v0.423.1...v0.424.0
