@@ -157,6 +157,32 @@ describe("--close-accepted", () => {
     }
   });
 
+  test("reads the epic again after the confirmation and refuses what changed", async () => {
+    const w = finished();
+    await recordVerdict(w, "ACCEPT");
+    const dry = await closeAccepted(context(w), "#1", undefined);
+    const reply = w.reply("#1", String(dry.confirmation));
+    const issueComments = w.tracker.issueComments;
+    let reads = 0;
+    w.tracker.issueComments = async (key) => {
+      if (key === "#1" && ++reads === 2) w.addChild("#8", "in_progress");
+      return issueComments(key);
+    };
+    await expect(closeAccepted(context(w), "#1", reply)).rejects.toThrow(
+      "children changed",
+    );
+    expect(w.epic.state.type).toBe("started");
+  });
+
+  test("refuses an epic that was canceled", async () => {
+    const w = finished();
+    await recordVerdict(w, "ACCEPT");
+    await w.tracker.transition("#1", "canceled");
+    await expect(closeAccepted(context(w), "#1", undefined)).rejects.toThrow(
+      "canceled",
+    );
+  });
+
   test("re-checks the status pages on the integration branch at closing time", async () => {
     const w = finished();
     await recordVerdict(w, "ACCEPT");
@@ -281,6 +307,22 @@ describe("--settle-followups", () => {
     expect(w.actions.filter((action) => action === "comment #9")).toHaveLength(
       1,
     );
+  });
+
+  test("refuses, rather than reporting success, when the epic closes mid-settlement", async () => {
+    const w = withFollowups();
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const dry = await settleFollowups(context(w), "#1", undefined);
+    const reply = w.reply("#1", String(dry.confirmation));
+    const getIssue = w.tracker.getIssue;
+    w.tracker.getIssue = async (key) => {
+      if (key === "#9") w.epic.state = { name: "Done", type: "completed" };
+      return getIssue(key);
+    };
+    await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
+      "closed before its follow-ups were settled",
+    );
+    expect(w.actions).toEqual([]);
   });
 
   test("refuses ACCEPT, REJECT, an invalid newest verdict and a stale watermark", async () => {

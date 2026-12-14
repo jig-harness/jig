@@ -53,34 +53,26 @@ interface DerivedItem {
 
 const TITLE_ITEM =
   /^\s*(?:(?:plan|roadmap)\s+)?item\s+([1-9]\d*)\s*(?::|\.(?:\s|$)|\s[-–—]\s)/i;
-const STATUS_LINK =
-  /(?:^|[^\w.-])(?:design\/)?(?:plan|roadmap)\.md#([1-9]\d*)-/gi;
 const STATUS_MENTION =
   /(?:\b(?:plan|roadmap)\.md\b|\b(?:plan|roadmap)\s+item\s+[1-9]\d*\b)/i;
 
 /**
- * The plan item an epic names, read only from forms that name one item
- * explicitly: a title opening with `Item <N>:` (or `Plan item <N>:`), and
- * links to `plan.md#<N>-…` or `ROADMAP.md#<N>-…`. Prose such as "gated on
- * plan item 40" names a dependency, not the epic's own entry, so a mention
- * without one of those forms, or forms naming different items, is ambiguous.
+ * The plan item an epic names as its own: only a title opening with
+ * `Item <N>:` (or `Plan item <N>:`) names it. A link to `plan.md#<N>-…` or
+ * prose such as "gated on plan item 40" may name a dependency rather than
+ * the epic's own entry, so without such a title any mention of a status page
+ * is ambiguous, and a scope input names the entries.
  */
 export function deriveStatusItem(epic: {
   title: string;
   description: string;
 }): DerivedItem {
-  const numbers = new Set<number>();
   const titled = TITLE_ITEM.exec(epic.title)?.[1];
-  if (titled !== undefined) numbers.add(Number(titled));
-  for (const match of epic.description.matchAll(STATUS_LINK))
-    numbers.add(Number(match[1]));
-  if (numbers.size === 1)
-    return { item: [...numbers][0] ?? null, ambiguous: false };
-  const mentioned =
-    numbers.size > 1 ||
-    STATUS_MENTION.test(epic.description) ||
-    STATUS_MENTION.test(epic.title);
-  return { item: null, ambiguous: mentioned };
+  if (titled !== undefined) return { item: Number(titled), ambiguous: false };
+  return {
+    item: null,
+    ambiguous: STATUS_MENTION.test(`${epic.title}\n${epic.description}`),
+  };
 }
 
 function leadingItem(heading: string): number | null {
@@ -565,6 +557,20 @@ export function bindingDigest(binding: ClosureBinding): string {
       operatorSteps: binding.operatorSteps,
     }),
   );
+}
+
+/**
+ * The epic key as the tracker writes it, refused when it is no key of the
+ * configured tracker.
+ */
+export function epicKeyOf(
+  keys: { normalize(input: string): string | null } | null,
+  raw: string,
+): string {
+  const key = keys?.normalize(raw) ?? null;
+  if (key === null)
+    throw new EpicSweepError(`${raw} is not an issue key of this tracker`);
+  return key;
 }
 
 /** The line a person posts on the epic to confirm exactly this binding. */

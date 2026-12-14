@@ -189,7 +189,9 @@ function binding(
     epic: key,
     verdictUrl: verdict.url,
     scopeDigest: scopeDigest(scope),
-    ...moves,
+    personTails: [...moves.personTails].sort(),
+    ordinaryTails: [...moves.ordinaryTails].sort(),
+    operatorSteps: moves.operatorSteps,
   };
 }
 
@@ -217,6 +219,29 @@ function readFor(context: AcceptedContext, key: string) {
   });
 }
 
+/** Whether the epic is already done; refuses one that was canceled or marked a duplicate. */
+function alreadyDone(read: AcceptanceRead): boolean {
+  const { type } = read.epic.state;
+  if (type === "canceled" || type === "duplicate")
+    throw new EpicSweepError(
+      `${read.epic.identifier} is ${type}, not open: it closes on no verdict`,
+    );
+  return type === "completed";
+}
+
+/** Every reason a clean `ACCEPT` cannot close the epic as read now. */
+function closeProblems(
+  read: AcceptanceRead,
+  verdict: VerifiedVerdict,
+): string[] {
+  return [
+    ...staleProblems(verdict.meta, read.snapshot),
+    ...uncleanMeta(verdict.meta),
+    ...coveredEntries(verdict.meta, read.snapshot),
+    ...verdictConflicts(read.snapshot, "ACCEPT"),
+  ];
+}
+
 function scopeMatches(context: AcceptedContext, read: AcceptanceRead) {
   if (context.scope.epic !== read.epic.identifier.toUpperCase())
     throw new EpicSweepError(
@@ -237,16 +262,11 @@ export async function closeAccepted(
   const mode: ClosureMode = "close-accepted";
   const read = await readFor(context, key);
   const epic = read.epic.identifier;
-  if (read.epic.state.type === "completed")
+  if (alreadyDone(read))
     return { mode, epic, closed: false, alreadyClosed: true };
   scopeMatches(context, read);
   const verdict = requireVerdict(read, "ACCEPT");
-  refuseWith(epic, "close", [
-    ...staleProblems(verdict.meta, read.snapshot),
-    ...uncleanMeta(verdict.meta),
-    ...coveredEntries(verdict.meta, read.snapshot),
-    ...verdictConflicts(read.snapshot, "ACCEPT"),
-  ]);
+  refuseWith(epic, "close", closeProblems(read, verdict));
   await validateSweepRemainder(tracker, read.epic, remainderOf(scope));
   const bound = binding(mode, epic, verdict, scope, {
     personTails: [],
@@ -269,11 +289,15 @@ export async function closeAccepted(
     verdict: verdict.comment,
     line: confirmation,
   });
-  sameVerdict(
-    epic,
-    "ACCEPT",
-    verdict.url,
-  )((await tracker.issueComments(epic)).comments);
+  // Read everything again immediately before the write: a child added or
+  // reopened, a label added or a newer verdict since the first read refuses.
+  const again = await readFor(context, key);
+  const current = requireVerdict(again, "ACCEPT");
+  if (current.url !== verdict.url)
+    throw new EpicSweepError(
+      `${epic}'s newest acceptance verdict changed since the confirmation`,
+    );
+  refuseWith(epic, "close", closeProblems(again, current));
   await closeAcceptedEpic(tracker, {
     key: epic,
     verdictUrl: verdict.url,
@@ -299,7 +323,7 @@ export async function settleFollowups(
   const mode: ClosureMode = "settle-followups";
   const read = await readFor(context, key);
   const epic = read.epic.identifier;
-  if (read.epic.state.type === "completed")
+  if (alreadyDone(read))
     return { mode, epic, settled: false, alreadyClosed: true };
   scopeMatches(context, read);
   const verdict = requireVerdict(read, "ACCEPT-WITH-FOLLOWUPS");

@@ -114,10 +114,15 @@ export async function postVerdict(
   await tracker.postComment(epic, body);
   const { comments } = await tracker.issueComments(epic);
   const reading = newestEpicAcceptance(comments, epic);
+  // A tracker may convert the body on its way in and out (Jira's document
+  // format), so the read-back is matched by the record it carries, whose
+  // `at` this run wrote, rather than by the text.
   if (
     reading.status !== "valid" ||
     reading.verdict !== input.verdict ||
-    reading.comment.body.trim() !== body.trim()
+    reading.envelope.at !== input.at ||
+    reading.meta.childWatermark !== snapshot.childWatermark ||
+    reading.meta.epicDescHash !== snapshot.epicDescHash
   )
     throw new EpicSweepError(
       `the verdict was posted on ${epic} but does not read back as its newest valid verdict (${

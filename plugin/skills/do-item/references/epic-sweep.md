@@ -25,7 +25,8 @@ move children and close epics in the configured repository for acceptance.
 When `/jig:accept-epic` recorded a verdict, close or settle on it without a
 proposal. Both modes take the epic's scope input (one entry for the epic, in
 the shape of [Prepare and propose](#prepare-and-propose); `plan` and
-`roadmap` may be `null` when the epic's title or links name its plan item)
+`roadmap` may be `null` when the epic's title names its plan item as
+`Item <N>:`)
 and read the epic, its children, its newest verdict and the integration
 branch afresh.
 

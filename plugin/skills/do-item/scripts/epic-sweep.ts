@@ -19,6 +19,7 @@ import {
   type ScopeAssessment,
   type StatusEntry,
 } from "./lib/epic-sweep-plan.ts";
+import { epicKeyOf } from "./lib/epic-acceptance.ts";
 import { closeAccepted, settleFollowups } from "./lib/epic-sweep-accepted.ts";
 import {
   fetchIntegrationHead,
@@ -221,10 +222,10 @@ function contextFor(
 
 /** The epic's key as the tracker writes it, and its entry in the scope input. */
 function scopeOf(context: Context, epicKey: string) {
-  const normalized = issueKeysOf(context.config)?.normalize(epicKey) ?? epicKey;
+  const normalized = epicKeyOf(issueKeysOf(context.config), epicKey);
   const scope = context.scopes.get(normalized.toUpperCase());
   if (scope === undefined)
-    throw new EpicSweepError(`Missing scope assessment for ${epicKey}`);
+    throw new EpicSweepError(`Missing scope assessment for ${normalized}`);
   return { normalized, scope };
 }
 

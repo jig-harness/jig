@@ -20,8 +20,9 @@ against the epic's acceptance criteria and records one of three
 
 Its script (`scripts/accept-epic.ts`) does the mechanical part: it reads the
 epic and every child through the tracker (refusing a partial list), counts
-them, derives the epic's `design/plan.md` and `ROADMAP.md` entries and checks
-them on the freshly fetched integration branch, and computes the
+them, derives the epic's `design/plan.md` and `ROADMAP.md` entries from a title
+naming its plan item (`Item 61: …`), or takes them from a scope input, and
+checks them on the freshly fetched integration branch, and computes the
 **watermark**: a digest of the children's membership, states and close
 times that changes when a child is added, removed, reopened or re-closed, and
 not when someone comments on a closed child. The comment it posts carries

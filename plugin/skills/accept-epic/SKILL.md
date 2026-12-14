@@ -68,9 +68,9 @@ relations and comments, and the newest verdict already recorded
 (`acceptance`). Exit `1` names what could not be read; nothing is written.
 
 The script derives the status-page entries from a title opening `Item <N>:`
-or a link to `plan.md#<N>-…` or `ROADMAP.md#<N>-…`. When `statusSource` is
-`ambiguous` (the epic mentions a status page without naming one item), write
-a scope input naming the entries, in the shape of the
+only: a link or a mention in the description may name a dependency's item.
+When `statusSource` is `ambiguous` (the epic mentions a status page and its
+title names no item), write a scope input naming the entries, in the shape of the
 [sweep's scope file](../do-item/references/epic-sweep.md#prepare-and-propose),
 and pass `--scope <file>` to every command here.
 
@@ -127,8 +127,9 @@ Write the report to `.context/scratch/accept-epic-report.md`:
 Leave out the sections that do not apply. On `REJECT`, list each proposed gap
 sub-issue as a numbered option for a person to approve: this skill never
 files one ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
-Do not write a verdict marker or any `<!-- … -->` marker into the report:
-the script adds them and refuses a report that carries one.
+Do not write a verdict marker or any of Jig's own markers
+(`epic-acceptance-verdict`, `jig-epic-acceptance`, `jig:epic-…`) into the
+report: the script adds its own and refuses a report that carries one.
 
 ### Step 6: Post the verdict
 
@@ -145,9 +146,11 @@ valid verdict and prints its link. On exit `1`:
   again from Step 1.
 - **contradicts the deterministic facts**: reconsider the verdict; never
   change the facts to fit it.
-- **does not read back**: the credential's write permission could not be
-  verified, so the comment carries no verdict. Report it; do not edit or
-  repost by hand.
+- **does not read back**: the comment was posted, but the credential's write
+  permission could not be verified, so it reads as an invalid newest verdict
+  and blocks every closure path. Report it: a person with verified write
+  access deletes that comment or posts a fresh verdict through this skill.
+  Do not edit it.
 
 Never edit a posted verdict: an edited verdict reads as invalid and blocks
 closure until a newer one is posted.

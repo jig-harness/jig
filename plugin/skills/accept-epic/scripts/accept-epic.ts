@@ -20,6 +20,7 @@ import {
 } from "../../do-item/scripts/lib/cli.ts";
 import type { EpicVerdict } from "../../../shared/epic-closure.ts";
 import {
+  epicKeyOf,
   type IntegrationReader,
   readAcceptance,
   type SnapshotOptions,
@@ -116,13 +117,6 @@ function parseCli(argv: string[]): Cli | { error: string } {
 
 type Config = ReturnType<typeof ownTrackerConfig>;
 
-function epicKey(config: Config, raw: string): string {
-  const key = issueKeysOf(config)?.normalize(raw) ?? null;
-  if (key === null)
-    throw new EpicSweepError(`${raw} is not an issue key of this tracker`);
-  return key;
-}
-
 async function snapshotOptions(
   config: Config,
   root: string,
@@ -143,7 +137,7 @@ async function snapshotOptions(
 async function run({ command, values }: Cli): Promise<number> {
   const config = ownTrackerConfig();
   const root = consumerRoot();
-  const key = epicKey(config, values.get("epic") as string);
+  const key = epicKeyOf(issueKeysOf(config), values.get("epic") as string);
   const tracker = openTracker(config, root);
   const options = await snapshotOptions(config, root, values.get("scope"), key);
   if (command === "snapshot") {

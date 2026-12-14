@@ -592,7 +592,10 @@ export async function prepareSweepTracker(
   const plan: SweepPlan = { tracker, input, key, tails, destination, moves };
 
   return async () => {
-    if ((await assertEpicUnchanged(plan)) === "done") return;
+    if ((await assertEpicUnchanged(plan)) === "done") {
+      if (closing) return;
+      throw refuse(`${key} closed before its follow-ups were settled`);
+    }
     await assertAuthorized(tracker, key, input.authorize);
     await assertDestinationOpen(plan);
     await postOperatorSteps(plan);

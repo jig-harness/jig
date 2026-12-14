@@ -6,6 +6,7 @@ import {
 import { world } from "../../do-item/__tests__/epic-acceptance-world.ts";
 import {
   deriveStatusItem,
+  epicKeyOf,
   readAcceptance,
   statusPlan,
 } from "../../do-item/scripts/lib/epic-acceptance.ts";
@@ -124,31 +125,28 @@ describe("acceptance snapshot", () => {
 });
 
 describe("status-page derivation", () => {
-  test("names one item from the title or an anchored link", () => {
+  test("names the epic's own item from its title only", () => {
     expect(
       deriveStatusItem({ title: "Item 61: Epic", description: "" }),
     ).toEqual({ item: 61, ambiguous: false });
+    // A dependency's link beside a titled item does not displace it.
     expect(
       deriveStatusItem({
-        title: "Epic delivery",
-        description: "See [plan](../design/plan.md#61-epic-delivery).",
+        title: "Item 61: Epic",
+        description: "Gated on [40](../design/plan.md#40-pass-trust).",
       }),
     ).toEqual({ item: 61, ambiguous: false });
   });
 
-  test("prose about another item, or two items, is ambiguous", () => {
-    expect(
-      deriveStatusItem({
-        title: "Epic delivery",
-        description: "Gated on plan item 40.",
-      }),
-    ).toEqual({ item: null, ambiguous: true });
-    expect(
-      deriveStatusItem({
-        title: "Item 61: Epic",
-        description: "[x](ROADMAP.md#40-pass-trust)",
-      }),
-    ).toEqual({ item: null, ambiguous: true });
+  test("a link or prose without a titled item is ambiguous", () => {
+    for (const description of [
+      "Gated on plan item 40.",
+      "See [plan](../design/plan.md#61-epic-delivery).",
+      "[x](ROADMAP.md#40-pass-trust)",
+    ])
+      expect(deriveStatusItem({ title: "Epic delivery", description })).toEqual(
+        { item: null, ambiguous: true },
+      );
     expect(
       deriveStatusItem({ title: "Plain epic", description: "No pages." }),
     ).toEqual({ item: null, ambiguous: false });
@@ -272,6 +270,17 @@ describe("posting a verdict", () => {
     expect(w.actions).toEqual([]);
   });
 
+  test("a verdict a tracker reformats on its way in still reads back as posted", async () => {
+    const w = finished();
+    const postComment = w.tracker.postComment;
+    w.tracker.postComment = async (key, body) => {
+      const lines = body.split("\n");
+      const last = lines.pop() ?? "";
+      await postComment(key, `${lines.join("\n\n")}\n\n${last}`);
+    };
+    expect((await post(w, "ACCEPT")).verdict).toBe("ACCEPT");
+  });
+
   test("a verdict that does not read back as valid is reported", async () => {
     const w = finished();
     const postComment = w.tracker.postComment;
@@ -281,6 +290,15 @@ describe("posting a verdict", () => {
       if (last) last.authorRepositoryWriter = null;
     };
     await expect(post(w, "ACCEPT")).rejects.toThrow("read back");
+  });
+
+  test("refuses a key that is not one of the tracker's", () => {
+    const keys = {
+      normalize: (input: string) => (/^#\d+$/.test(input) ? input : null),
+    };
+    expect(epicKeyOf(keys, "#12")).toBe("#12");
+    expect(() => epicKeyOf(keys, "ENG-12")).toThrow("not an issue key");
+    expect(() => epicKeyOf(null, "#12")).toThrow("not an issue key");
   });
 
   test("parses only the three verdicts", () => {
