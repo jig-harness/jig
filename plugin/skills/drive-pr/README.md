@@ -34,6 +34,14 @@ The practice it implements is Jig's [M7 — PR lifecycle & review](https://githu
 
 This page is for **you, the human** — the operator contract agents follow is the skill itself: [`SKILL.md`](SKILL.md) and [`terminal-states.md`](references/terminal-states.md).
 
+A conflict repair merges the latest base into the pull request branch even
+when the branch has no other changes to push. The merge is
+`resolve-conflicts` Step 1's: the branch's changelog edits become a change
+note first where the repository opted in, and the merge compares from where
+the branch left an earlier base it was stacked on once that base has landed.
+If the fetch fails, the pass stops and reports it. If the merge applies
+cleanly, it validates and pushes it.
+
 When a conflict repair leaves a merge it started unfinished, the driver aborts
 it, removes the repair's new untracked files and verifies that the worktree is
 clean. The stop reports any merge or files it could not clear.

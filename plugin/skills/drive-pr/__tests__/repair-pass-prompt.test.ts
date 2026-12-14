@@ -53,7 +53,12 @@ describe("repair pass prompt routing", () => {
       const { prompt } = rewrittenPrompt(vendor, "conflict-resolve");
       expect(prompt).toContain("DRIVE_PR_ROUND_TASK_DETAIL");
       expect(prompt).toContain("PR_CONFLICTING");
-      expect(prompt).toContain("base-sync.ts");
+      expect(prompt).toContain('base-sync.ts" --json');
+      expect(prompt).toContain("even on a clean tree");
+      expect(prompt).toContain("exit 0 with action merged");
+      expect(prompt).toContain("action none");
+      expect(prompt).toContain("fetch-failed");
+      expect(prompt).toContain("exit 9 start resolve-conflicts Step 1");
       expect(prompt).toContain('finish-round.ts" --bots-only');
       expect(prompt).not.toContain("\n");
     });

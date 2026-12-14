@@ -10,6 +10,7 @@
  * (except once while the file `FAKE_GH_LAG` names exists),
  * and `repo view` from `FAKE_GH_REPOS` (a map of directory to `owner/name`,
  * the longest prefix of its working directory winning), else `FAKE_GH_REPO`.
+ * `api graphql` answers the earlier-base queries from `FAKE_GH_GRAPHQL`.
  */
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -62,6 +63,32 @@ if (args[0] === "pr" && args[1] === "view") {
   }
   const wanted = field("--json").split(",");
   console.log(project(Object.fromEntries(wanted.map((k) => [k, pr[k]]))));
+  process.exit(0);
+}
+if (args[0] === "api" && args[1] === "graphql") {
+  // The earlier-base queries: a pull request's retargets and the merged pull
+  // requests that landed a branch on the base, from FAKE_GH_GRAPHQL.
+  const graph = JSON.parse(process.env.FAKE_GH_GRAPHQL ?? "null");
+  if (graph === null) {
+    console.error("fake gh: no graphql fixture");
+    process.exit(1);
+  }
+  const query = args.find((a) => a.startsWith("query=")) ?? "";
+  const rateLimit = {
+    cost: 1,
+    remaining: 4999,
+    resetAt: new Date().toISOString(),
+    limit: 5000,
+  };
+  const repository = query.includes("EarlierBaseRetarget")
+    ? {
+        pullRequest: {
+          baseRefName: graph.base,
+          timelineItems: { nodes: graph.retargets ?? [] },
+        },
+      }
+    : { pullRequests: { nodes: graph.landings ?? [] } };
+  console.log(JSON.stringify({ data: { rateLimit, repository } }));
   process.exit(0);
 }
 if (args[0] === "repo" && args[1] === "view") {

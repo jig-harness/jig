@@ -6,7 +6,13 @@
  * request's head branch.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -189,6 +195,194 @@ test("CI repair merges an advanced base before checking the branch", () => {
   expectSpawnExit(repair, 0, "CI-repair base-sync");
   expect(JSON.parse(repair.stdout)).toMatchObject({ action: "merged" });
   expect(c.git(tree, "rev-parse", "HEAD^2")).toBe(baseTip);
+});
+
+describe("base sync on a clean conflict-resolve round", () => {
+  function advancedBase(content?: string) {
+    const c = fresh();
+    c.pr({ baseRefName: "main" });
+    c.env.FAKE_GH_REPO = "example/app";
+    if (content !== undefined)
+      writeFileSync(join(c.primary, "feature.txt"), content);
+    const baseTip = c.commit(c.primary, "base-only.txt");
+    c.git(c.primary, "push", "-q", "origin", "main");
+    const tree = c.tree("wt1");
+    c.git(tree, "switch", "-q", "feature");
+    const sync = () => c.script(tree, "base-sync.ts", "42", "--json");
+    return { c, tree, baseTip, sync };
+  }
+
+  test("only the repair attempts the conflicting merge and restores the tree", () => {
+    const { c, tree, sync } = advancedBase("from the base\n");
+    const ordinary = sync();
+    expectSpawnExit(ordinary, 0, "ordinary base-sync");
+    expect(JSON.parse(ordinary.stdout).reason).toBe("nothing-to-piggyback");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = sync();
+    expectSpawnExit(repair, 9, "conflict-resolve base-sync");
+    expect(repair.stderr).toContain("/jig:resolve-conflicts Step 1");
+    expect(repair.stderr).toContain("with base main on remote origin");
+    expect(repair.stderr).not.toContain("git merge ");
+    expect(mergeOpenIn(c, tree)).toBe(false);
+    expect(c.git(tree, "rev-parse", "HEAD")).toBe(c.head);
+    expect(c.git(tree, "status", "--porcelain")).toBe("");
+  });
+
+  test("commits a clean merge when both sides added the same file", () => {
+    const { c, tree, baseTip, sync } = advancedBase("feature.txt\n");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = sync();
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(JSON.parse(repair.stdout).action).toBe("merged");
+    expect(c.git(tree, "rev-parse", "HEAD^2")).toBe(baseTip);
+  });
+
+  test("reports the merge even without measured file overlap", () => {
+    const { c, tree } = advancedBase();
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = c.script(tree, "base-sync.ts", "42");
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(repair.stdout).toContain("base-sync: merged");
+    expect(repair.stdout).not.toContain("nothing to merge in");
+  });
+
+  test("refuses to merge a stale base after a failed fetch", () => {
+    const { c, tree, sync } = advancedBase("feature.txt\n");
+    c.git(c.remote, "update-ref", "-d", "refs/heads/main");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = sync();
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(JSON.parse(repair.stdout).reason).toBe("fetch-failed");
+    expect(c.git(tree, "rev-parse", "HEAD")).toBe(c.head);
+  });
+
+  test("discloses the stale measurement a failed fetch left, even under --check", () => {
+    const { c, tree } = advancedBase();
+    // The remote loses `main` once the base was pushed, so the fetch fails
+    // and every number is read off the stale local ref. `--check` stops
+    // before any merge, so the line that says the measurement is stale is
+    // the only thing that says it.
+    c.git(c.remote, "update-ref", "-d", "refs/heads/main");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const check = c.script(tree, "base-sync.ts", "42", "--check");
+    expectSpawnExit(check, 0, "base-sync --check");
+    expect(check.stdout).toContain("fetch FAILED");
+  });
+
+  test("converts the branch's changelog edits before a clean merge", () => {
+    const c = fresh();
+    c.pr({ baseRefName: "main" });
+    c.env.FAKE_GH_REPO = "example/app";
+    // The base carries the changelog skill's configuration.
+    mkdirSync(join(c.primary, ".config"), { recursive: true });
+    writeFileSync(
+      join(c.primary, ".config", "jig.yaml"),
+      "changelog:\n  file: CHANGELOG.md\n",
+    );
+    writeFileSync(
+      join(c.primary, "CHANGELOG.md"),
+      "# Changelog\n\n## [Unreleased]\n",
+    );
+    writeFileSync(
+      join(c.primary, "package.json"),
+      '{"name": "fixture", "version": "1.0.0"}\n',
+    );
+    c.git(c.primary, "add", "-A");
+    c.git(c.primary, "commit", "-qm", "configure the changelog");
+    c.git(c.primary, "push", "-q", "origin", "HEAD:main");
+    const tree = c.tree("wt1");
+    c.git(tree, "switch", "-q", "feature");
+    // The branch brings the base in and then edits Unreleased itself: a
+    // branch that predates the change-note model, which Step 1's conversion
+    // moves into a note before the merge.
+    c.git(tree, "fetch", "-q", "origin", "main");
+    c.git(tree, "merge", "-q", "--no-edit", "origin/main");
+    writeFileSync(
+      join(tree, "CHANGELOG.md"),
+      "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- the feature\n",
+    );
+    c.git(tree, "add", "-A");
+    c.git(tree, "commit", "-qm", "the feature's changelog entry");
+    c.git(tree, "push", "-q", "origin", "feature");
+    // The base advances over a file the branch does not touch, so the merge
+    // itself applies cleanly.
+    const baseTip = c.commit(c.primary, "base-only.txt");
+    c.git(c.primary, "push", "-q", "origin", "main");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = c.script(tree, "base-sync.ts", "42", "--json");
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(JSON.parse(repair.stdout).action).toBe("merged");
+    // The note was committed before the merge, and the branch's changelog
+    // edits are the base's again.
+    expect(c.git(tree, "rev-parse", "HEAD^2")).toBe(baseTip);
+    expect(
+      readdirSync(join(tree, "changes")).some((f) => f.startsWith("feature-")),
+    ).toBe(true);
+    expect(readFileSync(join(tree, "CHANGELOG.md"), "utf8")).not.toContain(
+      "the feature",
+    );
+  });
+
+  test("merges a stacked pull request from where it left its earlier base", () => {
+    const c = fresh();
+    c.pr({ baseRefName: "main" });
+    c.env.FAKE_GH_REPO = "example/app";
+    c.env.JIG_FORGE_BUDGET = "off";
+    const git = (cwd: string, ...args: string[]) => c.git(cwd, ...args);
+    // The stack's branch, and the pull request's on top of it.
+    git(c.primary, "switch", "-q", "-c", "stack");
+    writeFileSync(join(c.primary, "stack.txt"), "stack.txt\n");
+    git(c.primary, "add", "-A");
+    git(c.primary, "commit", "-qm", "the stack's change");
+    const stackTip = git(c.primary, "rev-parse", "HEAD");
+    git(c.primary, "push", "-q", "origin", "stack");
+    git(c.primary, "switch", "-q", "-c", "feature");
+    writeFileSync(join(c.primary, "feature.txt"), "feature.txt\n");
+    git(c.primary, "add", "-A");
+    git(c.primary, "commit", "-qm", "the pull request's change");
+    // The pull request's branch is rebuilt on `stack`, so the fixture's own
+    // `feature` tip is not an ancestor of it.
+    git(c.primary, "push", "-q", "-f", "origin", "feature");
+    git(c.primary, "switch", "-q", "main");
+    // The stack landed on main as one squashed commit.
+    writeFileSync(join(c.primary, "stack.txt"), "stack.txt\n");
+    git(c.primary, "add", "-A");
+    git(c.primary, "commit", "-qm", "stack (#6)");
+    const landed = git(c.primary, "rev-parse", "HEAD");
+    git(c.primary, "push", "-q", "origin", "main");
+    // The forge records the retarget from `stack` onto `main`, and #6 landing
+    // it there as `landed`.
+    c.env.FAKE_GH_GRAPHQL = JSON.stringify({
+      base: "main",
+      retargets: [
+        {
+          previousRefName: "stack",
+          currentRefName: "main",
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      landings: [
+        {
+          number: 6,
+          headRefOid: stackTip,
+          mergedAt: "2026-12-01T00:00:00Z",
+          mergeCommit: { oid: landed },
+        },
+      ],
+    });
+    const tree = c.tree("wt1");
+    git(tree, "switch", "-q", "feature");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = c.script(tree, "base-sync.ts", "42", "--json");
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(JSON.parse(repair.stdout).action).toBe("merged");
+    // The merge compared from where this branch left `stack`, and its message
+    // records that base.
+    expect(git(tree, "rev-parse", "HEAD^2")).toBe(landed);
+    expect(git(tree, "log", "-1", "--format=%B")).toContain(
+      "earlier base stack",
+    );
+  });
 });
 
 describe("base-sync.ts over a merge left open", () => {
