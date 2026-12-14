@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli, strictOptions } from "../lib/cli.ts";
 import { serveDashboard } from "../plugin/dispatch/dashboard.ts";
+import { localDashboardSource } from "../plugin/dispatch/lib/dashboard-source.ts";
 import { writeLine } from "../plugin/dispatch/lib/line-store.ts";
 import { insertRow } from "../plugin/dispatch/lib/log.ts";
 import { writeLocalView } from "../plugin/dispatch/lib/local-view-store.ts";
@@ -66,7 +67,10 @@ async function main(): Promise<number> {
     root,
     token: FIXTURE_TOKEN,
     now: () => fixed,
-    readPr: async () => null,
+    // The scenario's line is recorded, and no worker leases sit beside its
+    // temporary root, so a live overlay would replace the slots it pins with
+    // zero: the fixture reads the line as a snapshot, with its own capacity.
+    source: localDashboardSource(root, async () => null, false),
     readCapacity: () => ok(chosen.capacity ?? emptyCapacity(chosen.now)),
   });
   // The handler is in place before the address is printed: a reader that

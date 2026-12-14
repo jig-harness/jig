@@ -481,8 +481,12 @@ export function serveDashboard(options: {
     snapshot === null,
   );
   const capacitySignal = new AbortController();
+  // A supplied capacity reader answers whichever source the dashboard reads; a
+  // hub or supplied source dashboard reads this host's telemetry only when the
+  // caller names no other reading.
   const readCapacity =
-    snapshot !== null ||
+    options.readCapacity ??
+    (snapshot !== null ||
     options.hub !== undefined ||
     options.source !== undefined
       ? () =>
@@ -490,8 +494,7 @@ export function serveDashboard(options: {
             "capacity-unavailable",
             "capacity is available on the dispatcher host's live dashboard",
           )
-      : (options.readCapacity ??
-        localCapacityReader(root, capacitySignal.signal));
+      : localCapacityReader(root, capacitySignal.signal));
   const reads = readsOf(source, now, readCapacity, options.readChecks);
   const acts =
     options.acts !== undefined &&
