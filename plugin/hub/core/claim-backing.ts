@@ -11,14 +11,21 @@
  * claiming host. That host is named by a digest of the dispatcher database's
  * instance id, the same instance id a host's `hello` presents as its
  * incarnation, so the hub matches a comment's host against the digest of
- * the replaying `hello`'s incarnation and never takes a host's word for it.
+ * the replaying `hello`'s incarnation. The incarnation is not secret (the
+ * source feed shows it), so `claims.ts` first ties it to the host: it must
+ * not be one another enrolled host's reports were acknowledged under, and,
+ * once the hub acknowledged any of this host's reports, must be one of
+ * them. Where the hub acknowledged none, as after a new database or a
+ * restored backup, it takes the first `hello`'s incarnation as the host's
+ * own: that is the trust the replay rests on.
  *
  * This reader is the portable part of those records the replay needs: the
  * data marker, the kind, key and attempt, the pull request, the host, and
  * whether an end was written. A comment counts only from an author the
- * forge vouches for (owner, member or collaborator). A pickup's tracker
- * claim names no host the world view can attribute, so nothing backs a
- * pickup's replay.
+ * forge vouches for (owner, member or collaborator). A follow-up marker
+ * reads as attempt 1, so a follow-up the hub granted again (attempt 2 or
+ * later) is never backed. A pickup's tracker claim names no host the world
+ * view can attribute, so nothing backs a pickup's replay.
  */
 import { VOUCHED_ASSOCIATIONS } from "../../shared/author-association.ts";
 import { attempt } from "../../shared/outcome.ts";
