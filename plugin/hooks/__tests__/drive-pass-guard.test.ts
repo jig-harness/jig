@@ -505,6 +505,12 @@ test.each([
   },
 );
 
+test("a gh placeholder in a GraphQL query is refused as unreadable", () => {
+  const command =
+    "GH_REPO=example/resolveReviewThread gh api graphql -F 'query=mutation { {repo}(input:{threadId:\"t\"}) { thread { isResolved } } }'";
+  expect(refusalFor(command, pass)).toContain("built by an expansion");
+});
+
 test("direct review-thread resolution stays allowed outside a drive pass and is refused through hook payloads inside one", () => {
   const command =
     "gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'";

@@ -568,14 +568,17 @@ function threadResolutionRefusal(name: string, args: string[]): string | null {
   if (name !== "gh" || args[0] !== "api" || !isGraphqlEndpoint(args)) {
     return null;
   }
+  let placeholder = false;
   const resolvesThread = apiValues(args, FIELD_OPTION).some((text) => {
     const eq = text.indexOf("=");
-    if (eq < 0) return false;
-    return (
-      text.slice(0, eq) === "query" &&
-      /\bresolveReviewThread\b/i.test(stripGraphqlLiterals(text.slice(eq + 1)))
-    );
+    if (eq < 0 || text.slice(0, eq) !== "query") return false;
+    const code = stripGraphqlLiterals(text.slice(eq + 1));
+    // `gh` expands {owner}, {repo} and {branch} in typed field values before
+    // sending, so such a placeholder can become a mutation name.
+    if (/\{(?:owner|repo|branch)\}/.test(code)) placeholder = true;
+    return /\bresolveReviewThread\b/i.test(code);
   });
+  if (placeholder) return UNREADABLE_QUERY_REFUSAL;
   return resolvesThread ? THREAD_RESOLUTION_REFUSAL : null;
 }
 
