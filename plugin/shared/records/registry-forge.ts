@@ -432,7 +432,7 @@ export const TRACKER: RecordKind[] = [
     markers: ["epic-acceptance-verdict"],
     version: 0,
     meaning:
-      "A person's verdict on an epic, `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`, on the comment's last line. The fleet-health sensor counts an epic accepted when its newest verdict from a trusted author accepts it.",
+      "A person's verdict on an epic, `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`, on the comment's last line. The fleet-health sensor counts an epic accepted when its newest verdict from a write-verified author accepts it.",
   },
   {
     name: "epic-sweep",
@@ -452,7 +452,7 @@ export const TRACKER: RecordKind[] = [
     markers: ["jig:epic-waiver"],
     version: 0,
     meaning:
-      "Records a person's acceptance of an epic closure proposal. An epic may close with this waiver when its newest trusted acceptance verdict is absent or accepting.",
+      "Records a person's acceptance of an epic closure proposal. An epic may close with this waiver when its newest write-verified acceptance verdict is absent or accepting.",
   },
   {
     name: "epic-acceptance-meta",

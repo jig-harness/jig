@@ -268,6 +268,29 @@ describe("newestEpicVerdict", () => {
     expect(newestEpicVerdict(comments)).toBe("ACCEPT");
   });
 
+  it("keeps the permanent block when an unreadable timestamp orders an invalid verdict last", () => {
+    const unreadable = {
+      body: acceptanceBody("ACCEPT"),
+      createdAt: "not-a-timestamp",
+      editedAt: null,
+      trusted: true,
+    };
+    const laterAccept = {
+      body: acceptanceBody("ACCEPT"),
+      createdAt: "2026-12-02T00:00:00.000Z",
+      editedAt: null,
+      trusted: true,
+    };
+    expect(newestEpicVerdict([unreadable, laterAccept])).toBe("invalid");
+    expect(newestEpicVerdict([laterAccept, unreadable])).toBe("invalid");
+    expect(newestEpicAcceptance([unreadable, laterAccept], "#42").status).toBe(
+      "invalid",
+    );
+    expect(newestEpicAcceptance([laterAccept, unreadable], "#42").status).toBe(
+      "invalid",
+    );
+  });
+
   it("breaks equal-timestamp ties in favor of invalid over REJECT over ACCEPT", () => {
     const at = "2026-12-02T00:00:00.000Z";
     const validAccept = {

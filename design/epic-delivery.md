@@ -167,6 +167,10 @@ matching `commentTimes` in
 
 - A verdict comment with an unreadable timestamp or with `editedAt < createdAt`
   is rejected as invalid (never silently accepted).
+- An unreadable timestamp orders that comment after every readable one, so
+  the invalid verdict stays newest and no later verdict supersedes it: the
+  permanent-block case, where the epic stays `invalid` and cannot close until
+  the tracker returns a readable timestamp.
 - A verdict comment's effective ordering time is `editedAt ?? createdAt`. Any
   comment carrying `epic-acceptance-meta` whose tracker-owned `editedAt` is
   present is rejected as tampered/stale; the envelope's `at` is descriptive
@@ -183,7 +187,8 @@ matching `commentTimes` in
   `invalid` counts as no usable verdict everywhere: `epic-sweep.ts`,
   `reconcile_parent_status.ts`, and the item-40 tick refuse closure, and the
   dispatcher treats the epic as having no verdict, so a fresh acceptance
-  pass posts a newer verdict that supersedes the invalid one. Only a comment
+  pass posts a newer verdict that supersedes an invalid one with a readable
+  timestamp. Only a comment
   whose author is verified to lack write permission carries no authority
   and is skipped, so a reader without write access cannot stall an epic. A
   transient permission-lookup failure instead remains `invalid` and defers

@@ -35,10 +35,11 @@ of its own, which [RECORDS.md](../RECORDS.md) gives beside each record's
 writer and what keeps two writers apart.
 
 A reader counts most kinds' markers only from a trusted author: the
-reader's own forge login, or an author the forge vouches for as an owner,
-member or collaborator of the repository. A marker anyone else wrote is
-ignored. A reply's last-line marker does not prove who wrote it, and the
-markers of a kind another tool writes are as trustworthy as that tool.
+reader's own forge login, or an author whose repository write permission
+the forge verifies. A marker anyone else wrote, or one whose author's
+write permission the forge cannot verify, is ignored. A reply's last-line
+marker does not prove who wrote it, and the markers of a kind another
+tool writes are as trustworthy as that tool.
 [RECORDS.md](../RECORDS.md) says, for each kind, whose markers count. A hidden comment
 whose marker neither this chapter lists nor belongs to a kind its last
 section leaves out is not one of Jig's records, and Jig's readers ignore it.
@@ -85,9 +86,9 @@ Jig only reads.
 | `issue-fields-sweep` | tracker | `jig:issue-fields` | 0 | — | Jig | That the weekly sweep found an issue incomplete, naming the facets it lacks and the retired labels it carries: it moved the issue back to triage, or, where the repository keeps the sweep from moving issues, left it where it is. A run that stopped before the move finds the comment and moves the issue without posting again; where the sweep does not move issues, a later run passes over an issue that carries it. |
 | `reflection-github-store` | tracker | `jig-reflection-change`, `jig-reflection-events` | 1 | — | Jig | The GitHub reflection store: an issue per change, and comments holding the change's events, read only from authors who can write to the repository. |
 | `fleet-health-suspicion` | tracker | `fleet-health` | 0 | — | Jig | A suspicion the fleet-health sensor raised on an epic, of work that shows ceremony without progress: never a diagnosis, which only a person's comment on the epic makes. |
-| `epic-acceptance-verdict` | tracker | `epic-acceptance-verdict` | 0 | — | a person accepting an epic | A person's verdict on an epic, `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`, on the comment's last line. The fleet-health sensor counts an epic accepted when its newest verdict from a trusted author accepts it. |
+| `epic-acceptance-verdict` | tracker | `epic-acceptance-verdict` | 0 | — | a person accepting an epic | A person's verdict on an epic, `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`, on the comment's last line. The fleet-health sensor counts an epic accepted when its newest verdict from a write-verified author accepts it. |
 | `epic-sweep` | tracker | `jig:epic-sweep` | 0 | — | Jig | Identifies the rows in an epic closure proposal by their digest. The reply applies to that proposal. |
-| `epic-waiver` | tracker | `jig:epic-waiver` | 0 | — | Jig | Records a person's acceptance of an epic closure proposal. An epic may close with this waiver when its newest trusted acceptance verdict is absent or accepting. |
+| `epic-waiver` | tracker | `jig:epic-waiver` | 0 | — | Jig | Records a person's acceptance of an epic closure proposal. An epic may close with this waiver when its newest write-verified acceptance verdict is absent or accepting. |
 | `epic-acceptance-meta` | tracker | `jig-epic-acceptance` | 1 | `^(?:#[1-9]\d*\|[A-Za-z][A-Za-z0-9]*-[1-9]\d*)$` | Jig | Structured acceptance metadata paired with the last-line verdict marker in the same unedited, write-verified epic comment: the verdict, normalized description hash, integration-branch commit, deterministic child watermark, child census buckets, status-page checks and manual-ops flag. Any tracker edit, mismatch or unverifiable author makes the newest verdict invalid. |
 | `epic-accept-claim` | tracker | `jig-epic-accept-claim` | 1 | `^(?:#[1-9]\d*\|[A-Za-z][A-Za-z0-9]*-[1-9]\d*)$` | Jig | The owner host's shared claim to launch one epic acceptance pass for a child watermark and description hash, recording its host digest, launch record id, lease expiry, the URL of any `epic-accept-request` comment it consumes before launch, and its settlement outcome (`ended` or `died`). Of concurrent active write-verified claims for one watermark, the earliest wins. |
 | `epic-accept-request` | tracker | `jig-epic-accept-request` | 1 | `^(?:#[1-9]\d*\|[A-Za-z][A-Za-z0-9]*-[1-9]\d*)$` | Jig | An explicit request from a write-verified author to run a fresh epic acceptance pass, bound to the epic's current child watermark and description hash, superseding a prior verdict for that watermark until consumed. |

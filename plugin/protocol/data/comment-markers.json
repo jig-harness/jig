@@ -586,7 +586,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "a person accepting an epic",
-      "meaning": "A person's verdict on an epic, `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`, on the comment's last line. The fleet-health sensor counts an epic accepted when its newest verdict from a trusted author accepts it."
+      "meaning": "A person's verdict on an epic, `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`, on the comment's last line. The fleet-health sensor counts an epic accepted when its newest verdict from a write-verified author accepts it."
     },
     {
       "kind": "active",
@@ -612,7 +612,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "Records a person's acceptance of an epic closure proposal. An epic may close with this waiver when its newest trusted acceptance verdict is absent or accepting."
+      "meaning": "Records a person's acceptance of an epic closure proposal. An epic may close with this waiver when its newest write-verified acceptance verdict is absent or accepting."
     },
     {
       "kind": "active",
