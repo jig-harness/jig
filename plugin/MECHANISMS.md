@@ -1115,7 +1115,16 @@ stops a model. A team that runs passes unattended should know which:
   passes whose hook is not loaded, and commands executed from script files
   inside a pass — reusing the same Git and forge refusal rules while
   allowing test operations only in positively identified scratch
-  repositories, those rooted in the OS temp directory. A push destination
+  repositories: both the common directory the invocation resolves and the
+  effective work tree git would write into (a `--work-tree` pointing at a
+  real checkout makes a scratch `.git` no longer scratch) must live inside
+  the OS temp directory. A git invocation whose *environment* supplies
+  configuration (`GIT_CONFIG_COUNT` with its key/value pairs, a relocated
+  `GIT_CONFIG_GLOBAL`, git's own `GIT_CONFIG_PARAMETERS`) can define an
+  alias no command-string layer sees, so the shim resolves the
+  subcommand's alias under that very environment and refuses any answer —
+  git never expands an alias over one of its own builtins, so a resolved
+  "no alias" proves the invocation safe. A push destination
   is validated for the one `git push` writes to — the first positional,
   also beside `--all` and `--mirror` (they select refs, never remotes),
   resolved through `url.*.pushInsteadOf` / `insteadOf` rewrites exactly as

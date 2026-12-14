@@ -479,14 +479,19 @@ describe("the exempt entry point inside a guarded drive pass", () => {
 
   /**
    * Run start-merge as the driven pass runs it: the guard env the driver
-   * stamped (`--pr` defaults to the driven pull request there), with the
-   * forge answering the base branch and commit the verification binds to.
+   * stamped (`--pr` defaults to the driven pull request there) and the
+   * recorded pass-guard configuration a driver's shim installation writes
+   * (the driven pull request and worktree, recorded at install time), with
+   * the forge answering the base branch and commit the verification binds
+   * to. `identity` replaces parts of the recorded identity, and `env` the
+   * pass's environment (a value of `undefined` unsets it).
    */
   function guardedRun(
     code: number,
     args: GuardedArgs = {},
     forgeBase: string | undefined = undefined,
     env: Record<string, string | undefined> = {},
+    identity: { pr?: string | null; worktree?: string } = {},
   ): Report {
     s.env.JIG_DRIVE_PASS_GUARD = "1";
     s.env.DRIVE_PR_TARGET = "7";
@@ -496,6 +501,19 @@ describe("the exempt entry point inside a guarded drive pass", () => {
       if (value === undefined) delete s.env[key];
       else s.env[key] = value;
     }
+    const shimDir = join(s.home, "shim");
+    mkdirSync(shimDir, { recursive: true });
+    writeFileSync(
+      join(shimDir, "config.json"),
+      `${JSON.stringify({
+        shimDir,
+        drivenCommonDir: join(s.root, ".git"),
+        drivenWorktree: identity.worktree ?? s.root,
+        drivenPr: identity.pr === undefined ? "7" : identity.pr,
+        drivenRemotes: [],
+        tempRoot: s.home,
+      })}\n`,
+    );
     forge({
       retargets: [],
       landings: [],
@@ -524,6 +542,38 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     );
   });
 
+  it("merges the forge-verified commit, not a name a local branch shadows", () => {
+    guardedFixture();
+    // A local branch literally named `origin/main` resolves ahead of the
+    // remote-tracking ref, so `git merge origin/main` would merge it.
+    s.git("branch", "origin/main", "HEAD~1");
+    const shadow = rev("refs/heads/origin/main");
+    expect(shadow).not.toBe(rev("refs/remotes/origin/main"));
+    const feature = rev("HEAD");
+    const r = guardedRun(0, {}, rev("main"));
+    expect(r.outcome).toBe("merged");
+    expect(r.reason).toContain(
+      `merged origin/main at ${rev("main").slice(0, 12)}`,
+    );
+    expect(s.git("log", "-1", "--format=%P").trim()).toBe(
+      `${feature} ${rev("main")}`,
+    );
+    expect(s.git("log", "-1", "--format=%P").trim()).not.toContain(shadow);
+  });
+
+  it("refuses a base head the local ref no longer carries once the forge named it", () => {
+    guardedFixture();
+    const named = rev("main");
+    // Move the remote-tracking ref after the forge named its head: the
+    // verified commit and the local ref disagree, so the merge refuses
+    // rather than merge a head nobody verified.
+    s.git("update-ref", "refs/remotes/origin/main", "HEAD~1");
+    const r = guardedRun(3, {}, named);
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain("is not #7's base branch head");
+    expect(s.git("status", "--porcelain")).toBe("");
+  });
+
   it("refuses a caller-chosen pull request that is not the driven one", () => {
     guardedFixture();
     const r = guardedRun(3, { pr: "8" }, rev("main"));
@@ -534,13 +584,45 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     expect(s.git("status", "--porcelain")).toBe("");
   });
 
-  it("refuses a merge run outside the driven worktree", () => {
+  it("refuses a merge run outside the recorded driven worktree", () => {
     guardedFixture();
-    const r = guardedRun(3, {}, rev("main"), {
-      DRIVE_PR_WORKTREE: join(s.home, "elsewhere"),
-    });
+    const r = guardedRun(
+      3,
+      {},
+      rev("main"),
+      {},
+      { worktree: join(s.home, "elsewhere") },
+    );
     expect(r.outcome).toBe("refused");
     expect(r.reason).toContain("is not the driven one");
+    expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("still merges with the pass's `$DRIVE_PR_*` environment removed", () => {
+    guardedFixture();
+    // The binding comes from the recorded pass-guard configuration, so
+    // removing the pass's rewritable environment variables weakens
+    // nothing: the merge runs exactly as the driver verified.
+    const feature = rev("HEAD");
+    const r = guardedRun(0, {}, rev("main"), {
+      DRIVE_PR_TARGET: undefined,
+      DRIVE_PR_WORKTREE: undefined,
+    });
+    expect(r.outcome).toBe("merged");
+    expect(s.git("log", "-1", "--format=%P").trim()).toBe(
+      `${feature} ${rev("main")}`,
+    );
+  });
+
+  it("refuses when the recorded pass-guard identity cannot be read", () => {
+    guardedFixture();
+    const r = guardedRun(3, {}, rev("main"), {
+      JIG_DRIVE_PASS_SHIM_DIR: join(s.home, "not-installed"),
+    });
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain(
+      "recorded pass-guard identity could not be read",
+    );
     expect(s.git("status", "--porcelain")).toBe("");
   });
 
@@ -572,11 +654,11 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     expect(s.git("status", "--porcelain")).toBe("");
   });
 
-  it("refuses a merge with no driven pull request to bind it to", () => {
+  it("refuses a merge with no driven pull request recorded to bind it to", () => {
     guardedFixture();
-    const r = guardedRun(3, {}, rev("main"), { DRIVE_PR_TARGET: undefined });
+    const r = guardedRun(3, {}, rev("main"), {}, { pr: null });
     expect(r.outcome).toBe("refused");
-    expect(r.reason).toContain("no driven pull request to bind it to");
+    expect(r.reason).toContain("no driven pull request");
     expect(s.git("status", "--porcelain")).toBe("");
   });
 });

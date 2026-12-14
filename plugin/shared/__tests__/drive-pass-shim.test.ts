@@ -127,6 +127,14 @@ describe.skipIf(
     const fakeBin = join(root, "fake-bin");
     const logFile = join(root, "called.log");
     mkdirSync(fakeBin, { recursive: true });
+    // A configuration file an environment variable can point git at, so a
+    // configuration-carrying invocation can define its alias outside argv.
+    const aliasConfigFile = join(root, "gitconfig-alias");
+    writeFileSync(
+      aliasConfigFile,
+      ["[alias]", "\tp = push", ""].join("\n"),
+      "utf8",
+    );
     for (const tool of ["gh", "glab", "hub"]) {
       writeExecutable(
         join(fakeBin, tool),
@@ -210,6 +218,19 @@ describe.skipIf(
       "git -c ALIAS.P=push p origin main",
       "git config Alias.P push",
       "hub -cAlias.p=push p origin main",
+      // The environment itself can supply the alias configuration: the
+      // invocation's argv names no push and carries no `alias.*`, so the
+      // shim routes any configuration-carrying git-like call to the guard,
+      // which resolves the subcommand under that very configuration and
+      // refuses an alias answer the same way the argv spellings are
+      // refused. Section names fold, so `Alias.p` is the same definition;
+      // a relocated configuration file and git's internal parameters
+      // encoding define the alias just as well.
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin main",
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=Alias.p GIT_CONFIG_VALUE_0=push git p origin main",
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push hub p origin main",
+      `GIT_CONFIG_GLOBAL='${join(root, "gitconfig-alias")}' git p origin main`,
+      "GIT_CONFIG_PARAMETERS='-c alias.p=push' git p origin main",
     ]) {
       const blocked = runSh(cmd);
       expectSpawnExit(blocked, 2, cmd);
@@ -218,6 +239,17 @@ describe.skipIf(
 
     // Safe git and forge reads still run and reach the real tools.
     expectSpawnExit(runSh("git status --short"), 0, "git status");
+    // A configuration-carrying invocation of a real git builtin still
+    // runs: the guard resolves the alias lookup under that configuration
+    // and, finding none for a builtin git never expands an alias over,
+    // proves the call safe — the override alone never refuses it.
+    expectSpawnExit(
+      runSh(
+        "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=Test git status --short",
+      ),
+      0,
+      "git status with a benign env config",
+    );
     const ghView = runSh("gh pr view 42");
     expectSpawnExit(ghView, 0, "gh pr view");
     expect(ghView.stdout.trim()).toBe("ok:gh");
@@ -464,6 +496,49 @@ describe.skipIf(
       runSh("git pull -q origin main", scratchRepo.tree),
       0,
       "scratch pull",
+    );
+
+    // A scratch common directory with the effective work tree pointed
+    // elsewhere is not an isolated scratch merge: git writes the merge
+    // into the work tree it is given, so the invocation is refused like
+    // the direct merge into that checkout it is. The same invocation
+    // inside the temp root still merges.
+    const worktreeOverride = runSh(
+      `git --git-dir='${scratchRepo.tree}/.git' --work-tree='${driven.tree}' merge side`,
+      scratchRepo.tree,
+    );
+    expectSpawnExit(worktreeOverride, 2, "scratch common dir, driven worktree");
+    expect(worktreeOverride.stderr).toContain("refusing direct git merge");
+    expectSpawnExit(
+      runSh(
+        `git --git-dir='${scratchRepo.tree}/.git' merge --no-edit side`,
+        scratchRepo.tree,
+      ),
+      0,
+      "scratch common dir and scratch worktree",
+    );
+
+    // `-C` is not in the prefix arguments the guard probes with: it moves
+    // the invocation before any other option, so the guard must probe in the
+    // directory it names. A merge and a push run from a scratch working
+    // directory into the driven checkout are refused, and the same merge in
+    // the temp root still runs.
+    const chdirOverride = runSh(
+      `git -C '${driven.tree}' --git-dir='${scratchRepo.tree}/.git' merge side`,
+      scratchRepo.tree,
+    );
+    expectSpawnExit(chdirOverride, 2, "scratch cwd, driven -C merge");
+    expect(chdirOverride.stderr).toContain("refusing direct git merge");
+    const chdirPush = runSh(
+      `git -C '${driven.tree}' push origin HEAD`,
+      scratchRepo.tree,
+    );
+    expectSpawnExit(chdirPush, 2, "scratch cwd, driven -C push");
+    expect(chdirPush.stderr).toContain("refusing direct git push");
+    expectSpawnExit(
+      runSh(`git -C '${scratchRepo.tree}' merge --no-edit side`, driven.tree),
+      0,
+      "driven cwd, scratch -C merge",
     );
 
     // The driven repo's own pull is refused: it would merge the base

@@ -39,7 +39,7 @@ import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PASS_GUARD_ENV, refusalForArgv } from "./drive-pass-guard.ts";
 import { swallow } from "./errors.ts";
-import { gitIdentityEnv } from "./git-env.ts";
+import { gitAliasCapableConfigEnv, gitIdentityEnv } from "./git-env.ts";
 import { isRecord } from "./guards.ts";
 
 /** Environment variable naming the active pass's shim directory. */
@@ -49,12 +49,16 @@ const GUARDED_TOOLS = [
   {
     name: "git",
     trigger: gitAliasTrigger(),
+    /** Whether an environment-carried git configuration can expand its
+     * subcommand into an alias (`git`, and `hub` forwarding to git). */
+    envConfigExpandsSubcommand: true,
   },
-  { name: "gh", trigger: "merge|api" },
-  { name: "glab", trigger: "merge" },
+  { name: "gh", trigger: "merge|api", envConfigExpandsSubcommand: false },
+  { name: "glab", trigger: "merge", envConfigExpandsSubcommand: false },
   {
     name: "hub",
     trigger: gitAliasTrigger(),
+    envConfigExpandsSubcommand: true,
   },
 ] as const;
 
@@ -78,10 +82,17 @@ function gitAliasTrigger(): string {
 
 type GuardedTool = (typeof GUARDED_TOOLS)[number]["name"];
 
-interface ShimConfig {
+export interface ShimConfig {
   shimDir: string;
   drivenCommonDir: string | null;
   drivenWorktree: string | null;
+  /**
+   * The pull request the driver drives, as the driver's own environment
+   * names it at install time (`$DRIVE_PR_TARGET`): recorded identity for
+   * the exempt entries to bind to, rather than a value the pass can
+   * rewrite. Null when the install-time environment named none.
+   */
+  drivenPr: string | null;
   drivenRemotes: string[];
   /**
    * The OS temporary directory as the install-time process resolves it: the
@@ -258,7 +269,7 @@ function runGitProbe(
   args: string[],
   cwd: string,
   env: Record<string, string | undefined>,
-): { ok: boolean; stdout: string } {
+): { ok: boolean; code: number | null; stdout: string } {
   const result = Bun.spawnSync([realGit, ...args], {
     cwd,
     env,
@@ -268,6 +279,7 @@ function runGitProbe(
   });
   return {
     ok: result.exitCode === 0,
+    code: result.exitCode,
     stdout: result.stdout.toString("utf8"),
   };
 }
@@ -296,9 +308,18 @@ function readDrivenRepoInfo(
   realGit: string | null,
   worktree: string,
   env: Record<string, string | undefined>,
-): Pick<ShimConfig, "drivenCommonDir" | "drivenWorktree" | "drivenRemotes"> {
+): Pick<
+  ShimConfig,
+  "drivenCommonDir" | "drivenWorktree" | "drivenPr" | "drivenRemotes"
+> {
+  const drivenPr = env.DRIVE_PR_TARGET ?? "";
   if (realGit === null) {
-    return { drivenCommonDir: null, drivenWorktree: null, drivenRemotes: [] };
+    return {
+      drivenCommonDir: null,
+      drivenWorktree: null,
+      drivenPr: drivenPr === "" ? null : drivenPr,
+      drivenRemotes: [],
+    };
   }
   const clean = gitIdentityEnv(env);
   const common = runGitProbe(
@@ -308,16 +329,31 @@ function readDrivenRepoInfo(
     clean,
   );
   if (!common.ok) {
-    return { drivenCommonDir: null, drivenWorktree: null, drivenRemotes: [] };
+    return {
+      drivenCommonDir: null,
+      drivenWorktree: null,
+      drivenPr: drivenPr === "" ? null : drivenPr,
+      drivenRemotes: [],
+    };
   }
   const rawCommon = common.stdout.trim();
   if (rawCommon === "") {
-    return { drivenCommonDir: null, drivenWorktree: null, drivenRemotes: [] };
+    return {
+      drivenCommonDir: null,
+      drivenWorktree: null,
+      drivenPr: drivenPr === "" ? null : drivenPr,
+      drivenRemotes: [],
+    };
   }
   const drivenCommonDir = safeRealpath(resolve(worktree, rawCommon));
   const drivenWorktree = safeRealpath(worktree);
   const drivenRemotes = collectRemoteTargets(realGit, [], worktree, clean);
-  return { drivenCommonDir, drivenWorktree, drivenRemotes };
+  return {
+    drivenCommonDir,
+    drivenWorktree,
+    drivenPr: drivenPr === "" ? null : drivenPr,
+    drivenRemotes,
+  };
 }
 
 function nonEmptyLines(text: string): string[] {
@@ -354,6 +390,7 @@ function collectRemoteTargets(
 function posixShimScript(
   tool: GuardedTool,
   trigger: string,
+  envConfigExpandsSubcommand: boolean,
   bunPath: string,
   bunfigPath: string,
   shimScript: string,
@@ -374,6 +411,17 @@ function posixShimScript(
     `    ${trigger}) guard=1; break ;;`,
     "  esac",
     "done",
+    ...(envConfigExpandsSubcommand
+      ? [
+          "# A configuration source or content the environment itself supplies",
+          "# can expand an ordinary-looking subcommand into a git alias, so the",
+          "# module must inspect the invocation; argv alone cannot tell.",
+          'case "${GIT_CONFIG_COUNT:-}${GIT_CONFIG_PARAMETERS:-}${GIT_CONFIG:-}${GIT_CONFIG_GLOBAL:-}${GIT_CONFIG_SYSTEM:-}" in',
+          '  "") ;;',
+          "  *) guard=1 ;;",
+          "esac",
+        ]
+      : []),
     'if [ "$guard" = "1" ]; then',
     `  exec ${qBun} --no-env-file ${qConfig} ${qShim} ${qCfgFile} ${tool} "$@"`,
     "fi",
@@ -430,7 +478,7 @@ function writeShimDirectory(
     };
     writeFileSync(configPath, `${JSON.stringify(config)}\n`, "utf8");
 
-    for (const { name, trigger } of GUARDED_TOOLS) {
+    for (const { name, trigger, envConfigExpandsSubcommand } of GUARDED_TOOLS) {
       if (findRealBinary(name, baseEnv, existingShimDir) === null) continue;
       const target = join(shimDir, name);
       writeFileSync(
@@ -438,6 +486,7 @@ function writeShimDirectory(
         posixShimScript(
           name,
           trigger,
+          envConfigExpandsSubcommand,
           bunPath,
           bunfigPath,
           shimEntrypoint,
@@ -863,6 +912,27 @@ function resolveTargetCommonDir(
 }
 
 /**
+ * The working tree the invocation would write into, resolved under the
+ * invocation's own prefix arguments, working directory and environment —
+ * `--work-tree`, `GIT_WORK_TREE` and `core.worktree` all shape the answer,
+ * so only git's own resolution establishes where the merge lands. Null when
+ * git cannot name one (a bare repository, or an unreadable probe).
+ */
+function resolveTargetWorktree(
+  realGit: string,
+  prefixArgs: string[],
+): string | null {
+  const toplevel = runGitProbe(
+    realGit,
+    [...prefixArgs, "rev-parse", "--show-toplevel"],
+    process.cwd(),
+    process.env,
+  );
+  if (!toplevel.ok) return null;
+  return safeRealpath(toplevel.stdout.trim());
+}
+
+/**
  * Permit `git merge` and local-only `git push` inside a positively
  * identified scratch repository (such as a unit test's temporary repo,
  * rooted inside the OS temp directory) that is neither the driven
@@ -891,7 +961,20 @@ function isIsolatedScratchGitOp(
   // temp directory is, so a pass cannot merge into or pull from some other
   // real checkout by pointing git at it.
   if (!isWithinTempRoot(targetCommonDir, config)) return false;
-  if (subcommand === "merge" || subcommand === "pull") return true;
+  if (subcommand === "merge" || subcommand === "pull") {
+    // The common directory is not where a merge writes: the invocation's
+    // effective working tree is. A scratch common directory with a
+    // `--work-tree` outside the temp root — or a bare repository, whose
+    // worktree probe cannot resolve — gets no exception, whatever the
+    // common directory says.
+    const targetWorktree = resolveTargetWorktree(realGit, prefixArgs);
+    return (
+      targetWorktree !== null &&
+      isWithinTempRoot(targetWorktree, config) &&
+      (config.drivenWorktree === null ||
+        !isSameOrNested(targetWorktree, config.drivenWorktree))
+    );
+  }
   if (subcommand !== "push") return false;
   const urls = resolvePushUrls(realGit, prefixArgs, subArgs);
   return (
@@ -910,6 +993,7 @@ function readConfig(path: string): ShimConfig | null {
         typeof parsed.drivenCommonDir !== "string") ||
       (parsed.drivenWorktree !== null &&
         typeof parsed.drivenWorktree !== "string") ||
+      (parsed.drivenPr !== null && typeof parsed.drivenPr !== "string") ||
       !Array.isArray(parsed.drivenRemotes) ||
       !parsed.drivenRemotes.every((item) => typeof item === "string") ||
       (parsed.tempRoot !== null && typeof parsed.tempRoot !== "string")
@@ -920,6 +1004,7 @@ function readConfig(path: string): ShimConfig | null {
       shimDir: parsed.shimDir,
       drivenCommonDir: parsed.drivenCommonDir,
       drivenWorktree: parsed.drivenWorktree,
+      drivenPr: parsed.drivenPr,
       drivenRemotes: parsed.drivenRemotes,
       tempRoot: parsed.tempRoot,
     };
@@ -927,6 +1012,21 @@ function readConfig(path: string): ShimConfig | null {
     swallow(error, "the pass-guard shim configuration could not be parsed");
     return null;
   }
+}
+
+/**
+ * The configuration a pass-guard shim installation recorded: what the
+ * install-time — driver-side — process resolved about the repository it
+ * drives (worktree, common dir, remotes), the pull request the driver's own
+ * environment named, and the temp root then in effect. The exempt entries a
+ * pass may invoke (`start-merge.ts`) re-read this recorded identity instead
+ * of trusting the pass's rewritable environment: a value only the
+ * installation could write is the binding, and an unreadable configuration
+ * is a refusal, never a weaker check. Null when the directory's
+ * configuration cannot be read.
+ */
+export function readPassGuardShimConfig(shimDir: string): ShimConfig | null {
+  return readConfig(join(shimDir, "config.json"));
 }
 
 /**
@@ -965,6 +1065,37 @@ function forwardToReal(realBinary: string, args: string[]): number {
   return 1;
 }
 
+/**
+ * Why a git-like invocation whose environment supplies configuration is
+ * refused: its subcommand may be an alias that very configuration defines
+ * — `GIT_CONFIG_COUNT` with an `alias.*` pair is enough to expand an
+ * ordinary-looking word into a push — so the guard resolves the word under
+ * the invocation's own configuration and refuses any answer at all, the
+ * same rule an inline `-c alias.*` spelling already gets. Git never expands
+ * an alias over one of its own built-in commands, so a probe that resolves
+ * to nothing proves the invocation safe, and a probe that cannot run at all
+ * proves nothing.
+ */
+function envDefinedAliasRefusal(
+  realGit: string,
+  args: string[],
+): string | null {
+  if (!gitAliasCapableConfigEnv(process.env)) return null;
+  const { prefixArgs, subcommand } = parseGitCommand(args);
+  if (subcommand === "" || subcommand.startsWith("-")) return null;
+  const probe = runGitProbe(
+    realGit,
+    [...prefixArgs, "config", "--get", `alias.${subcommand}`],
+    process.cwd(),
+    process.env,
+  );
+  if (probe.code === 1) return null; // no such alias: a builtin git never expands over
+  if (probe.code !== 0) {
+    return "drive pass guard: refusing a git command whose configuration the environment overrides and the guard could not inspect; run the literal subcommand with the default configuration files";
+  }
+  return `drive pass guard: refusing a git alias the invocation's own environment defines (alias.${subcommand}); run the literal subcommand instead`;
+}
+
 function runShimMain(argv: string[]): number {
   const [configPath = "", tool = "", ...args] = argv;
   const config = configPath === "" ? null : readConfig(configPath);
@@ -986,6 +1117,13 @@ function runShimMain(argv: string[]): number {
     }
     process.stderr.write(`${refusal}\n`);
     return 2;
+  }
+  if (tool === "git" || tool === "hub") {
+    const aliasRefusal = envDefinedAliasRefusal(realBinary, args);
+    if (aliasRefusal !== null) {
+      process.stderr.write(`${aliasRefusal}\n`);
+      return 2;
+    }
   }
   return forwardToReal(realBinary, args);
 }
