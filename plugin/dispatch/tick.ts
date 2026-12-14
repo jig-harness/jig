@@ -263,8 +263,9 @@ async function startTick(
     repos: [],
   };
   const hub = await beginHubTick(machine);
+  const medium = machine?.sharedRecords;
   // An enrolled tick reads refs and files through its checkouts' clones.
-  const reads = tickReads(runtime, options.poolSize, bound, hub !== undefined);
+  const reads = tickReads(runtime, options.poolSize, bound, !!hub, medium);
   const hubStatus = hub?.status();
   if (hubStatus !== undefined) receipt.hub = hubStatus;
   const context: TickContext = {

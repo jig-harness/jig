@@ -8,15 +8,17 @@
  * listings (`tick-comments.ts`); the stages' reads before a launch go to the
  * forge, and every write drops its pull request's listing.
  */
+import { Defect } from "../../shared/errors.ts";
 import {
   current,
   open as openClaim,
   type SharedClaim,
+  type SharedMedium,
   type SharedOp,
   type SharedRecords,
   unreadable,
 } from "../../shared/records/shared.ts";
-import { forgeShared } from "../../shared/records/shared-forge.ts";
+import { openSharedRecords } from "../../shared/records/shared-factory.ts";
 import { settleNoCauseStops } from "./no-cause-stops.ts";
 import { withToolFailureRearm } from "./drive-report-need.ts";
 import { settleFailedRearms, withRearmHeads } from "./failed-rearms.ts";
@@ -84,19 +86,24 @@ export function openShared(
   slug: string,
   owner: boolean,
   comments: TickComments,
+  medium: SharedMedium = "forge",
 ): TickShared {
   const ops: SharedOp[] = [];
   const note = (op: SharedOp) => ops.push(op);
   let ctx: SharedContext | null = null;
   let reader: SharedRecords | null = null;
   const context = (login: string | null): SharedContext => {
-    ctx ??= {
-      records: forgettingWrites(forgeShared({ login, record: note }), comments),
-      slug,
-      host: hostOf(),
-      owner,
-      login,
-    };
+    if (ctx === null) {
+      const opened = openSharedRecords(medium, { login, record: note });
+      if (!opened.ok) throw new Defect(opened.failure.reason);
+      ctx = {
+        records: forgettingWrites(opened.value, comments),
+        slug,
+        host: hostOf(),
+        owner,
+        login,
+      };
+    }
     return ctx;
   };
   const records = (login: string | null): SharedRecords => {

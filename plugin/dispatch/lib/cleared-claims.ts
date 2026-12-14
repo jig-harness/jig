@@ -37,7 +37,10 @@ import {
   type SharedStage,
   unreadable,
 } from "../../shared/records/shared.ts";
-import { forgeShared } from "../../shared/records/shared-forge.ts";
+import {
+  openConfiguredSharedRecords,
+  resolveConfiguredSharedMedium,
+} from "./shared-records-config.ts";
 import { readLogin } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { stateRoot } from "../receipts.ts";
 import {
@@ -74,6 +77,7 @@ export interface ClearedClaims {
 export interface ClearedForge {
   records?: SharedRecords;
   host?: string;
+  medium?: unknown;
 }
 
 /** What the settle needs of a cleared launch: its record, or its row's columns when the record does not read. */
@@ -196,7 +200,7 @@ export async function settleClearedClaims(
     released: [],
     unsettled: [],
   };
-  const records = forge.records ?? (await forgeRecords(done));
+  const records = forge.records ?? (await forgeRecords(done, forge.medium));
   if (records === null) return done;
   const s: Settle = {
     records,
@@ -250,10 +254,18 @@ function nameUnreadable(done: ClearedClaims, claims: SharedClaim[]): void {
   }
 }
 
-/** The shared records on the forge, as the login gh acts as; `null`, named in `unsettled`, when the login does not read. */
+/** The shared records for the configured medium, as the login gh acts as; `null`, named in `unsettled`, when the login or medium does not resolve. */
 async function forgeRecords(
   done: ClearedClaims,
+  medium?: unknown,
 ): Promise<SharedRecords | null> {
+  const chosen = resolveConfiguredSharedMedium(medium);
+  if (!chosen.ok) {
+    done.unsettled.push(
+      `PR #${done.pr}: the shared records could not be opened: ${chosen.failure.reason}`,
+    );
+    return null;
+  }
   const login = await readLogin(CLEAR_CALL_SEC);
   if (!login.ok) {
     done.unsettled.push(
@@ -261,7 +273,17 @@ async function forgeRecords(
     );
     return null;
   }
-  return forgeShared({ login: login.value, timeoutSec: CLEAR_CALL_SEC });
+  const opened = openConfiguredSharedRecords(
+    { login: login.value, timeoutSec: CLEAR_CALL_SEC },
+    chosen.value,
+  );
+  if (!opened.ok) {
+    done.unsettled.push(
+      `PR #${done.pr}: the shared records could not be opened: ${opened.failure.reason}`,
+    );
+    return null;
+  }
+  return opened.value;
 }
 
 /** A follow-up's own marker the listing does not show (it can lag a marker just posted); `null` otherwise. */

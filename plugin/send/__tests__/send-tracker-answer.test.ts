@@ -149,6 +149,7 @@ function context(): AskContext {
     checkout: null,
     dispatches: false,
     labelPrefix: null,
+    sharedMedium: ok("forge"),
   };
 }
 
