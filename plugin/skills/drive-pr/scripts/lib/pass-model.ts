@@ -80,6 +80,7 @@ import {
   passVendor,
   PROVIDER_IDENTITY,
   PROVIDER_IDENTITY_VARIABLE,
+  PROVIDER_MODEL_VARIABLE,
 } from "./identity.ts";
 import {
   DEFAULT_PASS_MODEL,
@@ -357,7 +358,8 @@ export function passCommandNamesModel(argv: readonly string[]): boolean {
  * provider account's pinned `--model` (see the module header).
  * `commandNamesModel` says whether the pass command as given to `drive.ts`
  * named one: only a dispatcher's pin counts, not the model the driver's own
- * default adds to a command that named none.
+ * default adds to a command that named none. A declared context window can
+ * keep that pin only when the dispatcher also declared the matching model.
  */
 export function ciRepairPassModel(
   argv: string[],
@@ -393,6 +395,14 @@ export function ciRepairPassModel(
     provider !== undefined &&
     harness.parseProviderModel === undefined
   ) {
+    const declared = process.env[PROVIDER_MODEL_VARIABLE];
+    if (
+      process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
+      declared !== own.value
+    )
+      throw new RoutingError(
+        `the pass command's model cannot be kept with a declared context window unless ${PROVIDER_MODEL_VARIABLE} names the same model`,
+      );
     console.error(
       `  CI repair pass model: ${own.value} (the pass command's own model, kept on a provider account).`,
     );

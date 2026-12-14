@@ -304,12 +304,14 @@ describe("a launch's environment", () => {
       PATH: "/usr/bin",
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: "999999",
       claude_code_disable_1m_context: "1",
+      JIG_PROVIDER_MODEL: "ambient/model",
     };
 
     const sub = passEnvironment(ambient, SUBSCRIPTION, []);
     expect(sub.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
     expect(sub.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBeUndefined();
     expect(sub.claude_code_disable_1m_context).toBeUndefined();
+    expect(sub.JIG_PROVIDER_MODEL).toBeUndefined();
 
     const defaultLaunch = providerLaunchOf(PROVIDER);
     if (defaultLaunch === undefined) throw new Error("no provider launch");
@@ -322,6 +324,7 @@ describe("a launch's environment", () => {
     );
     expect(unconfigured.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
     expect(unconfigured.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBeUndefined();
+    expect(unconfigured.JIG_PROVIDER_MODEL).toBeUndefined();
 
     const baseProvider = PROVIDER.provider;
     if (baseProvider === undefined) throw new Error("no provider fixture");
@@ -344,6 +347,7 @@ describe("a launch's environment", () => {
     );
     expect(windowed.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("200000");
     expect(windowed.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBeUndefined();
+    expect(windowed.JIG_PROVIDER_MODEL).toBe("gateway/custom-model");
 
     const oneMSuffixAccount: Account = {
       ...PROVIDER,

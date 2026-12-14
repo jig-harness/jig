@@ -81,6 +81,9 @@ export type AccountVendor = HarnessName;
  */
 export const PROVIDER_IDENTITY_VARIABLE = "JIG_PROVIDER_IDENTITY";
 
+/** The provider account model the dispatcher pinned onto this launch's pass command. */
+export const PROVIDER_MODEL_VARIABLE = "JIG_PROVIDER_MODEL";
+
 /** A provider account's identity, as `PROVIDER_IDENTITY_VARIABLE` carries it. */
 export const PROVIDER_IDENTITY = /^provider:[a-z][a-z0-9-]*:[0-9a-f]{12}$/;
 

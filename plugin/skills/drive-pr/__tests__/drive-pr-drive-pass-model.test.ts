@@ -64,6 +64,7 @@ function subscriptionEnv(): Record<string, string> {
     if (
       value !== undefined &&
       key !== "JIG_PROVIDER_IDENTITY" &&
+      key !== "JIG_PROVIDER_MODEL" &&
       key !== "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
     )
       env[key] = value;
@@ -177,6 +178,7 @@ describe("the CI repair pass model", () => {
     const out = probeChild(
       {
         JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+        JIG_PROVIDER_MODEL: "deepseek/deepseek-v4.1-flash",
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
       },
       `
@@ -189,6 +191,36 @@ describe("the CI repair pass model", () => {
       `,
     );
     expect(out).toEqual({ declared: pinned, plain: pinned });
+  });
+
+  it("refuses an unproven model on a provider context-window launch", () => {
+    const argv = [
+      "claude",
+      "--model",
+      "gateway/other-model",
+      ...CLAUDE_PASS.slice(1),
+    ];
+    const out = probeChild(
+      {
+        JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+        JIG_PROVIDER_MODEL: "gateway/declared-model",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
+      },
+      `
+        const argv = ${JSON.stringify(argv)};
+        const overlay = () => (${JSON.stringify(ROLE)});
+        let message = null;
+        try {
+          ciRepairPassModel(argv, overlay, "rearm");
+        } catch (error) {
+          message = String(error instanceof Error ? error.message : error);
+        }
+        process.stdout.write(JSON.stringify({ message }));
+      `,
+    );
+    expect(String(out.message)).toContain(
+      "JIG_PROVIDER_MODEL names the same model",
+    );
   });
 
   it("keeps the model the dispatcher pins across the review and CI-repair passes", () => {
@@ -508,6 +540,7 @@ describe("the CI-repair model the driver dispatches, from a red-CI fixture", () 
             DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
             DRIVE_PR_CI_REPAIR_ROUNDS: "1",
             JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+            JIG_PROVIDER_MODEL: "deepseek/deepseek-v4.1-flash",
             CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
             CLAUDE_ARGV_LOG: stub.log,
             RED_FIXTURE: failing.dir,
