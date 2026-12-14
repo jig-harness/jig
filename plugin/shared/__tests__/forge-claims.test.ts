@@ -284,6 +284,45 @@ return { self: trusted(r), anonymous: trusted(anon) };`,
     expect(out).toEqual({ self: [50], anonymous: [] });
   });
 
+  it("lists an app bot's claim with its authority unverified rather than failing the read", async () => {
+    const forge = fakeForge(
+      [forgeComment(50, claimText("clone-c", 3), "drive-app[bot]", "NONE")],
+      { login: "drive-bot" },
+    );
+    const out = await probe(
+      forge,
+      `const other = await m.list(pr, l.TAKEOVER_CLAIM, "drive-bot");
+const app = await m.list(pr, l.TAKEOVER_CLAIM, "drive-app[bot]");
+const readable = (r) => r.ok ? r.value.map((c) => ({ id: c.id, trusted: c.trusted, unverified: c.authorityUnverified === true })) : r.failure;
+return { other: readable(other), app: readable(app) };`,
+    );
+    expect(out).toEqual({
+      other: [{ id: 50, trusted: false, unverified: true }],
+      app: [{ id: 50, trusted: true, unverified: false }],
+    });
+  });
+
+  it("fails the read on a claim from an author whose permission could not be read", async () => {
+    const forge = fakeForge(
+      [forgeComment(50, claimText("clone-c", 3), "other-bot")],
+      { login: "drive-bot" },
+    );
+    writeFileSync(
+      join(forge.dir, "permissions.json"),
+      JSON.stringify({ "other-bot": null }),
+    );
+    const out = await probe(
+      forge,
+      `const r = await m.list(pr, l.TAKEOVER_CLAIM, "drive-bot");
+return r.ok ? { read: "ok" } : { code: r.failure.code, reason: r.failure.reason };`,
+    );
+    expect(out).toEqual({
+      code: "unreadable",
+      reason:
+        "a relevant claim author's repository permission could not be verified",
+    });
+  });
+
   it("lets a claim made past the lapse window replace a winner whose owner never acted", async () => {
     const forge = fakeForge(
       [

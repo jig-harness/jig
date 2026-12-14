@@ -70,7 +70,13 @@ gives the envelope and the marker form; each claim's own fields are below.
 A claim counts only from a trusted author: the reader's own forge login, or
 an author GitHub verifies has write access to the repository. A driver reads an announcement by that association alone,
 whatever login posted it, so two drivers signed in as different accounts
-still see each other's. Of the trusted claims on one key and generation, the
+still see each other's. A comment whose author the read cannot settle fails
+the whole read closed, since ignoring it could let a competing claim win
+while its authority is unknown. A GitHub App bot is the exception: its
+permission cannot be read by any credential other than its own, so its
+claim counts for no other reader and stays in the listing with its
+authority unverified, never failing the read that no other credential
+could ever settle. Of the trusted claims on one key and generation, the
 earliest comment wins:
 
 - **Takeover**: the key is `takeover:<generation>`, the ledger generation the
