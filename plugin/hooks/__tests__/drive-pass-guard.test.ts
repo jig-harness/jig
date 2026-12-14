@@ -3,6 +3,7 @@ import {
   commandFromPayload,
   PASS_GUARD_ENV,
   refusalFor,
+  refusalForArgv,
   refusalFromPayload,
 } from "../../shared/drive-pass-guard.ts";
 import { PASS_GUARD_ENV as HOOK_PASS_GUARD_ENV } from "../turn-budget-guard.ts";
@@ -475,4 +476,74 @@ test.each([
 
 test("the flag is the one the turn-budget guard reads", () => {
   expect(PASS_GUARD_ENV).toBe(HOOK_PASS_GUARD_ENV);
+});
+
+test.each([
+  ["null", null],
+  ["array", []],
+  ["string", "git status"],
+  ["number", 42],
+  ["boolean", true],
+])(
+  "a non-object JSON hook payload is refused inside a drive pass (%s)",
+  (_label, payload) => {
+    expect(refusalFromPayload(payload, pass)).toContain(
+      "refusing an unreadable hook payload",
+    );
+    expect(refusalFromPayload(payload, {})).toBeNull();
+  },
+);
+
+test("refusalForArgv enforces the same git and forge rules on direct invocations", () => {
+  expect(refusalForArgv(["git", "push", "origin", "HEAD"], pass)).toContain(
+    "refusing direct git push",
+  );
+  expect(
+    refusalForArgv(["git", "-C", "/tmp/tree", "push", "origin", "HEAD"], pass),
+  ).toContain("refusing direct git push");
+  expect(refusalForArgv(["git", "merge", "main"], pass)).toContain(
+    "refusing direct git merge",
+  );
+  expect(refusalForArgv(["git", "merge", "--abort"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "merge", "--quit"], pass)).toBeNull();
+  expect(refusalForArgv(["gh", "pr", "merge", "42"], pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(refusalForArgv(["glab", "mr", "merge", "42"], pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(refusalForArgv(["hub", "pr", "merge", "42"], pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(
+    refusalForArgv(
+      ["gh", "api", "repos/example/project/pulls/42/merge", "-X", "PUT"],
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(["gh", "api", "repos/example/project/pulls/42/merge"], pass),
+  ).toBeNull();
+  expect(
+    refusalForArgv(
+      [
+        "gh",
+        "api",
+        "graphql",
+        "-f",
+        'query=mutation { mergePullRequest(input:{pullRequestId:"x"}) { pullRequest { merged } } }',
+      ],
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(["gh", "api", "graphql", "--input", "/tmp/q.json"], pass),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(
+      ["gh", "api", "graphql", "-f", "query=query { viewer { login } }"],
+      pass,
+    ),
+  ).toBeNull();
+  expect(refusalForArgv(["git", "push", "origin", "HEAD"], {})).toBeNull();
 });

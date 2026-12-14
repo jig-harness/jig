@@ -30,6 +30,7 @@ import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { readRemoteName } from "../../../shared/consumer.ts";
+import { withoutPassGuardShim } from "../../../shared/drive-pass-shim.ts";
 import { resolvePr } from "../../drive-pr/scripts/lib/proc.ts";
 import {
   askForge,
@@ -203,7 +204,7 @@ function gitMerge(
     root,
     ["-c", "merge.conflictStyle=zdiff3", "merge", "--no-edit", ref],
     undefined,
-    { ...process.env, GIT_MERGE_AUTOEDIT: "no" },
+    withoutPassGuardShim({ ...process.env, GIT_MERGE_AUTOEDIT: "no" }),
     MERGE_TIMEOUT_MS,
   );
   const fields = { head, theirs, detection, earlierBase: landing };

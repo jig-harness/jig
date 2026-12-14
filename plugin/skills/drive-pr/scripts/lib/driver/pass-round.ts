@@ -22,6 +22,7 @@ import {
   type PermissionRequestScanner,
 } from "../../../../../shared/agent-harness/index.ts";
 import { driverReportPath } from "../../../../../shared/driver-report.ts";
+import { installPassGuardShims } from "../../../../../shared/drive-pass-shim.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 import { launchOf } from "../../../../../shared/launched-session.ts";
 import { currentIso } from "../../../../../shared/time.ts";
@@ -263,24 +264,33 @@ export async function runRoundPass(
   );
   // The prompt states the deadline this spawn runs under, after the cap's cut.
   const passArgv = withPassDeadline(prepared.argv, options.timeoutSec);
-  const result = await runObservedPass(passArgv, {
-    ...options,
-    ...(prepared.env === undefined ? {} : { env: prepared.env }),
-    stdout: "inherit",
-    stderr: "inherit",
-    detached: true,
-    ...output.options,
-    onSpawn: (handle) => {
-      driverRuntime.incompletePasses += 1;
-      startedAt = currentIso();
-      driverRuntime.activePass = handle;
-      driverRuntime.passRound = round;
-      driverRuntime.passStartedAt = startedAt;
-      driverRuntime.quotaScanTruncated = [];
-      if (session !== null) keep(session);
-      options.onSpawn?.(handle);
-    },
-  });
+  const guardShims = installPassGuardShims(
+    prepared.env ?? options.env ?? process.env,
+    options.cwd ?? process.cwd(),
+  );
+  let result: RunResult;
+  try {
+    result = await runObservedPass(passArgv, {
+      ...options,
+      env: guardShims.env,
+      stdout: "inherit",
+      stderr: "inherit",
+      detached: true,
+      ...output.options,
+      onSpawn: (handle) => {
+        driverRuntime.incompletePasses += 1;
+        startedAt = currentIso();
+        driverRuntime.activePass = handle;
+        driverRuntime.passRound = round;
+        driverRuntime.passStartedAt = startedAt;
+        driverRuntime.quotaScanTruncated = [];
+        if (session !== null) keep(session);
+        options.onSpawn?.(handle);
+      },
+    });
+  } finally {
+    guardShims.cleanup();
+  }
   if (
     startedAt !== null &&
     result.code === 0 &&

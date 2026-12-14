@@ -447,7 +447,7 @@ describe("drive.ts loop control", () => {
         red.stateDir,
         [
           ...driveWithDiagnosis,
-          ...diagnosisPass(`git merge --ff-only "$FIXED_HEAD"
+          ...diagnosisPass(`git reset --hard "$FIXED_HEAD"
           for name in pr-view check-runs issue-comments; do
             cp "$FIXED_EVIDENCE/$name.json" "$DRIVE_PR_FIXTURES/$name.json"
           done

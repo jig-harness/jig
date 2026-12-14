@@ -68,6 +68,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRemoteName } from "../../../shared/consumer.ts";
+import { withoutPassGuardShim } from "../../../shared/drive-pass-shim.ts";
 import { fail, isDigits, isGitSha, runMain, sleep } from "./lib/cli.ts";
 import { ghCall, git, readTimeoutEnv, resolvePr } from "./lib/proc.ts";
 import { repoOfUrl } from "./lib/repo-url.ts";
@@ -660,19 +661,21 @@ async function main(): Promise<number> {
         // dry run pushes nothing, so it arms nothing — and must also strip
         // any arming the CALLER's own environment already carries, or the
         // lefthook entry would treat the rehearsal as armed.
-        env: dryRun
-          ? withoutHoldRecheckEnv(process.env)
-          : holdRecheckDir === null
-            ? process.env
-            : {
-                ...process.env,
-                DRIVE_PR_HOLD_RECHECK_PR: pr,
-                DRIVE_PR_MAILBOX_DIR: holdRecheckDir,
-                ...(holdAbortFile === null
-                  ? {}
-                  : { DRIVE_PR_HOLD_RECHECK_ABORT_FILE: holdAbortFile }),
-                DRIVE_PR_HOLD_RECHECK_NONCE: holdNonce,
-              },
+        env: withoutPassGuardShim(
+          dryRun
+            ? withoutHoldRecheckEnv(process.env)
+            : holdRecheckDir === null
+              ? process.env
+              : {
+                  ...process.env,
+                  DRIVE_PR_HOLD_RECHECK_PR: pr,
+                  DRIVE_PR_MAILBOX_DIR: holdRecheckDir,
+                  ...(holdAbortFile === null
+                    ? {}
+                    : { DRIVE_PR_HOLD_RECHECK_ABORT_FILE: holdAbortFile }),
+                  DRIVE_PR_HOLD_RECHECK_NONCE: holdNonce,
+                },
+        ),
       },
     );
   } finally {

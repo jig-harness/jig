@@ -34,14 +34,15 @@ permission prompts off. The
 records every boundary held only by instructions, including the risks of a
 shared login. Scripts can trust comments a pass posts under the person's
 login, and the ratchet can accept a trailer from the pass that loosens a
-check. Both risks are accepted. For each boundary the map lists, one pull
-request adds a hook, permission rule or separate credential, or records any
-risk that stays.
+check. Direct pushes and merges are enforced by the pre-tool hook on Claude
+Code and trusted Codex and, on POSIX hosts, by per-pass `PATH` shims across
+OpenCode, custom pass commands, untrusted Codex hooks and script files;
+same-user `PATH`/credential bypasses and native Windows passes outside the
+pre-tool hook remain accepted risks until a pass runs under a separate forge
+credential. All of those accepted risks are recorded in the map. For each
+remaining boundary below, one pull request adds a hook, permission rule or
+separate credential, or records any risk that stays.
 
-- **Pass commands outside the hook**: extend push and merge enforcement to
-  OpenCode and other pass commands that lack the Claude Code and Codex
-  pre-tool hook. A runtime that holds the forge credential still needs a
-  boundary at the credential or process when commands run outside its hook.
 - **The machine's state**: the dispatch and drive records under
   `~/.local/state/jig/` that a script decides from are verified when read,
   or a direct edit is otherwise detected, and the reader's report names the

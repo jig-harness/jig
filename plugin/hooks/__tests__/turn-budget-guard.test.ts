@@ -813,6 +813,27 @@ test("a drive pass refuses only an unreadable payload, not budget failures", () 
   expect(malformed.stderr.toString()).toContain(
     "refusing an unreadable hook payload",
   );
+
+  for (const body of ["null", "[]", '"hello"']) {
+    const nonObject = Bun.spawnSync([process.execPath, hook], {
+      stdin: Buffer.from(body),
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, JIG_DRIVE_PASS_GUARD: "1" },
+    });
+    expectSpawnExit(
+      {
+        ...nonObject,
+        stdout: nonObject.stdout.toString(),
+        stderr: nonObject.stderr.toString(),
+      },
+      2,
+      `non-object payload ${body}`,
+    );
+    expect(nonObject.stderr.toString()).toContain(
+      "refusing an unreadable hook payload",
+    );
+  }
 });
 
 test("a transcript in another format is reported once, then left alone", () => {

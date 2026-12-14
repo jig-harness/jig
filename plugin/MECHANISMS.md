@@ -1095,15 +1095,35 @@ stops a model. A team that runs passes unattended should know which:
   A pass holding the forge credential can bypass the script with a direct
   mutation; the credential does not enforce this check. The skill's
   instructions still govern that boundary and whether the fix was pushed.
-- **The push and the merge.** The driver's pass marker scopes the
-  pre-tool hook to unattended passes. The hook refuses direct Git pushes
-  and pull-request merge commands. The guarded push owns its own Git
-  subprocess and arms the mailbox's `hold-push` recheck for that push.
-  The hook covers direct shell commands submitted by Claude Code and
-  Codex. Codex loads the hook when its registered entry is trusted.
-  OpenCode and custom commands rely on the pass instructions. A pass that
-  holds the forge credential still has the account's access outside the
-  hook.
+- **The push and the merge.** The driver enforces direct push and merge
+  refusal at two layers, both scoped to unattended drive passes so a
+  person's own session is unaffected. First, the driver's pass marker
+  scopes the pre-tool hook to unattended passes: the hook refuses direct
+  Git pushes, direct Git merges (other than `--abort` and `--quit`),
+  pull-request merge commands, shell scripts built by expansion or read
+  from standard input, unreadable `gh api` GraphQL queries and write
+  endpoints, and non-object JSON hook payloads for Claude Code and for
+  Codex when its registered hook is trusted (a script-file operand such as
+  `bash <script file>` is outside the hook's static check). Second, on
+  POSIX hosts the driver prepends a per-pass `PATH` shim directory for
+  `git`, `gh`, `glab` and `hub` (`shared/drive-pass-shim.ts`) around every
+  spawned pass — covering OpenCode passes, custom pass commands, Codex
+  passes whose hook is not loaded, and commands executed from script files
+  inside a pass — reusing the same Git and forge refusal rules while
+  allowing isolated scratch-repository test operations. The guarded push
+  (`skills/drive-pr/scripts/guarded-push.ts`) owns its own Git subprocess
+  (stripping the shim directory for that push) and arms the mailbox's
+  `hold-push` recheck; `base-sync.ts` and `start-merge.ts` strip the shim
+  directory for their own authorized local base merge.
+  **Accepted risks:** a pass still runs as the same operating-system user
+  with the host's forge and Git credentials, so an unrestricted pass that
+  bypasses `PATH` (invoking an executable by absolute path, rewriting
+  `PATH`, or sending HTTP or Git requests directly with another client)
+  still holds the account's access outside both layers; on native Windows,
+  passes outside the Claude Code and Codex pre-tool hook rely on pass
+  instructions because batch `.cmd` shims cannot forward multiline
+  arguments safely. Revisit these boundaries only when a pass runs under a
+  separate forge credential that cannot push directly or merge.
   A pass bypasses permission prompts only on the host's say. The
   configuration reader refuses the setting in a repository's file
   (`shared/config-layers.ts`), and the dispatcher admits a Codex account only

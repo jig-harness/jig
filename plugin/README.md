@@ -3501,9 +3501,13 @@ The settings are in
 [CONFIGURATION.md § Environment variables](CONFIGURATION.md#environment-variables)
 and the practice is [M1's rung](https://github.com/jig-harness/jig/blob/main/modules/M1-gates-enforcement-ladder/README.md#core-pieces).
 
-The same hook refuses direct push and merge commands that the harness
-receives during an unattended drive pass. That check uses the pass
-environment and runs independently of the turn budget.
+The same hook refuses direct push and merge commands (and non-object JSON
+hook payloads) that the harness receives during an unattended drive pass.
+That check uses the pass environment and runs independently of the turn
+budget. On POSIX hosts, the driver also wraps every spawned pass with
+per-pass `PATH` shims for `git`, `gh`, `glab` and `hub` so OpenCode passes,
+custom pass commands, Codex passes without hook trust, and script files run
+inside a pass face the same refusal rules.
 
 ## Releases
 

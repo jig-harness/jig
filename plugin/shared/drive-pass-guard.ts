@@ -4,6 +4,7 @@
  */
 
 import { EXPANDED, expandingHereDocText } from "./drive-pass-quoting.ts";
+import { isRecord } from "./guards.ts";
 
 import {
   type CommandInput,
@@ -17,11 +18,10 @@ export const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
 
 /** Return the shell command carried by Claude Code or Codex's hook payload. */
 export function commandFromPayload(payload: unknown): string | null {
-  if (typeof payload !== "object" || payload === null) return null;
-  const record = payload as Record<string, unknown>;
-  for (const candidate of [record.tool_input, record.input]) {
-    if (typeof candidate !== "object" || candidate === null) continue;
-    const command = (candidate as Record<string, unknown>).command;
+  if (!isRecord(payload)) return null;
+  for (const candidate of [payload.tool_input, payload.input]) {
+    if (!isRecord(candidate)) continue;
+    const command = candidate.command;
     if (typeof command === "string") return command;
   }
   return null;
@@ -680,6 +680,24 @@ function refusalForCommand(
   return current.length > 0 ? DEPTH_LIMIT_REFUSAL : null;
 }
 
+/**
+ * Why a single direct program invocation (`[program, ...args]`) is refused
+ * inside a drive pass, or null when no guarded git or forge action was found.
+ * Shared with the process-boundary PATH shims so they enforce the exact same
+ * rules as the pre-tool hook.
+ */
+export function refusalForArgv(
+  argv: readonly string[],
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  if (env[PASS_GUARD_ENV] !== "1") return null;
+  if (argv.length === 0) return null;
+  const [program = "", ...args] = argv;
+  const name = programName(program);
+  if (name === "git") return refuseGit(args);
+  return forgeRefusal(name, args);
+}
+
 /** Why a pass command is refused, or null when no guarded action was found. */
 export function refusalFor(
   command: string,
@@ -697,8 +715,8 @@ export function refusalFor(
 const SHELL_TOOLS = new Set(["Bash", "exec_command", "functions.exec_command"]);
 
 function isShellCall(payload: unknown): boolean {
-  if (typeof payload !== "object" || payload === null) return false;
-  const tool = (payload as Record<string, unknown>).tool_name;
+  if (!isRecord(payload)) return false;
+  const tool = payload.tool_name;
   return typeof tool === "string" && SHELL_TOOLS.has(tool);
 }
 
@@ -708,6 +726,8 @@ export function refusalFromPayload(
   env: Record<string, string | undefined> = process.env,
 ): string | null {
   if (env[PASS_GUARD_ENV] !== "1") return null;
+  if (!isRecord(payload))
+    return "drive pass guard: refusing an unreadable hook payload — the payload is not a JSON object";
   const command = commandFromPayload(payload);
   if (command !== null) return refusalFor(command, env);
   return isShellCall(payload)

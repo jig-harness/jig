@@ -145,15 +145,16 @@ describe("drive.ts hands unpushed commits to the next round", () => {
   it("still polls HEAD_LAG over a head that was pushed and the API has not caught up with", async () => {
     const tree = trackedTree("unpushed-replication-lag");
     const reviewed = git(tree, "rev-parse", "HEAD");
-    // The pass pushes: local HEAD equals the remote-tracking ref, and only
-    // the API (the fixture's head) is behind.
+    // The pass pushes via the host git binary to simulate a guarded push whose
+    // remote-tracking ref moved while the fake API fixture still lags behind.
+    const realGit = Bun.which("git") ?? "git";
     const pass = [
       "sh",
       "-c",
       [
         ": pass for 999",
         COMMIT_WIP("pushed fix"),
-        "git push -q origin HEAD:main",
+        `'${realGit}' push -q origin HEAD:main`,
         "exit 0",
       ].join("\n"),
     ];
