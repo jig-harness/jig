@@ -14,7 +14,7 @@ import { dropped } from "../../shared/dropped.ts";
 import { errnoCode } from "../../shared/errors.ts";
 import { tryFileLockSync } from "../../shared/file-lock.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { asObject, repoSlug } from "../core/host-wire.ts";
+import { asObject, HOST_ID, repoSlug } from "../core/host-wire.ts";
 import type { OwnerDisable } from "../core/owner-operations.ts";
 import type { DisableRecordPort } from "../core/ports.ts";
 import { CONTAINER_SETTINGS } from "./settings.ts";
@@ -59,25 +59,38 @@ function decode(raw: unknown): OwnerDisable[] | null {
   if (file?.version !== 1 || !Array.isArray(file.records)) return null;
   const records = new Map<string, OwnerDisable>();
   for (const rawRecord of file.records) {
-    const record = asObject(rawRecord);
-    if (record === null) return null;
-    const { repository, generation, disabledUntil } = record;
-    if (
-      typeof repository !== "string" ||
-      repoSlug(repository) !== repository ||
-      typeof generation !== "number" ||
-      !Number.isSafeInteger(generation) ||
-      generation < 1 ||
-      (disabledUntil !== null &&
-        (typeof disabledUntil !== "number" ||
-          !Number.isSafeInteger(disabledUntil) ||
-          disabledUntil < 0)) ||
-      records.has(repository)
-    )
-      return null;
-    records.set(repository, { repository, generation, disabledUntil });
+    const record = decodeDisable(rawRecord);
+    if (record === null || records.has(record.repository)) return null;
+    records.set(record.repository, record);
   }
   return [...records.values()];
+}
+
+function decodeDisable(value: unknown): OwnerDisable | null {
+  const record = asObject(value);
+  if (record === null) return null;
+  const { repository, generation, disabledUntil, designatedHost } = record;
+  if (
+    typeof repository !== "string" ||
+    repoSlug(repository) !== repository ||
+    typeof generation !== "number" ||
+    !Number.isSafeInteger(generation) ||
+    generation < 1 ||
+    (disabledUntil !== null &&
+      (typeof disabledUntil !== "number" ||
+        !Number.isSafeInteger(disabledUntil) ||
+        disabledUntil < 0))
+  )
+    return null;
+  if (designatedHost === undefined)
+    return { repository, generation, disabledUntil };
+  if (
+    disabledUntil === null ||
+    typeof designatedHost !== "string" ||
+    !HOST_ID.test(designatedHost)
+  )
+    return null;
+  return { repository, generation, disabledUntil, designatedHost };
 }
 
 function read(path: string): Outcome<OwnerDisable[]> {

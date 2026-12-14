@@ -389,7 +389,71 @@ test("a disable that reached only SQLite revokes grants but gives no local permi
   }
 });
 
-test("release leaves two unchanged owner candidates paused until one names its completed generation", async () => {
+test("an enrollment restore must still wait for the designated host to revoke its proof", async () => {
+  const sc = setup();
+  const live = await sc.open("live");
+  const b = await live.enroll(B);
+  const backup = live.backup();
+  await live.enroll(A);
+  const released = value(
+    await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, A),
+  );
+  expect(released.designatedHost).toBe(A);
+  expect(await live.release()).toMatchObject({
+    ok: false,
+    failure: { code: "already-disabled" },
+  });
+  live.sqlite.close();
+  sc.advance(DRAIN_MS);
+  const restored = await sc.open("predates-designation", backup);
+  try {
+    const undo = value(await restored.undo("withdraw-proofs"));
+    const request = readOwnerChallenges(
+      (await restored.hello(b, false)).ownerChallenges,
+    );
+    await restored.hello(b, false, false, request ?? []);
+    sc.advance(DRAIN_MS);
+    expect(await restored.complete(undo)).toEqual(ok("waiting"));
+  } finally {
+    restored.sqlite.close();
+  }
+});
+
+test("the designated host must echo the release generation before undo can drain", async () => {
+  const sc = setup();
+  const live = await sc.open("live");
+  try {
+    const a = await live.enroll(A);
+    const release = value(
+      await beginOwnerRelease(live.ports, CONTEXT, REPO, sc.now(), DRAIN_MS, A),
+    );
+    sc.advance(DRAIN_MS);
+    const undo = value(await live.undo("withdraw-proof"));
+    const request = readOwnerChallenges(
+      (await live.hello(a, false)).ownerChallenges,
+    );
+    expect(request).toEqual([
+      {
+        repository: REPO,
+        token: undo.token,
+        releaseGeneration: release.generation,
+      },
+    ]);
+    await live.hello(a, false, false, [
+      { repository: REPO, token: undo.token },
+    ]);
+    sc.advance(DRAIN_MS);
+    expect(await live.complete(undo)).toEqual(ok("waiting"));
+    await live.hello(a, false, false, request ?? []);
+    expect(await live.complete(undo)).toEqual(ok("waiting"));
+    sc.advance(DRAIN_MS);
+    expect(await live.complete(undo)).toEqual(ok("sealed"));
+  } finally {
+    live.sqlite.close();
+  }
+});
+
+test("release without a designation leaves two unchanged owner candidates paused", async () => {
   const sc = setup();
   const live = await sc.open("live");
   try {
@@ -398,13 +462,12 @@ test("release leaves two unchanged owner candidates paused until one names its c
     sc.advance(QUARANTINE_MS);
     expect(owner(await live.hello(a, true), A).leases.get(REPO)?.owner).toBe(A);
     expect(owner(await live.hello(b, true), B).leases.get(REPO)?.owner).toBe(A);
-    const { generation } = value(await live.release());
+    value(await live.release());
     sc.advance(DRAIN_MS);
     const aHello = owner(await live.hello(a, true), A);
     const bHello = owner(await live.hello(b, true), B);
     expect(aHello.leases.get(REPO)).toMatchObject({
       status: "disabled",
-      releaseGeneration: generation,
     });
     const named = async (credential: string, host: string) =>
       owner(await live.renew(credential), host);
@@ -412,11 +475,6 @@ test("release leaves two unchanged owner candidates paused until one names its c
     const second = ownerSession(bHello, sc.now(), () => named(b, B), sc.now);
     expect(await first.permit(REPO, true)("notice")).toBe(false);
     expect(await second.permit(REPO, true)("notice")).toBe(false);
-    expect(await second.permit(REPO, true, generation + 1)("notice")).toBe(
-      false,
-    );
-    expect(await second.permit(REPO, true, generation)("notice")).toBe(true);
-    expect(await first.permit(REPO, true)("notice")).toBe(false);
   } finally {
     live.sqlite.close();
   }

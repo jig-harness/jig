@@ -6,6 +6,8 @@ export interface OwnerDisable {
   readonly generation: number;
   /** The end of the release drain, or null for an undo tombstone. */
   readonly disabledUntil: number | null;
+  /** The only enrollment that can run offline under this release. */
+  readonly designatedHost?: string;
 }
 
 export interface OwnerLease {
@@ -45,6 +47,7 @@ export interface OwnerUndo {
   readonly token: string;
   readonly generation: number;
   readonly requestedAt: number;
+  readonly designatedHost?: string;
   readonly state: "pending" | "cancelled" | "sealed";
 }
 
@@ -81,3 +84,20 @@ export const sealOwnerUndo = operation<
   { repository: string; token: string; now: number },
   UndoSeal
 >("sealOwnerUndo", "change");
+
+export const keepOwnerEpoch = operation<{ host: string; epoch: string }, null>(
+  "keepOwnerEpoch",
+  "change",
+);
+
+export interface OwnerRecipient {
+  readonly machineId: string;
+  readonly epoch: string;
+  readonly credentialHash: string;
+  readonly watchHash: string;
+}
+
+export const readOwnerRecipient = operation<
+  { host: string; repository: string; now: number },
+  OwnerRecipient | null
+>("readOwnerRecipient", "read");

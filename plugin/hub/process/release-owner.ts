@@ -5,7 +5,14 @@ import { withFileLock } from "../../shared/file-lock.ts";
 import { originRepoOutcome } from "../../shared/outbound/github-scope.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DRAIN_MS, QUARANTINE_MS } from "../core/claim-operations.ts";
-import { repoSlug } from "../core/host-wire.ts";
+import { HOST_ID, repoSlug } from "../core/host-wire.ts";
+import { loadIdentity } from "../core/host-enrollment.ts";
+import {
+  type OwnerDisable,
+  readOwnerRecipient,
+  readOwnerUndo,
+} from "../core/owner-operations.ts";
+import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import {
   beginOwnerRelease,
   completeOwnerUndo,
@@ -26,6 +33,7 @@ interface ReleaseArguments {
   readonly repository: string;
   readonly undo: boolean;
   readonly settings?: string | undefined;
+  readonly to?: string | undefined;
 }
 
 interface Admin extends OwnerPorts {
@@ -40,7 +48,13 @@ function noLocalClaim(repository: string): Outcome<void> {
     if (!checkout.owner) continue;
     const name = originRepoOutcome(checkout.path);
     if (!name.ok) return name;
-    if (name.value !== null && repoSlug(name.value) === repository)
+    const slug = name.value === null ? null : repoSlug(name.value);
+    if (slug === null)
+      return failed(
+        "owner-checkout-unreadable",
+        "the hub user's dispatch configuration has an owner checkout whose repository could not be identified",
+      );
+    if (slug === repository)
       return failed(
         "local-owner",
         `remove ${repository}'s owner claim from this host's dispatch machine file before requesting undo`,
@@ -93,8 +107,13 @@ async function adminUnit<T>(
 async function release(
   admin: Admin,
   repository: string,
+  to: string | undefined,
 ): Promise<Outcome<void>> {
   const result = await adminUnit(admin, "release", async (context) => {
+    if (to !== undefined) {
+      const eligible = await recipient(admin, context, repository, to);
+      if (!eligible.ok) return eligible;
+    }
     const live = ownerPresence(dirname(admin.database));
     // With no live serving process, count a full lease and drain from this observation.
     const duration = live === "online" ? DRAIN_MS : QUARANTINE_MS;
@@ -104,6 +123,7 @@ async function release(
       repository,
       admin.clock.now(),
       duration,
+      to,
     );
     return recorded.ok ? ok({ record: recorded.value, duration }) : recorded;
   });
@@ -112,43 +132,108 @@ async function release(
   console.log(
     `Owner disabled for ${repository}. Waiting ${duration / 1_000} seconds for the drain.`,
   );
-  const until = admin.clock.now() + duration;
-  while (admin.clock.now() < until)
-    await admin.clock.sleep(until - admin.clock.now());
+  await admin.clock.sleep(duration);
   const finished = await adminUnit(
     admin,
     "release-confirm",
     async (context) => {
-      const current = await currentOwnerDisable(admin, context, repository);
-      if (!current.ok) return current;
-      if (
-        current.value?.generation !== record.generation ||
-        current.value.disabledUntil !== record.disabledUntil
-      )
-        return failed(
-          "release-superseded",
-          "another owner operation superseded this release",
-        );
-      const external = await admin.disableRecords.read(context);
-      if (!external.ok) return external;
-      return external.value.some(
-        (entry) =>
-          entry.repository === repository &&
-          entry.generation === record.generation &&
-          entry.disabledUntil === record.disabledUntil,
-      )
-        ? ok(undefined)
-        : failed(
-            "owner-record-unavailable",
-            "the durable owner disable is missing",
-          );
+      const confirmed = await confirmRelease(admin, context, record);
+      if (!confirmed.ok) return confirmed;
+      return releaseProof(admin, context, record);
     },
   );
   if (!finished.ok) return finished;
-  console.log(
-    `Owner release complete for ${repository}. Set owner_release_generation: ${record.generation} on the designated enrolled owner.`,
-  );
+  console.log(`Owner release complete for ${repository}.`);
+  if (finished.value !== null)
+    console.log(`owner_release_proof: ${finished.value}`);
   return ok(undefined);
+}
+
+async function confirmRelease(
+  admin: Admin,
+  context: UnitContext,
+  record: OwnerDisable,
+): Promise<Outcome<void>> {
+  const { repository, generation, disabledUntil, designatedHost } = record;
+  const current = await currentOwnerDisable(admin, context, repository);
+  if (!current.ok) return current;
+  if (
+    current.value?.generation !== generation ||
+    current.value.disabledUntil !== disabledUntil ||
+    current.value.designatedHost !== designatedHost
+  )
+    return failed(
+      "release-superseded",
+      "another owner operation superseded this release",
+    );
+  const outside = await admin.disableRecords.read(context);
+  if (!outside.ok) return outside;
+  return outside.value.some(
+    (entry) =>
+      entry.repository === repository &&
+      entry.generation === generation &&
+      entry.disabledUntil === disabledUntil &&
+      entry.designatedHost === designatedHost,
+  )
+    ? ok(undefined)
+    : failed(
+        "owner-record-unavailable",
+        "the durable owner disable is missing",
+      );
+}
+
+async function recipient(
+  admin: Admin,
+  context: UnitContext,
+  repository: string,
+  host: string,
+) {
+  const found = await admin.storage.run(
+    context,
+    DIRECTORY_PARTITION,
+    readOwnerRecipient,
+    { repository, host, now: admin.clock.now() },
+  );
+  if (!found.ok) return found;
+  return found.value === null
+    ? failed(
+        "ineligible-host",
+        "the designated host must be enrolled for this repository and have reported its owner release state",
+      )
+    : ok(found.value);
+}
+
+async function releaseProof(
+  admin: Admin,
+  context: UnitContext,
+  { repository, generation, designatedHost }: OwnerDisable,
+): Promise<Outcome<string | null>> {
+  if (designatedHost === undefined) return ok(null);
+  const undo = await admin.storage.run(
+    context,
+    DIRECTORY_PARTITION,
+    readOwnerUndo,
+    { repository },
+  );
+  if (!undo.ok) return undo;
+  if (undo.value?.generation === generation + 1)
+    return failed(
+      "release-superseded",
+      "an undo began before the release proof was issued",
+    );
+  const target = await recipient(admin, context, repository, designatedHost);
+  if (!target.ok) return target;
+  const identity = await loadIdentity(admin.storage, context);
+  if (!identity.ok) return identity;
+  return ok(
+    await identity.value.signOwnerRelease({
+      ...target.value,
+      repository,
+      generation,
+      host: designatedHost,
+      fingerprint: identity.value.fingerprint,
+    }),
+  );
 }
 
 async function undo(admin: Admin, repository: string): Promise<Outcome<void>> {
@@ -209,6 +294,11 @@ async function runReleaseOwner(args: ReleaseArguments): Promise<Outcome<void>> {
   const repository = repoSlug(args.repository);
   if (repository === null)
     return failed("invalid-repository", "use an owner/name repository slug");
+  if (args.to !== undefined && (args.undo || !HOST_ID.test(args.to)))
+    return failed(
+      "invalid-host",
+      "--to requires a host id from jig hub status and cannot be combined with --undo",
+    );
   const opened = openHubAdmin(args.settings);
   if (!opened.ok) return opened;
   const { database, settings, sqlite } = opened.value;
@@ -222,7 +312,7 @@ async function runReleaseOwner(args: ReleaseArguments): Promise<Outcome<void>> {
   try {
     return await (args.undo
       ? undo(admin, repository)
-      : release(admin, repository));
+      : release(admin, repository, args.to));
   } finally {
     sqlite.close();
   }

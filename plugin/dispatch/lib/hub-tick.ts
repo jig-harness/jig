@@ -13,7 +13,6 @@ import {
   readHubCredentials,
   rotateHubCredentials,
 } from "../../hub/host/credentials.ts";
-import { hubScope } from "../../hub/host/enrollment.ts";
 import {
   type HubReadSlot,
   readSlots,
@@ -44,8 +43,15 @@ import {
   keepFallbackCounts,
   useFallbackCounts,
 } from "./hub-budget-counts.ts";
-import { attachOwnerSession, sayOwnerHello } from "./hub-owner.ts";
-import type { OwnerPermit } from "./owner-effects.ts";
+import {
+  attachOwnerSession,
+  matchingEnrollment,
+  ownerAuthority,
+  ownerTickSetup,
+  sayOwnerHello,
+  type OwnerAuthority,
+  type OwnerTickOptions,
+} from "./hub-owner.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
 
@@ -115,18 +121,8 @@ export type {
 } from "../../hub/host/held.ts";
 export { readSlots } from "../../hub/host/held.ts";
 
-export interface HubTick {
+export interface HubTick extends OwnerAuthority {
   status(): HubStatus | undefined;
-  owner(
-    repository: string,
-    local: boolean,
-    releaseGeneration?: number,
-  ): boolean;
-  permitOwner(
-    repository: string,
-    local: boolean,
-    releaseGeneration?: number,
-  ): OwnerPermit;
   observe<T>(work: () => Promise<T>): Promise<T>;
   /**
    * The hub's copy of each of one repository's `targets` (at most `HUB_READ_TARGETS`),
@@ -483,6 +479,7 @@ function unreadableEnrollment(reason: string): HubTick {
 
 export async function beginHubTick(
   machine: MachineConfig | null,
+  options: OwnerTickOptions = {},
 ): Promise<HubTick | undefined> {
   if (machine === null) return undefined;
   // A file edit alone does not remove a pinned enrollment. Leaving clears both.
@@ -521,7 +518,14 @@ export async function beginHubTick(
     keepFailure(path, failure);
   }
 
-  const scope = hubScope(machine);
+  const machinePath = machine.path;
+  const currentEnrollment = matchingEnrollment(target, credentials);
+  const { inventory, tracked, proofs, scope } = await ownerTickSetup(
+    machine,
+    root,
+    currentEnrollment,
+    options,
+  );
   const observations = hostReportObservations(scope.repositories);
   // A failure staging the tick's observations is a local fault: it reaches
   // the receipt as `hubReportFailure` and neither sets the tick's hub status
@@ -545,8 +549,7 @@ export async function beginHubTick(
   };
   const local: HubTick = {
     status,
-    owner: () => false,
-    permitOwner: () => async () => false,
+    ...ownerAuthority(undefined, proofs, tracked),
     observe,
     read: () => Promise.resolve(null),
     unheld: () => undefined,
@@ -584,16 +587,11 @@ export async function beginHubTick(
   let spent = 0;
   let hello: Hello;
   let ownership: Pick<HubTick, "owner" | "permitOwner"> = local;
-  if (
-    !credentials.ok ||
-    credentials.value === null ||
-    credentials.value.url !== target.url ||
-    credentials.value.fingerprint !== target.fingerprint
-  ) {
+  if (currentEnrollment === null) {
     stop("credentials-unavailable");
     return fallBack();
   }
-  const enrolled = credentials.value;
+  const enrolled = currentEnrollment;
   let credential = enrolled.credential;
 
   // The tick's report pages share one send window, beside the world reads.
@@ -619,14 +617,20 @@ export async function beginHubTick(
     return null;
   }
 
-  async function connect(machine: MachineConfig): Promise<Hello | null> {
+  async function connect(): Promise<Hello | null> {
     const body = {
       incarnation: hostIncarnation(root),
       ...hubVersion(),
       ...scope,
       capabilities: ["report-v1", OWNER_LEASES_CAPABILITY],
     };
-    const { answer, began } = await sayOwnerHello(machine, body, sayHello);
+    const { answer, began } = await sayOwnerHello(
+      inventory,
+      machinePath,
+      body,
+      sayHello,
+      proofs,
+    );
     const parsed = readHello(answer);
     if (parsed === null) {
       if (failure === undefined) stop("invalid-hello");
@@ -660,10 +664,7 @@ export async function beginHubTick(
       stop(session.failure.code);
       return null;
     }
-    ownership = {
-      owner: session.value.owner,
-      permitOwner: session.value.permit,
-    };
+    ownership = ownerAuthority(session.value, proofs, tracked);
     return {
       ...parsed,
       repositories: parsed.repositories.filter((repo) =>
@@ -851,7 +852,7 @@ export async function beginHubTick(
   // Allow the one probe after the retry time while keeping the original failure time.
   failure = undefined;
   try {
-    const connected = await connect(machine);
+    const connected = await connect();
     if (connected === null) return fallBack();
     hello = connected;
     try {

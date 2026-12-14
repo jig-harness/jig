@@ -141,6 +141,7 @@ export const hubEnrollments = sqliteTable(
     expiresAt: integer("expires_at").notNull(),
     enrolledAt: integer("enrolled_at").notNull(),
     revokedAt: integer("revoked_at"),
+    ownerEpoch: text("owner_epoch"),
   },
   (t) => [
     primaryKey({ columns: [t.partition, t.host] }),
@@ -655,12 +656,14 @@ export const ownerDisables = sqliteTable(
     partition: text("partition").primaryKey(),
     generation: integer("generation").notNull(),
     disabledUntil: integer("disabled_until"),
+    designatedHost: text("designated_host"),
   },
   (table) => [
     index("owner_disables_read").on(
       table.partition,
       table.generation,
       table.disabledUntil,
+      table.designatedHost,
     ),
   ],
 );
@@ -674,6 +677,7 @@ export const ownerUndos = sqliteTable(
     token: text("token").notNull(),
     generation: integer("generation").notNull(),
     requestedAt: integer("requested_at").notNull(),
+    designatedHost: text("designated_host"),
     state: text("state", {
       enum: ["pending", "cancelled", "sealed"],
     }).notNull(),
@@ -687,6 +691,7 @@ export const ownerUndos = sqliteTable(
       table.token,
       table.generation,
       table.requestedAt,
+      table.designatedHost,
     ),
   ],
 );

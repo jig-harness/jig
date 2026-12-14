@@ -6,7 +6,9 @@ import {
   readOwnerDisable,
   readOwnerLease,
   recordOwnerDisable,
+  type OwnerDisable,
 } from "../core/owner-operations.ts";
+import { HOST_ID } from "../core/host-wire.ts";
 import { parsePartition } from "../core/partitions.ts";
 import { type HubDatabase, implement } from "./prepared.ts";
 import { ownerDisables, ownerLeases } from "./schema.ts";
@@ -27,6 +29,7 @@ function readDisable(db: HubDatabase, partition: string) {
     .select({
       generation: sql<number>`${ownerDisables.generation}`,
       disabledUntil: sql<number | null>`${ownerDisables.disabledUntil}`,
+      designatedHost: sql<string | null>`${ownerDisables.designatedHost}`,
     })
     .from(sql`${ownerDisables} indexed by owner_disables_read`)
     .where(eq(ownerDisables.partition, partition))
@@ -35,6 +38,26 @@ function readDisable(db: HubDatabase, partition: string) {
 
 function invalid(reason: string) {
   return failed("refused", reason);
+}
+
+function disableOf(
+  repository: string,
+  row:
+    | {
+        generation: number;
+        disabledUntil: number | null;
+        designatedHost: string | null;
+      }
+    | undefined,
+): OwnerDisable | null {
+  if (row === undefined) return null;
+  const { generation, disabledUntil, designatedHost } = row;
+  return {
+    repository,
+    generation,
+    disabledUntil,
+    ...(designatedHost === null ? {} : { designatedHost }),
+  };
 }
 
 const readLeaseImpl = implement(readOwnerLease, (db, partition) => {
@@ -54,8 +77,7 @@ const readDisableImpl = implement(readOwnerDisable, (db, partition) => {
   return ok({
     statements: [read],
     run: () => {
-      const [row] = read.all();
-      return row === undefined ? null : { repository, ...row };
+      return disableOf(repository, read.all()[0]);
     },
   });
 });
@@ -98,8 +120,7 @@ const decideOwnerImpl = implement(decideOwner, (db, partition, input) => {
     statements: [disabled, read, ...(claim ? [grant] : renew ? [extend] : [])],
     run: () => {
       // The disable and the conditional write share the repository transaction.
-      const [row] = disabled.all();
-      const disable = row === undefined ? null : { repository, ...row };
+      const disable = disableOf(repository, disabled.all()[0]);
       if (disable !== null && disable.disabledUntil !== null)
         return { disable, lease: null, outcome: "disabled" };
       const [previous] = read.all();
@@ -120,7 +141,7 @@ const decideOwnerImpl = implement(decideOwner, (db, partition, input) => {
 const recordDisableImpl = implement(
   recordOwnerDisable,
   (db, partition, input) => {
-    const { repository, generation, disabledUntil } = input;
+    const { repository, generation, disabledUntil, designatedHost } = input;
     const parsed = parsePartition(partition);
     if (
       !parsed.ok ||
@@ -137,12 +158,24 @@ const recordDisableImpl = implement(
       return invalid(
         "an owner disable must have a positive generation and a valid drain end",
       );
+    if (
+      designatedHost !== undefined &&
+      (disabledUntil === null || !HOST_ID.test(designatedHost))
+    )
+      return invalid(
+        "only an active owner disable can designate an enrolled host",
+      );
+    const values = {
+      generation,
+      disabledUntil,
+      designatedHost: designatedHost ?? null,
+    };
     const keep = db
       .insert(ownerDisables)
-      .values({ partition, generation, disabledUntil })
+      .values({ partition, ...values })
       .onConflictDoUpdate({
         target: ownerDisables.partition,
-        set: { generation, disabledUntil },
+        set: values,
         setWhere: lte(ownerDisables.generation, generation - 1),
       })
       .returning({ generation: ownerDisables.generation })

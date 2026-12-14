@@ -26,6 +26,10 @@ const LEASE_KEY =
   "owner_leases USING INDEX sqlite_autoindex_owner_leases_1 (partition=?)";
 const UNDO_KEY =
   "owner_undos USING INDEX sqlite_autoindex_owner_undos_1 (partition=? AND repository=?)";
+const HOST_KEY =
+  "hub_enrollments USING INDEX sqlite_autoindex_hub_enrollments_1 (partition=? AND host=?)";
+const ACK_JOIN =
+  "owner_undo_acks USING INDEX sqlite_autoindex_owner_undo_acks_1 (partition=? AND repository=? AND host=?) LEFT-JOIN";
 const inRepo = (input: unknown, ...searches: string[]): Sample => ({
   partition: PARTITION,
   input,
@@ -46,6 +50,10 @@ const UNDO = {
 const ACK = { repository: REPO, token: UNDO.token, host: "a", now: NOW + 1 };
 
 export const OWNER_SAMPLES: Record<string, readonly Sample[]> = {
+  keepOwnerEpoch: [inDirectory({ host: "a", epoch: "e".repeat(32) }, HOST_KEY)],
+  readOwnerRecipient: [
+    inDirectory({ host: "a", repository: REPO, now: NOW }, HOST_KEY),
+  ],
   decideOwner: [
     inRepo(DECISION, DISABLE_INDEX, LEASE_INDEX),
     inRepo(
@@ -82,7 +90,9 @@ export const OWNER_SAMPLES: Record<string, readonly Sample[]> = {
       { repository: REPO, token: UNDO.token, now: NOW },
       UNDO_KEY,
       "hub_enrollments USING INDEX hub_enrollments_next (partition=?)",
-      "owner_undo_acks USING INDEX sqlite_autoindex_owner_undo_acks_1 (partition=? AND repository=? AND host=?) LEFT-JOIN",
+      ACK_JOIN,
+      UNDO_KEY,
+      ACK_JOIN,
       UNDO_KEY,
     ),
   ],

@@ -15,6 +15,7 @@ import {
 } from "../../hub/core/change-request.ts";
 import { CHANGES_BUSY_CODE, linearTeamOf } from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
+import { readOwnerLeases } from "./hub-owner.ts";
 import { repoSlug } from "../../hub/core/host-wire.ts";
 import { readHubCredentials } from "../../hub/host/credentials.ts";
 import { type Clock, systemClock } from "../../shared/clock.ts";
@@ -65,7 +66,7 @@ type FeedOutcome =
 interface Feed {
   host: string;
   read(cursor: string | null, holdMs: number): Promise<FeedOutcome>;
-  renewOwners?(repositories: readonly string[]): Promise<void>;
+  renewOwners?(repositories: readonly string[]): Promise<Outcome<void>>;
 }
 
 export interface HubProbeDeps {
@@ -95,9 +96,10 @@ interface FeedState {
   checkedAt: number;
   service: HubProbeService;
   unavailable?: string;
+  ownerRenewal?: string;
 }
 
-export type HubProbeReport =
+export type HubProbeReport = { ownerRenewal?: string } & (
   | { service: "hub"; status: "shared" | "busy" }
   | {
       service: "hub";
@@ -111,7 +113,8 @@ export type HubProbeReport =
       paths: string[];
       wakes?: Record<string, string>;
       unkept?: string;
-    };
+    }
+);
 
 function shortestEnabledIntervalMs(machine: MachineConfig): number {
   const enabled = [
@@ -155,10 +158,10 @@ function openFeed(target: MachineHub): Outcome<Feed | null> {
     ...(ownerModeKnown(stateRoot(), target.fingerprint)
       ? {
           async renewOwners(repositories: readonly string[]) {
-            if (repositories.length === 0) return;
+            if (repositories.length === 0) return ok(undefined);
             // A probe never starts owner effects and its feed can still answer
             // if renewal fails. An applying tick asks again before each effect.
-            await callHub(
+            const renewed = await callHub(
               target,
               "renew",
               {
@@ -167,6 +170,14 @@ function openFeed(target: MachineHub): Outcome<Feed | null> {
               },
               { credential: enrolled.credential },
             );
+            if (!renewed.ok) return renewed;
+            const answer = readOwnerLeases(renewed.value.body, enrolled.host);
+            return answer === null
+              ? failed(
+                  "invalid-owner-renewal",
+                  "the hub returned an invalid owner renewal",
+                )
+              : ok(undefined);
           },
         }
       : {}),
@@ -260,7 +271,8 @@ function validState(state: unknown, key: string): state is FeedState {
     Number.isSafeInteger(state.startedAt) &&
     Number.isSafeInteger(state.checkedAt) &&
     isHubProbeService(state.service) &&
-    (state.unavailable === undefined || isString(state.unavailable))
+    (state.unavailable === undefined || isString(state.unavailable)) &&
+    (state.ownerRenewal === undefined || isString(state.ownerRenewal))
   );
 }
 
@@ -296,9 +308,13 @@ function shared(
   const sameStart =
     Math.abs(callerStartedAt - state.startedAt) < SHARE_ANSWER_MS;
   if (!duringCall && !sameStart) return null;
-  return state.unavailable === undefined
-    ? { service: "hub", status: "shared" }
-    : unavailable(state.unavailable);
+  const report: HubProbeReport =
+    state.unavailable === undefined
+      ? { service: "hub", status: "shared" }
+      : unavailable(state.unavailable);
+  if (state.ownerRenewal !== undefined)
+    report.ownerRenewal = state.ownerRenewal;
+  return report;
 }
 
 /**
@@ -390,16 +406,39 @@ function renewOwnerProbe(
   machine: MachineConfig,
   deps: HubProbeDeps,
   feed: Feed,
-): Promise<void> {
-  if (feed.renewOwners === undefined) return Promise.resolve();
+): Promise<Outcome<void>> {
+  if (feed.renewOwners === undefined) return Promise.resolve(ok(undefined));
   const repositories = new Set<string>();
-  for (const { path } of machine.repositories) {
+  for (const { path } of machine.repositories.slice(0, 500)) {
     const found = deps.slug(path);
     if (!found.ok || found.value === null) continue;
     const repository = repoSlug(found.value);
     if (repository !== null) repositories.add(repository);
   }
-  return feed.renewOwners([...repositories].slice(0, 500));
+  return feed.renewOwners([...repositories]);
+}
+
+/** A receipt's feed and lease renewal have independent results. */
+async function probeReads(
+  machine: MachineConfig,
+  deps: HubProbeDeps,
+  feed: Feed,
+  cursor: string | null,
+  holdMs: number,
+  apply: boolean,
+) {
+  const [answer, renewed] = await inProbe(() =>
+    Promise.all([
+      feed.read(cursor, holdMs),
+      apply
+        ? renewOwnerProbe(machine, deps, feed)
+        : Promise.resolve(ok(undefined)),
+    ]),
+  );
+  return {
+    answer,
+    ownerResult: renewed.ok ? {} : { ownerRenewal: renewed.failure.reason },
+  };
 }
 
 async function probeOnce(
@@ -415,11 +454,13 @@ async function probeOnce(
   const cursor = previous?.cursor ?? null;
   const callStartedAt = deps.clock.now();
   const holdMs = apply && cursor !== null ? probeHoldMs(machine) : 0;
-  const [answer] = await inProbe(() =>
-    Promise.all([
-      feed.read(cursor, holdMs),
-      apply ? renewOwnerProbe(machine, deps, feed) : Promise.resolve(),
-    ]),
+  const { answer, ownerResult } = await probeReads(
+    machine,
+    deps,
+    feed,
+    cursor,
+    holdMs,
+    apply,
   );
   const names = answer.ok ? feedNames(answer.value) : null;
   const checkedAt = deps.clock.now();
@@ -440,14 +481,16 @@ async function probeOnce(
       checkedAt,
       service,
       unavailable: reason,
+      ...ownerResult,
     });
-    if (kept.ok) return { report: unavailable(reason) };
+    if (kept.ok) return { report: { ...unavailable(reason), ...ownerResult } };
     return {
       report: {
         service: "hub",
         status: "unavailable",
         reason,
         unkept: kept.failure.reason,
+        ...ownerResult,
       },
     };
   }
@@ -455,6 +498,7 @@ async function probeOnce(
   const report: HubProbeReport = {
     service: "hub",
     status: "probed",
+    ...ownerResult,
     ...wakePaths(names, machine, deps),
   };
   if (!apply) return { report };
@@ -470,6 +514,7 @@ async function probeOnce(
       startedAt: callStartedAt,
       checkedAt,
       service,
+      ...ownerResult,
     },
     cursor,
   );

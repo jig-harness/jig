@@ -20,13 +20,30 @@ export async function beginOwnerRelease(
   repository: string,
   now: number,
   drainMs: number,
+  designatedHost?: string,
 ): Promise<Outcome<OwnerDisable>> {
   const prior = await currentOwnerDisable(ports, context, repository);
   if (!prior.ok) return prior;
+  if (prior.value !== null && prior.value.disabledUntil !== null) {
+    const external = await ports.disableRecords.read(context);
+    if (!external.ok) return external;
+    if (
+      prior.value.designatedHost !== undefined ||
+      external.value.some(
+        (entry) =>
+          entry.repository === repository && entry.disabledUntil !== null,
+      )
+    )
+      return failed(
+        "already-disabled",
+        "undo the existing owner release before making another release",
+      );
+  }
   const disabled: OwnerDisable = {
     repository,
     generation: (prior.value?.generation ?? 0) + 1,
     disabledUntil: now + drainMs,
+    ...(designatedHost === undefined ? {} : { designatedHost }),
   };
   // The write and lease revocation fence concurrent hello and renew calls.
   const held = await ports.storage.run(
@@ -66,6 +83,9 @@ export async function requestOwnerUndo(
     token,
     generation: disable.value.generation + 1,
     requestedAt: now,
+    ...(disable.value.designatedHost === undefined
+      ? {}
+      : { designatedHost: disable.value.designatedHost }),
   };
   const started = await ports.storage.run(
     context,

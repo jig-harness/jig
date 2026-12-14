@@ -1,7 +1,7 @@
 import { failed, ok } from "../../shared/outcome.ts";
 import { and, eq, isNull } from "../../shared/vendor/drizzle.mjs";
 import { DRAIN_MS } from "../core/claim-operations.ts";
-import { repoSlug } from "../core/host-wire.ts";
+import { HOST_ID, repoSlug } from "../core/host-wire.ts";
 import {
   observeOwnerUndo,
   pendingOwnerUndos,
@@ -28,6 +28,12 @@ function readUndo(db: HubDatabase, partition: string, repository: string) {
     .prepare();
 }
 
+function undoOf(row: typeof ownerUndos.$inferSelect | undefined) {
+  if (row === undefined) return null;
+  const { designatedHost, ...rest } = row;
+  return { ...rest, ...(designatedHost === null ? {} : { designatedHost }) };
+}
+
 const wrongDirectory = () =>
   failed(
     "refused",
@@ -36,13 +42,14 @@ const wrongDirectory = () =>
 
 const startUndoImpl = implement(startOwnerUndo, (db, partition, input) => {
   if (partition !== DIRECTORY_PARTITION) return wrongDirectory();
-  const { repository, token, generation, requestedAt } = input;
+  const { repository, token, generation, requestedAt, designatedHost } = input;
   if (
     repoSlug(repository) !== repository ||
     token.length === 0 ||
     !Number.isSafeInteger(generation) ||
     generation < 1 ||
-    !Number.isSafeInteger(requestedAt)
+    !Number.isSafeInteger(requestedAt) ||
+    (designatedHost !== undefined && !HOST_ID.test(designatedHost))
   )
     return failed(
       "refused",
@@ -53,7 +60,13 @@ const startUndoImpl = implement(startOwnerUndo, (db, partition, input) => {
     .values({ partition, ...input, state: "pending" })
     .onConflictDoUpdate({
       target: [ownerUndos.partition, ownerUndos.repository],
-      set: { token, generation, requestedAt, state: "pending" },
+      set: {
+        token,
+        generation,
+        requestedAt,
+        designatedHost: designatedHost ?? null,
+        state: "pending",
+      },
     })
     .prepare();
   const clear = db
@@ -80,7 +93,7 @@ const readUndoImpl = implement(
   (db, partition, { repository }) => {
     if (partition !== DIRECTORY_PARTITION) return wrongDirectory();
     const read = readUndo(db, partition, repository);
-    return ok({ statements: [read], run: () => read.all()[0] ?? null });
+    return ok({ statements: [read], run: () => undoOf(read.all()[0]) });
   },
 );
 
@@ -94,7 +107,10 @@ const pendingUndosImpl = implement(pendingOwnerUndos, (db, partition) => {
     )
     .limit(500)
     .prepare();
-  return ok({ statements: [read], run: () => read.all() });
+  return ok({
+    statements: [read],
+    run: () => read.all().flatMap((row) => undoOf(row) ?? []),
+  });
 });
 
 const observeUndoImpl = implement(observeOwnerUndo, (db, partition, input) => {
@@ -159,12 +175,30 @@ const sealUndoImpl = implement(
       .set({ state: "sealed" })
       .where(and(undoKey(partition, repository), eq(ownerUndos.token, token)))
       .prepare();
+    // The durable disable can name a host missing from an older enrollment backup.
+    const designated = db
+      .select({ acknowledgedAt: ownerUndoAcks.acknowledgedAt })
+      .from(ownerUndos)
+      .leftJoin(
+        ownerUndoAcks,
+        and(
+          eq(ownerUndoAcks.partition, partition),
+          eq(ownerUndoAcks.repository, repository),
+          eq(ownerUndoAcks.host, ownerUndos.designatedHost),
+        ),
+      )
+      .where(undoKey(partition, repository))
+      .prepare();
     return ok({
-      statements: [request, acknowledgements, seal],
+      statements: [request, acknowledgements, designated, seal],
       run: () => {
         const [undo] = request.all();
         if (undo?.token !== token) return "superseded";
         if (undo.state !== "pending") return undo.state;
+        if (undo.designatedHost !== null) {
+          const at = designated.get()?.acknowledgedAt;
+          if (at == null || now < at + DRAIN_MS) return "waiting";
+        }
         const acks = acknowledgements.all();
         for (const { acknowledgedAt } of acks) {
           if (acknowledgedAt === null || now < acknowledgedAt + DRAIN_MS)

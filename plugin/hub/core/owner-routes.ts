@@ -11,11 +11,13 @@ import type {
 import { type OwnerPorts, syncOwnerDisable } from "./owner-disables.ts";
 import {
   decideOwner,
+  keepOwnerEpoch,
   observeOwnerUndo,
   pendingOwnerUndos,
   readOwnerUndo,
   type OwnerDecision,
   type OwnerDisable,
+  type OwnerUndo,
 } from "./owner-operations.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "./partitions.ts";
 import { METRIC } from "./signals.ts";
@@ -54,26 +56,30 @@ export async function ownerHello(
   now: number,
 ): Promise<Outcome<OwnerChallenge[]>> {
   if (reports === undefined) return ok([]);
-  const pending = await ports.storage.run(
+  const pending = await ownerUndoRequests(
+    ports,
     context,
-    DIRECTORY_PARTITION,
-    pendingOwnerUndos,
-    null,
+    auth.host,
+    reports.releaseEpoch,
   );
   if (!pending.ok) return pending;
   const reportsByRepo = new Map(
     reports.repositories.map((row) => [row.repository, row]),
   );
   const echoes = new Map(
-    reports.challenges.map((row) => [row.repository, row.token]),
+    reports.challenges.map((row) => [row.repository, row]),
   );
   const challenges: OwnerChallenge[] = [];
-  for (const { repository, token } of pending.value) {
+  for (const undo of pending.value) {
+    const challenge = undoChallenge(undo, auth.host);
+    const { repository, token } = challenge;
     const report = reportsByRepo.get(repository);
     const claimed = report?.local === true || report?.running === true;
-    const echoed = echoes.get(repository) === token;
-    if (!claimed && !(echoed && reports.complete)) {
-      challenges.push({ repository, token });
+    if (
+      !claimed &&
+      !cleanUndoReport(reports.complete, echoes.get(repository), challenge)
+    ) {
+      challenges.push(challenge);
       continue;
     }
     const observed = await ports.storage.run(
@@ -93,6 +99,52 @@ export async function ownerHello(
       ownerControl(ports, context, now, "undo-cancelled");
   }
   return ok(challenges);
+}
+
+function cleanUndoReport(
+  complete: boolean,
+  echo: OwnerChallenge | undefined,
+  challenge: OwnerChallenge,
+): boolean {
+  return (
+    complete &&
+    echo?.token === challenge.token &&
+    echo.releaseGeneration === challenge.releaseGeneration
+  );
+}
+
+async function ownerUndoRequests(
+  ports: OwnerPorts,
+  context: UnitContext,
+  host: string,
+  epoch: string | undefined,
+): Promise<Outcome<OwnerUndo[]>> {
+  if (epoch !== undefined) {
+    const saved = await ports.storage.run(
+      context,
+      DIRECTORY_PARTITION,
+      keepOwnerEpoch,
+      { host, epoch },
+    );
+    if (!saved.ok) return saved;
+  }
+  return ports.storage.run(
+    context,
+    DIRECTORY_PARTITION,
+    pendingOwnerUndos,
+    null,
+  );
+}
+
+function undoChallenge(
+  { repository, token, designatedHost, generation }: OwnerUndo,
+  host: string,
+): OwnerChallenge {
+  return {
+    repository,
+    token,
+    ...(designatedHost === host ? { releaseGeneration: generation - 1 } : {}),
+  };
 }
 
 /**
@@ -193,7 +245,7 @@ async function repositoryOwnerAnswer(
 
 function ownerReply(
   repository: string,
-  { disable, lease, outcome }: OwnerDecision,
+  { lease, outcome }: OwnerDecision,
   quarantine: boolean,
   disabled: OwnerStatus | null,
 ): { answer: OwnerLeaseAnswer; outcome: string } {
@@ -209,9 +261,6 @@ function ownerReply(
       leaseUntil: visible?.leaseUntil ?? null,
       drainMs: DRAIN_MS,
       status,
-      ...(status === "disabled" && disable !== null
-        ? { releaseGeneration: disable.generation }
-        : {}),
     },
   };
 }

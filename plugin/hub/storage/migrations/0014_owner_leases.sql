@@ -1,10 +1,11 @@
 CREATE TABLE `owner_disables` (
 	`partition` text PRIMARY KEY NOT NULL,
 	`generation` integer NOT NULL,
-	`disabled_until` integer
+	`disabled_until` integer,
+	`designated_host` text
 );
 --> statement-breakpoint
-CREATE INDEX `owner_disables_read` ON `owner_disables` (`partition`,`generation`,`disabled_until`);--> statement-breakpoint
+CREATE INDEX `owner_disables_read` ON `owner_disables` (`partition`,`generation`,`disabled_until`,`designated_host`);--> statement-breakpoint
 CREATE TABLE `owner_leases` (
 	`partition` text PRIMARY KEY NOT NULL,
 	`host` text NOT NULL,
@@ -27,8 +28,10 @@ CREATE TABLE `owner_undos` (
 	`token` text NOT NULL,
 	`generation` integer NOT NULL,
 	`requested_at` integer NOT NULL,
+	`designated_host` text,
 	`state` text NOT NULL,
 	PRIMARY KEY(`partition`, `repository`)
 );
 --> statement-breakpoint
-CREATE INDEX `owner_undos_pending` ON `owner_undos` (`partition`,`state`,`repository`,`token`,`generation`,`requested_at`);
+CREATE INDEX `owner_undos_pending` ON `owner_undos` (`partition`,`state`,`repository`,`token`,`generation`,`requested_at`,`designated_host`);--> statement-breakpoint
+ALTER TABLE `hub_enrollments` ADD `owner_epoch` text;

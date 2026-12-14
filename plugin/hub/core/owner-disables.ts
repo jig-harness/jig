@@ -48,7 +48,8 @@ export async function syncOwnerDisable(
   }
   if (
     initial.value.generation === external.generation &&
-    initial.value.disabledUntil !== external.disabledUntil
+    (initial.value.disabledUntil !== external.disabledUntil ||
+      initial.value.designatedHost !== external.designatedHost)
   )
     return failed(
       "unavailable",

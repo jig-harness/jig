@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "19f534b9-a7b5-458d-947c-04ad3d979304",
+  "id": "157a9d7c-eb34-4a7f-9ee1-370ca3a29bde",
   "prevId": "afe51b09-ee93-4101-8558-22b5bb014af3",
   "tables": {
     "admitted_deliveries": {
@@ -489,6 +489,13 @@
         "revoked_at": {
           "name": "revoked_at",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "owner_epoch": {
+          "name": "owner_epoch",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
@@ -1176,12 +1183,24 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "designated_host": {
+          "name": "designated_host",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
         "owner_disables_read": {
           "name": "owner_disables_read",
-          "columns": ["partition", "generation", "disabled_until"],
+          "columns": [
+            "partition",
+            "generation",
+            "disabled_until",
+            "designated_host"
+          ],
           "isUnique": false
         }
       },
@@ -1314,6 +1333,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "designated_host": {
+          "name": "designated_host",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "state": {
           "name": "state",
           "type": "text",
@@ -1331,7 +1357,8 @@
             "repository",
             "token",
             "generation",
-            "requested_at"
+            "requested_at",
+            "designated_host"
           ],
           "isUnique": false
         }

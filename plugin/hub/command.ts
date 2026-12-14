@@ -118,6 +118,11 @@ const releaseOwner = command(
     action: constant("release-owner"),
     repository: argument(string({ metavar: "OWNER/REPOSITORY" })),
     settings: settingsOption(),
+    to: optional(
+      option("--to", string({ metavar: "HOST-ID" }), {
+        description: message`After the drain, issue an offline owner proof for this enrolled host.`,
+      }),
+    ),
     undo: option("--undo", {
       description: message`Wait for enrolled hosts to clear their local claims before returning ownership to the hub.`,
     }),

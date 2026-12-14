@@ -609,8 +609,10 @@ development and shipped as a version.
   dispatch labels, tracker board writes, steward launches and reflection
   findings. The shared launch boundary also checks the `epic-accept` stage
   before a start or replay. At an outage repeatable work continues and
-  owner effects wait. An unenrolled repository takes ownership from its
-  machine file.
+  leased owner effects wait. A hub-signed release proof authorizes just the
+  designated enrollment to work offline. Undo waits until that host stores
+  the revocation and every enrolled host clears its claim. A repository
+  managed entirely without a hub takes ownership from its machine file.
 - **Reasoned.** None. The claims coordinate launches and never authorize an
   act a person takes.
 - **Boundary.** The forge offers no conditional create for a comment, so two

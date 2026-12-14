@@ -1,4 +1,4 @@
-import { attempt, Defect, ok } from "../../shared/outcome.ts";
+import { attempt, Defect, failed, ok } from "../../shared/outcome.ts";
 import { and, eq, gt, isNull, sql } from "../../shared/vendor/drizzle.mjs";
 import {
   admitJoin,
@@ -15,6 +15,12 @@ import {
   revokeHost,
 } from "../core/host-operations.ts";
 import { asObject, readJoin, readScope } from "../core/host-wire.ts";
+import { OWNER_EPOCH } from "../core/owner-proof.ts";
+import {
+  keepOwnerEpoch,
+  readOwnerRecipient,
+} from "../core/owner-operations.ts";
+import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import {
   type HubDatabase,
   implement,
@@ -473,5 +479,64 @@ export function enrollmentOperations() {
         .prepare();
       return ok({ statements: [read], run: () => read.all().map(enrollment) });
     }),
+    implement(keepOwnerEpoch, (db, partition, { host, epoch }) => {
+      if (partition !== DIRECTORY_PARTITION || !OWNER_EPOCH.test(epoch))
+        return failed(
+          "refused",
+          "an owner release epoch belongs to an enrollment",
+        );
+      const keep = db
+        .update(hubEnrollments)
+        .set({ ownerEpoch: epoch })
+        .where(and(hostKey(partition, host), isNull(hubEnrollments.revokedAt)))
+        .prepare();
+      return ok({
+        statements: [keep],
+        run: () => {
+          keep.run();
+          return null;
+        },
+      });
+    }),
+    implement(
+      readOwnerRecipient,
+      (db, partition, { host, repository, now }) => {
+        if (partition !== DIRECTORY_PARTITION)
+          return failed(
+            "refused",
+            "owner release recipients sit in the enrollment directory",
+          );
+        const read = db
+          .select()
+          .from(hubEnrollments)
+          .where(
+            and(
+              hostKey(partition, host),
+              isNull(hubEnrollments.revokedAt),
+              gt(hubEnrollments.expiresAt, now),
+            ),
+          )
+          .prepare();
+        return ok({
+          statements: [read],
+          run: () => {
+            const row = read.get();
+            if (row === undefined || row.ownerEpoch === null) return null;
+            const { request, scope } = enrollment(row);
+            if (
+              !scope.repositories.includes(repository) ||
+              request.machineId === ""
+            )
+              return null;
+            return {
+              machineId: request.machineId,
+              epoch: row.ownerEpoch,
+              credentialHash: row.credentialHash,
+              watchHash: row.watchHash,
+            };
+          },
+        });
+      },
+    ),
   ];
 }

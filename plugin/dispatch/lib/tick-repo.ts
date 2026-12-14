@@ -132,19 +132,7 @@ export async function openTurn(
       busy: "its repository lock was waited for again after the last reopen",
     };
   if (heldBy !== null) return { busy: heldBy };
-  if (context.options.ownerClaimsUnkept === true) {
-    opened.owner = false;
-    opened.ownerPermit = async () => false;
-  } else if (context.hub !== undefined) {
-    const slug = opened.repo.slug.toLowerCase();
-    const local = opened.listed && opened.owner;
-    const release = machineRepository(
-      context.options.machine ?? null,
-      path,
-    )?.ownerReleaseGeneration;
-    opened.owner = context.hub.owner(slug, local, release);
-    opened.ownerPermit = context.hub.permitOwner(slug, local, release);
-  }
+  selectOwner(opened, path, context);
   turn.report = opened.report;
   const { owner, ownerPermit, reflection } = opened;
   context.reflections.push({
@@ -155,6 +143,26 @@ export async function openTurn(
     ...(ownerPermit === undefined ? {} : { ownerPermit }),
   });
   return { turn, opened };
+}
+
+function selectOwner(
+  opened: OpenedRepo,
+  path: string,
+  context: TickContext,
+): void {
+  const proof = machineRepository(
+    context.options.machine ?? null,
+    path,
+  )?.ownerReleaseProof;
+  if (context.hub === undefined && proof !== undefined) {
+    opened.owner = false;
+    opened.ownerPermit = async () => false;
+  } else if (context.hub !== undefined) {
+    const slug = opened.repo.slug.toLowerCase();
+    const local = opened.listed && opened.owner;
+    opened.owner = context.hub.owner(slug, local, proof);
+    opened.ownerPermit = context.hub.permitOwner(slug, local, proof);
+  }
 }
 
 /** Read the pending follow-up arms again where a follow-up command runs, and note a read that failed. */

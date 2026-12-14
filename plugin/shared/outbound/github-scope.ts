@@ -238,7 +238,7 @@ function gitConfig(
  * `null` for a failed, timed-out or cancelled read, exactly as the
  * synchronous form reports a failed one.
  */
-function gitConfigAsync(
+function gitReadAsync(
   dir: string,
   args: readonly string[],
   env: Env,
@@ -257,7 +257,7 @@ function gitConfigAsync(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(git, ["-C", dir, "config", ...args], {
+      child = spawn(git, ["-C", dir, ...args], {
         env: gitIdentityEnv(env),
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
@@ -350,6 +350,21 @@ export async function originRepoFresh(
 ): Promise<string | null> {
   if (gitConfigEnvOverride(env)) return null;
   return readOriginRepoAsync(resolve(dir), env, opts);
+}
+
+/** A bounded checkout inventory must not inherit the repository of a parent directory. */
+export async function checkoutRepoFresh(
+  dir: string,
+  opts: OriginReadOptions,
+): Promise<string | null> {
+  const at = resolve(dir);
+  const prefix = await gitReadAsync(
+    at,
+    ["rev-parse", "--show-prefix"],
+    process.env,
+    opts,
+  );
+  return prefix?.trim() === "" ? originRepoFresh(at, process.env, opts) : null;
 }
 
 /** Bounds one fresh origin read: either cancels it, or gives the whole read one epoch deadline. */
@@ -454,18 +469,18 @@ async function readOriginRepoAsync(
   env: Record<string, string | undefined>,
   opts: OriginReadOptions,
 ): Promise<string | null> {
-  const resolved = await gitConfigAsync(
+  const resolved = await gitReadAsync(
     at,
-    ["--get-regexp", "^remote\\..*\\.gh-resolved$"],
+    ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
     env,
     opts,
   );
   if (resolved === null) return null;
   const { repo, remote } = resolvedRemote(resolved);
   if (repo !== null) return repo;
-  const url = await gitConfigAsync(
+  const url = await gitReadAsync(
     at,
-    ["--get", `remote.${remote}.url`],
+    ["config", "--get", `remote.${remote}.url`],
     env,
     opts,
   );

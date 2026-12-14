@@ -29,8 +29,6 @@ import type { HubTick } from "./hub-tick.ts";
 import type { WorldView } from "./world-view.ts";
 
 export interface TickOptions {
-  /** The tick could not register its local owner configuration for an undo handshake. */
-  ownerClaimsUnkept?: true;
   repos: string[];
   /** Overrides the follow-up window's start for every repository. */
   followupSince?: string;
@@ -67,6 +65,14 @@ export interface TickOptions {
     repos: readonly ActedRepository[],
     tick: AfterAct,
   ) => Promise<unknown>;
+}
+
+export function tickInstant(now: TickOptions["now"]): Temporal.Instant {
+  return now === undefined
+    ? Temporal.Now.instant()
+    : now instanceof Date
+      ? Temporal.Instant.from(now.toISOString())
+      : now;
 }
 
 /** What one repository's turn needs beyond its path. */

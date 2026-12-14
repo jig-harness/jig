@@ -1,4 +1,5 @@
 import { parsePartition, repositoryPartition } from "./partitions.ts";
+import { OWNER_EPOCH } from "./owner-proof.ts";
 
 export const NONCE_HEADER = "x-jig-nonce";
 export const KEY_HEADER = "x-jig-public-key";
@@ -54,6 +55,8 @@ export interface OwnerClaim {
 export interface OwnerChallenge {
   readonly repository: string;
   readonly token: string;
+  /** The designated host revokes this release before echoing the challenge. */
+  readonly releaseGeneration?: number;
 }
 
 export interface OwnerClaims {
@@ -61,6 +64,7 @@ export interface OwnerClaims {
   /** Whether absence from the inventory proves the host claims no local owner. */
   readonly complete: boolean;
   readonly challenges: readonly OwnerChallenge[];
+  readonly releaseEpoch?: string;
 }
 
 export type OwnerStatus =
@@ -76,8 +80,6 @@ export interface OwnerLeaseAnswer {
   readonly leaseUntil: number | null;
   readonly drainMs: number;
   readonly status: OwnerStatus;
-  /** The completed disable generation a locally assigned owner must name. */
-  readonly releaseGeneration?: number;
 }
 
 export interface ReportRecord {
@@ -251,7 +253,19 @@ export function readOwnerChallenges(raw: unknown): OwnerChallenge[] | null {
       return null;
     const slug = entry.repository.toLowerCase();
     if (result.has(slug)) return null;
-    result.set(slug, { repository: slug, token: entry.token });
+    const generation = entry.releaseGeneration;
+    if (
+      generation !== undefined &&
+      (typeof generation !== "number" ||
+        !Number.isSafeInteger(generation) ||
+        generation < 1)
+    )
+      return null;
+    result.set(slug, {
+      repository: slug,
+      token: entry.token,
+      ...(generation === undefined ? {} : { releaseGeneration: generation }),
+    });
   }
   return [...result.values()];
 }
@@ -267,6 +281,12 @@ function readOwnerClaims(raw: unknown): OwnerClaims | null {
     return null;
   const challenges = readOwnerChallenges(value.challenges ?? []);
   if (challenges === null) return null;
+  const epoch = value.releaseEpoch;
+  if (
+    epoch !== undefined &&
+    (typeof epoch !== "string" || !OWNER_EPOCH.test(epoch))
+  )
+    return null;
   const claims = new Map<string, OwnerClaim>();
   for (const part of value.repositories) {
     const entry = asObject(part);
@@ -289,6 +309,7 @@ function readOwnerClaims(raw: unknown): OwnerClaims | null {
     complete: value.complete,
     repositories: [...claims.values()],
     challenges,
+    ...(epoch === undefined ? {} : { releaseEpoch: epoch }),
   };
 }
 

@@ -44,15 +44,18 @@ const account = (name: string, identity: string, dir = name) =>
   `  - {name: ${name}, vendor: claude, config_dir: /tmp/${dir}, identity: ${identity}}\n`;
 
 describe("the machine file's bounds", () => {
-  it("reads a release generation only as a positive whole number", () => {
-    const repository = (generation: string) =>
-      `repositories:\n  - {path: /tmp/web, owner_release_generation: ${generation}}\n`;
-    expect(
-      machine(repository("2")).repositories[0]?.ownerReleaseGeneration,
-    ).toBe(2);
+  it("reads a release proof as the command's signed text", () => {
+    const repository = (proof: string) =>
+      `repositories:\n  - {path: /tmp/web, owner_release_proof: ${proof}}\n`;
+    const proof = `payload.${"a".repeat(59)}.${"b".repeat(86)}`;
+    expect(machine(repository(proof)).repositories[0]?.ownerReleaseProof).toBe(
+      proof,
+    );
     for (const invalidValue of ["0", "1.5", "true"])
       expect(config(repository(invalidValue))).toEqual(
-        invalid("owner_release_generation must be a positive whole number"),
+        invalid(
+          "owner_release_proof must be the proof printed by jig hub release-owner",
+        ),
       );
   });
 
