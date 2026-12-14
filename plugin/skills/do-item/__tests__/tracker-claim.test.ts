@@ -470,6 +470,7 @@ describe("tracker.ts claim", () => {
           body: theirs,
           createdAt: new Date(Date.now() - 60_000).toISOString(),
           authorAssociation: "MEMBER",
+          author: { login: "writer", id: "U_writer" },
           viewerDidAuthor: false,
         },
       ],

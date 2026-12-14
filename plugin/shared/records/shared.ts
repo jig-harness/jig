@@ -24,11 +24,13 @@
  * fence.
  *
  * A drive's claims on one pull request are numbered by attempt: each new
- * launch claims the attempt after the latest, and of the claims on one
- * attempt the earliest trusted one wins. The latest attempt's winner is the
+ * launch claims the attempt after the latest, and of the claims the rule
+ * weighs on one attempt the earliest wins. The latest attempt's winner is the
  * current claim; while it has no end, it holds the pull request's launches
  * for every host. A takeover alone may claim past a current claim with no
- * end, since the driver it replaces is wedged by definition.
+ * end, since the driver it replaces is wedged by definition. A claim whose
+ * author's repository permission no credential can ever read is weighed like
+ * a trusted one (`weighedClaim`), so it fences its attempt for every host.
  *
  * What these records are, and are not:
  *
@@ -315,12 +317,36 @@ export interface SharedRecords {
   budget(): Promise<Outcome<SharedBudget, "unreadable">>;
 }
 
-/** A trusted claim that reads, with what it says. */
+/** A claim that reads, with what it says. */
 export type ReadClaim = SharedClaim & { says: { ok: true; value: ClaimSays } };
 
-/** The trusted claims that read, earliest first. */
+/** The fields of a listed claim that decide whether the rule weighs it. */
+export interface ClaimWeight {
+  /** Written by the caller's own login, or by an author the medium vouches for. */
+  trusted: boolean;
+  /** The medium could not determine whether the author has repository write access. */
+  authorityUnverified?: boolean;
+}
+
+/**
+ * Whether the rule weighs a listed claim: one whose author the medium
+ * vouches for, or one whose author's repository permission no credential
+ * can ever read (a GitHub App bot's). An unverified authority is never
+ * weighed as absent, since that would let another credential post and then
+ * act on the key and generation the claim names while its owner still
+ * holds them. It fences them exactly as a trusted claim does; a takeover
+ * past the wedged driver it replaces, or a person, is the bounded way to
+ * reconcile it. Only the caller's own claim is weighed for its own act
+ * (`readsAsPosted`), so this never makes another credential's claim the
+ * caller's own.
+ */
+export function weighedClaim(c: ClaimWeight): boolean {
+  return c.trusted || c.authorityUnverified === true;
+}
+
+/** The claims the rule weighs that read, earliest first. */
 export function readable(claims: readonly SharedClaim[]): ReadClaim[] {
-  return claims.filter((c): c is ReadClaim => c.trusted && c.says.ok);
+  return claims.filter((c): c is ReadClaim => weighedClaim(c) && c.says.ok);
 }
 
 /** The trusted claims that do not read: each holds what it claims until a person settles it. */
@@ -329,8 +355,8 @@ export function unreadable(claims: readonly SharedClaim[]): SharedClaim[] {
 }
 
 /**
- * The winner of each attempt: of the trusted claims on one attempt, the
- * earliest. Earliest attempt first.
+ * The winner of each attempt: of the claims the rule weighs on one attempt,
+ * the earliest. Earliest attempt first.
  */
 export function winners(claims: readonly SharedClaim[]): ReadClaim[] {
   const won = new Map<number, ReadClaim>();
@@ -348,9 +374,17 @@ export function current(claims: readonly SharedClaim[]): ReadClaim | null {
   return winners(claims).at(-1) ?? null;
 }
 
-/** The attempt a new launch claims: the one after the latest any trusted claim names. */
+/**
+ * The attempt a new launch claims: the one after the latest any claim that
+ * reads names. An app bot's attempt is counted too (`weighedClaim`), so a
+ * competing launch takes the one after it rather than colliding with an
+ * attempt it cannot see.
+ */
 export function nextAttempt(claims: readonly SharedClaim[]): number {
-  return Math.max(0, ...readable(claims).map((c) => c.says.value.attempt)) + 1;
+  const counted = claims.flatMap((c) =>
+    c.says.ok && weighedClaim(c) ? [c.says.value.attempt] : [],
+  );
+  return Math.max(0, ...counted) + 1;
 }
 
 /** Whether a refusal still applies to the change a re-drive targets. Older launches may name only the ledger. */

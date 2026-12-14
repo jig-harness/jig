@@ -42,6 +42,7 @@ const COLLABORATOR = `
 query TrackerCollaborator($owner: String!, $name: String!, $login: String!) {
   repository(owner: $owner, name: $name) {
     collaborators(query: $login, first: 100) {
+      pageInfo { hasNextPage }
       edges { permission node { login } }
     }
   }
@@ -49,6 +50,13 @@ query TrackerCollaborator($owner: String!, $name: String!, $login: String!) {
 
 /** The permissions that can write to the repository. */
 const WRITERS = new Set(["ADMIN", "MAINTAIN", "WRITE"]);
+const KNOWN_PERMISSIONS = new Set([
+  "ADMIN",
+  "MAINTAIN",
+  "WRITE",
+  "TRIAGE",
+  "READ",
+]);
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -99,12 +107,16 @@ function loginsOf(nodes: unknown, key: string): string[] {
   );
 }
 
-/** Whether `login` can write to the home repository: an admin, maintainer or writer; an aborted `signal` ends the read. */
-export async function canWrite(
+/**
+ * The repository permission of `login` in lower-case REST vocabulary
+ * (`admin`, `maintain`, `write`, `triage`, `read`, `none`), or `null` when
+ * the lookup is truncated or unreadable.
+ */
+export async function collaboratorPermission(
   client: Pick<Client, "home" | "transport">,
   login: string,
   signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<string | null> {
   const data = record(
     await client.transport(
       COLLABORATOR,
@@ -124,13 +136,33 @@ export async function canWrite(
   );
   if (!Array.isArray(collaborators.edges))
     throw new GitHubApiError("repository.collaborators: edges missing");
-  return collaborators.edges.some((e) => {
+  for (const e of collaborators.edges) {
     const edge = record(e, "collaborator");
-    return (
-      same(str(record(edge.node, "collaborator.node").login, "login"), login) &&
-      WRITERS.has(String(edge.permission))
-    );
-  });
+    if (
+      same(str(record(edge.node, "collaborator.node").login, "login"), login)
+    ) {
+      const perm = typeof edge.permission === "string" ? edge.permission : "";
+      return KNOWN_PERMISSIONS.has(perm) ? perm.toLowerCase() : null;
+    }
+  }
+  const pageInfo = collaborators.pageInfo;
+  if (
+    typeof pageInfo === "object" &&
+    pageInfo !== null &&
+    (pageInfo as Record<string, unknown>).hasNextPage === true
+  )
+    return null;
+  return "none";
+}
+
+/** Whether `login` can write to the home repository: an admin, maintainer or writer; an aborted `signal` ends the read. */
+export async function canWrite(
+  client: Pick<Client, "home" | "transport">,
+  login: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const permission = await collaboratorPermission(client, login, signal);
+  return permission !== null && WRITERS.has(permission.toUpperCase());
 }
 
 /**

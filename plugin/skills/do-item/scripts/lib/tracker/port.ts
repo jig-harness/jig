@@ -306,6 +306,8 @@ export interface PoolIssue {
   size: string | null;
   createdAt: string;
   updatedAt?: string;
+  /** Immutable timestamp of the issue's latest terminal transition, when closed and supported by the adapter. */
+  terminalAt?: string | null;
   state: IssueState & { id: string };
   assignee: { id: string; name: string } | null;
   /** Number of assignees where the tracker supports more than one and the read counted them. */
@@ -652,6 +654,13 @@ export interface Tracker
    * from another's and from this credential's own; absent when it cannot.
    */
   readonly commentAuthors?: boolean;
+  /**
+   * Whether batch and pool issue reads (`issuesByKeys`, `poolIssue`,
+   * `poolIssues`) expose each closed issue's immutable terminal transition
+   * timestamp (`terminalAt`). Absent or false means the adapter cannot supply
+   * one, so acceptance watermarks fail closed for terminal children.
+   */
+  readonly terminalTimestamps?: boolean;
   /** The tracker's own name for a canonical state; `null` for an optional state left unset. */
   stateName: StateNameOf;
   /** Every effective workflow map, including the repository default; absent for one workflow. */

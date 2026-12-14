@@ -905,7 +905,11 @@ describe("list_comments.ts", () => {
     writeFakeProgram(
       join(bin, "linear"),
       linearApiStub([
-        { operation: OP, variables: '{"id":"ENG-1","after":null}', payload },
+        {
+          operation: OP,
+          variables: '{"id":"ENG-1","team":"ENG","after":null}',
+          payload,
+        },
         ...more.map((m) => ({ operation: OP, ...m })),
       ]),
     );
@@ -963,9 +967,9 @@ describe("list_comments.ts", () => {
       ),
       [
         {
-          variables: '{"id":"ENG-1","after":"cur-1"}',
+          variables: '{"id":"ENG-1","team":"ENG","after":"cur-1"}',
           payload: comments(
-            '[{"id":"c1","body":"## Scout Findings (abc1234)","createdAt":"2026-09-01T00:00:00.000Z","user":{"id":"u","name":"maintainer","guest":false}}]',
+            '[{"id":"c1","body":"## Scout Findings (abc1234)","createdAt":"2026-09-01T00:00:00.000Z","user":{"id":"u","name":"maintainer","guest":false,"teams":{"nodes":[{"key":"ENG"}]}}}]',
           ),
         },
       ],
@@ -999,7 +1003,7 @@ describe("list_comments.ts", () => {
       ),
       [
         {
-          variables: '{"id":"ENG-1","after":"cur-1"}',
+          variables: '{"id":"ENG-1","team":"ENG","after":"cur-1"}',
           payload: comments(
             '[{"id":"c2","body":"y"}]',
             '{"hasNextPage":true,"endCursor":"cur-1"}',
@@ -1025,7 +1029,11 @@ describe("list_comments.ts", () => {
     );
 
   it("its output feeds directly into select_scout_finding.ts", () => {
-    const listRun = run(findings('{"id":"u","name":"m","guest":false}'));
+    const listRun = run(
+      findings(
+        '{"id":"u","name":"m","guest":false,"teams":{"nodes":[{"key":"ENG"}]}}',
+      ),
+    );
     expect(listRun.status).toBe(0);
     const select = selectFrom(listRun.stdout);
     expect(select.status).toBe(0);

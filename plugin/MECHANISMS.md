@@ -541,8 +541,11 @@ development and shipped as a version.
   `jig dispatch marker claim`, `check` before each act outside the pull
   request, and `done` at the end (`dispatch/marker.ts`). A marker counts only
   when the dispatcher's own login or a verified repository writer wrote
-  it. Of two trusted markers the commands stand down for the earlier
-  comment; the dispatcher instead reports a conflict, naming the earlier,
+  it. A GitHub App bot's permission cannot be read by any other credential,
+  so its marker is never the dispatcher's own and never fails the read, but it
+  is weighed like a trusted one. Of the markers the rule weighs, the commands
+  stand down for the earlier comment; the dispatcher instead reports a
+  conflict, naming the earlier,
   and plans no follow-up until a person settles the duplicate
   (`dispatch/lib/plan-followups.ts`). A claim no run will finish (a person's
   not marked done, or another host's with no answer, past

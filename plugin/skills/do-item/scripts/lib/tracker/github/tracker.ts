@@ -18,22 +18,16 @@ import { labelCodec } from "../facets/label.ts";
  *   issue instead; those comments, by people who can write to the
  *   repository, are still read as related links until `migrateRelations`
  *   has converted them;
- * - a trusted comment: one whose author owns the repository, belongs to its
- *   organization or is a collaborator.
+ * - a trusted comment: one whose author has verified repository write access
+ *   (`write`, `maintain`, or `admin`), or is the signed-in credential.
  *
  * The reports and candidate pools are in `reports.ts`.
  */
 
 import type { CanonicalState, IssuePatch, Tracker } from "../port.ts";
 import { type CoreTracker, withFacets } from "../facets/tracker.ts";
-import type {
-  IssueComment,
-  IssueRelation,
-  IssueSummary,
-  TrackerUser,
-} from "../port.ts";
+import type { IssueComment, IssueRelation, IssueSummary } from "../port.ts";
 import { TrackerRequestError } from "../port.ts";
-import { UNKNOWN_ASSOCIATION } from "../comment-port.ts";
 import { namedState } from "../config-error.ts";
 import {
   checkPatch,
@@ -70,8 +64,12 @@ import {
   legacyTargets,
   migrateRelations,
 } from "./related-migration.ts";
+import {
+  type CommentNode,
+  readComments,
+  type ReadCommentsOptions,
+} from "./comments.ts";
 import { GitHubApiError, pageAll } from "./transport.ts";
-import { parseMs } from "../../../../../../shared/time.ts";
 
 const SUB_ISSUES = (fields: string) => `
 query TrackerChildren($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -80,19 +78,6 @@ query TrackerChildren($owner: String!, $name: String!, $number: Int!, $after: St
       subIssues(first: ${PAGE}, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes { ${fields} }
-      }
-    }
-  }
-}`;
-
-const COMMENTS = `
-query TrackerComments($owner: String!, $name: String!, $number: Int!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    issue(number: $number) {
-      id
-      comments(first: ${PAGE}, after: $after) {
-        pageInfo { hasNextPage endCursor }
-        nodes { id url body createdAt lastEditedAt authorAssociation viewerDidAuthor author { login ... on Node { id } } }
       }
     }
   }
@@ -177,36 +162,10 @@ export const M = {
   }`,
 };
 
-/** Authors whose comments are trusted: they can write to the repository. */
-const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
-
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** A node id GitHub gives an issue. */
 const NODE_ID = /^I_[A-Za-z0-9_-]+$/;
-
-export interface CommentNode {
-  id: string;
-  body: string;
-  createdAt: string;
-  trusted: boolean;
-  /** GitHub's `authorAssociation`, as it gave it. */
-  association: string;
-  /** Whether the signed-in credential wrote the comment. */
-  self: boolean;
-  author: TrackerUser | null;
-  url?: string;
-  editedAt: string | null;
-}
-
-/** The user a comment names, or `null` for a deleted account (GitHub's ghost). */
-function authorOf(v: unknown): TrackerUser | null {
-  if (typeof v !== "object" || v === null) return null;
-  const { login, id } = v as Record<string, unknown>;
-  return typeof login === "string" && login !== "" && typeof id === "string"
-    ? { id, name: login }
-    : null;
-}
 
 export function gitHubTracker(client: Client): Tracker {
   const { home, model, ctx } = client;
@@ -214,60 +173,12 @@ export function gitHubTracker(client: Client): Tracker {
   /** Priority is kept in labels, as the adapter always kept it, unless a store is named. */
   const priorityInLabels = client.facetSlots.priority.store === "label";
 
-  async function comments(
+  function comments(
     key: string,
     signal?: AbortSignal,
+    options?: ReadCommentsOptions,
   ): Promise<{ id: string; comments: CommentNode[] }> {
-    const ref = client.ref(key);
-    let id = "";
-    const nodes = await pageAll(
-      client.transport,
-      COMMENTS,
-      { owner: ref.owner, name: ref.name, number: ref.number },
-      (d) => {
-        const issue = record(
-          record(d.repository, "repository").issue,
-          `issue ${key}`,
-        );
-        id = str(issue.id, `issue ${key}.id`);
-        return issue.comments;
-      },
-      `comments of ${key}`,
-      signal,
-    );
-    return {
-      id,
-      comments: nodes.map((c, i) => {
-        const n = record(c, `comments of ${key}[${i}]`);
-        const createdAt = str(
-          n.createdAt,
-          `comments of ${key}[${i}].createdAt`,
-        );
-        if (!Number.isFinite(parseMs(createdAt)))
-          throw new GitHubApiError(`issue ${key}: an unreadable comment node`);
-        return {
-          id: str(n.id, `comments of ${key}[${i}].id`),
-          body: str(n.body, `comments of ${key}[${i}].body`),
-          createdAt,
-          // The viewer's own comments too: a bot token's writes carry no
-          // association, and the adapter must read back what it wrote.
-          trusted:
-            TRUSTED.has(String(n.authorAssociation)) ||
-            n.viewerDidAuthor === true,
-          association:
-            typeof n.authorAssociation === "string" &&
-            n.authorAssociation !== ""
-              ? n.authorAssociation
-              : UNKNOWN_ASSOCIATION,
-          self: n.viewerDidAuthor === true,
-          author: authorOf(n.author),
-          ...(typeof n.url === "string" && n.url !== "" ? { url: n.url } : {}),
-          // A supplied but malformed edit time is kept as written so the
-          // answer reader rejects the comment.
-          editedAt: typeof n.lastEditedAt === "string" ? n.lastEditedAt : null,
-        };
-      }),
-    };
+    return readComments(client, key, signal, options);
   }
 
   async function children(
@@ -537,7 +448,13 @@ export function gitHubTracker(client: Client): Tracker {
       ...dependencies(found.raw, key),
       ...duplicates(found.raw, found.issue),
       ...nativeRelated(found.raw, key),
-      ...legacyRelated((await comments(key)).comments),
+      ...legacyRelated(
+        (
+          await comments(key, undefined, {
+            verify: (c) => legacyTargets(c.body).length > 0,
+          })
+        ).comments,
+      ),
     ];
     const ids = all.map((r) => `${r.type} ${r.issue}`);
     return all.filter((_, i) => ids.indexOf(ids[i] as string) === i);
@@ -679,6 +596,7 @@ export function gitHubTracker(client: Client): Tracker {
       model.stateLabels,
     ]),
     commentAuthors: true,
+    terminalTimestamps: true,
     stateName: model.stateName,
 
     async reach(signal) {

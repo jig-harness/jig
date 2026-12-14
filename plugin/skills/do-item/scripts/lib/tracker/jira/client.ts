@@ -18,7 +18,11 @@ import { TrackerConfigError } from "../config-error.ts";
 import { defaultFacets, type Facets } from "../facets/config.ts";
 import { TrackerRequestError } from "../port.ts";
 export type { JiraComment } from "./comments.ts";
-import { commentOf, type JiraComment } from "./comments.ts";
+import {
+  commentOf,
+  type JiraComment,
+  resolveJiraAuthorTrust,
+} from "./comments.ts";
 import { type BlockedField, resolveBlockedFields } from "./blocked-fields.ts";
 import {
   type FacetField,
@@ -183,6 +187,11 @@ export interface Client {
   /** Whether the account can be assigned issues in the project (cached, shared: an aborted `signal` ends only this wait); `trusted`: whether a user (a comment author, an assigner) is. */
   assignable(accountId: string, signal?: AbortSignal): Promise<boolean>;
   trusted(u: Record<string, unknown> | null, s?: AbortSignal): Promise<boolean>;
+  /** Three-valued author trust: `true` writer, `false` verified non-writer, `null` unverifiable. */
+  authorTrust(
+    u: Record<string, unknown> | null,
+    s?: AbortSignal,
+  ): Promise<boolean | null>;
   /** The credential's profile time zone, read once. */
   timeZone(): Promise<string>;
 }
@@ -953,10 +962,12 @@ export function jiraClient(opts: ClientOptions): Client {
       return signal === undefined ? found : waitFor(found, signal);
     },
 
+    authorTrust(user, signal) {
+      return resolveJiraAuthorTrust(user, client.assignable, signal);
+    },
+
     async trusted(user, signal) {
-      if (user === null || typeof user.accountId !== "string") return false;
-      if (user.accountType !== "atlassian" || user.guest === true) return false;
-      return client.assignable(user.accountId, signal);
+      return (await client.authorTrust(user, signal)) === true;
     },
 
     timeZone() {
