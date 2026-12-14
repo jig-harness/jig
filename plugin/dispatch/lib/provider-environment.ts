@@ -42,7 +42,10 @@ import {
 } from "../../shared/agent-harness/codex.ts";
 import { harnessOfProgram } from "../../shared/agent-harness/index.ts";
 import { opencode } from "../../shared/agent-harness/opencode.ts";
-import { PROVIDER_IDENTITY_VARIABLE } from "../../skills/drive-pr/scripts/lib/identity.ts";
+import {
+  PROVIDER_IDENTITY_VARIABLE,
+  PROVIDER_MODEL_VARIABLE,
+} from "../../skills/drive-pr/scripts/lib/identity.ts";
 
 /**
  * The variable the wrapper hands a resolved credential to its supervisor
@@ -74,6 +77,7 @@ const ROUTING_NAMES = [
   WITHHELD_HANDOFF,
   CODEX_PROFILE_BASE_URL_ENV,
   PROVIDER_IDENTITY_VARIABLE,
+  PROVIDER_MODEL_VARIABLE,
   SECRET_VARIABLES,
 ] as const;
 
@@ -303,6 +307,7 @@ export function withProviderVariables(
 ): Record<string, string> {
   withoutVariables(env, PROVIDER_KEYS, ROUTING_PREFIXES);
   env[PROVIDER_IDENTITY_VARIABLE] = launch.identity;
+  if (launch.model !== undefined) env[PROVIDER_MODEL_VARIABLE] = launch.model;
   const route = providerRoute(launch.harness, launch.provider, launch.protocol);
   if (route === null) return env;
   for (const name of route.emptied) env[name] = "";
