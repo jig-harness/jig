@@ -26,9 +26,10 @@ import type {
   PoolQuery,
   StartedIssueActivity,
 } from "../port.ts";
+import { parseMs } from "../../../../../../shared/time.ts";
 import { epicTypesOfLabel } from "../../../../../../shared/tracker-labels.ts";
 import type { CorePoolIssue, CoreTracker } from "../facets/tracker.ts";
-import { TrackerRequestError } from "../port.ts";
+import { CLOSED_STATE_TYPES, TrackerRequestError } from "../port.ts";
 import { fold } from "../facets/values.ts";
 import { checkPoolQuery, inWindow } from "../requests.ts";
 import type { Client } from "./client.ts";
@@ -122,6 +123,17 @@ export function reportOperations(
     return issue.resolutionDate ?? issue.categoryChangedAt;
   }
 
+  /** Latest immutable terminal transition timestamp, preferring the newer of statusCategoryChangedDate and resolutionDate. */
+  function terminalAt(issue: JiraIssue): string | null {
+    const type = stateType(issue);
+    if (!CLOSED_STATE_TYPES.some((kind) => kind === type)) return null;
+    const changed = issue.categoryChangedAt;
+    const resolved = issue.resolutionDate;
+    if (changed !== null && resolved !== null)
+      return parseMs(changed) >= parseMs(resolved) ? changed : resolved;
+    return changed ?? resolved;
+  }
+
   function requireOwnKey(key: string): void {
     if (!ownKey.test(key))
       throw new TrackerRequestError(
@@ -199,12 +211,14 @@ export function reportOperations(
         });
         parent = p.parent?.key;
       }
+      const term = terminalAt(issue);
       return {
         id: issue.key,
         title: issue.title,
         labels: issue.labels,
         createdAt: issue.createdAt,
         completedAt: completedAt(issue),
+        ...(term === null ? {} : { terminalAt: term }),
         stateType: stateType(issue),
         description: issue.description,
         nativeType: nativeTypeOf(issue),
@@ -271,6 +285,7 @@ export function reportOperations(
     hasChildren: boolean,
   ): CorePoolIssue {
     const { state } = model.read(issue);
+    const term = terminalAt(issue);
     return {
       identifier: issue.key,
       nativeType: nativeTypeOf(issue),
@@ -279,6 +294,7 @@ export function reportOperations(
       priority: model.priorityOf(issue.priority),
       createdAt: issue.createdAt,
       updatedAt: issue.updatedAt,
+      ...(term === null ? {} : { terminalAt: term }),
       state: { ...state, id: issue.status.id },
       assignee:
         issue.assignee === null
@@ -563,13 +579,17 @@ export function reportOperations(
           if (
             c.body.includes(query.text) &&
             inWindow(c.createdAt, query.createdIn)
-          )
+          ) {
+            const authority = await client.authorTrust(c.author);
             out.push({
               issue: issue.key,
               body: c.body,
               createdAt: c.createdAt,
-              trusted: await client.trusted(c.author),
+              editedAt: c.editedAt,
+              trusted: authority === true,
+              ...(authority === null ? { unverifiedAuthority: true } : {}),
             });
+          }
       return out;
     },
 
@@ -577,16 +597,19 @@ export function reportOperations(
       requireOwnKey(key);
       const issue = await client.mustIssue(key, signal);
       const comments = [];
-      for (const c of await client.comments(issue.key, signal))
+      for (const c of await client.comments(issue.key, signal)) {
+        const authority = await client.authorTrust(c.author, signal);
         comments.push({
           id: c.id,
           body: c.body,
           createdAt: c.createdAt,
-          trusted: await client.trusted(c.author, signal),
+          trusted: authority === true,
+          ...(authority === null ? { unverifiedAuthority: true } : {}),
           author: commentAuthor(c.author),
           url: commentUrl(client.site, issue.key, c.id),
           editedAt: c.editedAt,
         });
+      }
       return { uuid: issue.id, comments };
     },
 

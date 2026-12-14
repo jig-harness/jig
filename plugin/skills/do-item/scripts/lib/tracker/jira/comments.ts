@@ -68,3 +68,28 @@ export function commentAssociation(
   if (trusted) return "MEMBER";
   return commentAuthor(author) === null ? UNKNOWN_ASSOCIATION : "NONE";
 }
+
+/**
+ * Resolve a Jira comment author's non-guest project write membership:
+ * - `true`: licensed, non-guest Atlassian user assignable in the project
+ * - `false`: verified non-writer (deleted account, app/customer, guest, inactive, or not assignable)
+ * - `null`: author membership cannot be established (missing/unknown accountType, missing accountId, or malformed guest flag)
+ */
+export async function resolveJiraAuthorTrust(
+  user: Record<string, unknown> | null,
+  assignable: (accountId: string, signal?: AbortSignal) => Promise<boolean>,
+  signal?: AbortSignal,
+): Promise<boolean | null> {
+  if (user === null) return false;
+  if (typeof user.accountId !== "string" || user.accountId === "") return null;
+  if (
+    user.accountType === "app" ||
+    user.accountType === "customer" ||
+    user.guest === true ||
+    user.active === false
+  )
+    return false;
+  if (user.accountType !== "atlassian") return null;
+  if (user.guest !== undefined && typeof user.guest !== "boolean") return null;
+  return assignable(user.accountId, signal);
+}

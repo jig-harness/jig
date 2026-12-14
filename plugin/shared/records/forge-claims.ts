@@ -21,13 +21,22 @@
  * which round of it. A claim in a form written before this one (no envelope,
  * or an older version of the kind) is read through its kind's `legacy` reader.
  *
- * One rule decides between claims: of the trusted claims on one key and
+ * One rule decides between claims: of the claims weighed on one key and
  * generation, the earliest comment (the lowest id) wins. A rule may name a
  * lapse window, past which a later claim on the same key and generation
  * replaces a winner whose owner never acted on it (the takeover's lease
  * window). A comment counts only when the caller's own forge login wrote it
  * or the forge verifies the author has repository write access
- * (`trusted-authors.ts`); any other is listed as untrusted and ignored.
+ * (`trusted-authors.ts`); any other is listed as untrusted and ignored. A
+ * relevant claim whose author the read cannot settle fails the read closed,
+ * since ignoring it could let a competing claim win while its authority is
+ * unknown — except a GitHub App bot's, whose permission no other credential
+ * can ever read: its claim is listed with its authority unverified and
+ * never fails a later read of the pull request, so the reader never acts
+ * on it as its own claim. It is weighed for every kind, a one-key kind's
+ * included (`weighedClaim`), so its record still holds the key and
+ * generation it names against a competing claim until the lapse window, a
+ * takeover past the wedged driver it replaces, or a person reconciles it.
  *
  * The forge offers no conditional create for a comment, and its listing can
  * lag behind a post, so a claim is a post followed by a read-back. When the
@@ -60,7 +69,9 @@ import { failedBy, outboundOf } from "../outbound/failure.ts";
 import { ghRunFailure } from "../outbound/github.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import { ghCall } from "../proc.ts";
+import { weighedClaim } from "./shared.ts";
 import {
+  isAppBotLogin,
   isTrustedAuthor,
   repositoryAuthorTrust,
   verifyGitHubComments,
@@ -347,9 +358,17 @@ function lapsed(winner: Arbitrable, later: Arbitrable, lapseMs?: number) {
   );
 }
 
-/** A listed comment as the rule weighs it, or `null` when it does not claim anything it can weigh. */
+/**
+ * A listed comment as the rule weighs it, or `null` when it does not claim
+ * anything it can weigh. A claim whose author's authority the read could
+ * not settle is weighed like a trusted one for every kind, a one-key kind's
+ * included: ignoring it would let a competing credential post and then act
+ * on the key and generation an app bot already holds, or run a follow-up
+ * beside the app's or again after it. A takeover past the lapse window and
+ * a person are how such a claim is reconciled.
+ */
 function weighed(kind: ClaimKind, c: ListedClaim): Claim | null {
-  if (!c.trusted) return null;
+  if (!weighedClaim(c)) return null;
   const who = { id: c.id, login: c.login, createdAt: c.createdAt };
   if (c.record.ok) return { ...c.record.value, ...who };
   if (kind.onlyKey === undefined) return null;
@@ -363,7 +382,7 @@ function weighed(kind: ClaimKind, c: ListedClaim): Claim | null {
   };
 }
 
-/** The trusted claims of a listing on `key` (and `generation`, where given), earliest first. */
+/** The weighed claims of a listing on `key` (and `generation`, where given), earliest first. */
 function claimsOn(
   kind: ClaimKind,
   listing: readonly ListedClaim[],
@@ -409,6 +428,13 @@ async function gh(
 
 const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
 
+/** The login the forge names a comment's author by, or `""` when it names none. */
+function authorLogin(c: unknown): string {
+  if (!isRecord(c)) return "";
+  const user = isRecord(c.user) ? c.user : undefined;
+  return user === undefined ? "" : textOf(user.login);
+}
+
 /** One comment of a listing page, when it opens as a claim of `kind`. */
 function listed(
   kind: ClaimKind,
@@ -419,7 +445,7 @@ function listed(
   if (!isRecord(c) || typeof c.id !== "number") return null;
   const record = readClaim(kind, textOf(c.body), target);
   if (record === null) return null;
-  const login = isRecord(c.user) ? textOf(c.user.login) : "";
+  const login = authorLogin(c);
   const association = textOf(c.author_association);
   return {
     id: c.id,
@@ -517,12 +543,17 @@ export async function list(
   // A relevant claim whose writer could not be verified is not the same as
   // an untrusted claim.  Ignoring it would let a competing claim win while
   // the authority of the first one is unknown.
+  // An app bot's permission can never be read by a credential other than its
+  // own, so failing on its claim would leave the pull request's claims
+  // unreadable to every other credential for good. Its claim stays listed
+  // with its authority unverified, which counts for no reader.
   if (
     verified.some(
       (comment) =>
         isRecord(comment) &&
         comment.authorRepositoryWriter === null &&
-        readClaim(kind, textOf(comment.body), target) !== null,
+        readClaim(kind, textOf(comment.body), target) !== null &&
+        !isAppBotLogin(authorLogin(comment)),
     )
   )
     return failed(
