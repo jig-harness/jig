@@ -2,7 +2,7 @@
 title: "ADR-0016: An optional hub serves hosts that keep authority"
 type: adr
 status: amended
-description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) with a Cloudflare adapter planned after the claims and owner-leases wave, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; building it waits on a week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
+description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) with a Cloudflare adapter planned after the claims and owner-leases wave, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; its first wave is built after the week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
 version: "1.9"
 last_updated: 2026-12-14
@@ -52,8 +52,8 @@ person meet these forces:
 
 How much of a credential's spend is the dispatcher's reads, rather than
 the sessions', and how many deployments dispatch one repository from more
-than one host, is not yet measured; the decision below is taken with that
-measurement as the gate to building.
+than one host, is what the pre-wave measurement was taken to answer; the
+decision below was taken with that measurement as the gate to building.
 
 ## Decision
 
@@ -66,19 +66,25 @@ stopped calling, serves the source feed of every host's work, and may
 offer work to a host with free slots. Its design is
 [design/control-plane.md](../../design/control-plane.md).
 
-### Building waits on a measurement
+### The measurement before the first wave
 
-Design and planning go on, and the dispatcher's seams may be built, but
-the hub's first wave is built only after a week of the cost ledger, taken
-once the drive's conditional reads
+The hub's first wave waited on a week of the cost ledger, taken once the
+drive's conditional reads
 ([#1432](https://github.com/jig-harness/jig/pull/1432)) and the tick's
 cheaper re-reads ([#1436](https://github.com/jig-harness/jig/issues/1436))
-have landed, splitting the dispatcher's reads from the sessions' per
+had landed, splitting the dispatcher's reads from the sessions' per
 credential and per repository, and a count of the real deployments that
-dispatch the same repositories from more than one host. The first wave is
-built when the dispatcher's reads and drive passes' polling together are
-at least a third of a shared credential's spend; otherwise the hub waits
-and the per-host fixes come first.
+dispatch the same repositories from more than one host; the gate was the
+dispatcher's reads and drive passes' polling together being at least a
+third of a shared credential's spend, and below it the hub waited and the
+per-host fixes came first. The measurement
+([#1459](https://github.com/jig-harness/jig/issues/1459)) has been taken
+and the first wave is built and documented in
+[plugin/hub/README.md](../../plugin/hub/README.md), with its live
+acceptance week
+([#1471](https://github.com/jig-harness/jig/issues/1471)) and its
+correctness tails open
+([design/control-plane.md § Build order](../../design/control-plane.md#build-order)).
 
 ### Sized for 50 hosts, partitioned
 
@@ -171,7 +177,7 @@ units off the webhook listener's event loop.
   waiting cache can reuse the report it held; otherwise it reads in full.
   Its value is mainly the dispatchers', which use it from the first wave. Drive passes join it in
   the first wave too, whatever drive polling's share of the busiest shared
-  credential's spend: the measurement before the first wave tracks that
+  credential's spend: the measurement before the first wave recorded that
   share, and each host reports the polls its drive passes did not make
   ([Amendments](#amendments)).
 - While its hub answers, an enrolled dispatcher reads the hub's world view
@@ -327,8 +333,8 @@ the sweep and the alarms, and Effect stays declined.
 - **Per-host fixes only.** Conditional reads on each host and each host's
   tick sending a heartbeat to an external monitor close part of the
   problem with no hub: the GitHub side of reads that did not change, and
-  the stopped host. They come first, and the measurement that gates the
-  first wave is taken after them; they leave the tracker's shared limit,
+  the stopped host. They came first, and the measurement that gated the
+  first wave was taken after them; they leave the tracker's shared limit,
   the drives' polling, shared pickups, a dead host's work and one view
   across hosts.
 - **A WebSocket-only change feed.** Rejected: a held connection does not
@@ -397,9 +403,10 @@ the sweep and the alarms, and Effect stays declined.
 
 ## When to reopen
 
-- The measurement before the first wave shows the dispatcher's reads and
-  drive passes' polling are less than a third of a shared credential's
-  spend.
+- The first wave's live acceptance
+  ([#1471](https://github.com/jig-harness/jig/issues/1471)) shows the
+  hub's spend beyond its acceptance bar
+  ([design/control-plane.md § Build order](../../design/control-plane.md#first-wave-built-with-live-acceptance-and-tails-open)).
 - The sweep's drift stays high enough that events cannot be the main
   feed, or low enough that the sweep's cadence can be slowed further.
 - The hub's grants and the forge's claims disagree often enough that the
@@ -429,7 +436,11 @@ host's session is review's to hold.
 
 ### 2026-12-14 · Reorder claims and owner leases ahead of the Cloudflare adapter (v1.9)
 
-Touches the Decision's adapter build order and owner-duty list. Claims,
+Touches the Decision's adapter build order, owner-duty list and the
+pre-wave measurement's status: the measurement
+([#1459](https://github.com/jig-harness/jig/issues/1459)) was taken and
+the first wave is built, with its live acceptance week
+([#1471](https://github.com/jig-harness/jig/issues/1471)) open. Claims,
 renewable leases, restart quarantine, owner leases and silent-host
 detection move ahead of the Cloudflare Workers and Durable Objects
 adapter, built directly on the portable core and the process adapter

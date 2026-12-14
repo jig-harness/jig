@@ -1670,7 +1670,7 @@ alongside.
    forge and tracker claim fences authoritative and keep the 2-second
    ordinary-call fallback to direct claims when the hub fails, unlocking
    shared multi-host pickups on the same repository.
-4. **Owner leases and `DisableRecord` port.** Add `DisableRecordPort` in
+4. **Owner leases and `DisableRecordPort`.** Add `DisableRecordPort` in
    `plugin/hub/core/ports.ts` (implemented in `plugin/hub/process/` outside
    `jig hub backup` and restore), add `owner_leases` in the `repo:`
    partition, return repository owners with their lease and 60-second drain
@@ -1696,9 +1696,14 @@ passes; and the 50-host load test meets its targets on the process adapter.
 ### Later waves, each planned when the one before is in use
 
 - **Work offers:** default policy, `/v1/offers`, and `jig hub offers --explain`.
-- **Chat bridge inside the hub:** run the chat bridge ([chat.md](chat.md)) inside the hub, recording its webhook choice in [ADR-0022](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md).
-- **Cloudflare Workers + Durable Objects adapter:** portable core on Workers and Durable Object SQLite, stating monthly cost from its load test before building.
-- **PostgreSQL adapter:** Drizzle PostgreSQL schema and storage implementation on demand.
+- **Chat bridge inside the hub:** run the chat bridge
+  ([chat.md](chat.md)) inside the hub, recording its webhook choice in
+  [ADR-0022](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md).
+- **Cloudflare Workers + Durable Objects adapter:** portable core on
+  Workers and Durable Object SQLite, stating monthly cost from its load
+  test before building.
+- **PostgreSQL adapter:** Drizzle PostgreSQL schema and storage
+  implementation on demand.
 
 Future work kept as separate designs (not bundled into the claims and
 owner-leases wave):
