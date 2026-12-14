@@ -30,7 +30,7 @@ export const MAX_VALUE = 200;
 
 /** Field names that hold text or a secret, never a code or an id. */
 const DENIED =
-  /^(body|bodies|payload|headers?|token|tokens|secret|secrets|password|authorization|cookie|signature|comment|comments|text|title|message|cause|stack|url)$/i;
+  /^(body|bodies|payload|headers?|token|tokens|secret|secrets|password|authorization|cookie|signature|comment|comments|text|title|message|cause|stack|url|ownerClaims|(?:owner)?challenges?)$/i;
 
 /** The field the local log keeps, scrubbed: a failure's reason. */
 const REASON = "reason";

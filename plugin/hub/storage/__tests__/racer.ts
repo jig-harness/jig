@@ -8,6 +8,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { DRAIN_MS, grantClaim, LEASE_MS } from "../../core/claim-operations.ts";
 import { takeInFlightRead, takeJobLease } from "../../core/operations.ts";
+import { decideOwner } from "../../core/owner-operations.ts";
 import {
   DIRECTORY_PARTITION,
   repositoryPartition,
@@ -31,6 +32,7 @@ export interface RaceAnswer {
   readonly lease: boolean | string;
   readonly read: boolean | string;
   readonly claim: boolean | string;
+  readonly owner: boolean | string;
 }
 
 /** The time every racer passes, so the rows' conditions are the same for each. */
@@ -64,6 +66,14 @@ export async function race(storage: StoragePort): Promise<void> {
   const holder = `racer-${data.index}`;
   port.postMessage({ ready: data.index });
   for (let round = 1; round <= data.rounds; round++) {
+    const repository = repositoryPartition(`acme/owner-race-${round}`);
+    const expired = await storage.run(context, repository, decideOwner, {
+      host: "previous-owner",
+      now: RACE_AT - LEASE_MS - DRAIN_MS,
+      claim: true,
+      renew: true,
+    });
+    if (!expired.ok) throw new Error(expired.failure.reason);
     waitFor(barrier, round, data.waitMs);
     const lease = await storage.run(
       context,
@@ -90,12 +100,21 @@ export async function race(storage: StoragePort): Promise<void> {
       leaseMs: LEASE_MS,
       drainMs: DRAIN_MS,
     });
+    const ownership = await storage.run(context, repository, decideOwner, {
+      host: holder,
+      now: RACE_AT,
+      claim: true,
+      renew: true,
+    });
     const answer: RaceAnswer = {
       round,
       index: data.index,
       lease: lease.ok ? lease.value.taken : lease.failure.code,
       read: read.ok ? read.value.taken : read.failure.code,
       claim: claim.ok ? claim.value.granted : claim.failure.code,
+      owner: ownership.ok
+        ? ownership.value.outcome === "granted"
+        : ownership.failure.code,
     };
     port.postMessage(answer);
   }

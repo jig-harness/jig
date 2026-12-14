@@ -10,6 +10,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureIdentity } from "../../shared/liveness.ts";
+import { ok } from "../../shared/outcome.ts";
+import type { SharedRecords } from "../../shared/records/shared.ts";
 import type {
   CommentFact,
   Tracker,
@@ -164,6 +166,61 @@ async function planRelease(root: string): Promise<void> {
 }
 
 describe("the steps on a person's answer", () => {
+  it("rechecks ownership after the reads before a follow-up marker changes", async () => {
+    const calls: string[] = [];
+    const end: SharedRecords["end"] = async (...args) => {
+      calls.push("read to edit");
+      const admission = await args[5]?.beforeWrite();
+      if (admission?.ok === false) return admission;
+      calls.push("edited");
+      return ok(undefined);
+    };
+    const records = {
+      list: async () => {
+        calls.push("read marker");
+        return ok([
+          {
+            id: 41,
+            trusted: true,
+            says: ok({
+              run: "tick",
+              record: "kept",
+              host: null,
+              owner: null,
+              end: null,
+            }),
+          },
+        ]);
+      },
+      release: async () => {
+        calls.push("deleted");
+        return ok(undefined);
+      },
+      end,
+    } as unknown as SharedRecords;
+    const port = stationPorts(
+      inputs({
+        shared: { records } as SharedContext,
+        ownerPermit: async () => {
+          calls.push("permit");
+          return false;
+        },
+      }),
+    );
+    expect(reasonOf(await port.rerunFollowup(7, 41))).toContain(
+      "owner permission",
+    );
+    expect(reasonOf(await port.doneFollowup(7, 41))).toContain(
+      "owner permission",
+    );
+    expect(calls).toEqual([
+      "read marker",
+      "permit",
+      "read marker",
+      "read to edit",
+      "permit",
+    ]);
+  });
   it("releases a stalled pickup's claim to the state a pickup starts from", async () => {
     const i = inputs();
     const done = await stationPorts(i).releasePickup("#513");

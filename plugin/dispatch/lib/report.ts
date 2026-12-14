@@ -303,6 +303,11 @@ function unavailableServices(receipt: TickReceipt): string[] {
   const { since, code } = receipt.hub;
   return [
     `hub unavailable since ${since} (${code}); using direct dispatch`,
+    ...(receipt.hub.needsAttention === true
+      ? [
+          "Owner duties are paused. Restore the hub or run jig hub release-owner.",
+        ]
+      : []),
     ...sources,
   ];
 }

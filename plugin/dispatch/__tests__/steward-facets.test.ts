@@ -126,6 +126,23 @@ test("fills an empty facet and records the steward's reason", async () => {
   expect(f.comments[0]).toContain(record.reason);
 });
 
+test("checks steward permission again after reading the facet for the update", async () => {
+  const f = fixture();
+  let renewals = 0;
+  const result = await applyStewardFacet(
+    f.tracker,
+    record,
+    [issue()],
+    {},
+    async () => {
+      return ++renewals === 1;
+    },
+  );
+  expect(result.ok).toBe(false);
+  expect(f.comments).toHaveLength(1);
+  expect(f.writes).toEqual([]);
+});
+
 test("preserves a facet a person set since the digest", async () => {
   const f = fixture();
   f.current().priority = 1;

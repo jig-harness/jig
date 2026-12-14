@@ -30,6 +30,7 @@ import {
 import { hubWebhookChecks } from "./process/doctor-webhooks.ts";
 import { dispatcherReason, hubJobSpec, installHub } from "./process/install.ts";
 import { rotateWebhook, rotateWebhookFromStdin } from "./process/rotate.ts";
+import { releaseOwnerCommand } from "./process/release-owner.ts";
 import { inHubContainer } from "./process/settings.ts";
 
 /** `jig hub rotate webhook`: the rotation its options name. */
@@ -68,6 +69,7 @@ export const hubComponent: Component<HubArguments> = {
         : serveForeground(args.settings);
     if (args.action === "join") return joinHub(args.address, args.fingerprint);
     if (args.action === "leave") return leaveHub();
+    if (args.action === "release-owner") return releaseOwnerCommand(args);
     return enrollmentCommand(args);
   },
   job: hubJobSpec,

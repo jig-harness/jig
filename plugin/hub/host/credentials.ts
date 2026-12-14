@@ -42,7 +42,7 @@ function validCredential(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 }
 
-export function withEnrollmentLock<T>(
+function withEnrollmentLock<T>(
   work: () => Outcome<T, "unreadable" | "invalid">,
   path = credentialsFile(),
 ): Outcome<T, "unreadable" | "invalid"> {
@@ -96,16 +96,21 @@ export function readHubCredentials(
   } catch (error) {
     return errnoCode(error) === "ENOENT"
       ? ok(null)
-      : failed("unreadable", "cannot open the host's hub credentials");
+      : failed(
+          "unreadable",
+          `cannot open the host's hub credentials at ${path}`,
+          error,
+        );
   }
-  const credentials = readCredentialFile(fd);
+  const credentials = readCredentialFile(fd, path);
   try {
     closeSync(fd);
-  } catch {
+  } catch (error) {
     if (credentials.ok)
       return failed(
         "unreadable",
-        "cannot close the host's hub credentials file",
+        `cannot close the host's hub credentials file at ${path}`,
+        error,
       );
   }
   return credentials;
@@ -113,6 +118,7 @@ export function readHubCredentials(
 
 function readCredentialFile(
   fd: number,
+  path: string,
 ): Outcome<HubCredentials, "unreadable" | "invalid"> {
   try {
     const stat = fstatSync(fd);
@@ -128,8 +134,18 @@ function readCredentialFile(
       );
     const value: unknown = JSON.parse(readFileSync(fd, "utf8"));
     return decodeCredentials(value);
-  } catch {
-    return failed("unreadable", "cannot read the host's hub credentials");
+  } catch (error) {
+    // JSON parser errors may include bytes from the credentials file.
+    if (error instanceof SyntaxError)
+      return failed(
+        "invalid",
+        `the hub credentials at ${path} are not valid JSON`,
+      );
+    return failed(
+      "unreadable",
+      `cannot read the host's hub credentials at ${path}`,
+      error,
+    );
   }
 }
 

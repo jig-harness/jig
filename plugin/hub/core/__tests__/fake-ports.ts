@@ -6,6 +6,7 @@
 import type { Defect, Outcome } from "../../../shared/outcome.ts";
 import { failed, ok } from "../../../shared/outcome.ts";
 import type { OutboundAnswer, OutboundOutcome } from "../outbound.ts";
+import { canReplaceOwnerDisable } from "../owner-disables.ts";
 import type { HeldTarget } from "../world-operations.ts";
 import type { HubPorts } from "../ports.ts";
 import type { UnitContext } from "../unit.ts";
@@ -24,6 +25,10 @@ export function fakePorts(startMs = 1_800_000_000_000): FakePorts {
   const calls: FakePorts["calls"] = [];
   const defects: Defect[] = [];
   const rows = new Map<string, unknown>();
+  const disables = new Map<
+    string,
+    import("../owner-operations.ts").OwnerDisable
+  >();
   const seen = (call: string, context: UnitContext) =>
     calls.push({ call, context });
   const aborted = <Code extends string>(
@@ -39,6 +44,22 @@ export function fakePorts(startMs = 1_800_000_000_000): FakePorts {
       now += ms;
     },
     clock: { now: () => now },
+    disableRecords: {
+      read: async (context) => {
+        seen("disableRecords.read", context);
+        return aborted(context, "aborted") ?? ok([...disables.values()]);
+      },
+      write: async (context, record) => {
+        seen("disableRecords.write", context);
+        const stopped = aborted(context, "aborted");
+        if (stopped) return stopped;
+        const prior = disables.get(record.repository);
+        if (!canReplaceOwnerDisable(prior, record))
+          return failed("refused", "the owner disable record did not advance");
+        disables.set(record.repository, record);
+        return ok(undefined);
+      },
+    },
     storage: {
       run: async (context, partition, op, input) => {
         seen(`storage.${op.name}`, context);

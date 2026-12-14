@@ -91,3 +91,19 @@ test("the claim signals' fields and labels pass unchanged, and a claim's launch 
     }),
   ).toEqual({ stage: "drive", outcome: "restored" });
 });
+
+test("owner telemetry keeps outcomes and drops the host claim and challenge payloads", () => {
+  const fields = {
+    outcome: "undo-requested",
+    ownerChallenges: "4492f7d1-6f83-420d-89ec-ab4df5012d62",
+    ownerClaims: "acme/widgets",
+    token: "a-request-token",
+  };
+  expect(safeFields(fields, "export")).toEqual({ outcome: "undo-requested" });
+  expect(safeFields(fields, "local")).toEqual({ outcome: "undo-requested" });
+  expect(safeLabels(fields)).toEqual({ outcome: "undo-requested" });
+  expect(safeLabels({ call: "renew", outcome: "renewed" })).toEqual({
+    call: "renew",
+    outcome: "renewed",
+  });
+});

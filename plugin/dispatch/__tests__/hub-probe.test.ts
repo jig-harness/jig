@@ -72,6 +72,28 @@ function enrolledMachine(
   };
 }
 
+it("keeps a successful feed result while reporting an owner renewal failure", async () => {
+  const h = harness();
+  const report = await probeHub(enrolledMachine(), true, {
+    dir: h.dir,
+    clock: { now: () => T0 },
+    open: () =>
+      ok({
+        host: "test-host",
+        read: async () => ok({ cursor: "feed-kept", changes: [] }),
+        renewOwners: async () =>
+          failed("unavailable", "owner renewal unavailable"),
+      }),
+    slug: () => ok("acme/widgets"),
+    linearScopes: () => ok({ v: 1, repositories: {}, dropped: [] }),
+    requestWake: () => ok(async () => ok("woken")),
+  });
+  expect(report).toMatchObject({
+    status: "probed",
+    ownerRenewal: "owner renewal unavailable",
+  });
+});
+
 function harness(machineOverrides: Partial<MachineConfig> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "hub-probe-"));
   dirs.push(dir);
