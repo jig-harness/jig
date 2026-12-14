@@ -1,13 +1,15 @@
 /**
  * dispatch: an enrolled tick never acts on a stale or marked hub listing of
  * open pull requests, holds `openPulls` to its stated freshness bound (shorter
- * than `background`), and reads a pull request named by a `jig send` wake even
- * when the hub's listing does not name it yet.
+ * than `background`), and reads a pull request named by a `jig send` wake
+ * whether or not the listing names it (a listed copy may predate the send's
+ * write); a wake it could not read is kept for the waiter's next turn.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
+import { pendingRequests, requestReasons, wakeDir } from "../../shared/wake.ts";
 import {
   formatWakePulls,
   parseWakePulls,
@@ -24,17 +26,24 @@ import {
   type Copy,
   type CopyTarget,
   fromCopy,
+  heldCopy,
   publishConfig,
   type ReadAnswer,
+  signedHub,
 } from "./hub-copy-fixture.ts";
 import {
   asked,
   closeFixture,
+  enroll,
+  fixture,
   FORGE_PART,
+  forgeCalls,
   fullPr,
   hubTick,
   making,
   outcome,
+  since,
+  tick,
 } from "./hub-world-forge-fixture.ts";
 import type { TickReceipt } from "../receipts.ts";
 
@@ -405,5 +414,141 @@ describe("open pull request listing freshness on an enrolled tick", () => {
       "PR #19",
       expect.any(String),
     ]);
+  }, 120_000);
+
+  /** PR #19's node as the forge shows it after `jig send` wrote its label. */
+  const sentCopyOf19 = () =>
+    fullPr(19, {
+      labels: [{ name: "jig:drive" }],
+      createdAt: isoFromMs(currentMs() - MINUTE_MS),
+      updatedAt: isoFromMs(currentMs() - MINUTE_MS),
+    });
+
+  it("re-reads a wake-named pull request the fallback listing already names, so a copy from before the send's write cannot consume the wake", async () => {
+    const { receipt, calls } = await hubTick(
+      staleCopyLacking19,
+      (w: World) => {
+        withNewDrivePr(w);
+        // The forge's open listing is eventually consistent: it names PR #19
+        // from a copy that predates `jig send`'s label, while the read of #19
+        // on its own has the drive request.
+        w.setPrs("open", [
+          fullPr(7),
+          fullPr(8),
+          fullPr(19, {
+            createdAt: isoFromMs(currentMs() - MINUTE_MS),
+            updatedAt: isoFromMs(currentMs() - MINUTE_MS),
+          }),
+        ]);
+        w.failCall("query DispatchRepository", "gh: HTTP 422");
+        writeFileSync(
+          join(w.dir, "prs-open-single.json"),
+          JSON.stringify([sentCopyOf19()]),
+        );
+      },
+      {
+        JIG_STARTED_BY: "wake:send",
+        [WAKE_PULLS_ENV]: `${SLUG}#19`,
+      },
+    );
+
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=19"),
+    ]);
+    expect(outcome(receipt).actions).toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+  }, 120_000);
+
+  it("re-reads a wake-named pull request the repository query already lists, so a copy from before the send's write cannot consume the wake", async () => {
+    const { receipt, calls } = await hubTick(
+      staleCopyLacking19,
+      (w: World) => {
+        withNewDrivePr(w);
+        w.setPrs("open", [
+          fullPr(7),
+          fullPr(8),
+          fullPr(19, {
+            createdAt: isoFromMs(currentMs() - MINUTE_MS),
+            updatedAt: isoFromMs(currentMs() - MINUTE_MS),
+          }),
+        ]);
+        writeFileSync(
+          join(w.dir, "prs-open-single.json"),
+          JSON.stringify([sentCopyOf19()]),
+        );
+      },
+      {
+        JIG_STARTED_BY: "wake:send",
+        [WAKE_PULLS_ENV]: `${SLUG}#19`,
+      },
+    );
+
+    expect(making(calls, ["DispatchRepository"])).not.toEqual([]);
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=19"),
+    ]);
+    expect(outcome(receipt).actions).toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+  }, 120_000);
+
+  it("keeps the wake of a pull request whose read failed, and the next woken tick re-arms it", async () => {
+    const w = fixture();
+    withNewDrivePr(w);
+    // The forge's listing omits PR #19 while it is eventually consistent, and
+    // this tick's read of #19 on its own is refused too.
+    w.setPrs("open", [fullPr(7), fullPr(8)]);
+    w.failCall("query DispatchRepository", "gh: HTTP 422");
+    w.failCall("number=19", "gh: HTTP 422");
+    const hub = signedHub(staleCopyLacking19(heldCopy(w)));
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      const failed = await tick(
+        w,
+        {
+          JIG_STARTED_BY: "wake:send",
+          [WAKE_PULLS_ENV]: `${SLUG}#19`,
+        },
+        since,
+        1,
+      );
+      expect(unreadForge(failed)).toContain("PR #19");
+      const dir = wakeDir(join(w.home, ".local/state/jig/dispatch"), w.repo);
+      expect(making(forgeCalls(w), ["DispatchOpenPull"])).toEqual([
+        expect.stringContaining("number=19"),
+      ]);
+      const kept = requestReasons(dir, pendingRequests(dir));
+      expect(kept).toEqual([`send: retry drive@${SLUG}#19`]);
+
+      // The waiter takes that request on its next turn and names the pull to
+      // the tick it starts, which reads it again and sees the drive request.
+      const again = wakePullsFromReasons(kept);
+      expect(again).toEqual([{ repository: SLUG, pull: 19 }]);
+      rmSync(join(w.dir, "forge-fails.json"), { force: true });
+      writeFileSync(
+        join(w.dir, "prs-open-single.json"),
+        JSON.stringify([sentCopyOf19()]),
+      );
+      const next = await tick(
+        w,
+        {
+          JIG_STARTED_BY: "wake:send",
+          [WAKE_PULLS_ENV]: formatWakePulls(again),
+        },
+        since,
+      );
+      expect(outcome(next).actions).toContainEqual([
+        "rearm",
+        "PR #19",
+        expect.any(String),
+      ]);
+    } finally {
+      await hub.server.stop(true);
+    }
   }, 120_000);
 });

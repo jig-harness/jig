@@ -1007,26 +1007,23 @@ function nodeNumber(node: unknown): number | null {
 }
 
 /**
- * Each of `pulls` that `listed` does not name, read on its own on the forge
- * (`readOpenPull`, one GraphQL request each).
+ * Each of `pulls` read on its own on the forge (`readOpenPull`, one GraphQL
+ * request each), listed or not: a wake follows the write that woke it, so a
+ * listing that names the pull request may still carry the copy from before
+ * that write, and its presence is no proof the write was observed.
  */
 function readWokenPulls(
   reads: Pick<TickReads, "pool" | "bound">,
   slug: string,
   pulls: readonly number[],
-  listed: ReadonlySet<number>,
 ): Promise<
   Array<{ pull: number; answer: Awaited<ReturnType<typeof readOpenPull>> }>
 > {
   return Promise.all(
-    pulls
-      .filter((pull) => !listed.has(pull))
-      .map(async (pull) => ({
-        pull,
-        answer: await reads.pool.run(() =>
-          readOpenPull(slug, pull, reads.bound),
-        ),
-      })),
+    pulls.map(async (pull) => ({
+      pull,
+      answer: await reads.pool.run(() => readOpenPull(slug, pull, reads.bound)),
+    })),
   );
 }
 
@@ -1046,21 +1043,26 @@ function warnUnreadWoken(
 }
 
 /**
- * The nodes of `pulls` the forge shows open and `listed` does not name: each
- * read on its own. A pull request the forge does not answer makes the listing
- * unreadable rather than silently absent: a listing that omits one it was
- * asked to name is not a complete one, and no caller may take it as one.
+ * The nodes of `pulls` as the forge answers each read on its own: its node
+ * where it still shows the pull request open, `null` where it does not. A
+ * pull request the forge does not answer makes the listing unreadable rather
+ * than silently absent: a listing that carries one it was asked to read from
+ * a copy that may predate the wake is not a complete one, and no caller may
+ * take it as one.
  */
 async function wokenNodes(
   reads: TickReads,
   slug: string,
   pulls: readonly number[],
-  listed: ReadonlySet<number>,
 ): Promise<
-  Outcome<Array<{ pull: number; node: Record<string, unknown> }>, "unreadable">
+  Outcome<
+    Array<{ pull: number; node: Record<string, unknown> | null }>,
+    "unreadable"
+  >
 > {
-  const answers = await readWokenPulls(reads, slug, pulls, listed);
-  const nodes: Array<{ pull: number; node: Record<string, unknown> }> = [];
+  const answers = await readWokenPulls(reads, slug, pulls);
+  const nodes: Array<{ pull: number; node: Record<string, unknown> | null }> =
+    [];
   for (const { pull, answer } of answers) {
     if (!answer.ok) {
       warnUnreadWoken(
@@ -1074,14 +1076,17 @@ async function wokenNodes(
         `the pull request PR #${pull} named by a wake did not read on the forge: ${answer.failure.reason}`,
       );
     }
-    if (answer.value.node !== null) {
-      nodes.push({ pull, node: answer.value.node });
-    }
+    nodes.push({ pull, node: answer.value.node });
   }
   return ok(nodes);
 }
 
-/** The open listing read on the forge, with each of `pulls` it omits read on its own and added. */
+/**
+ * The open listing read on the forge, with each of `pulls` read on its own
+ * and taking the place of any copy the listing carries: a listed version may
+ * predate the write the wake follows, and one the forge no longer shows open
+ * is left out.
+ */
 async function listWokenPulls(
   reads: TickReads,
   slug: string,
@@ -1094,15 +1099,12 @@ async function listWokenPulls(
     ),
   );
   if (!base.ok) return base;
-  const open = [...base.value];
-  const woken = await wokenNodes(
-    reads,
-    slug,
-    pulls,
-    new Set(base.value.map((listed) => listed.number)),
-  );
+  const woken = await wokenNodes(reads, slug, pulls);
   if (!woken.ok) return woken;
+  const fresh = new Map(woken.value.map(({ pull, node }) => [pull, node]));
+  const open = base.value.filter((listed) => !fresh.has(listed.number));
   for (const { pull, node } of woken.value) {
+    if (node === null) continue;
     const parsed = listedOpen([node], read);
     if (!parsed.ok) {
       warnUnreadWoken(slug, pull, parsed.failure);
@@ -1117,12 +1119,13 @@ async function listWokenPulls(
 }
 
 /**
- * `reads` with each of `pulls` read on the forge on its own and added to the
- * repository query's listing and to the listing read on its own when that
- * query failed, so a wake still names a pull request the forge's listing may
- * omit while it is eventually consistent. A pull request the forge does not
- * show open is left out, and one it does not answer makes that listing
- * unreadable, so no caller acts on a listing that silently lost a wake.
+ * `reads` with each of `pulls` read on the forge on its own and taking the
+ * place of a listed copy in the repository query's listing and in the listing
+ * read on its own when that query failed: a wake follows the write that woke
+ * it, and a listing that names the pull request may still predate that write.
+ * A pull request the forge no longer shows open is left out, and one it does
+ * not answer makes that listing unreadable, so no caller acts on a listing
+ * that silently lost a wake.
  */
 export function withWokenPulls(
   reads: TickReads,
@@ -1134,17 +1137,14 @@ export function withWokenPulls(
   const merge = async (path: string): Promise<RepositoryOutcome> => {
     const base = await reads.repository(path);
     if (!base.ok) return base;
-    const open = [...base.value.open];
-    const woken = await wokenNodes(
-      reads,
-      slug,
-      pulls,
-      new Set(
-        open.map(nodeNumber).filter((pull): pull is number => pull !== null),
-      ),
-    );
+    const woken = await wokenNodes(reads, slug, pulls);
     if (!woken.ok) return woken;
-    for (const { node } of woken.value) open.push(node);
+    const fresh = new Map(woken.value.map(({ pull, node }) => [pull, node]));
+    const open = base.value.open.filter((node) => {
+      const number = nodeNumber(node);
+      return number === null || !fresh.has(number);
+    });
+    for (const node of fresh.values()) if (node !== null) open.push(node);
     return ok({ ...base.value, open });
   };
   return {

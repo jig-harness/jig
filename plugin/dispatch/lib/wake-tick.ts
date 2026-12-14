@@ -38,6 +38,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { log } from "../../shared/log.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { run } from "../../shared/proc.ts";
 import {
@@ -53,6 +54,7 @@ import {
   joinCauses,
   WAKE_CAUSE,
   WAKE_PULLS_ENV,
+  type WakePull,
   wakePullsFromReasons,
 } from "./tick-starter.ts";
 import { stateRoot } from "../receipts.ts";
@@ -410,6 +412,58 @@ export function wakeTick(
     if (requested.startWaiter) startWaiter(path, dir);
     return requested.when;
   });
+}
+
+/** The requester a wake the tick could not reconcile names: the tick asking for its own retry, not a command or a person. */
+const RETRY_REQUESTER = "wake:retry";
+
+/**
+ * Record again the wake for `pull` of the repository at `path`, which a `jig
+ * send` named and this tick could not read, without starting a waiter: the
+ * waiter running this tick takes the request on its next turn, so the pull
+ * request is read by a woken tick instead of waiting for a listing to catch
+ * up. `null` once recorded, or why it was not.
+ */
+function retainWakePull(
+  path: string,
+  slug: string,
+  pull: number,
+): Outcome<null, "failed"> {
+  return attempt("failed", "the wake was not kept", () => {
+    requestWake(
+      tickWakeDir(path),
+      undefined,
+      `send: retry drive@${slug}#${pull}`,
+      RETRY_REQUESTER,
+    );
+    return null;
+  });
+}
+
+/**
+ * Keep the wake of every pull request of the repository `repo` that `pulls`
+ * names and this tick could not read, so the waiter running it tries them
+ * again as a woken tick. A request that cannot be recorded is logged: what the
+ * wake asked to be read is still on the forge for the next tick to find.
+ */
+export function retainWakePulls(
+  repo: { path: string; slug: string },
+  pulls: readonly WakePull[],
+): void {
+  const name = repo.slug.toLowerCase();
+  for (const one of pulls) {
+    if (one.repository !== name) continue;
+    const kept = retainWakePull(repo.path, repo.slug, one.pull);
+    if (!kept.ok)
+      log.warn(
+        "the wake for a pull request this tick could not read was not kept",
+        {
+          repository: repo.slug,
+          pull: one.pull,
+          reason: kept.failure.reason,
+        },
+      );
+  }
 }
 
 /**
