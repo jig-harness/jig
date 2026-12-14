@@ -559,7 +559,7 @@ function stripGraphqlLiterals(query: string): string {
   // One pass in source order, so a quote inside a comment (or a comment
   // marker inside a string) cannot hide executable text.
   return query.replace(
-    /"""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\n])*"|#[^\n]*/g,
+    /"""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\n])*"|#[^\r\n]*/g,
     " ",
   );
 }
