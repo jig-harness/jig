@@ -260,8 +260,10 @@ describe("GitHub write-verified comment trust", () => {
     expect(newestEpicVerdict(comments)).toBe("ACCEPT");
   });
 
-  it("reads back its own app bot token's comment without a permission lookup and without write-verified authority", async () => {
+  it("reads back its own app bot token's waiver without a lookup, and never its verdict", async () => {
     let collaboratorCalls = 0;
+    const replyUrl = "https://github.com/acme/app/issues/42#issuecomment-9";
+    const waiver = `Epic closure accepted in <${replyUrl}>.\n\n<!-- jig:epic-waiver -->`;
     const { t } = gitHub((c) => {
       if (c.op === "TrackerComments")
         return {
@@ -285,6 +287,14 @@ describe("GitHub write-verified comment trust", () => {
                   viewerDidAuthor: true,
                   author: { login: "jig[bot]", id: "U_bot" },
                 },
+                {
+                  id: "C3",
+                  body: waiver,
+                  createdAt: "2026-12-03T00:00:00Z",
+                  authorAssociation: "NONE",
+                  viewerDidAuthor: true,
+                  author: { login: "jig[bot]", id: "U_bot" },
+                },
               ]),
             },
           },
@@ -298,10 +308,72 @@ describe("GitHub write-verified comment trust", () => {
 
     const { comments } = await t.issueComments("#42");
     // Its own writes are read back, but the app's permission cannot be read.
-    expect(comments.map((c) => c.trusted)).toEqual([true, true]);
-    expect(comments.map((c) => c.authorRepositoryWriter)).toEqual([null, null]);
+    expect(comments.map((c) => c.trusted)).toEqual([true, true, true]);
+    expect(comments.map((c) => c.authorRepositoryWriter)).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    expect(comments.map((c) => c.ownReadBack)).toEqual([true, true, true]);
     expect(collaboratorCalls).toBe(0);
-    // An app credential's verdict carries no write-verified authority.
+    // An app credential's verdict carries no write-verified authority, so a
+    // newer one still blocks; its own posted waiver is verified as the
+    // adapter's record of the person's linked reply.
+    expect(newestEpicVerdict(comments)).toBe("invalid");
+    expect(hasEpicWaiver(comments, replyUrl)).toBe(true);
+  });
+
+  it("reads an app bot's comment as unreadable through another credential, never as a verified non-writer", async () => {
+    const looked: string[] = [];
+    const { t } = gitHub((c) => {
+      if (c.op === "TrackerComments")
+        return {
+          repository: {
+            issue: {
+              id: "I_42",
+              comments: conn([
+                {
+                  id: "C1",
+                  body: "Older accept\n<!-- epic-acceptance-verdict: ACCEPT -->",
+                  createdAt: "2026-12-01T00:00:00Z",
+                  authorAssociation: "MEMBER",
+                  author: { login: "writer", id: "U_w" },
+                },
+                {
+                  id: "C2",
+                  body: "Newer verdict\n<!-- epic-acceptance-verdict: REJECT -->",
+                  createdAt: "2026-12-02T00:00:00Z",
+                  authorAssociation: "NONE",
+                  author: { login: "jig[bot]", id: "U_bot" },
+                },
+              ]),
+            },
+          },
+        };
+      if (c.op === "TrackerCollaborator") {
+        const login = String(c.variables.login);
+        looked.push(login);
+        if (login.startsWith("jig["))
+          throw new Error("an app bot login must not be looked up");
+        return {
+          repository: {
+            collaborators: {
+              edges: [{ permission: "WRITE", node: { login } }],
+            },
+          },
+        };
+      }
+      throw new Error(`unexpected ${c.op}`);
+    });
+
+    const { comments } = await t.issueComments("#42");
+    // Read by another credential, the app's permission still cannot be read:
+    // the answer is the adapter's own read-back answer, not a verified
+    // non-writer the verdict reader would skip.
+    expect(comments[1]?.trusted).toBe(false);
+    expect(comments[1]?.unverifiedAuthority).toBe(true);
+    expect(comments[1]?.authorRepositoryWriter).toBeUndefined();
+    expect(looked).toEqual(["writer"]);
     expect(newestEpicVerdict(comments)).toBe("invalid");
   });
 
@@ -349,6 +421,7 @@ describe("GitHub write-verified comment trust", () => {
     // write-verified authority.
     expect(comments[1]?.trusted).toBe(true);
     expect(comments[1]?.authorRepositoryWriter).toBeNull();
+    expect(comments[1]?.ownReadBack).toBe(true);
     expect(comments[1]?.unverifiedAuthority).toBeUndefined();
     expect(newestEpicVerdict(comments)).toBe("invalid");
   });

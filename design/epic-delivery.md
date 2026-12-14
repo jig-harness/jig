@@ -118,11 +118,16 @@ reply enforces the repository-writer rule:
   is measured like any other author's, since authorship is not permission: a
   read-only credential's own verdict, waiver or sweep reply carries no
   authority, while every kind's read-back still counts the reader's own
-  credential. The adapter's own app bot token's writes are read back without
-  a lookup, because the collaborators endpoint refuses every app bot login:
-  the app's repository write permission cannot be read, so that read-back
-  carries no write-verified authority. An own comment whose author GitHub
-  names no login for is read back too, and carries none either.
+  credential. A GitHub App bot's permission cannot be read at all — the
+  collaborators endpoint refuses every app bot login — so it is unreadable,
+  never a verified non-writer a verdict reader would skip, whichever
+  credential reads the comment. The adapter reads back its own app bot
+  token's writes without a lookup, marked as its own read-back: that
+  authorizes the waiver it posted (whose linked reply the sweep verifies
+  separately) and never a person's verdict, which authorship does not
+  supply. An own comment whose author GitHub names no login for is read
+  back the same way, and an author it names no login for fails closed as
+  unreadable rather than skipping.
 - **Linear and Jira:** require verified non-guest team/project write
   membership, failing closed whenever author membership cannot be established.
 
@@ -192,6 +197,12 @@ matching `commentTimes` in
   An appended verdict marker displaces the one the comment carried, so a
   comment that still ends in a marker while carrying another stays invalid
   too, rather than letting the appended marker win.
+- An edit that removes a metadata-backed verdict's `epic-acceptance-meta`
+  envelope and replaces its last-line marker with an accepting one would
+  otherwise read as a legacy acceptance. Only an unedited comment can
+  accept without an envelope, so that comment stays invalid: removing the
+  envelope cannot demote a recorded verdict to the legacy path. An edit to a
+  legacy rejection still reads as a rejection, which blocks either way.
 - **An invalid newer verdict blocks every older one.** The readers order every
   comment carrying the verdict marker, then take the newest. When that newest
   comment is invalid (edited, an unreadable or inconsistent timestamp, a

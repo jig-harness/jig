@@ -11,8 +11,11 @@
  * the viewer's own authority too, while every kind's read-back keeps
  * counting the reader's own credential. A GitHub App bot's writes are read
  * back without a lookup, since the collaborators endpoint refuses every app
- * bot login; that read-back carries no write-verified authority, because
- * the app's own permission cannot be read.
+ * bot login; that read-back is marked `ownReadBack`, because the app's own
+ * permission cannot be read. It authorizes the adapter's own records (the
+ * waiver it posted) and never a person's verdict, and an author the forge
+ * names no login for fails closed like an unreadable permission rather than
+ * reading as the verified non-writer a verdict reader skips.
  */
 import {
   diskPermissionStore,
@@ -56,6 +59,13 @@ export interface CommentNode {
   self: boolean;
   /** The viewer's own write permission: `null` when it could not be read; `false` for a verified non-writer. */
   authorRepositoryWriter?: boolean | null;
+  /**
+   * True for the adapter's own write whose permission the forge cannot read:
+   * its app bot token's comment, or its own comment the forge names no
+   * author for. The read-back proves the adapter wrote it, so it authorizes
+   * the adapter's own records (a waiver) and never a person's verdict.
+   */
+  ownReadBack?: boolean;
   author: TrackerUser | null;
   url?: string;
   editedAt: string | null;
@@ -140,7 +150,6 @@ export async function readComments(
     };
     return {
       node,
-      rawAuthor: n.author,
       login: authorLoginOf(n.author),
     };
   });
@@ -168,7 +177,7 @@ export async function readComments(
   };
 
   const comments = await Promise.all(
-    parsed.map(async ({ node, rawAuthor, login }): Promise<CommentNode> => {
+    parsed.map(async ({ node, login }): Promise<CommentNode> => {
       if (!verify(node)) return node;
       // The adapter must read back what its own credential wrote, but its
       // own comment proves nothing about write permission: an app bot's
@@ -178,15 +187,20 @@ export async function readComments(
       // verdict carries no authority.
       if (node.self) {
         if (login === null || isAppBotLogin(login))
-          return { ...node, trusted: true, authorRepositoryWriter: null };
+          return {
+            ...node,
+            trusted: true,
+            authorRepositoryWriter: null,
+            ownReadBack: true,
+          };
         const writer = await trustOf()(login, node.association, null);
         return { ...node, trusted: true, authorRepositoryWriter: writer };
       }
-      if (login === null) {
-        if (rawAuthor !== null && rawAuthor !== undefined)
-          return { ...node, trusted: false, unverifiedAuthority: true };
-        return node;
-      }
+      if (login === null)
+        // An author the forge names no login for proves no write permission
+        // either way, so it fails closed like an unreadable one rather than
+        // reading as a verified non-writer the verdict reader skips.
+        return { ...node, trusted: false, unverifiedAuthority: true };
       const writer = await trustOf()(login, node.association, null);
       if (writer === true) return { ...node, trusted: true };
       if (writer === null)

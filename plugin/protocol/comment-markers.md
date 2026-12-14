@@ -40,11 +40,14 @@ the forge verifies. A marker anyone else wrote, or one whose author's
 write permission the forge cannot verify, is ignored. A kind whose record
 says *write-verified* counts only from an author whose repository write
 permission the forge verifies — the reader's own login included, which
-authorship does not settle. The adapter's own app bot token's writes are
-read back, but they carry no write-verified authority: the forge cannot
-read an app bot's repository write permission. A reply's last-line
-marker does not prove who wrote it, and the markers of a kind another
-tool writes are as trustworthy as that tool.
+authorship does not settle. A GitHub App bot's repository write
+permission cannot be read, so it is unreadable rather than a verified
+non-writer, whichever credential reads the comment. The adapter reads
+back its own app bot token's writes without a lookup; that read-back
+authorizes the waiver it posted (whose linked reply it verifies
+separately) and never a person's verdict. A reply's last-line marker does
+not prove who wrote it, and the markers of a kind another tool writes are
+as trustworthy as that tool.
 [RECORDS.md](../RECORDS.md) says, for each kind, whose markers count. A hidden comment
 whose marker neither this chapter lists nor belongs to a kind its last
 section leaves out is not one of Jig's records, and Jig's readers ignore it.

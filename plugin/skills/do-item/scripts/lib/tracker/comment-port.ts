@@ -60,6 +60,13 @@ export interface CommentFact {
    */
   authorRepositoryWriter?: boolean | null;
   /**
+   * True for the adapter's own write whose permission the forge cannot read
+   * (its app bot token's comment, or its own comment the forge names no
+   * author for). The read-back proves the adapter wrote it, so it authorizes
+   * the adapter's own records (a waiver) and never a person's verdict.
+   */
+  ownReadBack?: boolean;
+  /**
    * Who wrote the comment, where the adapter names comment authors
    * (`Tracker.commentAuthors`); `null` when the tracker names no user (a
    * deleted account, an integration). Absent from an adapter that cannot

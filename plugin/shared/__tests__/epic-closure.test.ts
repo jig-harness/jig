@@ -368,6 +368,46 @@ describe("newestEpicVerdict", () => {
     expect(newestEpicVerdict([appended, laterAccept])).toBe("ACCEPT");
   });
 
+  it("keeps the block when an edit removes a verdict's metadata and replaces its marker with ACCEPT", () => {
+    const olderAccept = {
+      body: "Older acceptance\n<!-- epic-acceptance-verdict: ACCEPT -->",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      editedAt: null,
+      trusted: true,
+    };
+    // A metadata-backed REJECT edited to drop its envelope and end in a
+    // replacement ACCEPT: only an unedited comment can accept without
+    // metadata, so it stays invalid rather than reading as a legacy ACCEPT.
+    const stripped = {
+      body: "Rejected\n<!-- epic-acceptance-verdict: ACCEPT -->",
+      createdAt: "2026-12-02T00:00:00.000Z",
+      editedAt: "2026-12-02T01:00:00.000Z",
+      trusted: true,
+    };
+    expect(newestEpicVerdict([olderAccept, stripped])).toBe("invalid");
+    expect(newestEpicVerdict([stripped, olderAccept])).toBe("invalid");
+    // The same body unedited is an ordinary legacy acceptance.
+    expect(
+      newestEpicVerdict([olderAccept, { ...stripped, editedAt: null }]),
+    ).toBe("ACCEPT");
+    // An edited legacy rejection still blocks, so no escalation is lost.
+    expect(
+      newestEpicVerdict([
+        olderAccept,
+        {
+          ...stripped,
+          body: "Rejected\n<!-- epic-acceptance-verdict: REJECT -->",
+        },
+      ]),
+    ).toBe("REJECT");
+    // A later valid verdict with a readable timestamp still supersedes it.
+    const laterAccept = {
+      ...olderAccept,
+      createdAt: "2026-12-03T00:00:00.000Z",
+    };
+    expect(newestEpicVerdict([stripped, laterAccept])).toBe("ACCEPT");
+  });
+
   it("breaks equal-timestamp ties in favor of invalid over REJECT over ACCEPT", () => {
     const at = "2026-12-02T00:00:00.000Z";
     const validAccept = {

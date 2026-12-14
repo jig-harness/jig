@@ -82,6 +82,13 @@ export interface TrustedComment {
   unverifiedAuthority?: boolean;
   /** `null` when permission could not be read; `false` for a verified non-writer. */
   authorRepositoryWriter?: boolean | null;
+  /**
+   * True for the adapter's own write whose permission the forge cannot read
+   * (its app bot token's, or an author the forge names no login for). The
+   * read-back proves the adapter wrote the comment, so it authorizes the
+   * adapter's own records (a waiver) and never a person's verdict.
+   */
+  ownReadBack?: boolean;
 }
 
 export interface DatedComment extends TrustedComment {
@@ -91,19 +98,54 @@ export interface DatedComment extends TrustedComment {
   editedAt?: string | null;
 }
 
-function isUnverifiedAuthor(comment: TrustedComment): boolean {
-  return (
+/**
+ * How a comment's author stands against the repository: a verified writer,
+ * a verified non-writer, an unreadable permission, or the adapter's own
+ * read-back. One derivation, so no reader can classify the same comment
+ * differently (`read-back` never counts as the verified non-writer a
+ * skipped comment stands for).
+ */
+type CommentAuthority =
+  | "verified-writer"
+  | "verified-non-writer"
+  | "unreadable"
+  | "read-back";
+
+function commentAuthority(comment: TrustedComment): CommentAuthority {
+  if (comment.ownReadBack === true && comment.trusted) return "read-back";
+  if (
     comment.unverifiedAuthority === true ||
     comment.authorRepositoryWriter === null
-  );
+  )
+    return "unreadable";
+  if (!comment.trusted || comment.authorRepositoryWriter === false)
+    return "verified-non-writer";
+  return "verified-writer";
 }
 
+/**
+ * Whether a verdict comment's author cannot supply one: an unreadable
+ * permission, and the adapter's own read-back too, which proves the adapter
+ * wrote the comment and says nothing about the person whose verdict it is.
+ */
+function isUnverifiedAuthor(comment: TrustedComment): boolean {
+  const authority = commentAuthority(comment);
+  return authority === "unreadable" || authority === "read-back";
+}
+
+/** Whether the comment may supply a write-verified verdict: a verified writer only. */
 function isVerifiedWriter(comment: TrustedComment): boolean {
-  return (
-    comment.trusted &&
-    !isUnverifiedAuthor(comment) &&
-    comment.authorRepositoryWriter !== false
-  );
+  return commentAuthority(comment) === "verified-writer";
+}
+
+/**
+ * Whether the comment may supply a write-verified waiver: a verified writer,
+ * or the adapter's own read-back of the waiver it posted. A person's verdict
+ * never reads back that way, so authorship still authorizes no verdict.
+ */
+function isWaiverWriter(comment: TrustedComment): boolean {
+  const authority = commentAuthority(comment);
+  return authority === "verified-writer" || authority === "read-back";
 }
 
 function lastLineVerdict(body: string): EpicVerdict | undefined {
@@ -159,6 +201,31 @@ function appendedVerdict(comment: DatedComment): EvaluatedVerdict | undefined {
     isUnverifiedAuthor(comment)
       ? "verdict comment author write permission could not be verified"
       : "epic acceptance comment was edited to carry more than one verdict marker",
+  );
+}
+
+/**
+ * An edited comment that ends in an accepting verdict but carries no
+ * `epic-acceptance-meta` envelope: removing a metadata-backed verdict's
+ * envelope and replacing its marker with an accepting one would otherwise
+ * read as a legacy acceptance. Only an unedited comment can accept without
+ * metadata, so a rejection still blocks closure either way.
+ */
+function removedMetaVerdict(
+  comment: DatedComment,
+  verdict: EpicVerdict,
+): EvaluatedVerdict | undefined {
+  if (!verdict.startsWith("ACCEPT")) return undefined;
+  if (countMarkerOpenings(comment.body, META_OPENING) > 0) return undefined;
+  const time = parseVerdictTime(comment);
+  if (!time.ok || !time.hasEditedAt) return undefined;
+  return invalidVerdict(
+    comment,
+    time.effectiveMs,
+    time.effectiveAt,
+    isUnverifiedAuthor(comment)
+      ? "verdict comment author write permission could not be verified"
+      : "epic acceptance comment was edited and carries no acceptance metadata",
   );
 }
 
@@ -503,6 +570,7 @@ function commentVerdict(
   // carried. It enters the ordering as invalid rather than letting the
   // appended marker win.
   return (
+    removedMetaVerdict(comment, verdict) ??
     appendedVerdict(comment) ??
     evaluateVerdictComment(comment, verdict, requireMeta, expectedKey)
   );
@@ -731,13 +799,18 @@ export function epicDescHash(description: string): string {
 
 const WAIVER_REPLY = /^Epic closure accepted in <https:\/\/[^<>\s]+>\.$/;
 
-/** A recorded waiver links the person's reply and carries its marker as the last line. */
+/**
+ * A recorded waiver links the person's reply and carries its marker as the
+ * last line. It counts from a verified writer and from the adapter's own
+ * read-back of the waiver it posted, whose linked reply the sweep verifies
+ * separately.
+ */
 export function hasEpicWaiver(
   comments: readonly TrustedComment[],
   replyUrl?: string,
 ): boolean {
   return comments.some((comment) => {
-    if (!isVerifiedWriter(comment)) return false;
+    if (!isWaiverWriter(comment)) return false;
     const lines = comment.body.trimEnd().split("\n");
     return (
       lines.pop()?.trim() === EPIC_WAIVER_MARKER &&
