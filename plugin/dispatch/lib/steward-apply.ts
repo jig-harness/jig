@@ -159,10 +159,13 @@ async function applyFacet(
     releaseStewardRecord(kept.id, state.root);
   }
   if (!claimStewardRecord(kept.id, state.root)) return;
-  const done = await applyStewardFacet(tracker, record, digest.queue, {
-    hitl: labels.hitl,
-    manualOps: labels.manualOps,
-  });
+  const done = await applyStewardFacet(
+    tracker,
+    record,
+    digest.queue,
+    { hitl: labels.hitl, manualOps: labels.manualOps },
+    observation.opened.ownerPermit,
+  );
   if (done.ok) {
     markStewardEffect(kept.id, done.value, state.root);
   } else {
@@ -637,6 +640,11 @@ export async function applyStewardRecords(
     !state.machine.steward?.enabled
   )
     return;
+  if (
+    opened.ownerPermit !== undefined &&
+    !(await opened.ownerPermit("steward"))
+  )
+    return;
   const records = stewardRecords(opened.repo.slug, state.root);
   await replayResumes(state, observation, records, serialUndecided);
   const histories = new Map<number, ReturnType<typeof pullRequestChecks>>();
@@ -649,7 +657,12 @@ export async function applyStewardRecords(
     histories.set(pr, history);
     return history;
   };
-  for (const kept of records)
+  for (const kept of records) {
+    if (
+      opened.ownerPermit !== undefined &&
+      !(await opened.ownerPermit("steward"))
+    )
+      break;
     await applyOne(
       state,
       observation,
@@ -658,6 +671,7 @@ export async function applyStewardRecords(
       serialUndecided,
       readHistory,
     );
+  }
   opened.report.steward = {
     status: "previous records checked",
     records: records.length,

@@ -67,6 +67,14 @@ export interface TickOptions {
   ) => Promise<unknown>;
 }
 
+export function tickInstant(now: TickOptions["now"]): Temporal.Instant {
+  return now === undefined
+    ? Temporal.Now.instant()
+    : now instanceof Date
+      ? Temporal.Instant.from(now.toISOString())
+      : now;
+}
+
 /** What one repository's turn needs beyond its path. */
 export interface TickContext {
   options: TickOptions;

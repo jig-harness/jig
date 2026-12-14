@@ -2,6 +2,7 @@ import { attempt, Defect } from "../../shared/outcome.ts";
 import type { IdentityKeys } from "./host-operations.ts";
 import { KEY_HEADER, SIGNATURE_HEADER, signedBody } from "./host-wire.ts";
 import type { HubResponse } from "./serving.ts";
+import { ownerReleaseMessage, type OwnerReleaseProof } from "./owner-proof.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -107,6 +108,15 @@ export async function openIdentity(keys: IdentityKeys) {
         encoder.encode(`jig-join-v1.${body}`),
       );
       return `${body}.${base64(signature)}`;
+    },
+    signOwnerRelease: async (value: OwnerReleaseProof) => {
+      const body = base64(encoder.encode(JSON.stringify(value)));
+      const signature = await crypto.subtle.sign(
+        ED25519,
+        signingKey,
+        encoder.encode(ownerReleaseMessage(body)),
+      );
+      return `${body}.${keys.publicKey}.${base64(signature)}`;
     },
     verifyGrant: async (grant: string): Promise<unknown> => {
       const [body, signature, extra] = grant.split(".");
