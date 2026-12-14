@@ -596,7 +596,12 @@ not stop the host's dispatcher: stop it first
 (`jig uninstall dispatch --machine --yes` on that host). A revoked host is
 no longer counted among those sharing a budget, so one left running can
 make the hosts together spend more than their share.
-`jig hub leave` removes the dispatcher's local enrollment. If the hub
+`jig hub leave` removes the dispatcher's local enrollment. Before leaving
+an owner-lease hub, explicitly set `owner: false` on every repository in
+the machine file and let any ticks with the old claims finish. Leaving
+also requires clearing these claims if the dispatcher cannot verify that
+its hub is a legacy hub. Keep `owner: false` after leaving while a hub
+still manages ownership for the repository. If the hub
 serves from a custom settings file, pass the same `--settings` path to
 its administrative commands. Dispatchers keep reading and launching through
 their direct interfaces if they cannot verify the hub. [Repository owner
