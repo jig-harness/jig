@@ -3311,6 +3311,17 @@ make, use the entry's term instead.
   one enrolled host for a repository's owner duties. The host checks it
   before each effect and leaves a *drain margin* for effects to finish
   before a successor can start. See [repository owners](plugin/hub/README.md#repository-owners).
+- **Owner release proof** — a signed, time-limited designation that lets one
+  enrolled host perform a repository's owner duties while the hub is offline.
+  The dispatcher verifies it against its enrollment, credentials and private
+  release state before each effect. See [repository owners](plugin/hub/README.md#repository-owners).
+- **Private release state** — owner-only state stored with a designated host's
+  credentials that binds its *owner release proof* to the local enrollment.
+  Losing it ends the proof's offline permission.
+- **Disable generation** — the monotonically increasing version of a
+  repository's owner-disable record. The hub uses the highest version in its
+  database and disable file after a restore, so releases and undos remain in
+  force.
 - <a id="watch-credential"></a>**Watch credential** — a separate secret a
   drive pass uses to wait for updates on the hub's *change feed* for work
   within the host's approved scope, and to read its own pull request from

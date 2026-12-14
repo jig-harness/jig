@@ -428,7 +428,7 @@ export const DISPATCHER: RecordKind[] = [
     "machine",
     "hub-owner-disable-file",
     "hub/process/owner-disable-file.ts",
-    "<hub settings file>.owner-disables.json",
+    "<hub settings file>.owner-records/disables.json",
     1,
     "The generation and disable drain end or undo for each repository, outside the enrollment backup's restore.",
   ),
