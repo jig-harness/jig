@@ -4,6 +4,7 @@
  */
 
 import { EXPANDED, expandingHereDocText } from "./drive-pass-quoting.ts";
+import { isRecord } from "./guards.ts";
 
 import {
   type CommandInput,
@@ -17,11 +18,10 @@ export const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
 
 /** Return the shell command carried by Claude Code or Codex's hook payload. */
 export function commandFromPayload(payload: unknown): string | null {
-  if (typeof payload !== "object" || payload === null) return null;
-  const record = payload as Record<string, unknown>;
-  for (const candidate of [record.tool_input, record.input]) {
-    if (typeof candidate !== "object" || candidate === null) continue;
-    const command = (candidate as Record<string, unknown>).command;
+  if (!isRecord(payload)) return null;
+  for (const candidate of [payload.tool_input, payload.input]) {
+    if (!isRecord(candidate)) continue;
+    const command = candidate.command;
     if (typeof command === "string") return command;
   }
   return null;
@@ -631,10 +631,33 @@ function githubApiMerge(args: string[]): string | null {
   return path.includes(EXPANDED) ? UNREADABLE_ENDPOINT_REFUSAL : null;
 }
 
+/**
+ * An argument naming a git `alias.*` configuration key, whether it defines one
+ * inline (`git -c alias.p=push p`, `git -calias.p=push p`,
+ * `git --config-env alias.p=V p`, `git --config-env=alias.p=V p`) or writes
+ * one (`git config alias.p push`): the guarded subcommand hides behind a name
+ * the guard cannot resolve, so any such invocation is refused. Git folds the
+ * case of configuration section and variable names, so `Alias.P` is the same
+ * key as `alias.p` and every matcher is case-insensitive.
+ */
+const GIT_ALIAS_ARG = /^alias\./i;
+
+/** The same key attached to its configuration option, as git accepts both. */
+const GIT_ATTACHED_ALIAS_ARG = /^(?:-c|--config-env=)alias\./i;
+
 function refuseGit(args: string[]): string | null {
+  if (
+    args.some(
+      (arg) => GIT_ALIAS_ARG.test(arg) || GIT_ATTACHED_ALIAS_ARG.test(arg),
+    )
+  ) {
+    return "drive pass guard: refusing a git alias.* configuration; run the literal subcommand instead";
+  }
   const [subcommand, ...parameters] = gitSubcommand(args);
   if (subcommand === "push")
     return "drive pass guard: refusing direct git push; push only through guarded-push.ts";
+  if (subcommand === "pull")
+    return "drive pass guard: refusing direct git pull (it fetches and merges); use base-sync.ts for the local base merge";
   const cleanup =
     parameters.length === 1 &&
     ["--abort", "--quit"].includes(parameters[0] ?? "");
@@ -659,15 +682,30 @@ function forgeSubcommands(args: string[]): string[] {
   return words;
 }
 
-function forgeRefusal(name: string, args: string[]): string | null {
-  if (name !== "gh" && name !== "glab" && name !== "hub") return null;
-  if (name === "gh" && args[0] === "api") {
-    return graphqlRefusal(args) ?? githubApiMerge(args);
-  }
+function prMrMergeRefusal(args: string[]): string | null {
   const [group, action] = forgeSubcommands(args);
   return (group === "pr" || group === "mr") && action === "merge"
     ? FORGE_MERGE_REFUSAL
     : null;
+}
+
+/**
+ * `hub` forwards unknown subcommands to git, so `hub push`, `hub merge` and
+ * `hub pull` reach git under a program name the git rule never sees; its own
+ * `merge` is a local pull-request merge, refused the same way.
+ */
+function hubRefusal(args: string[]): string | null {
+  const forwarded = refuseGit(args);
+  return forwarded !== null ? forwarded : prMrMergeRefusal(args);
+}
+
+function forgeRefusal(name: string, args: string[]): string | null {
+  if (name === "hub") return hubRefusal(args);
+  if (name !== "gh" && name !== "glab") return null;
+  if (name === "gh" && args[0] === "api") {
+    return graphqlRefusal(args) ?? githubApiMerge(args);
+  }
+  return prMrMergeRefusal(args);
 }
 
 const FILE_INPUT: CommandInput = {
@@ -734,6 +772,24 @@ function refusalForCommand(
   return current.length > 0 ? DEPTH_LIMIT_REFUSAL : null;
 }
 
+/**
+ * Why a single direct program invocation (`[program, ...args]`) is refused
+ * inside a drive pass, or null when no guarded git or forge action was found.
+ * Shared with the process-boundary PATH shims so they enforce the exact same
+ * rules as the pre-tool hook.
+ */
+export function refusalForArgv(
+  argv: readonly string[],
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  if (env[PASS_GUARD_ENV] !== "1") return null;
+  if (argv.length === 0) return null;
+  const [program = "", ...args] = argv;
+  const name = programName(program);
+  if (name === "git") return refuseGit(args);
+  return forgeRefusal(name, args);
+}
+
 /** Why a pass command is refused, or null when no guarded action was found. */
 export function refusalFor(
   command: string,
@@ -751,8 +807,8 @@ export function refusalFor(
 const SHELL_TOOLS = new Set(["Bash", "exec_command", "functions.exec_command"]);
 
 function isShellCall(payload: unknown): boolean {
-  if (typeof payload !== "object" || payload === null) return false;
-  const tool = (payload as Record<string, unknown>).tool_name;
+  if (!isRecord(payload)) return false;
+  const tool = payload.tool_name;
   return typeof tool === "string" && SHELL_TOOLS.has(tool);
 }
 
@@ -762,6 +818,8 @@ export function refusalFromPayload(
   env: Record<string, string | undefined> = process.env,
 ): string | null {
   if (env[PASS_GUARD_ENV] !== "1") return null;
+  if (!isRecord(payload))
+    return "drive pass guard: refusing an unreadable hook payload — the payload is not a JSON object";
   const command = commandFromPayload(payload);
   if (command !== null) return refusalFor(command, env);
   return isShellCall(payload)
