@@ -18,10 +18,9 @@ import {
   type SharedRecords,
   unreadable,
 } from "../../shared/records/shared.ts";
-import {
-  openSharedRecords,
-  type SharedHubSession,
-} from "../../shared/records/shared-factory.ts";
+import { openSharedRecords } from "../../shared/records/shared-factory.ts";
+import { hubFronted } from "../../hub/host/shared-records.ts";
+import type { TickClaims } from "./hub-tick-claims.ts";
 import { settleNoCauseStops } from "./no-cause-stops.ts";
 import { withToolFailureRearm } from "./drive-report-need.ts";
 import { settleFailedRearms, withRearmHeads } from "./failed-rearms.ts";
@@ -90,7 +89,7 @@ export function openShared(
   owner: boolean,
   comments: TickComments,
   medium: SharedMedium = "forge",
-  hub?: SharedHubSession,
+  hub?: TickClaims,
 ): TickShared {
   const ops: SharedOp[] = [];
   const note = (op: SharedOp) => ops.push(op);
@@ -103,7 +102,7 @@ export function openShared(
         record: note,
         ...(hub === undefined
           ? {}
-          : { hub: { ...hub, list: cachedList(comments, login, note) } }),
+          : { hub: fronting(hub, comments, login, note) }),
       });
       if (!opened.ok) throw new Defect(opened.failure.reason);
       ctx = {
@@ -122,6 +121,28 @@ export function openShared(
     return reader;
   };
   return { records, context, ops };
+}
+
+/**
+ * The `hub` medium's builder for a tick that holds a claim session: the hub's
+ * grant in front of the forge's records, reading a drive's next attempt from
+ * the tick's comment listings.
+ */
+function fronting(
+  hub: TickClaims,
+  comments: TickComments,
+  login: string | null,
+  note: (op: SharedOp) => void,
+): (forge: SharedRecords) => SharedRecords {
+  return (forge) =>
+    hubFronted(forge, {
+      hub: hub.claims,
+      root: hub.root,
+      fingerprint: hub.fingerprint,
+      serves: hub.serves,
+      list: cachedList(comments, login, note),
+      record: note,
+    });
 }
 
 /**

@@ -1,11 +1,12 @@
 /**
  * Factory for `SharedRecords` (`shared.ts`), selected by the machine file's
  * `records.shared` value. Every caller opens shared records here rather than
- * instantiating a medium implementation directly, so the hub plugs in behind
- * the same configuration key: `hub` fronts the forge's records with the hub's
- * grant (`plugin/hub/host/shared-records.ts`) in a process that holds a hub
- * claim session (the dispatcher's tick), and is the forge's records alone in
- * any other process, so the host credential never reaches an agent session.
+ * instantiating a medium implementation directly, so a second medium plugs in
+ * behind the same configuration key: the `hub` medium is built by the caller
+ * that holds a hub claim session (the dispatcher's tick), and is the forge's
+ * records alone in any other process, so the host credential never reaches an
+ * agent session. Shared code never names that medium's implementation, since
+ * it sits beside this one rather than in `shared/`.
  *
  * Returns an `Outcome` ([ADR-0012](../../../docs/adr/ADR-0012-failures-as-values.md))
  * refusing any medium this version does not know.
@@ -20,21 +21,6 @@ import {
   type SharedRecords,
 } from "./shared.ts";
 import { forgeShared } from "./shared-forge.ts";
-import type { HubClaims } from "../../hub/host/claim-session.ts";
-import { hubFronted } from "../../hub/host/shared-records.ts";
-
-/** A process's hub claim session, for the `hub` medium. */
-export interface SharedHubSession {
-  claims: HubClaims;
-  /** The dispatcher's state root, where the host keeps the leases it holds. */
-  root: string;
-  /** The hub this host enrolled with (the pinned fingerprint), which keys its lease book. */
-  fingerprint: string;
-  /** Whether the hub serves `repo` for this host. */
-  serves?: (repo: string) => boolean;
-  /** The claims a listing the caller already read holds, for the attempt a drive asks the hub for; the forge's own read when absent. */
-  list?: SharedRecords["list"];
-}
 
 /** Options accepted by the `records.shared` factory. */
 export interface SharedRecordsOptions {
@@ -52,8 +38,12 @@ export interface SharedRecordsOptions {
   readComments?: (
     target: PullSharedTarget,
   ) => Promise<Outcome<readonly unknown[], "unreadable">>;
-  /** For the `hub` medium: the process's hub claim session; the forge's records alone without one. */
-  hub?: SharedHubSession;
+  /**
+   * For the `hub` medium: builds the medium that fronts the forge's records,
+   * as the caller that holds a hub claim session does; the forge's records
+   * alone when absent.
+   */
+  hub?: (forge: SharedRecords) => SharedRecords;
 }
 
 /** Failure code when `records.shared` names a medium this version does not know. */
@@ -87,17 +77,7 @@ function buildSharedRecords(
       return forgeShared(options);
     case "hub": {
       const forge = forgeShared(options);
-      if (options.hub === undefined) return { ...forge, medium: "hub" };
-      return hubFronted(forge, {
-        hub: options.hub.claims,
-        root: options.hub.root,
-        fingerprint: options.hub.fingerprint,
-        ...(options.record === undefined ? {} : { record: options.record }),
-        ...(options.hub.serves === undefined
-          ? {}
-          : { serves: options.hub.serves }),
-        ...(options.hub.list === undefined ? {} : { list: options.hub.list }),
-      });
+      return options.hub?.(forge) ?? { ...forge, medium: "hub" };
     }
   }
 }

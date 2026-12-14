@@ -530,14 +530,13 @@ async function startSession(
 export interface HubTickOptions {
   /** Whether the tick applies: a preview reads its hub but declares no slots, replays nothing and renews nothing. */
   apply?: boolean;
-  /** The tick's bound signal, which ends its claim calls with the tick. */
-  signal?: AbortSignal;
 }
 
 export async function beginHubTick(
   machine: MachineConfig | null,
   launches: readonly ReadRecord[] = [],
   options: HubTickOptions = {},
+  bound?: TickBound,
 ): Promise<HubTick | undefined> {
   if (machine === null || machine.hub === undefined) return undefined;
   const target = machine.hub;
@@ -904,7 +903,7 @@ export async function beginHubTick(
       },
     },
     stop,
-    signal: options.signal,
+    signal: bound?.signal,
   });
 
   return {
