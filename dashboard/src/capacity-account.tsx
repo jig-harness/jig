@@ -18,12 +18,12 @@ function list(values: string[] | undefined, fallback: string): string {
 }
 
 function Routing({ account }: { account: LineAccount }) {
-  const { weight } = account;
+  const { provider, vendor, weight } = account;
   return (
     <dl className="capacityRouting">
       <div>
-        <dt>Provider</dt>
-        <dd>{account.vendor}</dd>
+        <dt>{provider === undefined ? "Vendor" : "Provider"}</dt>
+        <dd>{provider ?? vendor}</dd>
       </div>
       <div>
         <dt>Harness</dt>

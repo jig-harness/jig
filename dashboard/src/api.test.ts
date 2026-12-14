@@ -1,10 +1,12 @@
 import { describe, expect, it } from "bun:test";
+import { emptyCapacity } from "../fixture-capacity.ts";
 import { fixture } from "../fixtures.ts";
 import {
   answerOf,
   isRowsAnswer,
   isStateAnswer,
   ReadRejected,
+  readCapacity,
   readState,
   resultOf,
 } from "./api.ts";
@@ -174,6 +176,28 @@ describe("a read", () => {
     }) as unknown as typeof fetch;
     await withFetch(fake, () => readState("a b&c"));
     expect(asked).toBe("/state?token=a%20b%26c");
+  });
+
+  it("reads a capacity report with or without a well-formed dispatch cost", async () => {
+    const legacy = emptyCapacity(STATE.now);
+    const priced = {
+      ...legacy,
+      dispatchCost: { costMicros: 0, pricedRuns: 1 },
+    };
+    const readReport = (value: unknown) =>
+      withFetch(
+        (async () =>
+          Response.json({ ok: true, value })) as unknown as typeof fetch,
+        () => readCapacity("t"),
+      );
+    expect(await readReport(legacy)).toEqual({ kind: "answer", value: legacy });
+    expect(await readReport(priced)).toEqual({ kind: "answer", value: priced });
+    expect(
+      await readReport({
+        ...priced,
+        dispatchCost: { costMicros: -1, pricedRuns: 1 },
+      }),
+    ).toMatchObject({ kind: "failed", code: "answer-unreadable" });
   });
 });
 

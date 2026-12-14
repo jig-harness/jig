@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import type { Page } from "playwright-core";
-import { open, settled, shortControls, shows } from "./browser-page.ts";
+import { open, settled, shortControls, shows, until } from "./browser-page.ts";
 import {
   browserSuite,
   LAPTOP,
@@ -8,11 +8,19 @@ import {
   PHONE,
   TIMEOUT,
 } from "./browser-suite.ts";
+import { capacityReport } from "./fixture-capacity.ts";
 
 const { browserIt, requireBrowser, served } = await browserSuite();
 
 function account(page: Page, name: string) {
   return page.getByRole("article", { name, exact: true });
+}
+
+function dispatchCost(page: Page) {
+  return page
+    .getByRole("region", { name: "Top-level dispatch" })
+    .locator(".capacityTotals div", { hasText: /^Cost/ })
+    .locator("dd");
 }
 
 for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
@@ -89,6 +97,9 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
 
         const pool = account(page, "worker-pool");
         const spend = await pool.textContent();
+        const provider = pool.locator(".capacityRouting > div").first();
+        expect(await provider.locator("dt").textContent()).toBe("Provider");
+        expect(await provider.locator("dd").textContent()).toBe("openrouter");
         for (const entry of [
           "1 + 2 / 4",
           "Pay per token",
@@ -141,6 +152,7 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
           name: "Top-level dispatch",
         });
         expect(await dispatch.textContent()).toContain("At least 150,000");
+        expect(await dispatchCost(page).textContent()).toBe("At least $1.20");
         await dispatch
           .getByRole("button", { name: "Models for pickup" })
           .click();
@@ -217,6 +229,51 @@ browserIt(
       expect(
         await page.locator(".capacityAccount").first().textContent(),
       ).toContain("Worker slots unknown");
+      const vendor = page
+        .locator(".capacityRouting")
+        .first()
+        .locator("div")
+        .first();
+      expect(await vendor.locator("dt").textContent()).toBe("Vendor");
+      expect(await vendor.locator("dd").textContent()).toBe("claude");
+      await shows(page, ".capacityAttribution");
+      expect(await dispatchCost(page).textContent()).toBe("Unknown");
+    } finally {
+      await context.close();
+    }
+  },
+  TIMEOUT,
+);
+
+browserIt(
+  "shows a known zero cost when every top-level dispatch run was priced",
+  async () => {
+    const server = await served("capacity");
+    const { page, context } = await open(
+      requireBrowser(),
+      server.origin,
+      `${server.url}&view=capacity`,
+      LAPTOP,
+    );
+    try {
+      await shows(page, ".capacityAttribution");
+      const report = capacityReport("2026-11-03T16:47:30.000Z");
+      await page.route("**/capacity?*", (route) =>
+        route.fulfill({
+          json: {
+            ok: true,
+            value: {
+              ...report,
+              dispatchCost: { costMicros: 0, pricedRuns: 3 },
+            },
+          },
+        }),
+      );
+      await page.getByRole("button", { name: "Refresh", exact: true }).click();
+      await until(
+        "the exact zero cost is shown",
+        async () => (await dispatchCost(page).textContent()) === "$0.00",
+      );
     } finally {
       await context.close();
     }

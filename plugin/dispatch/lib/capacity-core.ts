@@ -141,7 +141,7 @@ function days(window: CapacityWindow): number {
   return (window.untilMs - window.sinceMs) / DAY_MS;
 }
 
-function inWindow(ms: number, window: CapacityWindow): boolean {
+export function inWindow(ms: number, window: CapacityWindow): boolean {
   return ms >= window.sinceMs && ms < window.untilMs;
 }
 

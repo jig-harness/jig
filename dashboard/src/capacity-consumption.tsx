@@ -1,7 +1,6 @@
 import type { DashboardCapacity } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { anatomyTotal } from "../../plugin/shared/agent-harness/token-anatomy.ts";
 import type {
-  StageAnatomy,
   WorkerSpend,
   WorkerSummary,
 } from "../../plugin/shared/capacity/snapshot.ts";
@@ -19,6 +18,12 @@ function measured(value: number | null, floor = false): string {
   return value === null
     ? "Unknown"
     : `${floor ? "At least " : ""}${COUNT.format(value)}`;
+}
+
+function costLabel(micros: number | null, floor: boolean): string {
+  return micros === null
+    ? "Unknown"
+    : `${floor ? "At least " : ""}${dollars(micros, floor)}`;
 }
 
 interface Consumption {
@@ -46,11 +51,19 @@ function Totals({ runs, tokens, cost }: Consumption) {
   );
 }
 
+function dispatchCostLabel(
+  { dispatchCost, unread }: DashboardCapacity,
+  runs: number | null,
+): string {
+  if (dispatchCost === undefined) return "Unknown";
+  const floor =
+    runs === null || dispatchCost.pricedRuns < runs || unread.launchRecords > 0;
+  return costLabel(dispatchCost.costMicros, floor);
+}
+
 /** Present the counts already attributed by the collector, keeping gaps visible. */
-function dispatchTotals(
-  stages: StageAnatomy[],
-  unread: DashboardCapacity["unread"],
-): Consumption {
+function dispatchTotals(report: DashboardCapacity): Consumption {
+  const { stages, unread } = report;
   const runs = stages.some((s) => s.launches === null)
     ? null
     : stages.reduce((sum, stage) => sum + (stage.launches ?? 0), 0);
@@ -67,7 +80,7 @@ function dispatchTotals(
   return {
     runs: measured(runs, unread.launchRecords > 0),
     tokens: measured(tokens, tokensIncomplete),
-    cost: "Unknown",
+    cost: dispatchCostLabel(report, runs),
   };
 }
 
@@ -82,7 +95,7 @@ function DispatchConsumption({ report }: { report: DashboardCapacity }) {
       aria-labelledby="h-capacity-dispatch"
     >
       <h3 id="h-capacity-dispatch">Top-level dispatch</h3>
-      <Totals {...dispatchTotals(stages, unread)} />
+      <Totals {...dispatchTotals(report)} />
       {unread.launchRecords > 0 || unread.sessionFiles > 0 ? (
         <p className="capacityNote">
           Some launch records or session files were unreadable.
@@ -149,10 +162,7 @@ function workerTotals(summary: WorkerSpend, floor: boolean): Consumption {
       known.length === 0 ? null : known.reduce((sum, value) => sum + value, 0),
       tokenFloor,
     ),
-    cost:
-      summary.costMicros === null
-        ? "Unknown"
-        : `${pricedFloor ? "At least " : ""}${dollars(summary.costMicros, pricedFloor)}`,
+    cost: costLabel(summary.costMicros, pricedFloor),
   };
 }
 

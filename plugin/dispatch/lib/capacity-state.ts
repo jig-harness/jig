@@ -8,16 +8,18 @@
  * without a readable start time or whose account weights are not a list of
  * weights with a name and a reason.
  */
+import type { Database } from "bun:sqlite";
 import { realpathSync, statSync } from "node:fs";
 import type { AccountTelemetry } from "../../shared/capacity/snapshot.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { attempt, failed, ok } from "../../shared/outcome.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { receiptOrWhy, receiptPathsSince } from "../receipts.ts";
-import type {
-  CapacityWindow,
-  LaunchFacts,
-  TickWeights,
+import {
+  type CapacityWindow,
+  inWindow,
+  type LaunchFacts,
+  type TickWeights,
 } from "./capacity-core.ts";
 import type { UnreadLog } from "./capacity-unread.ts";
 import type { MachineAccount } from "./machine-config.ts";
@@ -28,6 +30,12 @@ const DAY_MS = 86_400_000;
 const LOOKBACK_MS = 2 * DAY_MS;
 
 const ACTIONS = new Set(["pickup", "rearm", "followup", "steward", "takeover"]);
+
+/** Recorded prices for dispatch launches that started within the report window. */
+export interface DispatchCost {
+  costMicros: number | null;
+  pricedRuns: number;
+}
 
 function storedMs(value: unknown): number | null {
   const ms = typeof value === "string" ? parseMs(value) : Number.NaN;
@@ -47,6 +55,9 @@ interface LaunchRow {
   exit: string | null;
   result_at: string | null;
   sessions: string | null;
+  priced_stage?: unknown;
+  billing?: unknown;
+  cost_micros?: unknown;
 }
 
 /** A sessions column's ids, lower case; `null` when the column is not a list of entries that each name a session. */
@@ -122,12 +133,93 @@ function launchOf(
  * before, and any earlier one with an end recorded in it. A column that is
  * not JSON gives no time, never a failed query.
  */
-const LAUNCHES = `SELECT id, record, exit, result_at, sessions FROM launches
-  WHERE created_at < ?2 AND (
-    created_at >= ?1 OR result_at >= ?3
-    OR CASE WHEN json_valid(record) THEN json_extract(record, '$.endedAt') END >= ?3
-    OR CASE WHEN json_valid(exit) THEN json_extract(exit, '$.at') END >= ?3
+const LAUNCH_WINDOW = `WHERE launches.created_at < ?2 AND (
+    launches.created_at >= ?1 OR launches.result_at >= ?3
+    OR CASE WHEN json_valid(launches.record) THEN json_extract(launches.record, '$.endedAt') END >= ?3
+    OR CASE WHEN json_valid(launches.exit) THEN json_extract(launches.exit, '$.at') END >= ?3
   )`;
+const LAUNCH_FIELDS =
+  "launches.id, launches.record, launches.exit, launches.result_at, launches.sessions";
+const LAUNCHES = `SELECT ${LAUNCH_FIELDS} FROM launches ${LAUNCH_WINDOW}`;
+const PRICED_LAUNCHES = `SELECT ${LAUNCH_FIELDS}, pass_usage.stage AS priced_stage,
+    pass_usage.billing, pass_usage.cost_micros
+  FROM launches LEFT JOIN pass_usage ON pass_usage.launch = launches.id
+  ${LAUNCH_WINDOW}`;
+
+/** Price lookup shares the dispatch launch query and its read-only connection. */
+function readLaunchRows(
+  db: Database,
+  window: CapacityWindow,
+  path: string,
+  unread: UnreadLog,
+  includeCost: boolean,
+): { rows: LaunchRow[]; dispatchCost?: DispatchCost } {
+  // Times are stored in one ISO form, so a text comparison selects by time.
+  const bounds = [
+    isoFromMs(window.sinceMs - LOOKBACK_MS),
+    isoFromMs(window.untilMs),
+    isoFromMs(window.sinceMs),
+  ] as const;
+  if (includeCost) {
+    const priced = attempt("unreadable", "the pass costs did not read", () => {
+      const table = db
+        .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get("pass_usage");
+      return table === null
+        ? null
+        : db
+            .query<LaunchRow, [string, string, string]>(PRICED_LAUNCHES)
+            .all(...bounds);
+    });
+    if (!priced.ok) unread.add("dispatchCost", path, priced.failure.reason);
+    else if (priced.value !== null)
+      return {
+        rows: priced.value,
+        dispatchCost: { costMicros: null, pricedRuns: 0 },
+      };
+  }
+  return {
+    rows: db
+      .query<LaunchRow, [string, string, string]>(LAUNCHES)
+      .all(...bounds),
+  };
+}
+
+/** Count a recorded price even when its token breakdown is partial. */
+function addDispatchPrice(
+  sum: DispatchCost,
+  row: LaunchRow,
+  action: LaunchFacts["action"],
+  path: string,
+  unread: UnreadLog,
+): void {
+  const price = row.cost_micros;
+  if (row.priced_stage !== action || price == null) return;
+  if (
+    typeof price !== "number" ||
+    !Number.isSafeInteger(price) ||
+    price < 0 ||
+    (row.billing !== "pay-per-token" && row.billing !== "flat-rate")
+  ) {
+    unread.add(
+      "dispatchCost",
+      path,
+      `launch ${row.id}: its pass cost did not read`,
+    );
+    return;
+  }
+  const total = (sum.costMicros ?? 0) + price;
+  if (!Number.isSafeInteger(total)) {
+    unread.add(
+      "dispatchCost",
+      path,
+      `launch ${row.id}: its pass cost exceeds the report's numeric range`,
+    );
+    return;
+  }
+  sum.costMicros = total;
+  sum.pricedRuns++;
+}
 
 interface StartupRow {
   problem: string | null;
@@ -183,10 +275,10 @@ export function readState(
   accounts: readonly MachineAccount[],
   names: ReadonlyMap<string, string>,
   unread: UnreadLog,
-  preserveFiles = false,
+  consumptionOnly = false,
 ) {
   const where = statePath(root);
-  const before = preserveFiles
+  const before = consumptionOnly
     ? stateFiles(where)
     : ok({ mode: "live" } as const);
   if (!before.ok) return before;
@@ -202,6 +294,7 @@ export function readState(
     names,
     unread,
     before.value.mode,
+    consumptionOnly,
   );
   if (!result.ok || before.value.mode === "live") return result;
 
@@ -224,30 +317,38 @@ function readStateRows(
   names: ReadonlyMap<string, string>,
   unread: UnreadLog,
   mode: "live" | "immutable",
+  includeCost: boolean,
 ) {
   const opened = readOnlyStateDb(root, mode);
   if (!opened.ok) return opened;
   const startup = new Map<string, AccountTelemetry["startup"]>();
   if (opened.value === null)
-    return ok({ launches: [] as LaunchFacts[], startup });
+    return ok({
+      launches: [] as LaunchFacts[],
+      startup,
+      dispatchCost: undefined,
+    });
   const { db } = opened.value;
   const where = statePath(root);
   try {
     return attempt("unreadable", "the state database did not read", () => {
-      // Times are stored in one ISO form, so a text comparison selects by time.
-      const rows = db
-        .query(LAUNCHES)
-        .all(
-          isoFromMs(window.sinceMs - LOOKBACK_MS),
-          isoFromMs(window.untilMs),
-          isoFromMs(window.sinceMs),
-        ) as LaunchRow[];
+      const { rows, dispatchCost } = readLaunchRows(
+        db,
+        window,
+        where,
+        unread,
+        includeCost,
+      );
       const launches: LaunchFacts[] = [];
       for (const row of rows) {
         const launch = launchOf(row, names);
-        if (typeof launch === "string")
+        if (typeof launch === "string") {
           unread.add("launchRecords", where, `launch ${row.id}: ${launch}`);
-        else launches.push(launch);
+          continue;
+        }
+        launches.push(launch);
+        if (dispatchCost !== undefined && inWindow(launch.createdMs, window))
+          addDispatchPrice(dispatchCost, row, launch.action, where, unread);
       }
       const read = db.query(
         "SELECT problem, since, working_at, death_history FROM account_startup WHERE vendor = ? AND config_dir = ?",
@@ -268,7 +369,7 @@ function readStateRows(
           );
         else startup.set(name, state);
       }
-      return { launches, startup };
+      return { launches, startup, dispatchCost };
     });
   } finally {
     db.close();

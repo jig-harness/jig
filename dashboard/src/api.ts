@@ -220,6 +220,16 @@ function workerUsage(value: unknown): boolean {
   );
 }
 
+function validDispatchCost(value: unknown): boolean {
+  if (value === undefined) return true;
+  return (
+    isRecord(value) &&
+    count(value.pricedRuns) &&
+    Number.isSafeInteger(value.pricedRuns) &&
+    (value.costMicros === null || count(value.costMicros))
+  );
+}
+
 function isCapacityAnswer(value: unknown): value is DashboardCapacity {
   return (
     isRecord(value) &&
@@ -232,6 +242,7 @@ function isCapacityAnswer(value: unknown): value is DashboardCapacity {
     counts(value.unread, ["sessionFiles", "launchRecords"]) &&
     Array.isArray(value.stages) &&
     value.stages.every(stageUsage) &&
+    validDispatchCost(value.dispatchCost) &&
     workerUsage(value.workers)
   );
 }

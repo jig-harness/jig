@@ -87,8 +87,9 @@ export function capacityLine(): LineSnapshot {
         ...account,
         name: "worker-pool",
         vendor: "claude",
+        provider: "openrouter",
         model: "claude-sonnet-4-6",
-        harness: "claude",
+        harness: "claude-code",
         billing: "pay-per-token",
         cap: 4,
         held: 1,
@@ -102,7 +103,8 @@ export function capacityLine(): LineSnapshot {
         ...account,
         name: "steady-plan",
         model: "qwen3-coder",
-        vendor: "compatible",
+        vendor: "opencode",
+        provider: "opencode-go",
         harness: "opencode",
         billing: "flat-rate",
         workerHeld: 0,
@@ -127,6 +129,7 @@ export function capacityLine(): LineSnapshot {
       {
         ...account,
         name: "paid-fallback",
+        provider: "openai",
         billing: "pay-per-token",
         held: 1,
         dispatchHeld: 1,
@@ -199,7 +202,7 @@ export function capacityReport(now: string): DashboardCapacity {
       {
         role: "implement",
         account: "worker-pool",
-        provider: "compatible",
+        provider: "openrouter",
         model: "claude-sonnet-4-6",
         status: "ok",
         usage: "complete",
@@ -231,7 +234,7 @@ export function capacityReport(now: string): DashboardCapacity {
       {
         role: "scout",
         account: "worker-pool",
-        provider: "compatible",
+        provider: "openrouter",
         model: "claude-sonnet-4-6",
         status: "ok",
         usage: "complete",
@@ -243,6 +246,7 @@ export function capacityReport(now: string): DashboardCapacity {
   });
   return {
     ...emptyCapacity(now),
+    dispatchCost: { costMicros: 1_200_000, pricedRuns: 2 },
     stages: [
       {
         stage: "pickup",

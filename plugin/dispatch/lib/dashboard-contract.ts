@@ -25,6 +25,7 @@ import type {
 } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import type { NeedAct } from "../../shared/acts.ts";
 import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
+import type { DispatchCost } from "./capacity-state.ts";
 
 /** The work a row is linked to: for a pull request, the items it closes or was opened from; for an item, the open pull requests that do. Absent from a line written before it was kept, and when the tick could not tell (`work-links.ts`). */
 export interface LineLinks {
@@ -258,6 +259,8 @@ export interface LineAccount {
   weight?: { configured: number | null; effective: number; reason: string };
   name: string;
   vendor: string;
+  /** The provider billed by a provider account. */
+  provider?: string;
   /** Configured account model, when set. */
   model?: string;
   harness?: string;
@@ -958,4 +961,7 @@ export type Answer<T> =
 export type DashboardCapacity = Pick<
   CapacitySnapshot,
   "schema" | "generatedAt" | "window" | "stages" | "workers" | "unread"
->;
+> & {
+  /** Costs read from pass-usage rows for counted dispatch launches. */
+  dispatchCost?: DispatchCost;
+};

@@ -179,6 +179,8 @@ it("derives account routing, dispatch and worker slots, and current cap totals",
     const [paid, plan, subscription] = show();
     expect(paid).toMatchObject({
       name: "metered",
+      provider: "openrouter",
+      vendor: "claude",
       harness: "claude-code",
       model: "example/frontier",
       billing: "pay-per-token",
@@ -202,7 +204,11 @@ it("derives account routing, dispatch and worker slots, and current cap totals",
         resetAt: "2026-11-03T23:00:00.000Z",
       },
     });
-    expect(plan).toMatchObject({ billing: "flat-rate", workerHeld: 0 });
+    expect(plan).toMatchObject({
+      provider: "anthropic",
+      billing: "flat-rate",
+      workerHeld: 0,
+    });
     expect(plan?.spendCap).toBeUndefined();
     expect(subscription).toMatchObject({
       harness: "claude-code",
@@ -210,6 +216,7 @@ it("derives account routing, dispatch and worker slots, and current cap totals",
       outsideConsumers: ["review-service"],
       workerRoles: ["scout"],
     });
+    expect(subscription?.provider).toBeUndefined();
     expect(subscription?.model).toBeUndefined();
     expect(subscription?.spendCap).toBeUndefined();
   });

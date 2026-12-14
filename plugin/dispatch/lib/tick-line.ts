@@ -226,6 +226,7 @@ export function accountsOf(
     return {
       name,
       vendor: account.vendor,
+      ...(provider === undefined ? {} : { provider: provider.provider }),
       billing: provider?.billing ?? "subscription",
       ...(harness === undefined ? {} : { harness }),
       ...(provider?.model === undefined ? {} : { model: provider.model }),

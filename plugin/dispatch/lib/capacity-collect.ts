@@ -38,7 +38,7 @@ import {
   summarizeWorkers,
   workerTelemetryPath,
 } from "./capacity-workers.ts";
-import { readState, readTicks } from "./capacity-state.ts";
+import { type DispatchCost, readState, readTicks } from "./capacity-state.ts";
 import { type UnreadItem, UnreadLog } from "./capacity-unread.ts";
 import {
   type MachineAccount,
@@ -69,11 +69,14 @@ export interface CapacityOptions {
   workersDir?: string;
   /** The machine file as read; read from its place when absent. */
   machine?: MachineConfig | null;
-  /** Read the inputs for stage and worker consumption. Account details from ticks, walls and separate usage readings are omitted. */
-  consumptionOnly?: boolean;
   nowMs?: number;
   /** Handed each input left out, with its path and cause; the report counts them only. */
   onUnread?: (item: UnreadItem) => void;
+}
+
+interface CapacityCollection {
+  snapshot: CapacitySnapshot;
+  dispatchCost: DispatchCost | undefined;
 }
 
 /**
@@ -229,10 +232,35 @@ function machineOf(
       );
 }
 
-/** This host's `capacity-snapshot/v1` report over the `days` before now; or why it could not be made. */
-export function collectCapacity(
-  options: CapacityOptions = {},
-): Outcome<CapacitySnapshot, CapacityCode> {
+function completeReport(
+  snapshot: CapacitySnapshot,
+  workersDir: string,
+  window: CapacityWindow,
+  names: ReadonlyMap<string, string>,
+  unread: UnreadLog,
+  dispatchCost: DispatchCost | undefined,
+): Outcome<CapacityCollection, CapacityCode> {
+  const workerFile = workerTelemetryPath(workersDir);
+  const workerUnread = (cause: string) =>
+    unread.add("workerTelemetry", workerFile, cause);
+  const workerRead = readWorkerTelemetry(
+    workerFile,
+    window,
+    names,
+    workerUnread,
+  );
+  if (workerRead.file === "unreadable") workerUnread(workerRead.cause);
+  const workers = summarizeWorkers(workerRead);
+  const checked = validateSnapshot(
+    workers === undefined ? snapshot : { ...snapshot, workers },
+  );
+  return checked.ok ? ok({ snapshot: checked.value, dispatchCost }) : checked;
+}
+
+function collectReport(
+  options: CapacityOptions,
+  consumptionOnly: boolean,
+): Outcome<CapacityCollection, CapacityCode> {
   const nowMs = options.nowMs ?? currentMs();
   const root = options.root ?? stateRoot();
   const window = {
@@ -252,7 +280,7 @@ export function collectCapacity(
     accounts,
     names,
     unread,
-    options.consumptionOnly,
+    consumptionOnly,
   );
   if (!state.ok)
     return failed(
@@ -260,7 +288,7 @@ export function collectCapacity(
       state.failure.reason,
       state.failure.cause ?? state.failure,
     );
-  const ticks = options.consumptionOnly
+  const ticks = consumptionOnly
     ? ok([])
     : attempt("unreadable", "the tick receipts did not read", () =>
         readTicks(root, window, names, unread),
@@ -275,17 +303,9 @@ export function collectCapacity(
     root,
     window,
     nowMs,
-    options.consumptionOnly,
+    consumptionOnly,
   );
   if (!quota.ok) return quota;
-  const workerFile = workerTelemetryPath(
-    options.workersDir ?? join(dirname(root), "workers"),
-  );
-  const workerRead = readWorkerTelemetry(workerFile, window, names, (cause) =>
-    unread.worker(workerFile, cause),
-  );
-  if (workerRead.file === "unreadable")
-    unread.worker(workerFile, workerRead.cause);
   const snapshot = buildCapacitySnapshot({
     window,
     nowMs,
@@ -308,8 +328,27 @@ export function collectCapacity(
     reviewSources: reviews.value.sources,
     unread: unread.counts,
   });
-  const workers = summarizeWorkers(workerRead);
-  return validateSnapshot(
-    workers === undefined ? snapshot : { ...snapshot, workers },
+  return completeReport(
+    snapshot,
+    options.workersDir ?? join(dirname(root), "workers"),
+    window,
+    names,
+    unread,
+    state.value.dispatchCost,
   );
+}
+
+/** This host's `capacity-snapshot/v1` report over the `days` before now; or why it could not be made. */
+export function collectCapacity(
+  options: CapacityOptions = {},
+): Outcome<CapacitySnapshot, CapacityCode> {
+  const report = collectReport(options, false);
+  return report.ok ? ok(report.value.snapshot) : report;
+}
+
+/** The dashboard reads consumption and dispatch prices. Its account quota details come from the line. */
+export function collectDispatchConsumption(
+  options: Pick<CapacityOptions, "root" | "days" | "nowMs" | "onUnread">,
+): Outcome<CapacityCollection, CapacityCode> {
+  return collectReport(options, true);
 }

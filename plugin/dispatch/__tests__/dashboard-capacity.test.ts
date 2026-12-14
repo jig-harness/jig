@@ -2,14 +2,18 @@ import { afterEach, expect, it } from "bun:test";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { closeDatabase, openDatabase } from "../../shared/records/db.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import { serveDashboard } from "../dashboard.ts";
-import { closeStateDb } from "../lib/state.ts";
+import { type PassUsageRow, recordPassUsage } from "../lib/pass-usage.ts";
+import { PASS_USAGE_SQL } from "../lib/pass-usage-schema.ts";
+import { closeStateDb, MIGRATIONS, stateDb, statePath } from "../lib/state.ts";
 import {
   DAY,
   HOUR,
   NOW,
   PROMPT,
+  record,
   removeWorlds,
   SECRET,
   type World,
@@ -34,7 +38,7 @@ function capacityUrl(base: string): URL {
   return url;
 }
 
-async function probe(w: World, requests: string): Promise<string> {
+async function probe(w: World, requests: string) {
   const child = Bun.spawn(
     [
       process.execPath,
@@ -71,13 +75,93 @@ async function probe(w: World, requests: string): Promise<string> {
     child.exited,
   ]);
   expectSpawnExit({ stdout, stderr, exitCode }, 0);
-  return stdout;
+  return { stdout, stderr };
+}
+
+const READ_CAPACITY = `
+  capacity.searchParams.set("token", ${JSON.stringify(TOKEN)});
+  const response = await fetch(capacity);
+  console.log(JSON.stringify({ status: response.status, answer: await response.json() }));
+`;
+
+/** One price from the pass wrapper, which may have incomplete token counts. */
+function savePrice(
+  w: World,
+  launch: string,
+  stage: string,
+  costMicros: number | null,
+  usage: PassUsageRow["usage"] = "complete",
+): void {
+  expect(
+    recordPassUsage(
+      {
+        launch,
+        repo: "example/web",
+        stage,
+        account: "claude-a",
+        accountKind: "provider",
+        harness: "claude",
+        model: null,
+        usage,
+        inputTokens: 10,
+        cacheWriteTokens: null,
+        cacheReadTokens: null,
+        outputTokens: 5,
+        subagentTokens: null,
+        subagentRoles: null,
+        billing: costMicros === 0 ? "flat-rate" : "pay-per-token",
+        costMicros,
+        durationMs: HOUR,
+        outcome: "succeeded",
+        exitCode: 0,
+        recordedAt: isoFromMs(NOW - HOUR),
+        release: null,
+        skillVariant: null,
+        routeAgent: null,
+        routeTier: null,
+        routeModel: null,
+        routeEffort: null,
+        delegation: null,
+        delegatedRole: null,
+      },
+      w.root,
+    ),
+  ).toBe("recorded");
+}
+
+function pricedLaunches(w: World): void {
+  savePrice(w, "pickup-1", "pickup", 2_500);
+  savePrice(w, "rearm-1", "rearm", 6_700, "partial");
+  savePrice(w, "followup-1", "followup", null);
+  savePrice(w, "worker-1", "worker:review", 10_000);
+
+  for (const id of ["flat", "torn", "invalid-price", "worker-collision"]) {
+    record(w, { id, action: "steward" });
+    savePrice(
+      w,
+      id,
+      id === "worker-collision" ? "worker:review" : "steward",
+      id === "flat" ? 0 : 99_000,
+    );
+  }
+  const db = stateDb(w.root);
+  db.query("UPDATE launches SET sessions = '{}' WHERE id = 'torn'").run();
+  db.query(
+    "UPDATE pass_usage SET cost_micros = ? WHERE launch = 'invalid-price'",
+  ).run(SECRET);
+  record(w, {
+    id: "old-launch",
+    createdAt: isoFromMs(NOW - 8 * DAY),
+    endedAt: isoFromMs(NOW - HOUR),
+  });
+  savePrice(w, "old-launch", "pickup", 99_000);
 }
 
 it.each(["idle", "active"])(
   "serves the local capacity report without writing records while the state database is %s",
   async (state) => {
     const w = world();
+    pricedLaunches(w);
     const db = join(w.root, "state.sqlite");
     if (state === "idle") closeStateDb(w.root);
     else {
@@ -104,9 +188,14 @@ it.each(["idle", "active"])(
       prompt: PROMPT,
       token: SECRET,
     };
-    write(telemetry, [recent, { ...recent, ts: isoFromMs(NOW - 8 * DAY) }]);
+    const unreadable = { prompt: PROMPT, token: SECRET };
+    write(telemetry, [
+      recent,
+      { ...recent, ts: isoFromMs(NOW - 8 * DAY) },
+      ...Array.from({ length: 6 }, () => unreadable),
+    ]);
     const initialTelemetry = readFileSync(telemetry);
-    const stdout = await probe(
+    const { stdout, stderr } = await probe(
       w,
       `
       const put = await fetch(capacity, { method: "POST" });
@@ -125,6 +214,11 @@ it.each(["idle", "active"])(
     expect(stdout).not.toContain(PROMPT);
     expect(stdout).not.toContain(SECRET);
     expect(stdout).not.toContain(w.home);
+    expect(stderr).toContain("left out (dispatchCost)");
+    expect(stderr).toContain("left out (workerTelemetry)");
+    expect(stderr).toContain("left out: 3 more not shown");
+    expect(stderr).not.toContain(SECRET);
+    expect(stderr).not.toContain(PROMPT);
     const body = JSON.parse(stdout);
     expect(body.statuses).toEqual([405, 403, 200, 200, 200]);
     expect(body.policy).toBe("no-store");
@@ -133,6 +227,7 @@ it.each(["idle", "active"])(
       value: {
         schema: "capacity-snapshot/v1",
         window: { days: 7 },
+        dispatchCost: { costMicros: 9_200, pricedRuns: 3 },
         workers: {
           telemetry: "read",
           total: {
@@ -170,20 +265,49 @@ it("keeps private input details out of capacity errors", async () => {
   const w = world();
   closeStateDb(w.root);
   writeFileSync(join(w.home, ".jig", "dispatch.yaml"), `accounts: [${SECRET}`);
-  const stdout = await probe(
-    w,
-    `
-    capacity.searchParams.set("token", ${JSON.stringify(TOKEN)});
-    const response = await fetch(capacity);
-    console.log(JSON.stringify({ status: response.status, answer: await response.json() }));
-  `,
-  );
+  const { stdout, stderr } = await probe(w, READ_CAPACITY);
   expect(stdout).not.toContain(SECRET);
   expect(stdout).not.toContain(w.home);
+  expect(stderr).toContain("dispatch.yaml is not YAML");
+  expect(stderr).not.toContain(SECRET);
   expect(JSON.parse(stdout)).toMatchObject({
     status: 503,
     answer: { ok: false, failure: { code: "capacity-unreadable" } },
   });
+});
+
+it("keeps the dispatch spend unknown when no launch has a recorded price", async () => {
+  const w = world();
+  closeStateDb(w.root);
+  const { stdout } = await probe(w, READ_CAPACITY);
+  expect(JSON.parse(stdout)).toMatchObject({
+    status: 200,
+    answer: {
+      ok: true,
+      value: { dispatchCost: { costMicros: null, pricedRuns: 0 } },
+    },
+  });
+});
+
+it("serves reports from state written before the pass usage table", async () => {
+  const w = world();
+  closeStateDb(w.root);
+  const root = join(w.home, "legacy-dispatch");
+  const path = statePath(root);
+  const beforePassUsage = MIGRATIONS.findIndex(
+    ({ sql }) => sql === PASS_USAGE_SQL,
+  );
+  expect(beforePassUsage).toBeGreaterThan(0);
+  const opened = openDatabase({
+    path,
+    migrations: MIGRATIONS.slice(0, beforePassUsage),
+  });
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  closeDatabase(path);
+  const { stdout } = await probe({ ...w, root }, READ_CAPACITY);
+  const body = JSON.parse(stdout);
+  expect(body).toMatchObject({ status: 200, answer: { ok: true } });
+  expect(body.answer.value).not.toHaveProperty("dispatchCost");
 });
 
 it.skipIf(process.platform === "win32")(
