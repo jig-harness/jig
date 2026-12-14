@@ -16,6 +16,7 @@ import {
   declareSlots,
   endClaim,
   grantClaim,
+  type HeldKey,
   type QuarantineReason,
   readClaim,
   readQuarantine,
@@ -26,7 +27,7 @@ import {
   takeSlot,
 } from "../core/claim-operations.ts";
 import { parsePartition } from "../core/partitions.ts";
-import { implement } from "./prepared.ts";
+import { type HubDatabase, implement } from "./prepared.ts";
 import { claimSlots, claims, hubIdentity, quarantine } from "./schema.ts";
 
 const time = (value: unknown): value is number =>
@@ -60,6 +61,21 @@ function claimKey(partition: string, stage: string, target: string) {
   );
 }
 
+/** The condition that picks `host`'s claim at `attempt` on `target`, while it has no end. */
+function heldBy(partition: string, key: HeldKey) {
+  return and(
+    claimKey(partition, key.stage, key.target),
+    eq(claims.host, key.host),
+    eq(claims.attempt, key.attempt),
+    isNull(claims.endedAt),
+  );
+}
+
+/** The insert of a claim's row, before what it does on a conflict with the row already there. */
+function insertClaim(db: HubDatabase, row: typeof claims.$inferInsert) {
+  return db.insert(claims).values(row);
+}
+
 function rowOf(row: typeof claims.$inferSelect): ClaimRow {
   return {
     attempt: row.attempt,
@@ -90,18 +106,16 @@ const grantClaimImpl = implement(grantClaim, (db, partition, input) => {
       "now, leaseMs and drainMs must be whole milliseconds and attempt a count from 1",
     );
   const leaseUntil = now + leaseMs;
-  const take = db
-    .insert(claims)
-    .values({
-      partition,
-      stage,
-      target,
-      attempt,
-      host,
-      claim,
-      grantedAt: now,
-      leaseUntil,
-    })
+  const take = insertClaim(db, {
+    partition,
+    stage,
+    target,
+    attempt,
+    host,
+    claim,
+    grantedAt: now,
+    leaseUntil,
+  })
     .onConflictDoUpdate({
       target: [claims.partition, claims.stage, claims.target],
       set: {
@@ -163,7 +177,7 @@ const readClaimImpl = implement(readClaim, (db, partition, input) => {
 });
 
 const renewClaimImpl = implement(renewClaim, (db, partition, input) => {
-  const { stage, target, host, attempt, leaseUntil } = input;
+  const { stage, target, leaseUntil } = input;
   const fault = keyFault(partition, stage, target);
   if (fault !== null) return refuse(renewClaim.name, fault);
   if (!time(leaseUntil))
@@ -171,14 +185,7 @@ const renewClaimImpl = implement(renewClaim, (db, partition, input) => {
   const renew = db
     .update(claims)
     .set({ leaseUntil })
-    .where(
-      and(
-        claimKey(partition, stage, target),
-        eq(claims.host, host),
-        eq(claims.attempt, attempt),
-        isNull(claims.endedAt),
-      ),
-    )
+    .where(heldBy(partition, input))
     .returning({ attempt: claims.attempt })
     .prepare();
   return ok({
@@ -188,7 +195,7 @@ const renewClaimImpl = implement(renewClaim, (db, partition, input) => {
 });
 
 const endClaimImpl = implement(endClaim, (db, partition, input) => {
-  const { stage, target, host, attempt, end, now } = input;
+  const { stage, target, end, now } = input;
   const fault = keyFault(partition, stage, target);
   if (fault !== null) return refuse(endClaim.name, fault);
   if (!time(now))
@@ -196,14 +203,7 @@ const endClaimImpl = implement(endClaim, (db, partition, input) => {
   const close = db
     .update(claims)
     .set({ endedAt: now, end })
-    .where(
-      and(
-        claimKey(partition, stage, target),
-        eq(claims.host, host),
-        eq(claims.attempt, attempt),
-        isNull(claims.endedAt),
-      ),
-    )
+    .where(heldBy(partition, input))
     .returning({ grantedAt: claims.grantedAt })
     .prepare();
   return ok({
@@ -231,18 +231,16 @@ const restoreClaimImpl = implement(restoreClaim, (db, partition, input) => {
       restoreClaim.name,
       "now, leaseUntil and drainMs must be whole milliseconds and attempt a count from 1",
     );
-  const restore = db
-    .insert(claims)
-    .values({
-      partition,
-      stage,
-      target,
-      attempt,
-      host,
-      claim,
-      grantedAt: now,
-      leaseUntil,
-    })
+  const restore = insertClaim(db, {
+    partition,
+    stage,
+    target,
+    attempt,
+    host,
+    claim,
+    grantedAt: now,
+    leaseUntil,
+  })
     .onConflictDoUpdate({
       target: [claims.partition, claims.stage, claims.target],
       set: {

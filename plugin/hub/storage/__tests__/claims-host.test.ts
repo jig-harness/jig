@@ -18,12 +18,18 @@ import {
 import { claimBody } from "../../../shared/records/forge-claims.ts";
 import { digest, localWriter } from "../../../shared/records/writer.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
-import { claimHostOf, forgeClaimIn } from "../../core/claim-backing.ts";
+import {
+  claimHostOf,
+  FOLLOWUP_DATA_MARKER,
+  forgeClaimIn,
+  LAUNCH_DATA_MARKER,
+} from "../../core/claim-backing.ts";
 import {
   beginQuarantine,
   DRAIN_MS,
   LEASE_MS,
   QUARANTINE_MS,
+  quarantineStatus,
 } from "../../core/claims.ts";
 import { hostChanges } from "../../core/changes.ts";
 import {
@@ -78,14 +84,22 @@ async function hub() {
   const sqlite = opened.value;
   closers.push(() => sqlite.close());
   const base = fakePorts(START);
-  const metrics: { name: string; labels: Record<string, string> }[] = [];
+  const metrics: {
+    name: string;
+    value: number;
+    labels: Record<string, string>;
+  }[] = [];
   const ports: HubPorts = {
     ...base,
     storage: createStorage(sqlite.db, sqlite),
     observability: {
       ...base.observability,
       metric: (context, sample) => {
-        metrics.push({ name: sample.name, labels: { ...sample.labels } });
+        metrics.push({
+          name: sample.name,
+          value: sample.value,
+          labels: { ...sample.labels },
+        });
         return base.observability.metric(context, sample);
       },
     },
@@ -224,7 +238,21 @@ async function hub() {
         },
       );
     });
-  return { ports: base, call, hello, quarantine, comment, metrics, a, b };
+  const status = () =>
+    unit("test:quarantine-status", (context) =>
+      quarantineStatus(ports.storage, context, ports.clock.now()),
+    );
+  return {
+    ports: base,
+    call,
+    hello,
+    quarantine,
+    status,
+    comment,
+    metrics,
+    a,
+    b,
+  };
 }
 
 const drive = (pr: number, repository = REPOSITORY) => ({
@@ -421,15 +449,19 @@ describe("the claim calls", () => {
     expect(
       metrics
         .filter((metric) => metric.name === "hub_claim_renewals")
-        .map((metric) => metric.labels.outcome)
+        .map((metric) => [metric.labels.outcome, metric.value])
         .sort(),
-    ).toEqual(["lost", "renewed", "renewed", "renewed"]);
+    ).toEqual([
+      ["lost", 1],
+      ["renewed", 3],
+    ]);
   });
 });
 
 describe("the quarantine", () => {
   test("refuses every new grant for six minutes while hello, report, changes and join keep working", async () => {
-    const { ports, call, hello, quarantine, a } = await hub();
+    const { ports, call, hello, quarantine, status, a } = await hub();
+    expect(await status()).toEqual(ok({ active: false }));
     const started = await quarantine();
     expect(started.ok && started.value).toMatchObject({
       active: true,
@@ -476,6 +508,7 @@ describe("the quarantine", () => {
     ports.advance(QUARANTINE_MS - 1);
     expect((await call("claim", drive(1), a.credential)).status).toBe(503);
     ports.advance(1);
+    expect(await status()).toMatchObject(ok({ active: false }));
     expect((await call("claim", drive(1), a.credential)).status).toBe(200);
   });
 });
@@ -589,6 +622,11 @@ describe("a claim replayed on hello", () => {
 });
 
 describe("the forge claim reader", () => {
+  test("reads the data markers the dispatcher's claims carry", () => {
+    expect(LAUNCH_CLAIM.data).toBe(`<!-- ${LAUNCH_DATA_MARKER}`);
+    expect(FOLLOWUP_CLAIM.data).toBe(`<!-- ${FOLLOWUP_DATA_MARKER}`);
+  });
+
   test("names the host as the dispatcher's own claims name it", () => {
     expect(claimHostOf(INCARNATION)).toBe(digest(INCARNATION));
   });

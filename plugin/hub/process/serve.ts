@@ -283,6 +283,19 @@ function buildFeedRoutes(
 }
 
 /** Starts the hub; it runs until `options.stop` aborts. */
+/**
+ * The quarantine, then the hub's identity. The quarantine is read before
+ * the identity is made and before any host is served: a database with no
+ * quarantine row is new, or restored from the enrollment backup.
+ */
+async function startIdentity(
+  ports: Pick<HubPorts, "storage" | "observability">,
+  context: UnitContext,
+) {
+  const quarantined = await beginQuarantine(ports, context, systemClock.now());
+  return quarantined.ok ? loadIdentity(ports.storage, context) : quarantined;
+}
+
 export async function startHub(
   options: HubOptions,
 ): Promise<Outcome<RunningHub, HubStartFailure>> {
@@ -371,21 +384,10 @@ export async function startHub(
   // Give webhook admissions and scheduled writes time to take the lock.
   // Host calls use the same connection directly and can still fail fast.
   const base = { ...hostBase, storage: retryBusyStorage(storage, systemClock) };
-  // Before the identity exists and before any host is served: a database
-  // with no quarantine row is new, or restored from the enrollment backup.
-  const quarantined = await runUnit(
-    base,
-    { name: "hub:quarantine", timeoutMs: 2_000 },
-    (context) => beginQuarantine(base, context, systemClock.now()),
-  );
-  if (!quarantined.ok) {
-    sqlite.close();
-    return failed("unavailable", quarantined.failure.reason);
-  }
   const identity = await runUnit(
     base,
     { name: "hub:identity", timeoutMs: 2_000 },
-    (context) => loadIdentity(base.storage, context),
+    (context) => startIdentity(base, context),
   );
   if (!identity.ok) {
     sqlite.close();

@@ -195,18 +195,22 @@ export async function renewCall({
     now: request.receivedAt,
   });
   let next = 0;
+  const counts = new Map<string, number>();
   const answers = leases.map((lease) => {
     const outcome = covers(auth, lease.repository)
       ? (renewed[next++] ?? { outcome: "lost" as const })
       : { outcome: "outside-scope" as const };
-    ports.observability.metric(context, {
-      name: METRIC.claimRenewals,
-      value: 1,
-      at: request.receivedAt,
-      labels: { outcome: outcome.outcome },
-    });
+    counts.set(outcome.outcome, (counts.get(outcome.outcome) ?? 0) + 1);
     return { ...named(lease), attempt: lease.attempt, ...outcome };
   });
+  // One sample per outcome a call met, counting its leases.
+  for (const [outcome, value] of counts)
+    ports.observability.metric(context, {
+      name: METRIC.claimRenewals,
+      value,
+      at: request.receivedAt,
+      labels: { outcome },
+    });
   return ok(hostJson({ leases: answers }));
 }
 

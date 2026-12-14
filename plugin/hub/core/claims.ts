@@ -63,7 +63,7 @@ type Answer<T> = Promise<Outcome<T, StorageFailureCode>>;
 /** Where a claim stands at `now`: ended, live, draining (its lease passed less than `DRAIN_MS` ago), or lapsed. */
 export type ClaimState = "ended" | "live" | "draining" | "lapsed";
 
-export function claimState(row: ClaimRow, now: number): ClaimState {
+function claimState(row: ClaimRow, now: number): ClaimState {
   if (row.endedAt !== null) return "ended";
   if (now < row.leaseUntil) return "live";
   return now < row.leaseUntil + DRAIN_MS ? "draining" : "lapsed";
@@ -398,42 +398,70 @@ export async function replay(
     readonly now: number;
   },
 ): Promise<ReplayOutcome[]> {
-  const { host, now } = input;
   const claimHost = claimHostOf(input.incarnation);
   const outcomes: ReplayOutcome[] = [];
-  for (const target of input.claims) {
-    if (!input.covers(target.repository)) {
-      outcomes.push("outside-scope");
-      continue;
-    }
-    if (target.stage === "pickup" || target.pr === null) {
-      outcomes.push("unbacked");
-      continue;
-    }
-    const partition = repositoryPartition(target.repository);
-    const world = await storage.run(context, partition, readWorldTargets, {
-      targets: [target.target],
-    });
-    if (!world.ok) {
-      outcomes.push(world.failure.code);
-      continue;
-    }
-    const facts = world.value.find(
-      (held) => held.target === target.target,
-    )?.facts;
-    if (
-      facts === undefined ||
-      !forgeBacks(facts, {
-        stage: target.stage,
-        pr: target.pr,
-        attempt: target.attempt,
-        claimHost,
-      })
-    ) {
-      outcomes.push("unbacked");
-      continue;
-    }
-    const restored = await storage.run(context, partition, restoreClaim, {
+  for (const target of input.claims)
+    outcomes.push(
+      input.covers(target.repository)
+        ? await replayOne(storage, context, {
+            host: input.host,
+            claimHost,
+            target,
+            now: input.now,
+          })
+        : "outside-scope",
+    );
+  return outcomes;
+}
+
+/** Whether the world view holds the forge's claim on `target` naming `claimHost`, or the store's failure to read it. */
+async function backed(
+  storage: Storage,
+  context: UnitContext,
+  target: AttemptTarget,
+  claimHost: string,
+): Promise<boolean | StorageFailureCode> {
+  if (target.stage === "pickup" || target.pr === null) return false;
+  const world = await storage.run(
+    context,
+    repositoryPartition(target.repository),
+    readWorldTargets,
+    { targets: [target.target] },
+  );
+  if (!world.ok) return world.failure.code;
+  const facts = world.value.find(
+    (held) => held.target === target.target,
+  )?.facts;
+  return (
+    facts !== undefined &&
+    forgeBacks(facts, {
+      stage: target.stage,
+      pr: target.pr,
+      attempt: target.attempt,
+      claimHost,
+    })
+  );
+}
+
+/** Restores one replayed claim the world view backs. */
+async function replayOne(
+  storage: Storage,
+  context: UnitContext,
+  input: {
+    readonly host: string;
+    readonly claimHost: string;
+    readonly target: AttemptTarget;
+    readonly now: number;
+  },
+): Promise<ReplayOutcome> {
+  const { host, target, now } = input;
+  const backing = await backed(storage, context, target, input.claimHost);
+  if (backing !== true) return backing === false ? "unbacked" : backing;
+  const restored = await storage.run(
+    context,
+    repositoryPartition(target.repository),
+    restoreClaim,
+    {
       stage: target.stage,
       target: target.target,
       host,
@@ -442,14 +470,8 @@ export async function replay(
       now,
       leaseUntil: now + LEASE_MS,
       drainMs: DRAIN_MS,
-    });
-    outcomes.push(
-      !restored.ok
-        ? restored.failure.code
-        : restored.value
-          ? "restored"
-          : "held",
-    );
-  }
-  return outcomes;
+    },
+  );
+  if (!restored.ok) return restored.failure.code;
+  return restored.value ? "restored" : "held";
 }

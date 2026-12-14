@@ -12,12 +12,12 @@ import { asObject, repoSlug } from "./host-wire.ts";
 /** The capability a hub's `hello` answer names when it serves `claim`, `check`, `renew` and `end`. */
 export const CLAIMS_CAPABILITY = "claims-v1";
 /** The most leases one `renew` names, and the most claims one `hello` replays. */
-export const RENEW_LIMIT = 500;
-export const REPLAY_LIMIT = 100;
+const RENEW_LIMIT = 500;
+const REPLAY_LIMIT = 100;
 /** The most free slots a host declares. */
-export const SLOTS_LIMIT = 1_000;
+const SLOTS_LIMIT = 1_000;
 /** The most bytes of JSON a claim's launch metadata or its end holds. */
-export const CLAIM_JSON_BYTES = 4_096;
+const CLAIM_JSON_BYTES = 4_096;
 
 /** A claim's target as a call names it. */
 export interface ClaimTarget {
@@ -45,9 +45,7 @@ function count(value: unknown, least = 1): value is number {
 }
 
 /** A claim's target in `input`, or null where it names none. */
-export function readClaimTarget(
-  input: Record<string, unknown>,
-): ClaimTarget | null {
+function readClaimTarget(input: Record<string, unknown>): ClaimTarget | null {
   const { repository, stage, pr, item } = input;
   if (typeof repository !== "string") return null;
   const slug = repoSlug(repository);
@@ -85,7 +83,7 @@ export function readAttemptTarget(
 }
 
 /** `value`, an optional JSON object, as bounded JSON text; `"{}"` when absent, null when it is no object or too large. */
-export function boundedJson(value: unknown, required = false): string | null {
+function boundedJson(value: unknown, required = false): string | null {
   if (value === undefined) return required ? null : "{}";
   const object = asObject(value);
   if (object === null) return null;
@@ -133,11 +131,15 @@ export function readEndRequest(
 export function readLeases(
   input: Record<string, unknown>,
 ): AttemptTarget[] | null {
-  const { leases } = input;
-  if (!Array.isArray(leases) || leases.length > RENEW_LIMIT) return null;
+  return attemptTargets(input.leases, RENEW_LIMIT);
+}
+
+/** `value` as a list of at most `limit` claims, each with its attempt; null where it is no list, is too long or one does not read. */
+function attemptTargets(value: unknown, limit: number): AttemptTarget[] | null {
+  if (!Array.isArray(value) || value.length > limit) return null;
   const read: AttemptTarget[] = [];
-  for (const lease of leases) {
-    const object = asObject(lease);
+  for (const item of value) {
+    const object = asObject(item);
     const target = object === null ? null : readAttemptTarget(object);
     if (target === null) return null;
     read.push(target);
@@ -158,18 +160,9 @@ export function readHelloClaims(
   const { slots, claims } = input;
   if (slots !== undefined && (!count(slots, 0) || slots > SLOTS_LIMIT))
     return null;
-  if (claims !== undefined) {
-    if (!Array.isArray(claims) || claims.length > REPLAY_LIMIT) return null;
-    const replayed: AttemptTarget[] = [];
-    for (const claim of claims) {
-      const object = asObject(claim);
-      const target = object === null ? null : readAttemptTarget(object);
-      if (target === null) return null;
-      replayed.push(target);
-    }
-    return { slots: slots ?? null, replayed };
-  }
-  return { slots: slots ?? null, replayed: [] };
+  const replayed =
+    claims === undefined ? [] : attemptTargets(claims, REPLAY_LIMIT);
+  return replayed === null ? null : { slots: slots ?? null, replayed };
 }
 
 /** How a call names a claim back to its host. */

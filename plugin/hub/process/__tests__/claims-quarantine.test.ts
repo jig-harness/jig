@@ -41,8 +41,8 @@ function settingsFor(database: string) {
   return settings.value;
 }
 
-/** Starts a hub on `database` and stops it once `while` is done. */
-async function running(database: string, during: () => void = () => {}) {
+/** Starts a hub on `database`, runs `during` while it serves, and stops it. */
+async function running(database: string, during?: () => void) {
   const stop = new AbortController();
   const started = await startHub({
     settings: settingsFor(database),
@@ -55,7 +55,7 @@ async function running(database: string, during: () => void = () => {}) {
   });
   if (!started.ok) throw new Error(started.failure.reason);
   try {
-    during();
+    during?.();
   } finally {
     stop.abort();
     await started.value.stopped;
