@@ -44,6 +44,8 @@ interface DriverRoundOptions {
   agent: string[];
   routingStage: DriveRoundContext["routingStage"];
   passModelOverride: boolean;
+  /** Whether the pass command as given to `drive.ts` named a model (a provider pin). */
+  passCommandNamesModel: boolean;
   held: DriveLock[];
   maxRoundsN: number;
   /** The passes allowed on one head: the base budget, which a re-arm resets rather than raises. */
@@ -72,6 +74,7 @@ export async function runDriverRounds({
   agent,
   routingStage,
   passModelOverride,
+  passCommandNamesModel,
   held,
   maxRoundsN,
   maxAttemptsN,
@@ -215,6 +218,7 @@ export async function runDriverRounds({
     agent,
     routingStage,
     passModelOverride,
+    passCommandNamesModel,
     passIdentity: null,
     mailboxCheckpoint,
     roundBoundaryTakeoverCheck: roundBoundaryTakeoverCheck(pr),

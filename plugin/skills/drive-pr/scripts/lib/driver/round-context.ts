@@ -49,6 +49,12 @@ export interface DriveRoundContext {
   routingStage: Stage | undefined;
   passModelOverride: boolean;
   /**
+   * Whether the pass command as given to `drive.ts` named a model (the
+   * dispatcher's provider pin): the decided command always carries one, so a
+   * CI-repair pass reads this to tell a pin from the driver's own default.
+   */
+  passCommandNamesModel: boolean;
+  /**
    * The account the last review pass billed, resolved as it was spawned: a
    * wall that pass meets is that account's, whatever the credentials read
    * after it exits. `null` before the first spawn.
