@@ -19,6 +19,7 @@ import { isRecord } from "../../../shared/guards.ts";
 import { type CardLock, withCardLock } from "../../../shared/orca-card-lock.ts";
 import { call, withCardDeadline } from "./orca-comment.ts";
 import { noticeComment } from "./notice-comment.ts";
+import { OWNER_WAIT } from "../owner-effects.ts";
 import { holdsNotice } from "../notices.ts";
 import {
   MAX_COMMENT,
@@ -227,6 +228,8 @@ async function notifyUnlocked(
         lost: false,
         detail: `${target.path}: the retained comment and the message would pass ${MAX_COMMENT} characters; nothing written, read unread notices or shorten personal additions`,
       };
+    if (target.ownerWrite !== undefined && !(await target.ownerWrite()))
+      return { ok: false, lost: false, detail: OWNER_WAIT };
     ownedComment = prepareProjection(target, card, comment);
     late = spent();
     if (late !== null) return late;

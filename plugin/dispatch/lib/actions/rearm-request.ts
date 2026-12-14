@@ -8,6 +8,7 @@ import { failureText } from "../text.ts";
 import { type LaunchRecord, inspectRow, writeRecord } from "../launches.ts";
 import { writeCommandLabel } from "../requests.ts";
 import { pendingRearm } from "../rearm-state.ts";
+import { editLabels } from "../forge.ts";
 export { pendingRearm } from "../rearm-state.ts";
 
 /** Keep a failed removal pending so later ticks retry it without another launch. */
@@ -17,6 +18,7 @@ export async function consumeRearm(
   remove: typeof writeCommandLabel = writeCommandLabel,
   timeLeft: () => number | null = () => null,
   current?: () => Promise<Outcome<boolean, "refused">>,
+  timeoutSec?: number,
 ): Promise<Outcome<void, "refused">> {
   if (record.rearmLabel == null || record.rearmConsumed === true)
     return ok(undefined);
@@ -44,7 +46,22 @@ export async function consumeRearm(
   const removed =
     stillCarried?.value === false
       ? ok(undefined)
-      : await remove(record.repo, Number(record.pr), record.rearmLabel, false);
+      : await remove(
+          record.repo,
+          Number(record.pr),
+          record.rearmLabel,
+          false,
+          ...(timeoutSec === undefined
+            ? []
+            : ([
+                (
+                  repo: string,
+                  pr: number,
+                  add: readonly string[],
+                  remove: readonly string[],
+                ) => editLabels(repo, pr, add, remove, timeoutSec),
+              ] as const)),
+        );
   if (!removed.ok) return removed;
   record.rearmConsumed = true;
   try {

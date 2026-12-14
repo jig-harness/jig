@@ -452,6 +452,78 @@ world view holds their pull requests' comments. A restart on the same
 database keeps the quarantine it recorded and starts no other; the first
 start after an upgrade from a release without claims records one too.
 
+## Repository owners
+
+The hub assigns the duties that should run once per repository with an
+[owner lease](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#owner-lease).
+Upgrade the enrolled dispatchers and let their earlier ticks finish before
+upgrading the hub. On a hub that advertises `owner-leases-v1`, the first
+eligible host that reports `repositories[].owner: true` gets the lease.
+The host renews it through `hello` and `/v1/renew`. A new or restored hub
+waits out its 6-minute quarantine before granting a lease. An existing
+owner's lease lasts 5 minutes from its last renewal, and a successor
+can take over 60 seconds after it expires.
+
+The dispatcher checks before starting an owner effect. Notices, the
+dispatch label projection, tracker board writes, steward passes and
+reflection findings require a fresh renewal with at least 60 seconds
+left. The same launch guard covers the `epic-accept` stage when it is
+available. Drives, pickups and repeatable reads continue on an outage.
+Owner duties remain paused until the host can verify its permission again.
+After 30 minutes the tick raises a need on its receipt and dashboard.
+
+### Transfer ownership to a machine file
+
+1. As the hub's user, run `jig hub release-owner OWNER/REPOSITORY`. Pass
+   `--settings` if the hub uses a custom settings file.
+2. Wait for the command to report completion. A serving hub revokes the
+   lease and drains for 60 seconds. With the hub stopped, the command
+   records the disable in its store and waits 6 minutes from the command's
+   observation of the stopped hub.
+3. On the chosen enrolled host, set `owner: true` and
+   `owner_release_generation` to the number the command printed, on that
+   repository's entry. Set the generation on only one host. The host
+   starts owner effects after verifying that completed release with the
+   hub. Earlier lease candidates stay paused.
+
+The disable lives in SQLite and in `<settings file>.owner-disables.json`
+beside the hub settings. Keep that file in place when restoring a database.
+The hub takes the highest generation per repository from both stores.
+This keeps a release and its reversal effective across older backups.
+
+### Return ownership to the hub
+
+Set `owner: false` for the repository on every host that lists it and
+remove `owner_release_generation` from the machine files. Then run
+`jig hub release-owner --undo OWNER/REPOSITORY` as the hub's user.
+The command refuses while the hub user's local dispatch configuration
+still claims ownership.
+
+Every enrolled host then answers a new challenge in `hello` with its local
+claim cleared and no running tick that began with one. A host that
+reports a claim cancels the request. The command keeps waiting for a host
+whose acknowledgement is missing, including one whose credential
+expired. For a permanently retired host, stop its dispatcher and revoke
+its enrollment. After the last acknowledgement and a further 60-second
+drain, the hub writes an undo record at a higher generation. The hub can
+then grant a lease when a host claims the repository again.
+
+### Host protocol
+
+`hello` accepts `ownerClaims`, an object with `repositories` entries of
+`{repository, local, running}` and a `complete` flag for the host's whole
+inventory. It returns `ownerLeases`, an array with one entry per served
+repository containing `repository`, `owner`, `leaseUntil`, `drainMs` and
+`status`. Only a live lease names an owner and expiry. The other statuses
+are `none`, `quarantine`, `releasing` and `disabled`. The `disabled` status
+carries `releaseGeneration`, which the dispatcher compares with its local
+assignment before an owner effect. The client echoes
+`ownerChallenges` from the signed answer in the next `ownerClaims.challenges`.
+`/v1/renew` can carry `ownerRepositories` beside its usual `leases` array
+and responds with the same lease entries for repositories in scope.
+Both calls give `ownerAt` in epoch milliseconds to measure time left
+relative to the signed answer.
+
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining
@@ -481,8 +553,9 @@ no longer counted among those sharing a budget, so one left running can
 make the hosts together spend more than their share.
 `jig hub leave` removes the dispatcher's local enrollment. If the hub
 serves from a custom settings file, pass the same `--settings` path to
-its administrative commands. Dispatchers keep working directly if their hub
-cannot be reached or its identity cannot be verified.
+its administrative commands. Dispatchers keep reading and launching through
+their direct interfaces if they cannot verify the hub. [Repository owner
+duties](#repository-owners) wait for verified permission.
 
 ## Setting it up
 
@@ -921,7 +994,8 @@ and the re-validation (targets checked, the share unchanged, drift, each
 walk's duration), reads per host from the copy or through, the change
 feed (calls held, wake-ups, wake latency, expired cursors, the polls each
 host's drive passes did not make), change-to-host latency, the host
-protocol's latency and coded failures per call, defects per kind of
+protocol's latency and coded failures per call, repository owner lease
+decisions and release and undo outcomes, defects per kind of
 boundary, each job's runs, quota spent per credential, repository and
 operation from the outbound cost ledger, each budget's remaining share,
 and each enrolled host's report age. Each sample is a log line, and
@@ -1005,12 +1079,15 @@ an upgrade when you want the image built before the job restarts.
 
 ## Backups
 
-The hub backs up its identity key, enrollments, their audit trail and the
-claims it granted daily. Run `jig hub backup` as the hub's user to write a backup immediately.
+The hub backs up its identity key, enrollments, their audit trail, the
+claims it granted and the repository owner rows daily. Run
+`jig hub backup` as the hub's user to write a backup immediately.
 The command prints the path to `enrollment-backup.sqlite` in the configured
 database directory. Keep a copy off the hub in storage accessible only to
 its operator. The backup holds the private identity key and credential
-hashes. The settings file is backed up separately, encrypted.
+hashes. The settings file is backed up separately, encrypted. Preserve the
+latest owner disable file beside the settings when moving or restoring the
+hub. The enrollment backup leaves that file outside its restore.
 
 Tick receipts expire 7 days after the hub accepted them. Other copied
 report bodies expire 30 days after their last accepted revision, including

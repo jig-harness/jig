@@ -15,6 +15,7 @@ import {
 } from "../../hub/core/change-request.ts";
 import { CHANGES_BUSY_CODE, linearTeamOf } from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
+import { repoSlug } from "../../hub/core/host-wire.ts";
 import { readHubCredentials } from "../../hub/host/credentials.ts";
 import { type Clock, systemClock } from "../../shared/clock.ts";
 import { withFileLock } from "../../shared/file-lock.ts";
@@ -25,6 +26,7 @@ import { inProbe } from "../../shared/outbound/probe-share.ts";
 import { stateRoot } from "../receipts.ts";
 import { entryName, probeScopes, readLinearScopes } from "./linear-scopes.ts";
 import type { MachineConfig, MachineHub } from "./machine-config.ts";
+import { ownerModeKnown } from "./hub-owner-mode.ts";
 import { forgeProbeMs, jiraProbeMs, linearProbeMs } from "./probe-config.ts";
 import { readProbeFile, writeProbeFile } from "./probe-file.ts";
 import { failureText } from "./text.ts";
@@ -63,6 +65,7 @@ type FeedOutcome =
 interface Feed {
   host: string;
   read(cursor: string | null, holdMs: number): Promise<FeedOutcome>;
+  renewOwners?(repositories: readonly string[]): Promise<void>;
 }
 
 export interface HubProbeDeps {
@@ -149,6 +152,24 @@ function openFeed(target: MachineHub): Outcome<Feed | null> {
     return failed("unusable", "the enrollment names another hub");
   return ok({
     host: enrolled.host,
+    ...(ownerModeKnown(stateRoot(), target.fingerprint)
+      ? {
+          async renewOwners(repositories: readonly string[]) {
+            if (repositories.length === 0) return;
+            // A probe never starts owner effects and its feed can still answer
+            // if renewal fails. An applying tick asks again before each effect.
+            await callHub(
+              target,
+              "renew",
+              {
+                leases: [],
+                ownerRepositories: repositories,
+              },
+              { credential: enrolled.credential },
+            );
+          },
+        }
+      : {}),
     async read(cursor, holdMs) {
       const stopAt = performance.now() + hubCallDeadlineMs(holdMs);
       let busyAttempts = 0;
@@ -365,6 +386,22 @@ interface FeedCycle {
   finish?: () => Promise<void>;
 }
 
+function renewOwnerProbe(
+  machine: MachineConfig,
+  deps: HubProbeDeps,
+  feed: Feed,
+): Promise<void> {
+  if (feed.renewOwners === undefined) return Promise.resolve();
+  const repositories = new Set<string>();
+  for (const { path } of machine.repositories) {
+    const found = deps.slug(path);
+    if (!found.ok || found.value === null) continue;
+    const repository = repoSlug(found.value);
+    if (repository !== null) repositories.add(repository);
+  }
+  return feed.renewOwners([...repositories].slice(0, 500));
+}
+
 async function probeOnce(
   machine: MachineConfig,
   apply: boolean,
@@ -378,7 +415,12 @@ async function probeOnce(
   const cursor = previous?.cursor ?? null;
   const callStartedAt = deps.clock.now();
   const holdMs = apply && cursor !== null ? probeHoldMs(machine) : 0;
-  const answer = await inProbe(() => feed.read(cursor, holdMs));
+  const [answer] = await inProbe(() =>
+    Promise.all([
+      feed.read(cursor, holdMs),
+      apply ? renewOwnerProbe(machine, deps, feed) : Promise.resolve(),
+    ]),
+  );
   const names = answer.ok ? feedNames(answer.value) : null;
   const checkedAt = deps.clock.now();
   if (names === null) {

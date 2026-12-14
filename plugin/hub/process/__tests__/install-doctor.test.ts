@@ -283,6 +283,10 @@ test("the image is built from the plugin copy and run with its settings mounted 
   expect(podman).toContain(
     "/srv/hub/settings.yaml:/run/jig-hub/settings.yaml:ro",
   );
+  expect(podman).toContain("/srv/hub:/run/jig-hub/owner-records:ro");
+  expect(podman).toContain(
+    "JIG_HUB_DISABLE_FILE=/run/jig-hub/owner-records/settings.yaml.owner-disables.json",
+  );
   expect(podman).toContain("/srv/hub/data:/srv/hub/data:rw");
   expect(podman.slice(podman.indexOf("jig-hub:1.2.3"))).toEqual([
     "jig-hub:1.2.3",

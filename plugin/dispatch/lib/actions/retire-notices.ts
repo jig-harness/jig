@@ -32,6 +32,7 @@ import type { RepoReport, RetireOutcome } from "../types.ts";
 import { type ApplyState, enforcedDeadlineMs, outOfTime } from "./launch.ts";
 import { currentMs } from "../../../shared/time.ts";
 import { minutes } from "../duration.ts";
+import { OWNER_EFFECT_MS, OWNER_WAIT } from "../owner-effects.ts";
 
 /** What the retire step reads from the tick's notifications. */
 export interface RetireInput {
@@ -190,11 +191,20 @@ export async function retireNotices(
     report.noticesWorkspace = outcome("kept", afterProbes);
     return;
   }
+  const owner = state.ownerPermits?.get(repo);
+  if (owner !== undefined && !(await owner("notice"))) {
+    report.noticesWorkspace = outcome("kept", OWNER_WAIT);
+    return;
+  }
   const receipt = await state.runtime
     .retire(
       { id: w.id, path: w.path },
       { comment: w.comment, unread: w.unread, branch: w.branch },
-      Math.min(state.machine.runtimeTimeoutMs, remaining()),
+      Math.min(
+        state.machine.runtimeTimeoutMs,
+        remaining(),
+        owner === undefined ? Infinity : OWNER_EFFECT_MS,
+      ),
     )
     .catch(
       (error: unknown): RuntimeReceipt => ({

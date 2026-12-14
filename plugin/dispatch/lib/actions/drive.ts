@@ -83,6 +83,7 @@ import { clearRearmRequest } from "../rearm-waits.ts";
 import { currentIso } from "../../../shared/time.ts";
 import { originalTree } from "./rearm-worktree.ts";
 import { initialArmRequest } from "../unarmed-facts.ts";
+import { OWNER_WAIT, OWNER_EFFECT_MS } from "../owner-effects.ts";
 
 export type { ApplyState } from "./launch.ts";
 /** A fresh read of one pull request's drive, whether a person's `hold` label is on it, and how a launch claims it where another host reads it. */
@@ -194,7 +195,21 @@ function acknowledgeRequest(
     state.root,
     undefined,
     () => timeLeftMs(state),
-    () => requestStands(state, record, fresh),
+    async () => {
+      const standing = await requestStands(state, record, fresh);
+      const owner = state.ownerPermits?.get(record.repo);
+      if (
+        standing.ok &&
+        standing.value &&
+        owner !== undefined &&
+        !(await owner("labels"))
+      )
+        return failed("refused", OWNER_WAIT);
+      return standing;
+    },
+    state.ownerPermits?.has(record.repo) === true
+      ? OWNER_EFFECT_MS / 1_000
+      : undefined,
   );
 }
 

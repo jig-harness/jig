@@ -1,0 +1,187 @@
+import { failed, ok } from "../../shared/outcome.ts";
+import { and, eq, isNull } from "../../shared/vendor/drizzle.mjs";
+import { DRAIN_MS } from "../core/claim-operations.ts";
+import { repoSlug } from "../core/host-wire.ts";
+import {
+  observeOwnerUndo,
+  pendingOwnerUndos,
+  readOwnerUndo,
+  sealOwnerUndo,
+  startOwnerUndo,
+} from "../core/owner-operations.ts";
+import { DIRECTORY_PARTITION } from "../core/partitions.ts";
+import { type HubDatabase, implement } from "./prepared.ts";
+import { hubEnrollments, ownerUndoAcks, ownerUndos } from "./schema.ts";
+
+function undoKey(partition: string, repository: string) {
+  return and(
+    eq(ownerUndos.partition, partition),
+    eq(ownerUndos.repository, repository),
+  );
+}
+
+function readUndo(db: HubDatabase, partition: string, repository: string) {
+  return db
+    .select()
+    .from(ownerUndos)
+    .where(undoKey(partition, repository))
+    .prepare();
+}
+
+const wrongDirectory = () =>
+  failed(
+    "refused",
+    "owner undo acknowledgements sit in the enrollment directory",
+  );
+
+const startUndoImpl = implement(startOwnerUndo, (db, partition, input) => {
+  if (partition !== DIRECTORY_PARTITION) return wrongDirectory();
+  const { repository, token, generation, requestedAt } = input;
+  if (
+    repoSlug(repository) !== repository ||
+    token.length === 0 ||
+    !Number.isSafeInteger(generation) ||
+    generation < 1 ||
+    !Number.isSafeInteger(requestedAt)
+  )
+    return failed(
+      "refused",
+      "an owner undo needs a repository, token, generation and request time",
+    );
+  const replace = db
+    .insert(ownerUndos)
+    .values({ partition, ...input, state: "pending" })
+    .onConflictDoUpdate({
+      target: [ownerUndos.partition, ownerUndos.repository],
+      set: { token, generation, requestedAt, state: "pending" },
+    })
+    .prepare();
+  const clear = db
+    .delete(ownerUndoAcks)
+    .where(
+      and(
+        eq(ownerUndoAcks.partition, partition),
+        eq(ownerUndoAcks.repository, repository),
+      ),
+    )
+    .prepare();
+  return ok({
+    statements: [replace, clear],
+    run: () => {
+      replace.run();
+      clear.run();
+      return null;
+    },
+  });
+});
+
+const readUndoImpl = implement(
+  readOwnerUndo,
+  (db, partition, { repository }) => {
+    if (partition !== DIRECTORY_PARTITION) return wrongDirectory();
+    const read = readUndo(db, partition, repository);
+    return ok({ statements: [read], run: () => read.all()[0] ?? null });
+  },
+);
+
+const pendingUndosImpl = implement(pendingOwnerUndos, (db, partition) => {
+  if (partition !== DIRECTORY_PARTITION) return wrongDirectory();
+  const read = db
+    .select()
+    .from(ownerUndos)
+    .where(
+      and(eq(ownerUndos.partition, partition), eq(ownerUndos.state, "pending")),
+    )
+    .limit(500)
+    .prepare();
+  return ok({ statements: [read], run: () => read.all() });
+});
+
+const observeUndoImpl = implement(observeOwnerUndo, (db, partition, input) => {
+  if (partition !== DIRECTORY_PARTITION) return wrongDirectory();
+  const { repository, token, host, now, state } = input;
+  const read = readUndo(db, partition, repository);
+  const cancel = db
+    .update(ownerUndos)
+    .set({ state: "cancelled" })
+    .where(and(undoKey(partition, repository), eq(ownerUndos.token, token)))
+    .prepare();
+  const acknowledge = db
+    .insert(ownerUndoAcks)
+    .values({ partition, repository, host, acknowledgedAt: now })
+    .onConflictDoNothing()
+    .returning({ host: ownerUndoAcks.host })
+    .prepare();
+  return ok({
+    statements: [read, state === "claimed" ? cancel : acknowledge],
+    run: () => {
+      const [undo] = read.all();
+      if (
+        undo?.token !== token ||
+        undo.state !== "pending" ||
+        now < undo.requestedAt
+      )
+        return false;
+      if (state === "claimed") {
+        cancel.run();
+        return true;
+      }
+      return acknowledge.all().length > 0;
+    },
+  });
+});
+
+const sealUndoImpl = implement(
+  sealOwnerUndo,
+  (db, partition, { repository, token, now }) => {
+    if (partition !== DIRECTORY_PARTITION) return wrongDirectory();
+    const request = readUndo(db, partition, repository);
+    const acknowledgements = db
+      .select({ acknowledgedAt: ownerUndoAcks.acknowledgedAt })
+      .from(hubEnrollments)
+      .leftJoin(
+        ownerUndoAcks,
+        and(
+          eq(ownerUndoAcks.partition, partition),
+          eq(ownerUndoAcks.repository, repository),
+          eq(ownerUndoAcks.host, hubEnrollments.host),
+        ),
+      )
+      .where(
+        and(
+          eq(hubEnrollments.partition, partition),
+          isNull(hubEnrollments.revokedAt),
+        ),
+      )
+      .prepare();
+    const seal = db
+      .update(ownerUndos)
+      .set({ state: "sealed" })
+      .where(and(undoKey(partition, repository), eq(ownerUndos.token, token)))
+      .prepare();
+    return ok({
+      statements: [request, acknowledgements, seal],
+      run: () => {
+        const [undo] = request.all();
+        if (undo?.token !== token) return "superseded";
+        if (undo.state !== "pending") return undo.state;
+        const acks = acknowledgements.all();
+        for (const { acknowledgedAt } of acks) {
+          if (acknowledgedAt === null || now < acknowledgedAt + DRAIN_MS)
+            return "waiting";
+        }
+        if (now < undo.requestedAt + DRAIN_MS) return "waiting";
+        seal.run();
+        return "sealed";
+      },
+    });
+  },
+);
+
+export const OWNER_UNDO_IMPLEMENTATIONS = [
+  startUndoImpl,
+  readUndoImpl,
+  pendingUndosImpl,
+  observeUndoImpl,
+  sealUndoImpl,
+] as const;

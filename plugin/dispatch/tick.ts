@@ -96,6 +96,7 @@ import { defectOf, logDefect } from "./lib/defect.ts";
 import { applyInTurns } from "./lib/apply-order.ts";
 import { hostTurns } from "./lib/host-order.ts";
 import { beginHubTick } from "./lib/hub-tick.ts";
+import { trackOwnerTick } from "./lib/owner-ticks.ts";
 import { hubServed } from "./lib/hub-world.ts";
 import { tickWorld, worldOf } from "./lib/world-view.ts";
 import {
@@ -612,7 +613,6 @@ async function actAll(
   if (busy.length > 0) receipt.busy = busy;
 }
 
-/** One repository's act part inside the per-repository boundary. */
 async function boundedAct(
   observed: Settled,
   context: TickContext,
@@ -700,7 +700,6 @@ async function closeTick(
   finalizeTickFailure(receipt, context);
 }
 
-/** The repositories this tick read: one another tick held was not. */
 function readRepos(receipt: TickReceipt, context: TickContext): string[] {
   const busy = new Set((receipt.busy ?? []).map((b) => b.path));
   return context.options.repos.filter((path) => !busy.has(path));
@@ -758,7 +757,6 @@ function lineOfHeldTick(
   });
 }
 
-/** The act phase and the close under the act lock, and the receipt written. */
 async function actAndClose(
   started: StartedTick,
   observe: ObservedAll,
@@ -840,8 +838,7 @@ async function runTickWithCaller(
   options: TickOptions,
   runId: string,
 ): Promise<TickResult> {
-  // A plugin host may run inside Electron. Its Node mode and crash reporter
-  // belong to that host, not to programs this tick starts.
+  // Keep the host's Electron variables out of programs the tick starts.
   for (const key of Object.keys(process.env))
     if (
       key === "ELECTRON_RUN_AS_NODE" ||
@@ -851,7 +848,8 @@ async function runTickWithCaller(
       delete process.env[key];
   const timer = new PhaseTimer<TickPhase>();
   const at = options.now ?? Temporal.Now.instant();
-  // The act phase writes its own receipt, a defect's included.
+  const ownerTick = trackOwnerTick(options.machine ?? null);
+  if (!ownerTick.kept) options = { ...options, ownerClaimsUnkept: true };
   const tick: { acting: boolean; upgrade?: ScheduledUpgrade } = {
     acting: false,
   };
@@ -868,6 +866,7 @@ async function runTickWithCaller(
       );
     throw error;
   } finally {
+    ownerTick.release();
     stopHolding();
   }
 }

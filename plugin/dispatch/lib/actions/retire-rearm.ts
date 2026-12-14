@@ -30,6 +30,7 @@ import type {
 } from "../types.ts";
 import { timeLeftMs, type ApplyState } from "./launch.ts";
 import { pendingRearm } from "../rearm-state.ts";
+import { OWNER_EFFECT_MS } from "../owner-effects.ts";
 import {
   clearRearmRequest,
   rearmWaitAge,
@@ -275,9 +276,11 @@ async function retire(
   const target = { repo: slug, number: pr };
   const source = `PR #${pr} rearm request`;
   const requestId = evidence.rearmRequestId;
+  const owner = state.ownerPermits?.get(slug);
   let room = deadline(state);
   if (room === null) return;
   if (typeof requestId === "number" && evidence.rearmCancelled !== true) {
+    if (owner !== undefined && !(await owner("labels"))) return;
     const ended = await writeRearmBinding(
       target,
       login,
@@ -293,7 +296,12 @@ async function retire(
   }
   room = deadline(state);
   if (room === null) return;
-  const removed = await editLabels(slug, pr, [], [label], room.timeoutSec);
+  if (owner !== undefined && !(await owner("labels"))) return;
+  const timeoutSec =
+    owner === undefined
+      ? room.timeoutSec
+      : Math.min(room.timeoutSec ?? Infinity, OWNER_EFFECT_MS / 1_000);
+  const removed = await editLabels(slug, pr, [], [label], timeoutSec);
   if (!removed.ok) {
     recordFault(run, source, removed.failure);
     return;

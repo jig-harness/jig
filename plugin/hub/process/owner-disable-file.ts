@@ -1,0 +1,179 @@
+import {
+  closeSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname } from "node:path";
+import { dropped } from "../../shared/dropped.ts";
+import { errnoCode } from "../../shared/errors.ts";
+import { tryFileLockSync } from "../../shared/file-lock.ts";
+import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { asObject, repoSlug } from "../core/host-wire.ts";
+import type { OwnerDisable } from "../core/owner-operations.ts";
+import type { DisableRecordPort } from "../core/ports.ts";
+import { CONTAINER_SETTINGS } from "./settings.ts";
+
+/** Mount the settings directory read-only so atomic replacements are visible in the image. */
+export const CONTAINER_DISABLE_PARENT = "/run/jig-hub/owner-records";
+export const CONTAINER_DISABLE_ENV = "JIG_HUB_DISABLE_FILE";
+
+export function ownerDisablePath(settingsPath: string): string {
+  return (
+    (settingsPath === CONTAINER_SETTINGS
+      ? process.env[CONTAINER_DISABLE_ENV]
+      : undefined) ?? `${settingsPath}.owner-disables.json`
+  );
+}
+
+function decode(raw: unknown): OwnerDisable[] | null {
+  const file = asObject(raw);
+  if (file?.version !== 1 || !Array.isArray(file.records)) return null;
+  const records = new Map<string, OwnerDisable>();
+  for (const rawRecord of file.records) {
+    const record = asObject(rawRecord);
+    if (record === null) return null;
+    const { repository, generation, disabledUntil } = record;
+    if (
+      typeof repository !== "string" ||
+      repoSlug(repository) !== repository ||
+      typeof generation !== "number" ||
+      !Number.isSafeInteger(generation) ||
+      generation < 1 ||
+      (disabledUntil !== null &&
+        (typeof disabledUntil !== "number" ||
+          !Number.isSafeInteger(disabledUntil) ||
+          disabledUntil < 0)) ||
+      records.has(repository)
+    )
+      return null;
+    records.set(repository, { repository, generation, disabledUntil });
+  }
+  return [...records.values()];
+}
+
+function read(path: string): Outcome<OwnerDisable[]> {
+  const stat = attempt(
+    "unavailable",
+    `cannot read the owner disable file ${path}`,
+    () => lstatSync(path),
+  );
+  if (!stat.ok)
+    return errnoCode(stat.failure.cause) === "ENOENT" ? ok([]) : stat;
+  if (
+    !stat.value.isFile() ||
+    (stat.value.mode & 0o077) !== 0 ||
+    (process.getuid !== undefined && stat.value.uid !== process.getuid())
+  )
+    return failed(
+      "unavailable",
+      `the owner disable file ${path} must be a private regular file owned by the hub user`,
+    );
+  const parsed = attempt(
+    "unavailable",
+    `cannot read the owner disable file ${path}`,
+    (): unknown => JSON.parse(readFileSync(path, "utf8")),
+  );
+  if (!parsed.ok) return parsed;
+  const records = decode(parsed.value);
+  return records === null
+    ? failed("unavailable", `the owner disable file ${path} is invalid`)
+    : ok(records);
+}
+
+function replace(
+  path: string,
+  records: readonly OwnerDisable[],
+): Outcome<void> {
+  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+  const saved = attempt(
+    "unavailable",
+    `cannot save the owner disable file ${path}`,
+    () => {
+      const file = openSync(temporary, "wx", 0o600);
+      try {
+        writeFileSync(file, JSON.stringify({ version: 1, records }));
+        fsyncSync(file);
+      } finally {
+        closeSync(file);
+      }
+      renameSync(temporary, path);
+      const directory = openSync(dirname(path), "r");
+      try {
+        fsyncSync(directory);
+      } finally {
+        closeSync(directory);
+      }
+    },
+  );
+  if (!saved.ok) {
+    const cleaned = attempt(
+      "unavailable",
+      "cannot remove an incomplete owner disable file",
+      () => rmSync(temporary, { force: true }),
+    );
+    if (!cleaned.ok)
+      dropped(
+        cleaned.failure,
+        "the owner disable write's original failure is preserved",
+      );
+  }
+  return saved;
+}
+
+/** The durable marker excludes its file and exact directory from the SQLite backup. */
+export function disableRecordFile(path: string): DisableRecordPort {
+  return {
+    async read(context) {
+      return context.signal.aborted
+        ? failed("aborted", "the unit stopped before reading owner disables")
+        : read(path);
+    },
+    async write(context, record) {
+      if (context.signal.aborted)
+        return failed(
+          "aborted",
+          "the unit stopped before writing the owner disable",
+        );
+      const written = attempt(
+        "unavailable",
+        "cannot lock the owner disable file",
+        () =>
+          tryFileLockSync(
+            path,
+            () => {
+              const current = read(path);
+              if (!current.ok) return current;
+              const previous = current.value.find(
+                (row) => row.repository === record.repository,
+              );
+              if (
+                previous !== undefined &&
+                previous.generation >= record.generation
+              )
+                return failed(
+                  "refused",
+                  "an owner disable generation must strictly increase",
+                );
+              return replace(path, [
+                ...current.value.filter(
+                  (row) => row.repository !== record.repository,
+                ),
+                record,
+              ]);
+            },
+            { root: dirname(path), name: "owner-disable-file" },
+          ),
+      );
+      if (!written.ok) return written;
+      return (
+        written.value?.value ??
+        failed("busy", "another command is writing owner disables")
+      );
+    },
+  };
+}

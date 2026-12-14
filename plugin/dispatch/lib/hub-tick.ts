@@ -4,7 +4,9 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { BUDGET_COUNTS_CAPABILITY } from "../../hub/core/budget-counts.ts";
 import {
   LINEAR_QUEUES_CAPABILITY,
+  OWNER_LEASES_CAPABILITY,
   linearTeams,
+  readOwnerChallenges,
   REPORT_BUSY_CODE,
 } from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
@@ -43,6 +45,10 @@ import {
   keepFallbackCounts,
   useFallbackCounts,
 } from "./hub-budget-counts.ts";
+import { OWNER_CALL_MS, ownerSession, readOwnerLeases } from "./hub-owner.ts";
+import { keepOwnerMode, ownerModeKnown } from "./hub-owner-mode.ts";
+import { ownerClaimsOf } from "./owner-ticks.ts";
+import type { OwnerPermit } from "./owner-effects.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
 
@@ -52,6 +58,7 @@ const TICK_MS = 10_000;
 const WORLD_READ_MS = 2 * CALL_MS;
 const CONTINUATION_MS = 2 * CALL_MS;
 const RETRY_MS = 60_000;
+const HUB_NEED_MS = 30 * 60_000;
 const REPORT_RETRIES = 2;
 
 type HubStatus = NonNullable<TickReceipt["hub"]>;
@@ -113,6 +120,16 @@ export { readSlots } from "../../hub/host/held.ts";
 
 export interface HubTick {
   status(): HubStatus | undefined;
+  owner(
+    repository: string,
+    local: boolean,
+    releaseGeneration?: number,
+  ): boolean;
+  permitOwner(
+    repository: string,
+    local: boolean,
+    releaseGeneration?: number,
+  ): OwnerPermit;
   observe<T>(work: () => Promise<T>): Promise<T>;
   /**
    * The hub's copy of each of one repository's `targets` (at most `HUB_READ_TARGETS`),
@@ -454,8 +471,12 @@ function keepFailure(path: string, failure: Failure): void {
 export async function beginHubTick(
   machine: MachineConfig | null,
 ): Promise<HubTick | undefined> {
-  if (machine === null || machine.hub === undefined) return undefined;
-  const target = machine.hub;
+  if (machine === null) return undefined;
+  // A file edit alone does not remove a pinned enrollment. Leaving clears both.
+  const kept = machine.hub === undefined ? readHubCredentials() : undefined;
+  const enrollment = machine.hub ?? (kept?.ok === true ? kept.value : null);
+  if (enrollment === null) return undefined;
+  const target = enrollment;
   const root = stateRoot();
   const path = hubRetryPath(root, target.fingerprint);
   let failure = readFailure(path);
@@ -466,7 +487,13 @@ export async function beginHubTick(
   const status = (): HubStatus | undefined =>
     failure === undefined
       ? (firstReadFailure ?? (answeredRead ? undefined : sizeFailure))
-      : { since: isoFromMs(failure.since), code: failure.code };
+      : {
+          since: isoFromMs(failure.since),
+          code: failure.code,
+          ...(currentMs() - failure.since >= HUB_NEED_MS
+            ? { needsAttention: true }
+            : {}),
+        };
 
   function stop(code: string): void {
     const now = currentMs();
@@ -502,6 +529,8 @@ export async function beginHubTick(
   };
   const local: HubTick = {
     status,
+    owner: () => false,
+    permitOwner: () => async () => false,
     observe,
     read: () => Promise.resolve(null),
     unheld: () => undefined,
@@ -538,7 +567,8 @@ export async function beginHubTick(
   if (failure !== undefined && currentMs() < failure.retryAt) return fallBack();
   let spent = 0;
   let hello: Hello;
-  const credentials = readHubCredentials();
+  let ownership: Pick<HubTick, "owner" | "permitOwner"> = local;
+  const credentials = kept ?? readHubCredentials();
   if (
     !credentials.ok ||
     credentials.value === null ||
@@ -752,12 +782,29 @@ export async function beginHubTick(
   // Allow the one probe after the retry time while keeping the original failure time.
   failure = undefined;
   try {
-    const answer = await sayHello({
+    const helloBody = {
       incarnation: hostIncarnation(root),
       ...hubVersion(),
       ...scope,
-      capabilities: ["report-v1"],
+      capabilities: ["report-v1", OWNER_LEASES_CAPABILITY],
+    };
+    let began = performance.now();
+    let answer = await sayHello({
+      ...helloBody,
+      ownerClaims: ownerClaimsOf(machine),
     });
+    const challenges =
+      isMapping(answer) &&
+      capabilitiesOf(answer.capabilities).includes(OWNER_LEASES_CAPABILITY)
+        ? readOwnerChallenges(answer.ownerChallenges)
+        : null;
+    if (challenges !== null && challenges.length > 0) {
+      began = performance.now();
+      answer = await sayHello({
+        ...helloBody,
+        ownerClaims: ownerClaimsOf(machine, challenges),
+      });
+    }
     const parsed = readHello(answer);
     if (parsed === null) {
       if (failure === undefined) stop("invalid-hello");
@@ -781,6 +828,54 @@ export async function beginHubTick(
       }
       credential = updated.value.credential;
     }
+    if (hello.capabilities.includes(OWNER_LEASES_CAPABILITY)) {
+      if (!keepOwnerMode(root, target.fingerprint).ok) {
+        stop("owner-mode-unwritable");
+        return fallBack();
+      }
+      const { host } = credentials.value;
+      const owners = readOwnerLeases(answer, host);
+      if (owners === null) {
+        stop("invalid-owner-leases");
+        return fallBack();
+      }
+      const session = ownerSession(owners, began, async (repository) => {
+        if (failure !== undefined || firstReadFailure?.code === "unreachable")
+          return null;
+        const renewed = await callHub<unknown>(
+          target,
+          "renew",
+          {
+            leases: [],
+            ownerRepositories: [repository],
+          },
+          { credential, timeoutMs: OWNER_CALL_MS },
+        );
+        if (!renewed.ok) {
+          stop(renewed.failure.protocolCode ?? renewed.failure.code);
+          return null;
+        }
+        const read = readOwnerLeases(renewed.value.body, host);
+        if (read === null) stop("invalid-owner-renewal");
+        return read;
+      });
+      ownership = { owner: session.owner, permitOwner: session.permit };
+    } else if (ownerModeKnown(root, target.fingerprint)) {
+      stop("owner-capability-lost");
+      return fallBack();
+    } else {
+      ownership = {
+        owner: (_repo, localClaim, releaseGeneration) =>
+          localClaim &&
+          releaseGeneration === undefined &&
+          failure === undefined,
+        permitOwner: (_repo, localClaim, releaseGeneration) => async () =>
+          localClaim &&
+          releaseGeneration === undefined &&
+          failure === undefined &&
+          firstReadFailure?.code !== "unreachable",
+      };
+    }
     try {
       rmSync(path, { force: true });
     } catch (error) {
@@ -803,6 +898,7 @@ export async function beginHubTick(
 
   return {
     status,
+    ...ownership,
     observe,
     read,
     unheld: unheld.get,

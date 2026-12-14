@@ -270,8 +270,9 @@ dashboard, phone included. Later it offers work to whichever host has a
 free slot, in an order each team can set. The hub runs where the team
 chooses: as a process or a container on its own machine, with only its
 webhook address public, or on a serverless platform (Cloudflare first).
-Nothing requires it: a host that does not enroll, or whose hub is down,
-dispatches on its own as it does today, with its own credentials.
+A host can dispatch with its own credentials without enrolling. During a
+hub outage, enrolled hosts keep driving, picking up work and reading
+directly. Owner duties wait for verified permission.
 
 ### 54. The line in a team's chat
 

@@ -23,10 +23,14 @@
  * container of the hub's name that is there when the job starts is one a
  * stopped job left behind, which the job removes before its run.
  */
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { run, type RunResult } from "../../shared/proc.ts";
 import { CONTAINER_SETTINGS, type HubSettings } from "./settings.ts";
+import {
+  CONTAINER_DISABLE_ENV,
+  CONTAINER_DISABLE_PARENT,
+} from "./owner-disable-file.ts";
 
 /** The container tools, in the order `jig install hub` prefers them. */
 const CONTAINER_RUNTIMES = ["podman", "docker"] as const;
@@ -104,6 +108,7 @@ export function runCommand(
 ): string[] {
   const mounts = [
     `${settings.path}:${CONTAINER_SETTINGS}:ro`,
+    `${dirname(settings.path)}:${CONTAINER_DISABLE_PARENT}:ro`,
     `${settings.database}:${settings.database}:rw`,
   ];
   // Read-only mounts keep credential paths the same inside and outside
@@ -144,6 +149,8 @@ export function runCommand(
     ...(runtime === "podman" ? ["--userns=keep-id"] : []),
     "--env",
     `HOME=${identity.home}`,
+    "--env",
+    `${CONTAINER_DISABLE_ENV}=${join(CONTAINER_DISABLE_PARENT, basename(settings.path))}.owner-disables.json`,
     ...(identity.jigHome === undefined
       ? []
       : ["--env", `JIG_HOME=${identity.jigHome}`]),

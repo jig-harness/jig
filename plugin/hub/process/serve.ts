@@ -26,6 +26,7 @@ import { loadIdentity } from "../core/host-enrollment.ts";
 import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import { observedHostRoutes } from "../core/host-observed.ts";
 import { beginQuarantine } from "../core/claims.ts";
+import { restoreOwnerDisables } from "../core/owner-disables.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { hostWorldReader } from "../core/world-host-read.ts";
 import { worldReader } from "./world-reader.ts";
@@ -70,6 +71,8 @@ import { openHubSqlite } from "./sqlite.ts";
 import { retryBusyStorage } from "./storage-retry.ts";
 import { outboundPort } from "./outbound.ts";
 import { secretsProvider } from "./webhook-secrets.ts";
+import { disableRecordFile, ownerDisablePath } from "./owner-disable-file.ts";
+import { serveOwnerPresence } from "./owner-presence.ts";
 
 /** What a running hub bound, in the database directory. */
 const SERVE_RECORD = "serve.json";
@@ -288,11 +291,13 @@ function buildFeedRoutes(
  * quarantine row is new, or restored from the enrollment backup.
  */
 async function startIdentity(
-  ports: Pick<HubPorts, "storage" | "observability">,
+  ports: Pick<HubPorts, "storage" | "observability" | "disableRecords">,
   context: UnitContext,
 ) {
   const quarantined = await beginQuarantine(ports, context, systemClock.now());
-  return quarantined.ok ? loadIdentity(ports.storage, context) : quarantined;
+  if (!quarantined.ok) return quarantined;
+  const restored = await restoreOwnerDisables(ports, context);
+  return restored.ok ? loadIdentity(ports.storage, context) : restored;
 }
 
 /** Starts the hub; it runs until `options.stop` aborts. */
@@ -315,6 +320,7 @@ export async function startHub(
   if (!opened.ok) return opened;
   const sqlite = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
+  const disablePath = ownerDisablePath(settings.path);
   const linearQueues = settings.webhookSources.linear?.queues ?? [];
   const outboundSetup = outboundSettings(settings, options.identity.uid);
   const hubVersionText = version.ok ? version.value.version : "unknown";
@@ -368,6 +374,7 @@ export async function startHub(
     {
       ...outboundSetup,
       linearQueues,
+      disablePath,
     },
     undefined,
     receiveTelemetry(observability),
@@ -380,7 +387,13 @@ export async function startHub(
   workerRef = worker;
   const runner = observer.observeRunner(worker);
   const storage = signalingStorage(createStorage(sqlite.db, sqlite), changes);
-  const hostBase = { storage, clock: systemClock, observability, changes };
+  const hostBase = {
+    storage,
+    clock: systemClock,
+    observability,
+    changes,
+    disableRecords: disableRecordFile(disablePath),
+  };
   // Give webhook admissions and scheduled writes time to take the lock.
   // Host calls use the same connection directly and can still fail fast.
   const base = { ...hostBase, storage: retryBusyStorage(storage, systemClock) };
@@ -397,6 +410,11 @@ export async function startHub(
   if (!grantsSynced.ok) {
     sqlite.close();
     return grantsSynced;
+  }
+  const presence = serveOwnerPresence(settings.database);
+  if (!presence.ok) {
+    sqlite.close();
+    return presence;
   }
   const restoreReporter = installDropReporter(observability);
   const scheduling = processScheduling({
@@ -427,6 +445,7 @@ export async function startHub(
     ),
   };
   const shutdown = async () => {
+    presence.value();
     observer.stop();
     scheduling.stop();
     await runner.stop();

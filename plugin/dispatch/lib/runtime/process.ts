@@ -507,14 +507,17 @@ export function processRuntime(
         ),
         repo.slug,
       ),
-    launch: (ws, stage, account, token) =>
+    launch: (ws, stage, account, token, _sessionId, timeoutMs) =>
       launchProcess(
         ws,
         stage,
         account,
         token,
         machine.process ?? { envKeep: [] },
-        machine.runtimeTimeoutMs,
+        Math.min(
+          timeoutMs ?? machine.runtimeTimeoutMs,
+          machine.runtimeTimeoutMs,
+        ),
       ),
     async notify() {
       return {

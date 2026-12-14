@@ -58,6 +58,8 @@ import * as changeOperations from "../../core/change-operations.ts";
 import * as feedOperations from "../../core/feed-operations.ts";
 import * as claimOperations from "../../core/claim-operations.ts";
 import { CLAIM_SAMPLES, claimsContract } from "./contract-claims.ts";
+import * as ownerOperations from "../../core/owner-operations.ts";
+import { OWNER_SAMPLES, ownerContract } from "./contract-owners.ts";
 import { FEED_SAMPLES, FEED_TRIM_SAMPLES } from "./contract-feed.ts";
 import { changeGainsContract } from "./contract-change-gains.ts";
 import {
@@ -295,6 +297,7 @@ const SAMPLES: Record<string, readonly Sample[]> = {
   ...CHANGE_SAMPLES,
   ...FEED_SAMPLES,
   ...CLAIM_SAMPLES,
+  ...OWNER_SAMPLES,
 };
 
 /** Every storage operation `core/operations.ts` declares. */
@@ -307,6 +310,7 @@ function declaredOperations(): StorageOperation<unknown, unknown>[] {
       ...changeOperations,
       ...feedOperations,
       ...claimOperations,
+      ...ownerOperations,
     }) as unknown[]
   ).filter(
     (value): value is StorageOperation<unknown, unknown> =>
@@ -346,6 +350,7 @@ export function storageContract(
     changesContract(store);
     changeGainsContract(store);
     claimsContract(store);
+    ownerContract(store);
 
     describe("the operations it holds", () => {
       test("every operation the core declares, and a sample of each", () => {
@@ -800,11 +805,11 @@ export function storageContract(
     });
 
     describe("two connections racing", () => {
-      test("two concurrent conditional lease writes and claim grants leave exactly one winner", async () => {
+      test("two concurrent conditional lease writes, owner takeovers and claim grants leave exactly one winner", async () => {
         const rounds = await raceTwo(store());
         expect(rounds).toHaveLength(RACE_ROUNDS);
         for (const [at, round] of rounds.entries()) {
-          const winners = (row: "lease" | "read" | "claim") =>
+          const winners = (row: "lease" | "read" | "claim" | "owner") =>
             round.map((answer) => answer[row]).sort();
           // Each answer is true or false, never a failure, and one is true.
           expect({
@@ -812,11 +817,13 @@ export function storageContract(
             lease: winners("lease"),
             read: winners("read"),
             claim: winners("claim"),
+            owner: winners("owner"),
           }).toEqual({
             round: at + 1,
             lease: [false, true],
             read: [false, true],
             claim: [false, true],
+            owner: [false, true],
           });
         }
       });

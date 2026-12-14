@@ -630,3 +630,83 @@ export const quarantine = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.partition] })],
 );
+
+/** The current or last repository owner. A lapsed row keeps its drain fence. */
+export const ownerLeases = sqliteTable(
+  "owner_leases",
+  {
+    partition: text("partition").primaryKey(),
+    host: text("host").notNull(),
+    leaseUntil: integer("lease_until").notNull(),
+  },
+  (table) => [
+    index("owner_leases_read").on(
+      table.partition,
+      table.host,
+      table.leaseUntil,
+    ),
+  ],
+);
+
+/** The repository's latest disable or undo, mirrored from outside the backup. */
+export const ownerDisables = sqliteTable(
+  "owner_disables",
+  {
+    partition: text("partition").primaryKey(),
+    generation: integer("generation").notNull(),
+    disabledUntil: integer("disabled_until"),
+  },
+  (table) => [
+    index("owner_disables_read").on(
+      table.partition,
+      table.generation,
+      table.disabledUntil,
+    ),
+  ],
+);
+
+/** Undo requests sit beside enrollments so completion checks their current membership atomically. */
+export const ownerUndos = sqliteTable(
+  "owner_undos",
+  {
+    partition: text("partition").notNull(),
+    repository: text("repository").notNull(),
+    token: text("token").notNull(),
+    generation: integer("generation").notNull(),
+    requestedAt: integer("requested_at").notNull(),
+    state: text("state", {
+      enum: ["pending", "cancelled", "sealed"],
+    }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.repository] }),
+    index("owner_undos_pending").on(
+      table.partition,
+      table.state,
+      table.repository,
+      table.token,
+      table.generation,
+      table.requestedAt,
+    ),
+  ],
+);
+
+/** The first clean hello from each enrolled host during the current undo. */
+export const ownerUndoAcks = sqliteTable(
+  "owner_undo_acks",
+  {
+    partition: text("partition").notNull(),
+    repository: text("repository").notNull(),
+    host: text("host").notNull(),
+    acknowledgedAt: integer("acknowledged_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.repository, table.host] }),
+    index("owner_undo_acks_read").on(
+      table.partition,
+      table.repository,
+      table.host,
+      table.acknowledgedAt,
+    ),
+  ],
+);

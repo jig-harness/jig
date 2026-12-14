@@ -38,7 +38,12 @@ import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { stateRoot } from "../receipts.ts";
 import { readMarkers } from "./followup-marker.ts";
 import { recordTerminalWaiver } from "./followup-waivers.ts";
-import { openPullRequest, pullRequestLabels } from "./forge.ts";
+import { editLabels, openPullRequest, pullRequestLabels } from "./forge.ts";
+import {
+  OWNER_EFFECT_MS,
+  OWNER_WAIT,
+  type OwnerPermit,
+} from "./owner-effects.ts";
 import { holding } from "./holding.ts";
 import { commandLabel, hasCommand } from "./labels.ts";
 import { releaseNamedSiblings, wholeBatchQuestion } from "./batch-question.ts";
@@ -83,6 +88,7 @@ const refused = (reason: string) => failed("refused", reason);
 
 /** What the ports read and write through, for one repository's tick. */
 export interface StationInputs {
+  ownerPermit?: OwnerPermit;
   repo: RepoTarget;
   /** The stages the machine file switches on for the repository. */
   enabled: ReadonlySet<string>;
@@ -384,9 +390,16 @@ async function moveTo(
   tracker: Tracker,
   item: string,
   state: CanonicalState,
+  ownerPermit: OwnerPermit | undefined,
 ): Promise<string | null> {
+  if (ownerPermit !== undefined && !(await ownerPermit("board")))
+    return OWNER_WAIT;
   try {
-    await tracker.transition(item, state, AbortSignal.timeout(60_000));
+    await tracker.transition(
+      item,
+      state,
+      AbortSignal.timeout(ownerPermit === undefined ? 60_000 : OWNER_EFFECT_MS),
+    );
     return null;
   } catch (error) {
     return `the issue service did not move ${item} to ${state}: ${failureText(error)}`;
@@ -555,7 +568,9 @@ async function releasePickup(
   const held = await sessionHolds(inputs, (w) => w.items.includes(item), item);
   if (held !== null) return refused(held);
   const unclaimed = UNCLAIMED_TYPES.includes(current.state.type);
-  const stuck = unclaimed ? null : await moveTo(tracker, item, state);
+  const stuck = unclaimed
+    ? null
+    : await moveTo(tracker, item, state, inputs.ownerPermit);
   if (stuck !== null) return refused(stuck);
   const unreleased =
     recordId === null ? null : releaseRecord(inputs, item, recordId);
@@ -783,12 +798,34 @@ async function rearmDrive(
     !rearmableStop(canonical.parsed.ledger)
   )
     return refused(`PR #${pr} has no eligible stopped drive to re-arm`);
-  const bound = await writeRearmBinding(target, inputs.login, label, {
-    comment: canonical.comment.id,
-    generation: canonical.parsed.ledger.generation,
-  });
+  const permit = inputs.ownerPermit;
+  if (permit !== undefined && !(await permit("labels")))
+    return refused(OWNER_WAIT);
+  const bound = await writeRearmBinding(
+    target,
+    inputs.login,
+    label,
+    {
+      comment: canonical.comment.id,
+      generation: canonical.parsed.ledger.generation,
+    },
+    permit === undefined
+      ? undefined
+      : { deadline: { timeoutSec: OWNER_EFFECT_MS / 1_000 } },
+  );
   if (!bound.ok) return bound;
-  const written = await writeCommandLabel(inputs.repo.slug, pr, label, true);
+  if (permit !== undefined && !(await permit("labels")))
+    return refused(OWNER_WAIT);
+  const written = await writeCommandLabel(
+    inputs.repo.slug,
+    pr,
+    label,
+    true,
+    permit === undefined
+      ? undefined
+      : (repo, number, add, remove) =>
+          editLabels(repo, number, add, remove, OWNER_EFFECT_MS / 1_000),
+  );
   return written.ok
     ? ok(`added ${label} to PR #${pr}; the next tick re-arms its drive`)
     : refused(written.failure.reason);

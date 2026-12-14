@@ -603,9 +603,14 @@ development and shipped as a version.
   that host), a launch whose claim loses its attempt (withdrawn, the launch
   record given back), and a pull request whose claims do not read
   (unplaced). A takeover of a driver another host started needs its ledger's
-  heartbeat past the lease window, never a claim alone. One host owns each
-  repository (`owner` in the machine file): only it notifies, writes the
-  dispatch labels and writes outcome-log rows for what it did not launch.
+  heartbeat past the lease window, never a claim alone. For an enrolled
+  repository the hub can name one owner with a renewable lease. Dispatch
+  checks the signed permission at the effect boundary for notices,
+  dispatch labels, tracker board writes, steward launches and reflection
+  findings. The shared launch boundary also checks the `epic-accept` stage
+  before a start or replay. At an outage repeatable work continues and
+  owner effects wait. An unenrolled repository takes ownership from its
+  machine file.
 - **Reasoned.** None. The claims coordinate launches and never authorize an
   act a person takes.
 - **Boundary.** The forge offers no conditional create for a comment, so two
@@ -613,6 +618,13 @@ development and shipped as a version.
   launch; the stage's own refusal (the drive's lock and ledger claim,
   `do-item`'s claim, a follow-up's re-check before each act) is the
   backstop.
+- **Owner transfer.** The hub grants the next owner only after lease expiry
+  and the drain margin. Its release command revokes the lease and waits
+  for the drain. A generation in the disable file beside the settings
+  protects the disable during a database restore. Undo seals only after
+  each enrolled host answers a fresh challenge with both its configured
+  claim and its running ticks clear. The disable file keeps the resulting
+  higher generation. [Repository owners](hub/README.md#repository-owners).
 - **If it fails.** An end the wrapper could not write is one line on its
   output, and the next tick writes it. A claim whose host never writes its
   end holds its pull request until a person deletes the comment; a forge that

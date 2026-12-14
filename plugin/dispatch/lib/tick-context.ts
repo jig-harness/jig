@@ -29,6 +29,8 @@ import type { HubTick } from "./hub-tick.ts";
 import type { WorldView } from "./world-view.ts";
 
 export interface TickOptions {
+  /** The tick could not register its local owner configuration for an undo handshake. */
+  ownerClaimsUnkept?: true;
   repos: string[];
   /** Overrides the follow-up window's start for every repository. */
   followupSince?: string;
