@@ -317,7 +317,10 @@ test.each([
   "sh <<< 'echo ok'",
   "bash --version",
   "gh api graphql -f query='query { viewer { login } }'",
-  "gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api graphql -f query='mutation { unresolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api graphql -f query='mutation($body:String!){ addComment(input:{subjectId:\"x\",body:$body}){ clientMutationId } }' -f body='use resolve-thread.ts instead of resolveReviewThread'",
+  "gh api repos/example/project/issues -f query=resolveReviewThread",
+  "bun plugin/skills/resolve-review-comments/scripts/resolve-thread.ts PRRT_123",
 ])(
   "literal data, comments, non-command keywords, and read-only queries are allowed (%s)",
   (command) => {
@@ -471,6 +474,40 @@ test.each([
   'gh api "repos/o/r/pulls?head=$HEAD" -X GET -f state=open',
 ])("reads and readable write targets stay allowed (%s)", (command) => {
   expect(refusalFor(command, pass)).toBeNull();
+});
+
+test.each([
+  "gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api /graphql -F query='mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ isResolved } } }' -f id=PRRT_1",
+  "gh api api/graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api /api/graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api https://api.github.com/graphql --field query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api https://ghe.example.com/api/graphql --raw-field=query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api graphql -fquery='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api graphql -if query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api graphql -iF query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api --hostname ghe.example.com graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api graphql -f 'query=mutation{a:resolveReviewThread(input:{threadId:\"t\"}){thread{isResolved}}}'",
+  'sh -c \'gh api graphql -f query="mutation { resolveReviewThread(input:{threadId:\\"t\\"}){ thread{ isResolved } } }"\'',
+  "env gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "bun shared/command.ts -- gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "sh <<'EOF'\ngh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'\nEOF",
+])(
+  "a drive pass refuses direct GraphQL review-thread resolution (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toBe(
+      "drive pass guard: refusing direct review-thread resolution; resolve threads only through resolve-thread.ts",
+    );
+  },
+);
+
+test("direct review-thread resolution stays allowed outside a drive pass and is refused through hook payloads inside one", () => {
+  const command =
+    "gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'";
+  expect(refusalFor(command, {})).toBeNull();
+  expect(refusalFromPayload({ tool_input: { command } }, pass)).toBe(
+    "drive pass guard: refusing direct review-thread resolution; resolve threads only through resolve-thread.ts",
+  );
 });
 
 test("the flag is the one the turn-budget guard reads", () => {

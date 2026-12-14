@@ -42,19 +42,15 @@ any risk that stays.
   OpenCode and other pass commands that lack the Claude Code and Codex
   pre-tool hook. A runtime that holds the forge credential still needs a
   boundary at the credential or process when commands run outside its hook.
-- **Resolving a thread outside `resolve-thread.ts`**:
-  `plugin/skills/resolve-review-comments/scripts/resolve-thread.ts` refuses
-  a thread that carries no reply from the resolving login posted after its
-  last reviewer comment, but that binds only a pass that uses the script: a
-  pass holding the person's login can send the `resolveReviewThread` mutation
-  directly. Enforce the check where the credential is used or record that
-  bypass as an accepted risk in the mechanism map.
 
 How each boundary is held is part of its work. A boundary no mechanism can
 hold stays, and the map records it as an accepted risk: a pass's shared login
 does not establish that a trusted comment or a `Ratchet-Loosen` trailer came
-from a person, and an unrestricted session can change the machine's state and
-its integrity metadata under the same operating-system user. A person's command
+from a person, an unrestricted session can change the machine's state and its
+integrity metadata under the same operating-system user, and direct
+`resolveReviewThread` mutations outside the pre-tool hook (and push
+verification before thread resolution) remain accepted risks beside
+`resolve-thread.ts` and the drive pass guard. A person's command
 sent from their own session (`jig send`, through the operator) is outside
 this item: no pass runs there. It waits on nothing, and delegated merge
 (item 9) waits on it.

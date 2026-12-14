@@ -1786,12 +1786,14 @@ make, use the entry's term instead.
   ([plan item 40](design/plan.md#40-the-pass-trust-boundary-as-mechanisms)).
 - <a id="drive-pass-guard"></a>**Drive pass guard** — the pre-tool
   *agent-runtime hook* check that the driver's pass marker switches on for an
-  unattended drive pass to refuse direct Git pushes, Git merges, and forge
-  pull-request merges (and expanded or piped invocations it cannot inspect),
-  so pushes go through `guarded-push.ts` and merges stay with a person.
-  Commands from a person's own session are outside the guard; it covers Claude
-  Code and Codex (when the registered hook is trusted), while runtimes without
-  the hook rely on instructions
+  unattended drive pass to refuse direct Git pushes, Git merges, forge
+  pull-request merges, and direct `gh api graphql` `resolveReviewThread`
+  mutations (plus expanded or piped invocations it cannot inspect), so pushes
+  go through `guarded-push.ts`, thread resolution goes through
+  `resolve-thread.ts`, and merges stay with a person. Commands from a
+  person's own session are outside the guard; it covers Claude Code and Codex
+  (when the registered hook is trusted), while runtimes without the hook rely
+  on instructions
   ([drive-pr](plugin/skills/drive-pr/README.md#push-hold),
   [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
 - **Autonomy level** — how far an agent may decide without asking a person:

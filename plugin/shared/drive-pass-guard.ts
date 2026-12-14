@@ -421,6 +421,9 @@ function parseShellInvocation(args: string[]): ShellInvocation {
 const FORGE_MERGE_REFUSAL =
   "drive pass guard: refusing direct forge merge; a person merges the pull request";
 
+const THREAD_RESOLUTION_REFUSAL =
+  "drive pass guard: refusing direct review-thread resolution; resolve threads only through resolve-thread.ts";
+
 const UNREADABLE_QUERY_REFUSAL =
   "drive pass guard: refusing a GraphQL query built by an expansion; pass it as literal, single-quoted text";
 
@@ -528,11 +531,14 @@ function expandedQuery(args: string[]): boolean {
   );
 }
 
-function graphqlRefusal(args: string[]): string | null {
-  const isGraphql = args.some((arg) =>
-    /^(?:https?:\/\/[^/]+)?\/?graphql(?:[?#].*)?$/i.test(arg),
+function isGraphqlEndpoint(args: string[]): boolean {
+  return args.some((arg) =>
+    /^(?:https?:\/\/[^/]+\/|\/)?(?:api\/)?graphql(?:[?#].*)?$/i.test(arg),
   );
-  if (!isGraphql) return null;
+}
+
+function graphqlRefusal(args: string[]): string | null {
+  if (!isGraphqlEndpoint(args)) return null;
   const merges = args.some((arg) =>
     /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/i.test(arg),
   );
@@ -541,6 +547,27 @@ function graphqlRefusal(args: string[]): string | null {
     apiValues(args, FIELD_OPTION).some((text) => /^query=@/i.test(text));
   if (merges || fromFile) return FORGE_MERGE_REFUSAL;
   return expandedQuery(args) ? UNREADABLE_QUERY_REFUSAL : null;
+}
+
+/**
+ * Refuse direct `gh api graphql` `resolveReviewThread` calls from a pass's
+ * shell tool so thread resolution goes through `resolve-thread.ts`. Kept at
+ * the hook command layer so `resolve-thread.ts` itself can still run its own
+ * `gh api graphql` subprocess once the reply check passes.
+ */
+function threadResolutionRefusal(name: string, args: string[]): string | null {
+  if (name !== "gh" || args[0] !== "api" || !isGraphqlEndpoint(args)) {
+    return null;
+  }
+  const resolvesThread = apiValues(args, FIELD_OPTION).some((text) => {
+    const eq = text.indexOf("=");
+    if (eq < 0) return false;
+    return (
+      text.slice(0, eq) === "query" &&
+      /\bresolveReviewThread\b/i.test(text.slice(eq + 1))
+    );
+  });
+  return resolvesThread ? THREAD_RESOLUTION_REFUSAL : null;
 }
 
 /** The arguments of `gh api` that no option takes; the endpoint is the first. */
@@ -670,6 +697,8 @@ function refusalForCommand(
     if (name === "git") return refuseGit(args);
     const forge = forgeRefusal(name, args);
     if (forge !== null) return forge;
+    const threadResolution = threadResolutionRefusal(name, args);
+    if (threadResolution !== null) return threadResolution;
     if (SHELL_EXECUTABLES.has(name))
       return inspectShellCommand(args, depth, stdin);
     const next = unwrapCommandStep(name, args, current, stdin);
