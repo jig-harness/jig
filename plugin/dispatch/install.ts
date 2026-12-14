@@ -174,7 +174,12 @@ function wakeJobSpec(
   };
 }
 
-/** An enrolled probe has time for its held call before its wake waiters run. */
+/**
+ * An enrolled probe has time for its held call before its wake waiters run,
+ * and keeps reading the feed for up to one tick's deadline while they run
+ * (`followMs` in `lib/hub-probe.ts`): a waiter its last read starts still
+ * has a waiter's whole budget.
+ */
 export function probeJobSpec(
   machine: MachineConfig | null = null,
   env: NodeJS.ProcessEnv = process.env,
@@ -183,7 +188,9 @@ export function probeJobSpec(
 ): JobSpec {
   const spec = wakeJobSpec(machine, env, captured, minutes);
   if (machine?.hub !== undefined && spec.deadlineSec !== undefined)
-    spec.deadlineSec += HUB_PROBE_WINDOW_MS / 1000;
+    spec.deadlineSec +=
+      (2 * HUB_PROBE_WINDOW_MS) / 1000 +
+      (dispatchJobSpec(1, machine, env, captured).deadlineSec ?? 0);
   return spec;
 }
 

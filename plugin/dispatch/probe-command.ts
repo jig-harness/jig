@@ -38,7 +38,11 @@ import { setProbeShare } from "../shared/outbound/probe-share.ts";
 import type { WaitEnd } from "../shared/wake.ts";
 import { probe, type ProbeDeps, type ProbeReport } from "./lib/change-probe.ts";
 import { githubProbeForge } from "./lib/change-probe-github.ts";
-import { useFallbackCountsFor } from "./lib/hub-budget-counts.ts";
+import {
+  useFallbackCounts,
+  useFallbackCountsFor,
+} from "./lib/hub-budget-counts.ts";
+import { stateRoot } from "./receipts.ts";
 import {
   type JiraProbeReport,
   liveJiraProbe,
@@ -56,7 +60,11 @@ import {
   type CredentialReport,
   SIGNED_IN_ACCOUNT,
 } from "./lib/change-probe-credentials.ts";
-import { type MachineConfig, machineConfigPath } from "./lib/machine-config.ts";
+import {
+  type MachineConfig,
+  machineConfigPath,
+  tickDeadlineMs,
+} from "./lib/machine-config.ts";
 import {
   forgeProbeMs,
   jiraProbeMs,
@@ -465,18 +473,19 @@ async function hubProbeMain(
   const report = await probeHub(machine, options.apply, {
     ...liveHubProbe,
     requestWake: requestProbeWake,
+    followMs: tickDeadlineMs(machine),
     ...deps,
   });
   if (report === null) return null;
   if (report.status === "unavailable") {
+    if (machine.hub !== undefined)
+      useFallbackCounts(stateRoot(), machine.hub.fingerprint, true);
     console.error(
       `jig dispatch probe: the hub did not answer (${report.reason}), so this probe uses its own service`,
     );
     return null;
   }
-  console.log(
-    options.json ? formatJson(report) : formatHubProbe(report),
-  );
+  console.log(options.json ? formatJson(report) : formatHubProbe(report));
   return report.status === "probed" && report.unkept !== undefined
     ? PROBE_UNKEPT_EXIT
     : 0;

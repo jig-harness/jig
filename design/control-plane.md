@@ -1026,12 +1026,16 @@ instead, and read the forge only when their target moved.
   cursor, the hub holds the call until something does, for the hold the
   call asks (at most 55 seconds, under the proxies' and tunnels' usual 60),
   then answers with no change and the cursor to use next. The host's
-  scheduled probe jobs share one scope subscription and its answer. The
+  scheduled probe jobs share one scope subscription, and the jobs that
+  start with a read share its answer. The
   call holds for up to 55 seconds within its own 60-second deadline. The
   probe maps the answer's repository names and Linear queues to the
   machine's configured checkouts, requests one wake per matching checkout
-  as `probe:hub`, and advances the cursor after the wakes record. When
-  the hub does not answer, each due service probe uses its own budget.
+  as `probe:hub`, and advances the cursor after the wakes record. While
+  the ticks it woke run, the job keeps reading the feed, so the next read
+  does not wait for its timer. When
+  the hub does not answer, each due service probe activates the host's
+  divided fallback share from the last `hello` count and uses its own budget.
   The hub currently supplies forge and Linear changes. A Jira change
   can wake the host through the feed when the hub supplies Jira changes.
   The timer sweep continues. A drive pass's subscription asks 20 seconds and has

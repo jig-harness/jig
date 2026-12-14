@@ -49,6 +49,8 @@ const bodies = [];
 mock.module(client, () => ({
   ...real,
   callHub: async (_target, call, body) => {
+    if (call === "changes")
+      return { ok: false, failure: { code: "unreachable", reason: "the hub is down" } };
     if (call !== "hello") throw new Error("unexpected hub call: " + call);
     bodies.push(body);
     if (mode === "down")
@@ -68,6 +70,7 @@ mock.module(client, () => ({
 const { writeHubCredentials } = await import(${module("../../hub/host/credentials.ts")});
 const { beginHubTick } = await import(${module("../lib/hub-tick.ts")});
 const { useFallbackCountsFor, hubRetryPath } = await import(${module("../lib/hub-budget-counts.ts")});
+const { probeMain } = await import(${module("../probe-command.ts")});
 const { currentFallbackCounts, setFallbackCounts } = await import(${module("../../shared/outbound/fallback-share.ts")});
 const { stateRoot } = await import(${module("../receipts.ts")});
 const held = writeHubCredentials({
@@ -87,6 +90,46 @@ const step = async (name, next) => {
   steps[name] = currentFallbackCounts();
 };
 await step("answered", "count");
+// Before any tick sees the hub go down (no hub-retry file yet), the change
+// probe itself discovers the outage and immediately divides its fallback share.
+const repo = join(process.cwd(), "repo");
+let fallbackDuringProbe = "not-called";
+const realLog = console.log;
+console.log = () => undefined;
+try {
+  await probeMain(
+    { apply: true, json: true },
+    {
+      ...machine,
+      changeProbe: true,
+      repositories: [{ path: repo, stages: ["drive"] }],
+    },
+    {
+      dir: join(process.cwd(), "probe-state"),
+      forge: {
+        slug: async () => ({ ok: true, value: "acme/web" }),
+        async search() {
+          fallbackDuringProbe = currentFallbackCounts();
+          return {
+            ok: true,
+            value: {
+              changed: [],
+              open: [],
+              unseen: [],
+              calls: 1,
+              cost: 1,
+              remaining: 4999,
+            },
+          };
+        },
+      },
+      wake: async () => ({ ok: true, value: "woken" }),
+    },
+  );
+} finally {
+  console.log = realLog;
+}
+steps.probeFirstOutage = fallbackDuringProbe;
 await step("down", "down");
 setFallbackCounts(null);
 useFallbackCountsFor(machine);
@@ -147,6 +190,7 @@ describe("the hosts that share a budget", () => {
   });
 
   it("divides by the last count while the hub does not answer, the probe too", () => {
+    expect(seen.steps.probeFirstOutage).toEqual({ forge: 2, tracker: 3 });
     expect(seen.steps.down).toEqual({ forge: 2, tracker: 3 });
     expect(seen.steps.probeWhileDown).toEqual({ forge: 2, tracker: 3 });
     expect(seen.steps.probeWithoutHub).toBeNull();

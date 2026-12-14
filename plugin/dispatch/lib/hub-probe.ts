@@ -1,8 +1,11 @@
 /**
  * An enrolled dispatcher's service probe jobs share one scope subscription.
  * One job holds the outbound call and wakes the changes it names. Sibling
- * jobs reuse the answer, including a failure, so each due service can fall
- * back on its own budget and interval in the same cycle.
+ * jobs that start with that call reuse its answer, including a failure, so
+ * each due service can fall back on its own budget and interval in the same
+ * cycle; a job that starts later reads for itself. While the ticks a job
+ * woke run in its process, the job keeps reading the feed, so a long tick
+ * does not hold the next feed call back until its timer fires again.
  */
 import { join } from "node:path";
 import { callHub } from "../../hub/host/client.ts";
@@ -25,8 +28,10 @@ import { readProbeFile, writeProbeFile } from "./probe-file.ts";
 import { failureText } from "./text.ts";
 
 const HUB_PROBE_DEADLINE_MS = CHANGES_DEADLINE_MS;
-/** Sibling jobs starting together can reuse this cycle's answer. */
+/** Sibling jobs starting within this long after a read began reuse its answer. */
 const SHARE_ANSWER_MS = 5_000;
+/** The least time between two feed reads a job makes while its woken ticks run. */
+export const FOLLOW_SPACING_MS = 5_000;
 /** Pool briefly contended `changes` calls inside the same call deadline. */
 const BUSY_RETRY_MS = 1_000;
 /** Leave a completed call time to publish what it saw before a sibling gives up. */
@@ -40,6 +45,10 @@ interface Feed {
 export interface HubProbeDeps {
   dir?: string;
   clock: Pick<Clock, "now">;
+  /** Waits between the feed reads made while woken ticks run. */
+  sleep?: Clock["sleep"];
+  /** How long after it starts a job may begin feed reads while its woken ticks run. */
+  followMs?: number;
   open(target: MachineHub): Outcome<Feed | null>;
   slug(path: string): string | null;
   linearScopes: typeof readLinearScopes;
@@ -60,6 +69,8 @@ interface FeedState {
   v: 1;
   key: string;
   cursor: string | null;
+  /** When the read that gave this state began; a state without it is never reused. */
+  readAt?: number;
   checkedAt: number;
   unavailable?: string;
 }
@@ -90,6 +101,8 @@ function openFeed(target: MachineHub): Outcome<Feed | null> {
     host: enrolled.host,
     async read(cursor, holdMs) {
       const stopAt = performance.now() + HUB_PROBE_DEADLINE_MS;
+      let nextCursor = cursor;
+      let nextHoldMs = holdMs;
       for (;;) {
         const remaining = Math.max(1, Math.floor(stopAt - performance.now()));
         const answer = await callHub<unknown>(
@@ -97,18 +110,31 @@ function openFeed(target: MachineHub): Outcome<Feed | null> {
           "changes",
           {
             scope: true,
-            ...(cursor === null ? {} : { cursor }),
-            holdMs: Math.max(0, Math.min(holdMs, remaining - 5_000)),
+            ...(nextCursor === null ? {} : { cursor: nextCursor }),
+            holdMs: Math.max(0, Math.min(nextHoldMs, remaining - 5_000)),
           },
           { credential: enrolled.credential, timeoutMs: remaining },
         );
         if (answer.ok) return ok(answer.value.body);
         if (
+          answer.failure.protocolCode === "invalid-cursor" &&
+          nextCursor !== null &&
+          performance.now() < stopAt
+        ) {
+          nextCursor = null;
+          nextHoldMs = 0;
+          continue;
+        }
+        const retryMs = Math.max(
+          1,
+          answer.failure.retryAfterMs ?? BUSY_RETRY_MS,
+        );
+        if (
           answer.failure.protocolCode !== CHANGES_BUSY_CODE ||
-          performance.now() + BUSY_RETRY_MS >= stopAt
+          performance.now() + retryMs >= stopAt
         )
           return answer;
-        await systemClock.sleep(BUSY_RETRY_MS);
+        await systemClock.sleep(retryMs);
       }
     },
   });
@@ -134,9 +160,9 @@ function resyncScopes(value: unknown): ChangeScopes | null {
 function addChangedScopes(changes: unknown[], scopes: ChangeScopes): boolean {
   for (const change of changes) {
     if (!isRecord(change)) return false;
-    if (isString(change.repository))
+    if (isString(change.repository) && change.repository !== "")
       scopes.repositories.add(change.repository.toLowerCase());
-    else if (isString(change.queue))
+    else if (isString(change.queue) && change.queue !== "")
       scopes.queues.add(change.queue.toLowerCase());
     else return false;
   }
@@ -164,6 +190,7 @@ function validState(state: unknown, key: string): state is FeedState {
     state.key === key &&
     (state.cursor === null || isString(state.cursor)) &&
     Number.isSafeInteger(state.checkedAt) &&
+    (state.readAt === undefined || Number.isSafeInteger(state.readAt)) &&
     (state.unavailable === undefined || isString(state.unavailable))
   );
 }
@@ -177,15 +204,21 @@ function unavailable(reason: string): HubProbeReport {
   return { service: "hub", status: "unavailable", reason };
 }
 
+/**
+ * The answer of a read that began with this job, for a sibling started by
+ * the same timer boundary. The window runs from the read's start, not its
+ * end, so a held read that ends near the next boundary is not reused by the
+ * next cycle's jobs.
+ */
 function shared(
   state: FeedState | null,
   startedAt: number,
   now: number,
 ): HubProbeReport | null {
   if (
-    state === null ||
+    state?.readAt === undefined ||
     now < state.checkedAt ||
-    startedAt - state.checkedAt >= SHARE_ANSWER_MS
+    startedAt - state.readAt >= SHARE_ANSWER_MS
   )
     return null;
   return state.unavailable === undefined
@@ -253,6 +286,7 @@ async function probeOnce(
   previous: FeedState | null,
 ): Promise<FeedCycle> {
   const cursor = previous?.cursor ?? null;
+  const readAt = deps.clock.now();
   const answer = await inProbe(() =>
     feed.read(cursor, apply && cursor !== null ? MAX_HOLD_MS : 0),
   );
@@ -267,6 +301,7 @@ async function probeOnce(
         v: 1,
         key,
         cursor,
+        readAt,
         checkedAt,
         unavailable: reason,
       });
@@ -288,6 +323,7 @@ async function probeOnce(
       v: 1,
       key,
       cursor: names.cursor,
+      readAt,
       checkedAt,
     },
     cursor,
@@ -342,6 +378,123 @@ function applyFeed(
   };
 }
 
+interface FeedJob {
+  machine: MachineConfig;
+  deps: HubProbeDeps;
+  feed: Feed;
+  file: string;
+  dir: string;
+  key: string;
+}
+
+type LockedCycle = { cycle: FeedCycle | null } | { lockFailed: unknown };
+
+/**
+ * One applying cycle under the feed lock: a null cycle when another job held
+ * the lock past the window, `lockFailed` when the lock itself failed. A
+ * failure inside the cycle is a defect and propagates. A job's own later
+ * reads (`startedAt` null) reuse no answer.
+ */
+async function lockedCycle(
+  job: FeedJob,
+  startedAt: number | null,
+): Promise<LockedCycle> {
+  let entered = false;
+  let locked: { value: FeedCycle } | null;
+  try {
+    locked = await withFileLock(
+      job.file,
+      async () => {
+        entered = true;
+        const held = readState(job.file, job.key);
+        const reused =
+          startedAt === null
+            ? null
+            : shared(held, startedAt, job.deps.clock.now());
+        return reused === null
+          ? probeOnce(
+              job.machine,
+              true,
+              job.deps,
+              job.feed,
+              job.file,
+              job.key,
+              held,
+            )
+          : { report: reused };
+      },
+      { root: job.dir, name: "hub-probe", waitMs: HUB_PROBE_WINDOW_MS },
+    );
+  } catch (error) {
+    if (entered) throw error;
+    return { lockFailed: error };
+  }
+  return { cycle: locked === null ? null : locked.value };
+}
+
+function mergeReports(reports: AppliedReport[]): AppliedReport {
+  const [first, ...rest] = reports;
+  if (first === undefined)
+    return { service: "hub", status: "probed", paths: [] };
+  const paths = new Set(first.paths);
+  const wakes = { ...first.wakes };
+  let unkept = first.unkept;
+  for (const report of rest) {
+    for (const path of report.paths) paths.add(path);
+    for (const [path, wake] of Object.entries(report.wakes ?? {}))
+      wakes[path] ??= wake;
+    unkept ??= report.unkept;
+  }
+  return {
+    ...first,
+    paths: [...paths].sort(),
+    ...(first.wakes === undefined && rest.every((r) => r.wakes === undefined)
+      ? {}
+      : { wakes }),
+    ...(unkept === undefined ? {} : { unkept }),
+  };
+}
+
+/**
+ * Keep reading the feed while the ticks this job woke run, waking what each
+ * read names, so the scheduler's next run of this job is not the next feed
+ * read. Reads begin at least `FOLLOW_SPACING_MS` apart, none after
+ * `followUntil`, and stop when the hub does not answer or the lock fails;
+ * the job then waits for every waiter it started.
+ */
+async function follow(
+  job: FeedJob,
+  first: FeedCycle,
+  followUntil: number,
+): Promise<AppliedReport[]> {
+  const sleep = job.deps.sleep ?? systemClock.sleep;
+  const reports: AppliedReport[] = [];
+  const running = new Set<Promise<void>>();
+  const track = (cycle: FeedCycle) => {
+    if (cycle.report.status === "probed") reports.push(cycle.report);
+    if (cycle.finish === undefined) return;
+    const done = cycle.finish().finally(() => running.delete(done));
+    running.add(done);
+  };
+  track(first);
+  while (running.size > 0 && job.deps.clock.now() < followUntil) {
+    const spacing = new AbortController();
+    const idle = Promise.all(running).then(() => "done" as const);
+    const next = await Promise.race([
+      idle,
+      sleep(FOLLOW_SPACING_MS, spacing.signal).then(() => "read" as const),
+    ]);
+    spacing.abort();
+    if (next === "done" || job.deps.clock.now() >= followUntil) break;
+    const read = await lockedCycle(job, null);
+    if ("lockFailed" in read) break;
+    if (read.cycle?.report.status === "unavailable") break;
+    if (read.cycle !== null) track(read.cycle);
+  }
+  await Promise.all(running);
+  return reports;
+}
+
 /** One host-scope feed read. A null result is a machine without enrollment. */
 export async function probeHub(
   machine: MachineConfig,
@@ -370,33 +523,21 @@ export async function probeHub(
   const reused = recent();
   if (reused !== null) return reused;
 
-  let entered = false;
-  let locked: { value: FeedCycle } | null;
-  try {
-    locked = await withFileLock(
-      file,
-      async () => {
-        entered = true;
-        const held = previous();
-        const reused = shared(held, startedAt, deps.clock.now());
-        return reused === null
-          ? probeOnce(machine, true, deps, feed, file, key, held)
-          : { report: reused };
-      },
-      { root: dir, name: "hub-probe", waitMs: HUB_PROBE_WINDOW_MS },
-    );
-  } catch (error) {
-    if (entered) throw error;
+  const job: FeedJob = { machine, deps, feed, file, dir, key };
+  const read = await lockedCycle(job, startedAt);
+  if ("lockFailed" in read) {
     const report = await preview();
     if (report.status === "probed") {
       report.paths = [];
-      report.unkept = `the hub probe's state could not be locked: ${failureText(error)}`;
+      report.unkept = `the hub probe's state could not be locked: ${failureText(read.lockFailed)}`;
     }
     return report;
   }
+  const locked = read.cycle;
   if (locked === null) return recent() ?? { service: "hub", status: "busy" };
-  await locked.value.finish?.();
-  return locked.value.report;
+  if (locked.report.status !== "probed") return locked.report;
+  const followUntil = startedAt + (deps.followMs ?? 0);
+  return mergeReports(await follow(job, locked, followUntil));
 }
 
 export const liveHubProbe: Omit<HubProbeDeps, "requestWake"> = {

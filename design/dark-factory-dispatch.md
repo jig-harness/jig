@@ -3242,7 +3242,13 @@ from duplicating each other is by what each reads:
 A probe never asks a service for a scope the hub's feed covers while the
 hub answers, so nothing is read twice; and a hub that stops costs a host
 one probe interval, as it costs a drive pass one poll. The enabled probe
-jobs share a cursor and an answer when their runs overlap. A feed answer
+jobs share a cursor, and a job that starts within a few seconds of a
+read beginning takes that read's answer; a job the next timer starts
+reads for itself, however late the held read ended. While the ticks a
+probe job woke run in its process, the job keeps reading the feed (at
+least five seconds apart, for up to one tick's deadline), so a long tick
+does not hold the next feed read back until the job's timer fires again;
+the job's own deadline covers that window. A feed answer
 maps repository names to local checkouts and Linear queues to the
 checkouts that dispatch them. It requests one wake per matching checkout
 as `probe:hub`. The hub's answer leaves the service probes' own marks
@@ -3536,12 +3542,15 @@ One pull request each, in this order; each is usable on its own.
 19. **The hub's feed replaces the probes.** The enrolled host's scheduled
     probe jobs share one held scope request. Each applies the same wake
     rule as the service probes, with `probe:hub` as the requester. An
-    answer covers the scheduled probes while the hub serves the feed.
-    When it fails, each due job falls back within its existing budget
-    and retains the cursor for the next run. The local loop uses its own
+    answer covers the scheduled probes that start with its read, and the
+    job keeps reading while the ticks it woke run.
+    When it fails, each due job falls back within its share of any shared
+    budget (divided by the hub's last host count) and retains the cursor
+    for the next run. The local loop uses its own
     timer and reads the host's gauges and processes. Tests cover a
-    healthy hub, simultaneous service jobs, a failed hub read and
-    a budget refusal during fallback.
+    healthy hub, simultaneous service jobs, a held read ending near the
+    next timer, reads while a woken tick runs, a failed hub read, divided
+    fallback shares and a budget refusal during fallback.
 20. **Grow the sweep.** The report prints the interval step 13's count
     supports; the first host to lengthen its interval does so by hand, and
     the plan's live check is a week of its sweeps at the longer interval

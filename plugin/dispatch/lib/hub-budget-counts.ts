@@ -134,9 +134,10 @@ export function useFallbackCounts(
 }
 
 /**
- * For a process that does not call the hub itself (the change probe): read
- * with the divided share while the tick's retry record says the hub does not
- * answer, and with the whole share otherwise, or with no hub.
+ * For a change probe before it knows whether the hub answers: read with the
+ * divided share while the tick's retry record says the hub does not answer,
+ * and with the whole share otherwise, or with no hub. A probe whose own feed
+ * read fails activates the divided share directly through `useFallbackCounts`.
  */
 export function useFallbackCountsFor(machine: MachineConfig | null): void {
   const hub = machine?.hub;

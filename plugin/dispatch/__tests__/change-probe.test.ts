@@ -293,7 +293,7 @@ function hubWorld(w = world()) {
       },
       deps,
     );
-  return { w, config, hub, tracker, seen, wakes, run };
+  return { w, config, hub, tracker, seen, wakes, deps, run };
 }
 
 describe("the change probe", () => {
@@ -724,6 +724,75 @@ describe("the change probe in the budget", () => {
       finish.resolve(ok("woken"));
       expect(await first).toBe(0);
     }
+  });
+
+  it("keeps reading the feed while a tick it woke runs, waking what each read names", async () => {
+    const h = hubWorld();
+    // A spacing that ends after the woken tick's own steps settle.
+    h.deps.sleep = () => new Promise((done) => setTimeout(done, 0));
+    const finish = Promise.withResolvers<Outcome<string>>();
+    h.hub.wait = () => finish.promise;
+    let reads = 0;
+    h.hub.read = async () => {
+      reads += 1;
+      if (reads === 1)
+        return ok({
+          cursor: "next",
+          changes: [{ kind: "pull", repository: "acme/web" }],
+        });
+      if (reads === 2)
+        return ok({
+          cursor: "after",
+          changes: [{ kind: "pull", repository: "acme/api" }],
+        });
+      // The tick ends while the third read holds.
+      finish.resolve(ok("woken"));
+      return ok({ cursor: "last", changes: [] });
+    };
+    expect(await h.run()).toBe(0);
+    expect(h.seen).toEqual([
+      [null, 0],
+      ["next", 55_000],
+      ["after", 55_000],
+    ]);
+    expect(h.wakes).toEqual([
+      [WEB, "probe:hub"],
+      [API, "probe:hub"],
+    ]);
+    expect(h.w.forge.callers).toEqual([]);
+  });
+
+  it("stops reading the feed once its follow window has passed, and waits for its ticks", async () => {
+    const h = hubWorld();
+    h.deps.sleep = async () => undefined;
+    h.deps.followMs = 30_000;
+    const finish = Promise.withResolvers<Outcome<string>>();
+    h.hub.wait = () => {
+      // The tick runs past the window before the job looks again.
+      h.w.clock.at += 60_000;
+      setTimeout(() => finish.resolve(ok("woken")), 10);
+      return finish.promise;
+    };
+    expect(await h.run()).toBe(0);
+    expect(h.seen).toEqual([[null, 0]]);
+  });
+
+  it("does not reuse a held answer that ended near the next timer boundary", async () => {
+    const h = hubWorld();
+    expect(await h.run()).toBe(0);
+    // The next cycle's held read begins at the boundary and ends 58 seconds later.
+    h.w.clock.at += 60_000;
+    h.hub.read = async () => {
+      h.w.clock.at += 58_000;
+      return ok({ cursor: "held", changes: [] });
+    };
+    expect(await h.run()).toBe(0);
+    expect(h.seen).toHaveLength(2);
+    // The following cycle's job, two seconds after the read ended, reads for itself.
+    h.w.clock.at += 2_000;
+    expect(await h.run()).toBe(0);
+    expect(h.seen.at(-1)).toEqual(["held", 55_000]);
+    expect(h.seen).toHaveLength(3);
   });
 
   it("previews the hub's changes without holding, waking or advancing its cursor", async () => {
