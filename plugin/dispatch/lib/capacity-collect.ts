@@ -15,7 +15,6 @@
  * worker section (`capacity-workers.ts`).
  */
 import { realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
 import type {
   CapacitySnapshot,
   StandingWall,
@@ -37,6 +36,7 @@ import {
   readWorkerTelemetry,
   summarizeWorkers,
   workerTelemetryPath,
+  workersDirectory,
 } from "./capacity-workers.ts";
 import { type DispatchCost, readState, readTicks } from "./capacity-state.ts";
 import { type UnreadItem, UnreadLog } from "./capacity-unread.ts";
@@ -330,7 +330,7 @@ function collectReport(
   });
   return completeReport(
     snapshot,
-    options.workersDir ?? join(dirname(root), "workers"),
+    options.workersDir ?? workersDirectory(root),
     window,
     names,
     unread,

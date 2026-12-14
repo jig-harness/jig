@@ -128,6 +128,16 @@ export function capacityLine(): LineSnapshot {
       { ...account, workerHeld: 0 },
       {
         ...account,
+        name: "unrecorded-weight",
+        workerHeld: 0,
+        weight: {
+          configured: null,
+          effective: 40,
+          reason: "weight not recorded",
+        },
+      },
+      {
+        ...account,
         name: "paid-fallback",
         provider: "openai",
         billing: "pay-per-token",

@@ -96,7 +96,10 @@ export function useStateRead(token: string): Read<StateRead> {
 }
 
 /** The report is collected when Capacity opens or when the person asks for another read. */
-export function useCapacityRead(token: string): Read<DashboardCapacity> & {
+export function useCapacityRead(
+  token: string,
+  enabled = true,
+): Read<DashboardCapacity> & {
   fetching: boolean;
   refresh: () => void;
 } {
@@ -104,6 +107,7 @@ export function useCapacityRead(token: string): Read<DashboardCapacity> & {
     queryKey: ["capacity", token],
     refetchInterval: false,
     refetchOnWindowFocus: false,
+    enabled,
     queryFn: async ({ signal }) => answerOf(await readCapacity(token, signal)),
   });
   return {

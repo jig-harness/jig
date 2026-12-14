@@ -407,8 +407,17 @@ export function lineUsage(
   root = stateRoot(),
   nowMs = currentMs(),
 ): LineUsage | null {
-  if (account.provider === undefined)
-    return subscriptionLineUsage(account, nowMs);
+  if (account.provider === undefined) {
+    const usage = subscriptionLineUsage(account, nowMs);
+    // A subscription reading carries when it was observed but no lifetime of
+    // its own: it stops being current on the same interval a launch waits
+    // before asking again, so an old reading is never shown as this one.
+    if (usage === null || usage.expiresAt !== undefined) return usage;
+    const readAtMs = usage.readAt === null ? Number.NaN : parseMs(usage.readAt);
+    return Number.isFinite(readAtMs)
+      ? { ...usage, expiresAt: isoFromMs(readAtMs + USAGE_TTL_MS) }
+      : usage;
+  }
   const reading = readUsageReading(account, root);
   if (reading === null) return null;
   const windows = reading.windows;

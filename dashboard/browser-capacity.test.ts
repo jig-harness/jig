@@ -139,6 +139,14 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
           "Spend unavailable",
         ])
           expect(blocked).toContain(entry);
+        // A weight the machine file never recorded is unknown, so the account
+        // is not called out of admission the way a configured zero is.
+        const unrecordedWeight = await account(
+          page,
+          "unrecorded-weight",
+        ).textContent();
+        expect(unrecordedWeight).toContain("Unknown → 40 effective");
+        expect(unrecordedWeight).not.toContain("Not admitted");
         const unrecorded = await account(page, "quiet-reserve").textContent();
         for (const entry of [
           "Wall not recorded",

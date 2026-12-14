@@ -78,7 +78,9 @@ function AccountStatus({
         <span className="capacityState blocked">Wall not recorded</span>
       </p>
     );
-  if (notAdmitted != null || (weight !== undefined && !weight.configured))
+  // A weight with no recorded configuration is unknown, not zero: only a
+  // configured weight of zero keeps the account out of admission.
+  if (notAdmitted != null || weight?.configured === 0)
     return (
       <p className="capacityNotice">
         <span className="capacityState blocked">Not admitted</span>

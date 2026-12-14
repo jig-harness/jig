@@ -51,6 +51,7 @@ import { QueuePanel } from "./queue.tsx";
 import {
   type Read,
   type StateRead,
+  useCapacityRead,
   useRowsRead,
   useStateRead,
 } from "./reads.ts";
@@ -367,6 +368,23 @@ function Page({
     setView: setTabNow,
     view: tab,
   });
+  // The consumption panel reads the capacity report when Capacity opens; its
+  // subscription here is the same query, and it is what carries a refused
+  // token to this page-wide boundary. It stays idle on every other tab.
+  const capacity = useCapacityRead(token, tab === "capacity");
+  if (capacity.failure?.kind === "refused")
+    return (
+      <Refused
+        scheme={schemeOf(theme)}
+        Fold={Fold}
+        copyCommand={<CopyButton text={COMMAND} idle="Copy command" />}
+      >
+        <div className="main">
+          <KeptTokenRecovery />
+        </div>
+        <ClipParts />
+      </Refused>
+    );
   return (
     <div
       className="dd"

@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ownIdentity } from "../../shared/liveness.ts";
 import { withLedgerPath } from "../../shared/outbound/ledger.ts";
 import {
@@ -19,6 +19,7 @@ import { closeDatabase } from "../../shared/records/db.ts";
 import { parseMs } from "../../shared/time.ts";
 import { leasesDir, type WorkerLeaseRecord } from "../../worker/leases.ts";
 import type { LineAccount } from "../lib/dashboard-contract.ts";
+import { localDashboardSource } from "../lib/dashboard-source.ts";
 import { readLine, stateAnswer, writeLine } from "../lib/line-store.ts";
 import { buildLine } from "../lib/line.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
@@ -275,6 +276,43 @@ it("overlays newer worker leases on read and leaves the stored line alone", () =
     0,
   );
   expect(readLine(root)).toEqual({ ok: true, value: line });
+});
+
+it("overlays the workers beside a live custom root and none on a snapshot", async () => {
+  const root = join(
+    mkdtempSync(join(tmpdir(), "jig-line-source-")),
+    "dispatch",
+  );
+  roots.push(dirname(root));
+  mkdirSync(root, { recursive: true });
+  writeLine(
+    buildLine(
+      input({
+        accounts: [
+          {
+            name: "metered",
+            vendor: "claude",
+            cap: 2,
+            held: 0,
+            wall: null,
+            wallUnrecorded: false,
+            notAdmitted: null,
+            workerHeld: 0,
+          },
+        ],
+      }),
+    ),
+    "{}",
+    root,
+  );
+  putLease(join(dirname(root), "workers"), "live");
+  const live = await localDashboardSource(root).state(nowMs, null);
+  expect(live.ok && live.value.line?.accounts[0]?.workerHeld).toBe(1);
+  const snapshot = await localDashboardSource(root, undefined, false).state(
+    nowMs,
+    null,
+  );
+  expect(snapshot.ok && snapshot.value.line?.accounts[0]?.workerHeld).toBe(0);
 });
 
 it("keeps reading an older account and window with all the new fields absent", () => {

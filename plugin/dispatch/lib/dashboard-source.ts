@@ -7,6 +7,7 @@
  * identical across both sources.
  */
 import { attempt, type Outcome } from "../../shared/outcome.ts";
+import { workersDirectory } from "./capacity-workers.ts";
 import type { RowsAnswer, StateAnswer } from "./dashboard-contract.ts";
 import { queryLog } from "./dashboard-log.ts";
 import { type DashboardPr, prReader } from "./dashboard-pr.ts";
@@ -67,7 +68,10 @@ export function localDashboardSource(
 ): DashboardSource {
   const fetchPr = readPrImpl ?? prReader(root);
   return {
-    state: (nowMs) => stateAnswer(nowMs, root, liveWorkers ? undefined : null),
+    // A live source reads the workers beside this root; a snapshot source has
+    // no live leases to overlay, so it passes none.
+    state: (nowMs) =>
+      stateAnswer(nowMs, root, liveWorkers ? workersDirectory(root) : null),
     rows: (params, nowMs) =>
       attempt("log-unreadable", "the outcome log cannot be read", () =>
         queryLog(params, nowMs, root, shownTimeZone(root)),

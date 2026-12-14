@@ -124,7 +124,13 @@ async function readCapacity(
       ? capacityAnswer(decoded.value)
       : unavailable(failureDiagnostic(decoded.failure));
   } catch (error) {
-    return unavailable(causeText(error));
+    // The reason carries the redacted diagnostic; the cause keeps what was
+    // thrown, which the server's failure log prints in full.
+    return failed(
+      "capacity-unreadable",
+      `the host's capacity records could not be read: ${causeText(error)}`,
+      error,
+    );
   }
 }
 
