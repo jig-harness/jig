@@ -67,7 +67,7 @@ function dispatchTotals(report: DashboardCapacity): Consumption {
   const runs = stages.some((s) => s.launches === null)
     ? null
     : stages.reduce((sum, stage) => sum + (stage.launches ?? 0), 0);
-  const haveTokens = stages.some((s) => s.sessions > 0);
+  const haveTokens = stages.some((s) => s.sessions > 0 || s.models.length > 0);
   const tokensIncomplete =
     unread.launchRecords > 0 ||
     unread.sessionFiles > 0 ||
@@ -117,7 +117,8 @@ function DispatchConsumption({ report }: { report: DashboardCapacity }) {
         >
           {stage.launchesWithoutUsage > 0 ? (
             <p className="capacityNote">
-              No usage reading for {plural(stage.launchesWithoutUsage, "run")}.
+              No complete usage reading for{" "}
+              {plural(stage.launchesWithoutUsage, "run")}.
             </p>
           ) : null}
           {stage.models.length === 0 ? (

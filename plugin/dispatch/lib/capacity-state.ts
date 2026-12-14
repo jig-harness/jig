@@ -10,6 +10,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { realpathSync, statSync } from "node:fs";
+import { modelLabel } from "../../shared/agent-harness/token-anatomy.ts";
 import type { AccountTelemetry } from "../../shared/capacity/snapshot.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { attempt, failed, ok } from "../../shared/outcome.ts";
@@ -23,6 +24,7 @@ import {
 } from "./capacity-core.ts";
 import type { UnreadLog } from "./capacity-unread.ts";
 import type { MachineAccount } from "./machine-config.ts";
+import { failureDiagnostic } from "./runtime/process-diagnostic.ts";
 import { readOnlyStateDb, statePath } from "./state.ts";
 
 const DAY_MS = 86_400_000;
@@ -55,9 +57,15 @@ interface LaunchRow {
   exit: string | null;
   result_at: string | null;
   sessions: string | null;
-  priced_stage?: unknown;
+  pass_stage?: unknown;
   billing?: unknown;
   cost_micros?: unknown;
+  model?: unknown;
+  usage?: unknown;
+  input_tokens?: unknown;
+  cache_write_tokens?: unknown;
+  cache_read_tokens?: unknown;
+  output_tokens?: unknown;
 }
 
 /** A sessions column's ids, lower case; `null` when the column is not a list of entries that each name a session. */
@@ -141,18 +149,19 @@ const LAUNCH_WINDOW = `WHERE launches.created_at < ?2 AND (
 const LAUNCH_FIELDS =
   "launches.id, launches.record, launches.exit, launches.result_at, launches.sessions";
 const LAUNCHES = `SELECT ${LAUNCH_FIELDS} FROM launches ${LAUNCH_WINDOW}`;
-const PRICED_LAUNCHES = `SELECT ${LAUNCH_FIELDS}, pass_usage.stage AS priced_stage,
-    pass_usage.billing, pass_usage.cost_micros
+const LAUNCHES_WITH_USAGE = `SELECT ${LAUNCH_FIELDS}, pass_usage.stage AS pass_stage,
+    pass_usage.billing, pass_usage.cost_micros, pass_usage.model, pass_usage.usage,
+    pass_usage.input_tokens, pass_usage.cache_write_tokens, pass_usage.cache_read_tokens, pass_usage.output_tokens
   FROM launches LEFT JOIN pass_usage ON pass_usage.launch = launches.id
   ${LAUNCH_WINDOW}`;
 
-/** Price lookup shares the dispatch launch query and its read-only connection. */
+/** Pass usage shares the dispatch launch query and its read-only connection. */
 function readLaunchRows(
   db: Database,
   window: CapacityWindow,
   path: string,
   unread: UnreadLog,
-  includeCost: boolean,
+  includePassUsage: boolean,
 ): { rows: LaunchRow[]; dispatchCost?: DispatchCost } {
   // Times are stored in one ISO form, so a text comparison selects by time.
   const bounds = [
@@ -160,21 +169,22 @@ function readLaunchRows(
     isoFromMs(window.untilMs),
     isoFromMs(window.sinceMs),
   ] as const;
-  if (includeCost) {
-    const priced = attempt("unreadable", "the pass costs did not read", () => {
+  if (includePassUsage) {
+    const usage = attempt("unreadable", "the pass usage did not read", () => {
       const table = db
         .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
         .get("pass_usage");
       return table === null
         ? null
         : db
-            .query<LaunchRow, [string, string, string]>(PRICED_LAUNCHES)
+            .query<LaunchRow, [string, string, string]>(LAUNCHES_WITH_USAGE)
             .all(...bounds);
     });
-    if (!priced.ok) unread.add("dispatchCost", path, priced.failure.reason);
-    else if (priced.value !== null)
+    if (!usage.ok)
+      unread.add("dispatchCost", path, failureDiagnostic(usage.failure));
+    else if (usage.value !== null)
       return {
-        rows: priced.value,
+        rows: usage.value,
         dispatchCost: { costMicros: null, pricedRuns: 0 },
       };
   }
@@ -182,6 +192,38 @@ function readLaunchRows(
     rows: db
       .query<LaunchRow, [string, string, string]>(LAUNCHES)
       .all(...bounds),
+  };
+}
+
+function storedTokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+/** A pass's observed total. The writer can hold combined input or output when it lacks a breakdown. */
+function recordedUsage(
+  row: LaunchRow,
+  action: LaunchFacts["action"],
+): LaunchFacts["passUsage"] {
+  if (
+    row.pass_stage !== action ||
+    (row.usage !== "complete" && row.usage !== "partial")
+  )
+    return undefined;
+  const counts = [
+    row.input_tokens,
+    row.cache_write_tokens,
+    row.cache_read_tokens,
+    row.output_tokens,
+  ].map(storedTokenCount);
+  if (counts.every((count) => count === undefined)) return undefined;
+  const [uncached = 0, cacheWrite = 0, cacheRead = 0, output = 0] = counts;
+  return {
+    model: modelLabel(row.model),
+    tokens: { uncached, cacheWrite, cacheRead, output, reasoning: 0 },
+    complete:
+      row.usage === "complete" && counts.every((count) => count !== undefined),
   };
 }
 
@@ -194,7 +236,7 @@ function addDispatchPrice(
   unread: UnreadLog,
 ): void {
   const price = row.cost_micros;
-  if (row.priced_stage !== action || price == null) return;
+  if (row.pass_stage !== action || price == null) return;
   if (
     typeof price !== "number" ||
     !Number.isSafeInteger(price) ||
@@ -317,7 +359,7 @@ function readStateRows(
   names: ReadonlyMap<string, string>,
   unread: UnreadLog,
   mode: "live" | "immutable",
-  includeCost: boolean,
+  includePassUsage: boolean,
 ) {
   const opened = readOnlyStateDb(root, mode);
   if (!opened.ok) return opened;
@@ -337,7 +379,7 @@ function readStateRows(
         window,
         where,
         unread,
-        includeCost,
+        includePassUsage,
       );
       const launches: LaunchFacts[] = [];
       for (const row of rows) {
@@ -347,8 +389,11 @@ function readStateRows(
           continue;
         }
         launches.push(launch);
-        if (dispatchCost !== undefined && inWindow(launch.createdMs, window))
+        if (dispatchCost !== undefined && inWindow(launch.createdMs, window)) {
           addDispatchPrice(dispatchCost, row, launch.action, where, unread);
+          const passUsage = recordedUsage(row, launch.action);
+          if (passUsage !== undefined) launch.passUsage = passUsage;
+        }
       }
       const read = db.query(
         "SELECT problem, since, working_at, death_history FROM account_startup WHERE vendor = ? AND config_dir = ?",

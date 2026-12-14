@@ -251,7 +251,8 @@ export function capacityReport(now: string): DashboardCapacity {
       {
         stage: "pickup",
         launches: 3,
-        sessions: 2,
+        // These launches report pass totals without session files.
+        sessions: 0,
         launchesWithoutUsage: 1,
         tokens,
         cacheHitPct: 7.14,

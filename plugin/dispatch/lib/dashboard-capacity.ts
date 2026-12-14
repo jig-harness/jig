@@ -8,7 +8,11 @@ import { collectDispatchConsumption } from "./capacity-collect.ts";
 import type { DispatchCost } from "./capacity-state.ts";
 import { unreadPrinter } from "./capacity-unread.ts";
 import type { DashboardCapacity } from "./dashboard-contract.ts";
-import { causeText, diagnostic } from "./runtime/process-diagnostic.ts";
+import {
+  causeText,
+  diagnostic,
+  failureDiagnostic,
+} from "./runtime/process-diagnostic.ts";
 
 const DAYS = 7;
 const DEADLINE_MS = 20_000;
@@ -20,11 +24,11 @@ export type CapacityReader = (
   nowMs: number,
 ) => Outcome<DashboardCapacity> | Promise<Outcome<DashboardCapacity>>;
 
-const unavailable = (cause: unknown) =>
+const unavailable = (detail: string) =>
   failed(
     "capacity-unreadable",
     "the host's capacity records could not be read",
-    causeText(cause),
+    detail,
   );
 
 function count(value: unknown): value is number {
@@ -42,7 +46,7 @@ function capacityAnswer(value: unknown): Outcome<DashboardCapacity> {
   if (!isRecord(value))
     return unavailable("the capacity collector returned no report");
   const report = validateSnapshot(value.snapshot);
-  if (!report.ok) return unavailable(report.failure.reason);
+  if (!report.ok) return unavailable(failureDiagnostic(report.failure));
   const { dispatchCost } = value;
   if (dispatchCost !== undefined && !isDispatchCost(dispatchCost))
     return unavailable(
@@ -100,7 +104,7 @@ async function readCapacity(
         maxBuffer: MAX_OUTPUT_BYTES,
       }),
   );
-  if (!started.ok) return unavailable(started.failure.reason);
+  if (!started.ok) return unavailable(failureDiagnostic(started.failure));
   const child = started.value;
   try {
     const [stdout, exit] = await Promise.all([
@@ -118,9 +122,9 @@ async function readCapacity(
     );
     return decoded.ok
       ? capacityAnswer(decoded.value)
-      : unavailable(decoded.failure.reason);
+      : unavailable(failureDiagnostic(decoded.failure));
   } catch (error) {
-    return unavailable(error);
+    return unavailable(causeText(error));
   }
 }
 
@@ -165,7 +169,7 @@ function runCollector(
   });
   unread.finish();
   if (!report.ok) {
-    print(`${report.failure.code}: ${report.failure.reason}`);
+    print(`${report.failure.code}: ${failureDiagnostic(report.failure)}`);
     return 1;
   }
   console.log(JSON.stringify(report.value));

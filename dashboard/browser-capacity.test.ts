@@ -158,7 +158,7 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
           .click();
         expect(await dispatch.textContent()).toContain("gpt-5.4");
         expect(await dispatch.textContent()).toContain(
-          "No usage reading for 1 run.",
+          "No complete usage reading for 1 run.",
         );
 
         const workers = page.getByRole("region", { name: "Worker briefs" });

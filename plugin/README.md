@@ -1712,7 +1712,10 @@ back into focus. These reads write nothing to the host.
   shows its slots. Daily spending includes outstanding reservations.
   On the dispatch host, each line refresh reads live worker slots.
   Opening this view also reads the last seven days of usage by
-  dispatch stage and worker role. Compare the readings separately because
+  dispatch stage and worker role. When no session usage can be attributed
+  to a launch, its recorded pass totals supply the model and tokens where
+  available. “At least” means only part of the usage or cost is known.
+  Compare the readings separately because
   session records and worker reports can overlap. A dashboard serving a
   database snapshot or a hub feed has no access to this local usage report.
 - **How the recent ticks ran**, at the top of the History view: one row per

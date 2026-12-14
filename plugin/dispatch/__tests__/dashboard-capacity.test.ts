@@ -13,6 +13,8 @@ import {
   HOUR,
   NOW,
   PROMPT,
+  S_CODEX,
+  collect,
   record,
   removeWorlds,
   SECRET,
@@ -308,6 +310,107 @@ it("serves reports from state written before the pass usage table", async () => 
   const body = JSON.parse(stdout);
   expect(body).toMatchObject({ status: 200, answer: { ok: true } });
   expect(body.answer.value).not.toHaveProperty("dispatchCost");
+});
+
+it("uses recorded pass tokens where a launch has no readable transcript", async () => {
+  const w = world();
+  record(w, { id: "recorded-only", action: "takeover" });
+  record(w, { id: "complete-recorded", action: "steward" });
+  record(w, {
+    id: "shared-session",
+    action: "steward",
+    createdAt: isoFromMs(NOW - HOUR),
+    sessionId: S_CODEX,
+  });
+  savePrice(w, "recorded-only", "takeover", null, "partial");
+  savePrice(w, "complete-recorded", "steward", null);
+  savePrice(w, "shared-session", "steward", null);
+  savePrice(w, "pickup-1", "pickup", null);
+  const db = stateDb(w.root);
+  db.query(`UPDATE pass_usage SET model = ?, input_tokens = 30,
+    cache_write_tokens = 7, output_tokens = ? WHERE launch = 'recorded-only'`).run(
+    "gpt-6.2-sol",
+    SECRET,
+  );
+  db.query(`UPDATE pass_usage SET model = ?, input_tokens = 2,
+    cache_write_tokens = 3, cache_read_tokens = 7, output_tokens = 11
+    WHERE launch = 'complete-recorded'`).run(SECRET);
+  db.query(`UPDATE pass_usage SET model = 'gpt-6.2-sol', input_tokens = 100000
+    WHERE launch IN ('shared-session', 'pickup-1')`).run();
+
+  const cli = collect(w);
+  if (!cli.ok) throw new Error(cli.failure.reason);
+  expect(
+    cli.value.stages.find(({ stage }) => stage === "takeover")?.models,
+  ).toEqual([]);
+  closeStateDb(w.root);
+
+  const { stdout } = await probe(w, READ_CAPACITY);
+  expect(stdout).not.toContain(SECRET);
+  const report = JSON.parse(stdout);
+  expect(report.status).toBe(200);
+  expect(report.answer.value.stages).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        stage: "takeover",
+        launches: 1,
+        sessions: 0,
+        launchesWithoutUsage: 1,
+        models: [
+          expect.objectContaining({
+            model: "gpt-6.2-sol",
+            tokens: {
+              uncached: 30,
+              cacheWrite: 7,
+              cacheRead: 0,
+              output: 0,
+              reasoning: 0,
+            },
+          }),
+        ],
+      }),
+      expect.objectContaining({
+        stage: "steward",
+        launches: 2,
+        sessions: 0,
+        launchesWithoutUsage: 1,
+        models: [expect.objectContaining({ model: "unrecognised" })],
+        tokens: {
+          uncached: 2,
+          cacheWrite: 3,
+          cacheRead: 7,
+          output: 11,
+          reasoning: 0,
+        },
+      }),
+      expect.objectContaining({
+        stage: "pickup",
+        launches: 1,
+        sessions: 1,
+        launchesWithoutUsage: 0,
+        tokens: {
+          uncached: 110,
+          cacheWrite: 1_000,
+          cacheRead: 9_000,
+          output: 205,
+          reasoning: 100,
+        },
+      }),
+    ]),
+  );
+});
+
+it("logs the database error when pass usage did not read and still serves the report", async () => {
+  const w = world();
+  stateDb(w.root).exec("ALTER TABLE pass_usage DROP COLUMN cost_micros");
+  closeStateDb(w.root);
+  const { stdout, stderr } = await probe(w, READ_CAPACITY);
+  const body = JSON.parse(stdout);
+  expect(body).toMatchObject({ status: 200, answer: { ok: true } });
+  expect(body.answer.value).not.toHaveProperty("dispatchCost");
+  expect(stdout).not.toContain("cost_micros");
+  expect(stderr).toContain("SQLITE_ERROR");
+  expect(stderr).toContain("the pass usage did not read");
 });
 
 it.skipIf(process.platform === "win32")(
