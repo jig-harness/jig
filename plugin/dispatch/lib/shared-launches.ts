@@ -44,7 +44,7 @@ import {
 } from "./settlement.ts";
 import { settlesWithPerson } from "./redrive-settle.ts";
 import { databaseInstance } from "../../shared/records/db.ts";
-import { forgeShared } from "../../shared/records/shared-forge.ts";
+import { openConfiguredSharedRecordsWithLogin } from "./shared-records-config.ts";
 import {
   type ClaimAnswer,
   type ClaimSays,
@@ -88,7 +88,7 @@ import {
 } from "./launches.ts";
 import {
   endOfRecord,
-  reportOfRun,
+  markerEnd,
   withReleaseHandoff,
 } from "./shared-launch-ends.ts";
 import { stateDb } from "./state.ts";
@@ -545,7 +545,7 @@ function launchDraft(
     ...(replay ? { replay } : {}),
     ...(initialArmRequest(record.facts) ? { onceOnFacts: true } : {}),
     refusals: record.rearmLabel != null ? [] : [...DRIVER_REFUSAL_EXITS],
-    writer: localWriter("forge", ctx.login),
+    writer: localWriter(ctx.records.medium, ctx.login),
   };
 }
 
@@ -859,16 +859,27 @@ async function releaseStartupClaims(
 export async function settleAtExit(
   r: ReadRecord,
   root = stateRoot(),
+  medium?: unknown,
 ): Promise<string[]> {
   // A retry's marker deletion needs the tick's current scope and dispute checks.
   if (retryableFollowup(r) || routineEnd(r) || waitEnd(r, root)) return [];
   const nowIso = currentIso();
   if (owedAtExit(r, nowIso) === null) return [];
-  const login = await readGitHubRepositoryLogin(r.record.repo, {
-    timeoutSec: AT_EXIT_CALL_SEC,
-  });
-  const records = forgeShared({ login, timeoutSec: AT_EXIT_CALL_SEC });
-  return settleRecordClaims({ records, host: hostOf(root) }, r, nowIso, root);
+  const records = await openConfiguredSharedRecordsWithLogin(
+    () =>
+      readGitHubRepositoryLogin(r.record.repo, {
+        timeoutSec: AT_EXIT_CALL_SEC,
+      }),
+    { timeoutSec: AT_EXIT_CALL_SEC },
+    medium,
+  );
+  if (!records.ok) return [records.failure.reason];
+  return settleRecordClaims(
+    { records: records.value, host: hostOf(root) },
+    r,
+    nowIso,
+    root,
+  );
 }
 
 /**
@@ -973,25 +984,4 @@ function ownOpenMarkers(
           (byId.has(m.run.record) || written?.record === m.run.record))) &&
       m.run.outcome === undefined,
   );
-}
-
-/** A follow-up's end: its outcome record's when it names the marker's launch record, else its launch record's. */
-function markerEnd(
-  record: string,
-  written: FollowupOutcome | undefined,
-  byId: ReadonlyMap<string, ReadRecord>,
-  nowIso: string,
-): LaunchEnd | null {
-  if (written?.record === record) {
-    const launch = byId.get(record);
-    return {
-      state: "ended",
-      at: written.at,
-      exit: null,
-      outcome: written.outcome,
-      // The report is the launch record's: kept while that record is.
-      ...(launch === undefined ? {} : reportOfRun(launch)),
-    };
-  }
-  return endOfRecord(byId.get(record), nowIso);
 }

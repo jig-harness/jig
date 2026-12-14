@@ -9,8 +9,8 @@ import {
 import { listCommentsKept } from "../../shared/records/comment-pages.ts";
 import { readClaim } from "../../shared/records/forge-claims.ts";
 import { FOLLOWUP_CLAIM } from "../../shared/records/launch-claims.ts";
-import type { ClaimSays } from "../../shared/records/shared.ts";
-import { sharedClaimsFrom } from "../../shared/records/shared-forge.ts";
+import type { ClaimSays, SharedMedium } from "../../shared/records/shared.ts";
+import { openSharedRecords } from "../../shared/records/shared-factory.ts";
 import { currentMs } from "../../shared/time.ts";
 import { readOutcomes } from "./followup-outcomes.ts";
 import { commentOnPull, ghJson } from "./forge.ts";
@@ -266,6 +266,7 @@ async function readClaims(
   pr: number,
   login: string | null,
   timeoutSec: number,
+  medium: SharedMedium = "forge",
 ) {
   const comments = await listCommentsKept(
     { repo, number: pr },
@@ -291,7 +292,13 @@ async function readClaims(
       "unreadable",
       "a relevant follow-up marker author's repository permission could not be verified",
     );
-  return ok(sharedClaimsFrom("followup", verified, { repo, pr }, login));
+  const opened = openSharedRecords(medium, {
+    login,
+    timeoutSec,
+    readComments: async () => ok(verified),
+  });
+  if (!opened.ok) return failed("unreadable", opened.failure.reason);
+  return opened.value.list({ repo, pr }, "followup");
 }
 
 function soleTrusted<T extends { id: number; trusted: boolean }>(
@@ -316,7 +323,13 @@ async function stillFailed(
       "unreadable",
       "the tick has no time to read the failed marker",
     );
-  const claims = await read.claims(repo, pr, ctx.login, seconds);
+  const claims = await read.claims(
+    repo,
+    pr,
+    ctx.login,
+    seconds,
+    context.state.machine.sharedRecords,
+  );
   if (!claims.ok) return claims;
   if (expectedReleased && !claims.value.some((claim) => claim.id === marker))
     return ok("gone");

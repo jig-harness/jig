@@ -4,18 +4,19 @@
  * a switch that refuses every write as a forge that does not answer would.
  */
 import { failed, ok } from "../../shared/outcome.ts";
-import type {
-  ClaimSays,
-  SharedClaim,
-  SharedRecords,
-  SharedStage,
+import {
+  type ClaimSays,
+  isPullTarget,
+  type SharedClaim,
+  type SharedRecords,
+  type SharedStage,
 } from "../../shared/records/shared.ts";
 import type { ClearedForge } from "../lib/cleared-claims.ts";
 
 export const HOST = "thishostdigest";
 
 export interface MemoryRecords {
-  forge: Required<ClearedForge>;
+  forge: Pick<Required<ClearedForge>, "records" | "host">;
   claims: SharedClaim[];
   /** Each call, as `<op> <stage or pr> <id>`. */
   calls: string[];
@@ -66,7 +67,9 @@ export function memoryRecords(claims: SharedClaim[] = []): MemoryRecords {
   const records: SharedRecords = {
     medium: "forge",
     async list(target, stage) {
-      calls.push(`list ${stage} ${target.pr}`);
+      calls.push(
+        `list ${stage} ${isPullTarget(target) ? target.pr : target.item}`,
+      );
       if (unread) return failed("unreadable", "the forge did not answer");
       return ok(claims.filter((c) => c.stage === stage));
     },

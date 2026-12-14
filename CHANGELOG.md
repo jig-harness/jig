@@ -404,6 +404,19 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.421.0] - 2026-12-14
+
+Route shared-record callers through one `records.shared` factory and widen shared-record targets for multi-host pickup work keys.
+
+### Added
+
+- Shared records (`plugin/shared/records/shared-factory.ts`): added `openSharedRecords` to construct `SharedRecords` from a `records.shared` value, refusing an unknown value with a coded failure (`unknown-medium`), instead of instantiating the forge implementation directly. **Consumer action:** none.
+- Shared records (`plugin/shared/records/shared.ts`): widened `SharedStage` to include `"pickup"` and `SharedTarget` to accept either a pull-request target (`{ repo, pr }`) or a pickup work-key target (`{ repo, item }`), while keeping pickup claims opt-in with zero reads or writes on the forge medium. **Consumer action:** none.
+
+### Changed
+
+- Dispatcher tick, launch settlement (`tick-shared.ts`, `tick-reads.ts`, `tick-comments.ts`, `shared-launch-ends.ts`, `cleared-claims.ts`, `shared-launches.ts`), `steward-retry-followup`, `jig dispatch marker`, and `jig ask` (`drive` and `followup`): took the medium from the machine file in `plugin/dispatch/lib/shared-records-config.ts` and routed every shared-records caller through `openSharedRecords` while preserving the tick's single-read comment cache and existing forge comment formats. **Consumer action:** none.
+
 ## [0.420.2] - 2026-12-14
 
 ### Changed
@@ -15193,7 +15206,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.420.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.421.0...HEAD
+[0.421.0]: https://github.com/jig-harness/jig/compare/v0.420.2...v0.421.0
 [0.420.2]: https://github.com/jig-harness/jig/compare/v0.420.1...v0.420.2
 [0.420.1]: https://github.com/jig-harness/jig/compare/v0.420.0...v0.420.1
 [0.420.0]: https://github.com/jig-harness/jig/compare/v0.419.1...v0.420.0
