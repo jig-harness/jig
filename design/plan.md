@@ -34,46 +34,36 @@ permission prompts off. The
 records every boundary held only by instructions, including the risks of a
 shared login. Scripts can trust comments a pass posts under the person's
 login, and the ratchet can accept a trailer from the pass that loosens a
-check. Both risks are accepted. For each boundary the map lists, one pull
-request adds a hook, permission rule or separate credential, or records any
-risk that stays.
+check. Both risks are accepted. For each boundary still open in the map, one
+pull request adds a hook, permission rule or separate credential, or records
+any risk that stays.
 
 - **Pass commands outside the hook**: extend push and merge enforcement to
   OpenCode and other pass commands that lack the Claude Code and Codex
   pre-tool hook. A runtime that holds the forge credential still needs a
   boundary at the credential or process when commands run outside its hook.
-- **The machine's state**: the dispatch and drive records under
-  `~/.local/state/jig/` that a script decides from are verified when read,
-  or a direct edit is otherwise detected, and the reader's report names the
-  refusal. Which records need it, and whether detection is enough, is part
-  of the work.
-- **Resolving a thread**:
-  `plugin/skills/resolve-review-comments/scripts/resolve-thread.ts` refuses,
-  with a named exit, a thread that carries no reply from the resolving
-  login posted after its last reviewer comment. This binds only a pass that
-  uses the script: a pass holding the person's login can send the
-  `resolveReviewThread` mutation directly. The work either enforces the
-  check where the credential is used or records that bypass as an accepted
-  risk, and the script's check is not called mechanical enforcement until
-  it does.
-- **The installed copy**: before a scheduled job runs, the launcher
-  (`plugin/runtime/launcher.ts`) confirms that the plugin copy matches a
-  released version, for example by a digest the release records, and
-  refuses with a named reason in the job's receipt otherwise.
-- **The site's sync record**: in Jig, the gates fail a change to
-  `website/content-sync.yaml` that `scripts/website-sync.ts --advance` did
-  not make.
+- **Resolving a thread outside `resolve-thread.ts`**:
+  `plugin/skills/resolve-review-comments/scripts/resolve-thread.ts` refuses
+  a thread that carries no reply from the resolving login posted after its
+  last reviewer comment, but that binds only a pass that uses the script: a
+  pass holding the person's login can send the `resolveReviewThread` mutation
+  directly. Enforce the check where the credential is used or record that
+  bypass as an accepted risk in the mechanism map.
+
 How each boundary is held is part of its work. A boundary no mechanism can
-hold stays, and the map records it as an accepted risk. One accepted risk is
-that an unrestricted session can change the machine's state and its
-integrity metadata under the same operating-system user. A person's command
+hold stays, and the map records it as an accepted risk: a pass's shared login
+does not establish that a trusted comment or a `Ratchet-Loosen` trailer came
+from a person, and an unrestricted session can change the machine's state and
+its integrity metadata under the same operating-system user. A person's command
 sent from their own session (`jig send`, through the operator) is outside
 this item: no pass runs there. It waits on nothing, and delegated merge
 (item 9) waits on it.
 
-Done when each boundary `plugin/MECHANISMS.md` lists as instruction-only for
-an unattended pass is enforced by a mechanism or recorded there as an
-accepted risk, and the map says which.
+Done when each remaining instruction-only boundary `plugin/MECHANISMS.md`
+lists for an unattended pass is enforced by a mechanism or recorded there as
+an accepted risk, and the map distinguishes those mechanism-backed boundaries
+from the accepted shared-login risks (trusted comments and `Ratchet-Loosen`
+trailers) and any other accepted risks.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 

@@ -1096,9 +1096,10 @@ stops a model. A team that runs passes unattended should know which:
   A pass holding the forge credential can bypass the script with a direct
   mutation; the credential does not enforce this check. The skill's
   instructions still govern that boundary and whether the fix was pushed.
-- **The push and the merge.** The driver's pass marker scopes the
-  pre-tool hook to unattended passes. The hook refuses direct Git pushes
-  and pull-request merge commands. The guarded push owns its own Git
+- **The push and the merge.** The driver's pass marker switches on the
+  [drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard),
+  the pre-tool hook check that refuses direct Git pushes and pull-request
+  merge commands in unattended passes. The guarded push owns its own Git
   subprocess and arms the mailbox's `hold-push` recheck for that push.
   The hook covers direct shell commands submitted by Claude Code and
   Codex. Codex loads the hook when its registered entry is trusted.
@@ -1123,16 +1124,16 @@ stops a model. A team that runs passes unattended should know which:
   authenticates the trailer nor prevents the pass from supplying one. Revisit
   this boundary only when the ratchet verifies a person's authorization from
   evidence a pass cannot create or alter.
- - **The site's sync record.** Jig's gates check that
-   `website/content-sync.yaml` has exactly a full commit hash and a calendar
-   date. The update script checks that the commit is on the first-parent
-   history of `origin/main` and is an ancestor of the target, and that the date
-   is between the commit date and today. A plausible hand edit passes those
-   checks. The record changes through a pull request a person merges, where
-   the new public commit is visible in the diff. A false advance can skip
-   content updates, which a later update review or a reader of the site can
-   spot. Jig accepts that risk.
- - **The installed copy.** The launcher refuses a plugin copy that does not
+- **The site's sync record.** Jig's gates check that
+  `website/content-sync.yaml` has exactly a full commit hash and a calendar
+  date. The update script checks that the commit is on the first-parent
+  history of `origin/main` and is an ancestor of the target, and that the date
+  is between the commit date and today. A plausible hand edit passes those
+  checks. The record changes through a pull request a person merges, where
+  the new public commit is visible in the diff. A false advance can skip
+  content updates, which a later update review or a reader of the site can
+  spot. Jig accepts that risk.
+- **The installed copy.** The launcher refuses a plugin copy that does not
   match a release (`runtime/launcher.ts`, `runtime/released-copy.ts`), which
   holds against an edit to the copy alone. The marketplace clone it checks
   against, the launcher's own copy, the job's definition and the `git` found
@@ -1147,6 +1148,3 @@ stops a model. A team that runs passes unattended should know which:
   the job runs, since a job reads files from the copy after it starts (modules
   it loads later, the skill scripts a tick starts). Only the next launch
   refuses the copy. The `jig` command a person runs is not checked.
-- **The site's sync record.** In Jig, `website/content-sync.yaml` is written
-  by `scripts/website-sync.ts --advance` by instruction; no check stops a
-  hand edit.
