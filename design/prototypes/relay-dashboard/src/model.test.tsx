@@ -4,6 +4,7 @@ import { ID } from "./shared";
 import { route, items, visible } from "./model";
 import { holds } from "./mergeData";
 import { pickTheme } from "./theme";
+import Work from "./Work";
 test("work across visible hosts follows priority without changing input order", () => {
   const ids = items.map((i) => i.issue);
   expect(
@@ -16,6 +17,7 @@ test("work across visible hosts follows priority without changing input order", 
   expect(
     visible(items, "All", "schema", "", "rounds")[0].comments,
   ).toHaveLength(20);
+  expect(visible(items, "All", "", "", "stall")[0].issue).toBe(79);
   expect(items.map((i) => i.issue)).toEqual(ids);
 });
 test("every synthetic record links to a unique record and holds reference work", () => {
@@ -55,4 +57,19 @@ test("phone route selection, theme fallback and gaps", () => {
   const account = items.find((r) => r.issue === 79);
   expect(account?.threads[6]).toBeNull();
   expect(account?.comments.reduce((a, b) => a + b)).toBe(67);
+});
+test("work previews the merge position within the selected host", () => {
+  const markup = renderToStaticMarkup(
+    <Work
+      items={items}
+      scope="Elm"
+      selected={87}
+      order={[83, 87, 88, 42, 89]}
+      setScope={() => {}}
+      setOrder={() => {}}
+      open={0}
+      status={() => undefined}
+    />,
+  );
+  expect(markup).toContain("Preview merge order · Pick 1");
 });

@@ -300,6 +300,10 @@ export default function Work({
     filters.repo,
     filters.sort,
   );
+  const scopedMergeOrder = order.filter((issue) => {
+    const candidate = ready.find((item) => item.issue === issue);
+    return candidate && (scope === "All" || candidate.host === scope);
+  });
   const row = rows.find((i) => i.issue === selected) ?? rows[0];
   const nReady = visible(ready, scope).length;
   useEffect(() => {
@@ -451,7 +455,7 @@ export default function Work({
           <WorkDetail
             key={row.issue}
             r={row}
-            place={order.indexOf(row.issue) + 1}
+            place={scopedMergeOrder.indexOf(row.issue) + 1}
           />
         )}
       </div>

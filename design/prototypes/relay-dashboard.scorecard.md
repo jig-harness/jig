@@ -1,8 +1,8 @@
 # Hub and Dispatch · Relay design review
 
-The [prototype](relay-dashboard/README.md) records the approved interface. This is a source handoff. The [rubric](rubric.md) below covers visual fidelity, interactions, stack and sample data. The source archive is identified by its SHA-256 digest so a future comparison can use the same baseline.
+The [prototype](relay-dashboard/README.md) records the approved interface. This is a source handoff. The [rubric](rubric.md) below covers visual fidelity, interactions, stack and sample data. The reviewed source is preserved at the commit below so a future comparison can retrieve the same baseline.
 
-Reviewed export base: `5b95251888aba13f8732fa057f82407eda0da536fe23e466487466f9566226e8`
+Reviewed source baseline: `c0708fefedfc3cde4b01ccf3c3589c6cb3832e7c`
 
 | Block | Result | Evidence |
 |---|---|---|

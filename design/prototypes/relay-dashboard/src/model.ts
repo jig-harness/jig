@@ -63,7 +63,7 @@ export function visible(
       sort === "rounds"
         ? b.comments.length - a.comments.length
         : sort === "stall"
-          ? b.wait - a.wait
+          ? b.duration[1] - a.duration[1]
           : priorities.indexOf(a.priority) - priorities.indexOf(b.priority),
     );
 }
