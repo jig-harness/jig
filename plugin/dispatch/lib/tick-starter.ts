@@ -97,6 +97,8 @@ function wholeCauses(causes: readonly string[]): string[] {
 
 /** What started this tick, kept for the launches it records (`currentTickStarter`). */
 let current: string | undefined;
+/** Pull requests named by a `jig send` wake that started this tick (`currentWakePulls`). */
+let currentPulls: WakePull[] = [];
 
 /**
  * What started this tick, taken out of the environment so the sessions it
@@ -108,6 +110,7 @@ export function takeTickStarter(
 ): string | undefined {
   const named = env[STARTED_BY_ENV]?.trim();
   delete env[STARTED_BY_ENV];
+  currentPulls = takeWakePulls(env);
   if (named) {
     const causes = wholeCauses(tickCauses(named));
     current = causes.length === 0 ? undefined : joinCauses(causes);
@@ -120,6 +123,11 @@ export function takeTickStarter(
 /** What started the tick this process runs, as its last `takeTickStarter` read it; `undefined` before one, or when nothing said. */
 export function currentTickStarter(): string | undefined {
   return current;
+}
+
+/** Pull requests named by the wake that started this tick, as its last `takeTickStarter` read them. */
+export function currentWakePulls(): readonly WakePull[] {
+  return currentPulls;
 }
 
 /** Take the launcher's receipt metadata out of the environment before launching passes. */
@@ -137,4 +145,74 @@ export function tickReceiptOrigin(): Pick<
 export function upgradeField(): Pick<TickReceipt, "upgrade"> {
   const upgrade = takeScheduledUpgrade();
   return upgrade === undefined ? {} : { upgrade };
+}
+
+/** The variable the wake waiter names pull requests from `jig send` requests in. */
+export const WAKE_PULLS_ENV = "JIG_WAKE_PULLS";
+
+/** Most pull requests carried from one wake batch into a tick. */
+const MAX_WAKE_PULLS = 50;
+
+/** A pull request named by a `jig send` wake request for one repository. */
+export interface WakePull {
+  readonly repository: string;
+  readonly pull: number;
+}
+
+const SEND_DRIVE_REASON =
+  /^send:\s+\S+\s+drive@([\w.-]+\/[\w.-]+)#([1-9]\d*)(?:\s|$)/u;
+const WAKE_PULL_TOKEN = /^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/u;
+
+function dedupeWakePulls(pulls: readonly WakePull[]): WakePull[] {
+  const seen = new Set<string>();
+  const out: WakePull[] = [];
+  for (const one of pulls) {
+    const repository = one.repository.toLowerCase();
+    const key = `${repository}#${one.pull}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ repository, pull: one.pull });
+    if (out.length >= MAX_WAKE_PULLS) break;
+  }
+  return out;
+}
+
+function matchWakePulls(items: readonly string[], pattern: RegExp): WakePull[] {
+  const found: WakePull[] = [];
+  for (const item of items) {
+    const match = pattern.exec(item.trim());
+    if (match === null) continue;
+    const pull = Number(match[2]);
+    if (!Number.isSafeInteger(pull) || pull < 1) continue;
+    found.push({ repository: match[1] as string, pull });
+  }
+  return dedupeWakePulls(found);
+}
+
+/** Pull requests named by `jig send` drive wake reasons (`send: <verb> drive@<owner/name>#<n>`). */
+export function wakePullsFromReasons(reasons: readonly string[]): WakePull[] {
+  return matchWakePulls(reasons, SEND_DRIVE_REASON);
+}
+
+/** Encode wake pull requests for `WAKE_PULLS_ENV`. */
+export function formatWakePulls(pulls: readonly WakePull[]): string {
+  return dedupeWakePulls(pulls)
+    .map(({ repository, pull }) => `${repository}#${pull}`)
+    .join(",");
+}
+
+/** Parse comma-separated `<owner/name>#<n>` wake pull requests. */
+export function parseWakePulls(raw: string | undefined): WakePull[] {
+  return raw === undefined
+    ? []
+    : matchWakePulls(raw.split(","), WAKE_PULL_TOKEN);
+}
+
+/** Take `WAKE_PULLS_ENV` out of the environment so launched sessions never inherit it. */
+export function takeWakePulls(
+  env: NodeJS.ProcessEnv = process.env,
+): WakePull[] {
+  const raw = env[WAKE_PULLS_ENV];
+  delete env[WAKE_PULLS_ENV];
+  return parseWakePulls(raw);
 }

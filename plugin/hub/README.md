@@ -131,7 +131,12 @@ needs the Contents permission, which the App is never given, so a host
 reads it in its own clone. A pull request opened, closed or reopened marks
 the repository to be read again, so its open pull requests and recent
 merges follow the event; so does a pull request delivery whose body was not
-kept, its action unknown. A pull request merged while it was not open in
+kept, its action unknown. While that mark is pending, or while the
+partition holds an open pull request from an applied delivery or read that
+`openPulls` does not name yet, `POST /v1/read` never serves the repository
+copy as current: it refreshes the repository inside the call or answers it
+stale with its cause (`refresh-pending` or `refresh-late`), and the
+dispatcher falls back to reading the open pull requests on the forge. A pull request merged while it was not open in
 the copy is found by the repository read and read once for its comments;
 after that, its comments move by their webhooks, and the hourly sweep reads
 it again with every other pull request the copy holds that is open or
@@ -146,10 +151,18 @@ read as incomplete, or its details were last read 6 hours or longer ago.
 An enrolled dispatcher's tick reads through the hub which repository each
 checkout is and the forge's part of its observe phase for the open pull
 requests: their drive ledgers, and what the pickup arms, adoption and work
-links read of them. Each repository uses one read for its facts, then, in
-one round, one per page of up to 50 open pull requests and, where it reads
-follow-ups, one per page of up to 10 of its window's merges. The tick
-allows up to two seconds per call and four seconds for the facts and these
+links read of them. Each repository uses one read for its facts, asked at a 15-minute freshness
+bound (`OPEN_PULLS_FRESHNESS_BOUND_MS`, shorter than the 75-minute
+`background` class because a new pull request's first drive waits for
+`openPulls`: 15 minutes bounds the lag of a lost opening webhook or an
+eventually-consistent re-read to at most three five-minute ticks while
+keeping a quiet repository on the copy across ticks between refreshes).
+Then, in one round, it asks one page per 50 open pull requests and, where
+it reads follow-ups, one per page of up to 10 of its window's merges. A
+tick woken by `jig send` for a drive address also asks for that pull
+request at the 10-minute `active` bound whether or not `openPulls` names it
+yet, reading it on its own on the forge when the hub cannot serve it fresh.
+The tick allows up to two seconds per call and four seconds for the facts and these
 first pages together: a round's pages are sent together and share its
 deadline. A separate four-second window serves the continuation pages a
 deferred answer asks for, so the sequential rounds can take up to about

@@ -41,13 +41,20 @@ import { isAbsolute, join, resolve } from "node:path";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { run } from "../../shared/proc.ts";
 import {
+  requestReasons,
   requestRequesters,
   requestWake,
   type WaitEnd,
   waitAndRun,
   wakeDir,
 } from "../../shared/wake.ts";
-import { joinCauses, WAKE_CAUSE } from "./tick-starter.ts";
+import {
+  formatWakePulls,
+  joinCauses,
+  WAKE_CAUSE,
+  WAKE_PULLS_ENV,
+  wakePullsFromReasons,
+} from "./tick-starter.ts";
 import { stateRoot } from "../receipts.ts";
 import {
   MIN_TICK_DEADLINE_MS,
@@ -72,7 +79,8 @@ const JIG = join(PLUGIN, "jig.ts");
 /** The variables a session holds that the timer's tick does not: the line's, the drive's, the agent tools' and Orca's. */
 const SESSION_VARIABLE = /^(?:JIG_|DRIVE_PR_|CLAUDE|CODEX_|ORCA_)/;
 /** The variables a session holds that no tick reads as its own. */
-export const LINE_VARIABLE = /^(?:JIG_LAUNCH$|JIG_DISPATCHED_FROM$|DRIVE_PR_)/;
+export const LINE_VARIABLE =
+  /^(?:JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_WAKE_PULLS$|DRIVE_PR_)/;
 
 function environment(drop: RegExp): Record<string, string> {
   return Object.fromEntries(
@@ -95,12 +103,17 @@ const WAKE_STARTER = "wake";
 function woken(
   env: Record<string, string>,
   requesters: readonly string[] = [],
+  reasons: readonly string[] = [],
 ): Record<string, string> {
-  return {
+  const pulls = wakePullsFromReasons(reasons);
+  const next: Record<string, string> = {
     ...env,
     JIG_STARTED_BY:
       requesters.length === 0 ? WAKE_CAUSE : joinCauses(requesters),
   };
+  if (pulls.length > 0) next[WAKE_PULLS_ENV] = formatWakePulls(pulls);
+  else delete next[WAKE_PULLS_ENV];
+  return next;
 }
 
 /** The tick the waiter runs: its command, environment and deadline. */
@@ -456,6 +469,7 @@ async function waiterMain(
       const env = woken(
         prepared.env,
         requestRequesters(dir, taken, WAKE_CAUSE),
+        requestReasons(dir, taken),
       );
       if (credentials)
         return runSystemdWake(

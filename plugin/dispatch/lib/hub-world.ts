@@ -80,12 +80,14 @@ import { pool } from "./pool.ts";
 import { trackerConfigOf } from "./section.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import type { TickContext } from "./tick-context.ts";
+import { currentWakePulls, type WakePull } from "./tick-starter.ts";
 import { releaseStationOn } from "./release-handoff.ts";
 import { type ForgeRead, type ForgeReads, readForge } from "./tick-forge.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
 import type { TickReads } from "./tick-reads.ts";
 import {
   FRESHNESS_BOUND_MS,
+  OPEN_PULLS_FRESHNESS_BOUND_MS,
   type Fact,
   type ForgeRequest,
   forgeFacts,
@@ -129,7 +131,7 @@ async function readRepository(
 ): Promise<HeldRepository | null> {
   const answer = await hub.read(
     [{ kind: "repo", repository }],
-    now - FRESHNESS_BOUND_MS.background,
+    now - OPEN_PULLS_FRESHNESS_BOUND_MS,
   );
   const slot = answer?.[0];
   return repositoryFacts(typeof slot === "object" ? slot : null);
@@ -279,6 +281,7 @@ export function hubWorldView(
   slugOf: (path: string) => string | null = (path) =>
     repoOfName(process.env.GH_REPO) ?? originRepo(path),
   own?: HubViewReads,
+  wakePulls: readonly WakePull[] = [],
 ): WorldView {
   const repositories = new Map<string, Promise<HeldRepository | null>>();
   const pulls = new Map<
@@ -329,9 +332,11 @@ export function hubWorldView(
   const openCopies = (name: string) =>
     once(pulls, name, async () => {
       const repo = await repository(name);
-      return repo === null
-        ? null
-        : readHubPulls(hub, name, repo.held, currentMs());
+      if (repo === null) return null;
+      const woken = wakePulls
+        .filter((one) => one.repository === name)
+        .map((one) => one.pull);
+      return readHubPulls(hub, name, repo.held, currentMs(), woken);
     });
   // The window is the tick's own, counted from `tickMs`: one counted from the
   // time of asking would leave an owed merge at its edge unasked and unlisted.
@@ -507,8 +512,10 @@ export function hubWorldView(
 export function hubServed(
   hub: HubReads | undefined,
   paths: readonly string[] = [],
+  wakePulls: readonly WakePull[] = currentWakePulls(),
 ): ((direct: WorldView, own: HubViewReads) => WorldView) | undefined {
   return hub === undefined
     ? undefined
-    : (direct, own) => hubWorldView(direct, hub, paths, undefined, own);
+    : (direct, own) =>
+        hubWorldView(direct, hub, paths, undefined, own, wakePulls);
 }

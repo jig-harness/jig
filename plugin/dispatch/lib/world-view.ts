@@ -19,7 +19,10 @@ import type { PickupArms } from "./pickup-arms.ts";
  * | `active` | An open pull request whose drive runs or is armed: its ledger says its driver runs (`driven`, `silent`), or another instance holds its drive (`refused`) | 10 minutes |
  * | `background` | Every other pull request, the repository's own facts, the tracker's queues and items | 75 minutes: an hourly sweep and its own 15 |
  *
- * `FRESHNESS_BOUND_MS` holds each bound. A drive that stopped and waits
+ * `FRESHNESS_BOUND_MS` holds each bound. The repository's open pull request
+ * listing (`openPulls`) is held to a shorter bound of its own
+ * (`OPEN_PULLS_FRESHNESS_BOUND_MS`, 15 minutes), because a new pull request's
+ * first drive waits for that listing. A drive that stopped and waits
  * for this dispatcher to arm it again (`re-armable`) neither runs nor is
  * armed, so its pull request is `background`; the launch that re-arms it
  * reads the pull request on the forge at use.
@@ -76,6 +79,18 @@ export const FRESHNESS_BOUND_MS: Readonly<Record<FreshnessClass, number>> = {
   active: 10 * 60_000,
   background: 75 * 60_000,
 };
+
+/**
+ * The longest a repository's open pull request listing (`openPulls`) may be
+ * stale when an enrolled tick takes it from a copy, in milliseconds.
+ *
+ * Shorter than `FRESHNESS_BOUND_MS.background` (75 minutes) because a new pull
+ * request's first drive waits for this listing: 15 minutes bounds the lag of a
+ * lost opening webhook or an eventually-consistent re-read to at most three
+ * five-minute ticks while letting a quiet repository be served from the copy
+ * across multiple ticks between refreshes.
+ */
+export const OPEN_PULLS_FRESHNESS_BOUND_MS = 15 * 60_000;
 
 /** One fact the world view returns, with its class. */
 export interface Fact<T> {

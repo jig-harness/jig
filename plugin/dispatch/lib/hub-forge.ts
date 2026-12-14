@@ -114,7 +114,11 @@ import { type ForgeReads, listOwed, type MergedRead } from "./tick-forge.ts";
 import { type Pool, pool } from "./pool.ts";
 import type { TickReads } from "./tick-reads.ts";
 import type { MergedPr } from "./types.ts";
-import { FRESHNESS_BOUND_MS, type ForgeRequest } from "./world-view.ts";
+import {
+  FRESHNESS_BOUND_MS,
+  OPEN_PULLS_FRESHNESS_BOUND_MS,
+  type ForgeRequest,
+} from "./world-view.ts";
 
 /** A list of pull request numbers as a held fact gives it; null when it does not read. */
 function numbers(value: unknown): number[] | null {
@@ -150,6 +154,8 @@ interface PullCopies {
   unheld: Map<number, string>;
   /** Why the hub answered a held copy stale, for those it says so of. */
   notes: Map<number, string>;
+  /** Pull requests named by a `jig send` wake, held to the `active` bound. */
+  wakePulls?: ReadonlySet<number>;
 }
 
 /**
@@ -289,27 +295,71 @@ function takeSlot(
   return ok(undefined);
 }
 
+/** Combine two `PullCopies` batches (the background listing and wake-named pull requests). */
+function mergePullCopies(
+  base: PullCopies,
+  extra: PullCopies,
+  wakePulls: ReadonlySet<number>,
+): PullCopies {
+  return {
+    held: new Map([...base.held, ...extra.held]),
+    oversized: [...base.oversized, ...extra.oversized],
+    unheld: new Map([...base.unheld, ...extra.unheld]),
+    notes: new Map([...base.notes, ...extra.notes]),
+    wakePulls,
+  };
+}
+
 /**
  * A repository's open pulls, requested in parallel pages within the tick's
- * shared read deadline. A page costs one hub request and zero GraphQL points
- * on the host. A missing answer or one that names another target fails this
- * repository's forge part; a missing copy is named in `unheld`.
+ * shared read deadline. Any pull request named in `wakePulls` (from a
+ * `jig send` wake) is also asked at the `active` bound whether or not
+ * `openPulls` lists it yet. A page costs one hub request and zero GraphQL
+ * points on the host. A missing answer or one that names another target fails
+ * this repository's forge part; a missing copy is named in `unheld`.
  */
-export function readHubPulls(
+export async function readHubPulls(
   hub: HubReads,
   repository: string,
   repo: HubHeld,
   now: number,
+  wakePulls: readonly number[] = [],
 ): Promise<Held<PullCopies>> {
-  const pulls = numbers(repo.facts.openPulls?.value);
+  const openPulls = repo.facts.openPulls;
+  const pulls = numbers(openPulls?.value);
   if (pulls === null)
-    return Promise.resolve(
-      failed("not-held", "the hub holds no open pull request listing"),
+    return failed("not-held", "the hub holds no open pull request listing");
+  if (repo.confirmedAt === null || openPulls?.confirmedAt === null)
+    return failed(
+      "not-held",
+      "the hub holds no confirmed open pull request listing",
     );
-  return readPages(hub, repository, pulls, {
-    notOlderThan: now - FRESHNESS_BOUND_MS.background,
-    activeNotOlderThan: now - FRESHNESS_BOUND_MS.active,
-  });
+  if (repo.confirmedAt < now - OPEN_PULLS_FRESHNESS_BOUND_MS)
+    return failed(
+      "not-held",
+      `the hub's open pull request listing was confirmed at ${isoFromMs(repo.confirmedAt)}, outside the bound`,
+    );
+  const woken = new Set(wakePulls);
+  if (woken.size === 0)
+    return readPages(hub, repository, pulls, {
+      notOlderThan: now - FRESHNESS_BOUND_MS.background,
+      activeNotOlderThan: now - FRESHNESS_BOUND_MS.active,
+    });
+  const listed = pulls.filter((pull) => !woken.has(pull));
+  const activeBound = now - FRESHNESS_BOUND_MS.active;
+  const [background, active] = await Promise.all([
+    readPages(hub, repository, listed, {
+      notOlderThan: now - FRESHNESS_BOUND_MS.background,
+      activeNotOlderThan: activeBound,
+    }),
+    readPages(hub, repository, [...woken], {
+      notOlderThan: activeBound,
+      activeNotOlderThan: activeBound,
+    }),
+  ]);
+  if (!background.ok) return background;
+  if (!active.ok) return active;
+  return ok(mergePullCopies(background.value, active.value, woken));
 }
 
 /**
@@ -387,6 +437,26 @@ interface HeldPulls {
   stale: Map<number, string>;
 }
 
+/** Why `held` is outside its freshness bound at `now`, or null when current. */
+function pullBoundViolation(
+  confirmedAt: number,
+  woken: boolean,
+  held: HubHeld,
+  listing: readonly unknown[] | null,
+  login: string | null,
+  now: number,
+  activeSince: number,
+): string | null {
+  if (confirmedAt < now - FRESHNESS_BOUND_MS.background)
+    return "outside the bound";
+  if (confirmedAt >= activeSince) return null;
+  if (woken)
+    return "outside the active bound of a pull request named by a wake";
+  return heldMayBeActive(held, listing, login)
+    ? "outside the active bound of a pull request whose drive may run or be armed"
+    : null;
+}
+
 /** Check the copies' age at the point of use, using the host's reading of the drive ledgers. */
 function heldPulls(
   copies: PullCopies,
@@ -400,12 +470,15 @@ function heldPulls(
   for (const [pull, held] of copies.held) {
     const confirmedAt = held.confirmedAt ?? 0;
     const listing = heldComments(held);
-    const outside =
-      confirmedAt < now - FRESHNESS_BOUND_MS.background
-        ? "outside the bound"
-        : confirmedAt < activeSince && heldMayBeActive(held, listing, login)
-          ? "outside the active bound of a pull request whose drive may run or be armed"
-          : null;
+    const outside = pullBoundViolation(
+      confirmedAt,
+      copies.wakePulls?.has(pull) === true,
+      held,
+      listing,
+      login,
+      now,
+      activeSince,
+    );
     if (outside !== null)
       stale.set(
         pull,

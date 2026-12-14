@@ -458,6 +458,35 @@ function heldTarget(
   };
 }
 
+function repoOpenPullsBehind(
+  repo: HeldTarget,
+  openPulls: readonly {
+    readonly target: string;
+    readonly openVersion: number;
+    readonly confirmedAt: number | null;
+  }[],
+): boolean {
+  if (repo.confirmedAt === null) return false;
+  const listedValue = repo.facts.openPulls?.value;
+  if (!Array.isArray(listedValue)) return false;
+  const listed = new Set<number>();
+  for (const item of listedValue)
+    if (typeof item === "number" && Number.isSafeInteger(item) && item > 0)
+      listed.add(item);
+  for (const row of openPulls) {
+    const number = Number(row.target.slice("pull:".length));
+    if (!Number.isSafeInteger(number) || number < 1 || listed.has(number))
+      continue;
+    if (
+      row.confirmedAt === null ||
+      row.confirmedAt >= repo.confirmedAt ||
+      row.openVersion >= repo.confirmedAt
+    )
+      return true;
+  }
+  return false;
+}
+
 const readWorldTargetsImpl = implement(
   readWorldTargets,
   (db, partition, { targets, activeSince }) => {
@@ -484,6 +513,26 @@ const readWorldTargetsImpl = implement(
         ),
       )
       .prepare();
+    const openPullRows = targets.includes("repo")
+      ? db
+          .select({
+            target: worldTargets.target,
+            openVersion: worldTargets.openVersion,
+            confirmedAt: worldTargets.confirmedAt,
+          })
+          .from(worldTargets)
+          .where(
+            and(
+              eq(worldTargets.partition, partition),
+              eq(worldTargets.kind, "pull"),
+              eq(worldTargets.open, 1),
+              gt(worldTargets.openVersion, 0),
+            ),
+          )
+          .orderBy(sql`${worldTargets.openVersion} desc`)
+          .limit(MOST)
+          .prepare()
+      : null;
     const queues = new Set(
       targets.filter((target) => target.startsWith("queue:")),
     );
@@ -512,7 +561,12 @@ const readWorldTargetsImpl = implement(
         ] as const,
     );
     return ok({
-      statements: [rows, facts, ...members.map(([, query]) => query)],
+      statements: [
+        rows,
+        facts,
+        ...(openPullRows === null ? [] : [openPullRows]),
+        ...members.map(([, query]) => query),
+      ],
       run: () => {
         const issues = new Map(
           members.map(([queue, query]) => [queue, queueMembers(query.all())]),
@@ -533,15 +587,20 @@ const readWorldTargetsImpl = implement(
             confirmedAt: fact.confirmedAt,
           };
         }
+        const openPulls = openPullRows?.all() ?? [];
         return targets.flatMap((target) => {
           const found = held.get(target);
           if (found === undefined) return [];
+          const withRepoFreshness =
+            found.target === "repo" && repoOpenPullsBehind(found, openPulls)
+              ? { ...found, openPullsBehind: true as const }
+              : found;
           return [
-            found.open &&
-            found.active === false &&
-            found.facts[DRIVE_ACTIVITY]?.value === true
-              ? { ...found, active: true }
-              : found,
+            withRepoFreshness.open &&
+            withRepoFreshness.active === false &&
+            withRepoFreshness.facts[DRIVE_ACTIVITY]?.value === true
+              ? { ...withRepoFreshness, active: true }
+              : withRepoFreshness,
           ];
         });
       },

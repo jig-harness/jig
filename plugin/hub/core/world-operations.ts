@@ -326,6 +326,12 @@ export interface HeldTarget {
    * deferral; absent when none is scheduled.
    */
   readonly readDueAt?: number;
+  /**
+   * True on a `repo` target when the partition holds an open pull request from
+   * a delivery or read that its `openPulls` listing does not name yet; hub
+   * internal, stripped before packing on the wire.
+   */
+  readonly openPullsBehind?: true;
   readonly facts: Readonly<Record<string, HeldFact>>;
 }
 

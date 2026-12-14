@@ -1,0 +1,231 @@
+/**
+ * dispatch: an enrolled tick never acts on a stale or marked hub listing of
+ * open pull requests, holds `openPulls` to its stated freshness bound (shorter
+ * than `background`), and reads a pull request named by a `jig send` wake even
+ * when the hub's listing does not name it yet.
+ */
+import { afterEach, describe, expect, it } from "bun:test";
+import { currentMs, isoFromMs } from "../../shared/time.ts";
+import {
+  formatWakePulls,
+  parseWakePulls,
+  takeWakePulls,
+  WAKE_PULLS_ENV,
+  wakePullsFromReasons,
+} from "../lib/tick-starter.ts";
+import {
+  FRESHNESS_BOUND_MS,
+  OPEN_PULLS_FRESHNESS_BOUND_MS,
+} from "../lib/world-view.ts";
+import { SLUG, TICK_CONFIG, type World } from "./fixtures.ts";
+import {
+  type Copy,
+  type CopyTarget,
+  fromCopy,
+  publishConfig,
+  type ReadAnswer,
+} from "./hub-copy-fixture.ts";
+import {
+  asked,
+  closeFixture,
+  FORGE_PART,
+  fullPr,
+  hubTick,
+  making,
+  outcome,
+} from "./hub-world-forge-fixture.ts";
+
+afterEach(closeFixture);
+
+const MINUTE_MS = 60_000;
+
+const LABELED_CONFIG = `${TICK_CONFIG}  labels:
+    enabled: true
+`;
+
+/** Enable dispatch labels and add a newly opened PR #19 carrying `jig:drive` (no ledger yet) on the forge. */
+function withNewDrivePr(w: World) {
+  w.setConfig(LABELED_CONFIG);
+  publishConfig(w, LABELED_CONFIG);
+  w.setPrs("open", [
+    fullPr(7),
+    fullPr(8, {
+      statusCheckRollup: [
+        {
+          __typename: "CheckRun",
+          name: "ci",
+          detailsUrl: "https://ci.example/run/8",
+          conclusion: "FAILURE",
+        },
+      ],
+    }),
+    fullPr(19, {
+      labels: [{ name: "jig:drive" }],
+      createdAt: isoFromMs(currentMs() - MINUTE_MS),
+      updatedAt: isoFromMs(currentMs() - MINUTE_MS),
+    }),
+  ]);
+  w.setComments(19, []);
+}
+
+describe("open pull request listing freshness on an enrolled tick", () => {
+  it("states a bound for openPulls shorter than the background class", () => {
+    expect(OPEN_PULLS_FRESHNESS_BOUND_MS).toBeGreaterThan(0);
+    expect(OPEN_PULLS_FRESHNESS_BOUND_MS).toBeLessThan(
+      FRESHNESS_BOUND_MS.background,
+    );
+  });
+
+  it("extracts, encodes and consumes pull requests named by jig send wake reasons", () => {
+    const pulls = wakePullsFromReasons([
+      `send: drive drive@${SLUG.toUpperCase()}#19`,
+      `send: rearm drive@${SLUG}#19`,
+      `send: hold drive@${SLUG}#22`,
+      "probe: forge changed",
+      `send: assign pickup@${SLUG}#42`,
+    ]);
+    expect(pulls).toEqual([
+      { repository: SLUG, pull: 19 },
+      { repository: SLUG, pull: 22 },
+    ]);
+    const encoded = formatWakePulls(pulls);
+    expect(encoded).toBe(`${SLUG}#19,${SLUG}#22`);
+    expect(parseWakePulls(encoded)).toEqual(pulls);
+
+    const env: NodeJS.ProcessEnv = { [WAKE_PULLS_ENV]: encoded };
+    expect(takeWakePulls(env)).toEqual(pulls);
+    expect(env[WAKE_PULLS_ENV]).toBeUndefined();
+  });
+
+  it("reads open pull requests on the forge and names the cause in hubNotServed when the hub answers a marked repo copy stale inside the bound", async () => {
+    const { receipt, calls } = await hubTick((copy: Copy): ReadAnswer => {
+      const repo = copy.get("repo") as CopyTarget;
+      // Confirmed 1 minute ago (inside the open-pulls bound), missing PR #19,
+      // and answered stale with `refresh-pending` because a delivery marked it.
+      repo.confirmedAt = currentMs() - MINUTE_MS;
+      repo.facts.openPulls = {
+        value: [7, 8],
+        confirmedAt: repo.confirmedAt,
+      };
+      copy.delete("pull:19");
+      return (targets) => {
+        const answered = fromCopy(copy)(targets) ?? [];
+        return targets[0]?.kind === "repo"
+          ? {
+              targets: answered,
+              failures: [
+                { index: 0, code: "unreachable", cause: "refresh-pending" },
+              ],
+            }
+          : answered;
+      };
+    }, withNewDrivePr);
+
+    expect(making(calls, ["DispatchRepository"])).not.toEqual([]);
+    expect(outcome(receipt).actions).toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+    expect(receipt.repos[0]?.hubNotServed).toContainEqual({
+      part: "forge",
+      code: "not-held",
+      reason: expect.stringContaining(
+        "a background read of it is already scheduled",
+      ),
+    });
+  }, 120_000);
+
+  it("does not take an open pull request listing confirmed longer ago than the stated bound even when it is inside the background bound", async () => {
+    const staleAgeMs = OPEN_PULLS_FRESHNESS_BOUND_MS + MINUTE_MS;
+    expect(staleAgeMs).toBeLessThan(FRESHNESS_BOUND_MS.background);
+    const { receipt, calls } = await hubTick((copy: Copy): ReadAnswer => {
+      const repo = copy.get("repo") as CopyTarget;
+      repo.confirmedAt = currentMs() - staleAgeMs;
+      repo.facts.openPulls = {
+        value: [7, 8],
+        confirmedAt: repo.confirmedAt,
+      };
+      copy.delete("pull:19");
+      return fromCopy(copy);
+    }, withNewDrivePr);
+
+    expect(making(calls, ["DispatchRepository"])).not.toEqual([]);
+    expect(outcome(receipt).actions).toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+    expect(receipt.repos[0]?.hubNotServed).toContainEqual({
+      part: "forge",
+      code: "not-held",
+      reason: expect.stringMatching(/outside the bound/),
+    });
+  }, 120_000);
+
+  it("reads a pull request named by a jig send wake on the forge when a fresh hub listing lacks it and the hub holds no copy of it", async () => {
+    const { receipt, hub, calls } = await hubTick(
+      (copy: Copy): ReadAnswer => {
+        const repo = copy.get("repo") as CopyTarget;
+        // Fresh repo copy confirmed 1 minute ago, lacking PR #19.
+        repo.confirmedAt = currentMs() - MINUTE_MS;
+        repo.facts.openPulls = {
+          value: [7, 8],
+          confirmedAt: repo.confirmedAt,
+        };
+        copy.delete("pull:19");
+        return fromCopy(copy);
+      },
+      withNewDrivePr,
+      {
+        JIG_STARTED_BY: "wake:send",
+        [WAKE_PULLS_ENV]: `${SLUG}#19`,
+      },
+    );
+
+    expect(asked(hub, 19)).toBe(true);
+    // Only PR #19 falls back to the forge; the rest of the repository stays on the copy.
+    expect(making(calls, FORGE_PART)).toEqual([]);
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=19"),
+    ]);
+    expect(outcome(receipt).actions).toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+  }, 120_000);
+
+  it("serves a pull request named by a jig send wake from the hub copy at the active bound when the hub holds it fresh even though openPulls lacks it", async () => {
+    const { receipt, hub, calls } = await hubTick(
+      (copy: Copy): ReadAnswer => {
+        const repo = copy.get("repo") as CopyTarget;
+        repo.confirmedAt = currentMs() - MINUTE_MS;
+        repo.facts.openPulls = {
+          value: [7, 8],
+          confirmedAt: repo.confirmedAt,
+        };
+        // pull:19 is held fresh in the hub copy (confirmed 1 minute ago) with jig:drive.
+        const pull19 = copy.get("pull:19") as CopyTarget;
+        pull19.confirmedAt = currentMs() - MINUTE_MS;
+        return fromCopy(copy);
+      },
+      withNewDrivePr,
+      {
+        JIG_STARTED_BY: "wake:send",
+        [WAKE_PULLS_ENV]: `${SLUG}#19`,
+      },
+    );
+
+    expect(asked(hub, 19)).toBe(true);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual(
+      [],
+    );
+    expect(outcome(receipt).actions).toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+  }, 120_000);
+});
