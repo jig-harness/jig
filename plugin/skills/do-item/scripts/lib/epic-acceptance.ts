@@ -230,8 +230,12 @@ async function readChildren(
   { child: IssueSummary; labels: string[]; terminalAt: string | null }[]
 > {
   const listed = await tracker.listChildren(epic.identifier);
-  const keys = epic.children.map((child) => child.identifier).sort();
-  const listedKeys = listed.map((child) => child.identifier).sort();
+  const keys = epic.children
+    .map((child) => child.identifier)
+    .sort((a, b) => a.localeCompare(b));
+  const listedKeys = listed
+    .map((child) => child.identifier)
+    .sort((a, b) => a.localeCompare(b));
   if (JSON.stringify(keys) !== JSON.stringify(listedKeys))
     throw new EpicSweepError(
       `${epic.identifier}'s child list was truncated or changed during the read (${keys.length} on the epic, ${listedKeys.length} listed)`,

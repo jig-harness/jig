@@ -189,8 +189,8 @@ function binding(
     epic: key,
     verdictUrl: verdict.url,
     scopeDigest: scopeDigest(scope),
-    personTails: [...moves.personTails].sort(),
-    ordinaryTails: [...moves.ordinaryTails].sort(),
+    personTails: [...moves.personTails].sort((a, b) => a.localeCompare(b)),
+    ordinaryTails: [...moves.ordinaryTails].sort((a, b) => a.localeCompare(b)),
     operatorSteps: moves.operatorSteps,
   };
 }
@@ -308,7 +308,8 @@ export async function closeAccepted(
   return { mode, epic, verdict: verdictOut, closed: true };
 }
 
-const sorted = (keys: readonly string[]) => JSON.stringify([...keys].sort());
+const sorted = (keys: readonly string[]) =>
+  JSON.stringify([...keys].sort((a, b) => a.localeCompare(b)));
 
 /**
  * `--settle-followups`: without `replyUrl`, verify and print the confirmation
