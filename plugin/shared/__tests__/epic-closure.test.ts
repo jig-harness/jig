@@ -291,6 +291,52 @@ describe("newestEpicVerdict", () => {
     );
   });
 
+  it("keeps the block when an edited verdict comment loses its last-line marker", () => {
+    const olderAccept = {
+      body: acceptanceBody("ACCEPT"),
+      createdAt: "2026-12-01T00:00:00.000Z",
+      editedAt: null,
+      trusted: true,
+    };
+    const at = "2026-12-02T00:00:00.000Z";
+    // An edit appended a line after the marker, so the marker is no longer last.
+    const appendedLine = {
+      body: `${acceptanceBody("REJECT")}\nA line appended after the verdict.`,
+      createdAt: at,
+      editedAt: "2026-12-02T01:00:00.000Z",
+      trusted: true,
+    };
+    expect(newestEpicVerdict([olderAccept, appendedLine])).toBe("invalid");
+    expect(newestEpicVerdict([appendedLine, olderAccept])).toBe("invalid");
+    // An edit removed the verdict line but left the paired metadata envelope.
+    const removedMarker = {
+      body: encodeEpicAcceptanceMeta(
+        { key: "#42", writer: WRITER, at },
+        sampleMeta({ verdict: "REJECT" }),
+      ),
+      createdAt: at,
+      editedAt: "2026-12-02T01:00:00.000Z",
+      trusted: true,
+    };
+    expect(newestEpicVerdict([olderAccept, removedMarker])).toBe("invalid");
+    expect(
+      newestEpicAcceptance([olderAccept, removedMarker], "#42").status,
+    ).toBe("invalid");
+    // A later valid verdict with a readable timestamp still supersedes it.
+    const laterAccept = {
+      ...olderAccept,
+      createdAt: "2026-12-03T00:00:00.000Z",
+    };
+    expect(newestEpicVerdict([removedMarker, laterAccept])).toBe("ACCEPT");
+    // A comment with no verdict evidence is not a verdict comment at all.
+    expect(
+      newestEpicVerdict([
+        olderAccept,
+        { body: "Just a note.", createdAt: at, editedAt: null, trusted: true },
+      ]),
+    ).toBe("ACCEPT");
+  });
+
   it("breaks equal-timestamp ties in favor of invalid over REJECT over ACCEPT", () => {
     const at = "2026-12-02T00:00:00.000Z";
     const validAccept = {

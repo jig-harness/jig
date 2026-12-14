@@ -111,6 +111,34 @@ function lastLineVerdict(body: string): EpicVerdict | undefined {
   return VERDICT_MARKER.exec(lastLine.trim())?.[1] as EpicVerdict | undefined;
 }
 
+/**
+ * Whether a comment still carries an acceptance verdict's own evidence
+ * without ending in its marker: a marker a later line displaced, or the
+ * paired `epic-acceptance-meta` envelope left after the verdict line was
+ * removed. Either way the comment was written as a verdict, so it stays in
+ * the ordering as invalid rather than disappearing.
+ */
+function carriesVerdictEvidence(body: string): boolean {
+  if (countMarkerOpenings(body, META_OPENING) > 0) return true;
+  for (const line of body.split("\n"))
+    if (VERDICT_MARKER.exec(line.trim()) !== null) return true;
+  return false;
+}
+
+/** An edited verdict whose last-line marker was removed or displaced. */
+function displacedVerdict(comment: DatedComment): EvaluatedVerdict {
+  const time = parseVerdictTime(comment);
+  if (!time.ok) return time.invalid;
+  return invalidVerdict(
+    comment,
+    time.effectiveMs,
+    time.effectiveAt,
+    isUnverifiedAuthor(comment)
+      ? "verdict comment author write permission could not be verified"
+      : "epic acceptance comment no longer ends with its last-line verdict marker",
+  );
+}
+
 function normalizeTrackerKey(key: string): string {
   const trimmed = key.trim();
   const repoMatch = /^([^/\s]+\/[^#\s]+)#([1-9]\d*)$/.exec(trimmed);
@@ -439,11 +467,20 @@ function selectNewestVerdict(
 ): EvaluatedVerdict | null {
   let newest: EvaluatedVerdict | null = null;
   for (const comment of comments) {
-    const verdict = lastLineVerdict(comment.body);
-    if (verdict === undefined) continue;
     // Skip verified non-writers so a reader without write permission cannot
     // stall an epic; unverifiable authors enter ordering and yield invalid.
     if (!isVerifiedWriter(comment) && !isUnverifiedAuthor(comment)) continue;
+    const verdict = lastLineVerdict(comment.body);
+    if (verdict === undefined) {
+      // An edit to a verdict comment can remove its last-line marker or
+      // append a line after it. The comment still carries the verdict it
+      // was written as, so it enters the ordering as invalid instead of
+      // disappearing and letting an older ACCEPT become the newest verdict.
+      if (!carriesVerdictEvidence(comment.body)) continue;
+      const displaced = displacedVerdict(comment);
+      if (isNewerVerdict(displaced, newest)) newest = displaced;
+      continue;
+    }
     const candidate = evaluateVerdictComment(
       comment,
       verdict,

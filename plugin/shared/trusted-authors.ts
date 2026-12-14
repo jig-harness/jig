@@ -72,9 +72,10 @@ interface TrustOptions extends PermissionRead {
 
 /**
  * Whether `login` is a GitHub App's bot account. The collaborators endpoint
- * refuses every such login as no user, so it can never write.
+ * refuses every such login as no user, so its repository write permission
+ * cannot be read, and only the adapter's own read-back can attest its writes.
  */
-function isAppBotLogin(login: string): boolean {
+export function isAppBotLogin(login: string): boolean {
   return login.toLowerCase().endsWith("[bot]");
 }
 

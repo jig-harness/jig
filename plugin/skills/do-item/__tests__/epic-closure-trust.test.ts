@@ -184,16 +184,113 @@ describe("GitHub write-verified comment trust", () => {
           },
         };
       if (c.op === "TrackerCollaborator") {
+        if (c.variables.login === "viewer")
+          return {
+            repository: {
+              collaborators: {
+                edges: [{ permission: "WRITE", node: { login: "viewer" } }],
+              },
+            },
+          };
         throw new GitHubApiError("temporary 503", { code: "unreachable" });
       }
       throw new Error(`unexpected ${c.op}`);
     });
 
     const { comments } = await t.issueComments("#42");
+    // The viewer's own comment is verified like any other author's.
     expect(comments[0]?.trusted).toBe(true);
     expect(comments[1]?.trusted).toBe(false);
     expect(comments[1]?.unverifiedAuthority).toBe(true);
     expect(newestEpicVerdict(comments)).toBe("invalid");
+  });
+
+  it("verifies the viewer's own comment instead of trusting its authorship", async () => {
+    const permissions: Record<string, string> = {
+      viewer: "READ",
+      writer: "WRITE",
+    };
+    const { t } = gitHub((c) => {
+      if (c.op === "TrackerComments")
+        return {
+          repository: {
+            issue: {
+              id: "I_42",
+              comments: conn([
+                {
+                  id: "C1",
+                  body: "Older accept\n<!-- epic-acceptance-verdict: ACCEPT -->",
+                  createdAt: "2026-12-01T00:00:00Z",
+                  authorAssociation: "MEMBER",
+                  author: { login: "writer", id: "U_w" },
+                },
+                {
+                  id: "C2",
+                  body: "Newer verdict\n<!-- epic-acceptance-verdict: REJECT -->",
+                  createdAt: "2026-12-02T00:00:00Z",
+                  authorAssociation: "MEMBER",
+                  viewerDidAuthor: true,
+                  author: { login: "viewer", id: "U_v" },
+                },
+              ]),
+            },
+          },
+        };
+      if (c.op === "TrackerCollaborator") {
+        const login = String(c.variables.login);
+        const permission = permissions[login];
+        return {
+          repository: {
+            collaborators: {
+              edges: permission ? [{ permission, node: { login } }] : [],
+            },
+          },
+        };
+      }
+      throw new Error(`unexpected ${c.op}`);
+    });
+
+    const { comments } = await t.issueComments("#42");
+    // The reader's own credential still counts for a read-back, but a
+    // write-verified decision reads its measured permission: a read-only
+    // credential's own REJECT carries no authority, exactly as any other
+    // read-only author's does.
+    expect(comments.map((c) => c.trusted)).toEqual([true, true]);
+    expect(comments[1]?.authorRepositoryWriter).toBe(false);
+    expect(newestEpicVerdict(comments)).toBe("ACCEPT");
+  });
+
+  it("reads back its own app bot token's comment without a permission lookup", async () => {
+    let collaboratorCalls = 0;
+    const { t } = gitHub((c) => {
+      if (c.op === "TrackerComments")
+        return {
+          repository: {
+            issue: {
+              id: "I_42",
+              comments: conn([
+                {
+                  id: "C1",
+                  body: "Closure proposal\n<!-- jig:epic-sweep -->",
+                  createdAt: "2026-12-01T00:00:00Z",
+                  authorAssociation: "NONE",
+                  viewerDidAuthor: true,
+                  author: { login: "jig[bot]", id: "U_bot" },
+                },
+              ]),
+            },
+          },
+        };
+      if (c.op === "TrackerCollaborator") {
+        collaboratorCalls++;
+        throw new Error("an app bot login must not be looked up");
+      }
+      throw new Error(`unexpected ${c.op}`);
+    });
+
+    const { comments } = await t.issueComments("#42");
+    expect(comments[0]?.trusted).toBe(true);
+    expect(collaboratorCalls).toBe(0);
   });
 });
 

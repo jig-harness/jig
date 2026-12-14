@@ -66,6 +66,7 @@ function trustedReply(comment: CommentFact): boolean {
   return (
     comment.trusted &&
     comment.unverifiedAuthority !== true &&
+    comment.authorRepositoryWriter !== false &&
     comment.author != null &&
     !comment.author.name.toLowerCase().endsWith("[bot]")
   );

@@ -6,14 +6,22 @@
  * organization members or collaborators with read-only access, so every
  * trust-bearing comment read verifies repository write permission and fails
  * closed (`trusted: false`, `unverifiedAuthority: true`) whenever permission
- * cannot be verified.
+ * cannot be verified. Authorship proves no permission, so a decision a kind
+ * records as write-verified (`epic-acceptance-verdict`, `epic-waiver`) reads
+ * the viewer's own authority too, while every kind's read-back keeps
+ * counting the reader's own credential. Only a GitHub App bot's writes are
+ * read back without a lookup, since the collaborators endpoint refuses
+ * every app bot login and the adapter must read back what it wrote.
  */
 import {
   diskPermissionStore,
   type PermissionStore,
 } from "../../../../../../shared/permission-cache.ts";
 import { parseMs } from "../../../../../../shared/time.ts";
-import { repositoryAuthorTrust } from "../../../../../../shared/trusted-authors.ts";
+import {
+  isAppBotLogin,
+  repositoryAuthorTrust,
+} from "../../../../../../shared/trusted-authors.ts";
 import { UNKNOWN_ASSOCIATION } from "../comment-port.ts";
 import type { TrackerUser } from "../port.ts";
 import { collaboratorPermission } from "./assigner.ts";
@@ -45,6 +53,8 @@ export interface CommentNode {
   association: string;
   /** Whether the signed-in credential wrote the comment. */
   self: boolean;
+  /** The viewer's own write permission: `null` when it could not be read; `false` for a verified non-writer. */
+  authorRepositoryWriter?: boolean | null;
   author: TrackerUser | null;
   url?: string;
   editedAt: string | null;
@@ -159,9 +169,15 @@ export async function readComments(
   const comments = await Promise.all(
     parsed.map(async ({ node, rawAuthor, login }): Promise<CommentNode> => {
       if (!verify(node)) return node;
-      // The viewer's own comments need no permission lookup: a bot token's
-      // writes carry no association, and the adapter must read back what it wrote.
-      if (node.self) return { ...node, trusted: true };
+      // The adapter must read back what its own app bot token wrote; every
+      // other viewer's own comment proves nothing about write permission,
+      // so its authority is measured below like any other author's.
+      if (node.self) {
+        if (login === null || isAppBotLogin(login))
+          return { ...node, trusted: true };
+        const writer = await trustOf()(login, node.association, null);
+        return { ...node, trusted: true, authorRepositoryWriter: writer };
+      }
       if (login === null) {
         if (rawAuthor !== null && rawAuthor !== undefined)
           return { ...node, trusted: false, unverifiedAuthority: true };

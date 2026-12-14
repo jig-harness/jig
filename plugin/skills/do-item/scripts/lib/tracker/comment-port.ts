@@ -53,6 +53,13 @@ export interface CommentFact {
   /** Whether the signed-in credential wrote the comment. */
   self?: boolean;
   /**
+   * The author's verified repository write permission: `null` when it could
+   * not be read and `false` for a verified non-writer. Authorship is not
+   * permission, so a decision a kind records as write-verified reads this
+   * even for the reader's own comment, where `trusted` alone would count it.
+   */
+  authorRepositoryWriter?: boolean | null;
+  /**
    * Who wrote the comment, where the adapter names comment authors
    * (`Tracker.commentAuthors`); `null` when the tracker names no user (a
    * deleted account, an integration). Absent from an adapter that cannot

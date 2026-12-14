@@ -114,7 +114,12 @@ reply enforces the repository-writer rule:
   verdict comment, failing closed means blocking: an unverifiable author
   makes the newest verdict
   [invalid](#fail-closed-editedat-handling-in-pluginsharedepic-closurets),
-  while a verified non-writer's comment is skipped.
+  while a verified non-writer's comment is skipped. The reader's own comment
+  is measured like any other author's, since authorship is not permission: a
+  read-only credential's own verdict, waiver or sweep reply carries no
+  authority, while every kind's read-back still counts the reader's own
+  credential. The adapter's own app bot token's writes are read back without
+  a lookup, because the collaborators endpoint refuses every app bot login.
 - **Linear and Jira:** require verified non-guest team/project write
   membership, failing closed whenever author membership cannot be established.
 
@@ -176,6 +181,11 @@ matching `commentTimes` in
   present is rejected as tampered/stale; the envelope's `at` is descriptive
   only and never supplies an edit boundary. An in-place edit therefore cannot
   backdate or silently rewrite a recorded verdict.
+- An edit that removes a comment's last-line verdict marker, or appends a
+  line after it, leaves the comment a verdict still: the paired
+  `epic-acceptance-meta` envelope remains, or the marker itself survives
+  off the last line. It stays in the ordering as invalid rather than
+  disappearing and letting an older `ACCEPT` become the newest verdict.
 - **An invalid newer verdict blocks every older one.** The readers order every
   comment carrying the verdict marker, then take the newest. When that newest
   comment is invalid (edited, an unreadable or inconsistent timestamp, a

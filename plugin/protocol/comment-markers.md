@@ -37,7 +37,11 @@ writer and what keeps two writers apart.
 A reader counts most kinds' markers only from a trusted author: the
 reader's own forge login, or an author whose repository write permission
 the forge verifies. A marker anyone else wrote, or one whose author's
-write permission the forge cannot verify, is ignored. A reply's last-line
+write permission the forge cannot verify, is ignored. A kind whose record
+says *write-verified* counts only from an author whose repository write
+permission the forge verifies — the reader's own login included, which
+authorship does not settle — or from the adapter's own app bot token,
+whose writes it must read back. A reply's last-line
 marker does not prove who wrote it, and the markers of a kind another
 tool writes are as trustworthy as that tool.
 [RECORDS.md](../RECORDS.md) says, for each kind, whose markers count. A hidden comment
