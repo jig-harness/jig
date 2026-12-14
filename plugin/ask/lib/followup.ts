@@ -6,7 +6,6 @@ import { derivedNext } from "../../dispatch/lib/next-owner.ts";
  * module: the earliest trusted marker wins) and, on the machine that
  * dispatched it, its launch record and its row in the outcome log.
  */
-import { sharedClaimsFrom } from "../../shared/records/shared-forge.ts";
 import {
   open,
   type ReadClaim,
@@ -28,6 +27,7 @@ import {
   labelThread,
   lastOfRow,
   pullFor,
+  readSharedClaims,
   recordHolder,
   type StationAnswer,
 } from "./station.ts";
@@ -174,28 +174,18 @@ function lastOfMarker(marker: ReadClaim): Last | null {
 }
 
 /** The follow-up markers among the pull request's comments, noted in the sources. */
-async function markersOf(
+function markersOf(
   ctx: AskContext,
 ): Promise<{ claims: SharedClaim[]; read: boolean }> {
   const { reading, address } = ctx;
   const pr = Number(address.key);
-  const listed = await readComments(reading, address.repo, pr, ctx.login);
-  reading.note({
-    record: "dispatch-followup",
-    read: listed.ok,
-    ...(listed.ok ? {} : { detail: listed.failure.reason }),
-  });
-  return {
-    read: listed.ok,
-    claims: listed.ok
-      ? sharedClaimsFrom(
-          "followup",
-          listed.value,
-          { repo: address.repo, pr },
-          ctx.login,
-        )
-      : [],
-  };
+  return readSharedClaims(
+    ctx,
+    "followup",
+    pr,
+    () => readComments(reading, address.repo, pr, ctx.login),
+    { noteAlways: true },
+  );
 }
 
 /** The `followup` station's answer. */

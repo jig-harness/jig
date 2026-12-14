@@ -46,9 +46,12 @@ import { ghCacheDir } from "../../shared/gh-conditional.ts";
 import { OutboundError } from "../../shared/outbound/failure.ts";
 import { tickForgeLogin } from "./tick-forge-login.ts";
 import { listCommentsKept } from "../../shared/records/comment-pages.ts";
-import type { SharedBudget } from "../../shared/records/shared.ts";
+import type {
+  SharedBudget,
+  SharedMedium,
+} from "../../shared/records/shared.ts";
 import { failed, type Outcome } from "../../shared/outcome.ts";
-import { forgeShared } from "../../shared/records/shared-forge.ts";
+import { openSharedRecords } from "../../shared/records/shared-factory.ts";
 import type { BudgetWindow } from "../../shared/outbound/budget.ts";
 import { githubBalances } from "../../shared/outbound/github-budget.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
@@ -187,11 +190,13 @@ export function recordedBudget(
  * read is refreshed by one `rate_limit` read, whose answer the forge
  * client records. A read that fails is the reason it does not read.
  */
-async function readBudget(): Promise<TickBudget> {
+async function readBudget(medium: SharedMedium): Promise<TickBudget> {
   try {
     const held = recordedBudget(currentMs(), githubBalances());
     if (held !== null) return held;
-    const read = await forgeShared({ login: null }).budget();
+    const shared = openSharedRecords(medium, { login: null });
+    if (!shared.ok) return { unreadable: shared.failure.reason };
+    const read = await shared.value.budget();
     if (!read.ok) return { unreadable: read.failure.reason };
     return recordedBudget(currentMs(), githubBalances()) ?? read.value;
   } catch (error) {
@@ -303,6 +308,7 @@ export function tickReads(
   poolSize?: number,
   bound?: TickBound,
   enrolled = false,
+  sharedMedium: SharedMedium = "forge",
 ): TickReads {
   const clone = enrolled ? cloneReads(bound) : undefined;
   const singletonReads = new Map<string, Promise<unknown>>();
@@ -386,7 +392,7 @@ export function tickReads(
     budgets: [],
     budget: () =>
       coalesce(singletonReads, "budget", () =>
-        reads.run(readBudget),
+        reads.run(() => readBudget(sharedMedium)),
       ) as Promise<TickBudget>,
     pool: reads,
     ...(clone === undefined ? {} : { clone }),
