@@ -95,26 +95,32 @@ function reservationsOf(
 /**
  * The account slots of the accounts a pass of `serving` (every stage when
  * none) can be admitted on: those listed, not walled, not narrowed away
- * from every stage named and not refused.
+ * from every stage named, not refused, with a positive dispatch cap
+ * (`max_per_account` less `reserve_for_workers`) and worker leases that
+ * read. Its capacity is each open account's dispatch cap, the slots
+ * dispatch may fill.
  */
 export function accountsReading(
   table: ReadonlyArray<{
     account: {
       name: string;
       maxPerAccount: number;
+      reserveForWorkers?: number | undefined;
       stages?: readonly ServedStage[] | undefined;
     };
     held: number;
     wall: unknown;
     wallUnrecorded: boolean;
     weight?: { configured: number | null };
+    workerLeasesUnread?: string | undefined;
   }>,
   refused: readonly NotAdmitted[],
   serving?: readonly ServedStage[] | undefined,
 ): AccountsReading {
   const open = table.filter(
     (s) =>
-      s.account.maxPerAccount > 0 &&
+      s.account.maxPerAccount - (s.account.reserveForWorkers ?? 0) > 0 &&
+      s.workerLeasesUnread === undefined &&
       s.wall === null &&
       !s.wallUnrecorded &&
       (s.weight === undefined || (s.weight.configured ?? 0) > 0) &&
@@ -125,7 +131,11 @@ export function accountsReading(
   );
   return {
     held: open.reduce((n, s) => n + s.held, 0),
-    capacity: open.reduce((n, s) => n + s.account.maxPerAccount, 0),
+    capacity: open.reduce(
+      (n, s) =>
+        n + (s.account.maxPerAccount - (s.account.reserveForWorkers ?? 0)),
+      0,
+    ),
   };
 }
 

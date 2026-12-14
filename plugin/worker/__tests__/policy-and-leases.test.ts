@@ -552,4 +552,36 @@ describe("slot leases, state.sqlite coordination, and stale-lease recovery", () 
     expect(readActiveLeases(stateDir, true).total).toBe(1);
     rmSync(join(lDir, "live-check.json"), { force: true });
   });
+
+  test("a worker burst takes the slots reserved for it at the dispatch ceiling", () => {
+    const stateDir = makeTempDir();
+    const account = {
+      name: "shared",
+      vendor: "claude",
+      configDir: join(stateDir, "shared"),
+      identity: "shared@example.invalid",
+      maxPerAccount: 4,
+      reserveForWorkers: 2,
+    };
+    const acquire = (briefId: string) =>
+      tryAcquireLease({
+        stateDir,
+        runId: "burst",
+        briefId,
+        role: "scout",
+        candidates: [account],
+        hostMaxConcurrency: 4,
+        roleMaxConcurrency: 4,
+        dispatchHeldByAccount: new Map([[account.name, 2]]),
+      });
+    const first = acquire("01-a");
+    expect(first.ok).toBe(true);
+    const second = acquire("02-b");
+    expect(second.ok).toBe(true);
+    const third = acquire("03-c");
+    expect(third.ok).toBe(false);
+    if (!third.ok) expect(third.reason).toContain("capacity");
+    if (first.ok) first.lease.release();
+    if (second.ok) second.lease.release();
+  });
 });

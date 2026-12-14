@@ -8,7 +8,12 @@ import {
 import { nativeQueueRequirements } from "../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
 import { swallow } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
-import { type Slots, slotTable } from "./accounts.ts";
+import {
+  dispatchCap,
+  type Slots,
+  slotTable,
+  workerSlotsHeld,
+} from "./accounts.ts";
 import { serves } from "./account-stages.ts";
 import { driversOf } from "./host-drivers.ts";
 import { pickupReads } from "./pickup-reads.ts";
@@ -69,11 +74,13 @@ export function pickupHeadroom(
   );
 }
 
-/** Whether an account's slots could take a pickup now: it serves the stage and has a free, unwalled slot and a positive weight. */
+/** Whether an account's slots could take a pickup now: it serves the stage and has a free, unwalled slot below its dispatch cap, worker leases read and counted, and a positive weight. */
 export function takesPickup(slot: Slots): boolean {
   return (
     serves(slot.account, "pickup") &&
-    slot.held < slot.account.maxPerAccount &&
+    slot.workerLeasesUnread === undefined &&
+    slot.held < dispatchCap(slot.account) &&
+    slot.held + workerSlotsHeld(slot) < slot.account.maxPerAccount &&
     slot.wall === null &&
     !slot.wallUnrecorded &&
     (slot.weight.configured ?? 0) > 0

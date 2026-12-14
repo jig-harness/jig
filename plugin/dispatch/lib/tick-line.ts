@@ -218,6 +218,7 @@ export function accountsOf(
     weights,
     drivers,
     machine.wallBackoffMs,
+    workerRoot,
   ).map((slots): LineAccount => {
     const account = slots.account;
     const { name, provider, outsideConsumers, reserve } = account;
@@ -236,6 +237,9 @@ export function accountsOf(
         .map(([role]) => role),
       weight: weightReport(slots, refusal),
       cap: account.maxPerAccount,
+      ...(account.reserveForWorkers === undefined
+        ? {}
+        : { reserveForWorkers: account.reserveForWorkers }),
       held: slots.held,
       ...narrowing(account),
       ...(outsideConsumers === undefined

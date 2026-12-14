@@ -812,3 +812,49 @@ localTest(
     }
   },
 );
+
+localTest("overrides reserve_for_workers in dispatch.local.yaml", () => {
+  const { file, local } = fixture();
+  writeFileSync(local, "accounts: {account-a: {reserve_for_workers: 1}}\n", {
+    mode: 0o600,
+  });
+  const read = readMachineConfig(file);
+  expect(read).toMatchObject({
+    ok: true,
+    value: { accounts: [{ reserveForWorkers: 1 }] },
+  });
+  if (!read.ok || !read.value) return;
+  expect(
+    read.value.localSources?.["accounts.account-a.reserve_for_workers"],
+  ).toBe(local);
+});
+
+localTest("refuses a local reserve_for_workers above max_per_account", () => {
+  const { file, local } = fixture("    max_per_account: 2\n");
+  writeFileSync(local, "accounts: {account-a: {reserve_for_workers: 3}}\n", {
+    mode: 0o600,
+  });
+  const read = readMachineConfig(file);
+  expect(read.ok).toBe(true);
+  if (!read.ok || !read.value) return;
+  expect(read.value.localProblem).toContain(local);
+  expect(read.value.localProblem).toContain(
+    "accounts.account-a.reserve_for_workers",
+  );
+  expect(read.value.accounts[0]?.reserveForWorkers).toBeUndefined();
+});
+
+localTest("refuses a null local reserve_for_workers", () => {
+  const { file, local } = fixture("    max_per_account: 2\n");
+  writeFileSync(local, "accounts: {account-a: {reserve_for_workers: null}}\n", {
+    mode: 0o600,
+  });
+  const read = readMachineConfig(file);
+  expect(read.ok).toBe(true);
+  if (!read.ok || !read.value) return;
+  expect(read.value.localProblem).toContain(local);
+  expect(read.value.localProblem).toContain(
+    "accounts.account-a.reserve_for_workers",
+  );
+  expect(read.value.accounts[0]?.reserveForWorkers).toBeUndefined();
+});

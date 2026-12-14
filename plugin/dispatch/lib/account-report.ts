@@ -1,11 +1,14 @@
 /** The account weights a tick reports, including reasons an effective weight is zero. */
 import {
+  dispatchCap,
   effectiveAccountWeight,
   hostCodexOptIn,
   notAdmitted,
+  reservedForWorkers,
   slotTable,
   type Slots,
   type CodexOptIn,
+  workerSlotsHeld,
 } from "./accounts.ts";
 import { passTimeoutSeconds } from "../../skills/drive-pr/scripts/lib/driver/settings.ts";
 import { driversOf, type HostDrivers } from "./host-drivers.ts";
@@ -25,21 +28,40 @@ export interface AccountWeightReport {
   stages?: ServedStage[];
   /** The pickup complexity tiers the account serves, when the machine file narrows them. */
   tiers?: Tier[];
+  /** Active worker slot leases on the account, counted against its cap; absent from a line written before worker slots were counted. */
+  workerHeld?: number;
+  /** The slots the account keeps free for `jig worker`; absent when 0. */
+  reserveForWorkers?: number;
+  /** Why the host's worker leases could not be read; the account admits no new launch until they read. */
+  workerLeasesUnread?: string;
+}
+
+/** Why a launch is admitted on `slots` with no effective weight, or `null` when it can be. */
+function weightWhy(slots: Slots, refusal: string | null): string | null {
+  if (refusal !== null) return refusal;
+  if (slots.wallUnrecorded) return "wall not recorded";
+  if (slots.wall !== null) return formatWallBlock(slots.wall);
+  if (slots.workerLeasesUnread !== undefined)
+    return `worker leases could not be read (${slots.workerLeasesUnread})`;
+  if (slots.held >= dispatchCap(slots.account)) {
+    const reserved = reservedForWorkers(slots.account);
+    return reserved === 0
+      ? "at safety ceiling"
+      : `at its dispatch ceiling (${reserved} reserved for workers)`;
+  }
+  const worker = workerSlotsHeld(slots);
+  return slots.held + worker >= slots.account.maxPerAccount
+    ? `worker leases hold ${worker} of its ${slots.account.maxPerAccount} slots`
+    : null;
 }
 
 export function weightReport(
   slots: Slots,
   refusal: string | null = null,
 ): AccountWeightReport {
-  const why =
-    refusal ??
-    (slots.wallUnrecorded
-      ? "wall not recorded"
-      : slots.wall !== null
-        ? formatWallBlock(slots.wall)
-        : slots.held >= slots.account.maxPerAccount
-          ? "at safety ceiling"
-          : null);
+  const reserved = reservedForWorkers(slots.account);
+  const worker = workerSlotsHeld(slots);
+  const why = weightWhy(slots, refusal);
   const source = slots.account.maxPerAccountSource;
   const reasons = [
     ...(why === null ? [] : [why]),
@@ -51,6 +73,11 @@ export function weightReport(
     configured: slots.weight.configured,
     effective: effectiveAccountWeight(slots, refusal),
     reason: reasons.join("; "),
+    workerHeld: worker,
+    ...(reserved === 0 ? {} : { reserveForWorkers: reserved }),
+    ...(slots.workerLeasesUnread === undefined
+      ? {}
+      : { workerLeasesUnread: slots.workerLeasesUnread }),
     ...narrowing(slots.account),
   };
 }

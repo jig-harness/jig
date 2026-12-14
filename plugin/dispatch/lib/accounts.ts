@@ -6,14 +6,24 @@
  * (pending, alive, unknown), a takeover and the record it replaces counted
  * as one while both hold, and the live drivers on the host that no such
  * record accounts for (`host-drivers.ts`): one a pickup armed, or one
- * started by hand, which bills the account all the same. A new launch needs a free slot, a positive readable
+ * started by hand, which bills the account all the same. The active worker
+ * leases under the host's `workers/leases/` are counted too, read without
+ * being reaped (`shared/worker-leases.ts`), and an account may keep slots
+ * free for them (`accounts[].reserve_for_workers`): dispatch admits a new
+ * launch only while fewer slots than `max_per_account - reserve_for_workers`
+ * are held, and never while dispatch's own count and the worker leases
+ * together reach `max_per_account`. Leases that cannot be read close the
+ * account to new launches rather than admit past its capacity. A new launch
+ * needs a free slot, a positive readable
  * weight and no wall. Equal-weight eligible accounts take turns after the
  * most recent launch in that repository and stage. Unequal weights divide
  * launches using weighted-turn.ts. Launch records carry both forms of progress
  * between ticks; pruning saves each equal-weight cursor before removing its
  * record. A takeover uses the replaced record's account and slot,
- * while its weight remains positive and readable and no wall holds. With no
- * account available the action waits, naming every account's slots and weights.
+ * while its weight remains positive and readable and no wall holds; one that
+ * needs a fresh slot waits on the dispatch ceiling and the worker leases.
+ * With no account available the action waits, naming every account's slots
+ * and weights.
  *
  * An account the machine file narrows to some stages (`accounts[].stages`,
  * `account-stages.ts`) is passed over for an action of any other stage, and
@@ -61,7 +71,8 @@
  * spend leaves room for the launch's reservation (`provider-spend.ts`),
  * checked after its wall and before its slots.
  */
-import { resolve } from "node:path";
+import { readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { AccountWeights } from "./local-weights.ts";
 import {
   launchStage,
@@ -76,7 +87,12 @@ import {
   valueAt,
 } from "../../shared/config-layers.ts";
 import { layeredConfig } from "../../shared/consumer.ts";
-import { Defect } from "../../shared/errors.ts";
+import { Defect, errnoCode, swallow } from "../../shared/errors.ts";
+import {
+  defaultWorkerStateRoot,
+  inspectWorkerLeaseFile,
+  workerLeasesDirectory,
+} from "../../shared/worker-leases.ts";
 import { run } from "../../shared/proc.ts";
 import {
   credentialVariables,
@@ -415,6 +431,67 @@ export interface Slots {
   wallUnrecorded: boolean;
   /** A pay-per-token provider account's day against its spend cap; `null` or absent for any other account. */
   spend?: SpendReading | null;
+  /** Active worker slot leases on the account, counted for admission; absent when none are active or the table read none. */
+  workerHeld?: number;
+  /** Why the host's active worker slot leases could not be read; the account admits no new launch until they read. */
+  workerLeasesUnread?: string;
+}
+
+/** The slots an account keeps free for `jig worker` (`accounts[].reserve_for_workers`). */
+export function reservedForWorkers(
+  account: Pick<MachineAccount, "reserveForWorkers">,
+): number {
+  return account.reserveForWorkers ?? 0;
+}
+
+/** The slots dispatch may fill on an account: `max_per_account` less the slots it keeps free for workers. */
+export function dispatchCap(
+  account: Pick<MachineAccount, "maxPerAccount" | "reserveForWorkers">,
+): number {
+  return Math.max(0, account.maxPerAccount - reservedForWorkers(account));
+}
+
+/** The active worker slot leases the table counted on an account. */
+export function workerSlotsHeld(slots: Pick<Slots, "workerHeld">): number {
+  return slots.workerHeld ?? 0;
+}
+
+/**
+ * Count the active worker leases in `stateDir`'s leases directory, per
+ * account, without reaping or writing anything. No directory is none; one
+ * that cannot be read, or a lease that cannot be read, is `unreadable`, and
+ * the account admits no new launch until it reads.
+ */
+function workerSlotsOn(stateDir: string): {
+  byAccount: Map<string, number>;
+  unreadable?: string;
+} {
+  const byAccount = new Map<string, number>();
+  const dir = workerLeasesDirectory(stateDir);
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return { byAccount };
+    const msg = error instanceof Error ? error.message : String(error);
+    swallow(error, "the worker leases directory could not be read");
+    return {
+      byAccount,
+      unreadable: `worker leases directory could not be read: ${msg}`,
+    };
+  }
+  for (const name of entries) {
+    if (!name.endsWith(".json")) continue;
+    const inspected = inspectWorkerLeaseFile(join(dir, name));
+    if (inspected.kind === "unreadable") {
+      swallow(new Error(inspected.reason), inspected.reason);
+      return { byAccount: new Map(), unreadable: inspected.reason };
+    }
+    if (inspected.kind === "empty" || inspected.kind === "dead") continue;
+    const account = inspected.lease.account;
+    byAccount.set(account, (byAccount.get(account) ?? 0) + 1);
+  }
+  return { byAccount };
 }
 
 /** The slots of the account a record bills; `undefined` when the machine file lists none. */
@@ -536,6 +613,14 @@ export function effectiveAccountWall(
   return latestOf(walls);
 }
 
+/**
+ * Each account's slots as a tick sees them, with the active worker leases
+ * counted beside them. `workerRoot` names the workers' state directory whose
+ * `leases/` are read: `null` reads none and an explicit path reads there.
+ * Absent, it reads the host's own only when `root` names no store either
+ * (the default dispatch store); a caller that named another store (a
+ * fixture) reads no leases unless it names their root.
+ */
 export function slotTable(
   accounts: MachineAccount[],
   records: ReadRecord[],
@@ -544,23 +629,38 @@ export function slotTable(
   weights?: AccountWeights,
   drivers: readonly HostDriver[] = [],
   wallBackoffMs = DEFAULT_WALL_BACKOFF_MS,
+  workerRoot?: string | null,
 ): Slots[] {
   const held = heldByAccount(accounts, records, drivers);
   const unrecorded = unrecordedAccounts(accounts, records, root);
-  return accounts.map((account) => ({
-    account,
-    held: held.get(account.name) ?? 0,
-    weight:
-      weights === undefined
-        ? { configured: 100, reason: "default 100; no local weights snapshot" }
-        : (weights.get(account.name) ?? {
-            configured: null,
-            reason: "account weight was not read",
-          }),
-    wall: effectiveAccountWall(account, nowMs, root, wallBackoffMs),
-    wallUnrecorded: unrecorded.has(account.name),
-    spend: spendOf(account, nowMs),
-  }));
+  const workers =
+    workerRoot === null || (workerRoot === undefined && root !== undefined)
+      ? { byAccount: new Map<string, number>() }
+      : workerSlotsOn(workerRoot ?? defaultWorkerStateRoot());
+  return accounts.map((account) => {
+    const workerHeld = workers.byAccount.get(account.name) ?? 0;
+    return {
+      account,
+      held: held.get(account.name) ?? 0,
+      weight:
+        weights === undefined
+          ? {
+              configured: 100,
+              reason: "default 100; no local weights snapshot",
+            }
+          : (weights.get(account.name) ?? {
+              configured: null,
+              reason: "account weight was not read",
+            }),
+      wall: effectiveAccountWall(account, nowMs, root, wallBackoffMs),
+      wallUnrecorded: unrecorded.has(account.name),
+      spend: spendOf(account, nowMs),
+      ...(workerHeld === 0 ? {} : { workerHeld }),
+      ...(workers.unreadable === undefined
+        ? {}
+        : { workerLeasesUnread: workers.unreadable }),
+    };
+  });
 }
 
 /**
@@ -601,7 +701,9 @@ export function effectiveAccountWeight(
     slots.wall !== null ||
     slots.wallUnrecorded ||
     capRefusal(slots.spend) !== null ||
-    slots.held >= slots.account.maxPerAccount
+    slots.workerLeasesUnread !== undefined ||
+    slots.held >= dispatchCap(slots.account) ||
+    slots.held + workerSlotsHeld(slots) >= slots.account.maxPerAccount
     ? 0
     : (slots.weight.configured ?? 0);
 }
@@ -617,7 +719,11 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
       const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
       if (refused !== null) return `${weight} (${refused})`;
       const capped = capRefusal(s.spend);
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (${formatWallBlock(s.wall)})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
+      const cap = dispatchCap(s.account);
+      const reserved = reservedForWorkers(s.account);
+      const worker = workerSlotsHeld(s);
+      const capacity = `${s.held}/${cap}${cap === s.account.maxPerAccount ? "" : ` of ${s.account.maxPerAccount}`}${reserved === 0 ? "" : ` (${reserved} reserved for workers)`}${worker === 0 ? "" : ` (${worker} held by workers)`}`;
+      return `${weight}, ${capacity}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (${formatWallBlock(s.wall)})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}${s.workerLeasesUnread === undefined ? "" : ` (worker leases unreadable: ${s.workerLeasesUnread})`}`;
     })
     .join(", ");
 }
@@ -693,10 +799,14 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (slots.wall !== null) return formatWallBlock(slots.wall);
   const capped = capRefusal(slots.spend);
   if (capped !== null) return capped;
-  return (
-    zeroCapBlock(slots) ??
-    (slots.held >= slots.account.maxPerAccount ? "full" : null)
-  );
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return zeroCap;
+  if (slots.workerLeasesUnread !== undefined)
+    return `worker leases could not be read, so no slot can be told free (${slots.workerLeasesUnread})`;
+  return slots.held >= dispatchCap(slots.account) ||
+    slots.held + workerSlotsHeld(slots) >= slots.account.maxPerAccount
+    ? "full"
+    : null;
 }
 
 /** A slot can clear this wait only if it is the reason an eligible account is closed. */
@@ -857,10 +967,20 @@ export function admitTakeover(
   // A record that no longer holds its slot gave it back: the takeover needs a free one.
   const zeroCap = zeroCapBlock(slots);
   if (zeroCap !== null) return { waits: zeroCap };
-  if (!holds(replaced.state) && slots.held >= slots.account.maxPerAccount)
-    return {
-      waits: `no free slot on ${describeSlots([slots], launch)}`,
-    };
+  // A takeover that keeps its replaced record's slot needs no free one.
+  if (!holds(replaced.state)) {
+    if (slots.workerLeasesUnread !== undefined)
+      return {
+        waits: `${slots.account.name}: worker leases could not be read, so no slot can be told free (${slots.workerLeasesUnread})`,
+      };
+    if (
+      slots.held >= dispatchCap(slots.account) ||
+      slots.held + workerSlotsHeld(slots) >= slots.account.maxPerAccount
+    )
+      return {
+        waits: `no free slot on ${describeSlots([slots], launch)}`,
+      };
+  }
   return { admitted: slots };
 }
 

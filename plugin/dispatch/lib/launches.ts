@@ -660,21 +660,32 @@ function exitOf(row: Pick<LaunchRow, "id" | "exit">): LaunchExit | null {
   return isExit(exit) ? exit : null;
 }
 
+/** Every row's recorded exit among `ids`, read in chunks so none exceeds the query's parameters. */
+export function launchExitRows(
+  db: Database,
+  ids: readonly string[],
+): Array<Pick<LaunchRow, "id" | "exit">> {
+  const rows: Array<Pick<LaunchRow, "id" | "exit">> = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    rows.push(
+      ...(db
+        .query(
+          `SELECT id, exit FROM launches WHERE exit IS NOT NULL AND id IN (${chunk.map(() => "?").join(",")})`,
+        )
+        .all(...chunk) as Array<Pick<LaunchRow, "id" | "exit">>),
+    );
+  }
+  return rows;
+}
+
 /** The ids among `ids` whose exit says the account's wall could not be recorded. */
 export function unrecordedWalls(ids: string[], root = stateRoot()): string[] {
   const db = existingStateDb(root);
   if (db === null || ids.length === 0) return [];
   const found: string[] = [];
-  for (let i = 0; i < ids.length; i += 500) {
-    const chunk = ids.slice(i, i + 500);
-    const rows = db
-      .query(
-        `SELECT id, exit FROM launches WHERE exit IS NOT NULL AND id IN (${chunk.map(() => "?").join(",")})`,
-      )
-      .all(...chunk) as Array<Pick<LaunchRow, "id" | "exit">>;
-    for (const r of rows)
-      if (exitOf(r)?.wallUnrecorded === true) found.push(r.id);
-  }
+  for (const r of launchExitRows(db, ids))
+    if (exitOf(r)?.wallUnrecorded === true) found.push(r.id);
   return found;
 }
 

@@ -304,6 +304,7 @@ const PROVIDER_KEYS = [
   "models",
   "config_dir",
   "max_per_account",
+  "reserve_for_workers",
   "stages",
   "tiers",
   "pass_timeout",

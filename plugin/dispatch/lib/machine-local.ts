@@ -39,6 +39,7 @@ type Edit = {
 const SETTINGS: Record<string, readonly string[]> = {
   accounts: [
     "max_per_account",
+    "reserve_for_workers",
     "model",
     "context_window",
     "stages",

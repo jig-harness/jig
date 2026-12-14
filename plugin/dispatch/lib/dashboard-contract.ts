@@ -270,6 +270,8 @@ export interface LineAccount {
   workerRoles?: string[];
   /** Sessions the dispatcher may hold on it at once. */
   cap: number;
+  /** The slots kept free for `jig worker` (`accounts[].reserve_for_workers`), which dispatch admits no launch into; absent when 0 or unset. */
+  reserveForWorkers?: number;
   /** Slots held: launch records holding one (a takeover and the record it replaces on the same account count once), and the live drivers no such record accounts for (`drivers`). */
   held: number;
   /** Dispatcher slots held, equal to `held` in snapshots with the worker overlay. */

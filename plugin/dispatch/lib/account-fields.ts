@@ -31,7 +31,29 @@ function passTimeout(
     : invalid(parsed.failure.reason);
 }
 
-/** An account's `max_per_account` (default `maxPerAccount`), `stages`, `tiers`, `escalate_repairs` and `pass_timeout`, the account `name` named in reasons. */
+/** An account's `reserve_for_workers`: absent, or a non-negative whole number no greater than `max`. */
+function reserveForWorkers(
+  value: unknown,
+  where: string,
+  max: number,
+): Checked<number | undefined> {
+  if (value === undefined) return ok(undefined);
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    return invalid(
+      `${where}.reserve_for_workers must be a non-negative whole number`,
+    );
+  return value > max
+    ? invalid(
+        `${where}.reserve_for_workers must not exceed max_per_account (${max})`,
+      )
+    : ok(value === 0 ? undefined : value);
+}
+
+/**
+ * An account's `max_per_account` (default `maxPerAccount`),
+ * `reserve_for_workers` (default 0), `stages`, `tiers`, `escalate_repairs`
+ * and `pass_timeout`, the account `name` named in reasons.
+ */
 export function slotsAndStages(
   value: Record<string, unknown>,
   where: string,
@@ -39,6 +61,7 @@ export function slotsAndStages(
   maxPerAccount: number,
 ): Checked<{
   maxPerAccount: number;
+  reserveForWorkers?: number;
   stages?: ServedStage[];
   tiers?: Tier[];
   escalateRepairs?: boolean;
@@ -49,6 +72,8 @@ export function slotsAndStages(
     return invalid(
       `${where}.max_per_account must be a non-negative whole number`,
     );
+  const reserve = reserveForWorkers(value.reserve_for_workers, where, slots);
+  if (!reserve.ok) return reserve;
   const served = accountStages(value.stages, `${where}.stages (${name})`);
   if (!served.ok) return served;
   const tiers = accountTiers(value.tiers, `${where}.tiers (${name})`);
@@ -62,6 +87,9 @@ export function slotsAndStages(
   if (!timeout.ok) return timeout;
   return ok({
     maxPerAccount: slots,
+    ...(reserve.value === undefined
+      ? {}
+      : { reserveForWorkers: reserve.value }),
     ...(served.value === undefined ? {} : { stages: served.value }),
     ...(tiers.value === undefined ? {} : { tiers: tiers.value }),
     ...(escalates.value === undefined
