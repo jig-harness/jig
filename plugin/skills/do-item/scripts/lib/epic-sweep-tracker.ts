@@ -65,6 +65,7 @@ function issueForReply(tracker: CommentTracker, url: URL): string | null {
 function trustedReply(comment: CommentFact): boolean {
   return (
     comment.trusted &&
+    comment.unverifiedAuthority !== true &&
     comment.author != null &&
     !comment.author.name.toLowerCase().endsWith("[bot]")
   );
@@ -252,10 +253,16 @@ function epicRef(epic: Issue): string {
 
 async function assertAuthorized(tracker: SweepTracker, key: string) {
   const { comments } = await tracker.issueComments(key);
-  if (newestEpicVerdict(comments) === "REJECT")
+  const verdict = newestEpicVerdict(comments, key);
+  if (verdict === "REJECT")
     throw new TrackerRequestError(
       "invalid",
       `${key} has a rejecting acceptance verdict`,
+    );
+  if (verdict === "invalid")
+    throw new TrackerRequestError(
+      "invalid",
+      `${key} has an invalid newest acceptance verdict`,
     );
   return comments;
 }

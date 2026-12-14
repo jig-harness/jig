@@ -18,6 +18,7 @@ import {
   GitHubApiError,
   type GitHubTransport,
 } from "../scripts/lib/tracker/github/transport.ts";
+import type { PermissionStore } from "../../../shared/permission-cache.ts";
 import type { Tracker } from "../scripts/lib/tracker/port.ts";
 
 const HOME = { owner: "acme", name: "app" };
@@ -148,6 +149,8 @@ export interface TrackerOptions {
   issue_tracker?: Record<string, unknown>;
   /** The label taxonomy's types and sizes; absent, the repository has none. */
   taxonomy?: { types: string[]; sizes: string[] | null };
+  /** Permission cache for comment write verification (defaults to `null` in tests). */
+  permissionStore?: PermissionStore | null;
 }
 
 /** The taxonomy of Jig's own repository: its types and its size group. */
@@ -204,6 +207,7 @@ export function gitHub(
         transport: transport ?? f.transport,
         facets: resolveFacets(facetInputs(config), taxonomy),
         credential: CREDENTIAL,
+        permissionStore: overlay.permissionStore ?? null,
       }),
     ),
     calls: f.calls,

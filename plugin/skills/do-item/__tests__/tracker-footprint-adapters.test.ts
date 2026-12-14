@@ -30,6 +30,17 @@ async function read(t: Tracker, key: string) {
 test("GitHub footprint port reads trusted paged comments and posts a marked comment", async () => {
   let posted = "";
   const { t, calls } = gitHub((c) => {
+    if (c.op === "TrackerCollaborator")
+      return {
+        repository: {
+          collaborators: {
+            edges:
+              c.variables.login === "writer"
+                ? [{ permission: "WRITE", node: { login: "writer" } }]
+                : [],
+          },
+        },
+      };
     if (c.op === "TrackerComments")
       return {
         repository: {
@@ -41,6 +52,7 @@ test("GitHub footprint port reads trusted paged comments and posts a marked comm
                 body: footprintBody(record),
                 createdAt: record.at,
                 authorAssociation: "MEMBER",
+                author: { login: "writer", id: "U_1" },
               },
               {
                 id: "C2",
@@ -51,6 +63,7 @@ test("GitHub footprint port reads trusted paged comments and posts a marked comm
                 }),
                 createdAt: record.at,
                 authorAssociation: "NONE",
+                author: { login: "outsider", id: "U_2" },
               },
             ]),
           },
@@ -82,7 +95,12 @@ test("Linear footprint port preserves trust and uses its governed comment mutati
                 id: "C1",
                 body: footprintBody(r),
                 createdAt: r.at,
-                user: { id: "member", name: "member", guest: false },
+                user: {
+                  id: "member",
+                  name: "member",
+                  guest: false,
+                  teams: { nodes: [{ key: "ENG" }] },
+                },
               },
               {
                 id: "C2",

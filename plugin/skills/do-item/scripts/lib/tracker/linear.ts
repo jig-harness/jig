@@ -29,17 +29,20 @@ import {
 import { linearAttachments, type LinearFiles } from "./linear-attachments.ts";
 import { cancellableRequest } from "./cancellation.ts";
 import {
+  COMMENT_SEARCH_QUERY,
   COMMENTS_QUERY,
   commentFacts,
+  foundComments,
   listedComment,
-  trustedUser,
 } from "./linear-comments.ts";
 import { batch } from "../../../../../shared/outbound/batch.ts";
 import { childrenUnless, pager } from "./graphql.ts";
 import { isStartedIssue } from "./linear-started.ts";
 import {
   assignedOperations,
+  linearTerminalAt,
   OPEN,
+  parseFactAncestors,
   parsePoolIssue,
   poolFilter,
   poolQueries,
@@ -50,7 +53,6 @@ import { parseRelation, relationOperations } from "./linear-relations.ts";
 import { namedState } from "./config-error.ts";
 import { LINEAR_CREATION_QUIET_MS } from "./assignment-window.ts";
 import {
-  type FoundComment,
   type IssueComment,
   type IssueComments,
   type IssueFact,
@@ -220,6 +222,7 @@ const FACT_FIELDS = `
   title
   createdAt
   completedAt
+  canceledAt
   description
   state { type }
   ${LABELS}
@@ -229,30 +232,11 @@ const FACT_FIELDS = `
 export function parseIssueFact(raw: unknown): IssueFact {
   if (!isRecord(raw) || typeof raw.identifier !== "string")
     throw new ShapeError("issue node: missing identifier");
-  const ancestors: IssueFact["ancestors"] = [];
-  let p: unknown = raw.parent;
-  while (p !== null && p !== undefined) {
-    // A parent that is present but unreadable fails the read: ending the walk
-    // here would return a truncated chain as complete and lose the epic.
-    if (!isRecord(p) || typeof p.identifier !== "string")
-      throw new ShapeError(
-        `issue ${raw.identifier}: an ancestor node is malformed (no identifier)`,
-      );
-    ancestors.push({
-      id: p.identifier,
-      labels: labelNames(
-        p.labels,
-        `issue ${raw.identifier} ancestor ${p.identifier}`,
-      ),
-    });
-    p = p.parent;
-  }
-  // One ancestor past PARENT_DEPTH is read only to detect a chain longer than
-  // the attribution walk can see.
-  if (ancestors.length > PARENT_DEPTH)
-    throw new ShapeError(
-      `issue ${raw.identifier}: more than ${PARENT_DEPTH} ancestors, so its epic may lie beyond the read`,
-    );
+  const ancestors = parseFactAncestors(
+    raw.identifier,
+    raw.parent,
+    PARENT_DEPTH,
+  );
   const labels = labelNames(raw.labels, `issue ${raw.identifier}`);
   if (typeof raw.createdAt !== "string" || raw.createdAt === "")
     throw new ShapeError(
@@ -277,12 +261,21 @@ export function parseIssueFact(raw: unknown): IssueFact {
     if (v !== null && v !== undefined && typeof v !== "string")
       throw new ShapeError(`issue ${raw.identifier}: ${field} is not a string`);
   }
+  const completedAt =
+    typeof raw.completedAt === "string" ? raw.completedAt : null;
+  const terminalAt = linearTerminalAt(
+    raw,
+    raw.state.type,
+    `issue ${raw.identifier}`,
+    completedAt,
+  );
   return {
     id: raw.identifier,
     title: typeof raw.title === "string" ? raw.title : "",
     labels,
     createdAt: raw.createdAt,
-    completedAt: typeof raw.completedAt === "string" ? raw.completedAt : null,
+    completedAt,
+    ...(terminalAt === null ? {} : { terminalAt }),
     stateType: raw.state.type,
     description: typeof raw.description === "string" ? raw.description : "",
     ancestors,
@@ -314,14 +307,6 @@ query TrackerActivity($filter: IssueFilter!, $after: String, $includeArchived: B
       id identifier startedAt updatedAt state { type }
       project { name } assignee { name } ${LABELS}
     }
-  }
-}`;
-
-const COMMENT_SEARCH_QUERY = `
-query TrackerCommentSearch($filter: CommentFilter!, $after: String) {
-  comments(first: 100, after: $after, filter: $filter) {
-    pageInfo { hasNextPage endCursor }
-    nodes { id body createdAt issue { identifier } user { id guest } }
   }
 }`;
 
@@ -709,6 +694,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     adapter: "linear",
     team,
     commentAuthors: true,
+    terminalTimestamps: true,
     creationQuietMs: LINEAR_CREATION_QUIET_MS,
     stateName: stateNameIn(states),
 
@@ -768,12 +754,14 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       const nodes = await pageAll(
         transport,
         COMMENTS_QUERY,
-        { id: key },
+        { id: key, team },
         (d) => record(d.issue, `issue ${key}`).comments,
         `comments of ${key}`,
         signal,
       );
-      const out: IssueComment[] = nodes.map((c, i) => listedComment(c, key, i));
+      const out: IssueComment[] = nodes.map((c, i) =>
+        listedComment(c, key, i, team),
+      );
       return out.sort((a, b) =>
         (a.createdAt ?? "").localeCompare(b.createdAt ?? ""),
       );
@@ -929,6 +917,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
         transport,
         COMMENT_SEARCH_QUERY,
         {
+          team,
           filter: {
             body: { contains: query.text },
             issue: {
@@ -941,26 +930,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
         (d) => d.comments,
         `comments containing '${query.text}'`,
       );
-      return nodes.map((n): FoundComment => {
-        // A skipped node could be the one that matters, so an unreadable one
-        // fails the read.
-        if (
-          !isRecord(n) ||
-          typeof n.body !== "string" ||
-          !isRecord(n.issue) ||
-          typeof n.issue.identifier !== "string" ||
-          typeof n.createdAt !== "string"
-        )
-          throw new ShapeError(
-            `comments containing '${query.text}': an unreadable node`,
-          );
-        return {
-          issue: n.issue.identifier,
-          body: n.body,
-          createdAt: n.createdAt,
-          trusted: trustedUser(n.user),
-        };
-      });
+      return foundComments(nodes, query.text, team);
     },
 
     async issueComments(key, signal) {
@@ -970,7 +940,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       const nodes = await pageAll(
         transport,
         COMMENTS_QUERY,
-        { id: key },
+        { id: key, team },
         (d) => {
           const issue = isRecord(d.issue) ? d.issue : null;
           if (issue === null || typeof issue.id !== "string")
@@ -981,7 +951,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
         `comments of ${key}`,
         signal,
       );
-      const comments = commentFacts(nodes, key);
+      const comments = commentFacts(nodes, key, team);
       return { uuid, comments } satisfies IssueComments;
     },
 

@@ -338,4 +338,28 @@ describe("sweep tracker integration", () => {
     await validateSweepRemainder(tracker, epic, remainder);
     expect(actions).toEqual([]);
   });
+
+  test("an invalid newest acceptance verdict blocks closure even behind an older ACCEPT", async () => {
+    const { tracker, epic, notes, actions } = fixture();
+    notes.set("#1", [
+      fact("Approved\n<!-- epic-acceptance-verdict: ACCEPT -->", {
+        createdAt: "2026-01-01T00:00:00Z",
+      }),
+      fact("Rejected\n<!-- epic-acceptance-verdict: REJECT -->", {
+        createdAt: "2026-01-02T00:00:00Z",
+        trusted: false,
+        unverifiedAuthority: true,
+      }),
+    ]);
+    await expect(
+      prepareSweepTracker(tracker, {
+        epic,
+        personTails: [],
+        ordinaryTails: ["#3"],
+        operatorSteps: [],
+        replyUrl,
+      }),
+    ).rejects.toThrow("invalid newest acceptance verdict");
+    expect(actions).toEqual([]);
+  });
 });

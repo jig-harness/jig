@@ -123,7 +123,7 @@ export function linearClaimStore(initialState: string) {
           id: `c-${n}`,
           body: String(variables.body),
           createdAt: new Date(Date.now() + n).toISOString(),
-          user: { id: ME.id, guest: false },
+          user: { id: ME.id, guest: false, teams: { nodes: [{ key: "ENG" }] } },
         });
         return { commentCreate: { success: true } };
       case "TrackerComments":

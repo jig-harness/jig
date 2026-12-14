@@ -551,7 +551,7 @@ describe("Linear adapter: fleet metrics", () => {
           body: "x",
           createdAt: "2026-09-02T00:00:00Z",
           issue: { identifier: "ENG-1" },
-          user: { id: "u1", guest: false },
+          user: { id: "u1", guest: false, teams: { nodes: [{ key: "ENG" }] } },
         },
         {
           id: "b",

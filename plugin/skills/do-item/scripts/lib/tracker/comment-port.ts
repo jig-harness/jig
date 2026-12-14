@@ -35,11 +35,19 @@ export interface CommentFact {
   body: string;
   createdAt: string;
   /**
-   * The author is a real, non-guest member of the tracker workspace. Only a
-   * trusted comment may carry a marker the metrics act on: anyone able to
-   * comment could otherwise post a marker-shaped line.
+   * The author is a verified repository writer or non-guest team/project
+   * member. Only a trusted comment may carry a marker or authorization the
+   * tooling acts on: anyone able to comment could otherwise post a
+   * marker-shaped line.
    */
   trusted: boolean;
+  /**
+   * True when the author's write permission or membership could not be
+   * verified (for example a transient permission-lookup failure or unreadable
+   * membership). When set, `trusted` is always `false`, and verdict readers
+   * treat a newest verdict comment as `invalid` rather than skipping it.
+   */
+  unverifiedAuthority?: boolean;
   /** The author's association in `IssueComment.authorAssociation`'s words, where the adapter reads it. */
   association?: string;
   /** Whether the signed-in credential wrote the comment. */
