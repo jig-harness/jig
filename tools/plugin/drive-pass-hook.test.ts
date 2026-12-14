@@ -1,9 +1,20 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { spawnSync } from "../../plugin/shared/guarded-git-spawn.ts";
+import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
+import {
+  spawnSync,
+  withoutLeakyGitEnv,
+} from "../../plugin/shared/guarded-git-spawn.ts";
 import { writeWorkingArtifact } from "./artifact.ts";
 
 let scratch: string;
@@ -71,5 +82,60 @@ test.each([false, true])(
     });
     expectSpawnExit({ ...result, exitCode: result.status }, 2);
     expect(result.stderr).toContain("refusing direct git push");
+  },
+);
+
+test.skipIf(
+  skipsOnWindows(
+    "powershell",
+    "process-boundary PATH shims use POSIX shell wrappers",
+  ),
+)(
+  "the copied plugin runs process-boundary PATH shims outside the repository",
+  () => {
+    const shimModule = join(cache, "shared", "drive-pass-shim.ts");
+    const repo = mkdtempSync(join(scratch, "copied-shim-repo-"));
+    const fakeBin = join(repo, "bin");
+    mkdirSync(fakeBin, { recursive: true });
+    writeFileSync(join(fakeBin, "gh"), "#!/bin/sh\necho reached-gh\n", "utf8");
+    chmodSync(join(fakeBin, "gh"), 0o755);
+
+    const probe = `
+import { installPassGuardShims } from ${JSON.stringify(shimModule)};
+const installed = installPassGuardShims(process.env, ${JSON.stringify(repo)});
+try {
+  const push = Bun.spawnSync(["sh", "-c", "git push origin main"], { cwd: ${JSON.stringify(repo)}, env: installed.env, stderr: "pipe" });
+  const merge = Bun.spawnSync(["sh", "-c", "gh pr merge 42"], { cwd: ${JSON.stringify(repo)}, env: installed.env, stderr: "pipe" });
+  console.log(JSON.stringify({
+    pushCode: push.exitCode,
+    pushErr: push.stderr.toString(),
+    mergeCode: merge.exitCode,
+    mergeErr: merge.stderr.toString(),
+  }));
+} finally {
+  installed.cleanup();
+}
+`;
+    const res = spawnSync(process.execPath, ["-e", probe], {
+      cwd: repo,
+      env: {
+        ...withoutLeakyGitEnv(process.env),
+        PATH: `${fakeBin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        JIG_DRIVE_PASS_GUARD: "1",
+      },
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    expectSpawnExit({ ...res, exitCode: res.status }, 0, "copied shim probe");
+    const out = JSON.parse(res.stdout) as {
+      pushCode: number;
+      pushErr: string;
+      mergeCode: number;
+      mergeErr: string;
+    };
+    expect(out.pushCode).toBe(2);
+    expect(out.pushErr).toContain("refusing direct git push");
+    expect(out.mergeCode).toBe(2);
+    expect(out.mergeErr).toContain("refusing direct forge merge");
   },
 );

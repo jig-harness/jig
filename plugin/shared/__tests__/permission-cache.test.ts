@@ -56,11 +56,11 @@ afterEach(() => {
 });
 
 describe("an app's bot login", () => {
-  test("is no writer and is never looked up", async () => {
+  test("has an unreadable permission and is never looked up", async () => {
     const reader = counted(() => "write");
     const trusted = trustWith(reader, memoryStore());
-    expect(await trusted("dependabot[bot]", "NONE")).toBe(false);
-    expect(await trusted("Review-App[BOT]", "MEMBER")).toBe(false);
+    expect(await trusted("dependabot[bot]", "NONE")).toBeNull();
+    expect(await trusted("Review-App[BOT]", "MEMBER")).toBeNull();
     expect(reader.asked).toEqual([]);
   });
 
@@ -76,7 +76,7 @@ describe("an app's bot login", () => {
       await readGitHubRepositoryPermission("example/repo", "some-app[bot]", {
         env: { PATH: "" },
       }),
-    ).toBe("none");
+    ).toBeNull();
   });
 });
 

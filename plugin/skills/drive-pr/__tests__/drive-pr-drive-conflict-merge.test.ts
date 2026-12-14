@@ -83,9 +83,13 @@ function pass(then: string, exit = 0): string[] {
   ];
 }
 
-/** What a pass does when it resolves the conflict and is refused the commit. */
-const STAGES_THE_MERGE =
-  "git merge other >/dev/null 2>&1; echo resolved > f.txt; git add f.txt";
+/**
+ * What a pass does when it resolves the conflict and is refused the commit.
+ * Uses the host git binary directly to simulate an open merge left behind by
+ * `start-merge.ts` without tripping the drive pass's `PATH` command shim.
+ */
+const REAL_GIT = Bun.which("git") ?? "git";
+const STAGES_THE_MERGE = `'${REAL_GIT}' merge other >/dev/null 2>&1; echo resolved > f.txt; git add f.txt`;
 
 const drive = (dir: string, agent: string[], rounds = "1") =>
   runDrive(CONFLICTING, ["--no-head-sync", "--", ...agent], dir, {

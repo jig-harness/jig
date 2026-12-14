@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { PULL_DOCUMENT_JQ } from "./drive-pr-pull-document.ts";
+import { QUERY_FIXTURE_CASE } from "./drive-pr-query-fixture.ts";
 import { RUN_FORGE_FIXTURE } from "./drive-pr-run-forge.ts";
 
 const SCRIPTS = join(import.meta.dir, "..", "scripts");
@@ -896,14 +897,7 @@ if [ -f "$F/sweep-thread-listing-fails-once" ]; then
   fi
 fi
 
-case "$query" in
-  *'number title state additions deletions changedFiles'*)
-    emit "$F/metrics-meta.json"; exit 0 ;;
-  *'commits(first:100'*)
-    emit "$F/metrics-commits.json"; exit 0 ;;
-  *'reviews(first:100'*)
-    emit "$F/metrics-reviews.json"; exit 0 ;;
-esac
+${QUERY_FIXTURE_CASE}
 
 for a in "$@"; do
   case "$a" in

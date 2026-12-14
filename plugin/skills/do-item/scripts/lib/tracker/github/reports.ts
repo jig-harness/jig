@@ -48,7 +48,7 @@ import {
   wholeLabels,
 } from "./read.ts";
 import { GitHubApiError } from "./transport.ts";
-import type { CommentNode } from "./tracker.ts";
+import type { CommentNode, ReadCommentsOptions } from "./comments.ts";
 import { isoFromMs } from "../../../../../../shared/time.ts";
 
 type ReportOps = Pick<
@@ -77,6 +77,7 @@ export interface Readers {
   comments(
     key: string,
     signal?: AbortSignal,
+    options?: ReadCommentsOptions,
   ): Promise<{ id: string; comments: CommentNode[] }>;
   children(
     key: string,
@@ -149,13 +150,16 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
         `issue ${issue.key}: more than ${PARENT_DEPTH} ancestors, so its epic may lie beyond the read`,
       );
     const labels = wholeLabels(issue);
+    const state = model.stateOf({ ...issue, labels });
+    const term = CLOSED_STATES.has(state) ? issue.closedAt : null;
     return {
       id: issue.key,
       title: issue.title,
       labels: model.visibleLabels(labels),
       createdAt: issue.createdAt,
       completedAt: completedAt(issue, model),
-      stateType: STATE_TYPES[model.stateOf({ ...issue, labels })],
+      ...(term === null ? {} : { terminalAt: term }),
+      stateType: STATE_TYPES[state],
       description: issue.body,
       nativeType: typedEpics
         ? nativeTypeOf(raw.issueType, `issue ${issue.key}`)
@@ -172,6 +176,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
   ): Promise<CorePoolIssue> {
     const labels = wholeLabels(issue);
     const state = model.stateOf({ ...issue, labels });
+    const term = CLOSED_STATES.has(state) ? issue.closedAt : null;
     const kids = onePage(raw.subIssues, `issue ${issue.key}.subIssues`);
     const assigneeCount = record(raw.assignees, "issue assignees").totalCount;
     return {
@@ -182,6 +187,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       hiddenLabels: labels.filter(model.isReserved),
       createdAt: issue.createdAt,
       updatedAt: issue.updatedAt,
+      ...(term === null ? {} : { terminalAt: term }),
       // The state's id is its canonical key: GitHub has no state objects,
       // and a claim re-check compares ids.
       state: {
@@ -502,14 +508,14 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       const issues = await labelled(query.issueLabel, {
         since: isoFromMs(query.createdIn.sinceMs),
       });
+      const matches = (c: CommentNode) =>
+        c.body.includes(query.text) && inWindow(c.createdAt, query.createdIn);
       const out: FoundComment[] = [];
       for (const { issue } of issues)
-        for (const c of (await readers.comments(issue.key)).comments)
-          if (
-            c.body.includes(query.text) &&
-            inWindow(c.createdAt, query.createdIn)
-          )
-            out.push({ issue: issue.key, ...c });
+        for (const c of (
+          await readers.comments(issue.key, undefined, { verify: matches })
+        ).comments)
+          if (matches(c)) out.push({ issue: issue.key, ...c });
       return out;
     },
 
@@ -519,7 +525,9 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
           "invalid",
           `not an issue key of ${home.owner}/${home.name}: ${key}`,
         );
-      const { id, comments } = await readers.comments(key, signal);
+      const { id, comments } = await readers.comments(key, signal, {
+        verify: () => true,
+      });
       return {
         uuid: id,
         comments: comments.map((c): CommentFact => ({ ...c })),

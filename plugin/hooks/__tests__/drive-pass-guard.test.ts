@@ -3,6 +3,7 @@ import {
   commandFromPayload,
   PASS_GUARD_ENV,
   refusalFor,
+  refusalForArgv,
   refusalFromPayload,
 } from "../../shared/drive-pass-guard.ts";
 import { PASS_GUARD_ENV as HOOK_PASS_GUARD_ENV } from "../turn-budget-guard.ts";
@@ -526,4 +527,144 @@ test("direct review-thread resolution stays allowed outside a drive pass and is 
 
 test("the flag is the one the turn-budget guard reads", () => {
   expect(PASS_GUARD_ENV).toBe(HOOK_PASS_GUARD_ENV);
+});
+
+test.each([
+  ["null", null],
+  ["array", []],
+  ["string", "git status"],
+  ["number", 42],
+  ["boolean", true],
+])(
+  "a non-object JSON hook payload is refused inside a drive pass (%s)",
+  (_label, payload) => {
+    expect(refusalFromPayload(payload, pass)).toContain(
+      "refusing an unreadable hook payload",
+    );
+    expect(refusalFromPayload(payload, {})).toBeNull();
+  },
+);
+
+test("refusalForArgv enforces the same git and forge rules on direct invocations", () => {
+  expect(refusalForArgv(["git", "push", "origin", "HEAD"], pass)).toContain(
+    "refusing direct git push",
+  );
+  expect(
+    refusalForArgv(["git", "-C", "/tmp/tree", "push", "origin", "HEAD"], pass),
+  ).toContain("refusing direct git push");
+  expect(refusalForArgv(["git", "merge", "main"], pass)).toContain(
+    "refusing direct git merge",
+  );
+  expect(refusalForArgv(["git", "merge", "--abort"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "merge", "--quit"], pass)).toBeNull();
+  expect(refusalForArgv(["gh", "pr", "merge", "42"], pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(refusalForArgv(["glab", "mr", "merge", "42"], pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(refusalForArgv(["hub", "pr", "merge", "42"], pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(
+    refusalForArgv(
+      ["gh", "api", "repos/example/project/pulls/42/merge", "-X", "PUT"],
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(["gh", "api", "repos/example/project/pulls/42/merge"], pass),
+  ).toBeNull();
+  expect(
+    refusalForArgv(
+      [
+        "gh",
+        "api",
+        "graphql",
+        "-f",
+        'query=mutation { mergePullRequest(input:{pullRequestId:"x"}) { pullRequest { merged } } }',
+      ],
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(["gh", "api", "graphql", "--input", "/tmp/q.json"], pass),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(
+      ["gh", "api", "graphql", "-f", "query=query { viewer { login } }"],
+      pass,
+    ),
+  ).toBeNull();
+  expect(refusalForArgv(["git", "push", "origin", "HEAD"], {})).toBeNull();
+});
+
+test("refusalForArgv refuses git pull, inline git aliases, and hub's git-forwarded subcommands", () => {
+  expect(refusalForArgv(["git", "pull"], pass)).toContain(
+    "refusing direct git pull",
+  );
+  expect(
+    refusalForArgv(["git", "-C", "/tmp/tree", "pull", "origin", "main"], pass),
+  ).toContain("refusing direct git pull");
+  expect(refusalForArgv(["git", "pull", "--rebase"], pass)).toContain(
+    "refusing direct git pull",
+  );
+  expect(refusalForArgv(["git", "-c", "alias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["git", "config", "alias.m", "merge"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(
+    refusalForArgv(["git", "--config-env", "alias.p=ENV", "p"], pass),
+  ).toContain("refusing a git alias.* configuration");
+  // Attached spellings of the same configuration options, as git accepts both:
+  // the alias definition never appears as a standalone `alias.*` argument.
+  expect(refusalForArgv(["git", "-calias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(
+    refusalForArgv(["git", "--config-env=alias.p=ENV", "p"], pass),
+  ).toContain("refusing a git alias.* configuration");
+  expect(refusalForArgv(["hub", "-calias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  // Git folds the case of configuration section and variable names, so
+  // `Alias.P` is the same key as `alias.p`: every casing is refused.
+  expect(refusalForArgv(["git", "-c", "Alias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["git", "-c", "ALIAS.P=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["git", "-cAlias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(
+    refusalForArgv(["git", "--config-env=Alias.p=V", "p"], pass),
+  ).toContain("refusing a git alias.* configuration");
+  expect(refusalForArgv(["git", "config", "Alias.p", "push"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["hub", "-cAlias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  // `hub` forwards unknown subcommands to git, so the git rules apply to it.
+  expect(refusalForArgv(["hub", "push", "origin", "HEAD"], pass)).toContain(
+    "refusing direct git push",
+  );
+  expect(refusalForArgv(["hub", "merge", "main"], pass)).toContain(
+    "refusing direct git merge",
+  );
+  expect(refusalForArgv(["hub", "pull", "origin", "main"], pass)).toContain(
+    "refusing direct git pull",
+  );
+  expect(refusalForArgv(["hub", "-C", "/tmp/tree", "push"], pass)).toContain(
+    "refusing direct git push",
+  );
+  // The escape hatch and safe calls are unchanged.
+  expect(refusalForArgv(["git", "merge", "--abort"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "status"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "config", "user.name"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "pull"], {})).toBeNull();
 });

@@ -434,6 +434,7 @@ export function jiraTracker(client: Client): Tracker {
     instance: client.site,
     readinessKey: JSON.stringify(settings.linkTypes),
     commentAuthors: true,
+    terminalTimestamps: true,
     stateName: model.stateName,
     stateMaps: model.stateMaps,
 

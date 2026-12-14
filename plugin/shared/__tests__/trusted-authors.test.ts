@@ -63,6 +63,24 @@ describe("GitHub repository author trust", () => {
     expect(isTrustedAuthor("viewer", "NONE", "viewer")).toBe(true);
   });
 
+  test("an app bot's permission cannot be read, whoever reads it", async () => {
+    let calls = 0;
+    const trusted = repositoryAuthorTrust("example/repo", {
+      readPermission: async () => {
+        calls++;
+        return "write";
+      },
+    });
+    // The collaborators endpoint refuses every app bot login, so the answer is
+    // unreadable rather than the verified non-writer another credential's
+    // read-back of the same comment would otherwise become.
+    expect(await trusted("jig[bot]", "NONE", "someone")).toBe(null);
+    expect(calls).toBe(0);
+    // The adapter's own read of its app bot write is no lookup either.
+    expect(await trusted("jig[bot]", "NONE", "jig[bot]")).toBe(true);
+    expect(calls).toBe(0);
+  });
+
   test("an association without permission evidence fails closed", () => {
     expect(isTrustedAuthor("writer", "OWNER", null)).toBe(false);
     expect(isTrustedAuthor("writer", "OWNER", null, true)).toBe(true);

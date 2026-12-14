@@ -417,19 +417,53 @@ when no drive will run again.
 
 The pass's pre-tool hook check (the
 [drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard))
-refuses direct Git pushes and merge commands. It
-also refuses a shell script it cannot read before the script runs: one built
-by an expansion of the outer shell, or read from a pipe or a file on standard
-input. A `gh api graphql` call is refused in the same way when its query is
-built by an expansion or read from a file; its variables may be expanded. A `gh api` write is
-refused when an expansion builds any part of its endpoint path, since the value
-can name another target; its query string and field values may be expanded.
-The guarded push updates the pull request's head branch after checking its
-target and the push hold. The drive can still synchronize the local branch
-with its base and clean up an interrupted merge. Commands from a person's
-own session are outside the pass guard. Claude Code uses the plugin hook.
-Codex loads the registered hook according to its
-[hook trust settings](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass).
+refuses direct Git pushes, direct Git merges (other
+than `--abort` and `--quit`), merge commands, and non-object JSON hook
+payloads. It also refuses a shell script built by an expansion of the outer
+shell or read from a pipe or a file on standard input; a script-file operand
+(such as `bash <script file>`) is outside the hook's static check. A
+`gh api graphql` call is refused in the same way when its query is built by
+an expansion or read from a file; its variables may be expanded. A `gh api`
+write is refused when an expansion builds any part of its endpoint path,
+since the value can name another target; its query string and field values
+may be expanded.
+
+On POSIX hosts, the driver also prepends a per-pass `PATH` shim directory
+for `git`, `gh`, `glab` and `hub` around every spawned pass. Those shims
+enforce the same Git and forge refusal rules — direct pushes, direct
+merges (other than `--abort` and `--quit`), `git pull` (it fetches and
+merges), inline `alias.*` definitions in both their detached and attached
+spellings and in every casing git accepts for the section name, and
+`hub`'s git-forwarded push, merge and pull — for OpenCode
+passes, custom pass commands, Codex passes whose hook is not loaded, and
+commands invoked from script files inside a pass, while still allowing
+test operations in positively identified scratch repositories, those
+rooted in the OS temp directory. A push destination the parser cannot
+read — including a long option spelled as one of git's unambiguous
+abbreviations, such as `--rep=` for `--repo=` — refuses the push rather
+than validating remotes the invocation may override. A guarded POSIX pass
+whose shims cannot
+be installed is never spawned: the driver refuses the spawn with the
+reason instead of running the pass with the boundary silently disarmed.
+The guarded push updates the pull request's head branch after
+checking its target and the push hold, and the local base merge
+(`base-sync.ts` through `start-merge.ts`) still runs its own authorized
+`git merge` — inside a pass, for the driven pull request's forge-verified
+base only: the pull request the pass drives, its worktree, the
+repository's configured remote, and the base branch whose head commit the
+fetched remote ref carries, and it demands the same verification while a
+pass-guard shim directory is active even without the guard marker; the
+merge invokes the real binary by absolute path so the
+children it launches keep the shimmed `PATH`. Commands from a person's
+own session are outside both layers.
+Claude Code uses the plugin hook; Codex loads the registered hook according
+to its [hook trust settings](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass).
+Same-user bypasses outside `PATH` (absolute executable paths, modifying
+`PATH`, direct HTTP/Git clients using the account's credential), command
+aliases pre-arranged in gitconfig files or forge CLI configuration, and
+native Windows passes outside the Claude Code and Codex pre-tool hook are
+recorded as accepted risks in the
+[mechanism map](../../MECHANISMS.md#where-the-boundary-rests-on-instructions).
 
 `guarded-push.ts` refuses to push while an orchestrator has sent the PR a
 `hold-push` directive (`bun "<skill-dir>/scripts/mailbox.ts" send`). A hold sent while the push's own
