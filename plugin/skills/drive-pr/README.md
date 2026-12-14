@@ -415,7 +415,9 @@ when no drive will run again.
 
 ### Push hold
 
-The pass's pre-tool hook refuses direct Git pushes, direct Git merges (other
+The pass's pre-tool hook check (the
+[drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard))
+refuses direct Git pushes, direct Git merges (other
 than `--abort` and `--quit`), merge commands, and non-object JSON hook
 payloads. It also refuses a shell script built by an expansion of the outer
 shell or read from a pipe or a file on standard input; a script-file operand

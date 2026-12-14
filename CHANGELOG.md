@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.420.2] - 2026-12-14
+
+### Changed
+
+- Updated the [glossary](GLOSSARY.md) to define the *drive pass guard* and
+  align *pass trust boundary* with the accepted shared-login risks for trusted
+  comments and `Ratchet-Loosen` trailers, and linked the first mention of the
+  drive pass guard in the [drive-pr README](plugin/skills/drive-pr/README.md)
+  and [mechanism map](plugin/MECHANISMS.md). **Consumer action:** none.
+
+### Fixed
+
+- Removed the duplicate stale entry for the site's sync record in the
+  [mechanism map](plugin/MECHANISMS.md). **Consumer action:** none.
+
 ## [0.420.1] - 2026-12-14
 
 ### Fixed
@@ -15178,7 +15193,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.420.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.420.2...HEAD
+[0.420.2]: https://github.com/jig-harness/jig/compare/v0.420.1...v0.420.2
 [0.420.1]: https://github.com/jig-harness/jig/compare/v0.420.0...v0.420.1
 [0.420.0]: https://github.com/jig-harness/jig/compare/v0.419.1...v0.420.0
 [0.419.1]: https://github.com/jig-harness/jig/compare/v0.419.0...v0.419.1

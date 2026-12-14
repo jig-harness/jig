@@ -24,9 +24,8 @@ watching, a [drive pass](plugin/MECHANISMS.md#the-two-kinds-of-part),
 usually uses the login of the person who started the drive. The shared
 login leaves two accepted risks. A script can trust a comment from the
 agent as if the person wrote it, and an agent's commit can loosen a check.
-This work addresses pushes and merges, unanswered review threads, and
-changes to the installed software and site sync record that Jig relies
-on. The
+The open work covers direct pushes and merges outside the pre-tool hook
+and resolving review threads outside the reply check. The
 [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
 records which safeguards enforce those limits and which risks are accepted.
 

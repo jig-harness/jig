@@ -1769,12 +1769,31 @@ make, use the entry's term instead.
 - **Attested class** — a *decision class* whose answers count only with
   proof that a person, not a pass posting under their login, gave them
   ([design](design/structured-answers.md#who-may-answer)).
-- **Pass trust boundary** — the planned mechanisms that tell a comment an
-  agent's pass posts under a person's login from the person's own, so an
-  answer or an act can count as the person's on proof rather than on the
-  login alone. Until it lands, an act from the dashboard's page is trusted
-  as `jig send` from the person's terminal is
+- **Pass trust boundary** — the mechanisms that hold an unattended drive pass
+  to its limits rather than relying on its instructions alone: refusing direct
+  pushes and merges (the *drive pass guard* and remaining runtimes outside the
+  hook), checking review-thread resolution, verifying launch records and the
+  installed plugin copy, and validating the site's sync record — each with the
+  residual bypass the
+  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
+  records, whether as open work or an accepted risk. It distinguishes those
+  mechanism-backed boundaries from the two accepted shared-login risks no
+  mechanism narrows: a pass's shared login does not establish that a trusted
+  comment (such as a park answer, drive ledger entry, takeover claim, or
+  follow-up marker) or a `Ratchet-Loosen` trailer came from a person. Without
+  a separate pass identity, an act from the dashboard's page is trusted as
+  `jig send` from the person's terminal is
   ([plan item 40](design/plan.md#40-the-pass-trust-boundary-as-mechanisms)).
+- <a id="drive-pass-guard"></a>**Drive pass guard** — the pre-tool
+  *agent-runtime hook* check that the driver's pass marker switches on for an
+  unattended drive pass to refuse direct Git pushes, Git merges, and forge
+  pull-request merges (and expanded or piped invocations it cannot inspect),
+  so pushes go through `guarded-push.ts` and merges stay with a person.
+  Commands from a person's own session are outside the guard; it covers Claude
+  Code and Codex (when the registered hook is trusted), while runtimes without
+  the hook rely on instructions
+  ([drive-pr](plugin/skills/drive-pr/README.md#push-hold),
+  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
 - **Autonomy level** — how far an agent may decide without asking a person:
   `attended`, the default, `unattended`, or `wide`, which also takes
   *provisional decisions*. A repository sets it and caps it with its
