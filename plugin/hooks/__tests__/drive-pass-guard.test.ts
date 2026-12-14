@@ -490,6 +490,7 @@ test.each([
   "gh api graphql -iF query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
   "gh api --hostname ghe.example.com graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
   'eval \'gh api graphql -f query="mutation { resolveReviewThread(input:{threadId:\\"t\\"}){ thread{ isResolved } } }"\'',
+  'gh api graphql -f query=\'# """\nmutation { resolveReviewThread(input:{threadId:"t"}){ thread{ isResolved } } }\n# """\'',
   "gh api graphql -f 'query=mutation{a:resolveReviewThread(input:{threadId:\"t\"}){thread{isResolved}}}'",
   'sh -c \'gh api graphql -f query="mutation { resolveReviewThread(input:{threadId:\\"t\\"}){ thread{ isResolved } } }"\'',
   "env gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",

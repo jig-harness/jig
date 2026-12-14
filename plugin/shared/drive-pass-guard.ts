@@ -556,10 +556,12 @@ function graphqlRefusal(args: string[]): string | null {
  * `gh api graphql` subprocess once the reply check passes.
  */
 function stripGraphqlLiterals(query: string): string {
-  return query
-    .replace(/"""[\s\S]*?"""/g, " ")
-    .replace(/"(?:\\.|[^"\\\n])*"/g, " ")
-    .replace(/#[^\n]*/g, " ");
+  // One pass in source order, so a quote inside a comment (or a comment
+  // marker inside a string) cannot hide executable text.
+  return query.replace(
+    /"""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\n])*"|#[^\n]*/g,
+    " ",
+  );
 }
 
 function threadResolutionRefusal(name: string, args: string[]): string | null {
