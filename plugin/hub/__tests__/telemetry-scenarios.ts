@@ -28,6 +28,7 @@ import {
 import { observedHostRoutes } from "../core/host-observed.ts";
 import type { Authorized } from "../core/host-operations.ts";
 import { approveJoin, openJoin, redeemJoin } from "../core/host-operations.ts";
+import { beginQuarantine, QUARANTINE_MS } from "../core/claims.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { DRIVE_POLLS_KIND } from "../core/host-wire.ts";
 import type { ObservabilityPort } from "../core/observability.ts";
@@ -311,9 +312,55 @@ export async function intakeAndFeed(
       credential,
     );
     await host("hello", {}, "x".repeat(43));
+    await claimCalls(ports, host, credential, secret);
   } finally {
     harness.close();
   }
+}
+
+/**
+ * The claim calls after a quarantine: a refused grant, a hello that
+ * declares a slot and replays a claim no forge claim backs, a grant, its
+ * renewal and its end. The launch metadata and the end hold `secret`,
+ * which no emission carries.
+ */
+async function claimCalls(
+  ports: FakePorts,
+  host: (
+    path: string,
+    body: unknown,
+    bearer: string,
+  ) => Promise<Outcome<HubResponse>>,
+  credential: string,
+  secret: string,
+): Promise<void> {
+  await unit(ports, "hub:quarantine", (context) =>
+    beginQuarantine(ports, context, ports.clock.now()),
+  );
+  const claim = { repository: REPOSITORY, stage: "drive", pr: 8 };
+  await host("claim", { ...claim, claim: { note: secret } }, credential);
+  ports.advance(QUARANTINE_MS);
+  await host(
+    "hello",
+    {
+      version: "0.1.0",
+      releaseAt: ports.clock.now(),
+      incarnation: "one",
+      capabilities: [],
+      repositories: [REPOSITORY],
+      queues: [],
+      slots: 1,
+      claims: [{ ...claim, pr: 7, attempt: 1 }],
+    },
+    credential,
+  );
+  await host("claim", { ...claim, claim: { note: secret } }, credential);
+  await host("renew", { leases: [{ ...claim, attempt: 1 }] }, credential);
+  await host(
+    "end",
+    { ...claim, attempt: 1, end: { state: "died", reason: secret } },
+    credential,
+  );
 }
 
 const draftPull = (

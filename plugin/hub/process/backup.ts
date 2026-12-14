@@ -11,12 +11,15 @@ export const DATABASE_FILE = "hub.sqlite";
 const BACKUP_FILE = "enrollment-backup.sqlite";
 
 // These are the nonrebuildable tables. A restored hub requests backfill since
-// its checkpoint table is empty.
+// its checkpoint table is empty. The claims it granted are kept, but not its
+// quarantine: a restored copy's claims may predate grants made since, so it
+// enters the quarantine again when it starts.
 const BACKED_UP = [
   "hub_identity",
   "hub_enrollments",
   "hub_enrollment_audit",
   "hub_viewer_grants",
+  "hub_claims",
 ];
 
 export function backupEnrollment(sqlite: HubSqlite): Outcome<string> {

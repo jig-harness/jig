@@ -3289,6 +3289,24 @@ make, use the entry's term instead.
   cursor that expired, or a subscription the cursor did not cover yet. The
   subscriber treats each target named as moved in every kind once and reads
   it, then carries on from the fresh cursor.
+- <a id="hub-claim"></a>**Hub claim** — what a *hub* grants one enrolled
+  host before it launches a stage (a pull request's drive or follow-up, a
+  tracker item's pickup) of one target, in front of the forge's and the
+  tracker's own claims, which stay the fence: numbered by attempt, held
+  under a *lease* that lasts 5 minutes and that the host renews about once
+  a minute, and given to another host only once a *drain margin* after
+  the lease passed. A host is granted at most the free slots its latest
+  `hello` declared. See [plugin/hub/README.md](plugin/hub/README.md#claims-and-leases).
+- <a id="drain-margin"></a>**Drain margin** — the 60 seconds after a *hub
+  claim*'s lease passes during which its target stays the host's, so a host
+  that stopped renewing stops acting before another host starts: the
+  target lapses 6 minutes after the last renewal.
+- <a id="claim-quarantine"></a>**Claim quarantine** — the 6 minutes (a lease
+  and its *drain margin*) after a *hub* starts on a new database or a
+  restored backup, whose record of the claims it granted is missing or may
+  predate grants made since, during which it grants no new *hub claim*;
+  hosts replay the claims they hold in that time, and every other call
+  keeps working.
 - <a id="watch-credential"></a>**Watch credential** — a separate secret a
   drive pass uses to wait for updates on the hub's *change feed* for work
   within the host's approved scope, and to read its own pull request from

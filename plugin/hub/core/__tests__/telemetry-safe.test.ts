@@ -76,3 +76,18 @@ test("a label that names a secret is dropped", () => {
     source: "github",
   });
 });
+
+test("the claim signals' fields and labels pass unchanged, and a claim's launch metadata or end under a text name is dropped", () => {
+  const quarantine = { database: "restored", until: 1_800_000_360_000 };
+  expect(safeFields(quarantine, "export")).toEqual(quarantine);
+  const grant = { stage: "pickup", outcome: "slots-full" };
+  expect(safeLabels(grant)).toEqual(grant);
+  expect(
+    safeLabels({
+      stage: "drive",
+      outcome: "restored",
+      payload: '{"note":"a comment"}',
+      body: "x",
+    }),
+  ).toEqual({ stage: "drive", outcome: "restored" });
+});
