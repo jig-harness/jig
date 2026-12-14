@@ -442,6 +442,37 @@ describe("hub change-feed probe timing and fallback", () => {
     expect(other.wakes).toEqual([]);
   });
 
+  it("holds the page when the Linear register dropped an entry, so a queue's checkout is not skipped", async () => {
+    // A register that reads with an unreadable entry leaves the queue-to-
+    // checkout mapping incomplete: the dropped entry's checkout may be the one
+    // the queue names, so the page is held and the next probe reads it again.
+    const dropped = "a1b2c3d4e5f60718.json";
+    const h = harness({ serveDefaults: { "linear:eng": API } });
+    h.hub.read = async (_cursor, holdMs) => {
+      h.clock.at += holdMs;
+      return ok({
+        cursor: `c-${h.seen.length}`,
+        changes: [{ queue: "ENG", kinds: ["linear"] }],
+      });
+    };
+    h.hubDeps.linearScopes = () =>
+      ok({ v: 1, repositories: {}, dropped: [dropped] });
+
+    const held = await h.run();
+    expect(held.code).toBe(3);
+    expect(held.report?.unkept).toContain(dropped);
+    h.clock.at += 90_000;
+    expect((await h.run()).code).toBe(3);
+
+    // A register that reads whole acknowledges the page, so the next probe
+    // moves on from it.
+    h.hubDeps.linearScopes = () => ok({ v: 1, repositories: {}, dropped: [] });
+    h.clock.at += 90_000;
+    expect((await h.run()).code).toBe(0);
+    expect((await h.run()).code).toBe(0);
+    expect(h.seen.map(([cursor]) => cursor)).toEqual([null, null, null, "c-3"]);
+  });
+
   it("reads a Jira job with the hosts' divided share, which no feed answer covers", async () => {
     const fingerprint = `jira-share-${randomUUID()}`;
     const root = stateRoot();

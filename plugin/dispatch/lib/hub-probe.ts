@@ -305,7 +305,11 @@ function addQueuePaths(
     queues.has(scope.team.toLowerCase()),
   ))
     for (const path of scope.paths) matches.add(path);
-  return undefined;
+  // A register that reads but dropped entries is an incomplete mapping:
+  // the checkout a dropped entry reads may be the one the queue names.
+  return register.value.dropped.length === 0
+    ? undefined
+    : `the Linear scope entries ${register.value.dropped.join(", ")} could not be read, so a queue's checkout could not be matched and the hub cursor was held for the next probe`;
 }
 
 /**

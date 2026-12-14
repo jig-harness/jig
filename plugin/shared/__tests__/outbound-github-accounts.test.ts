@@ -512,6 +512,58 @@ describe("the repository a run addresses", () => {
     });
   });
 
+  it("never reads an enclosing repository in place of the configured checkout", () => {
+    // A configured checkout that lost its `.git` while its directory remains
+    // inside another checkout is a read that could not be made: git's own
+    // discovery finds the enclosing repository, whose `gh-resolved` remote
+    // would pass for the missing checkout's and hide its own missed wake.
+    const outer = repository("git@github.com:Example-Org/One.git");
+    const inner = join(outer, "nested");
+    mkdirSync(inner);
+    expect(originRepoOutcome(inner)).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+  });
+
+  it("reads the configuration a linked worktree adds to the checkout's own", () => {
+    // `extensions.worktreeConfig` keeps `gh-resolved` in the worktree's own
+    // file, which `gh` reads for the repository: a read of the checkout's
+    // local configuration alone would select the fork instead.
+    const fork = repository("git@github.com:me/one.git");
+    for (const argv of [
+      ["git", "-C", fork, "config", "extensions.worktreeConfig", "true"],
+      [
+        "git",
+        "-C",
+        fork,
+        "remote",
+        "add",
+        "upstream",
+        "git@github.com:Example-Org/One.git",
+      ],
+      [
+        "git",
+        "-C",
+        fork,
+        "config",
+        "--worktree",
+        "remote.upstream.gh-resolved",
+        "base",
+      ],
+    ])
+      expectSpawnExit(
+        Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" }),
+        0,
+        argv.join(" "),
+      );
+    expect(originRepo(fork)).toBe("example-org/one");
+    expect(originRepoOutcome(fork)).toMatchObject({
+      ok: true,
+      value: "example-org/one",
+    });
+  });
+
   it("follows the default repository gh chose over origin", () => {
     const fork = repository("git@github.com:me/one.git");
     for (const argv of [
