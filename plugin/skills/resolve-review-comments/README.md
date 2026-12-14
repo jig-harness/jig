@@ -32,7 +32,11 @@ transparent bot confirmations and acknowledgements after that reply do not
 require another answer; a standalone install treats every later reviewer post
 as substantive. `resolve-thread.ts` refuses with exit `6`
 (`REPLY_REQUIRED`) when that reply is missing, and exit `1` when its evidence
-cannot be read. A direct forge mutation remains outside this script's guard.
+cannot be read. In an unattended drive pass, the
+[drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard)
+also refuses direct `gh api graphql` `resolveReviewThread` calls on Claude
+Code and trusted Codex; direct mutations outside the hook remain an accepted
+risk ([mechanism map](../../MECHANISMS.md#where-the-boundary-rests-on-instructions)).
 
 With a configured reviewer, the review loop waits for its successful check
 and reviewed-commit marker on the current head before reporting convergence.

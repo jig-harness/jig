@@ -1091,14 +1091,30 @@ stops a model. A team that runs passes unattended should know which:
   session it cannot tell their yes from the model's: that the operator
   sends only on the person's instruction, after showing the dry run, is a
   rule of its instructions.
-- **Resolving a thread.**
+- **Resolving a thread (direct mutation outside the hook and push verification
+  are accepted risks).**
   `skills/resolve-review-comments/scripts/resolve-thread.ts` refuses resolution
   without a reply from the resolving login after the last substantive reviewer
-  comment. The drive's canonical transparent bot follow-up after that reply
-  requires no further answer; standalone installs without the drive stay strict.
-  A pass holding the forge credential can bypass the script with a direct
-  mutation; the credential does not enforce this check. The skill's
-  instructions still govern that boundary and whether the fix was pushed.
+  comment (and when the owning pull request is closed, merged or unreadable).
+  The drive's canonical transparent bot follow-up after that reply requires no
+  further answer; standalone installs without the drive stay strict. In an
+  unattended drive pass, the
+  [drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard)
+  refuses direct `gh api graphql` calls carrying `resolveReviewThread` (and
+  unreadable or file-backed GraphQL queries) on Claude Code and Codex (when
+  its registered hook is trusted), so thread resolution goes through
+  `resolve-thread.ts`. These limits remain and are recorded as accepted risks:
+  first, a pass running outside the pre-tool hook (OpenCode, custom pass
+  commands, an untrusted Codex hook, a script file, an executable name built by an expansion, or a direct HTTP/GraphQL
+  client using the forge credential) can still send `resolveReviewThread`
+  directly because the forge credential does not enforce a prior-reply check;
+  second, `resolve-thread.ts` verifies the posted reply rather than whether a
+  fix commit was pushed before resolution (during a drive, `finish-round.ts`
+  and `drive-state.ts` hold accepted and moot threads until the push lands,
+  while standalone `resolve-thread.ts` relies on the skill's instructions).
+  Revisit the direct-mutation bypass only when a pass runs under a separate
+  forge credential or server-side rule that cannot call `resolveReviewThread`
+  without the reply check.
 - **The push and the merge.** The driver's pass marker switches on the
   [drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard),
   the pre-tool hook check that refuses direct Git pushes and pull-request
