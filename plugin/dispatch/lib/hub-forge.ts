@@ -89,7 +89,13 @@ import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { driveMayBeActive } from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
 import { PAGE, readOpenPull, type RepositoryRead } from "./forge-batch.ts";
-import type { TickBound } from "./sources/bounded.ts";
+import {
+  type LabelRead,
+  listedOpen,
+  type ListedPr,
+  openPullRequests,
+} from "./forge.ts";
+import { heldRead, type TickBound } from "./sources/bounded.ts";
 import {
   type Held,
   heldComments,
@@ -1001,50 +1007,129 @@ function nodeNumber(node: unknown): number | null {
 }
 
 /**
+ * Each of `pulls` that `listed` does not name, read on its own on the forge
+ * (`readOpenPull`, one GraphQL request each).
+ */
+function readWokenPulls(
+  reads: Pick<TickReads, "pool" | "bound">,
+  slug: string,
+  pulls: readonly number[],
+  listed: ReadonlySet<number>,
+): Promise<
+  Array<{ pull: number; answer: Awaited<ReturnType<typeof readOpenPull>> }>
+> {
+  return Promise.all(
+    pulls
+      .filter((pull) => !listed.has(pull))
+      .map(async (pull) => ({
+        pull,
+        answer: await reads.pool.run(() =>
+          readOpenPull(slug, pull, reads.bound),
+        ),
+      })),
+  );
+}
+
+/** Note a wake-named pull request the forge did not answer, and go on with the rest. */
+function warnUnreadWoken(
+  slug: string,
+  pull: number,
+  failure: { code: string; reason: string },
+  outbound?: string,
+): void {
+  log.warn("a pull request named by a wake did not read on the forge", {
+    repository: slug,
+    pull,
+    failure: outbound ?? failure.code,
+    reason: failure.reason,
+  });
+}
+
+/**
+ * The nodes of `pulls` the forge shows open and `listed` does not name: each
+ * read on its own, a failure logged and forgoing only that pull request.
+ */
+async function wokenNodes(
+  reads: TickReads,
+  slug: string,
+  pulls: readonly number[],
+  listed: ReadonlySet<number>,
+): Promise<Array<{ pull: number; node: Record<string, unknown> }>> {
+  const answers = await readWokenPulls(reads, slug, pulls, listed);
+  const nodes: Array<{ pull: number; node: Record<string, unknown> }> = [];
+  for (const { pull, answer } of answers) {
+    if (!answer.ok) {
+      warnUnreadWoken(
+        slug,
+        pull,
+        answer.failure,
+        outboundOf(answer.failure)?.code,
+      );
+      continue;
+    }
+    if (answer.value.node !== null)
+      nodes.push({ pull, node: answer.value.node });
+  }
+  return nodes;
+}
+
+/** The open listing read on the forge, with each of `pulls` it omits read on its own and added. */
+async function listWokenPulls(
+  reads: TickReads,
+  slug: string,
+  pulls: readonly number[],
+  read: LabelRead,
+): Promise<Outcome<ListedPr[], "unreadable">> {
+  const base = await reads.pool.run(() =>
+    heldRead(reads.bound, "the pull requests were listed", () =>
+      openPullRequests(slug, read),
+    ),
+  );
+  if (!base.ok) return base;
+  const open = [...base.value];
+  for (const { pull, node } of await wokenNodes(
+    reads,
+    slug,
+    pulls,
+    new Set(base.value.map((listed) => listed.number)),
+  )) {
+    const parsed = listedOpen([node], read);
+    if (!parsed.ok) {
+      warnUnreadWoken(slug, pull, parsed.failure);
+      continue;
+    }
+    open.push(...parsed.value);
+  }
+  return ok(open);
+}
+
+/**
  * `reads` with each of `pulls` read on the forge on its own and added to the
- * repository query's listing, so a wake still names a pull request the
- * forge's listing may omit while it is eventually consistent. A pull request
- * the forge does not show open is left out, and a failed read forgoes only
- * that pull request.
+ * repository query's listing and to the listing read on its own when that
+ * query failed, so a wake still names a pull request the forge's listing may
+ * omit while it is eventually consistent. A pull request the forge does not
+ * show open is left out, and a failed read forgoes only that pull request.
  */
 export function withWokenPulls(
   reads: TickReads,
   slug: string,
   pulls: readonly number[],
-): TickReads {
+): TickReads & Pick<ForgeReads, "openPulls"> {
   if (pulls.length === 0) return reads;
   let merged: Promise<RepositoryOutcome> | null = null;
   const merge = async (path: string): Promise<RepositoryOutcome> => {
     const base = await reads.repository(path);
     if (!base.ok) return base;
-    const listed = new Set(
-      base.value.open
-        .map(nodeNumber)
-        .filter((pull): pull is number => pull !== null),
-    );
-    const answers = await Promise.all(
-      pulls
-        .filter((pull) => !listed.has(pull))
-        .map(async (pull) => ({
-          pull,
-          answer: await reads.pool.run(() =>
-            readOpenPull(slug, pull, reads.bound),
-          ),
-        })),
-    );
     const open = [...base.value.open];
-    for (const { pull, answer } of answers) {
-      if (!answer.ok) {
-        log.warn("a pull request named by a wake did not read on the forge", {
-          repository: slug,
-          pull,
-          failure: outboundOf(answer.failure)?.code ?? answer.failure.code,
-          reason: answer.failure.reason,
-        });
-        continue;
-      }
-      if (answer.value.node !== null) open.push(answer.value.node);
-    }
+    for (const { node } of await wokenNodes(
+      reads,
+      slug,
+      pulls,
+      new Set(
+        open.map(nodeNumber).filter((pull): pull is number => pull !== null),
+      ),
+    ))
+      open.push(node);
     return ok({ ...base.value, open });
   };
   return {
@@ -1053,6 +1138,7 @@ export function withWokenPulls(
       merged ??= merge(path);
       return merged;
     },
+    openPulls: (asked, read) => listWokenPulls(reads, asked, pulls, read),
   };
 }
 

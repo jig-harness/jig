@@ -31,6 +31,7 @@ import { adoptionNote, adoptionOf } from "./adopt.ts";
 import { readMarkers } from "./followup-marker.ts";
 import { readReleases } from "./followup-releases.ts";
 import {
+  type LabelRead,
   listedOpen,
   type ListedPr,
   mergedSince,
@@ -116,6 +117,15 @@ export interface ForgeReads {
   /** The changed files of each open pull request the hub's copy served at its head (`ForgeRead.filesHeld`). */
   filesHeld?: ReadonlyMap<number, string[]>;
   repository(path: string): Promise<RepositoryOutcome>;
+  /**
+   * The open pull requests listed on their own, where something other than
+   * the forge answers that listing (the hub's fallback with a wake's pulls
+   * added, `hub-forge.ts`); absent, they are listed on the forge.
+   */
+  openPulls?: (
+    slug: string,
+    read: LabelRead,
+  ) => Promise<Outcome<ListedPr[], "unreadable">>;
   pullRequestComments(
     slug: string,
     prs: readonly number[],
@@ -159,6 +169,24 @@ export function readsHeadRepository(
     (pickupArms?.size ?? 0) > 0 ||
     (section.adopt.servedAuthors?.length ?? 0) > 0 ||
     (section.adopt.enabled && (section.adopt.trusted?.length ?? 0) > 0)
+  );
+}
+
+/**
+ * The open pull requests listed on their own, after the repository query
+ * failed: through the tick's own listing reader where one is given (the hub's
+ * fallback with a wake's pulls added, `hub-forge.ts`), else on the forge.
+ */
+function listOpenPulls(
+  reads: ForgeReads,
+  repo: RepoTarget,
+  read: LabelRead,
+): Promise<Outcome<ListedPr[], "unreadable">> {
+  if (reads.openPulls !== undefined) return reads.openPulls(repo.slug, read);
+  return reads.pool.run(() =>
+    heldRead(reads.bound, "the pull requests were listed", () =>
+      openPullRequests(repo.slug, read),
+    ),
   );
 }
 
@@ -221,11 +249,7 @@ export async function readForge(
     // The tick's query of the repository, else the pull request listing on its own.
     const open = queried.ok
       ? listedOpen(queried.value.open, read)
-      : await reads.pool.run(() =>
-          heldRead(reads.bound, "the pull requests were listed", () =>
-            openPullRequests(repo.slug, read),
-          ),
-        );
+      : await listOpenPulls(reads, repo, read);
     if (!open.ok) {
       unread(
         queried.ok

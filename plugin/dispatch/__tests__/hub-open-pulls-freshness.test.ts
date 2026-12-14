@@ -5,6 +5,8 @@
  * when the hub's listing does not name it yet.
  */
 import { afterEach, describe, expect, it } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import {
   formatWakePulls,
@@ -239,6 +241,58 @@ describe("open pull request listing freshness on an enrolled tick", () => {
     // fixture's only copy is older, so that pull is read on the forge instead.
     expect(hub.bounds[readIndex]).toBeGreaterThan(copyConfirmedAt);
     expect(making(calls, FORGE_PART)).toEqual([]);
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=19"),
+    ]);
+    expect(outcome(receipt).actions).toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+  }, 120_000);
+
+  it("adds a pull request a wake names to the listing read on its own when the repository query fails", async () => {
+    const staleAgeMs = OPEN_PULLS_FRESHNESS_BOUND_MS + MINUTE_MS;
+    const { receipt, calls } = await hubTick(
+      (copy: Copy): ReadAnswer => {
+        const repo = copy.get("repo") as CopyTarget;
+        // The repository copy is outside the open-pulls bound, so the whole
+        // forge part falls back; PR #19 lives only on the forge below.
+        repo.confirmedAt = currentMs() - staleAgeMs;
+        repo.facts.openPulls = {
+          value: [7, 8],
+          confirmedAt: repo.confirmedAt,
+        };
+        copy.delete("pull:19");
+        return fromCopy(copy);
+      },
+      (w: World) => {
+        withNewDrivePr(w);
+        // The forge's open listing is eventually consistent and omits PR #19;
+        // a read of #19 on its own still answers it.
+        w.setPrs("open", [fullPr(7), fullPr(8)]);
+        writeFileSync(
+          join(w.dir, "prs-open-single.json"),
+          JSON.stringify([
+            fullPr(7),
+            fullPr(8),
+            fullPr(19, {
+              labels: [{ name: "jig:drive" }],
+              createdAt: isoFromMs(currentMs() - MINUTE_MS),
+              updatedAt: isoFromMs(currentMs() - MINUTE_MS),
+            }),
+          ]),
+        );
+        w.failCall("query DispatchRepository", "gh: HTTP 422");
+      },
+      {
+        JIG_STARTED_BY: "wake:send",
+        [WAKE_PULLS_ENV]: `${SLUG}#19`,
+      },
+    );
+
+    expect(making(calls, ["DispatchRepository"])).not.toEqual([]);
+    expect(making(calls, ["pr list"])).not.toEqual([]);
     expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
       expect.stringContaining("number=19"),
     ]);

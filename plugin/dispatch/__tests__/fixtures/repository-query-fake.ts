@@ -4,7 +4,9 @@
  * the repository view (a checkout named `other` is another repository),
  * `jig.yaml`, `prs-open.json` paged as the query asks, and each pull
  * request's comments as its listing holds them, turned into the forge's
- * query shapes. `batch-comments-<pr>.json` stands in for a pull request's
+ * query shapes. A single pull request's read answers `prs-open-single.json`
+ * when a test writes one, so a listing can lag a read the wake names.
+ * `batch-comments-<pr>.json` stands in for a pull request's
  * comments in the query alone: a write landing between the query and a
  * later listing. A pull request's listed checks (`statusCheckRollup`) come
  * back as its head commit's rollup contexts, and its unresolved review threads as
@@ -241,8 +243,12 @@ export function repositoryQuery(
   const closingLimit = Number(
     /closingIssuesReferences\(first: (\d+)\)/.exec(query)?.[1],
   );
-  const all = json("prs-open.json") as Listed[];
   const single = query.includes("query DispatchOpenPull");
+  const all = json(
+    single && has("prs-open-single.json")
+      ? "prs-open-single.json"
+      : "prs-open.json",
+  ) as Listed[];
   const selected = single
     ? all.filter((p) => p.number === Number(arg("number")))
     : all.slice(after, after + first);
