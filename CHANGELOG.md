@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.423.0] - 2026-12-14
+
+### Added
+
+- The dispatch dashboard shows which models and worker roles each account runs, how much quota and daily budget remain, and how dispatcher sessions and workers share slots. Compare their recent token use and costs on the same page.
+
 ## [0.422.1] - 2026-12-14
 
 ### Fixed
@@ -15228,7 +15234,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.422.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.423.0...HEAD
+[0.423.0]: https://github.com/jig-harness/jig/compare/v0.422.1...v0.423.0
 [0.422.1]: https://github.com/jig-harness/jig/compare/v0.422.0...v0.422.1
 [0.422.0]: https://github.com/jig-harness/jig/compare/v0.421.0...v0.422.0
 [0.421.0]: https://github.com/jig-harness/jig/compare/v0.420.2...v0.421.0
