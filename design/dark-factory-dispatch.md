@@ -3236,13 +3236,23 @@ from duplicating each other is by what each reads:
 | Cadence            | Host with no hub          | Host enrolled, the hub answering                                                                                                                                                                                                                              | Host enrolled, the hub not answering                                                                                                                                                                                             |
 | ------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Local loop         | Runs                      | Runs: the hub cannot see this host's processes                                                                                                                                                                                                                | Runs                                                                                                                                                                                                                             |
-| Per-service probes | Run, each on its interval | **Replaced**: the probe job waits on the hub's change feed and wakes the repositories it names; it asks no service. Where the hub itself reads a tracker it cannot verify deliveries from (Jira, for now), that question is the hub's                         | Run again, each within this host's share of any budget the hosts share, and pausing while that share is spent, the ticks reading at their interval ([control-plane.md](control-plane.md#the-world-view-events-first-reconciled)) |
+| Per-service probes | Run, each on its interval | **Replaced**: the probe job waits on the hub's change feed and wakes the repositories it names; it asks no service. The feed carries forge and Linear changes only, so the Jira probe keeps its own service beside it                         | Run again, each within this host's share of any budget the hosts share, and pausing while that share is spent, the ticks reading at their interval ([control-plane.md](control-plane.md#the-world-view-events-first-reconciled)) |
 | Timer sweep        | Runs                      | Runs on the hub's world view: ordinary reads of it cost no forge or tracker budget, and its facts are as fresh as the hub's freshness classes; a fact that gates a write is still confirmed on the forge or tracker at use, and that confirmation is budgeted | Runs, reading for itself                                                                                                                                                                                                         |
 
 A probe never asks a service for a scope the hub's feed covers while the
 hub answers, so nothing is read twice; and a hub that stops costs a host
-one probe interval, as it costs a drive pass one poll. No route into the
-host is opened by any of this (see Left out).
+one probe interval, as it costs a drive pass one poll. The enabled probe
+jobs share a cursor, and sibling services that start in the same cycle or
+while a call is in flight share its answer; each held call is bounded
+inside the shortest enabled probe interval (45 seconds on a 1-minute
+schedule, up to 55 seconds on longer schedules) so a quiet run finishes
+before the next scheduled tick. A feed answer maps repository names to
+local checkouts and Linear queues to the checkouts that dispatch them. It
+requests one wake per matching checkout as `probe:hub`. The hub's answer
+leaves the service probes' own marks available for fallback, and an
+unanswered feed immediately activates the hub's shared-budget host counts
+so fallback probes run within their divided share. The host opens the
+connection to the hub.
 
 ## Build order
 
@@ -3529,17 +3539,22 @@ One pull request each, in this order; each is usable on its own.
     updates. The unpaged request costs two GraphQL points and its
     estimated floor rounds up to a one-minute interval. See the dated
     [comparison with the REST listing](outbound-calls.md#issue-search-comparison).
-19. **The hub's feed replaces the probes.** For an enrolled host, the probe
-    job waits on the change feed and wakes what it names, asks no service
-    while the hub answers, and runs the per-service probes again when it
-    does not, each within the host's share of any budget the hosts share
-    and pausing while that share is spent, the ticks reading at their
-    interval. Tests: with a fake hub answering, no forge or tracker request
-    is sent by the probe job; with the hub stopped, the next run probes
-    within the share and pauses when it is spent;
-    the local loop is the same either way. Waits on step 15 and on the
-    hub's change feed (epic #865). Usable alone: an enrolled host's
-    probes spend no budget.
+19. **The hub's feed replaces the probes.** The enrolled host's scheduled
+    probe jobs share one held scope request, bounded inside the shortest
+    enabled probe interval (45 seconds on a 1-minute schedule, up to 55
+    seconds on longer schedules) so a quiet hold finishes before the next
+    scheduled tick. Each applies the same wake rule as the service probes,
+    with `probe:hub` as the requester. Sibling services starting in the
+    same cycle or during an in-flight hold reuse that cycle's answer, while
+    a new timer boundary or the same service always reads fresh. When the
+    feed fails, each due job immediately activates the hub's shared-budget
+    host counts, falls back within its divided probe share, and retains the
+    cursor for the next run (clearing only a cursor the hub rejected as
+    invalid). The local loop uses its own timer and reads the host's gauges
+    and processes. Tests cover a healthy hub, simultaneous and mid-hold
+    sibling service jobs, timer-boundary freshness, bounded hold headroom,
+    a failed hub read with immediate shared-budget host counts, invalid
+    cursor recovery, and a budget refusal during fallback.
 20. **Grow the sweep.** The report prints the interval step 13's count
     supports; the first host to lengthen its interval does so by hand, and
     the plan's live check is a week of its sweeps at the longer interval

@@ -10,19 +10,22 @@
  * read), so only the service's count bounds the hosts sharing it.
  *
  * The kept copy lives beside the hub's retry record in the dispatcher's
- * state directory (`hub-budgets-<fingerprint>.json`). A `hello` that
+ * state directory (`hub-budgets-<fingerprint>.json`), which it creates
+ * (`0700`, the file `0600`) as the retry record's writer does, so a
+ * fresh host keeps the count its first `hello` brings. A `hello` that
  * answers with no count (a hub older than the count) removes it, and with
  * no copy the host reads with its whole share, as it did before.
  */
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { errnoCode, swallow } from "../../shared/errors.ts";
 import {
@@ -82,6 +85,7 @@ export function keepFallbackCounts(
   }
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     writeFileSync(temporary, JSON.stringify(counts), {
       mode: 0o600,
       flag: "wx",
@@ -134,11 +138,15 @@ export function useFallbackCounts(
 }
 
 /**
- * For a process that does not call the hub itself (the change probe): read
- * with the divided share while the tick's retry record says the hub does not
- * answer, and with the whole share otherwise, or with no hub.
+ * For a probe process: read with the divided share while the hub does not
+ * answer (`fallingBack`, or when absent, while the tick's retry record says
+ * the hub does not answer), and with the whole share otherwise, or with no
+ * hub.
  */
-export function useFallbackCountsFor(machine: MachineConfig | null): void {
+export function useFallbackCountsFor(
+  machine: MachineConfig | null,
+  fallingBack?: boolean,
+): void {
   const hub = machine?.hub;
   if (hub === undefined) {
     setFallbackCounts(null);
@@ -148,6 +156,6 @@ export function useFallbackCountsFor(machine: MachineConfig | null): void {
   useFallbackCounts(
     root,
     hub.fingerprint,
-    existsSync(hubRetryPath(root, hub.fingerprint)),
+    fallingBack ?? existsSync(hubRetryPath(root, hub.fingerprint)),
   );
 }
