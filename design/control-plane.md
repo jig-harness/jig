@@ -1026,15 +1026,26 @@ instead, and read the forge only when their target moved.
   cursor, the hub holds the call until something does, for the hold the
   call asks (at most 55 seconds, under the proxies' and tunnels' usual 60),
   then answers with no change and the cursor to use next. The host's
-  scheduled probe jobs share one scope subscription and its answer. The
-  call holds for up to 55 seconds within its own 60-second deadline. The
-  probe maps the answer's repository names and Linear queues to the
-  machine's configured checkouts, requests one wake per matching checkout
-  as `probe:hub`, and advances the cursor after the wakes record. When
-  the hub does not answer, each due service probe uses its own budget.
-  The hub currently supplies forge and Linear changes. A Jira change
-  can wake the host through the feed when the hub supplies Jira changes.
-  The timer sweep continues. A drive pass's subscription asks 20 seconds and has
+  scheduled probe jobs share one scope subscription and its answer. Each
+  held call is bounded by both the 55-second hub ceiling and the shortest
+  enabled probe interval minus a 15-second margin (10 seconds of scheduler
+  headroom plus 5 seconds of call slack, so a 1-minute schedule holds for
+  45 seconds within a 50-second deadline and a 2-minute or longer schedule
+  holds for 55 seconds within a 60-second deadline), while a first or
+  dry-run call uses a 5-second deadline with no hold. A sibling service
+  job starting in the same cycle or while a call is in flight reuses that
+  call's answer (including a failure), whereas a later timer boundary or
+  the same service always asks the hub fresh. The probe maps the answer's
+  repository names and Linear queues to the machine's configured
+  checkouts, requests one wake per matching checkout as `probe:hub`, and
+  advances the cursor after the wakes record. When the hub does not
+  answer, each due service probe immediately applies the hub's last
+  shared-budget host counts (`budget-counts-v1`) and runs within its own
+  divided budget; a cursor the hub rejects as `invalid-cursor` is cleared
+  so the next run resynchronizes. The hub currently supplies forge and
+  Linear changes. A Jira change can wake the host through the feed when
+  the hub supplies Jira changes. The timer sweep continues. A drive pass's
+  subscription asks 20 seconds and has
   a 25-second deadline, inside its 30-second poll interval. A host holds at most one call for its scope
   and one per running drive pass, 32 in all. A call takes its place with
   a write; when another writer holds the database's write lock, the call

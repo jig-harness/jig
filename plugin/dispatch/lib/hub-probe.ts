@@ -5,13 +5,13 @@
  * back on its own budget and interval in the same cycle.
  */
 import { join } from "node:path";
+import {
+  CHANGES_DEADLINE_MS,
+  MAX_HOLD_MS,
+} from "../../hub/core/change-request.ts";
+import { CHANGES_BUSY_CODE } from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
 import { readHubCredentials } from "../../hub/host/credentials.ts";
-import { CHANGES_BUSY_CODE } from "../../hub/core/host-wire.ts";
-import {
-  MAX_HOLD_MS,
-  CHANGES_DEADLINE_MS,
-} from "../../hub/core/change-request.ts";
 import { type Clock, systemClock } from "../../shared/clock.ts";
 import { withFileLock } from "../../shared/file-lock.ts";
 import { isRecord, isString, isStringArray } from "../../shared/guards.ts";
@@ -21,20 +21,39 @@ import { inProbe } from "../../shared/outbound/probe-share.ts";
 import { stateRoot } from "../receipts.ts";
 import { probeScopes, readLinearScopes } from "./linear-scopes.ts";
 import type { MachineConfig, MachineHub } from "./machine-config.ts";
+import { forgeProbeMs, jiraProbeMs, linearProbeMs } from "./probe-config.ts";
 import { readProbeFile, writeProbeFile } from "./probe-file.ts";
 import { failureText } from "./text.ts";
 
 const HUB_PROBE_DEADLINE_MS = CHANGES_DEADLINE_MS;
+/** Network and busy-retry slack beyond the requested hold. */
+const CALL_SLACK_MS = 5_000;
+/** Headroom before the next scheduled probe tick for launcher startup, state writes and fallback probes. */
+const HUB_HOLD_SCHEDULE_MARGIN_MS = 10_000;
 /** Sibling jobs starting together can reuse this cycle's answer. */
 const SHARE_ANSWER_MS = 5_000;
-/** Pool briefly contended `changes` calls inside the same call deadline. */
+/** Minimum wait between `changes-busy` retries inside the same call deadline. */
 const BUSY_RETRY_MS = 1_000;
-/** Leave a completed call time to publish what it saw before a sibling gives up. */
+/** Maximum `changes-busy` retries in one cycle before falling back. */
+const BUSY_RETRIES = 5;
+/** Maximum launcher deadline cushion for a held scope call plus publication. */
 export const HUB_PROBE_WINDOW_MS = HUB_PROBE_DEADLINE_MS + 1_000;
+
+const INVALID_CURSOR_CODE = "invalid-cursor";
+
+const HUB_PROBE_SERVICES = ["forge", "linear", "jira"] as const;
+export type HubProbeService = (typeof HUB_PROBE_SERVICES)[number];
+
+type FeedOutcome =
+  | { ok: true; value: unknown }
+  | {
+      ok: false;
+      failure: { code: string; reason: string; protocolCode?: string };
+    };
 
 interface Feed {
   host: string;
-  read(cursor: string | null, holdMs: number): Promise<Outcome<unknown>>;
+  read(cursor: string | null, holdMs: number): Promise<FeedOutcome>;
 }
 
 export interface HubProbeDeps {
@@ -60,7 +79,9 @@ interface FeedState {
   v: 1;
   key: string;
   cursor: string | null;
+  startedAt: number;
   checkedAt: number;
+  service: HubProbeService;
   unavailable?: string;
 }
 
@@ -74,6 +95,32 @@ export type HubProbeReport =
       wakes?: Record<string, string>;
       unkept?: string;
     };
+
+function shortestEnabledIntervalMs(machine: MachineConfig): number {
+  const enabled = [
+    forgeProbeMs(machine),
+    linearProbeMs(machine),
+    jiraProbeMs(machine),
+  ].filter((ms): ms is number => ms !== null && ms > 0);
+  return enabled.length === 0 ? 60_000 : Math.min(...enabled);
+}
+
+/** Longest hold a scheduled probe asks for: bounded by both the hub's ceiling and the shortest enabled probe interval. */
+function probeHoldMs(machine: MachineConfig): number {
+  const intervalMs = shortestEnabledIntervalMs(machine);
+  return Math.max(
+    0,
+    Math.min(
+      MAX_HOLD_MS,
+      intervalMs - HUB_HOLD_SCHEDULE_MARGIN_MS - CALL_SLACK_MS,
+    ),
+  );
+}
+
+/** Call deadline for a hub `changes` request with the given hold duration. */
+export function hubCallDeadlineMs(holdMs: number): number {
+  return Math.min(HUB_PROBE_DEADLINE_MS, Math.max(0, holdMs) + CALL_SLACK_MS);
+}
 
 /** A credential belongs to one pinned hub. Only that enrollment may hold the scope feed. */
 function openFeed(target: MachineHub): Outcome<Feed | null> {
@@ -89,7 +136,8 @@ function openFeed(target: MachineHub): Outcome<Feed | null> {
   return ok({
     host: enrolled.host,
     async read(cursor, holdMs) {
-      const stopAt = performance.now() + HUB_PROBE_DEADLINE_MS;
+      const stopAt = performance.now() + hubCallDeadlineMs(holdMs);
+      let busyAttempts = 0;
       for (;;) {
         const remaining = Math.max(1, Math.floor(stopAt - performance.now()));
         const answer = await callHub<unknown>(
@@ -98,17 +146,22 @@ function openFeed(target: MachineHub): Outcome<Feed | null> {
           {
             scope: true,
             ...(cursor === null ? {} : { cursor }),
-            holdMs: Math.max(0, Math.min(holdMs, remaining - 5_000)),
+            holdMs: Math.max(0, Math.min(holdMs, remaining - CALL_SLACK_MS)),
           },
           { credential: enrolled.credential, timeoutMs: remaining },
         );
         if (answer.ok) return ok(answer.value.body);
+        const waitMs = Math.max(
+          BUSY_RETRY_MS,
+          answer.failure.retryAfterMs ?? BUSY_RETRY_MS,
+        );
         if (
           answer.failure.protocolCode !== CHANGES_BUSY_CODE ||
-          performance.now() + BUSY_RETRY_MS >= stopAt
+          ++busyAttempts > BUSY_RETRIES ||
+          performance.now() + waitMs >= stopAt
         )
           return answer;
-        await systemClock.sleep(BUSY_RETRY_MS);
+        await systemClock.sleep(waitMs);
       }
     },
   });
@@ -157,13 +210,21 @@ function feedNames(body: unknown): FeedNames | null {
   return { cursor: body.cursor, ...scopes };
 }
 
+function isHubProbeService(value: unknown): value is HubProbeService {
+  return (
+    isString(value) && (HUB_PROBE_SERVICES as readonly string[]).includes(value)
+  );
+}
+
 function validState(state: unknown, key: string): state is FeedState {
   return (
     isRecord(state) &&
     state.v === 1 &&
     state.key === key &&
     (state.cursor === null || isString(state.cursor)) &&
+    Number.isSafeInteger(state.startedAt) &&
     Number.isSafeInteger(state.checkedAt) &&
+    isHubProbeService(state.service) &&
     (state.unavailable === undefined || isString(state.unavailable))
   );
 }
@@ -177,17 +238,29 @@ function unavailable(reason: string): HubProbeReport {
   return { service: "hub", status: "unavailable", reason };
 }
 
+/**
+ * Reuse an answer only for a sibling service that started in the same cycle
+ * (near the call's start or while the call was in flight), never for the same
+ * service and never across a timer boundary after a held call finished.
+ */
 function shared(
   state: FeedState | null,
-  startedAt: number,
+  callerStartedAt: number,
   now: number,
+  service: HubProbeService,
 ): HubProbeReport | null {
   if (
     state === null ||
-    now < state.checkedAt ||
-    startedAt - state.checkedAt >= SHARE_ANSWER_MS
+    state.service === service ||
+    state.checkedAt < state.startedAt ||
+    now < state.checkedAt
   )
     return null;
+  const duringCall =
+    callerStartedAt >= state.startedAt && callerStartedAt <= state.checkedAt;
+  const sameStart =
+    Math.abs(callerStartedAt - state.startedAt) < SHARE_ANSWER_MS;
+  if (!duringCall && !sameStart) return null;
   return state.unavailable === undefined
     ? { service: "hub", status: "shared" }
     : unavailable(state.unavailable);
@@ -251,23 +324,30 @@ async function probeOnce(
   file: string,
   key: string,
   previous: FeedState | null,
+  service: HubProbeService,
 ): Promise<FeedCycle> {
   const cursor = previous?.cursor ?? null;
-  const answer = await inProbe(() =>
-    feed.read(cursor, apply && cursor !== null ? MAX_HOLD_MS : 0),
-  );
+  const callStartedAt = deps.clock.now();
+  const holdMs = apply && cursor !== null ? probeHoldMs(machine) : 0;
+  const answer = await inProbe(() => feed.read(cursor, holdMs));
   const names = answer.ok ? feedNames(answer.value) : null;
   const checkedAt = deps.clock.now();
   if (names === null) {
     const reason = answer.ok
       ? "the hub's change feed returned an invalid answer"
       : answer.failure.reason;
+    const nextCursor =
+      !answer.ok && answer.failure.protocolCode === INVALID_CURSOR_CODE
+        ? null
+        : cursor;
     if (apply)
       writeProbeFile(file, {
         v: 1,
         key,
-        cursor,
+        cursor: nextCursor,
+        startedAt: callStartedAt,
         checkedAt,
+        service,
         unavailable: reason,
       });
     return { report: unavailable(reason) };
@@ -288,7 +368,9 @@ async function probeOnce(
       v: 1,
       key,
       cursor: names.cursor,
+      startedAt: callStartedAt,
       checkedAt,
+      service,
     },
     cursor,
   );
@@ -347,6 +429,7 @@ export async function probeHub(
   machine: MachineConfig,
   apply: boolean,
   deps: HubProbeDeps,
+  service: HubProbeService = "forge",
 ): Promise<HubProbeReport | null> {
   if (machine.hub === undefined) return null;
   const opened = deps.open(machine.hub);
@@ -362,14 +445,26 @@ export async function probeHub(
   const file = join(dir, "state.json");
   const previous = () => readState(file, key);
   const preview = async () =>
-    (await probeOnce(machine, false, deps, feed, file, key, previous())).report;
+    (
+      await probeOnce(
+        machine,
+        false,
+        deps,
+        feed,
+        file,
+        key,
+        previous(),
+        service,
+      )
+    ).report;
   if (!apply) return preview();
 
   const startedAt = deps.clock.now();
-  const recent = () => shared(previous(), startedAt, deps.clock.now());
+  const recent = () => shared(previous(), startedAt, deps.clock.now(), service);
   const reused = recent();
   if (reused !== null) return reused;
 
+  const lockWaitMs = hubCallDeadlineMs(probeHoldMs(machine)) + 1_000;
   let entered = false;
   let locked: { value: FeedCycle } | null;
   try {
@@ -378,12 +473,12 @@ export async function probeHub(
       async () => {
         entered = true;
         const held = previous();
-        const reused = shared(held, startedAt, deps.clock.now());
+        const reused = shared(held, startedAt, deps.clock.now(), service);
         return reused === null
-          ? probeOnce(machine, true, deps, feed, file, key, held)
+          ? probeOnce(machine, true, deps, feed, file, key, held, service)
           : { report: reused };
       },
-      { root: dir, name: "hub-probe", waitMs: HUB_PROBE_WINDOW_MS },
+      { root: dir, name: "hub-probe", waitMs: lockWaitMs },
     );
   } catch (error) {
     if (entered) throw error;

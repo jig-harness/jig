@@ -4,6 +4,8 @@ release: minor
 
 ### Added
 
-- Enrolled dispatchers wake repositories from the hub’s change feed. When the
-  hub is unreachable, each configured service probe resumes within its
-  existing request budget.
+- Enrolled dispatchers wake repositories from the hub’s change feed (`probe:hub`),
+  bounding each held scope request inside the shortest enabled probe interval and
+  sharing same-cycle answers across sibling service probes. When the hub does not
+  answer, each due service probe immediately activates the hub’s shared-budget
+  host counts and falls back within its divided request budget.

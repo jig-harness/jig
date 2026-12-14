@@ -406,7 +406,7 @@ export const DISPATCHER: RecordKind[] = [
     "dispatch/lib/hub-probe.ts",
     `${DISPATCH_DIR}probe/hub/state.json`,
     1,
-    "The host's cursor in its pinned hub's change feed and the last call's answer time and failure, shared across service probe jobs. A cursor advances once all named wakes record.",
+    "The host's cursor in its pinned hub's change feed and the last call's service, start and answer times, and failure, shared across sibling service probe jobs in the same cycle. A cursor advances once all named wakes record.",
   ),
   plain(
     "machine",

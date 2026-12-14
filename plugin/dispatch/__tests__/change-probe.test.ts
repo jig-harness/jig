@@ -667,7 +667,7 @@ describe("the change probe in the budget", () => {
     h.hub.read = async () => ok({ cursor: "next-again", changes: [] });
     h.w.clock.at += 60_000;
     expect(await h.run({ service: "linear" })).toBe(0);
-    expect(h.seen.at(-1)).toEqual(["next", 55_000]);
+    expect(h.seen.at(-1)).toEqual(["next", 45_000]);
     expect(h.wakes).toHaveLength(2);
   });
 
@@ -690,7 +690,7 @@ describe("the change probe in the budget", () => {
     expect(await Promise.all([forge, linear])).toEqual([0, 1]);
     expect(h.seen).toEqual([
       [null, 0],
-      ["next", 55_000],
+      ["next", 45_000],
     ]);
     expect(h.w.forge.searches).toHaveLength(1);
     expect(new Set(h.w.forge.callers)).toEqual(new Set([PROBE_CALLER]));
@@ -700,7 +700,7 @@ describe("the change probe in the budget", () => {
     h.hub.read = async () => ok({ cursor: "recovered", changes: [] });
     h.w.clock.at += 60_000;
     expect(await h.run()).toBe(0);
-    expect(h.seen.at(-1)).toEqual(["next", 55_000]);
+    expect(h.seen.at(-1)).toEqual(["next", 45_000]);
     expect(h.w.forge.searches).toHaveLength(1);
   });
 
@@ -718,7 +718,7 @@ describe("the change probe in the budget", () => {
       h.w.clock.at += 60_000;
       h.hub.read = async () => failed("unavailable", "fake hub stopped");
       expect(await h.run()).toBe(0);
-      expect(h.seen.at(-1)).toEqual(["next", 55_000]);
+      expect(h.seen.at(-1)).toEqual(["next", 45_000]);
       expect(h.w.forge.searches).toHaveLength(1);
     } finally {
       finish.resolve(ok("woken"));

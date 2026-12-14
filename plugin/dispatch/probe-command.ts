@@ -62,7 +62,12 @@ import {
   jiraProbeMs,
   linearProbeMs,
 } from "./lib/probe-config.ts";
-import { liveHubProbe, probeHub, type HubProbeDeps } from "./lib/hub-probe.ts";
+import {
+  type HubProbeDeps,
+  type HubProbeService,
+  liveHubProbe,
+  probeHub,
+} from "./lib/hub-probe.ts";
 import { failureText } from "./lib/text.ts";
 import { requestTickHere, wakeTickHere } from "./lib/wake-tick.ts";
 import { trackerConfigOf } from "./lib/section.ts";
@@ -455,6 +460,12 @@ function hubProbeEnabled(
   return !options.apply && jiraProbeMs(machine) !== null;
 }
 
+function hubProbeService(options: ProbeOptions): HubProbeService {
+  if (options.jira === true) return "jira";
+  if (options.service === "linear") return "linear";
+  return "forge";
+}
+
 /** Print the feed's result. A missing result leaves this job to its own service. */
 async function hubProbeMain(
   options: ProbeOptions,
@@ -462,13 +473,19 @@ async function hubProbeMain(
   deps: Partial<HubProbeDeps>,
 ): Promise<number | null> {
   if (!hubProbeEnabled(options, machine)) return null;
-  const report = await probeHub(machine, options.apply, {
-    ...liveHubProbe,
-    requestWake: requestProbeWake,
-    ...deps,
-  });
+  const report = await probeHub(
+    machine,
+    options.apply,
+    {
+      ...liveHubProbe,
+      requestWake: requestProbeWake,
+      ...deps,
+    },
+    hubProbeService(options),
+  );
   if (report === null) return null;
   if (report.status === "unavailable") {
+    useFallbackCountsFor(machine, true);
     console.error(
       `jig dispatch probe: the hub did not answer (${report.reason}), so this probe uses its own service`,
     );

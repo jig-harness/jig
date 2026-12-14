@@ -3242,11 +3242,17 @@ from duplicating each other is by what each reads:
 A probe never asks a service for a scope the hub's feed covers while the
 hub answers, so nothing is read twice; and a hub that stops costs a host
 one probe interval, as it costs a drive pass one poll. The enabled probe
-jobs share a cursor and an answer when their runs overlap. A feed answer
-maps repository names to local checkouts and Linear queues to the
-checkouts that dispatch them. It requests one wake per matching checkout
-as `probe:hub`. The hub's answer leaves the service probes' own marks
-available for fallback. The host opens the connection to the hub.
+jobs share a cursor, and sibling services that start in the same cycle or
+while a call is in flight share its answer; each held call is bounded
+inside the shortest enabled probe interval (45 seconds on a 1-minute
+schedule, up to 55 seconds on longer schedules) so a quiet run finishes
+before the next scheduled tick. A feed answer maps repository names to
+local checkouts and Linear queues to the checkouts that dispatch them. It
+requests one wake per matching checkout as `probe:hub`. The hub's answer
+leaves the service probes' own marks available for fallback, and an
+unanswered feed immediately activates the hub's shared-budget host counts
+so fallback probes run within their divided share. The host opens the
+connection to the hub.
 
 ## Build order
 
@@ -3534,14 +3540,21 @@ One pull request each, in this order; each is usable on its own.
     estimated floor rounds up to a one-minute interval. See the dated
     [comparison with the REST listing](outbound-calls.md#issue-search-comparison).
 19. **The hub's feed replaces the probes.** The enrolled host's scheduled
-    probe jobs share one held scope request. Each applies the same wake
-    rule as the service probes, with `probe:hub` as the requester. An
-    answer covers the scheduled probes while the hub serves the feed.
-    When it fails, each due job falls back within its existing budget
-    and retains the cursor for the next run. The local loop uses its own
-    timer and reads the host's gauges and processes. Tests cover a
-    healthy hub, simultaneous service jobs, a failed hub read and
-    a budget refusal during fallback.
+    probe jobs share one held scope request, bounded inside the shortest
+    enabled probe interval (45 seconds on a 1-minute schedule, up to 55
+    seconds on longer schedules) so a quiet hold finishes before the next
+    scheduled tick. Each applies the same wake rule as the service probes,
+    with `probe:hub` as the requester. Sibling services starting in the
+    same cycle or during an in-flight hold reuse that cycle's answer, while
+    a new timer boundary or the same service always reads fresh. When the
+    feed fails, each due job immediately activates the hub's shared-budget
+    host counts, falls back within its divided probe share, and retains the
+    cursor for the next run (clearing only a cursor the hub rejected as
+    invalid). The local loop uses its own timer and reads the host's gauges
+    and processes. Tests cover a healthy hub, simultaneous and mid-hold
+    sibling service jobs, timer-boundary freshness, bounded hold headroom,
+    a failed hub read with immediate shared-budget host counts, invalid
+    cursor recovery, and a budget refusal during fallback.
 20. **Grow the sweep.** The report prints the interval step 13's count
     supports; the first host to lengthen its interval does so by hand, and
     the plan's live check is a week of its sweeps at the longer interval

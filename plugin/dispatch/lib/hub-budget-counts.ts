@@ -134,11 +134,15 @@ export function useFallbackCounts(
 }
 
 /**
- * For a process that does not call the hub itself (the change probe): read
- * with the divided share while the tick's retry record says the hub does not
- * answer, and with the whole share otherwise, or with no hub.
+ * For a probe process: read with the divided share while the hub does not
+ * answer (`fallingBack`, or when absent, while the tick's retry record says
+ * the hub does not answer), and with the whole share otherwise, or with no
+ * hub.
  */
-export function useFallbackCountsFor(machine: MachineConfig | null): void {
+export function useFallbackCountsFor(
+  machine: MachineConfig | null,
+  fallingBack?: boolean,
+): void {
   const hub = machine?.hub;
   if (hub === undefined) {
     setFallbackCounts(null);
@@ -148,6 +152,6 @@ export function useFallbackCountsFor(machine: MachineConfig | null): void {
   useFallbackCounts(
     root,
     hub.fingerprint,
-    existsSync(hubRetryPath(root, hub.fingerprint)),
+    fallingBack ?? existsSync(hubRetryPath(root, hub.fingerprint)),
   );
 }
