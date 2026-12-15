@@ -1,0 +1,129 @@
+/**
+ * The outcome log's rows as the study reads them: every text copy given,
+ * one row per key (a later copy of a key replaces an earlier one, as the
+ * log's own late result refresh does), in time order, with the lines that
+ * are not rows counted rather than dropped silently. Forge facts (when a
+ * pull request merged or closed) come from an optional JSON-lines file the
+ * forge's own listing produces; the study never calls the forge itself.
+ */
+import { type LogRow, parseLine } from "../../plugin/dispatch/lib/log.ts";
+import { isMapping } from "../../plugin/shared/config-layers.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
+import { parseMs } from "../../plugin/shared/time.ts";
+
+/** A row of the log with its time in milliseconds since the epoch. */
+export type TimedRow = LogRow & { readonly ms: number };
+
+export interface RowsRead {
+  rows: TimedRow[];
+  /** Lines that are not rows of the log; blank lines are not counted. */
+  unreadable: number;
+  /** Rows whose key an earlier line already held: the later one is kept. */
+  repeated: number;
+}
+
+/** Every row of the given text copies, one per key, oldest first. */
+export function readRows(texts: readonly string[]): RowsRead {
+  const byKey = new Map<string, TimedRow>();
+  let unreadable = 0;
+  let repeated = 0;
+  for (const line of texts.flatMap((text) => text.split("\n"))) {
+    if (line.trim() === "") continue;
+    const row = parseLine(line);
+    if (row === null) {
+      unreadable++;
+      continue;
+    }
+    if (byKey.has(row.key)) repeated++;
+    byKey.set(row.key, { ...row, ms: parseMs(row.at) });
+  }
+  const rows = [...byKey.values()].sort((a, b) => a.ms - b.ms);
+  return { rows, unreadable, repeated };
+}
+
+/** A launch record's start: its end less its duration, else its end. */
+export function launchMs(row: TimedRow): number {
+  return row.kind === "ended" && row.durationMs !== null
+    ? row.ms - row.durationMs
+    : row.ms;
+}
+
+/** A pull request target's number (`PR #12` is 12); `null` for an item. */
+export function prNumber(target: string): number | null {
+  const found = /^PR #(\d+)$/.exec(target);
+  return found === null ? null : Number(found[1]);
+}
+
+const RELEASE = /^(\d+)\.(\d+)\.(\d+)$/;
+
+/**
+ * Whether `release` is `floor` or later, both written `major.minor.patch`.
+ * A release that is absent or does not read is not: what it wrote is unknown.
+ */
+export function releaseAtLeast(
+  release: string | undefined,
+  floor: string,
+): boolean {
+  const have = RELEASE.exec(release ?? "");
+  const need = RELEASE.exec(floor);
+  if (have === null || need === null) return false;
+  for (const part of [1, 2, 3]) {
+    const diff = Number(have[part]) - Number(need[part]);
+    if (diff !== 0) return diff > 0;
+  }
+  return true;
+}
+
+/** What the forge says of one pull request: merged, closed unmerged, or still open (both `null`). */
+export interface ForgeFact {
+  repo: string;
+  number: number;
+  mergedMs: number | null;
+  closedMs: number | null;
+}
+
+export interface ForgeFactsRead {
+  facts: ForgeFact[];
+  unreadable: number;
+}
+
+function instantOf(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const ms = parseMs(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** One line's fact; `null` for a line that does not read. */
+function forgeFact(line: string): ForgeFact | null {
+  try {
+    const value: unknown = JSON.parse(line);
+    if (!isMapping(value) || typeof value.repo !== "string") return null;
+    if (typeof value.number !== "number") return null;
+    const mergedMs = instantOf(value.mergedAt);
+    const closedMs = mergedMs ?? instantOf(value.closedAt);
+    return { repo: value.repo, number: value.number, mergedMs, closedMs };
+  } catch (error) {
+    swallow(
+      error,
+      "a forge fact line that is not JSON gives no fact and is counted",
+    );
+    return null;
+  }
+}
+
+/**
+ * Forge facts, one JSON object per line: `{"repo": "owner/name", "number":
+ * 12, "mergedAt": "…", "closedAt": "…"}`, both `null` for a pull request
+ * still open. A line that does not read gives no fact, and is counted.
+ */
+export function readForgeFacts(text: string): ForgeFactsRead {
+  const facts: ForgeFact[] = [];
+  let unreadable = 0;
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    const fact = forgeFact(line);
+    if (fact === null) unreadable++;
+    else facts.push(fact);
+  }
+  return { facts, unreadable };
+}

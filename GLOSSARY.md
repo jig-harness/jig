@@ -3762,6 +3762,29 @@ make, use the entry's term instead.
   against it. A gauge of the *load factor*, so the *dispatcher* starts no
   more passes than the host can test in time
   ([overlap-aware admission](design/overlap-aware-admission.md#validation-capacity)).
+- <a id="start-limit"></a>**Start limit** — a rule that holds new starts
+  while the stage after them is full, so a line starts no more work than its
+  slowest stage can finish. Where that stage is a person, it holds new
+  pickups while enough work waits for them and the oldest has waited long
+  enough, and resumes once the queue drains to a lower depth. It never
+  holds what empties the queue: drives, conflict repair, merges and
+  follow-ups. Jig enforces none; its practice and an experimental study
+  come first
+  ([M12](modules/M12-parallel-agent-ergonomics/README.md#limiting-starts-at-the-slowest-stage-a-worked-example)).
+  Not the *load factor*, which holds starts while the host itself is full.
+- <a id="censored-wait"></a>**Censored wait** — a wait whose start or end
+  the record did not see: still open when the record ends, already open
+  when it begins, or begun somewhere in a stretch the record cannot speak
+  for. It is counted with the bound the record gives, such as "open at
+  least this long", never dropped and never closed at the record's edge, so
+  a measure of waiting keeps the longest waits
+  ([M11](modules/M11-process-observability/README.md#counting-waits-without-dropping-open-work)).
+- <a id="lost-readiness"></a>**Lost readiness** — a ready pull request
+  ceasing to be ready before anyone merged it, so it is driven again: it
+  fell into conflict with its base, or its head moved past the one its
+  checks verified. Counted by cause and per merged pull request, it
+  is what a slow review queue costs beyond the wait itself
+  ([the study](design/review-capacity-study.md#what-counts-as-waiting-on-a-person)).
 - **Served person** — a person a *dispatcher*'s host works for, named with
   their forge logins and tracker identities in the host's own dispatch
   file. An open item a person with write access assigned to them, and each
