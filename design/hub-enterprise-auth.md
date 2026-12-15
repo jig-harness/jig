@@ -269,6 +269,12 @@ across restores.
   - **Session fixation prevention:** `/auth/callback` always revokes any
     existing `__Host-jig_session` carried by the request and mints a fresh
     256-bit session token after authentication succeeds.
+- **`hub_viewer_revocations` (durable viewer fence).** Stores `viewer`
+  (primary key), `revoked_at`, and `grant_revision`; unlike sessions it is
+  exported with enrollment backups so a restore cannot lift a fence. The fence
+  is checked atomically at `/auth/login`, `/auth/callback`, `approveJoin`, and
+  `redeemJoin`, and cleared only by the audited administrator
+  `jig hub allow-viewer <viewer>`.
 - **Session cookie and response hardening.** Set
   `__Host-jig_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`. The
   `__Host-` prefix forces [TLS](../GLOSSARY.md#tls) (Transport Layer Security),
@@ -290,17 +296,26 @@ across restores.
      subkey, submitted in the form body or `X-Jig-Csrf` header and compared in
      constant time.
 - **Unauthenticated flow routes.** Only `GET /auth/login` and
-  `GET /auth/callback` are served without a session cookie: both require the
-  `__Host-jig_flow` flow cookie and validate its flow state, PKCE challenge
-  and verifier, and (for OIDC) nonce before acting, and are rate-limited.
+  `GET /auth/callback` are served without a session cookie, and both are
+  rate-limited. `GET /auth/login` creates the `hub_auth_flows` row and sets
+  the `__Host-jig_flow` cookie with fresh random state, a PKCE verifier and
+  challenge, and (for OIDC) a nonce before redirecting to the provider.
+  `GET /auth/callback` requires that cookie and validates its flow state,
+  PKCE verifier, and (for OIDC) nonce against the stored row before acting.
   Every other `/auth/*` path (`/auth/me`, `/auth/logout`, `/auth/logout-all`,
   `/auth/enroll*`, `/auth/hosts*`) requires a valid `__Host-jig_session`
   cookie, with the CSRF token on `POST`. `/auth/callback` revokes any
   presented `__Host-jig_session` and mints a fresh session after the flow
   succeeds.
-- **Permission re-verification.** Sessions carry `verified_at`. When a session
-  exceeds `auth.reverify_interval` (default 15 minutes) or a policy update
-  bumps grants, the hub calls `reverifyGrants`:
+- **Permission re-verification and host reconciliation.** Sessions carry
+  `verified_at`. When a session exceeds `auth.reverify_interval` (default
+  15 minutes) or a policy update bumps grants, the hub calls
+  `reverifyGrants`. Independently of any browser session, the hub also runs
+  `reconcileOwnedHosts` on a schedule at least every
+  `auth.reverify_interval` (and before any owned host's `hello`), so a
+  contributor who let their session expire or logged out still has owned
+  hosts narrowed or revoked when live access is withdrawn. `reverifyGrants`
+  and `reconcileOwnedHosts`:
   - For GitHub OAuth, the hub re-checks each served repository's collaborator
     permission using the hub's own GitHub App installation token (`Metadata:
     read`), never needing a stored user token.
@@ -311,18 +326,21 @@ across restores.
     at the IdP takes effect at the next forced re-sign-in
     (`auth.oidc.max_session_age`, default 12 hours) or immediately via
     `jig hub revoke-viewer`.
-  - If a contributor has lost repository access, the hub narrows or clears
-    their grant in `hub_viewer_grants`, advances `grant_revision`
+  - If a contributor has lost repository access or had verified `write`
+    permission downgraded to `read`, the hub narrows or clears their grant
+    in `hub_viewer_grants`, advances `grant_revision`
     ([grant revision](../GLOSSARY.md#grant-revision)), emits a
     [scope invalidation](../GLOSSARY.md#scope-invalidation) on `/feed`, and
-    reconciles every host where `owner_viewer === viewer`: each such host's
-    enrolled `HostScope` narrows to the viewer's remaining verified
-    repositories and queues (out-of-scope targets return `403
-    outside-scope`), and when no repository remains its host and watch
-    credentials are revoked and audited in `hub_enrollment_audit`. `hello`
-    refuses credential rotation for an owned host whose enrolled scope the
-    owner's current grant no longer covers until that reconciliation or
-    revocation completes.
+    reconciles every host where `owner_viewer === viewer`. Each such host's
+    enrolled `HostScope` narrows to the repositories where `ownerViewer`
+    still holds verified `write` permission (out-of-scope targets return
+    `403 outside-scope`), separately from the viewer's `/feed` read grant:
+    downgrading `write` to `read` narrows the host, and revoking the last
+    verified `write` repository revokes its host and watch credentials
+    (audited in `hub_enrollment_audit`). `hello` refuses credential
+    rotation for an owned host whose enrolled scope the owner's current
+    verified `write` repositories no longer cover until that reconciliation
+    or revocation completes.
   - If upstream re-verification fails transiently, self-enrollment fails closed
     immediately; active `/feed` reads stay within a short grace window (default
     5 minutes) marked stale before requiring re-sign-in.
@@ -333,8 +351,15 @@ across restores.
     viewer.
   - `jig hub revoke-viewer <viewer>` revokes every active session for
     `<viewer>`, advances `grant_revision`, revokes every host owned by
-    `<viewer>` (its host and watch credentials), and records
-    `viewer-revoked` in `hub_enrollment_audit`.
+    `<viewer>` (its host and watch credentials), persists a viewer fence in
+    `hub_viewer_revocations` (`viewer`, `revoked_at`, `grant_revision`),
+    invalidates every approved, unconsumed join and in-flight flow for
+    `<viewer>`, and records `viewer-revoked` in `hub_enrollment_audit`.
+    `/auth/login`, `/auth/callback`, `approveJoin`, and `redeemJoin` check
+    the fence atomically, so a revoked viewer can neither sign in again nor
+    create a host from a pending grant. `jig hub allow-viewer <viewer>`
+    (administrator only) clears the fence and records `viewer-reenabled` in
+    `hub_enrollment_audit`.
 
 #### Provider 1: GitHub OAuth (first, zero-IdP teams)
 
@@ -545,16 +570,23 @@ sequenceDiagram
      any credential is sealed.
 - **Lifecycle, leave, and revocation.** Credentials still expire after 90 days
   (`CREDENTIAL_MS`) with automatic 14-day rotation (`ROTATE_MS`). Add
-  `POST /v1/leave` (authenticated with the host credential) so `jig hub leave`
-  persists a local retryable revocation intent (keeping the credential the
-  call authenticates with), calls the hub to revoke the host, free its
-  `max_hosts_per_viewer` slot immediately, and record `host-left` in
-  `hub_enrollment_audit`, and deletes local credentials only after the hub
-  confirms revocation (or answers that the host is already revoked). While the
-  hub is unreachable the pending intent stays queued and `jig hub leave` and
-  the dispatcher tick keep retrying `POST /v1/leave`; until it lands the host
-  stays counted among unrevoked hosts and holds its budget slot, and an
-  administrator reconciles a stuck intent with `jig hub revoke <host>` or
+  `POST /v1/leave` (signed with the host's Ed25519 key and authenticated
+  by its host credential) so `jig hub leave` persists a local retryable
+  revocation intent (keeping the credential the call authenticates with),
+  calls the hub to revoke the host, frees its `max_hosts_per_viewer` slot
+  immediately, and records `host-left` in `hub_enrollment_audit`, and deletes
+  local credentials only after the hub confirms revocation (or answers that
+  the host is already revoked). The hub keeps a durable revocation tombstone
+  (`host_revocations`: host ID, host public key, revoked_at), and
+  `POST /v1/leave` verifies its signature against the recorded host public
+  key even after revocation, so a retry after the hub committed the leave but
+  lost its response reaches the leave handler and returns
+  `200 already-revoked` rather than `401` before invocation — the one
+  idempotent acknowledgement path. While the hub is unreachable the pending
+  intent stays queued and `jig hub leave` and the dispatcher tick keep
+  retrying `POST /v1/leave`; until it lands the host stays counted among
+  unrevoked hosts and holds its budget slot, and an administrator reconciles
+  a stuck intent with `jig hub revoke <host>` or
   `jig hub revoke --owner <viewer>`. Administrators can revoke one host
   (`jig hub revoke <host>`) or every host owned by a departing contributor
   (`jig hub revoke --owner <viewer>`), and contributors can revoke their own
@@ -759,6 +791,46 @@ endpoint can bypass `receipt.get` or leak peer host details:
 
 ### Security and operational boundaries
 
+#### Authorization lifecycle transitions
+
+**Invariant.** Every sign-in, grant, enrollment, and revocation transition is
+driven by durable hub state on a bounded freshness deadline — never by the
+presence, recency, or activity of a browser session — and is complete at both
+ends: the route or action that begins a state creates everything the completing
+route or action validates, revocation is fenced on the server so pending state
+cannot outrun it, and a retried request after a lost reply reaches the
+already-committed result instead of failing at authentication.
+
+- **Flow creation before validation.** `GET /auth/login` creates the
+  `hub_auth_flows` row and sets `__Host-jig_flow` with fresh random state, a
+  PKCE verifier and challenge, and (for OIDC) a nonce before redirecting to
+  the provider; `GET /auth/callback` requires that cookie and validates state,
+  verifier, and nonce hash against the stored row. A first-time browser has no
+  flow cookie, and that is the ordinary case.
+- **Reconciliation independent of sessions.** The hub runs
+  `reconcileOwnedHosts` on its own schedule at least every
+  `auth.reverify_interval` (and before any owned host's `hello`), not only
+  when a browser session re-verifies, so an expired or logged-out session
+  never leaves an owned host on a stale grant.
+- **Narrowing on verified write permissions.** Owned-host narrowing is keyed
+  to the repository set where `ownerViewer` still holds verified `write`
+  permission, separately from the viewer's `/feed` read grant: a `write`-to-
+  `read` downgrade narrows the host to the remaining verified-`write`
+  repositories, and revoking the last one revokes its host and watch
+  credentials.
+- **Viewer revocation fence.** `jig hub revoke-viewer <viewer>` persists a
+  fence in `hub_viewer_revocations` (`viewer`, `revoked_at`,
+  `grant_revision`) that `/auth/login`, `/auth/callback`, `approveJoin`, and
+  `redeemJoin` check atomically, invalidating every approved, unconsumed join
+  and in-flight flow for that viewer; `jig hub allow-viewer <viewer>` clears
+  the fence and records `viewer-reenabled` in `hub_enrollment_audit`.
+- **Idempotent leave acknowledgement.** `POST /v1/leave` keeps a durable
+  revocation tombstone (`host_revocations`: host ID, host public key,
+  revoked_at) and verifies the request's Ed25519 signature against the
+  recorded host public key, so a retry after a committed-but-lost response
+  reaches the leave handler and receives `200 already-revoked` rather than
+  `401` before invocation.
+
 #### Explicit listener isolation
 
 The hub keeps its listeners strictly separated so a bug or exposure in one
@@ -769,7 +841,7 @@ surface never reaches another:
 | **Webhook listener** (`webhooks.listen`) | `/webhooks/<source>` (404 everywhere else) | Loopback or private address behind the public outbound webhook tunnel (Cloudflare Tunnel / Tailscale Funnel) | Source HMAC signature verification before body parse; 25 MiB cap; per-source rate limit | `/auth/`, `/feed`, dashboard pages, `/v1/` |
 | **Host protocol listener** (`host.listen`) | `/v1/*` | Loopback, private network, or a dedicated TLS reverse proxy (separate hostname/ingress from the webhook tunnel) | Host / watch bearer credential (plus rate-limited `/v1/join` for device-grant start); responses signed with hub Ed25519 key | Human session cookies, `/auth/`, `/feed`, `/webhooks/` |
 | **Front feed listener** (`feed`, active in `front` and `both`) | `/feed`, `/health` | Unix socket (`0660`/`0710`) or loopback + `x-jig-front-secret` | Trusted front header (`Tailscale-User-Login`, `X-Jig-Viewer`, or validated Cloudflare Access JWT) | `/webhooks/`, `/v1/`, `/auth/` |
-| **Human-auth listener** (`auth`, active in `hub` and `both`) | `/auth/*`, `/feed`, `/health` (and dashboard upstream) | Loopback behind a TLS 1.2+ reverse proxy (or Cloudflare Workers TLS) with `Strict-Transport-Security` | `__Host-jig_session` cookie on session-protected routes; `GET /auth/login` and `GET /auth/callback` are unauthenticated flow routes checked by the `__Host-jig_flow` cookie, PKCE, state, and optional OIDC nonce; front identity headers ignored | `/webhooks/`, `/v1/` |
+| **Human-auth listener** (`auth`, active in `hub` and `both`) | `/auth/*`, `/feed`, `/health` (and dashboard upstream) | Loopback behind a TLS 1.2+ reverse proxy (or Cloudflare Workers TLS) with `Strict-Transport-Security` | `__Host-jig_session` cookie on session-protected routes; `GET /auth/login` (creates the `__Host-jig_flow` cookie, state, PKCE, and optional OIDC nonce) and `GET /auth/callback` (validates them) are unauthenticated flow routes; front identity headers ignored | `/webhooks/`, `/v1/` |
 
 - **TLS and reverse-proxy expectations.** Cookie-based human sign-in requires
   TLS end-to-end from the browser to the reverse proxy or platform edge
@@ -920,11 +992,13 @@ coverage test:
 
 - **Human auth telemetry:** login starts, callbacks (`ok`, `invalid-state`,
   `pkce-mismatch`, `permission-denied`, `provider-error`), active sessions,
-  permission re-verifications (and revocations/narrowings), CSRF refusals, and
-  JWKS refresh latency.
+  permission re-verifications (and revocations/narrowings),
+  `reconcileOwnedHosts` runs, viewer fences and re-enables, CSRF refusals,
+  and JWKS refresh latency.
 - **Self-enrollment telemetry:** self-enroll confirmations, refusals by reason
   (`no-write-permission`, `host-cap-reached`, `code-mismatch`, `host-conflict`,
-  `disabled`), `/v1/leave` calls, and host revocations by owner.
+  `disabled`, `viewer-revoked`), `/v1/leave` calls (including
+  `already-revoked` acknowledgements), and host revocations by owner.
 - **Feed visibility and contributor telemetry:** `/feed` requests by `fleetScope`
   (`none`, `owned`, `all`), `scopeInvalidation` emissions, `owner-ineligible`
   refusals in `hello` and `/v1/renew`, `hello-busy` load-shedding counts, and
@@ -981,29 +1055,40 @@ acceptance bar.
    `hub_auth_flows` and `hub_human_sessions` (with `groups_sealed`) in
    `plugin/hub/storage/schema.ts` (registered in
    `plugin/shared/records/registry-hub.ts`, keeping sessions out of
-   `backup.ts`), implement `/auth/{login,callback,logout,logout-all,me}`
-   with HKDF-derived keys, `__Host-` cookies, atomic flow consumption,
-   session rotation, and CSRF/PKCE checks, keeping only `/auth/login` and
-   `/auth/callback` unauthenticated and flow-cookie/state/PKCE/nonce
-   validated, implement `reverifyGrants` over `principal.groups` and
-   `groups_sealed`, add `front:` namespace normalization and the existing
-   grant migration, reconcile owned host scopes or revoke their credentials
-   when live authorization is withdrawn, ship the GitHub OAuth provider
-   verifying immutable `github:<id>` and live repository permissions via the
-   hub's GitHub App (`Metadata: read`), add `jig hub revoke-viewer` (revoking
-   the viewer's owned hosts by default), turn on cookie-authenticated `/feed`
-   on the `"auth"` listener, and add `auth.mode: front | hub | both` listener
-   isolation checks in `jig doctor hub`.
+   `backup.ts`), add `hub_viewer_revocations`, implement
+   `/auth/{login,callback,logout,logout-all,me}` with HKDF-derived keys,
+   `__Host-` cookies, `/auth/login` creating the flow cookie/state/PKCE
+   verifier (and OIDC nonce) and `/auth/callback` atomically consuming and
+   validating them, session rotation, and CSRF/PKCE checks, keeping only
+   `/auth/login` and `/auth/callback` unauthenticated, implement
+   `reverifyGrants` over `principal.groups` and `groups_sealed` plus
+   scheduled `reconcileOwnedHosts`, add `front:` namespace normalization
+   and the existing grant migration, narrow owned host scopes to the remaining
+   verified-`write` repositories or revoke their credentials when live
+   authorization is withdrawn (including on a `write`-to-`read` downgrade),
+   ship the GitHub OAuth provider verifying immutable `github:<id>` and live
+   repository permissions via the hub's GitHub App (`Metadata: read`), add
+   `jig hub revoke-viewer` (persisting the viewer fence and revoking the
+   viewer's owned hosts by default) and `jig hub allow-viewer`, turn on
+   cookie-authenticated `/feed` on the `"auth"` listener, and add
+   `auth.mode: front | hub | both` listener isolation checks in
+   `jig doctor hub`.
    - *Acceptance:* `scripts/check-portability.ts` and
      `scripts/check-records-registry.ts` pass; negative tests reject invalid
      state, PKCE mismatch, wrong or `null` `Origin`, missing CSRF token, open
      `return_to` redirects, session fixation, concurrent callback replay,
-     and spoofed front headers on `"auth"`; `/auth/login` and
-     `/auth/callback` work without a session cookie when the flow cookie,
-     state, and PKCE verify and fail closed without them; `front:`,
-     `github:`, and `oidc:` viewer keys cannot collide; a removed
-     contributor's owned hosts narrow or revoke their credentials and cannot
-     rotate; planted-secret fixtures prove zero tokens or secrets appear in
+     and spoofed front headers on `"auth"`; a first-time browser with no
+     cookies completes `/auth/login` → provider → `/auth/callback`,
+     `/auth/login` creating the flow cookie, state, and PKCE verifier (and
+     OIDC nonce), and `/auth/callback` fails closed when they are absent or
+     mismatched; `front:`, `github:`, and `oidc:` viewer keys cannot
+     collide; a removed contributor's owned hosts narrow or revoke their
+     credentials and cannot rotate, including when their browser session
+     expired or logged out, on a `write`-to-`read` downgrade (narrowing),
+     and when the last verified `write` repository is removed (revocation);
+     `jig hub revoke-viewer` fences the viewer so sign-in and pending-join
+     redemption fail closed until `jig hub allow-viewer` clears it;
+     planted-secret fixtures prove zero tokens or secrets appear in
      storage, backups, or telemetry; a hub running `auth.mode: hub` serves
      filtered `/feed` across restarts and `auth.mode: front` passes unchanged.
 3. **Wave 3 — IdP-verified host self-enrollment and `POST /v1/leave`.**
@@ -1022,8 +1107,9 @@ acceptance bar.
    `approveJoin` and `redeemJoin`, pinned hub fingerprint verification
    against an independently obtained `--fingerprint`, add
    `host.trusted_proxy_header` for proxied `/v1/join` rate limiting, add
-   `POST /v1/leave` with a retryable local revocation intent for
-   `jig hub leave`, `/auth/hosts` self-revocation, and
+   `POST /v1/leave` with a retryable local revocation intent and a durable
+   `host_revocations` tombstone for idempotent `already-revoked`
+   acknowledgement for `jig hub leave`, `/auth/hosts` self-revocation, and
    `jig hub revoke --owner <viewer>`.
    - *Acceptance:* a contributor enrolls a workstation end-to-end without
      `jig hub approve`; pinned Ed25519 fingerprint verification against the
@@ -1031,11 +1117,17 @@ acceptance bar.
      key is refused; device-code phishing links without typed code/key
      confirmation fail; host-ID collision against a manual or peer host fails
      with `409 host-conflict`; access removed between approval and
-     redemption fails with `403 no-write-permission`; concurrent joins cannot
-     bypass `max_hosts_per_viewer`; a self-enrolled host's owner lease
-     claim/renewal, `release-owner --to`, and undo acknowledgement are
-     refused; an unreachable-hub `jig hub leave` retains its pending intent
-     and keeps retrying until revoked; `jig hub revoke --owner` frees slots
+     redemption (including a `write`-to-`read` downgrade) fails with
+     `403 no-write-permission`, and a downgraded owned host narrows to the
+     remaining verified-`write` repositories; a viewer revoked by
+     `jig hub revoke-viewer` cannot sign in again and its pending approved
+     join fails closed at redemption until `jig hub allow-viewer` clears the
+     fence; concurrent joins cannot bypass `max_hosts_per_viewer`; a
+     self-enrolled host's owner lease claim/renewal, `release-owner --to`,
+     and undo acknowledgement are refused; an unreachable-hub `jig hub leave`
+     retains its pending intent and keeps retrying until revoked; a leave
+     retried after a committed-but-lost response reaches `POST /v1/leave` and
+     receives `200 already-revoked`; `jig hub revoke --owner` frees slots
      and audits cleanly.
 4. **Wave 4 — Contributor-only dispatcher mode and simultaneous fallback
    throttling.**
