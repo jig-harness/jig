@@ -10,10 +10,15 @@ release: patch
   counted as `timed-out`.
 - A dispatched pickup could spend its whole deadline re-running the full
   gates after each small fix and end with no result. Its prompt now bounds
-  validation: at most two full gate runs in the foreground, the failing
-  checks alone rerun between them, and a clean `failed` with a
-  `gates-failed` diagnosis once the retries make no progress. Each run and
+  validation: at most two full gate runs for each validation the
+  repository's plan and the skill's workflow require, in the foreground,
+  the failing checks alone rerun between them, and a clean `failed` with a
+  `gates-failed` diagnosis once the retries make no progress. A fixed
+  batch's per-member staged validation and its final whole-batch
+  validation are required runs, never retries. Each run and
   targeted check has a timeout that ends before the deadline, and once two
   thirds of the deadline have passed it starts none that cannot finish and
-  records `failed` with what remains. `/jig:do-item`'s dispatched-pass
-  rules state the same bound.
+  records `failed` with what remains. A pickup that records `gates-failed`
+  is handed off with its diagnosis and never relaunched for a fresh
+  allowance, through the immediate retry or the ordinary stall relaunch.
+  `/jig:do-item`'s dispatched-pass rules state the same bound.

@@ -336,6 +336,35 @@ describe("a stalled pickup's relaunch", () => {
     ]);
   });
 
+  it("does not relaunch a stalled pickup a gates-failed report stopped when its tree holds unshipped work, handing it off with its diagnosis", () => {
+    const source: ReadRecord = {
+      ...ended(),
+      report: {
+        at: "2026-11-18T06:30:00.000Z",
+        by: "agent",
+        report: {
+          schema: "closing-report/v1",
+          cause: "gates-failed",
+          concluded:
+            "The gates still fail on the parser test this branch changes.",
+          suggested_next: { owner: "line", step: "Fix the parser test." },
+          gate_failure: { base: HEAD, check: "lint" },
+        },
+      },
+    };
+    const plan = planPickups(input([source], { tree: unpushed }));
+    expect(relaunches(plan)).toEqual([]);
+    expect(stalls(plan)).toEqual([
+      expect.objectContaining({
+        target: ITEM.key,
+        evidence: expect.objectContaining({
+          concluded:
+            "The gates still fail on the parser test this branch changes.",
+        }),
+      }),
+    ]);
+  });
+
   it("defers a served claimant check to the fresh tracker read", () => {
     const plan = planPickups({
       ...input([ended({ servedPerson: "earlier" })], { tree: clean }),

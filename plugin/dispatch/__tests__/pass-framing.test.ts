@@ -145,7 +145,9 @@ describe("a pickup's validation retries", () => {
         .split("\n")
         .filter((l) => l.startsWith("Bound validation retries"));
       expect(line).toBeDefined();
-      expect(line).toContain("at most twice");
+      expect(line).toContain(
+        "at most twice for each validation the repository's plan and the skill's workflow require",
+      );
       expect(line).toContain("only the checks it named");
       expect(line).toContain("never in the background");
       expect(line).toContain("two thirds of it have passed");
@@ -179,6 +181,33 @@ describe("a pickup's validation retries", () => {
       expect(prompt.indexOf(line ?? "")).toBeLessThan(footer);
     });
   }
+
+  it("single item: leaves a fixed batch's required validations out of its bound", () => {
+    const prompt = pickupPassArgv(record, []).at(-1) ?? "";
+    expect(prompt).not.toContain("whole-batch validation");
+  });
+
+  it("fixed batch: counts each member's staged validation and the whole-batch validation as required, never as retries", () => {
+    const prompt =
+      pickupPassArgv(
+        {
+          ...record,
+          batchItems: [
+            { key: "#1", person: "factory" },
+            { key: "#2", person: "factory" },
+          ],
+        } as unknown as LaunchRecord,
+        [],
+      ).at(-1) ?? "";
+    const [line] = prompt
+      .split("\n")
+      .filter((l) => l.startsWith("Bound validation retries"));
+    expect(line).toBeDefined();
+    expect(line).toContain(
+      "the repository's validation plan on each member's staged work before its commit and once over the whole batch diff before the pull request are each a required validation of its own, never a retry",
+    );
+    expect(line).toContain("never drop the whole-batch validation");
+  });
 
   it("leaves follow-up and steward passes without the pickup's validation bound", () => {
     for (const argv of [

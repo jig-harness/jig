@@ -223,6 +223,15 @@ export function relaunchStep(
   input: RelaunchInput,
 ): RelaunchStep {
   if (!ruleApplies(latest, input) || !input.sessions.ok) return NONE;
+  // A pickup that stopped with a gates-failed report is handed off with
+  // its diagnosis: the ordinary stall relaunch never gives it a fresh
+  // allowance. A red-base recovery is the one exception, since that
+  // report is its evidence that the base failed the check.
+  if (
+    latest.report?.report.cause === "gates-failed" &&
+    !redBaseRecovery(input.dependency)
+  )
+    return NONE;
   const { record } = latest;
   const path = (record.workspace as { path: string }).path;
   const open = input.sessions.workspaces.find((w) => w.path === path);

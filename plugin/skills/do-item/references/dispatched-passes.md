@@ -124,19 +124,26 @@ the `jig dispatch report` command for its closing report. In such a pass:
   request still opens only after validation and the pre-PR review.
 - **Validation retries are bounded.** A full run of the repository's
   gates takes a large share of the deadline, more so on a slower model, so
-  a pass runs the full gate command at most twice, each in the foreground
+  a pass runs the full gate command at most twice for each validation
+  the repository's plan requires, each in the foreground
   (never backgrounded and polled with sleeps); a pre-push hook that runs
   the full gates counts as a run. After a full run fails, it
   fixes what the run named and reruns only those checks (the failing test
-  files or the named gate), and starts the second full run only once they
-  pass. When a check still fails after two fixes, or the second full run
-  fails, it stops retrying: it pushes what is committed (unless the
+  files or the named gate), and starts the second full run for that
+  validation only once they pass. When a check still fails after two
+  fixes, or that second full run fails, it stops retrying: it pushes
+  what is committed (unless the
   repository requires validation before every push, or the pre-push hook
   runs the full gates and both runs are spent, when a push would run them
   again and be refused), records `failed`,
   and gives the closing report the cause `gates-failed`, its
   `gate_failure` only when the base commit and failing check are both
-  known, and a diagnosis of what failed and what it tried. It runs every
+  known, and a diagnosis of what failed and what it tried. For a fixed
+  batch, the validation plan on each member's staged work before its
+  commit and once over the whole batch diff before the pull request are
+  required validations of their own, never retries: it runs each once
+  and never drops the whole-batch validation to stay within the bound.
+  It runs every
   full run and targeted check under a timeout that ends before the
   deadline with time left to push and record the result, so a hung check
   cannot hold the pass until the wrapper stops it. Once

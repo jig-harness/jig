@@ -861,7 +861,7 @@ function redBaseClaim(
   return false;
 }
 
-/** Retry a failed pickup under its own claim before starting the stall timer, unless a gates-failed report stopped it: that failure is handed off with its diagnosis, never given a fresh two-run allowance. */
+/** Retry a failed pickup under its own claim before starting the stall timer, unless a gates-failed report stopped it: that failure is handed off with its diagnosis, never given a fresh validation allowance (and the ordinary stall relaunch skips it too, in `pickup-relaunch.ts`). */
 function retryFailedPickup(
   item: ClaimedItem,
   input: PickupInput,

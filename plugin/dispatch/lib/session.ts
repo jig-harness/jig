@@ -160,15 +160,29 @@ const PUSH_BEFORE_VALIDATION_LINE =
  * Why a pickup bounds its validation retries: a full gate run takes a large
  * share of a pass's deadline, more so on a slower model, and a pass that
  * reruns it after each small fix (or backgrounds it and polls it with
- * sleeps) reaches the deadline with nothing recorded. Two full runs, reruns
- * scoped to the failing checks between them, and a clean `failed` with a
- * `gates-failed` diagnosis end the pass with a result a person can act on;
- * a pre-push hook that runs the full gates counts as a run, each validation
- * command runs under a timeout that ends before the deadline, and a third
- * of the deadline kept back leaves time to push and record.
+ * sleeps) reaches the deadline with nothing recorded. The bound counts
+ * full runs per required validation, never per pass: the workflow a skill
+ * requires may need several (a fix for each member of a batch before its
+ * commit, and the whole-batch validation before the pull request), and the
+ * bound must not forbid one or force it to be skipped. Two full runs for
+ * each required validation, reruns scoped to the failing checks between
+ * them, and a clean `failed` with a `gates-failed` diagnosis end the pass
+ * with a result a person can act on; a pre-push hook that runs the full
+ * gates counts as a run, each validation command runs under a timeout that
+ * ends before the deadline, and a third of the deadline kept back leaves
+ * time to push and record.
  */
 const VALIDATION_BOUND_LINE =
-  "Bound validation retries, since each full run of the repository's gates costs a large share of this pass's deadline: run the full gate command at most twice in this pass, each in the foreground and never in the background polled with sleeps; a pre-push hook that runs the full gates counts as a run. After a full run fails, fix what it named and rerun only the checks it named (the failing test files or the named gate), and start the second full run only once those pass. When a check still fails after two fixes, or the second full run fails, stop retrying: push what is committed (under the rule above: where the repository requires validation before every push, push nothing; where the pre-push hook runs the full gates and both runs are spent, push nothing, since that push would run them again and the hook would refuse it), record failed, and give the closing report the cause gates-failed, its gate_failure only when the base commit and the failing check are both known, and a diagnosis of what failed and what you tried. The deadline stays a backstop, and this is where the pass wraps up: run every full run and targeted check under a timeout that ends before the deadline with time left to push and record the result, so a hung check cannot hold the pass until the wrapper stops it; once two thirds of it have passed (the launch details give its length and end time), start no full run or targeted rerun that cannot finish before it; when the pull request cannot be opened in the time left, push under the rule above, record failed and say in the closing report what remains.";
+  "Bound validation retries, since each full run of the repository's gates costs a large share of this pass's deadline: run the full gate command at most twice for each validation the repository's plan and the skill's workflow require, each in the foreground and never in the background polled with sleeps; a pre-push hook that runs the full gates counts as a run. After a full run fails, fix what it named and rerun only the checks it named (the failing test files or the named gate), and start the second full run for that validation only once those pass. When a check still fails after two fixes, or that second full run fails, stop retrying: push what is committed (under the rule above: where the repository requires validation before every push, push nothing; where the pre-push hook runs the full gates and both runs are spent, push nothing, since that push would run them again and the hook would refuse it), record failed, and give the closing report the cause gates-failed, its gate_failure only when the base commit and the failing check are both known, and a diagnosis of what failed and what you tried. The deadline stays a backstop, and this is where the pass wraps up: run every full run and targeted check under a timeout that ends before the deadline with time left to push and record the result, so a hung check cannot hold the pass until the wrapper stops it; once two thirds of it have passed (the launch details give its length and end time), start no full run or targeted rerun that cannot finish before it; when the pull request cannot be opened in the time left, push under the rule above, record failed and say in the closing report what remains.";
+
+/**
+ * A fixed batch's own required validations, beside the shared bound: the
+ * batch skill runs the repository's validation plan on each member's staged
+ * work before its commit and once over the whole batch diff before the pull
+ * request, so those runs are required runs, never retries the bound
+ * counts.
+ */
+const BATCH_VALIDATION_BOUND_LINE = `${VALIDATION_BOUND_LINE} For a fixed batch, the repository's validation plan on each member's staged work before its commit and once over the whole batch diff before the pull request are each a required validation of its own, never a retry: run each once and never drop the whole-batch validation to stay within this bound.`;
 
 /**
  * Why a pickup pushes and records before it ends, whatever ends it: work
@@ -426,7 +440,7 @@ function pickupPassPrompt(
     "The skill invocation above carries no argument by design: the launch details at the end name the target item (`Target item:`) and, for a fixed served batch, its member keys, and that launch details section is the argument the skill's workflow reads.",
     FOREGROUND_LINE,
     PUSH_BEFORE_VALIDATION_LINE,
-    VALIDATION_BOUND_LINE,
+    isBatch ? BATCH_VALIDATION_BOUND_LINE : VALIDATION_BOUND_LINE,
     PUSH_AND_RECORD_LINE,
     `Where a step needs a person's decision, do not guess: carry out what does not depend on it, then stop, and end your output with one line that starts "${QUESTION_PREFIX}" and states what the person must decide, with no secret or personal data in it. The dispatcher sends that line to a person.`,
     ...staticFramingLines(true),
