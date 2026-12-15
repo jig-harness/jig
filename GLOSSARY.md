@@ -44,6 +44,24 @@ make, use the entry's term instead.
   order and persists that sequence across restart; a changed authority instance
   requires a fresh authorization handshake.
 
+<a id="authorization-ledger"></a>
+
+- **Authorization ledger** — the append-only record of revocations, narrower
+  grants, and verified identity changes in a *hub*'s directory partition,
+  advanced with a monotonic generation and mirrored outside the point-in-time
+  SQLite backup set. After a restore, the hub replays entries newer than the
+  restored generation before serving an authorization decision, so a backup
+  taken before a revocation cannot reinstate access.
+
+<a id="host-signing-key"></a>
+
+- **Host signing key** — a persistent Ed25519 key pair a host generates for
+  itself at enrollment, separate from the ephemeral X25519 key that decrypts
+  hub-sealed credentials. The host keeps the private key locally and the
+  *hub* records the public key on the enrollment and its revocation
+  tombstone, so the host can sign `POST /v1/leave` and the hub can verify
+  it after revocation.
+
 <a id="scope-invalidation"></a>
 
 - **Scope invalidation** — a feed event that tells a consumer to remove a row
@@ -602,7 +620,7 @@ make, use the entry's term instead.
   watchdog notices it; when the job belongs to serialized post-merge
   verification, the watchdog also cancels the run, since it holds the slot
   every newer run waits behind.
-- **Enterprise Managed User** — a GitHub account that an enterprise
+- <a id="enterprise-managed-user"></a>**Enterprise Managed User** — a GitHub account that an enterprise
   manages through its identity provider: GitHub creates it when the
   identity provider provisions the user, from an identifier the identity
   provider supplies. On GitHub.com, its visible login joins a handle and the
@@ -3384,6 +3402,57 @@ make, use the entry's term instead.
   within the host's approved scope, and to read its own pull request from
   the hub's copy. Waiting for updates and reading pull requests are its only
   permissions.
+- <a id="host-self-enrollment"></a>**Host self-enrollment** — enrolling a
+  dispatcher host with a *hub* by proving the contributor's identity and
+  repository write access through the hub's human sign-in flow instead of
+  waiting for a hub administrator to run `jig hub approve`. The hub verifies
+  the contributor's repository write permissions, scopes the resulting *host
+  credential* to those repositories, records the contributor as the host's
+  owner and logs the enrollment in the audit trail. See
+  [design/hub-enterprise-auth.md](design/hub-enterprise-auth.md).
+- <a id="contributor-only-dispatcher"></a>**Contributor-only dispatcher** — an
+  enrolled *dispatcher* host configured with `owner: false` (or `mode:
+  contributor`) that runs drives, pickups and follow-ups only for the people
+  its local `serve[]` list names, and never holds a repository *owner lease*
+  or runs single-writer repository owner duties. Always-on owner hosts hold
+  those duties while each engineer runs their own workstation dispatcher. See
+  [design/hub-enterprise-auth.md](design/hub-enterprise-auth.md).
+- <a id="host-owner-scoped-visibility"></a>**Host-owner-scoped visibility** —
+  the *hub* source-feed rule that shows an authenticated contributor the
+  *fleet* and *machine* details (capacity, accounts, walls, tick receipts and
+  workspace paths) of their own enrolled hosts beside shared repository
+  *public* work, without exposing any peer's private host. See
+  [design/hub-enterprise-auth.md](design/hub-enterprise-auth.md).
+- <a id="idp"></a>**IdP (identity provider)** — an external service that signs
+  a person in and attests who they are (and optionally which groups they
+  belong to) to another application, such as GitHub OAuth, Okta, Microsoft
+  Entra or Google Workspace.
+- <a id="oidc"></a>**OIDC (OpenID Connect)** — an identity layer built on
+  OAuth 2.0 that lets an application verify a person's sign-in and claims
+  through a signed *JWT* issued by an *IdP*, using standard discovery
+  metadata and a public *JWKS*.
+- <a id="jwt"></a>**JWT (JSON Web Token)** — a compact, signed JSON object an
+  identity provider or front issues to assert claims about a signed-in
+  subject, audience, issuer and expiry time.
+- <a id="jwks"></a>**JWKS (JSON Web Key Set)** — a JSON document of public
+  signing keys published by an *IdP* so a relying service can verify *JWT*
+  signatures without sharing a secret.
+- <a id="pkce"></a>**PKCE (Proof Key for Code Exchange)** — an OAuth 2.0 and
+  *OIDC* extension that binds an authorization code to a per-flow secret
+  verifier, preventing an intercepted callback code from being redeemed by
+  another client.
+- <a id="csrf"></a>**CSRF (cross-site request forgery)** — an attack in which
+  a third-party web page tricks a signed-in person's browser into sending an
+  unintended state-changing request carrying their session cookie.
+- <a id="tls"></a>**TLS (Transport Layer Security)** — the cryptographic
+  protocol that encrypts network connections and authenticates servers for
+  HTTPS.
+- <a id="saml"></a>**SAML (Security Assertion Markup Language)** — an
+  XML-based enterprise single-sign-on protocol for exchanging authentication
+  assertions between an *IdP* and a service provider.
+- <a id="scim"></a>**SCIM (System for Cross-domain Identity Management)** — a
+  standard REST protocol for automating user and group provisioning and
+  deprovisioning from an enterprise directory.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment.

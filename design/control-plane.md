@@ -1529,8 +1529,12 @@ repositories alone
 through `jig ask` to hosts, whose grant or scope covers their repository.
 What hosts report is untrusted text, as the forge's text is: the page
 renders it as text, never as markup, and `jig ask` hands it to an agent
-fenced as quoted data, never as instructions. A sign-in of the hub's own,
-for a team without a private network, is left out until a team needs it.
+fenced as quoted data, never as instructions. Optional hub-native human
+sign-in, [host self-enrollment](../GLOSSARY.md#host-self-enrollment) and
+[host-owner-scoped visibility](../GLOSSARY.md#host-owner-scoped-visibility)
+for teams without a private-network front are designed in
+[hub-enterprise-auth.md](hub-enterprise-auth.md) (item 63,
+[ADR-0016 v1.10](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)).
 
 ### How it fits the rest of Jig
 
@@ -1760,8 +1764,12 @@ owner-leases wave):
 - **More than one node.** One hub per person or organization, partitioned
   as [The size it is built for](#the-size-it-is-built-for) says, carries the
   size Jig is built for; a hub that outgrows one is a decision of its own.
-- **A hub's own sign-in for people.** The private-network front names the
-  viewer; a sign-in of the hub's own waits for a team that cannot use one.
+- **A hub's own sign-in for people (separate item).** The core control-plane
+  waves rely on a private-network front; optional hub-native human sign-in
+  (GitHub OAuth and OIDC), host self-enrollment, contributor-only mode and
+  host-owner-scoped `/feed` visibility are designed separately in
+  [hub-enterprise-auth.md](hub-enterprise-auth.md) (item 63,
+  [ADR-0016 v1.10](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)).
 - **Hubs talking to each other**, and a host enrolled in two hubs.
 - **A dashboard that reads each host over SSH, or merges the source feeds
   of hosts it can reach.** Either would be a second way to build one view
