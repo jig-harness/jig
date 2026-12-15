@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { admission, settle } from "../../../shared/worker-delegation.ts";
+import { expectCapacityExhaustedRefusal } from "../../../shared/__tests__/refusal-procedure.ts";
 
 const SKILL_DIR = resolve(import.meta.dir, "..");
 const read = (relative: string): string =>
@@ -61,29 +62,7 @@ describe("the scout worker procedure", () => {
   });
 
   test("forbids looping on a capacity-exhausted refusal and requires immediate native fallback", () => {
-    const start = PROCEDURE.indexOf("- **`use: false`**:");
-    const admission =
-      start < 0 ? "" : (PROCEDURE.slice(start).split(/\n\n|\n## /)[0] ?? "");
-    const row = (name: string): string =>
-      PROCEDURE.split("\n").find((line) =>
-        line.startsWith(`| \`${name}\` |`),
-      ) ?? "";
-    const partial = row("partial");
-    const native = row("native");
-
-    expect(admission).toContain("capacity-exhausted");
-    expect(admission.toLowerCase()).toContain("never retry");
-    expect(admission).toContain("`retry` is always `false`");
-    expect(admission).toContain("native way");
-
-    expect(partial).toContain("never retry");
-    expect(partial).toContain("refused brief is not retried");
-    expect(partial).toContain("native way");
-
-    expect(native).toContain("capacity-exhausted");
-    expect(native.toLowerCase()).toContain("never retry");
-    expect(native).toContain("`retry` is always `false`");
-    expect(native).toContain("native way");
+    expectCapacityExhaustedRefusal(PROCEDURE);
   });
 
   test("a scout role the host admits takes the scouts whatever model they resolved", () => {
