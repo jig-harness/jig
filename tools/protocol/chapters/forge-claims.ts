@@ -265,10 +265,7 @@ export const FORGE_CLAIMS_CHAPTER: Chapter = {
     "The claims a driver and a dispatcher post on a pull request: a driver's takeover of another clone's drive, a dispatching host's launch of a drive, and a driver's announcement that a head is safe to merge.",
   version: 1,
   status: "provisional",
-  planItems: [
-    { item: 40, epic: 517 },
-    { item: 49, epic: 865 },
-  ],
+  planItems: [{ item: 49, epic: 865 }],
   module: "tools/protocol/chapters/forge-claims.ts",
   sections: [
     { source: `${REGISTRY}#RECORD_KINDS`, render: kindsTable },

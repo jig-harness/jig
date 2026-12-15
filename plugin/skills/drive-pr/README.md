@@ -433,8 +433,12 @@ A `gh api` write is refused when an expansion builds any part of its endpoint pa
 since the value can name another target; its query string and field values
 may be expanded.
 
-On POSIX hosts, the driver also prepends a per-pass `PATH` shim directory
-for `git`, `gh`, `glab` and `hub` around every spawned pass. Those shims
+On POSIX hosts, the driver also prepends a
+[pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
+on `PATH` for those of `git`, `gh`, `glab` and `hub` found at installation
+around every spawned pass; a tool missing then gets no wrapper, so one a
+pass installs later into an already searched directory faces no shim where
+the hook does not cover the pass. Those shims
 enforce the same Git and forge refusal rules — direct pushes, direct
 merges (other than `--abort` and `--quit`), `git pull` (it fetches and
 merges), inline `alias.*` definitions in both their detached and attached

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Configuration catalog · Jig</title>
+<link rel="icon" href="../favicon.svg"><link rel="stylesheet" href="builder.css">
+<style>
+body{height:auto;overflow:auto}#catalog{max-width:1120px;width:92%;margin:auto;padding:20px 0 64px}#catalog nav{display:flex;align-items:center;gap:24px;padding-bottom:22px;border-bottom:1px solid var(--line)}#mode{margin-left:auto;color:var(--text);padding:10px 0}#catalog .hero{margin:46px 0 30px}#catalog p{max-width:78ch;line-height:1.75}#catalog h1{margin:12px 0 16px;font-size:clamp(34px,4vw,54px)}#catalog h2{margin:20px 0 12px}#catalog .metrics{display:flex;flex-wrap:wrap;gap:14px 36px;margin:24px 0 8px}#catalog .metrics strong{color:var(--mint);font-size:23px;margin-right:8px}#catalog details{padding:16px 0 20px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:10px 0 32px}#catalog details p{margin:10px 0}#catalog .filters{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}#catalog label{display:grid;grid-template-columns:1fr;gap:6px;flex:1 1 173px;color:var(--muted);max-width:100%;font-size:13px}#catalog label:first-child{flex-grow:2}#catalog input,#catalog select{width:100%;min-width:0;background-color:var(--panel);color:var(--text);border:1px solid var(--line);padding:10px 12px;border-radius:8px;min-height:44px;font-size:16px}#catalog #reset{color:var(--mint);min-height:44px;padding:8px}#catalog .entry{display:grid;grid-template-columns:minmax(0,1.14fr) minmax(0,1.4fr) minmax(0,1.1fr);gap:20px;padding:18px 0;border-top:1px solid var(--line)}#catalog .entry p{margin:0}#catalog .entry b{font:600 14px/1.5 var(--mono);color:var(--text)}#catalog .entry small{display:block;color:var(--muted);font-size:13px;margin-top:3px}#catalog .entry .note{color:var(--amber)}#catalog .entry a{display:inline-block;margin:0 12px 6px 0;padding:4px 0}#catalog #result{margin:20px 0;font:13px var(--mono);color:var(--mint)}#catalog code{white-space:normal}#catalog .key{font:13px var(--mono);color:var(--mint)}#catalog nav a{font-weight:680}
+@media(max-width:760px){#catalog .entry{grid-template-columns:1fr;gap:6px}#catalog .entry a{padding:10px 0}#catalog .hero{margin:26px 0 16px}#catalog .metrics{display:grid;gap:2px}}
+</style><script src="theme.js"></script></head>
+<body><div id="catalog">
+<nav><a href="index.html">← Configuration builder</a><a href="../config.html">Docs</a><button type="button" id="mode">Light theme</button></nav>
+<div class="hero"><span id="release" class="key"></span><h1>Configuration catalog</h1>
+<p>Find a setting, see where it belongs and follow its source. Open a file link to start a new example in the builder. Your current draft stays in its original tab.</p>
+<div class="metrics" id="metrics"></div></div>
+<details><summary>What’s covered and how to verify it</summary>
+<p id="explanation"></p>
+<p>The inventory includes repository and personal settings, review triage, fleet health, both priority records, local weights, dispatcher policy and overrides, the capacity catalog and hub settings. Each structured list or mapping counts once. Nested keys belong to the parent editor. A setting shared across files counts once unless its shape or meaning differs.</p>
+<p>Some entries are documentation only. Retired keys, enrollment records, protected feed credentials and installer-managed cleanup records explain where to go instead. Environment references come from the configuration manual and review driver, including the general override pattern. Internal test switches, isolated tool flags and unrelated service settings are outside this catalog.</p>
+<p>Version-sensitive defaults and decisions made at run time depend on your project or host. The offline preview checks shape and some interactions. It cannot verify paths, accounts, provider availability or changes already made on a server. Confirm those with the corresponding reader before adopting a draft.</p>
+<p><a id="schema" href="#">Audit schema ↗</a> · <a id="manual" href="#">Configuration manual ↗</a></p></details>
+<div class="filters">
+<label>Find by key, purpose or reader<input id="query" type="search" placeholder="Try max_rounds" autocomplete="off"></label>
+<label>Destination<select id="file"><option value="">All files</option></select></label>
+<label>Feature<select id="feature"><option value="">All features</option></select></label>
+<label>Access<select id="access"><option value="">All entries</option><option value="edit">Editable</option><option value="read">Reference</option></select></label>
+<button id="reset" type="button">Reset</button></div><div id="result" aria-live="polite"></div><div id="matches"></div>
+</div>
+<script src="generated/catalog.js"></script><script>
+const {fields,groups,scopes,version,revision}=window.CATALOG;
+const $=id=>document.getElementById(id);
+const base='https://github.com/jig-harness/jig/blob/'+revision+'/plugin/';
+$('release').textContent='JIG '+version+'  /  '+revision.slice(0,9);
+$('schema').href=base+'skills/audit/config-schema.yaml';
+$('manual').href=base+'CONFIGURATION.md';
+const count=origin=>fields.filter(f=>f.origin===origin).length;
+$('explanation').textContent='This snapshot covers all '+count('fields')+' standard schema entries and '+count('machine_fields')+' machine schema entries. It also includes settings described in the manual and additional readers, such as hub observability. Source links point to the exact version used.';
+const ref=fields.filter(f=>f.readOnly).length;
+$('metrics').innerHTML='<div><strong>'+fields.length+'</strong>catalog entries</div><div><strong>'+(fields.length-ref)+'</strong>editable</div><div><strong>'+ref+'</strong>reference only</div>';
+Object.values(scopes).forEach(s=>$('file').add(new Option(s.title+' · '+fields.filter(f=>f.scopes.includes(s.id)).length,s.id)));
+groups.slice().sort((a,b)=>a.title.localeCompare(b.title)).forEach(g=>$('feature').add(new Option(g.title,g.id)));
+const title=Object.fromEntries(groups.map(g=>[g.id,g.title]));
+const el=(tag,txt,cls='')=>{let e=document.createElement(tag);e.className=cls;e.textContent=txt;return e};
+function link(label,href){let e=el('a',label);e.href=href;e.target='_blank';e.rel='noopener';return e}
+const norm=v=>v.toLowerCase().replace(/\[\]/g,'').replace(/[._-]/g,' ');
+const sorted=fields.slice().sort((a,b)=>a.key.localeCompare(b.key)).map(f=>[f,norm([f.key,title[f.group],f.title,f.description,f.details,...(f.read_by||[])].join(' '))]);
+function draw(){
+ const query=norm($('query').value.trim()),terms=query.split(/\s+/),dest=$('file').value,group=$('feature').value,mode=$('access').value;
+ const matches=sorted.filter(([f,text])=>(!dest||f.scopes.includes(dest))&&(!group||f.group===group)&&(!mode||(!!f.readOnly===(mode==='read')))&&terms.every(w=>text.includes(w)));
+ if(query){const rank=f=>norm(f.key)===query?3:norm(f.key).includes(query)?2:terms.every(t=>norm(f.key).includes(t))?1:0;matches.sort((a,b)=>rank(b[0])-rank(a[0]))}
+ $('result').textContent=matches.length+' / '+fields.length+' entries';
+ const list=document.createDocumentFragment();
+ if(!matches.length)list.append(el('p','No matching entries. Reset the filters or try a shorter term.'));
+ for(const [f] of matches){
+ const line=el('div','','entry'),left=el('div',''),middle=el('div',''),right=el('div','');
+ left.append(el('b',f.key),el('small',title[f.group]+' · '+f.type));
+ middle.append(el('p',f.description));
+ if(f.readOnly)middle.append(el('small',f.readOnly,'note'));
+ for(const s of f.scopes)right.append(link(scopes[s].title+' →','index.html#'+s+'/'+encodeURIComponent(f.key)));
+ right.append(link('Source ↗',f.source));line.append(left,middle,right);list.append(line);
+ }
+ $('matches').replaceChildren(list);
+}
+['query','file','feature','access'].forEach(id=>$(id).addEventListener('input',draw));
+window.relayTheme($('mode'),light=>{$('mode').textContent=light?'Dark theme':'Light theme'});
+$('reset').onclick=()=>{for(const k of ['query','file','feature','access'])$(k).value='';draw();$('query').focus()};
+draw();
+</script></body></html>

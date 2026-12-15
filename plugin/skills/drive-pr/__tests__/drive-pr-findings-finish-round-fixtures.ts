@@ -1,3 +1,4 @@
+import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { seedAcceptedLadder } from "./ladder-verdict-fixture.ts";
 import assert from "node:assert/strict";
 /**
@@ -46,7 +47,7 @@ export function createFindingsFinishRoundFixtures() {
    * conflict with its base, as a conflict resolution does.
    */
   function recordingGit(dir: string, pushLog: string): string {
-    const real = Bun.which("git");
+    const real = unshimmedGit();
     if (real === null) throw new Error("no real git on PATH");
     const bin = join(dir, "gitbin");
     mkdirSync(bin, { recursive: true });

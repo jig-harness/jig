@@ -1,0 +1,469 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The factory in practice · Jig</title><link rel="icon" href="favicon.svg"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="explore.css"><link rel="stylesheet" href="cases.css"><link rel="stylesheet" href="scenes.css"><script defer src="shared.js"></script><script defer src="explore.js"></script></head><body>
+<header id="site-head"><noscript><nav class="wrap"><a href="index.html">Jig</a><a href="system.html">Whole factory</a><a href="atlas.html">Station map</a><a href="docs.html">Docs</a></nav></noscript></header>
+<main id="main" class="wrap"><div class="eyebrow">Factory guides</div><h1>The factory <span>in practice.</span></h1>
+<p class="lead">Explore a decision with sample data. Try another state to see what changes. These examples have no effect on a repository.</p><a class="case-jump" href="explore.html">← Back to factory guides</a>
+<div class="guide-layout"><details id="subjects" open><summary>Choose a guide</summary><nav aria-label="Choose a guide"><h2>Watching work</h2><a href="#queue"><small>01</small>Review queue</a><a href="#interruptions"><small>02</small>Interruptions</a><h2>Setting boundaries</h2><a href="#promotion"><small>03</small>Testing a rule</a><a href="#overnight"><small>04</small>Overnight handoff</a><h2>Across machines</h2><a href="#silence"><small>05</small>Host silence</a><a href="#merge"><small>06</small>Merge order</a><a href="#remote"><small>07</small>Remote steering</a></nav></details>
+<div>
+<section class="subject" id="queue">
+  <h2 tabindex="-1">Which change is ready now?</h2><p>Move through a sample morning. Open a row to inspect the review threads, test results and any conflict with the target branch.</p>
+  <div class="lab">
+  <div class="rail"><span class="eyebrow">Replay the queue</span><div class="selections"><a href="#queue-start">09:00</a><a href="#queue-ready">10:00</a><a href="#queue-conflict">11:00</a></div></div>
+  <div class="scene" id="queue-start">
+    <div class="art sample"><p class="stamp">Sample day · 15 Dec · 09:00 UTC</p><details class="ticket"><summary><strong>Export as CSV</strong><span class="railway"><span class="data-node amber"><small>Threads</small><b>2 open</b></span><span class="data-node red"><small>Checks</small><b>Fail</b></span><span class="data-node mint"><small>Target</small><b>Clear</b></span></span></summary><p>Quote the name and add a test for commas. The agent can fix both findings.</p></details>
+<details class="ticket"><summary><strong>Keyboard shortcut</strong><span class="railway"><span class="data-node amber"><small>Threads</small><b>1 open</b></span><span class="data-node mint"><small>Checks</small><b>Pass</b></span><span class="data-node mint"><small>Target</small><b>Clear</b></span></span></summary><p>The reviewer found that the shortcut shadows a browser command.</p></details>
+<details class="ticket"><summary><strong>File filters</strong><span class="railway"><span class="data-node mint"><small>Threads</small><b>0 open</b></span><span class="data-node blue"><small>Checks</small><b>Running</b></span><span class="data-node mint"><small>Target</small><b>Clear</b></span></span></summary><p>No open comments remain. Wait for the suite to finish.</p></details></div>
+    <div class="caption"><h3>Every change is waiting for something</h3><p>The export test failed. The shortcut has an open review thread. The filters have no open threads, but their tests are still running.</p></div>
+  </div>
+  <div class="scene" id="queue-ready">
+    <div class="art sample"><p class="stamp">Sample day · 15 Dec · 10:00 UTC</p><details class="ticket"><summary><strong>Export as CSV</strong><span class="railway"><span class="data-node mint"><small>Threads</small><b>0 open</b></span><span class="data-node mint"><small>Checks</small><b>Pass</b></span><span class="data-node mint"><small>Target</small><b>Clear</b></span></span></summary><p>Both fixes passed review. The branch matches its target. A person can decide whether to merge.</p></details>
+<details class="ticket"><summary><strong>Keyboard shortcut</strong><span class="railway"><span class="data-node amber"><small>Threads</small><b>1 open</b></span><span class="data-node mint"><small>Checks</small><b>Pass</b></span><span class="data-node mint"><small>Target</small><b>Clear</b></span></span></summary><p>The discussion is still open, even though tests pass.</p></details>
+<details class="ticket"><summary><strong>File filters</strong><span class="railway"><span class="data-node mint"><small>Threads</small><b>0 open</b></span><span class="data-node mint"><small>Checks</small><b>Pass</b></span><span class="data-node red"><small>Target</small><b>Conflict</b></span></span></summary><p>A change to the same file blocks the merge. A passing test alone cannot settle it.</p></details></div>
+    <div class="caption"><h3>The export is ready for a person</h3><p>The repair is in. Review and checks passed on the same revision, with no conflict. Meanwhile, the filters now overlap a change on the target branch.</p></div>
+  </div>
+  <div class="scene" id="queue-conflict">
+    <div class="art sample"><p class="stamp">Sample day · 15 Dec · 11:00 UTC</p><details class="ticket"><summary><strong>Export as CSV</strong><span class="railway"><span class="data-node mint"><small>Threads</small><b>0 open</b></span><span class="data-node mint"><small>Checks</small><b>Pass</b></span><span class="data-node red"><small>Target</small><b>Conflict</b></span></span></summary><p>The target changed after review. Resolve the overlap, rerun checks and refresh review for the new revision.</p></details>
+<details class="ticket"><summary><strong>Keyboard shortcut</strong><span class="railway"><span class="data-node mint"><small>Threads</small><b>0 open</b></span><span class="data-node blue"><small>Checks</small><b>Running</b></span><span class="data-node mint"><small>Target</small><b>Clear</b></span></span></summary><p>A revised shortcut resolves the comment. The new commit still needs checks.</p></details>
+<details class="ticket"><summary><strong>File filters</strong><span class="railway"><span class="data-node mint"><small>Threads</small><b>0 open</b></span><span class="data-node mint"><small>Checks</small><b>Pass</b></span><span class="data-node mint"><small>Target</small><b>Clear</b></span></span></summary><p>The author resolved the conflict and refreshed the checks and review. A person can now consider merging.</p></details></div>
+    <div class="caption"><h3>An earlier result can go stale</h3><p>A new conflict blocks the export. The filters have fresh evidence after repair. Look at each revision again before deciding what to merge.</p></div>
+  </div>
+  </div>
+  <nav class="nextguide" aria-label="Related to queue"><a href="index.html#dashboard">Inspect the dashboard →</a><a href="#interruptions">Next · Interruptions →</a></nav>
+</section>
+<section class="subject" id="interruptions">
+  <h2 tabindex="-1">Does this need a decision?</h2><p>A stopped change might need judgment, a routine restart or simply better evidence. Inspect each signal before taking action.</p>
+  <div class="lab">
+  <div class="rail"><span class="eyebrow">Inspect a signal</span><div class="selections"><a href="#interruptions-choice">Question</a><a href="#interruptions-restart">Timeout</a><a href="#interruptions-unknown">Silence</a></div></div>
+  <div class="scene" id="interruptions-choice">
+    <div class="art sample"><div class="fork"><div><div class="signal amber"><small>Product choice</small><b>Shared device?</b></div><div class="signal muted"><small>Run limit</small><b>Time expired</b></div><div class="signal muted"><small>Missing report</small><b>Host offline</b></div></div>
+  <svg aria-hidden="true" viewBox="0 0 360 52"><path class="route" pathLength="1" color="var(--amber)" stroke="currentColor" d="M60 0 C60 32 180 20 180 50"/><circle cx="180" cy="50" r="3" fill="currentColor"/></svg>
+  <div class="signal amber"><small>Ask the owner</small><b>Decide what to save</b></div></div></div>
+    <div class="caption"><h3>A person decides what the app remembers</h3><p>The issue leaves shared devices unspecified. The reviewer asks whether the last team should persist. The product owner answers “Only on personal devices” and the agent can now add a test.</p></div>
+  </div>
+  <div class="scene" id="interruptions-restart">
+    <div class="art sample"><div class="fork"><div><div class="signal muted"><small>Product choice</small><b>Shared device?</b></div><div class="signal mint"><small>Run limit</small><b>Time expired</b></div><div class="signal muted"><small>Missing report</small><b>Host offline</b></div></div>
+  <svg aria-hidden="true" viewBox="0 0 360 52"><path class="route" pathLength="1" color="var(--mint)" stroke="currentColor" d="M180 0 C180 32 180 20 180 50"/><circle cx="180" cy="50" r="3" fill="currentColor"/></svg>
+  <div class="signal mint"><small>Operator</small><b>Check restart rights</b></div></div></div>
+    <div class="caption"><h3>Check the run before restarting</h3><p>The record shows the review stopped at its time limit. No process is active and the host offers a restart. An authorized operator can resume the same work without choosing new scope.</p></div>
+  </div>
+  <div class="scene" id="interruptions-unknown">
+    <div class="art sample"><div class="fork"><div><div class="signal muted"><small>Product choice</small><b>Shared device?</b></div><div class="signal muted"><small>Run limit</small><b>Time expired</b></div><div class="signal blue"><small>Missing report</small><b>Host offline</b></div></div>
+  <svg aria-hidden="true" viewBox="0 0 360 52"><path class="route" pathLength="1" color="var(--blue)" stroke="currentColor" d="M300 0 C300 32 180 20 180 50"/><circle cx="180" cy="50" r="3" fill="currentColor"/></svg>
+  <div class="signal blue"><small>Unknown</small><b>Refresh the record</b></div></div></div>
+    <div class="caption"><h3>No report means the state is unknown</h3><p>The host stopped reporting. Its last record still shows an active review. Wait for a fresh reading before considering a restart, or two agents could take the same work.</p></div>
+  </div>
+  </div>
+  <nav class="nextguide" aria-label="Related to interruptions"><a href="explore.html#trust">See decision rights →</a><a href="#promotion">Next · Testing a rule →</a></nav>
+</section>
+<section class="subject" id="promotion">
+  <h2 tabindex="-1">When should a check block a change?</h2><p>Replay the same labeled exports. Compare missed defects, false alarms and time spent. The timings and outcomes are illustrative.</p>
+  <div class="lab">
+  <div class="rail"><span class="eyebrow">Try a rule</span><div class="selections"><a href="#promotion-scan">Scan</a><a href="#promotion-parse">Parse</a><a href="#promotion-observe">Observe</a><a href="#promotion-approve">Approve</a></div></div>
+  <div class="scene" id="promotion-scan">
+    <div class="art sample"><p class="stamp">Sample exports · Text scan</p><div class="fixture"><b>Plain name</b><small>Valid</small><strong class="mint">Pass</strong></div><div class="fixture"><b>Quoted comma</b><small>Valid</small><strong class="amber">False alarm</strong></div><div class="fixture"><b>Split name</b><small>Broken</small><strong class="mint">Caught</strong></div><div class="fixture"><b>Lost row</b><small>Broken</small><strong class="red">Missed</strong></div><div class="metrics"><span>1 missed</span><span>1 false alarm</span><span>8 ms</span></div></div>
+    <div class="caption"><h3>Fast, but wrong twice</h3><p>Counting commas flags a valid quoted name and overlooks an entire missing row. A false alarm wastes a repair. A missed defect lets bad data ship.</p></div>
+  </div>
+  <div class="scene" id="promotion-parse">
+    <div class="art sample"><p class="stamp">Sample exports · Read back the file</p><div class="fixture"><b>Plain name</b><small>Valid</small><strong class="mint">Pass</strong></div><div class="fixture"><b>Quoted comma</b><small>Valid</small><strong class="mint">Pass</strong></div><div class="fixture"><b>Split name</b><small>Broken</small><strong class="mint">Caught</strong></div><div class="fixture"><b>Lost row</b><small>Broken</small><strong class="mint">Caught</strong></div><div class="metrics"><span>0 missed</span><span>0 false alarms</span><span>46 ms</span></div></div>
+    <div class="caption"><h3>Test the result a reader actually sees</h3><p>Read the file back and compare the rows and fields to the originals. The slower check handles every example here. A clean replay is only a reason to try it on real changes.</p></div>
+  </div>
+  <div class="scene" id="promotion-observe">
+    <div class="art sample"><p class="stamp">Sample exports · Observe real runs</p><div class="fixture"><b>Plain name</b><small>Valid</small><strong class="mint">Pass</strong></div><div class="fixture"><b>Quoted comma</b><small>Valid</small><strong class="mint">Pass</strong></div><div class="fixture"><b>Split name</b><small>Broken</small><strong class="mint">Caught</strong></div><div class="fixture"><b>Lost row</b><small>Broken</small><strong class="mint">Caught</strong></div><div class="metrics"><span>0 missed</span><span>0 false alarms</span><span>46 ms</span></div></div>
+    <div class="caption"><h3>Collect evidence without blocking work</h3><p>The sample results stay the same. In this example a trial on real changes also catches a regression, with no reported false alarms. The team reviews the run cost and remaining blind spots.</p></div>
+  </div>
+  <div class="scene" id="promotion-approve">
+    <div class="art sample"><p class="stamp">Sample exports · Require the check</p><div class="fixture"><b>Plain name</b><small>Valid</small><strong class="mint">Pass</strong></div><div class="fixture"><b>Quoted comma</b><small>Valid</small><strong class="mint">Pass</strong></div><div class="fixture"><b>Split name</b><small>Broken</small><strong class="mint">Caught</strong></div><div class="fixture"><b>Lost row</b><small>Broken</small><strong class="mint">Caught</strong></div><div class="metrics"><span>0 missed</span><span>0 false alarms</span><span>46 ms</span></div></div>
+    <div class="caption"><h3>A person makes the rule required</h3><p>In this scenario the maintainer accepts the added time and approves the rule. A mismatched export will block the next change. Keep measuring false alarms as the files evolve.</p></div>
+  </div>
+  </div>
+  <nav class="nextguide" aria-label="Related to promotion"><a href="system.html#learning">Trace the original miss →</a><a href="#overnight">Next · Overnight handoff →</a></nav>
+</section>
+<section class="subject" id="overnight">
+  <h2 tabindex="-1">What waits until morning?</h2><p>This example opts into a wider overnight policy. Jig defaults to attended operation. Both wide autonomy and scheduled changes in autonomy are experimental.</p>
+  <div class="lab">
+  <div class="rail"><span class="eyebrow">Follow a shift</span><div class="selections"><a href="#overnight-limits">Evening</a><a href="#overnight-defer">Night</a><a href="#overnight-report">Report</a><a href="#overnight-reverse">Reply</a></div></div>
+  <div class="scene" id="overnight-limits">
+    <div class="art sample"><div class="night"><div class="signal blue"><small>18:00</small><b>Set limits</b></div><div class="signal muted"><small>23:00</small><b>Defer</b></div><div class="signal muted"><small>08:00</small><b>Review</b></div><div class="signal muted"><small>08:15</small><b>Reverse</b></div></div><div class="ledger"><strong>Internal refactor</strong><span class="blue">Allowed</span></div><div class="ledger"><strong>Change export format</strong><span class="amber">Scope decision reserved</span></div><div class="ledger"><strong>Merge</strong><span class="amber">Held for a person</span></div></div>
+    <div class="caption"><h3>The team decides what can run overnight</h3><p>This team allows wider autonomy tonight. It still reserves changes to product scope and the merge decision for a person.</p></div>
+  </div>
+  <div class="scene" id="overnight-defer">
+    <div class="art sample"><div class="night"><div class="signal muted"><small>18:00</small><b>Set limits</b></div><div class="signal amber"><small>23:00</small><b>Defer</b></div><div class="signal muted"><small>08:00</small><b>Review</b></div><div class="signal muted"><small>08:15</small><b>Reverse</b></div></div><div class="ledger"><strong>Internal refactor</strong><span class="blue">Provisional deferral</span></div><div class="ledger"><strong>Change export format</strong><span class="amber">Scope decision reserved</span></div><div class="ledger"><strong>Merge</strong><span class="amber">Held for a person</span></div></div>
+    <div class="caption"><h3>A reversible choice leaves a record</h3><p>A reviewer suggests extracting a helper. The review arbiter escalates it without an earlier human ruling. Here the agent may defer the refactor provisionally, explain why and record how to reverse it. It cannot change the export format.</p></div>
+  </div>
+  <div class="scene" id="overnight-report">
+    <div class="art sample"><div class="night"><div class="signal muted"><small>18:00</small><b>Set limits</b></div><div class="signal muted"><small>23:00</small><b>Defer</b></div><div class="signal mint"><small>08:00</small><b>Review</b></div><div class="signal muted"><small>08:15</small><b>Reverse</b></div></div><div class="ledger"><strong>Internal refactor</strong><span class="blue">Review deferral</span></div><div class="ledger"><strong>Change export format</strong><span class="amber">Scope decision reserved</span></div><div class="ledger"><strong>Merge</strong><span class="amber">Held for a person</span></div></div>
+    <div class="caption"><h3>Review what changed and what stayed open</h3><p>The morning report lists the deferral. The agent kept the helper local to avoid widening this patch. The maintainer can read the thread and decide whether that reasoning holds.</p></div>
+  </div>
+  <div class="scene" id="overnight-reverse">
+    <div class="art sample"><div class="night"><div class="signal muted"><small>18:00</small><b>Set limits</b></div><div class="signal muted"><small>23:00</small><b>Defer</b></div><div class="signal muted"><small>08:00</small><b>Review</b></div><div class="signal amber"><small>08:15</small><b>Reverse</b></div></div><div class="ledger"><strong>Internal refactor</strong><span class="blue">Back with a person</span></div><div class="ledger"><strong>Change export format</strong><span class="amber">Scope decision reserved</span></div><div class="ledger"><strong>Merge</strong><span class="amber">Held for a person</span></div></div>
+    <div class="caption"><h3>A verified reply returns the choice to a person</h3><p>A maintainer with verified write access comments on the thread to reverse the deferral. The review pauses for a human response. Simply reopening the thread would not reverse the decision.</p></div>
+  </div>
+  </div>
+  <nav class="nextguide" aria-label="Related to overnight"><a href="https://github.com/jig-harness/jig/blob/v0.426.0/plugin/CONFIGURATION.md#autonomy">Compare autonomy settings ↗ →</a><a href="#silence">Next · Host silence →</a></nav>
+</section>
+<section class="subject" id="silence">
+  <h2 tabindex="-1">Did the agent actually stop?</h2>
+  <p>A host has picked up a ticket. It reports its progress and renews a temporary claim at the hub. Follow the reports, the lease and the ticket separately.</p>
+  <div class="lab">
+    <div class="rail">
+      <span class="eyebrow">Trace a pickup</span>
+      <div class="selections sc-controls"><a href="#silence-held">Reporting</a><a href="#silence-lost">Lose contact</a><a href="#silence-expired">Lease lapses</a><a href="#silence-checked">Check host</a></div>
+    </div>
+    <div class="scene" id="silence-held">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M136 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M215 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M287 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M374 37V224"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M136 37H136.1"/>
+<text class="sc-fine" x="136" y="17" color="var(--mint)">Start</text><circle class="sc-pin" cx="136" cy="37" r="6" color="var(--mint)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="215" y="17" color="var(--muted)">Gap</text><circle class="sc-pin" cx="215" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="287" y="17" color="var(--muted)">Lapse</text><circle class="sc-pin" cx="287" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="374" y="17" color="var(--muted)">Check</text><circle class="sc-pin" cx="374" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-label" x="57" y="78" color="var(--text)">Host</text>
+<text class="sc-fine" x="57" y="99" color="var(--mint)">Running</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M116 88h13l6 -16 7 30 7 -14h12"/>
+<text class="sc-label" x="57" y="142" color="var(--text)">Hub</text>
+<text class="sc-fine" x="57" y="163" color="var(--blue)">Held</text>
+<rect x="116" y="142" width="264" height="16" rx="7" stroke="var(--line)"/>
+<g class="sc-progress"><path d="M124 150H136" stroke="var(--blue)" stroke-width="9" stroke-linecap="round"/></g>
+<text class="sc-label" x="57" y="206" color="var(--text)">Tracker</text>
+<text class="sc-fine" x="57" y="227" color="var(--blue)">Claimed</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--blue)" d="M116 216H136"/>
+<g transform="translate(136 216)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--blue)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--blue)" d="M-2 -3v6M2 -3v6"/></g>
+</svg></div>
+      <div class="caption"><h3>One session is working</h3><p>The host reports a running session and renews its lease. The hub reserves this pickup for that host. The tracker also records who claimed the ticket.</p></div>
+    </div>
+    <div class="scene" id="silence-lost">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M136 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M215 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M287 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M374 37V224"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--amber)" d="M136 37H215.1"/>
+<text class="sc-fine" x="136" y="17" color="var(--muted)">Start</text><circle class="sc-pin" cx="136" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="215" y="17" color="var(--amber)">Gap</text><circle class="sc-pin" cx="215" cy="37" r="6" color="var(--amber)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="287" y="17" color="var(--muted)">Lapse</text><circle class="sc-pin" cx="287" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="374" y="17" color="var(--muted)">Check</text><circle class="sc-pin" cx="374" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-label" x="57" y="78" color="var(--text)">Host</text>
+<text class="sc-fine" x="57" y="99" color="var(--amber)">Unknown</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M116 88h13l6 -16 7 30 7 -14h12"/>
+<path class="sc-stroke sc-dashes" color="var(--amber)" d="M161 88H215"/>
+<g transform="translate(215 88)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--amber)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--amber)" d="M0 -5v6M0 5v.1"/></g>
+<text class="sc-label" x="57" y="142" color="var(--text)">Hub</text>
+<text class="sc-fine" x="57" y="163" color="var(--blue)">Held</text>
+<rect x="116" y="142" width="264" height="16" rx="7" stroke="var(--line)"/>
+<g class="sc-progress"><path d="M124 150H215" stroke="var(--blue)" stroke-width="9" stroke-linecap="round"/></g>
+<text class="sc-label" x="57" y="206" color="var(--text)">Tracker</text>
+<text class="sc-fine" x="57" y="227" color="var(--blue)">Claimed</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--blue)" d="M116 216H215"/>
+<g transform="translate(215 216)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--blue)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--blue)" d="M-2 -3v6M2 -3v6"/></g>
+</svg></div>
+      <div class="caption"><h3>The last report is getting old</h3><p>Reports and renewals stop arriving. The agent might still be editing files. The hub’s lease is still valid, and a quiet connection tells you nothing about whether the session ended.</p></div>
+    </div>
+    <div class="scene" id="silence-expired">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M136 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M215 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M287 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M374 37V224"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--amber)" d="M136 37H287.1"/>
+<text class="sc-fine" x="136" y="17" color="var(--muted)">Start</text><circle class="sc-pin" cx="136" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="215" y="17" color="var(--muted)">Gap</text><circle class="sc-pin" cx="215" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="287" y="17" color="var(--amber)">Lapse</text><circle class="sc-pin" cx="287" cy="37" r="6" color="var(--amber)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="374" y="17" color="var(--muted)">Check</text><circle class="sc-pin" cx="374" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-label" x="57" y="78" color="var(--text)">Host</text>
+<text class="sc-fine" x="57" y="99" color="var(--amber)">Unknown</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M116 88h13l6 -16 7 30 7 -14h12"/>
+<path class="sc-stroke sc-dashes" color="var(--amber)" d="M161 88H287"/>
+<g transform="translate(287 88)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--amber)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--amber)" d="M0 -5v6M0 5v.1"/></g>
+<text class="sc-label" x="57" y="142" color="var(--text)">Hub</text>
+<text class="sc-fine" x="57" y="163" color="var(--muted)">Lapsed</text>
+<rect x="116" y="142" width="264" height="16" rx="7" stroke="var(--line)"/>
+<g class="sc-progress"><path d="M124 150H275" stroke="var(--muted)" stroke-width="9" stroke-linecap="round"/></g>
+<g transform="translate(287 150)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--muted)" d="M-3 -3l6 6M3 -3l-6 6"/></g>
+<text class="sc-label" x="57" y="206" color="var(--text)">Tracker</text>
+<text class="sc-fine" x="57" y="227" color="var(--blue)">Claimed</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--blue)" d="M116 216H287"/>
+<g transform="translate(287 216)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--blue)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--blue)" d="M-2 -3v6M2 -3v6"/></g>
+</svg></div>
+      <div class="caption"><h3>A timer cannot stop a session</h3><p>After the lease and its safety margin pass, the hub can grant a new lease. The tracker still shows a claim. Check the original session and look for a pull request before deciding what to do.</p></div>
+    </div>
+    <div class="scene" id="silence-checked">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M136 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M215 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M287 37V224"/>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M374 37V224"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M136 37H374.1"/>
+<text class="sc-fine" x="136" y="17" color="var(--muted)">Start</text><circle class="sc-pin" cx="136" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="215" y="17" color="var(--muted)">Gap</text><circle class="sc-pin" cx="215" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="287" y="17" color="var(--muted)">Lapse</text><circle class="sc-pin" cx="287" cy="37" r="3" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-fine" x="374" y="17" color="var(--mint)">Check</text><circle class="sc-pin" cx="374" cy="37" r="6" color="var(--mint)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<text class="sc-label" x="57" y="78" color="var(--text)">Host</text>
+<text class="sc-fine" x="57" y="99" color="var(--mint)">Ended</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M116 88h13l6 -16 7 30 7 -14h12"/>
+<path class="sc-stroke sc-dashes" color="var(--amber)" d="M161 88H374"/>
+<g transform="translate(374 88)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--mint)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--mint)" d="M-5 0l3 3 6-7"/></g>
+<text class="sc-label" x="57" y="142" color="var(--text)">Hub</text>
+<text class="sc-fine" x="57" y="163" color="var(--muted)">Lapsed</text>
+<rect x="116" y="142" width="264" height="16" rx="7" stroke="var(--line)"/>
+<g class="sc-progress"><path d="M124 150H275" stroke="var(--muted)" stroke-width="9" stroke-linecap="round"/></g>
+<g transform="translate(287 150)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--muted)" d="M-3 -3l6 6M3 -3l-6 6"/></g>
+<text class="sc-label" x="57" y="206" color="var(--text)">Tracker</text>
+<text class="sc-fine" x="57" y="227" color="var(--amber)">Stalled</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--blue)" d="M116 216H374"/>
+<g transform="translate(374 216)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--amber)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--amber)" d="M-2 -3v6M2 -3v6"/></g>
+</svg></div>
+      <div class="caption"><h3>Now the operator can release the claim</h3><p>The host confirms the session ended. No other session holds the ticket and no pull request carries the work. The dispatcher offers to release the stalled claim. Inspect local edits first. A new pickup starts in a separate workspace.</p></div>
+    </div>
+  </div>
+  <details class="outline-index"><summary>When does the hub allow another host?</summary><p>A launch lease runs for five minutes from the last renewal. The hub holds the target for one more minute before another host can take it. The diagram shows events in order, without a time scale. Releasing the tracker claim is a separate decision.</p></details>
+  <nav class="nextguide" aria-label="Related to Trace a pickup">
+    <a href="explore.html#adoption-offline">Losing the hub →</a>
+    <a href="#merge">Next · Merge order →</a>
+  </nav>
+</section>
+<section class="subject" id="merge">
+  <h2 tabindex="-1">Which change should go first?</h2>
+  <p>Two requests edit the same export function. Each passed its own checks. Try both orders in this simulation, then repair and recheck the second change. Nothing here changes a real queue.</p>
+  <div class="lab">
+    <div class="rail">
+      <span class="eyebrow">Preview a merge order</span>
+      <div class="selections sc-controls"><a href="#merge-export">Export first</a><a href="#merge-filter">Filter first</a><a href="#merge-recheck">Recheck export</a><a href="#merge-ready">Run again</a></div>
+    </div>
+    <div class="scene" id="merge-export">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<text class="sc-fine" x="80" y="21" color="var(--muted)">Reviewed</text>
+<text class="sc-fine" x="213" y="21" color="var(--muted)">First</text>
+<text class="sc-fine" x="347" y="21" color="var(--muted)">Second</text>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M146 36V226M279 36V226"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M80 79H213Q228 79 228 94V156Q228 171 243 171H257"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--blue)" d="M80 171H205"/>
+<path class="sc-stroke sc-dashes" color="var(--blue)" d="M205 171H257"/>
+<path class="sc-stroke sc-dashes" color="var(--amber)" d="M257 171H350"/>
+<rect x="19" y="57" width="116" height="44" rx="10" stroke="var(--mint)"/>
+<text class="sc-label" x="77" y="79" color="var(--mint)">Export</text>
+<rect x="19" y="149" width="116" height="44" rx="10" stroke="var(--blue)"/>
+<text class="sc-label" x="77" y="171" color="var(--blue)">Filter</text>
+<g transform="translate(213 79)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--mint)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--mint)" d="M-5 0l3 3 6-7"/></g>
+<text class="sc-fine" x="214" y="49" color="var(--mint)">Pass</text>
+<circle class="sc-pin" cx="228" cy="171" r="6" color="var(--blue)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<g transform="translate(347 171)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--amber)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--amber)" d="M-2 -3v6M2 -3v6"/></g>
+<text class="sc-fine" x="347" y="137" color="var(--amber)">Wait</text>
+<text class="sc-fine" x="229" y="204" color="var(--blue)">Combine</text>
+<path class="sc-stroke " color="var(--muted)" d="M30 237H390l-6 -5m6 5l-6 5"/>
+<rect x="168" y="222" width="84" height="29" rx="10" stroke="var(--line)"/>
+<text class="sc-fine" x="210" y="237" color="var(--muted)">Time</text>
+</svg></div>
+      <div class="caption"><h3>The filter needs a new check</h3><p>The export adds a column. The filter still assumes the old column order. Its earlier checks covered the original code, so this team needs to test the combination before merging the filter.</p></div>
+    </div>
+    <div class="scene" id="merge-filter">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<text class="sc-fine" x="80" y="21" color="var(--muted)">Reviewed</text>
+<text class="sc-fine" x="213" y="21" color="var(--muted)">First</text>
+<text class="sc-fine" x="347" y="21" color="var(--muted)">Second</text>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M146 36V226M279 36V226"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M80 79H213Q228 79 228 94V156Q228 171 243 171H257"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--blue)" d="M80 171H205"/>
+<path class="sc-stroke sc-dashes" color="var(--blue)" d="M205 171H257"/>
+<path class="sc-stroke sc-dashes" color="var(--amber)" d="M257 171H350"/>
+<rect x="19" y="57" width="116" height="44" rx="10" stroke="var(--mint)"/>
+<text class="sc-label" x="77" y="79" color="var(--mint)">Filter</text>
+<rect x="19" y="149" width="116" height="44" rx="10" stroke="var(--blue)"/>
+<text class="sc-label" x="77" y="171" color="var(--blue)">Export</text>
+<g transform="translate(213 79)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--mint)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--mint)" d="M-5 0l3 3 6-7"/></g>
+<text class="sc-fine" x="214" y="49" color="var(--mint)">Pass</text>
+<circle class="sc-pin" cx="228" cy="171" r="6" color="var(--blue)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<g transform="translate(347 171)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--amber)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--amber)" d="M-2 -3v6M2 -3v6"/></g>
+<text class="sc-fine" x="347" y="137" color="var(--amber)">Wait</text>
+<text class="sc-fine" x="229" y="204" color="var(--blue)">Combine</text>
+<path class="sc-stroke " color="var(--muted)" d="M30 237H390l-6 -5m6 5l-6 5"/>
+<rect x="168" y="222" width="84" height="29" rx="10" stroke="var(--line)"/>
+<text class="sc-fine" x="210" y="237" color="var(--muted)">Time</text>
+</svg></div>
+      <div class="caption"><h3>The export now waits</h3><p>Reverse the order and the filter goes first. The export now has to account for filtered rows. Swapping the requests moves the wait to a different person. Both changes still touch the same function.</p></div>
+    </div>
+    <div class="scene" id="merge-recheck">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<text class="sc-fine" x="80" y="21" color="var(--muted)">Reviewed</text>
+<text class="sc-fine" x="213" y="21" color="var(--muted)">First</text>
+<text class="sc-fine" x="347" y="21" color="var(--muted)">Second</text>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M146 36V226M279 36V226"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M80 79H213Q228 79 228 94V156Q228 171 243 171H257"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--blue)" d="M80 171H205"/>
+<path class="sc-stroke sc-dashes" color="var(--blue)" d="M205 171H257"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--red)" d="M257 171H350"/>
+<rect x="19" y="57" width="116" height="44" rx="10" stroke="var(--mint)"/>
+<text class="sc-label" x="77" y="79" color="var(--mint)">Filter</text>
+<rect x="19" y="149" width="116" height="44" rx="10" stroke="var(--blue)"/>
+<text class="sc-label" x="77" y="171" color="var(--blue)">Export</text>
+<g transform="translate(213 79)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--mint)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--mint)" d="M-5 0l3 3 6-7"/></g>
+<text class="sc-fine" x="214" y="49" color="var(--mint)">Pass</text>
+<circle class="sc-pin" cx="228" cy="171" r="6" color="var(--blue)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<g transform="translate(347 171)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--red)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--red)" d="M-3 -3l6 6M3 -3l-6 6"/></g>
+<text class="sc-fine" x="347" y="137" color="var(--red)">Failed</text>
+<text class="sc-fine" x="229" y="204" color="var(--blue)">Combine</text>
+<path class="sc-stroke " color="var(--muted)" d="M30 237H390l-6 -5m6 5l-6 5"/>
+<rect x="168" y="222" width="84" height="29" rx="10" stroke="var(--line)"/>
+<text class="sc-fine" x="210" y="237" color="var(--muted)">Time</text>
+</svg></div>
+      <div class="caption"><h3>A combined test catches a mistake</h3><p>With the filter first, the export still writes every row. The test expects only visible rows. The agent corrects the export and pushes a new commit. The previous review cannot clear that revision.</p></div>
+    </div>
+    <div class="scene" id="merge-ready">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<text class="sc-fine" x="80" y="21" color="var(--muted)">Reviewed</text>
+<text class="sc-fine" x="213" y="21" color="var(--muted)">First</text>
+<text class="sc-fine" x="347" y="21" color="var(--muted)">Second</text>
+<path class="sc-stroke sc-dashes" color="var(--line)" d="M146 36V226M279 36V226"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M80 79H213Q228 79 228 94V156Q228 171 243 171H257"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--blue)" d="M80 171H205"/>
+<path class="sc-stroke sc-dashes" color="var(--blue)" d="M205 171H257"/>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M257 171H350"/>
+<rect x="19" y="57" width="116" height="44" rx="10" stroke="var(--mint)"/>
+<text class="sc-label" x="77" y="79" color="var(--mint)">Filter</text>
+<rect x="19" y="149" width="116" height="44" rx="10" stroke="var(--blue)"/>
+<text class="sc-label" x="77" y="171" color="var(--blue)">Export</text>
+<g transform="translate(213 79)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--mint)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--mint)" d="M-5 0l3 3 6-7"/></g>
+<text class="sc-fine" x="214" y="49" color="var(--mint)">Pass</text>
+<circle class="sc-pin" cx="228" cy="171" r="6" color="var(--blue)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/>
+<g transform="translate(347 171)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--mint)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--mint)" d="M-5 0l3 3 6-7"/></g>
+<text class="sc-fine" x="347" y="137" color="var(--mint)">Pass</text>
+<text class="sc-fine" x="229" y="204" color="var(--blue)">Combine</text>
+<path class="sc-stroke " color="var(--muted)" d="M30 237H390l-6 -5m6 5l-6 5"/>
+<rect x="168" y="222" width="84" height="29" rx="10" stroke="var(--line)"/>
+<text class="sc-fine" x="210" y="237" color="var(--muted)">Time</text>
+</svg></div>
+      <div class="caption"><h3>Fresh evidence for the second change</h3><p>The new export respects the filter. Its tests and review pass on the corrected commit and the findings are resolved. A person can now consider merging it. The second check had to wait for the first change.</p></div>
+    </div>
+  </div>
+  <details class="outline-index"><summary>Does every change wait?</summary><p>Independent checks can run in parallel. This team chooses to test overlapping changes in sequence. A suggested order grants no permission to merge. A person merges by default, and any delegated merge needs an eligible revision under the repository’s policy.</p></details>
+  <nav class="nextguide" aria-label="Related to Preview a merge order">
+    <a href="explore.html#review-conflict">See a conflict →</a>
+    <a href="#remote">Next · Remote decisions →</a>
+  </nav>
+</section>
+<section class="subject" id="remote">
+  <h2 tabindex="-1">Can I answer from my phone?</h2>
+  <p>Your agent asks whether to remember the last team on a shared device. Follow a sample answer from the host to your phone and back. The agent keeps its workspace on the host.</p>
+  <div class="lab">
+    <div class="rail">
+      <span class="eyebrow">Trace a decision</span>
+      <div class="selections sc-controls"><a href="#remote-read">Read</a><a href="#remote-stale">Lose signal</a><a href="#remote-answer">Post a reply</a><a href="#remote-confirm">See receipt</a></div>
+    </div>
+    <div class="scene" id="remote-read">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<rect x="18" y="16" width="136" height="224" rx="19" stroke="var(--blue)"/>
+<path class="sc-stroke " color="var(--blue)" d="M70 28h32M68 228h36"/>
+<text class="sc-label" x="86" y="55" color="var(--text)">Phone</text>
+<text class="sc-fine" x="86" y="80" color="var(--blue)">Current</text>
+<rect x="30" y="102" width="112" height="65" rx="10" stroke="var(--blue)"/>
+<text class="sc-label" x="86" y="122" color="var(--blue)">Save team?</text>
+<text class="sc-fine" x="86" y="146" color="var(--blue)">Pending</text>
+<text class="sc-fine" x="86" y="196" color="var(--muted)">Read only</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--blue)" d="M263 65H154"/>
+<path class="sc-stroke " color="var(--blue)" d="M162 59l-7 6 7 6"/>
+<text class="sc-fine" x="207" y="45" color="var(--blue)">Report</text>
+<rect x="263" y="35" width="139" height="61" rx="10" stroke="var(--blue)"/>
+<text class="sc-label" x="332" y="54" color="var(--blue)">Host</text>
+<text class="sc-fine" x="332" y="78" color="var(--blue)">Waiting</text>
+<rect x="263" y="167" width="139" height="61" rx="10" stroke="var(--muted)"/>
+<text class="sc-label" x="332" y="186" color="var(--text)">GitHub</text>
+<text class="sc-fine" x="332" y="210" color="var(--muted)">Question</text>
+<path class="sc-stroke sc-dashes" color="var(--muted)" d="M154 198H263"/>
+<text class="sc-fine" x="208" y="175" color="var(--muted)">No post</text>
+<path class="sc-stroke sc-dashes" color="var(--muted)" d="M332 167V96"/>
+<g transform="translate(332 131)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--muted)" d="M-2 -3v6M2 -3v6"/></g>
+</svg></div>
+      <div class="caption"><h3>You can see the question</h3><p>Your phone shows a current dashboard report. In this example you own the host and can read the dashboard. Posting an answer from the browser also needs permission to comment on the pull request.</p></div>
+    </div>
+    <div class="scene" id="remote-stale">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<rect x="18" y="16" width="136" height="224" rx="19" stroke="var(--amber)"/>
+<path class="sc-stroke " color="var(--amber)" d="M70 28h32M68 228h36"/>
+<text class="sc-label" x="86" y="55" color="var(--text)">Phone</text>
+<text class="sc-fine" x="86" y="80" color="var(--amber)">Stale</text>
+<rect x="30" y="102" width="112" height="65" rx="10" stroke="var(--amber)"/>
+<text class="sc-label" x="86" y="122" color="var(--amber)">Save team?</text>
+<text class="sc-fine" x="86" y="146" color="var(--amber)">Pending</text>
+<text class="sc-fine" x="86" y="196" color="var(--muted)">Read only</text>
+<path class="sc-stroke sc-dashes" color="var(--amber)" d="M263 65H154"/>
+<path class="sc-stroke " color="var(--amber)" d="M162 59l-7 6 7 6"/>
+<text class="sc-fine" x="207" y="45" color="var(--amber)">Old copy</text>
+<g transform="translate(208 65)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--amber)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--amber)" d="M0 -5v6M0 5v.1"/></g>
+<rect x="263" y="35" width="139" height="61" rx="10" stroke="var(--blue)"/>
+<text class="sc-label" x="332" y="54" color="var(--blue)">Host</text>
+<text class="sc-fine" x="332" y="78" color="var(--blue)">Waiting</text>
+<rect x="263" y="167" width="139" height="61" rx="10" stroke="var(--muted)"/>
+<text class="sc-label" x="332" y="186" color="var(--text)">GitHub</text>
+<text class="sc-fine" x="332" y="210" color="var(--muted)">Question</text>
+<path class="sc-stroke sc-dashes" color="var(--muted)" d="M154 198H263"/>
+<text class="sc-fine" x="208" y="175" color="var(--muted)">No post</text>
+<path class="sc-stroke sc-dashes" color="var(--muted)" d="M332 167V96"/>
+<g transform="translate(332 131)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--muted)" d="M-2 -3v6M2 -3v6"/></g>
+</svg></div>
+      <div class="caption"><h3>Check what is still waiting</h3><p>The phone has an old copy. The question might already have an answer. Refresh the dashboard and check the pull request before acting. Losing the connection leaves the workspace where it was.</p></div>
+    </div>
+    <div class="scene" id="remote-answer">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<rect x="18" y="16" width="136" height="224" rx="19" stroke="var(--mint)"/>
+<path class="sc-stroke " color="var(--mint)" d="M70 28h32M68 228h36"/>
+<text class="sc-label" x="86" y="55" color="var(--text)">Phone</text>
+<text class="sc-fine" x="86" y="80" color="var(--mint)">Current</text>
+<rect x="30" y="102" width="112" height="65" rx="10" stroke="var(--mint)"/>
+<text class="sc-label" x="86" y="122" color="var(--mint)">Save team?</text>
+<text class="sc-fine" x="86" y="146" color="var(--mint)">Private only</text>
+<text class="sc-fine" x="86" y="196" color="var(--muted)">Can reply</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M263 65H154"/>
+<path class="sc-stroke " color="var(--mint)" d="M162 59l-7 6 7 6"/>
+<text class="sc-fine" x="207" y="45" color="var(--mint)">Report</text>
+<rect x="263" y="35" width="139" height="61" rx="10" stroke="var(--blue)"/>
+<text class="sc-label" x="332" y="54" color="var(--blue)">Host</text>
+<text class="sc-fine" x="332" y="78" color="var(--blue)">Waiting</text>
+<rect x="263" y="167" width="139" height="61" rx="10" stroke="var(--mint)"/>
+<text class="sc-label" x="332" y="186" color="var(--text)">GitHub</text>
+<text class="sc-fine" x="332" y="210" color="var(--mint)">Reply</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M154 198H263"/>
+<path class="sc-stroke " color="var(--mint)" d="M254 192l8 6 -8 6"/>
+<text class="sc-fine" x="208" y="175" color="var(--mint)">Posted</text>
+<path class="sc-stroke sc-dashes" color="var(--muted)" d="M332 167V96"/>
+<g transform="translate(332 131)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--muted)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--muted)" d="M-2 -3v6M2 -3v6"/></g>
+</svg></div>
+      <div class="caption"><h3>The answer reaches the pull request</h3><p>With a fresh view and a permitted browser account, you confirm the request, identity and answer. The browser posts “Only on personal devices” directly to GitHub. Posting alone does not mean the agent resumed.</p></div>
+    </div>
+    <div class="scene" id="remote-confirm">
+      <div class="art"><svg class="sc-drawing" viewBox="0 0 420 258" aria-hidden="true">
+<rect x="18" y="16" width="136" height="224" rx="19" stroke="var(--mint)"/>
+<path class="sc-stroke " color="var(--mint)" d="M70 28h32M68 228h36"/>
+<text class="sc-label" x="86" y="55" color="var(--text)">Phone</text>
+<text class="sc-fine" x="86" y="80" color="var(--mint)">Updated</text>
+<rect x="30" y="102" width="112" height="65" rx="10" stroke="var(--mint)"/>
+<text class="sc-label" x="86" y="122" color="var(--mint)">Accepted</text>
+<text class="sc-fine" x="86" y="146" color="var(--mint)">Private only</text>
+<text class="sc-fine" x="86" y="196" color="var(--muted)">Can reply</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M263 65H154"/>
+<path class="sc-stroke " color="var(--mint)" d="M162 59l-7 6 7 6"/>
+<text class="sc-fine" x="207" y="45" color="var(--mint)">Result</text>
+<rect x="263" y="35" width="139" height="61" rx="10" stroke="var(--blue)"/>
+<text class="sc-label" x="332" y="54" color="var(--blue)">Host</text>
+<text class="sc-fine" x="332" y="78" color="var(--blue)">Recorded</text>
+<rect x="263" y="167" width="139" height="61" rx="10" stroke="var(--mint)"/>
+<text class="sc-label" x="332" y="186" color="var(--text)">GitHub</text>
+<text class="sc-fine" x="332" y="210" color="var(--mint)">Reply</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M154 198H263"/>
+<path class="sc-stroke " color="var(--mint)" d="M254 192l8 6 -8 6"/>
+<text class="sc-fine" x="208" y="175" color="var(--mint)">Posted</text>
+<path class="route" pathLength="1" stroke="currentColor" color="var(--mint)" d="M332 167V96"/>
+<path class="sc-stroke " color="var(--mint)" d="M326 105l6 -8 6 8"/>
+<g transform="translate(332 131)"><circle class="sc-pin" cx="0" cy="0" r="10" color="var(--mint)" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><path class="sc-stroke " color="var(--mint)" d="M-5 0l3 3 6-7"/></g>
+</svg></div>
+      <div class="caption"><h3>The host records the outcome</h3><p>The dispatcher reads the reply, checks it against the open decision and records acceptance. The phone now shows the result. A later tick can resume the work when capacity allows.</p></div>
+    </div>
+  </div>
+  <details class="outline-index"><summary>Who has access?</summary><p>This example uses the dashboard owner’s private connection. That owner can see every repository in the dashboard’s state directory. The browser posts an answer using its own GitHub access. A dashboard view by itself gives no permission to run commands on the host.</p></details>
+  <nav class="nextguide" aria-label="Related to Trace a decision">
+    <a href="index.html#dashboard">See the phone preview →</a>
+    <a href="explore.html">Back to factory guides →</a>
+  </nav>
+</section>
+</div></div><div role="status" id="guide-announcement" style="position:absolute;overflow:hidden;width:1px;height:1px;clip-path:inset(50%)"></div></main>
+<footer id="site-foot"></footer></body></html>

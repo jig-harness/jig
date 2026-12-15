@@ -648,6 +648,33 @@ export function wallIsUp(a: LineAccount, nowMs: number): boolean {
   return a.wall !== null && Date.parse(a.wall.resetAt) > nowMs;
 }
 
+/**
+ * The routing weight admission reads: an account the line writes no weight for
+ * predates host-local weights and takes the default of 100, while one whose
+ * configured weight was never recorded (`null`) leaves admission closed
+ * (`dispatch/lib/accounts.ts`).
+ */
+function routingWeight(a: LineAccount): number | null {
+  return a.weight === undefined ? 100 : a.weight.configured;
+}
+
+/**
+ * Whether a launch can be admitted on `account` now: a positive routing
+ * weight, and nothing the line records holding it out. The glance chips, the
+ * routing pills and the overview's bottleneck callout all read this one
+ * derivation, so no two of them can disagree about an account's eligibility.
+ */
+export function admitted(a: LineAccount, nowMs: number): boolean {
+  const weight = routingWeight(a);
+  return (
+    weight !== null &&
+    weight > 0 &&
+    a.notAdmitted === null &&
+    !a.wallUnrecorded &&
+    !wallIsUp(a, nowMs)
+  );
+}
+
 /** Why an account takes no launch, in the order the row reads them. */
 export type AccountState =
   | "behind a wall"
@@ -680,7 +707,7 @@ function accountWeightText(
   walled: boolean,
   atCap: boolean,
 ): string {
-  const configured = a.weight === undefined ? 100 : a.weight.configured;
+  const configured = routingWeight(a);
   const closed = walled || a.wallUnrecorded || a.notAdmitted !== null || atCap;
   const effective = closed ? 0 : (configured ?? 0);
   const reason =
@@ -741,7 +768,7 @@ export function accountView(a: LineAccount, clockNow: Clock): AccountView {
   const { nowMs, timeZone } = clockNow;
   const walled = wallIsUp(a, nowMs);
   const atCap = a.held >= a.cap;
-  const configured = a.weight === undefined ? 100 : a.weight.configured;
+  const configured = routingWeight(a);
   const paused = configured === null || configured === 0;
   let state: AccountState | null = null;
   let wall: string | null = null;
@@ -839,11 +866,17 @@ function trackerKeptNote(
   return `Its item cards and the needs about items are as of the ${stamp(read, hostDay(nowMs, timeZone), timeZone)} reading, ${ago(read, nowMs)} ago (${kept.reason}).`;
 }
 
-/** A repository's line in the fold: its stages, then what was refused, failed or noted, what its kept tracker part is from, and what its delegated merge policy in shadow mode would have done. */
+/** A repository's line in the fold: its stages, then what was refused, failed or noted, what its kept tracker part is from, and its delegated merge policy's recorded decisions. */
 export function repoRow(
   r: LineRepo,
   clockNow: Clock,
-): { slug: string; note: string; kept: string | null; shadow: string[] } {
+): {
+  slug: string;
+  note: string;
+  kept: string | null;
+  shadow: string[];
+  mergeRefusals: string[];
+} {
   const details = [
     ...(r.refused === null ? [] : [r.refused]),
     ...r.failedReads.map((f) =>
@@ -855,6 +888,17 @@ export function repoRow(
     slug: r.slug ?? retainedSlug(r) ?? r.path,
     note: [r.stages.join(", "), ...details].filter((x) => x !== "").join(". "),
     kept: trackerKeptNote(r, clockNow),
-    shadow: (r.shadowMerges ?? []).map((v) => v.detail),
+    shadow: (r.shadowMerges ?? []).map(
+      (v) => `${v.detail}${tickStarted(r, clockNow)}`,
+    ),
+    mergeRefusals: (r.mergeRefusals ?? []).map(
+      (v) => `${v.detail}${tickStarted(r, clockNow)}`,
+    ),
   };
+}
+
+/** When the tick that recorded a merge decision started; this is not its later evaluation time. */
+function tickStarted(r: LineRepo, { nowMs }: Clock): string {
+  const at = r.readAt === undefined ? Number.NaN : parseMs(r.readAt);
+  return Number.isFinite(at) ? ` (tick started ${ago(at, nowMs)} ago)` : "";
 }

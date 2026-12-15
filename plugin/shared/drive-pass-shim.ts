@@ -10,6 +10,13 @@
  * Each shim forwards non-guarded invocations directly on a shell fast path
  * and invokes this module only when argv carries a guarded git or forge
  * subcommand, reusing `refusalForArgv` from `drive-pass-guard.ts`.
+ *
+ * A shim forwards to the binary that follows its own directory on `PATH`,
+ * never to an earlier entry: a wrapper ahead of the shim that calls the
+ * git it resolved under a pass calls the shim, and searching from the start
+ * would hand the call back to that wrapper, one more waiting process per
+ * round until the host is out of memory. A nesting limit stops any cycle the
+ * `PATH` order cannot break.
  * `guarded-push.ts` and `start-merge.ts` make their own authorized `git`
  * calls by invoking the real binary `realBinaryForAuthorizedCall` resolves —
  * absolutely, so that one call bypasses the shims while its hooks and
@@ -56,6 +63,16 @@ import { resolveWindowsCommand } from "./windows-command.ts";
 
 /** Environment variable naming the active pass's shim directory. */
 export const PASS_GUARD_SHIM_DIR_ENV = "JIG_DRIVE_PASS_SHIM_DIR";
+
+/** How many shim calls enclose this process; each shim counts itself in. */
+const SHIM_DEPTH_ENV = "JIG_DRIVE_PASS_SHIM_DEPTH";
+
+/**
+ * The most shim calls one chain of processes may nest. Hooks and aliases that
+ * call git from within git nest a few deep; only a forwarding cycle reaches
+ * this.
+ */
+const MAX_SHIM_DEPTH = 32;
 
 const GUARDED_TOOLS = [
   {
@@ -213,10 +230,35 @@ function findRealBinary(
   for (const rawEntry of pathValue.split(delimiter)) {
     const dir = rawEntry === "" ? "." : rawEntry;
     if (skipDir !== null && sameDir(dir, skipDir)) continue;
-    const candidate = join(dir, tool);
+    // Absolute, so the spawn never searches PATH again for a bare name.
+    const candidate = resolve(dir, tool);
     if (isExecutableFile(candidate)) return candidate;
   }
   return null;
+}
+
+/**
+ * The `tool` binary the shim in `shimDir` forwards to: the first one after that
+ * directory on `PATH`, or the first anywhere on it when the directory is not
+ * listed.
+ */
+function findForwardTarget(
+  tool: string,
+  env: Record<string, string | undefined>,
+  shimDir: string,
+): string | null {
+  const key = pathEnvKey(env);
+  const entries = (env[key] ?? "").split(delimiter);
+  const own = entries.findIndex((dir) => dir !== "" && sameDir(dir, shimDir));
+  if (own === -1) return findRealBinary(tool, env, shimDir);
+  const after = entries.slice(own + 1);
+  // An empty list would read as one empty entry, the working directory.
+  if (after.length === 0) return null;
+  return findRealBinary(
+    tool,
+    { ...env, [key]: after.join(delimiter) },
+    shimDir,
+  );
 }
 
 function noop(): void {
@@ -348,6 +390,14 @@ function posixShimScript(
   return [
     "#!/bin/sh",
     `# Jig drive-pass process-boundary guard shim for ${tool}.`,
+    `depth=\${${SHIM_DEPTH_ENV}:-0}`,
+    "case $depth in *[!0-9]*|0?*) depth=0 ;; esac",
+    `if [ "$depth" -ge ${MAX_SHIM_DEPTH} ]; then`,
+    `  printf '%s: drive pass guard: forwarding cycle after %s nested shim calls; a wrapper on PATH calls the shim back\\n' '${tool}' "$depth" >&2`,
+    "  exit 126",
+    "fi",
+    `${SHIM_DEPTH_ENV}=$((depth + 1))`,
+    `export ${SHIM_DEPTH_ENV}`,
     "guard=0",
     'for arg in "$@"; do',
     '  case "$arg" in',
@@ -369,12 +419,22 @@ function posixShimScript(
     `  exec ${qBun} --no-env-file ${qConfig} ${qShim} ${qCfgFile} ${tool} "$@"`,
     "fi",
     `shim_dir=${qDir}`,
+    "# Search only what follows this directory on PATH, when it is listed.",
+    "# Directories are compared by identity (-ef), so a symlinked or",
+    '# differently spelled entry still counts. "$PATH:" keeps a trailing',
+    "# empty entry, which field splitting would otherwise drop.",
+    "past=1",
     "set -f",
     "old_ifs=$IFS",
     "IFS=:",
-    "for dir in $PATH; do",
+    "for dir in $PATH:; do",
     '  [ -z "$dir" ] && dir="."',
-    `  [ "\${dir%/}" = "$shim_dir" ] && continue`,
+    '  if [ "$dir" -ef "$shim_dir" ]; then past=0; break; fi',
+    "done",
+    "for dir in $PATH:; do",
+    '  [ -z "$dir" ] && dir="."',
+    '  if [ "$dir" -ef "$shim_dir" ]; then past=1; continue; fi',
+    '  [ "$past" = 1 ] || continue',
     `  if [ -f "$dir/${tool}" ] && [ -x "$dir/${tool}" ]; then`,
     "    IFS=$old_ifs",
     "    set +f",
@@ -804,7 +864,7 @@ async function runShimMain(argv: string[]): Promise<number> {
     );
     return 2;
   }
-  const realBinary = findRealBinary(tool, process.env, config.shimDir);
+  const realBinary = findForwardTarget(tool, process.env, config.shimDir);
   if (realBinary === null) {
     process.stderr.write(`${tool}: command not found\n`);
     return 127;

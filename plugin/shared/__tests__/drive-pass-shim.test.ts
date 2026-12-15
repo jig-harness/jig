@@ -1,3 +1,7 @@
+import {
+  requireUnshimmedGit,
+  unshimmedGit,
+} from "../../../lib/test-helpers/unshimmed-git.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
@@ -481,7 +485,7 @@ describe.skipIf(
     const { tree } = initRepo(root, "driven");
     const minimalBin = join(root, "bin");
     mkdirSync(minimalBin, { recursive: true });
-    const realGit = Bun.which("git");
+    const realGit = unshimmedGit();
     expect(realGit).not.toBeNull();
     writeExecutable(
       join(minimalBin, "git"),
@@ -505,10 +509,7 @@ describe.skipIf(
     const root = scratch("pass-shim-remote-probe-");
     const driven = initRepo(root, "driven");
     const scratchRepo = initRepo(root, "scratch");
-    const realGit = spawnSync("sh", ["-c", "command -v git"], {
-      env: cleanEnv(),
-      encoding: "utf8",
-    }).stdout.trim();
+    const realGit = requireUnshimmedGit();
     const binDir = scratch("pass-shim-failing-remote-");
     writeExecutable(
       join(binDir, "git"),
@@ -833,5 +834,89 @@ console.log("ok=" + r.ok + " shimDir=" + (r.ok ? String(r.shimDir) : r.reason));
     expect(r.stdout).toContain(
       "a pass cannot run with the process-boundary guard disarmed",
     );
+  });
+});
+
+// A stand-in `git` ahead of the shim directory, forwarding to the git it
+// resolved, which under a pass is the shim. Each stand-in bounds its own hops,
+// so a shim that resolves the stand-in again fails the test instead of
+// spawning processes until the host is out of memory.
+describe.skipIf(
+  skipsOnWindows(
+    "powershell",
+    "process-boundary PATH shims use POSIX shell wrappers",
+  ),
+)("a program that forwards to the shim", () => {
+  function standIn(maxHops: number): {
+    tree: string;
+    binDir: string;
+    env: Record<string, string>;
+    shimDir: string;
+  } {
+    const root = scratch("pass-shim-forwarder-");
+    const { tree } = initRepo(root, "driven");
+    const installed = installPassGuardShims(
+      cleanEnv({ [PASS_GUARD_ENV]: "1" }),
+      tree,
+    );
+    if (!installed.ok) throw new Error(installed.reason);
+    cleanups.push(installed.cleanup);
+    const shimDir = installed.shimDir ?? "";
+    const binDir = join(root, "bin");
+    mkdirSync(binDir);
+    writeExecutable(
+      join(binDir, "git"),
+      `#!/bin/sh\nhops=\${STAND_IN_HOPS:-0}\n[ "$hops" -ge ${maxHops} ] && exit 99\nSTAND_IN_HOPS=$((hops + 1)) exec '${join(shimDir, "git")}' "$@"\n`,
+    );
+    return {
+      tree,
+      binDir,
+      env: installed.env as Record<string, string>,
+      shimDir,
+    };
+  }
+
+  function version(cwd: string, env: Record<string, string>) {
+    const r = spawnSync("git", ["--version"], {
+      cwd,
+      env,
+      encoding: "utf8",
+    });
+    return { ...r, exitCode: r.status };
+  }
+
+  it("reaches the git that follows the shim directory on PATH", () => {
+    const { tree, binDir, env } = standIn(3);
+    const r = version(tree, {
+      ...env,
+      PATH: `${binDir}${delimiter}${env.PATH}`,
+    });
+    expectSpawnExit(r, 0, "git --version through the stand-in");
+    expect(r.stdout).toStartWith("git version");
+  });
+
+  it("reaches it too when the shim routes the call through its module", () => {
+    const { tree, binDir, env } = standIn(3);
+    const r = version(tree, {
+      ...env,
+      PATH: `${binDir}${delimiter}${env.PATH}`,
+      // An environment-supplied configuration file leaves the fast path.
+      GIT_CONFIG_GLOBAL: "/dev/null",
+    });
+    expectSpawnExit(r, 0, "git --version through the module");
+    expect(r.stdout).toStartWith("git version");
+  });
+
+  it("stops a forwarding cycle the PATH order cannot break", () => {
+    const { tree, binDir, env, shimDir } = standIn(100);
+    const withoutShim = (env.PATH ?? "")
+      .split(delimiter)
+      .filter((dir) => dir !== shimDir);
+    const r = version(tree, {
+      ...env,
+      PATH: [binDir, ...withoutShim].join(delimiter),
+    });
+    expectSpawnExit(r, 126, "forwarding cycle");
+    expect(r.stderr).toContain("forwarding cycle");
   });
 });

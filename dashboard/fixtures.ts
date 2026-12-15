@@ -12,7 +12,11 @@ import type {
   LocalView,
 } from "../plugin/dispatch/lib/dashboard-contract.ts";
 import type { LogRow } from "../plugin/dispatch/lib/log.ts";
-import { capacityLine, capacityReport } from "./fixture-capacity.ts";
+import {
+  bottleneckLine,
+  capacityLine,
+  capacityReport,
+} from "./fixture-capacity.ts";
 import {
   busyLoad,
   drive,
@@ -57,6 +61,7 @@ export const SCENARIOS = [
   "linked",
   "overload",
   "capacity",
+  "capacity-bottleneck",
 ] as const;
 export type ScenarioId = (typeof SCENARIOS)[number];
 
@@ -834,6 +839,13 @@ export function fixture(id: ScenarioId): Fixture {
       return {
         now,
         line: capacityLine(),
+        rows: nightly(),
+        capacity: capacityReport(now),
+      };
+    case "capacity-bottleneck":
+      return {
+        now,
+        line: bottleneckLine(),
         rows: nightly(),
         capacity: capacityReport(now),
       };

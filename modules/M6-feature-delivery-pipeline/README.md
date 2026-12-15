@@ -80,6 +80,20 @@ be; concrete per-ecosystem wiring lives in [mappings.md](mappings.md).
    [M9](../M9-tasks-memory/) and [M3](../M3-change-area-catalog/), and the PR
    loop that consumes them is [M7](../M7-pr-lifecycle-review/).
 
+## Challenge the design while it is cheap to change
+
+Ask what the simplest approach would leave unprotected. For each new
+component, name a case the existing mechanism cannot handle. If two designs
+make the same promises, compare what a future maintainer would have to
+understand, operate and repair.
+
+Consider how someone would detect a mistake and undo its effects. A small
+change that rewrites stored records may deserve a walkthrough before anyone
+writes code. Have the author and reviewer trace a partial rewrite, show how
+to identify the affected records and explain how to recover them. If recovery
+depends on keeping the old values, that constraint belongs in the design.
+Carry any remaining uncertainty into [pull request review](../M7-pr-lifecycle-review/).
+
 ## The lifecycle map
 
 **What goes wrong without it.** The loop from steering to a closed epic is

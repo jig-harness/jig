@@ -408,6 +408,9 @@ export type QueueSource =
   | "assigned"
   | "merged";
 
+/** The stage a queued target waits for: a pickup's, a re-arm's or a follow-up's. */
+export type QueuedStage = "pickup" | "rearm" | "followup";
+
 /**
  * What will happen to a queued target, which is how the page orders them:
  * `starts` when a tick finds a free slot; `held` behind a serialized leader or
@@ -426,6 +429,8 @@ export type QueueGroup =
 export interface LineQueued {
   source: QueueSource;
   group: QueueGroup;
+  /** The stage its record names it waits for; absent when no record names one, as a hold that does not repeat the stage it kept off. */
+  stage?: QueuedStage;
   repo: string;
   target: string;
   pr: number | null;
@@ -505,6 +510,8 @@ export interface LineRepo {
   notes: string[];
   /** What its delegated merge policy, in shadow mode, decided at the newest tick: each candidate's refusal, or the merge it would have sent. A read the shadow failed stays in `failedReads`, marked `shadow`. Absent when the shadow decided nothing. */
   shadowMerges?: Array<{ detail: string; pr?: number }>;
+  /** What its real delegated merge policy refused at the newest tick after reading the evidence. Absent when no such refusal occurred. */
+  mergeRefusals?: Array<{ detail: string; pr?: number }>;
   /** Why the board read did not place its converged pull requests at the newest tick; `null` when it did, absent when it did not run. */
   boardUnread?: string | null;
   /** Cards beyond the line's per-repository bound; absent before Ready was read. */
@@ -957,6 +964,29 @@ export type Answer<T> =
   | { ok: true; value: T }
   | { ok: false; failure: { code: string; reason: string } };
 
+/**
+ * The launches running at once over the report window, for the Capacity view's
+ * sparkline: at most one bucket an hour, so a week carries at most a
+ * `MAX_CONCURRENCY_BUCKETS` series. It belongs to this read alone, never to
+ * the shared snapshot.
+ */
+export interface DashboardConcurrencyHours {
+  /** The length of each bucket, in minutes. */
+  stepMinutes: number;
+  /** Each bucket's start and the launches running at once in it, the earliest first. A series is never empty. */
+  buckets: Array<{ at: string; launches: number }>;
+  /**
+   * Whether every launch that could have run in the window was read. `false`
+   * when a launch record did not read, or one still open started before the
+   * read's look-back: each bucket then holds at least the launches it counts,
+   * so its peak is a floor.
+   */
+  complete: boolean;
+}
+
+/** The longest hourly series a read carries: a week of buckets. */
+export const MAX_CONCURRENCY_BUCKETS = 168;
+
 /** Consumption for the dashboard's own dispatcher and workers over the same recent window. */
 export type DashboardCapacity = Pick<
   CapacitySnapshot,
@@ -964,4 +994,6 @@ export type DashboardCapacity = Pick<
 > & {
   /** Costs read from pass-usage rows for counted dispatch launches. */
   dispatchCost?: DispatchCost;
+  /** The hourly concurrency beside the snapshot; absent from a collector that did not read it. */
+  concurrencyHours?: DashboardConcurrencyHours;
 };

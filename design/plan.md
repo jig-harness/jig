@@ -19,60 +19,10 @@ here have a design in this folder ([README.md](README.md)).
 
 Now is the line that runs with nobody watching: a team's pull requests
 driven to merge-ready while a person keeps every decision that is theirs.
-First what keeps an unattended pass from getting past a person, then what
-keeps the line from stranding work, then one place to see and steer it
-with the related work and its correspondence together,
+First what keeps the line from stranding work, then one place to see and
+steer it with the related work and its correspondence together,
 then Orca, the dispatcher's first session runtime, then the accounts and agent
 programs a dispatched run may use.
-
-### 40. The pass trust boundary as mechanisms
-
-A drive pass runs with no person at its terminal, usually signed in as the
-person who armed the drive and, on a host that opted in, with its
-permission prompts off. The
-[mechanism map](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-records every boundary held only by instructions, including the risks of a
-shared login. Scripts can trust comments a pass posts under the person's
-login, and the ratchet can accept a trailer from the pass that loosens a
-check. Direct pushes and merges are enforced by the pre-tool hook on Claude
-Code and trusted Codex and, on POSIX hosts, by per-pass `PATH` shims across
-OpenCode, custom pass commands, untrusted Codex hooks and script files;
-same-user `PATH`/credential bypasses, pre-arranged command aliases and
-native Windows passes outside the
-pre-tool hook remain accepted risks until a pass runs under a separate forge
-credential. All of those accepted risks are recorded in the map. For each
-boundary still open in the map, one pull request adds a hook, permission
-rule or separate credential, or records any risk that stays.
-
-- **The machine's state**: the dispatch and drive records under
-  `~/.local/state/jig/` that a script decides from are verified when read,
-  or a direct edit is otherwise detected, and the reader's report names the
-  refusal. Which records need it, and whether detection is enough, is part
-  of the work.
-- **The installed copy**: before a scheduled job runs, the launcher
-  (`plugin/runtime/launcher.ts`) confirms that the plugin copy matches a
-  released version, for example by a digest the release records, and
-  refuses with a named reason in the job's receipt otherwise.
-- **The site's sync record**: in Jig, the gates fail a change to
-  `website/content-sync.yaml` that `scripts/website-sync.ts --advance` did
-  not make.
-How each boundary is held is part of its work. A boundary no mechanism can
-hold stays, and the map records it as an accepted risk: a pass's shared login
-does not establish that a trusted comment or a `Ratchet-Loosen` trailer came
-from a person, an unrestricted session can change the machine's state and its
-integrity metadata under the same operating-system user, and direct
-`resolveReviewThread` mutations outside the pre-tool hook (and push
-verification before thread resolution) remain accepted risks beside
-`resolve-thread.ts` and the drive pass guard. A person's command
-sent from their own session (`jig send`, through the operator) is outside
-this item: no pass runs there. It waits on nothing, and delegated merge
-(item 9) waits on it.
-
-Done when each remaining instruction-only boundary `plugin/MECHANISMS.md`
-lists for an unattended pass is enforced by a mechanism or recorded there as
-an accepted risk, and the map distinguishes those mechanism-backed boundaries
-from the accepted shared-login risks (trusted comments and `Ratchet-Loosen`
-trailers) and any other accepted risks.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 
@@ -213,8 +163,10 @@ approval (plus `jig send ... accept` for explicit re-runs). Wave 2 adds
 bounded read-only `jig ask --epic <KEY>`, extracts `plugin/shared/notebook.ts`,
 widens `/jig:operator`'s standing grant with mutually exclusive epic
 ownership, and ships line-steering `/jig:do-epic` with clean local degradation
-when no dispatcher runs. Opt-in deterministic `epic-close` waits on item 40
-credential isolation.
+when no dispatcher runs. Opt-in deterministic `epic-close` waits for
+separate pass credentials or attested human confirmation (the shared-login
+risk recorded in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
 
 Done when a finished-but-open or tail-only epic on an owner dispatch host
 triggers one `/jig:accept-epic` pass per watermark, a clean `ACCEPT` surfaces
@@ -437,12 +389,26 @@ threads and whether a pull request can merge are on the forge. Nothing
 shows a tracker item, its pull request and its follow-up as one piece of
 work, nothing shows a pickup's progress before its pull request exists,
 and answering a parked question takes a terminal.
-[design/dispatch-dashboard.md](dispatch-dashboard.md) has how it works. What it will build: the
-dispatch dashboard (item 33) grown into one page, `jig dashboard` in
-`plugin/dashboard/`, with the dispatcher's views (Merge, where it opens while anything
-is safe to merge, Needs you, Running, Queue and History), a Work page for
-each piece of work with its thread, and Hosts, each derived from the line's records at every
-read and none of them stored; marks on item 36's status row (the
+[design/dispatch-dashboard.md](dispatch-dashboard.md) has how it works, with the
+approved Relay prototype in
+[`design/prototypes/relay-dashboard/`](prototypes/relay-dashboard/README.md)
+([scorecard](prototypes/relay-dashboard.scorecard.md)) as the visual and
+interaction reference for both standalone Dispatch and Hub. What it will build:
+the dispatch dashboard (item 33) grown into one page, `jig dashboard` in
+`plugin/dashboard/`, with the Relay views (**Work**, combining dispatchers by
+default with priority, multiple change areas, per-round review history,
+freshness and gaps, activity intervals and each piece of work's detail and
+thread; **Merge**, with heavier-first ranking, local `Move first` and
+`Preview first` recheck impact, fresh head and base verification and explicit
+dependency-hold evidence; **Inbox**, separating decisions and receipts from
+work with durable question identifiers, option versions, authenticated actors
+and separate send versus station receipt; and **Health**, with deduplicated
+merges, pooled cycle-time samples, slot occupancy, capacity excluding stale
+hosts and owner-scoped machine and fleet resources), System, Light and Dark
+themes, Jig's mark, desktop and 390 and 320 CSS pixel phone bottom navigation, and a shared
+host display filter, each derived from the line's records at every read with
+viewer grants enforced server-side before sending records or aggregate counts
+and none of them stored; marks on item 36's status row (the
 drive's round and its time, the unresolved threads by bot and not a bot,
 and the CI hold, which reads held and never failing); a `pickup-progress`
 record that `do-item` and `work-batch` write at each phase, so a Picking
@@ -497,22 +463,26 @@ act the page makes goes from the person's browser straight to the forge or
 tracker with the person's own token, after the physical-device probes pass
 ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md),
 [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)),
-needing only the proof its class asks for. A commit the host makes waits
-until item 40 settles how a comment a pass posts
-under the person's login is told from the person's own, and each such
-commit then asks for proof that a person is present. Only the card's Send is built; the rest is built in stages, one pull request per
+needing only the proof its class asks for. Under a shared login, a pass's
+comments cannot be separated from the person's (an accepted risk in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
+so a commit the host makes waits until a separate pass identity or
+attested proof can tell them apart, and each such commit then asks for
+proof that a person is present. Only the card's Send is built; the rest is built in stages, one pull request per
 step: the per-pull-request status on the dashboard that exists (rounds and
 resolved parks in the drive ledger, item 36's board read, the phone
 measurement fixture, Ready to merge and placement with the marks, a line one
-repository's tick refreshes, pickup progress, then one design round for the
-whole dashboard and the Running, Queue and Work views), with phone support part of
+repository's tick refreshes, pickup progress, then the approved Relay design
+prototype and the Work, Merge, Inbox and Health views), with phone support part of
 each view's acceptance and the resident dashboard install, URL sharing and
 private-network front guidance filed as items that do not wait on the later
 stages ([dispatch-dashboard.md § Phone scope and access](dispatch-dashboard.md#phone-scope-and-access)); then each piece of work across machines (the shared thread and the list
 of threads waiting on a person, `jig send --json` with `--expect`, the `jig dashboard` server, its
-Needs you across every source, Hosts and History views and its install,
+multi-host Work, Merge, Inbox and Health views behind the shared host display
+filter and its install,
 the private-network front, the Orca plugin's "Open the dashboard" command and its install from a catalog);
-then the chat, and writes once item 40 settles. Stages 2 and 3 are
+then the chat, and host writes only if a separate pass identity or
+attested proof separates a person's writes from a pass's. Stages 2 and 3 are
 planned in detail once stage 1 has been in use for four weeks, and the
 person who asked for the dashboard decides whether each is built, from the
 waiting loss measured since stage 1 shipped and what they still pieced
@@ -686,9 +656,10 @@ Jig.
 Orca's browser opens
 the same page; and a phone through the front sees only the repositories
 its grant names. For a stage a person decides to build, stage 3 is done
-when the operator chat proposes and never sends and, once item 40 has
-settled, a commit from the dashboard writes only as the person, after proof that
-they are present and a dry run that still matches.
+when the operator chat proposes and never sends and, where a separate pass
+identity or attested proof separates a person's write from a pass's, a
+commit from the dashboard writes only as the person, after proof that they
+are present and a dry run that still matches.
 
 ### 34. Jig in the Orca ecosystem
 
@@ -751,7 +722,7 @@ report states its verdict; and the default-harness ruling is recorded.
 
 ## Next
 
-Next starts with delegated merge, once item 40 holds. Then come what lets a
+Next starts with delegated merge. Then come what lets a
 second team adopt Jig, including a reference reviewer and the hub for a
 team on several hosts. The hub brings the line to a team's chat. Then come
 work that arrives complete, reviews that catch what gates cannot, doctrine,
@@ -759,11 +730,15 @@ measurement and tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
-Enabling delegation on Jig waits on [item 40](#40-the-pass-trust-boundary-as-mechanisms),
-because delegating the merge to a host whose passes' pushes and merges are
-not enforced widens the gap item 40 closes. Bind the delegation and the
-merge method to sources the pull request cannot change, enforce the holds
-and protection rules at the forge, and settle the role of merge labels.
+The [pass trust boundary](../GLOSSARY.md#pass-trust-boundary) enforces
+direct push and merge refusal through the pre-tool hook and POSIX
+[pass-guard shim directories](../GLOSSARY.md#pass-guard-shim-directory),
+with residual same-user, shared-credential and native-Windows gaps
+recorded as accepted risks in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions).
+Bind the delegation and the merge method to sources the pull request cannot
+change, enforce the holds and protection rules at the forge, and settle the
+role of merge labels.
 
 ### 60. A reference reviewer for pull requests
 
@@ -892,8 +867,9 @@ writers, run as `jig chat serve` on a host that is not enrolled, posting
 under the host's credential, or inside the hub, posting under the bridge's
 own forge app identity that a repository lists and naming the person each
 chat user linked with `/jig link`; buttons under structured answers'
-guarded pick, none for the attested classes until item 40 accepts the
-hub's bridge as proof; and the Slack app's manifest, `jig chat setup` and
+guarded pick, none for the attested classes until the hub's bridge on a
+machine that runs no pass is accepted as proof that a person answered; and
+the Slack app's manifest, `jig chat setup` and
 `jig chat doctor`. Merging from the chat and a drive's mailbox through the
 hub are left out. One pull request per step, in the design's order; the
 hub's placement waits on the hub's first stage and the cross-host commands
@@ -931,17 +907,38 @@ pull request per step:
   `scripts/check-portability.ts` and single-partition Drizzle SQLite.
 - **Shared cause fingerprint and fail-closed sanitizer**: versioned
   normalization (`plugin/shared/remediation-fingerprint.ts`) stripping run IDs,
-  SHAs, timestamps and transient IDs, plus a fail-closed consumer sanitizer
-  (`plugin/shared/remediation-sanitizer.ts`) so raw or unsanitized output never
-  reaches durable state, model prompts or tracker comments, and stored
-  evidence is deleted on its consumer-selected expiry.
-- **Owner-leased M11 canonical-issue reconciler** (after `#3219`): read
-  `ci.watch_workflows` strictly from the repository's default branch, confirm
-  failed runs on the forge at use, run `plugin/shared/ci-infra.ts` with at most
-  one capped rerun on verified infrastructure faults, keep one creator-verified
-  canonical tracker issue per cause with flood-breaker suppression after `N`
-  consecutive failures, close automatically on a complete passing run that
-  covers the failing job, and suspend on hub outage or lapsed owner lease.
+  SHAs, timestamps and transient IDs, plus a required consumer-defined
+  sanitizer (`plugin/shared/remediation-sanitizer.ts`; redaction patterns or a
+  default-branch script) that can miss secrets and fails visibly when missing,
+  unreadable on the default branch or failing, so output that has not passed
+  through it never reaches durable state, model prompts or tracker text.
+  Stored observations record consumer-selected expiry; the outcome log is
+  never redacted and so never carries evidence-derived text (rules in
+  [scheduled-failure-reconciliation.md § Evidence handling](scheduled-failure-reconciliation.md#evidence-handling)).
+- **Owner-leased M11 canonical-issue reconciler and expiry jobs** (after
+  `#3219`): read `ci.watch_workflows` strictly from the repository's default
+  branch, confirm failed runs on the forge at use, run
+  `plugin/shared/ci-infra.ts` with at most one capped rerun on verified
+  infrastructure faults, keep one creator-verified canonical tracker issue per
+  cause with flood-breaker suppression after `N` consecutive failures, close
+  automatically on a complete passing run that covers the failing job, and
+  suspend on hub outage or lapsed owner lease. Add each host's own scheduled
+  expiry job, which removes or redacts expired evidence in its local durable
+  state (stored observations, launch and decision records); for launch records
+  it re-reports the redacted records through its outbox so the hub's retained
+  host report copy and `hub_feed_projections` fold are recomputed, while the
+  dashboard and `jig ask` read those records and store no copy. The same host
+  job removes or redacts evidence-derived tracker text its passes or
+  reconciler posted under that host's tracker identity (canonical issue
+  summary, hypothesis ledger, framed card) through journaled, fenced `Tracker`
+  operations (adding a comment edit to the shared interface), reserving each
+  edit or deletion before calling the tracker; the owner-leased reconciler
+  does the same for text it posted, and text from an identity no host owns is
+  flagged as a conflict or need for a person rather than overwritten.
+  Redaction preserves a decision record's schema, option IDs and answer
+  binding, and expiry keeps the evidence record ID, CI run link, fingerprint,
+  classification, canonical issue binding, and durable streak and breaker
+  state.
 - **Bounded investigation pickup** (after `#3217`, `#3218` and `#240`): claim
   the canonical issue through hub-fronted `SharedRecords` and the tracker
   fence, inspect bounded redacted logs via `parse-ci-log.ts` and
@@ -951,7 +948,8 @@ pull request per step:
   merges), `ops-or-env` (no pull request; `parked-decision/v1` `Do` card on
   `pickup@owner/name#KEY` with manual steps, never mutating operations),
   `flake` (evidence plus capped rerun and flake-rate escalation), or
-  `uncertain` (sanitized hypothesis ledger framed as `Investigate`).
+  `uncertain` (evidence-derived hypothesis ledger framed as `Investigate`,
+  removed or redacted when its evidence expires).
 - **Host-health read-only ops framing** (after `#3220`): turn silent-host and
   host-health hub telemetry into deduplicated framed `Do` or `Investigate` ops
   cards naming affected hosts, unfinished follow-ups and local recovery
@@ -959,13 +957,112 @@ pull request per step:
 
 Done when a watched non-PR workflow failure wakes an enrolled owner host
 through the hub's `changes` feed without adding App permissions or storing raw
-logs on the hub, a missing or failing sanitizer fails visibly without leaking
-output and expired stored evidence is deleted on schedule, the reconciler
-maintains one canonical issue per cause across recurrences and closes it on a
-complete passing run that covers the failing job, a claimed investigation
-pickup terminates cleanly in each closed exit outcome with draft-only
-pull requests and framed `Do`/`Investigate` cards, and silent-host telemetry
-produces a framed ops card without remote host access.
+logs on the hub, and a missing, unreadable or failing consumer-defined
+sanitizer fails visibly without leaking output. Expiry removes or redacts
+stored observations and launch and decision records on each host and
+re-reports redacted launch records so the hub's report copy and
+`hub_feed_projections` fold are recomputed. Each host's own expiry job
+removes or redacts evidence-derived tracker text its passes or reconciler
+posted under that host's tracker identity, the owner-leased reconciler does
+the same for text it posted, and unknown-identity text is flagged for a
+person. The evidence record ID and CI run link stay when evidence expires,
+and the outcome log and its JSONL copies are never redacted and carry no
+evidence-derived text. The reconciler maintains one canonical issue per cause
+across recurrences and closes it on a complete passing run that covers the
+failing job, a claimed investigation pickup terminates cleanly in each closed
+exit outcome with draft-only pull requests and framed `Do`/`Investigate`
+cards, and silent-host telemetry produces a framed ops card without remote
+host access.
+
+### 63. Enterprise hub authentication and per-contributor dispatch
+
+Teams of 20 to 50 engineers adopting the hub alongside headless repository
+owner hosts lack browser sign-in without a shared private-network front,
+bottleneck on manual `jig hub approve` enrollment, risk owner-lease churn from
+sleeping contributor laptops, and have no way on `/feed` for contributors to
+inspect their own workstation capacity without seeing peers' private hosts.
+[design/hub-enterprise-auth.md](hub-enterprise-auth.md) has how it works,
+reopening
+[ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)
+at v1.10 while preserving
+[ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md) (host-local dashboards
+untouched; new hub SQLite tables registered in
+`plugin/shared/records/registry-hub.ts`) and
+[ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md) (no
+`$JIG_HOME/person.yaml` or personal routines synced to the hub). What it will
+build, one pull request per wave:
+
+- **Wave 1 — Host-owner-scoped `/feed` visibility and grant revisions:** add
+  `owner_viewer`, `owner_eligible`, and `enrollment_mode` on `hub_enrollments`,
+  extend `hub_viewer_grants` with tri-state `fleet_scope` (`none | owned | all`),
+  persisted `grant_revision`, and `source`, migrate existing static settings
+  grants to `fleet_scope = "all"` (absent `fleet` parses as `"all"`, explicit
+  `fleet: false` as `"none"`) so existing front deployments keep their current
+  facts, enforce field-level `public`/`fleet`/`machine` scrubbing across every
+  `/feed` operation (`hello`, `snapshot`, `changes`, `log.rows`, `receipt.get`,
+  `thread.get`, `projections`, `health.feeds`) for Relay's Work and Health
+  views, and encode `grantRevision` plus HMAC-authenticated prior scope in
+  `FeedCursorData` to emit explicit `scopeInvalidation` on grant narrowing or
+  host revocation.
+- **Wave 2 — Portable `HumanAuthPort`, `"auth"` listener, session storage, and
+  GitHub OAuth provider:** after Wave 1's visibility filtering, add
+  `HumanAuthPort` in `plugin/hub/core/human-auth.ts` (zero `bun:`/`node:`
+  imports, held by `scripts/check-portability.ts`), extend `ServingPort` (4th
+  `"auth"` listener, cookies, CSRF headers, `setCookies`) and `OutboundPort`
+  (`idpRequest`), add `hub_auth_flows` and `hub_human_sessions` with sealed
+  verified OIDC groups claims (keeping sessions out of `backup.ts`), implement
+  `__Host-` session cookies with HKDF-derived keys, atomic flow consumption,
+  session rotation, PKCE/state/CSRF checks (only `/auth/login` and
+  `/auth/callback` unauthenticated, flow-cookie validated), logout,
+  `jig hub revoke-viewer` (revoking owned hosts by default), `reverifyGrants`
+  with stored sealed claims, owned-host scope reconciliation/revocation on
+  withdrawal, the reserved `front:` viewer namespace with migration, and
+  cookie-authenticated `/feed` over Wave 1's filter; ship GitHub OAuth
+  verifying immutable `github:<numeric-id>` and live repository permissions
+  via the hub's GitHub App (`Metadata: read`), and add
+  `auth.mode: front | hub | both` listener-isolation checks in
+  `jig doctor hub`.
+- **Wave 3 — IdP-verified host self-enrollment and `POST /v1/leave`:** before
+  enabling self-enrollment, enforce `owner_eligible = 1` across `hello`,
+  `/v1/renew`, `release-owner --to`, `sealOwnerUndo`, and
+  `set-owner-eligible`; extend `hub_joins` and `JoinGrant` with `ownerViewer`,
+  `enrollmentMode`, and `ownerEligible`, bind self-enrolled host IDs to
+  `ownerViewer` with atomic `409 host-conflict` guards in `redeemJoin`,
+  implement `/auth/enroll` with typed join-code and host
+  `publicKey`-fingerprint confirmation, fresh live write-permission checks at
+  approval and redemption, atomic per-viewer and hub host caps in both
+  `approveJoin` and `redeemJoin`, pinned hub fingerprint verification
+  against an independently obtained `--fingerprint`, `host.trusted_proxy_header`
+  for proxied `/v1/join`, `POST /v1/leave` with a retryable local revocation
+  intent for `jig hub leave`, `/auth/hosts` self-revocation, and
+  `jig hub revoke --owner <viewer>`.
+- **Wave 4 — Contributor-only dispatcher mode and simultaneous fallback
+  throttling:** after Hub Wave 2's `owner-leases-v1` and `silent-host` and
+  Wave 3's `owner_eligible` fence, add `mode: contributor` machine-file
+  shorthand (defaulting `owner: false`, refusing `owner: true`,
+  `owner_release_proof`, and owner-only stages, requiring `serve[]` and
+  filtering pickup, rearm, and follow-up candidates to `serve[]` identities),
+  distinguish contributor laptops in `silent-host`, add signed `503
+  hello-busy` + `error.retryMs` load shedding, full-jitter exponential hub
+  reconnect backoff, and `budget-counts-v2` tiered fallback budgets (with
+  legacy-safe per-host v1 divisors) plus contributor outage austerity.
+- **Wave 5 — OIDC provider for enterprise IdPs:** add portable HTTPS-only OIDC
+  discovery, JWKS caching, Web Crypto JWT verification in
+  `plugin/hub/core/human-auth-oidc.ts` via `OutboundPort.idpRequest` (blocking
+  private addresses and redirects), fail-closed `auth.oidc.group_grants`
+  mapping against stored sealed `groups`, and mandatory
+  `auth.oidc.forge_login_claim` verified against the hub's GitHub App for
+  self-enrollment.
+
+Done when a contributor signs in via GitHub OAuth or OIDC without a
+private-network front (while front-authenticated deployments keep working
+unchanged), self-enrolls a workstation scoped to verified write repositories
+with pinned hub identity and audit records, runs in contributor-only mode
+without acquiring or thrashing owner leases across 50 simulated hosts losing
+and regaining hub connectivity, sees their own host's `fleet`/`machine`
+capacity alongside shared `public` work on `/feed` without seeing any peer's
+private host, and `scripts/check-portability.ts`, `scripts/check-records-registry.ts`,
+listener-isolation checks, and planted-secret telemetry tests all pass.
 
 ### 26. `init`: setting a repository up for Jig
 
@@ -1071,11 +1168,13 @@ work-item loop, with a direct path to the audit for a team adopting one
 module at a time. The [epic](https://github.com/jig-harness/jig/issues/1019)
 holds this work.
 
-After the message design merges, file and prepare the design brief, then
-run an external Claude Design round without an outside reference site.
-The person accepts the returned design. Only then change
-README.md, FACTORY.md, FEATURES.md and the site together, including their
-parsers and tests. The design names what moves down a level and the
+Review the [Relay website handoff](prototypes/relay-website/README.md)
+and [scorecard](prototypes/relay-website.scorecard.md). Obtain a person's
+acceptance of the rendered design and the opening, step and capacity copy
+on [#1066](https://github.com/jig-harness/jig/issues/1066). Wait for an
+explicit start for [#1067](https://github.com/jig-harness/jig/issues/1067).
+That work changes README.md, FACTORY.md, FEATURES.md and the site together,
+including their parsers and tests. The design names what moves down a level and the
 Protocol's page routes; its generation and rendering belong to the
 [Protocol design issue](https://github.com/jig-harness/jig/issues/1016).
 The unrelated [website sync-record fix](https://github.com/jig-harness/jig/issues/989)
@@ -1436,6 +1535,19 @@ and the install guide names the validated setup path. The design records the
 conditions for considering a tap without adopting one ahead of that evidence.
 
 ## Later
+
+- **Jig Procedures.** Compare maintenance checks with and without a model
+  on the same historical Jig changes. The [design](procedures.md) covers
+  custom checks, pinned catalogs and local outcome reports. Start with
+  unnecessary full test runs and drift between documented defaults and
+  behavior. Done when a blinded comparison reports the added and lost
+  findings, false alarms, costs and missing evidence for each procedure.
+
+- **Jig Exchange.** Let teams inspect shared extensions before choosing
+  what to run. The [design](exchange.md) starts with a local preview in
+  the Procedures pilot. Done for the pilot when a pinned example shows
+  its requirements without executing code or contacting its author.
+  Public discovery depends on demand, a curator and separate approval.
 
 - **Command store for tracker facets.** Let a repository supply a command
   per facet when the tracker cannot represent that facet in its own fields
