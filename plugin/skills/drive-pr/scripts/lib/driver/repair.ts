@@ -28,6 +28,7 @@ import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
 import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
 import { DRIVER_REPORT_VARIABLE } from "../../../../../shared/driver-report.ts";
+import { SESSION_VARIABLE } from "../../../../../shared/launched-session.ts";
 import { PASS_GUARD_ENV } from "../../../../../shared/drive-pass-guard.ts";
 import {
   cleanupPreparedPass,
@@ -63,6 +64,11 @@ export function passEnv(
 ): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env.CLAUDECODE;
+  // A pass is a fresh session: it never inherits the session its driver or
+  // the stage that launched it ran in.
+  delete env[SESSION_VARIABLE];
+  delete env.CLAUDE_CODE_SESSION_ID;
+  delete env.CODEX_THREAD_ID;
   // The installed runtime hook uses this marker to distinguish an unattended
   // drive pass from a person's own session in the same worktree. Keep it on
   // both review and repair passes; the driver itself never receives it.
