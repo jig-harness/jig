@@ -92,7 +92,7 @@ where no dispatcher runs:
 | Child execution | `jig dispatch` admits ready children in parallel (`tracker.ts start <epic>` or served assignment), batches eligible small items, monitors drives, and launches follow-ups | `/jig:do-epic` reads ready children through `select_execution_issue.ts` and batch candidates through `plugin/skills/work-batch/scripts/candidates.ts "<EPIC>"`, guides local single-child `/jig:do-item` or `/jig:work-batch` runs, hands merges to the person, runs `/jig:followup`, and points to `jig dispatch` for parallel unattended execution |
 | Epic state view | `jig ask --epic <KEY>` joins live tracker state with the local `LineSnapshot` (sessions, queue, needs, ready-to-merge, idle slots) | `jig ask --epic <KEY>` returns the live tracker, execution-plan, and acceptance-verdict state with `dispatcher: { available: false, reason }` and an explicit `unread` note explaining that no local line snapshot exists |
 | Acceptance trigger | The owner host's dispatcher tick detects finished-but-open and tail-only epics and launches a fresh headless `/jig:accept-epic` pass (or raises a need if the stage is off) | `reconcile_parent_status.ts` and `/jig:followup` direct the person (or `/jig:do-epic`) to run `/jig:accept-epic <KEY>` once children settle |
-| Closure | Wave 1: a framed need — a dispatcher wait card carrying structured options a person answers in one command or click — hands closure of a clean `ACCEPT` to a person via `/jig:do-epic` or `epic-sweep.ts --close-accepted`; an `ACCEPT-WITH-FOLLOWUPS` first needs its tails and status-page cleanup settled and a fresh clean `ACCEPT`. Post-item-40 opt-in: deterministic tick auto-close on clean `ACCEPT` once pass credentials are isolated | Person settles any follow-ups, then confirms closure of a clean `ACCEPT` via `/jig:do-epic` or `epic-sweep.ts --close-accepted` |
+| Closure | Wave 1: a framed need — a dispatcher wait card carrying structured options a person answers in one command or click — hands closure of a clean `ACCEPT` to a person via `/jig:do-epic` or `epic-sweep.ts --close-accepted`; an `ACCEPT-WITH-FOLLOWUPS` first needs its tails and status-page cleanup settled and a fresh clean `ACCEPT`. Post-credential-isolation opt-in: deterministic tick auto-close on clean `ACCEPT` once pass credentials are isolated or closure reads an attested human confirmation a pass cannot create | Person settles any follow-ups, then confirms closure of a clean `ACCEPT` via `/jig:do-epic` or `epic-sweep.ts --close-accepted` |
 
 ### Trust, watermarks, and tamper-evident comment reads
 
@@ -212,7 +212,7 @@ matching `commentTimes` in
   verdict. Otherwise an `ACCEPT` followed by a `REJECT` that is later edited
   would let the old `ACCEPT` close the epic.
   `invalid` counts as no usable verdict everywhere: `epic-sweep.ts`,
-  `reconcile_parent_status.ts`, and the item-40 tick refuse closure, and the
+  `reconcile_parent_status.ts`, and the `epic-close` tick refuse closure, and the
   dispatcher treats the epic as having no verdict, so a fresh acceptance
   pass posts a newer verdict that supersedes an invalid one with a readable
   timestamp. Only a comment
@@ -751,9 +751,9 @@ Configuration added in Wave 1 (documented in
 
 - Machine file (`~/.jig/dispatch.yaml`): `repositories[].stages` accepts
   `epic-accept` (owner-host opt-in for headless `/jig:accept-epic` launches).
-- Post-item-40 opt-in (gated on credential isolation): `dispatch.epic_closure:
-  human | auto-on-accept` (default `human`, read from the default branch) and
-  machine-file stage `epic-close`.
+- Opt-in `epic-close` (gated on pass credential isolation or attested human
+  confirmation): `dispatch.epic_closure: human | auto-on-accept` (default
+  `human`, read from the default branch) and machine-file stage `epic-close`.
 
 ## Build order
 

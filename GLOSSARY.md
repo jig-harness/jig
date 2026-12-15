@@ -1816,16 +1816,21 @@ make, use the entry's term instead.
   [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
 - <a id="pass-guard-shim-directory"></a>**Pass-guard shim directory** — the
   per-pass temporary directory `drive-pr` prepends to `PATH` on POSIX hosts
-  for each spawned pass, holding wrapper scripts for `git`, `gh`, `glab` and
-  `hub` that enforce the pass guard's direct push, merge and pull refusal
-  rules outside the pre-tool hook (OpenCode passes, custom pass commands,
-  Codex passes without hook trust, and script files run inside a pass). The
-  installation exports `JIG_DRIVE_PASS_SHIM_DIR` and writes a configuration
-  file recording the pass's driven pull request, worktree, common git
-  directory, remotes and temporary-directory root (recorded on native Windows
-  as well, without wrapper scripts), so authorized calls (`guarded-push.ts`
-  and `start-merge.ts`) bind to the install-time target while remaining
-  same-user and platform gaps stay recorded as accepted risks
+  for each spawned pass, holding wrapper scripts for those of `git`, `gh`,
+  `glab` and `hub` found on the installation-time `PATH` that enforce the
+  pass guard's direct push, merge and pull refusal rules outside the pre-tool
+  hook (OpenCode passes, custom pass commands, Codex passes without hook
+  trust, and script files run inside a pass). A tool missing at installation
+  gets no wrapper, so a pass that later installs it into an already searched
+  directory reaches it without a shim where no pre-tool hook covers the pass.
+  The installation exports `JIG_DRIVE_PASS_SHIM_DIR` and writes a
+  configuration file recording the pass's driven pull request, worktree,
+  common git directory, remotes and temporary-directory root (recorded on
+  native Windows as well, without wrapper scripts). `start-merge.ts` binds
+  its exempt merge to that install-time record, while `guarded-push.ts`
+  takes its target from the pass's `DRIVE_PR_TARGET` environment value,
+  which the pass can change or unset; the remaining same-user and platform
+  gaps stay recorded as accepted risks
   ([mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions),
   [drive-pr](plugin/skills/drive-pr/README.md#push-hold)).
 - **Autonomy level** — how far an agent may decide without asking a person:

@@ -79,9 +79,11 @@ The same trusted-author rule applies to structured and free answers.
 Under a shared login, separating a pass's comments from a person's remains
 an accepted risk of the
 [pass trust boundary](../GLOSSARY.md#pass-trust-boundary)
-([MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
-so [attested classes](../GLOSSARY.md) remain unavailable until a separate
-pass identity or attested proof can verify who gave the answer. See also the
+([MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
+[Attested classes](../GLOSSARY.md) are not enforced yet: the readers do not
+check a decision class or an attestation, so a same-login comment can settle
+one, and enforcing them waits until a separate pass identity or attested proof
+can verify who gave the answer. See also the
 [dashboard answering decision](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md).
 
 ## Every need framed

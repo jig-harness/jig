@@ -3528,9 +3528,11 @@ hook payloads) that the harness receives during an unattended drive pass.
 That check uses the pass environment and runs independently of the turn
 budget. On POSIX hosts, the driver also wraps every spawned pass with a
 [pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
-on `PATH` for `git`, `gh`, `glab` and `hub` so OpenCode passes,
-custom pass commands, Codex passes without hook trust, and script files run
-inside a pass face the same refusal rules.
+on `PATH` for those of `git`, `gh`, `glab` and `hub` found at installation
+so OpenCode passes, custom pass commands, Codex passes without hook
+trust, and script files run inside a pass face the same refusal rules; a
+tool missing at installation gets no wrapper, so one a pass installs later
+into an already searched directory faces no shim.
 
 ## Releases
 

@@ -1145,8 +1145,11 @@ stops a model. A team that runs passes unattended should know which:
   `bash <script file>` is outside the hook's static check). Second, on
   POSIX hosts the driver prepends a
   [pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
-  on `PATH` for
-  `git`, `gh`, `glab` and `hub` (`shared/drive-pass-shim.ts`) around every
+  on `PATH` for those of
+  `git`, `gh`, `glab` and `hub` (`shared/drive-pass-shim.ts`) found on
+  `PATH` at installation — a tool missing then has no wrapper, so one
+  installed later into an already searched directory is unguarded where the
+  hook does not cover the pass — around every
   spawned pass — covering OpenCode passes, custom pass commands, Codex
   passes whose hook is not loaded, and commands executed from script files
   inside a pass — reusing the same Git and forge refusal rules while

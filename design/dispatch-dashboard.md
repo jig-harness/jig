@@ -645,13 +645,16 @@ passes run with the person's forge login, so a commit button the host
 serves could be pressed by any process running as the person, a pass
 included (an accepted shared-login risk in
 [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
-So the server gains no write route until a separate pass identity or
-attested proof can tell a person's write from a pass's; stage 3 then
-settles which proof that a person is present each of its commits asks for. The act route
+So a commit route the server serves gains no place until a separate pass
+identity or attested proof can tell a person's write from a pass's; stage 3
+then settles which proof that a person is present each of its commits asks
+for. The opt-in act route already in place
 ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md#the-act-route))
-writes nothing itself: off by default and on the private socket alone, it
-hands a listed person's confirmed act to `jig send` and never merges. Answers to parked decisions are not
-among them: they go by Send.
+is a different path: off by default and on the private socket alone, it
+accepts a listed login's confirmed act on a granted device and hands it to
+`jig send` to write, never merges, and proves no person to the drive — a
+same-user pass can open the socket too. Answers to parked decisions are
+not among them: they go by Send.
 
 **The Orca panel's writes.** The panel's answer box and merge button run
 `jig send` and the pinned merge command as the person, reached by a click in
@@ -685,8 +688,8 @@ identity is no prerequisite of them; the overview's physical-device probes
 must pass before any action code beyond Send is built, and only a class
 that needs proof waits on a mechanism that supplies that proof.
 
-**Without a separate pass identity or attested proof**, the server never
-writes. Stage 3 still builds its
+**Without a separate pass identity or attested proof**, the server serves no
+commit route of its own. Stage 3 still builds its
 steps 2 and 3, not step 1: the runner, `plan` and the chat, which explains
 and drafts without writing. Its plan cards offer the command to copy, and a
 person answers with Send, `jig send` or the panel. Stages 1 and 2 stand on their
