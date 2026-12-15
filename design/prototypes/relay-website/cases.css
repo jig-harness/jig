@@ -1,0 +1,104 @@
+.sample {
+  padding: clamp(14px, 4vw, 36px) 5%;
+  --glow: 0 0 14px color-mix(in srgb, currentColor 28%, transparent);
+}
+.sample .mint {color: var(--mint)}
+.sample .blue {color: var(--blue)}
+.sample .red {color: var(--red)}
+.sample .amber {color: var(--amber)}
+.sample .muted {color: var(--muted)}
+.stamp, .sample small, .metrics {
+  color: var(--muted);
+  font: 13px/1.5 var(--mono);
+  letter-spacing: .01em;
+}
+.stamp {margin-bottom: 12px}
+.ticket {border-top: 1px solid var(--line)}
+.ticket summary {
+  display:grid;
+  grid-template-columns: 35% 1fr;
+  align-items: center;
+  list-style: none;
+  padding: 18px 0;
+  gap: 12px;
+}
+.ticket summary::-webkit-details-marker {display: none}
+.ticket strong::before {
+  content: '+';
+  color:var(--mint);
+  font: 18px var(--mono);
+  margin-right: 10px;
+}
+.ticket[open] strong::before {content: '−'}
+.ticket summary:hover strong {color:var(--mint)}
+.ticket p {font-size:15px; max-width:65ch; color:var(--muted); margin:0 0 16px}
+.railway, .fork>div:first-child, .night {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  text-align:center;
+}
+.railway {position:relative}
+.railway::before {
+  content:'';
+  position:absolute;
+  height:2px;
+  background:var(--line);
+  inset:calc(50% - 1px) 16% auto;
+}
+.data-node {display:grid; grid-template-rows: 1fr 22px 1fr; font-size:15px; position:relative; gap:4px}
+.data-node::after {
+  content:'';
+  grid-row:2;
+  width:12px;
+  height:12px;
+  margin:auto;
+  border:2px solid;
+  border-radius:50%;
+  background:var(--panel);
+  box-shadow: var(--glow);
+}
+.ticket, .fixture, .signal, .ledger {animation:mark .35s ease-out both}
+.ticket:nth-of-type(2), .fixture:nth-of-type(2) {animation-delay:.06s}
+.ticket:nth-of-type(3), .fixture:nth-of-type(3) {animation-delay:.12s}
+.fork {max-width:580px; margin:auto}
+.fork>div:first-child {gap:3%}
+.signal {
+  display:flex;
+  align-items:center;
+  text-align:center;
+  flex-direction:column;
+  justify-content:center;
+  font-size:16px;
+  padding:14px 6px;
+  line-height:1.35;
+  border:1px solid;
+  border-radius:12px;
+  background:var(--panel);
+  box-shadow:var(--glow);
+}
+.signal.muted {border-color:var(--line); box-shadow:none}
+.signal small {margin-bottom:6px}
+.fork>.signal {width:75%; margin:auto; animation-delay:.38s}
+.fixture, .ledger {display:grid; grid-template-columns:42% 26% 32%; gap:0; align-items:center; padding:14px 0; border-top: 1px solid var(--line)}
+.fixture strong, .ledger span {justify-self:end; text-align:right}
+.fixture strong {font-size:15px; padding:3px 9px; border-radius:6px; background:color-mix(in srgb,currentColor 10%, transparent)}
+.metrics {display:flex; flex-wrap:wrap; justify-content:space-between; margin-top:10px; color:var(--text); gap:8px}
+.night {grid-template-columns: repeat(4,1fr); gap:8px; margin-bottom:22px}
+.ledger {grid-template-columns:48% 49%; gap:3%}
+@media (max-width: 720px) {
+  .ticket summary {grid-template-columns:1fr}
+  .fixture strong, .ticket p, .ledger {font-size:14px}
+  .signal {font-size:14px}
+}
+@media (max-width: 540px) {
+  .sample {padding: 20px 10px}
+  .ticket summary {padding: 12px 0}
+  .fixture, .ledger, .data-node, .signal {font-size:13px}
+  .fixture strong {font-size:12px; padding:3px 5px}
+  .fixture {grid-template-columns:37% 23% 40%}
+  .sample small, .metrics, .stamp {font-size:11px}
+  .night {grid-template-columns: repeat(2,1fr)}
+  .signal {padding:12px 4px}
+  .fork>div:first-child {gap:3px}
+  .signal small {letter-spacing:-.02em}
+}

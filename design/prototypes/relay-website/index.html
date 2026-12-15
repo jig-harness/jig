@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jig · A software factory for coding agents</title>
+<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="home.css">
+<script defer src="shared.js"></script><script defer src="home.js"></script></head>
+<body><header id="site-head"><noscript><nav class="wrap"><a href="index.html">One change</a><a href="atlas.html">Station map</a><a href="system.html">Whole factory</a><a href="explore.html">Factory guides</a><a href="docs.html">Docs</a></nav></noscript></header>
+<main id="main">
+<section class="hero">
+<div class="wrap stage">
+<div class="column">
+<div id="intro">
+<p class="eyebrow"><span class="signal"></span> A software factory for coding agents</p>
+<h1>From issue<br>to <span>merge.</span></h1>
+<p class="deck">Give a coding agent an issue. Jig puts your team’s rules, tests and review process to work on every change. The agent can fix a failed check or pause to ask you a question. You decide when to merge.</p>
+<div class="actions"><a href="#issue" class="btn">Follow one change <span aria-hidden="true">→</span></a><a href="https://jig-harness.dev/adopt/existing/" class="audit">Start with an audit ↗</a></div>
+</div>
+<div id="journey" hidden>
+<div class="topline"><a href="#overview">← Overview</a><span id="counter"></span></div>
+<div id="story" aria-live="polite" aria-atomic="true"></div>
+<div class="controls"><a class="btn outline" id="prev" aria-label="Previous step">←</a><a class="btn" id="next"></a><a id="station"></a></div><a id="guide"></a>
+</div>
+</div>
+<div class="figure">
+<div class="art">
+<svg id="factory-art" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 535" role="img" aria-labelledby="visual-title"><title id="visual-title">An issue passes through build, checks, an optional repair loop, review and a human merge decision.</title>
+<defs>
+<pattern id="grid" width="92" height="53.12" patternUnits="userSpaceOnUse"><path d="M0 0 92 53.12M0 53.12 92 0" fill="none" stroke="currentColor" stroke-width=".75" opacity=".21"/><path d="M42 26.56h8m-4-4v8" stroke="currentColor" opacity=".42"/></pattern>
+<radialGradient id="veil"><stop stop-color="white"/><stop offset=".62" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+<mask id="fade" x="-35%" y="-15%" width="180%" height="130%"><ellipse cx="395" cy="275" rx="555" ry="319" fill="url(#veil)"/></mask>
+<linearGradient id="plate" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#28596c"/><stop offset=".54" stop-color="#142d40"/><stop offset="1" stop-color="#102636"/></linearGradient>
+<linearGradient id="side"><stop stop-color="#132637"/><stop offset=".42" stop-color="#103245"/><stop offset=".5" stop-color="#275266"/><stop offset=".53" stop-color="#142a3d"/><stop offset="1" stop-color="#091521"/></linearGradient>
+<filter id="neon" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="5"/></filter>
+<filter id="haze" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="16"/></filter>
+<path id="tile" d="M-52 -5 -8 -30 Q0 -34 8 -30 L52 -5 Q60 0 52 5 L8 30 Q0 34 -8 30 L-52 5 Q-60 0 -52 -5Z"/>
+<path id="edge" d="M-56 0 Q-56 3 -52 5 L-8 30 Q0 34 8 30 L52 5 Q56 2 56 0 V12 Q56 15 52 17 L8 42 Q0 46 -8 42 L-52 17 Q-56 15 -56 12Z"/>
+</defs>
+<g mask="url(#fade)" fill="none"><rect x="-200" y="-40" width="1240" height="650" fill="url(#grid)" color="var(--blue)"/><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(0,0)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(0,10)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(0,20)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(0,30)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(210,0)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(210,10)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(210,20)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(210,30)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(0,400)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(0,410)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(0,420)" stroke="var(--blue)" opacity=".17" /><path d="M-220 200 l315 -182 q15 -9 30 0 l180 104 q15 9 30 0 l340 -196" transform="translate(0,430)" stroke="var(--blue)" opacity=".17" /><circle cx="128" cy="25" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="401" cy="228" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="109" cy="89" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="-35" cy="30" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="376" cy="517" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="307" cy="429" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="469" cy="6" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="765" cy="348" r="1.3" fill="var(--mint)" opacity="0.22"/><circle cx="340" cy="344" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="678" cy="99" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="441" cy="44" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="155" cy="387" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="500" cy="370" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="42" cy="46" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="492" cy="81" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="678" cy="284" r="1.3" fill="var(--mint)" opacity="0.64"/><circle cx="647" cy="166" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="329" cy="273" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="46" cy="175" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="401" cy="167" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="452" cy="224" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="14" cy="234" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="721" cy="274" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="544" cy="217" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="710" cy="469" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="185" cy="252" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="438" cy="438" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="641" cy="224" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="910" cy="93" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="213" cy="163" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="30" cy="394" r="1.3" fill="var(--mint)" opacity="0.64"/><circle cx="858" cy="257" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="134" cy="273" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="128" cy="300" r="1.3" fill="var(--mint)" opacity="0.22"/><circle cx="829" cy="3" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="439" cy="512" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="117" cy="305" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="307" cy="156" r="1.3" fill="var(--mint)" opacity="0.22"/><circle cx="-99" cy="331" r="1.3" fill="var(--mint)" opacity="0.22"/><circle cx="129" cy="371" r="1.3" fill="var(--mint)" opacity="0.22"/><circle cx="18" cy="246" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="75" cy="497" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="157" cy="131" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="238" cy="271" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="766" cy="216" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="311" cy="319" r="1.3" fill="var(--mint)" opacity="0.64"/><circle cx="664" cy="448" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="147" cy="253" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="592" cy="21" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="371" cy="225" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="20" cy="234" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="576" cy="72" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="470" cy="497" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="170" cy="484" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="733" cy="194" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="782" cy="362" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="856" cy="55" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="101" cy="62" r="1.3" fill="var(--mint)" opacity="0.64"/><circle cx="594" cy="111" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="289" cy="459" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="275" cy="285" r="1.3" fill="var(--mint)" opacity="0.22"/><circle cx="54" cy="453" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="3" cy="15" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="240" cy="416" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="337" cy="410" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="676" cy="2" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="831" cy="292" r="1.3" fill="var(--mint)" opacity="0.64"/><circle cx="896" cy="158" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="345" cy="59" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="24" cy="321" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="876" cy="514" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="16" cy="520" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="40" cy="69" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="726" cy="122" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="-19" cy="83" r="1.3" fill="var(--mint)" opacity="0.64"/><circle cx="970" cy="323" r="1.3" fill="var(--mint)" opacity="0.22"/><circle cx="543" cy="244" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="168" cy="307" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="48" cy="9" r="1.3" fill="var(--mint)" opacity="0.64"/><circle cx="104" cy="75" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="936" cy="271" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="40" cy="250" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="223" cy="448" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="519" cy="8" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="513" cy="106" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="136" cy="109" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="218" cy="278" r="1.3" fill="var(--mint)" opacity="0.64"/><circle cx="331" cy="351" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="440" cy="517" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="4" cy="94" r="1.7" fill="var(--mint)" opacity="0.37"/><circle cx="466" cy="45" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="167" cy="268" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="804" cy="437" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="129" cy="77" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="-27" cy="378" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="203" cy="440" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="531" cy="373" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="330" cy="255" r="1.7" fill="var(--mint)" opacity="0.22"/><circle cx="624" cy="416" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="216" cy="242" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="744" cy="25" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="580" cy="421" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="408" cy="273" r="1" fill="var(--mint)" opacity="0.64"/><circle cx="121" cy="391" r="1" fill="var(--mint)" opacity="0.37"/><circle cx="355" cy="204" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="525" cy="233" r="1" fill="var(--mint)" opacity="0.22"/><circle cx="295" cy="408" r="1.3" fill="var(--mint)" opacity="0.37"/><circle cx="42" cy="285" r="1.3" fill="var(--mint)" opacity="0.64"/><circle cx="943" cy="409" r="1.7" fill="var(--mint)" opacity="0.64"/><circle cx="578" cy="28" r="1" fill="var(--mint)" opacity="0.37"/><g stroke="var(--blue)" opacity=".3" stroke-width="1.25"><path transform="translate(0,0)" d="M-135 412l196 -113M116 289l84 48q15 9 30 0l41 -23M265 174l90 -52q15 -9 30 0l85 49M563 165l80 -46q15 -9 30 0l210 121M672 276l84 48q15 9 30 0l230 -133M654 290l-152 87q-15 9 0 18l280 162"/><path transform="translate(0,10)" d="M-135 412l196 -113M116 289l84 48q15 9 30 0l41 -23M265 174l90 -52q15 -9 30 0l85 49M563 165l80 -46q15 -9 30 0l210 121M672 276l84 48q15 9 30 0l230 -133M654 290l-152 87q-15 9 0 18l280 162"/><path transform="translate(0,20)" d="M-135 412l196 -113M116 289l84 48q15 9 30 0l41 -23M265 174l90 -52q15 -9 30 0l85 49M563 165l80 -46q15 -9 30 0l210 121M672 276l84 48q15 9 30 0l230 -133M654 290l-152 87q-15 9 0 18l280 162"/></g><g style="color:var(--mint)" stroke="currentColor"><path d="M-76 370L96 271L211 205Q224 197 238 205L354 272Q368 280 382 272L501 203Q515 195 529 203L640 267Q654 275 668 267L949 105" transform="translate(0 -9)" stroke-width="1.25" opacity=".54"/><path d="M-76 370L96 271L211 205Q224 197 238 205L354 272Q368 280 382 272L501 203Q515 195 529 203L640 267Q654 275 668 267L949 105" transform="translate(0 9)" stroke-width="1.25" opacity=".54"/><path d="M-76 370L96 271L211 205Q224 197 238 205L354 272Q368 280 382 272L501 203Q515 195 529 203L640 267Q654 275 668 267L949 105" stroke-width="24" opacity=".2" filter="url(#haze)"/><path d="M-76 370L96 271L211 205Q224 197 238 205L354 272Q368 280 382 272L501 203Q515 195 529 203L640 267Q654 275 668 267L949 105" stroke-width="10" opacity=".55" filter="url(#neon)"/><path d="M-76 370L96 271L211 205Q224 197 238 205L354 272Q368 280 382 272L501 203Q515 195 529 203L640 267Q654 275 668 267L949 105" stroke-width="4" opacity=".84"/><path d="M-76 370L96 271L211 205Q224 197 238 205L354 272Q368 280 382 272L501 203Q515 195 529 203L640 267Q654 275 668 267L949 105" stroke-width="2" class="beam"/><path d="M-76 370L96 271L211 205Q224 197 238 205L354 272Q368 280 382 272L501 203Q515 195 529 203L640 267Q654 275 668 267L949 105" stroke-width="8" stroke-dasharray=".8 15" opacity=".57"/><g class="spark" style="offset-path:path('M-76 370L96 271L211 205Q224 197 238 205L354 272Q368 280 382 272L501 203Q515 195 529 203L640 267Q654 275 668 267L949 105');animation-duration:9s;animation-delay:-1.9s"><circle r="11" fill="currentColor" filter="url(#neon)"/><rect x="-5" y="-5" width="10" height="10" rx="2" fill="white" stroke-width="2"/></g><g class="spark" style="offset-path:path('M-76 370L96 271L211 205Q224 197 238 205L354 272Q368 280 382 272L501 203Q515 195 529 203L640 267Q654 275 668 267L949 105');animation-duration:9s;animation-delay:-6.4s"><circle r="11" fill="currentColor" filter="url(#neon)"/><rect x="-5" y="-5" width="10" height="10" rx="2" fill="white" stroke-width="2"/></g></g><g style="color:var(--amber)" stroke="currentColor"><path d="M368 277L477 340Q490 348 477 356L382 411Q368 419 354 411L259 356Q246 348 259 340L368 277" transform="translate(0 -9)" stroke-width="1.25" opacity=".54"/><path d="M368 277L477 340Q490 348 477 356L382 411Q368 419 354 411L259 356Q246 348 259 340L368 277" transform="translate(0 9)" stroke-width="1.25" opacity=".54"/><path d="M368 277L477 340Q490 348 477 356L382 411Q368 419 354 411L259 356Q246 348 259 340L368 277" stroke-width="24" opacity=".2" filter="url(#haze)"/><path d="M368 277L477 340Q490 348 477 356L382 411Q368 419 354 411L259 356Q246 348 259 340L368 277" stroke-width="10" opacity=".55" filter="url(#neon)"/><path d="M368 277L477 340Q490 348 477 356L382 411Q368 419 354 411L259 356Q246 348 259 340L368 277" stroke-width="4" opacity=".84"/><path d="M368 277L477 340Q490 348 477 356L382 411Q368 419 354 411L259 356Q246 348 259 340L368 277" stroke-width="2" class="beam"/><path d="M368 277L477 340Q490 348 477 356L382 411Q368 419 354 411L259 356Q246 348 259 340L368 277" stroke-width="8" stroke-dasharray=".8 15" opacity=".57"/><g class="spark" style="offset-path:path('M368 277L477 340Q490 348 477 356L382 411Q368 419 354 411L259 356Q246 348 259 340L368 277');animation-duration:6s;animation-delay:-1.9s"><circle r="11" fill="currentColor" filter="url(#neon)"/><rect x="-5" y="-5" width="10" height="10" rx="2" fill="white" stroke-width="2"/></g></g></g><g class="machine" data-i="0" transform="translate(96 271)" style="--c:var(--mint);color:var(--c)">
+ <ellipse cy="19" rx="57" ry="27" fill="#010810" opacity=".72" filter="url(#neon)"/>
+ <use href="#tile" stroke="currentColor" stroke-width=".85" fill="none" transform="scale(1.16)" opacity=".58"/>
+ <g class="glass" style="color:var(--art-mint)">
+ <use href="#edge" y="-12" fill="url(#side)" stroke="#497184"/>
+ <use href="#tile" y="-12" fill="#091e30" stroke="#487086"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="currentColor" opacity=".75" filter="url(#neon)"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="#203849" stroke-width="2"/>
+ <use href="#edge" y="-32" fill="url(#side)" stroke="#6692a2"/>
+ <use href="#tile" y="-32" fill="url(#plate)" stroke="currentColor" stroke-width="1.8"/>
+ <use href="#tile" transform="translate(0,-32) scale(.86)" fill="currentColor" fill-opacity=".09" stroke-opacity=".46" stroke="currentColor"/><path d="M-47 -21.0v4" stroke="currentColor" opacity=".66"/><path d="M-43 -18.65v4" stroke="currentColor" opacity=".66"/><path d="M-39 -16.3v4" stroke="currentColor" opacity=".66"/><path d="M-35 -13.95v4" stroke="currentColor" opacity=".66"/><path d="M-31 -11.6v4" stroke="currentColor" opacity=".66"/><path d="M-27 -9.25v4" stroke="currentColor" opacity=".66"/><path d="M18 -3l27 -15" stroke="#040d1d" stroke-width="4" stroke-linecap="round"/><path d="M19 -4l13 -7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+ <g class="emblem" transform="translate(0 -61)"><ellipse rx="23" ry="23" fill="currentColor" opacity=".32" filter="url(#haze)"/>
+ <path d="M-18 15V37M18 15V37M0 15V45" stroke="currentColor" stroke-dasharray="2 4" opacity=".68"/>
+ <g fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+ <g filter="url(#neon)" opacity=".6"><rect x="-16" y="-18" width="32" height="36" rx="5"/><path d="M-8 -8H8M-8 0H8M-8 8H2"/></g><rect x="-16" y="-18" width="32" height="36" rx="5"/><path d="M-8 -8H8M-8 0H8M-8 8H2"/></g></g></g></g><g class="machine" data-i="1" transform="translate(224 201)" style="--c:var(--mint);color:var(--c)">
+ <ellipse cy="19" rx="57" ry="27" fill="#010810" opacity=".72" filter="url(#neon)"/>
+ <use href="#tile" stroke="currentColor" stroke-width=".85" fill="none" transform="scale(1.16)" opacity=".58"/>
+ <g class="glass" style="color:var(--art-mint)">
+ <use href="#edge" y="-12" fill="url(#side)" stroke="#497184"/>
+ <use href="#tile" y="-12" fill="#091e30" stroke="#487086"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="currentColor" opacity=".75" filter="url(#neon)"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="#203849" stroke-width="2"/>
+ <use href="#edge" y="-32" fill="url(#side)" stroke="#6692a2"/>
+ <use href="#tile" y="-32" fill="url(#plate)" stroke="currentColor" stroke-width="1.8"/>
+ <use href="#tile" transform="translate(0,-32) scale(.86)" fill="currentColor" fill-opacity=".09" stroke-opacity=".46" stroke="currentColor"/><path d="M-47 -21.0v4" stroke="currentColor" opacity=".66"/><path d="M-43 -18.65v4" stroke="currentColor" opacity=".66"/><path d="M-39 -16.3v4" stroke="currentColor" opacity=".66"/><path d="M-35 -13.95v4" stroke="currentColor" opacity=".66"/><path d="M-31 -11.6v4" stroke="currentColor" opacity=".66"/><path d="M-27 -9.25v4" stroke="currentColor" opacity=".66"/><path d="M18 -3l27 -15" stroke="#040d1d" stroke-width="4" stroke-linecap="round"/><path d="M19 -4l13 -7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+ <g class="emblem" transform="translate(0 -61)"><ellipse rx="23" ry="23" fill="currentColor" opacity=".32" filter="url(#haze)"/>
+ <path d="M-18 15V37M18 15V37M0 15V45" stroke="currentColor" stroke-dasharray="2 4" opacity=".68"/>
+ <g fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+ <g filter="url(#neon)" opacity=".6"><path d="m-11 -10 -11 10 11 10m22-20 11 10 -11 10m-7-26 -8 32"/></g><path d="m-11 -10 -11 10 11 10m22-20 11 10 -11 10m-7-26 -8 32"/></g></g></g></g><g class="machine" data-i="2" transform="translate(368 277)" style="--c:var(--mint);color:var(--c)">
+ <ellipse cy="19" rx="57" ry="27" fill="#010810" opacity=".72" filter="url(#neon)"/>
+ <use href="#tile" stroke="currentColor" stroke-width=".85" fill="none" transform="scale(1.16)" opacity=".58"/>
+ <g class="glass" style="color:var(--art-mint)">
+ <use href="#edge" y="-12" fill="url(#side)" stroke="#497184"/>
+ <use href="#tile" y="-12" fill="#091e30" stroke="#487086"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="currentColor" opacity=".75" filter="url(#neon)"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="#203849" stroke-width="2"/>
+ <use href="#edge" y="-32" fill="url(#side)" stroke="#6692a2"/>
+ <use href="#tile" y="-32" fill="url(#plate)" stroke="currentColor" stroke-width="1.8"/>
+ <use href="#tile" transform="translate(0,-32) scale(.86)" fill="currentColor" fill-opacity=".09" stroke-opacity=".46" stroke="currentColor"/><path d="M-47 -21.0v4" stroke="currentColor" opacity=".66"/><path d="M-43 -18.65v4" stroke="currentColor" opacity=".66"/><path d="M-39 -16.3v4" stroke="currentColor" opacity=".66"/><path d="M-35 -13.95v4" stroke="currentColor" opacity=".66"/><path d="M-31 -11.6v4" stroke="currentColor" opacity=".66"/><path d="M-27 -9.25v4" stroke="currentColor" opacity=".66"/><path d="M18 -3l27 -15" stroke="#040d1d" stroke-width="4" stroke-linecap="round"/><path d="M19 -4l13 -7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+ <g class="emblem" transform="translate(0 -61)"><ellipse rx="23" ry="23" fill="currentColor" opacity=".32" filter="url(#haze)"/>
+ <path d="M-18 15V37M18 15V37M0 15V45" stroke="currentColor" stroke-dasharray="2 4" opacity=".68"/>
+ <g fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+ <g filter="url(#neon)" opacity=".6"><path d="M-7 -18H7M-4 -18V-6L-16 13Q-18 18 -13 18H13Q18 18 16 13L4 -6V-18M-9 3H9"/><circle cx="-4" cy="10" r="1"/></g><path d="M-7 -18H7M-4 -18V-6L-16 13Q-18 18 -13 18H13Q18 18 16 13L4 -6V-18M-9 3H9"/><circle cx="-4" cy="10" r="1"/></g></g></g></g><g class="machine" data-i="3" transform="translate(368 415)" style="--c:var(--amber);color:var(--c)">
+ <ellipse cy="19" rx="57" ry="27" fill="#010810" opacity=".72" filter="url(#neon)"/>
+ <use href="#tile" stroke="currentColor" stroke-width=".85" fill="none" transform="scale(1.16)" opacity=".58"/>
+ <g class="glass" style="color:var(--art-amber)">
+ <use href="#edge" y="-12" fill="url(#side)" stroke="#497184"/>
+ <use href="#tile" y="-12" fill="#091e30" stroke="#487086"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="currentColor" opacity=".75" filter="url(#neon)"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="#203849" stroke-width="2"/>
+ <use href="#edge" y="-32" fill="url(#side)" stroke="#6692a2"/>
+ <use href="#tile" y="-32" fill="url(#plate)" stroke="currentColor" stroke-width="1.8"/>
+ <use href="#tile" transform="translate(0,-32) scale(.86)" fill="currentColor" fill-opacity=".09" stroke-opacity=".46" stroke="currentColor"/><path d="M-47 -21.0v4" stroke="currentColor" opacity=".66"/><path d="M-43 -18.65v4" stroke="currentColor" opacity=".66"/><path d="M-39 -16.3v4" stroke="currentColor" opacity=".66"/><path d="M-35 -13.95v4" stroke="currentColor" opacity=".66"/><path d="M-31 -11.6v4" stroke="currentColor" opacity=".66"/><path d="M-27 -9.25v4" stroke="currentColor" opacity=".66"/><path d="M18 -3l27 -15" stroke="#040d1d" stroke-width="4" stroke-linecap="round"/><path d="M19 -4l13 -7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+ <g class="emblem" transform="translate(0 -61)"><ellipse rx="23" ry="23" fill="currentColor" opacity=".32" filter="url(#haze)"/>
+ <path d="M-18 15V37M18 15V37M0 15V45" stroke="currentColor" stroke-dasharray="2 4" opacity=".68"/>
+ <g fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+ <g filter="url(#neon)" opacity=".6"><path d="M5 -17A11 11 0 0 0 -5 -3L-18 10Q-21 14 -17 17Q-14 20 -10 17L3 4A11 11 0 0 0 17 -8L10 -1 3 -3 0 -10 7 -17Z"/></g><path d="M5 -17A11 11 0 0 0 -5 -3L-18 10Q-21 14 -17 17Q-14 20 -10 17L3 4A11 11 0 0 0 17 -8L10 -1 3 -3 0 -10 7 -17Z"/></g></g></g></g><g class="machine" data-i="4" transform="translate(515 199)" style="--c:var(--blue);color:var(--c)">
+ <ellipse cy="19" rx="57" ry="27" fill="#010810" opacity=".72" filter="url(#neon)"/>
+ <use href="#tile" stroke="currentColor" stroke-width=".85" fill="none" transform="scale(1.16)" opacity=".58"/>
+ <g class="glass" style="color:var(--art-blue)">
+ <use href="#edge" y="-12" fill="url(#side)" stroke="#497184"/>
+ <use href="#tile" y="-12" fill="#091e30" stroke="#487086"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="currentColor" opacity=".75" filter="url(#neon)"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="#203849" stroke-width="2"/>
+ <use href="#edge" y="-32" fill="url(#side)" stroke="#6692a2"/>
+ <use href="#tile" y="-32" fill="url(#plate)" stroke="currentColor" stroke-width="1.8"/>
+ <use href="#tile" transform="translate(0,-32) scale(.86)" fill="currentColor" fill-opacity=".09" stroke-opacity=".46" stroke="currentColor"/><path d="M-47 -21.0v4" stroke="currentColor" opacity=".66"/><path d="M-43 -18.65v4" stroke="currentColor" opacity=".66"/><path d="M-39 -16.3v4" stroke="currentColor" opacity=".66"/><path d="M-35 -13.95v4" stroke="currentColor" opacity=".66"/><path d="M-31 -11.6v4" stroke="currentColor" opacity=".66"/><path d="M-27 -9.25v4" stroke="currentColor" opacity=".66"/><path d="M18 -3l27 -15" stroke="#040d1d" stroke-width="4" stroke-linecap="round"/><path d="M19 -4l13 -7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+ <g class="emblem" transform="translate(0 -61)"><ellipse rx="23" ry="23" fill="currentColor" opacity=".32" filter="url(#haze)"/>
+ <path d="M-18 15V37M18 15V37M0 15V45" stroke="currentColor" stroke-dasharray="2 4" opacity=".68"/>
+ <g fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+ <g filter="url(#neon)" opacity=".6"><circle cx="-4" cy="-4" r="15"/><path d="M7 7 19 19M-11 -4 -6 1 3 -8"/></g><circle cx="-4" cy="-4" r="15"/><path d="M7 7 19 19M-11 -4 -6 1 3 -8"/></g></g></g></g><g class="machine" data-i="5" transform="translate(654 271)" style="--c:var(--blue);color:var(--c)">
+ <ellipse cy="19" rx="57" ry="27" fill="#010810" opacity=".72" filter="url(#neon)"/>
+ <use href="#tile" stroke="currentColor" stroke-width=".85" fill="none" transform="scale(1.16)" opacity=".58"/>
+ <g class="glass" style="color:var(--art-blue)">
+ <use href="#edge" y="-12" fill="url(#side)" stroke="#497184"/>
+ <use href="#tile" y="-12" fill="#091e30" stroke="#487086"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="currentColor" opacity=".75" filter="url(#neon)"/>
+ <use href="#tile" y="-17" stroke="currentColor" fill="#203849" stroke-width="2"/>
+ <use href="#edge" y="-32" fill="url(#side)" stroke="#6692a2"/>
+ <use href="#tile" y="-32" fill="url(#plate)" stroke="currentColor" stroke-width="1.8"/>
+ <use href="#tile" transform="translate(0,-32) scale(.86)" fill="currentColor" fill-opacity=".09" stroke-opacity=".46" stroke="currentColor"/><path d="M-47 -21.0v4" stroke="currentColor" opacity=".66"/><path d="M-43 -18.65v4" stroke="currentColor" opacity=".66"/><path d="M-39 -16.3v4" stroke="currentColor" opacity=".66"/><path d="M-35 -13.95v4" stroke="currentColor" opacity=".66"/><path d="M-31 -11.6v4" stroke="currentColor" opacity=".66"/><path d="M-27 -9.25v4" stroke="currentColor" opacity=".66"/><path d="M18 -3l27 -15" stroke="#040d1d" stroke-width="4" stroke-linecap="round"/><path d="M19 -4l13 -7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+ <g class="emblem" transform="translate(0 -61)"><ellipse rx="23" ry="23" fill="currentColor" opacity=".32" filter="url(#haze)"/>
+ <path d="M-18 15V37M18 15V37M0 15V45" stroke="currentColor" stroke-dasharray="2 4" opacity=".68"/>
+ <g fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+ <g filter="url(#neon)" opacity=".6"><circle cy="-10" r="8"/><path d="M-17 17V13Q-17 4 0 4T17 13V17Z"/></g><circle cy="-10" r="8"/><path d="M-17 17V13Q-17 4 0 4T17 13V17Z"/></g></g></g></g></svg><nav class="labels" aria-label="Explore the example">
+<a href="#issue" style="--x:12.63%;--y:50.65%">Issue</a>
+<a href="#build" style="--x:29.47%;--y:37.57%">Build</a>
+<a href="#check" style="--x:48.42%;--y:51.78%">Check</a>
+<a href="#repair" style="--x:48.42%;--y:77.57%;--c:var(--amber)">Repair</a>
+<a href="#review" style="--x:67.76%;--y:37.19%;--c:var(--blue)">Review</a>
+<a href="#merge" style="--x:86.05%;--y:50.65%;--c:var(--blue)">Merge</a>
+</nav>
+</div>
+<div class="caption"><div><span class="ticket">#42</span> Export as CSV <span class="hint">· Example</span></div><button hidden id="pause" class="jtool" title="Pause motion" aria-label="Pause motion"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button></div>
+</div>
+</div></section>
+<noscript><section class="wrap static"><h2>Follow issue #42</h2>
+<p id="issue">A team wants to export contacts as a CSV file. Each contact needs a name and a number.</p>
+<p id="build">An agent reads the team’s instructions, writes the export and opens a pull request.</p>
+<p id="check">A test fails. The file reads Rivera, Ana,12. The reader sees three fields instead of two.</p>
+<p id="repair">An agent quotes the name with a CSV writer. The test passes on the new revision.</p>
+<p id="review">A separate reviewer checks the fix and the test for names containing commas.</p>
+<p id="merge">The team decides whether to merge. A new commit needs fresh evidence.</p>
+</section></noscript>
+<section id="dashboard" aria-labelledby="dash-title">
+<div class="wrap">
+<p class="eyebrow">Dashboard prototype · Sample data</p>
+<div class="section-title">
+<h2 id="dash-title">Where do <span>you</span> step in?</h2>
+<p>When agents work in parallel, you can lose track of who’s waiting. Take a look at the same factory from your desk or your phone.</p>
+</div>
+<div class="dash-chooser" hidden>
+<div class="dash-tabs" role="group" aria-label="Dashboard view">
+<button type="button" aria-pressed="true" data-view="work"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>Work</button>
+<button type="button" aria-pressed="false" data-view="merge"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="M6 8v14M6 8q0 5 6 5t6 3"/></svg>Merge</button>
+<button type="button" aria-pressed="false" data-view="inbox"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13l4-9h12l4 9v7H2ZM2 13h6l2 3h4l2-3h6"/></svg>Inbox</button>
+<button type="button" aria-pressed="false" data-view="health"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 5 18 2-9h5"/></svg>Health</button>
+</div>
+<p id="dash-copy" aria-live="polite">A failing check blocks Account schema. The CSV export and other changes can still move ahead.</p>
+</div>
+<div class="dash-switch" role="group" aria-label="Screen size"><button type="button" aria-pressed="true" data-screen="phone">Phone</button><button type="button" aria-pressed="false" data-screen="desktop">Desktop</button></div>
+<div class="dash-device" data-size="phone">
+<a class="dash-screen" href="view-work-dark-desktop.png" data-device="desktop"><img loading="lazy" src="view-work-dark-desktop.png" width="1440" height="960" alt="Work queue and review rounds on desktop"><span>Desktop <b aria-hidden="true">⤢</b></span></a>
+<a class="dash-screen" href="view-work-dark-phone.png" data-device="phone"><img loading="lazy" src="view-work-dark-phone.png" width="390" height="844" alt="Work queue and priorities on a phone"><span>Phone <b aria-hidden="true">⤢</b></span></a>
+</div>
+<noscript><style>.dash-switch{display:none!important}.dash-device .dash-screen{display:block!important}</style><p>Browse more views of the prototype. <a href="view-merge-dark-desktop.png">Merge</a> · <a href="view-inbox-dark-desktop.png">Inbox</a> · <a href="view-health-dark-desktop.png">Health</a></p></noscript>
+<div class="dash-end"><p>Design preview with fictional work. Select a screen to enlarge it.</p><a id="dash-guide" href="cases.html#queue">Replay a review queue →</a></div>
+</div>
+<dialog id="dash-lightbox" aria-labelledby="dash-caption"><div class="dash-bar"><div id="dash-caption"></div><button id="dash-zoom">Zoom in</button><button id="dash-close" aria-label="Close preview">×</button></div><div class="dash-pan" role="region" aria-label="Dashboard screenshot" tabindex="0"><img alt=""></div></dialog>
+</section>
+<section class="wrap next-section">
+<div class="section-title"><h2>Inside the factory</h2><p>Each station has a job, a way to check the result and a reason to stop.</p></div>
+<div class="paths">
+<a href="atlas.html">
+<svg viewBox="0 0 282 92" fill="none" stroke="currentColor" aria-hidden="true">
+<path d="M0 50h282M84 50l24-27h43l24 27" opacity=".23" stroke-width="8"/>
+<path d="M0 50h282M84 50l24-27h43l24 27" stroke-width="2"/><path d="M84 50l24 27h43l24-27" stroke="var(--amber)" stroke-dasharray="4 4" stroke-width="2"/>
+<g fill="var(--panel)" stroke-width="2"><circle cx="35" cy="50" r="7"/><circle cx="84" cy="50" r="7"/><circle cx="175" cy="50" r="7"/><circle cx="232" cy="50" r="7"/><rect x="123" y="16" width="14" height="14" rx="3" fill="currentColor"/><circle cx="130" cy="77" r="6" stroke="var(--amber)"/></g></svg>
+<div><h3>Station by station <span>→</span></h3><p>Trace the handoffs from a first idea to a merged change. See who does what at each stop.</p></div></a>
+<a href="system.html">
+<svg viewBox="0 0 282 92" fill="none" stroke-width="2" aria-hidden="true">
+<path d="M0 46H70C98 46 95 18 123 18H282" stroke="var(--mint)"/><path d="M0 46H70C98 46 95 74 123 74H282" stroke="var(--blue)"/><path d="M64 46H282" stroke="var(--amber)" stroke-dasharray="4 4"/>
+<rect x="206" y="11" width="14" height="14" rx="3" fill="var(--mint)"/><circle cx="132" cy="74" r="7" fill="var(--blue)"/><circle cx="172" cy="46" r="7" fill="var(--amber)"/>
+<circle cx="64" cy="46" r="9" stroke="var(--mint)" fill="var(--panel)"/></svg>
+<div><h3>Many changes at once <span>→</span></h3><p>Watch the dispatcher give agents separate workspaces. When one change needs you, others can keep moving.</p></div></a>
+</div>
+<div class="dash-end"><p>Curious about workspaces, reviews or what agents can decide?</p><a href="explore.html">Browse factory guides →</a></div>
+</section>
+<section class="wrap adopt"><div><h2>Try Jig in one repository.</h2><p>Check an existing project against Jig’s practices, or choose a starting point for a new one.</p></div><div class="actions"><a class="btn" href="docs.html#start">Get started →</a><a class="audit" href="https://jig-harness.dev/adopt/existing/">Run an audit ↗</a></div></section>
+</main><footer id="site-foot"></footer></body></html>

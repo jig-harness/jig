@@ -12,10 +12,10 @@ disagree with them.
 
 This is the design of [plan](plan.md) items 18 and 52. The site is
 built and deployed, open to every reader and to search engines. The factory
-message below is planned under item 52; it guides an external design round
-before the visitor pages and the site change. The page table states the
-target, with planned routes marked. [§ Build order](#build-order) separates
-that work from item 18's remaining site work.
+message and [Relay prototype](prototypes/relay-website/README.md) describe
+a proposed redesign under item 52. The deployed site continues to use the
+existing components. [Build order](#build-order) separates design acceptance,
+implementation and publication.
 
 ## How it works
 
@@ -27,39 +27,24 @@ questions the agents cannot settle and merges. The rules, checks and kept
 knowledge that guide each session, Jig's [scaffolding](../GLOSSARY.md), explain
 how that delivery line works.
 
-The home page's headline is **“A work item goes in. A pull request you can
-merge, or a question for you, comes out.”** Its sentence is **“Give an agent a
-work item; it builds the change, runs the checks and works through review until
-the pull request is ready or needs your decision. You merge.”** The page leads
-with the line's stations, the dispatcher's tick, capacity, the drive's ledger
-and a question parked until a person answers it. It promises neither that every
-item finishes nor that every transition starts by itself.
+**“From issue to merge.”** Give a coding agent an issue. Jig puts your
+team’s rules, tests and review process to work on every change. The agent
+can fix a failed check or pause to ask you a question. You decide when to
+merge.
 
-**Introduction and site direction.**
+That is the proposed opening. The example uses the human merge default.
+An eligible repository can separately [delegate a merge at a certified
+head](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
+No demonstration authorizes an action or guarantees that work finishes
+without help.
 
-- **One round.** The design round covers both the overhaul of jig-harness.dev
-  and a new introduction to Jig.
-- **The figures are isometric engravings in the plate style.** They are ink on
-  warm paper, with hatching and the green accent, drawn as scenes of motion-kit's
-  isometric kit. The jig model's hatching shader is their 3D
-  counterpart, so the illustration rule below holds: a plate in the plate
-  style, or the jig model.
-- **The introduction is one stepped page** on jig-harness.dev. The same scenes
-  give a talk deck and a short video.
-- **The introduction is concrete.** It leads with the line's seven stations,
-  the dispatcher's tick, how the dispatcher takes capacity into account, the
-  drive's ledger on the pull request, and a question parked until a person
-  answers it. The person-merges boundary and the capability table stay as they
-  are.
-- **The layout is the Broadside**, with the Strip board as runner-up
-  ([the round's record](prototypes/intro-directions/README.md)).
-- **The figure shows how an item changes.** The line is not a closed loop: the
-  follow-up reaches pickup as a side feed whose visual weight follows evidence.
-  The pickup queue is drawn. The
-  item changes form from an issue to a pull request, to one with comments and
-  build status, to one with every check green, to merged. The wall is
-  capacity, with no number and no mention of several accounts
-  ([the brief](prototypes/intro-directions/figure-brief.md)).
+Relay uses luminous routes, compact stations and a visible detour for
+repair. The same change stays in view as its evidence changes. The
+[earlier page layouts](prototypes/intro-directions/README.md) and
+[figure study](prototypes/intro-figure-pass-2/README.md) preserve the design
+history. The redesign keeps their queue, distinct item states and separate
+follow-up branch. A reader can inspect a station directly without learning
+the machinery of a drawing first. A talk or video is outside this handoff.
 
 The site tells the factory in layers, in this order:
 
@@ -83,15 +68,18 @@ the same promise, then expands the line before its foundations.
 
 ### The home page's one loop
 
-The page opens on the delivery-line headline and checkable sentence, then
-steps through five short steps, in this order: the line (seven stations in order, with the person merging at the sixth and the follow-up reaching the first as a short side feed, not a closed track); the tick (a timer wakes the
-dispatcher, which starts what should be running and is not); the capacity step (how the dispatcher takes capacity into account, with no exact count of slots, minutes or limits; its copy is not yet approved and is left to the next session); the ledger (the drive keeps its round, last
-head checked and parked questions in one comment on the pull request); and
-the question (when only a person can settle something, the drive parks a
-question with its options and the next tick re-arms it once answered). The
-round's brief (`design/prototypes/intro-directions/briefs/brief.md`) is the historical render: its loop wording and its capacity draft are superseded, so the build follows the figure brief (`design/prototypes/intro-directions/figure-brief.md`). No step copy is approved yet: the step 1 loop wording and the capacity step's copy are both pending, and the build waits for a person to approve them rather than reusing either draft. The page closes on “You merge.” That is
-the line, with the merge as its human boundary, rather than a second tour of
-the architecture.
+Follow a single export. A comma in a name creates an extra field. See
+the failed check, the repaired row and the review of the new revision
+before deciding when to merge. The [station mapping](prototypes/relay-website/README.md#one-change)
+connects each frame to the complete line. A new commit needs fresh evidence.
+
+Pull back to parallel changes. One can wait for a person while another
+keeps moving. The dispatcher's timer wakes it to inspect records and
+available capacity. Show how an answer can unblock work, why an occupied
+slot still matters, and how the drive records its review round, revision
+and question on the pull request. Never infer a fixed allowance from the
+example. After merge, a lesson may become a check or a separate issue
+may enter pickup.
 
 The steps are illustrative, labelled as such. A recorded run used as
 evidence carries its source and date and lives on the line page. It must not
@@ -101,16 +89,17 @@ The audit remains one step from home: a visible **“Start with an audit”**
 link goes to the adoption page's audit instructions, for a team adopting
 one module at a time.
 
-The first screen answers what Jig does and who merges. The rest of the
-home page explains the five steps, gives the short human boundary, and offers
-the adoption path. It does not inventory the features. These parts move
-down a level:
+The first screen answers what Jig does and who merges. A gallery below
+the introduction shows the [dashboard study](prototypes/relay-dashboard/README.md)
+on desktop and phone, labelled as a prototype with sample data. Its
+controls change screenshots. Readers can continue to the parallel view
+or go straight to a station, an interactive guide or Docs.
 
 | Home-page material | Destination |
 |--------------------|-------------|
 | Feature problems, feature grid and the whole capability list | `/features/` |
 | Recorded run, full station table, actor matrix and handoffs | `/factory/line/`; the factory overview links the other factory pages |
-| Dashboard shot, accounts, restarts, notices and operating limits | `/factory/unattended/`, with status labels from the inventory below |
+| Operational dashboard reference, accounts, restarts, notices and operating limits | `/factory/unattended/`, with status labels from the inventory below |
 | Scaffolding jobs, module map and enforcement ladder | `/factory/scaffolding/`, `/modules/` and the principles pages |
 | Profile comparison, ways to adopt, setup instructions and audit example | `/adopt/` and its guides; the home page keeps the direct audit link |
 | Full list of limits and platform requirements | `/factory/` and the relevant adoption reference; home keeps “You merge” and that decisions can stop the work |
@@ -139,12 +128,12 @@ it does not make the shipped skills themselves Orca-only.
 | What runs by itself | Apply the item's model route to its implementer and record it on the pull request | Planned: recording it on the pull request, [#1319](https://github.com/jig-harness/jig/issues/1319); deriving and reporting the route, and applying it in a dispatched pass behind declared rules, are shipped |
 | What runs by itself | The drive's CI-repair round invoking `fix-ci` | Planned: Later; the drive's own repair round and the standalone `fix-ci` skill are shipped |
 | What runs by itself | Dispatcher pickup, re-arm after a usage limit or answered question, re-drive of a stale pull request, and repository follow-up | Shipped machinery: [dispatcher](../plugin/README.md#the-dispatcher) and the [`followup`](../plugin/skills/followup/README.md) skill it starts by default; unattended operation claim planned: item 33's live-host checks |
-| What runs by itself | Accounts and caps, guarded recovery proposals, notifications, dispatch labels, operator commands, serialized areas, outcome log and read-only dashboard | Shipped machinery: [dispatcher](../plugin/README.md#the-dispatcher), `steward`, `operator`; unattended operation claim planned: item 33 |
+| What runs by itself | Accounts and caps, guarded recovery proposals, notifications, dispatch labels, operator commands, serialized areas, outcome log and dashboard with supported browser answers | Shipped machinery: [dispatcher](../plugin/README.md#the-dispatcher), `steward`, `operator`; unattended operation claim planned: item 33 |
 | What runs by itself | Mechanically held pass boundaries and each need settled at its source | Planned: items 40 and 50 |
 | What runs by itself | Launch guard and a view inside Orca of what waits for a person | Shipped: the [Jig plugin for Orca](orca-integration.md#the-jig-plugin-for-orca) (launch guard, status bar, inbox panel); planned: item 34's answer picks and merge button |
-| What runs by itself | One place to watch and steer the line, growing from the dispatch dashboard | Planned: item 42; the existing dashboard remains a read-only view |
-| What runs by itself | Hub across machines and dispatchers | Planned: item 49 |
-| What runs by itself | Delegated merge | Planned: item 9, with its own decision; every shipped scenario says a person merges |
+| What runs by itself | One place to watch and steer the line, growing from the dispatch dashboard | Planned redesign: item 42. The [existing dashboard](../plugin/README.md#the-dispatcher) already accepts answers on eligible needs |
+| What runs by itself | Hub across machines and dispatchers | [Optional hub](../plugin/hub/README.md) available. Remaining coordination work is tracked in item 49. |
+| What runs by itself | Delegated merge | Opt-in [policy](../plugin/CONFIGURATION.md#delegated-merge) available. Enabling it on Jig is separate work under item 9 |
 | What runs by itself | Plain-process sessions, independent of a workspace runtime | Planned: [sessions design issue](https://github.com/jig-harness/jig/issues/1017) |
 | What a team gets | An audit of where it stands, and repository code statistics | Shipped: `audit`, `code-stats`; planned additions: items 8 and 20 |
 | What a team gets | Review in tiers and an arbiter for contested findings | Shipped: `review`, `change-areas`, `github-actions`, `review-arbiter`; more lenses planned: item 23; catalog-derived drive and CI checks planned: Later |
@@ -167,26 +156,22 @@ promises. The remaining rows cover every feature in FEATURES.md. Module
 detail, including deployment, security and process measurement, stays in
 the module catalog rather than becoming another home-page feature grid.
 
-### What the design round receives
+### Reviewing the design
 
-After this amendment merges, `design-brief-builder` prepares the external
-[Claude Design](../GLOSSARY.md) session. Its bundle carries the headline,
-checkable sentence, five steps, layer inventory, human boundary, destination
-table and the source documents at a named commit. It includes the page
-table, the existing tokens and components, the parser migration contract
-below. The brief goes to the design session without an outside reference
-site; the settled message and prototype rubric guide its simplicity.
+Review the [handoff](prototypes/relay-website/README.md) and
+[scorecard](prototypes/relay-website.scorecard.md) in both themes. A person
+accepts the rendered design and the exact opening, step and capacity
+copy before page work starts. A proposal in a diagram or screenshot
+cannot establish that a capability ships.
 
-The brief asks the designer how to present the settled delivery-line message,
-not whether its promise changes. It leaves layout, illustration and interaction
-choices to the round. It exercises the prototype rubric's First question,
-Above the fold, Keyboard, Contrast, Weight, Truth, Brand, Decisions argued
-and Neutral data blocks at the repository's configured widths and in both
-themes. The first screen must answer “what does Jig do for me?” and “who
-merges?” without requiring knowledge of a module or station. The returned
-bundle may show planned capabilities only with their planned status and
-must preserve the direct audit path. A person accepts the design before
-the visitor-page work starts.
+Use one site with shared navigation and search. A reader can move from
+a review example to the configuration field that limits review rounds
+and back. Docs has a local task index and section links that collapse
+on small screens. Keep the existing addresses for the reference material.
+Use the [content map](prototypes/relay-website/sitemap.html) to review new
+destinations, redirects, ownership and affected searches. Its source
+snapshot illustrates the design. Rebuild the inventory from the target
+revision before using it for the site.
 
 ### The later page work's parser contract
 
@@ -272,7 +257,9 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 
 | Route | Source | What the page adds |
 |-------|--------|--------------------|
-| `/` | README.md, FACTORY.md | planned message under item 52: delivery-line headline, checkable sentence and the five-step introduction from § The home page's one loop; the human merge boundary and direct paths to the line, adoption and its audit instructions; the accepted design round chooses the presentation |
+| `/` | README.md, FACTORY.md | planned introduction under item 52, dashboard preview and direct links to the factory and audit |
+| `/factory/guides/` and `/factory/guides/practice/` (proposed) | FACTORY.md, plugin and practice documents | one question per interactive guide, with a static example and a link to the relevant reference |
+| `/docs/` (proposed) | the route and document indexes | task navigation for setup, operations, reference and releases |
 | `/features/` | FEATURES.md, the plugin README's skill tables, ROADMAP.md, FACTORY.md | what a team gets: the intro beside its plate, an at-a-glance card per feature (its plate, its problem line, number, title and skill chips) linking to its section, then one section per feature: its problem line as a quotation, its prose beside its plate, the skills that run it as actor chips, the modules that state the practice as chips, the factory stations its skills run linked into `/factory/`, and what is on the roadmap as roadmap chips beside each entry |
 | `/modules/` | modules/README.md, profiles.yaml | the full map: every module at three levels, in id order, with a profile switch, scaffolding jobs and the skills that run each |
 | `/modules/<Mn>/` | the module README, its criteria YAML, its mappings.md | three numbered parts (the idea, the practice by level with the audit's criteria, the mechanics folded), the CI-provider switch for the mappings, and a rail: commands, scaffolding job, target per profile, adoption order |
@@ -296,9 +283,14 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 
 ### The design system
 
-These are the deployed site's implementation conventions. The external
-design round works from them; its accepted bundle settles the presentation
-of item 52's message before the page work changes components or copy.
+For the redesign follow [Relay](prototypes/relay-website/language.html).
+Keep Jig's existing jaws, square and wordmark. Use its typography, theme
+tokens, station symbols and motion examples across guides and Docs. Pair
+color with a shape and words. Every diagram needs a static reading order.
+Make each event accessible on hover, focus and tap. Respect reduced motion.
+
+The following conventions describe the deployed site, including its
+existing plates and model. They remain relevant to its maintenance.
 
 - **Palette**: the tokens at the top of `website/src/styles/global.css`,
   light and dark; the site follows the reader's system setting and a switch
@@ -603,29 +595,36 @@ gets wrong in one draft pull request, files a follow-up for a change too
 large to review in one session, and moves the record forward. A site
 update is not a plugin release.
 
+For Relay, check what each changed source feeds. Regenerate field values,
+stations and search entries from their definitions. Flag affected prose and
+diagrams for a person and compare new dashboard captures with the approved
+sample views. Keep the last verified build when a required check fails.
+The [content map](prototypes/relay-website/sitemap.html) proposes these
+checks and their owners. No proposed check advances the sync record.
+
 ## Build order
 
 ### Factory message: item 52
 
-The [epic](https://github.com/jig-harness/jig/issues/1019) holds this design
-amendment and the later work. After the amendment merges, file the brief,
-design round and visitor-page work under that epic, in this order:
+The [epic](https://github.com/jig-harness/jig/issues/1019) separates the
+design from changes to the site.
 
-1. **Prepare the brief.** Run `design-brief-builder` from this message and
-   the source checkout, without an outside reference site. The brief
-   receives its fresh-context critique before it leaves for the design
-   session, as [design review](README.md#review-before-building) requires.
-2. **Run the external design round.** The person takes the brief to Claude
-   Design; the returned bundle is audited against the brief and prototype
-   rubric. Settle every failure and obtain the person's acceptance before
-   treating the result as the page design. The round may reopen layout and
-   information architecture, and reopens the factory-first headline as the
-   decision above records it. It does not reopen the status of a capability.
-3. **Build the visitor pages and site together.** Apply the accepted design
-   to README.md, FACTORY.md, FEATURES.md and `website/src`, with the parser
-   and test changes above. The Protocol routes follow the
-   [maintainer reference](../tools/protocol/README.md). Keep planned autonomy claims in On the roadmap until
-   item 33's live-host checks are recorded. The direct audit path remains.
+1. **Review the design** in [#1066](https://github.com/jig-harness/jig/issues/1066).
+   Apply the rubric to the rendered study and resolve any failing block.
+   Record acceptance of the design and copy. Starting delivery needs
+   separate authorization.
+2. **Build the visitor pages together** in [#1067](https://github.com/jig-harness/jig/issues/1067).
+   Change README.md, FACTORY.md, FEATURES.md, their parsers and tests
+   together with `website/src`. Establish the shared route and station data
+   first. Render static navigation, Docs, the audit path and the example
+   before adding interactive station maps, guides and approved captures.
+   Keep the [Protocol routes](../tools/protocol/README.md) stable. Verify
+   claim status, both themes, keyboard and touch, static links, search,
+   redirects, Markdown and the parser contract above. Planned autonomy
+   claims wait for item 33's live-host evidence.
+3. **Confirm publication** before merging the change to the deployed site.
+   Merging to `main` triggers deployment. The design prototype stays outside
+   the site's source tree.
 
 When the page work finishes, remove item 52 from the plan and roadmap and
 move the implemented message contract into the documents it governs.
@@ -670,6 +669,13 @@ to search engines. These additions remain open, each its own pull request:
   browser.
 
 ## Review
+
+An independent Codex reviewer reviewed the Relay prototype and build order
+on 2026-12-15 against commit `760af669d64643a486cc4315aa521cc6b83f3087`
+plus this change. The review covered the opening, guide discovery, keyboard
+use, host authority and the order of the static and interactive work.
+The [scorecard](prototypes/relay-website.scorecard.md) records the scope
+and limits of the checks.
 
 Reviewed on 2026-11-13 by the independent fresh-context `critique_design`
 subagent, against commit `d268b8205ddb5e7722bb5c73dd1743d5b9ea68f6` and the
