@@ -463,16 +463,20 @@ design is
   [private-network front](../../GLOSSARY.md) (`Tailscale Serve`, Cloudflare
   Access, or a trusted reverse proxy) keeps working unchanged with zero
   external identity provider required. Hub-native human sign-in is an opt-in
-  mode (`front`, `hub`, or `both`) that feeds the same normalized viewer
-  principal and repository grant model. On the human-auth listener,
-  client-supplied front identity headers (`Tailscale-User-Login`,
-  `X-Jig-Viewer`) are ignored; identity comes exclusively from a verified
-  server-side session cookie.
+  mode (`front`, `hub`, or `both`) running on a dedicated `"auth"` listener
+  separate from the front-authenticated `"feed"` socket; both feed the same
+  normalized viewer principal and repository grant model. On the `"auth"`
+  listener, client-supplied front identity headers (`Tailscale-User-Login`,
+  `X-Jig-Viewer`, `Tailscale-App-Capabilities`) are ignored and identity comes
+  exclusively from a verified `__Host-jig_session` cookie. Viewer keys are
+  immutable (`github:<numeric-id>` or `oidc:<sha256(iss + "\0" + sub)>`),
+  never mutable handles.
 - **Hosts keep authority and their own credentials.** This amendment preserves
   the core boundary intact: the hub still mints no forge or tracker tokens for
-  hosts, stores no OAuth access tokens after sign-in or permission checks, and
-  makes no write on the forge or tracker on a person's behalf beyond the
-  [chat bridge](../../GLOSSARY.md)'s one named exception
+  hosts, stores no OAuth access tokens after sign-in, keeps browser sessions
+  outside enrollment backups, and makes no write on the forge or tracker on a
+  person's behalf beyond the [chat bridge](../../GLOSSARY.md)'s one named
+  exception
   ([ADR-0022](ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md)).
   Merging, answering parked decisions, and `jig send` stay with the person's
   own machine or browser
@@ -480,56 +484,70 @@ design is
   [ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md)).
 - **Portable `HumanAuthPort` in `plugin/hub/core/`.** Human sign-in sits
   behind a small port (`HumanAuthPort` in `plugin/hub/core/human-auth.ts`,
-  wired into `HubPorts`) with zero `bun:` or `node:` imports and zero runtime
-  globals, held to
+  wired into `HubPorts` alongside `ServingPort` and `OutboundPort` extensions
+  for cookies and allowlisted HTTPS IdP requests) with zero `bun:` or `node:`
+  imports and zero runtime globals, held to
   [`scripts/check-portability.ts`](../../scripts/check-portability.ts) and
   single-partition Drizzle SQLite discipline so it runs identically on the
   process adapter and the planned Cloudflare adapter. Every provider outbound
   call runs through `OutboundPort`
   ([ADR-0021](ADR-0021-outbound-calls-are-governed.md)) and Web Crypto.
   - **GitHub OAuth comes first**, serving zero-[IdP](../../GLOSSARY.md#idp)
-    teams and verifying live repository write permissions directly against the
-    hub's served repositories.
+    teams: the OAuth token authenticates the immutable GitHub user ID and is
+    discarded immediately, while the hub's existing read-only GitHub App
+    (`Metadata: read`) verifies live repository collaborator permissions
+    against that numeric ID with zero new App permissions.
   - **[OIDC](../../GLOSSARY.md#oidc) (OpenID Connect) comes second**, serving
     enterprise identity providers (such as Okta, Microsoft Entra ID and Google
-    Workspace) with portable discovery, [JWKS](../../GLOSSARY.md#jwks)
-    signature verification, claims mapping and repository grant resolution.
+    Workspace) with portable HTTPS-only discovery, [JWKS](../../GLOSSARY.md#jwks)
+    signature verification, fail-closed claims mapping and optional forge
+    write-permission verification via a mapped login claim.
 - **[Host self-enrollment](../../GLOSSARY.md#host-self-enrollment) verified by
   the IdP.** When explicitly enabled by hub settings, a contributor starts
-  `jig hub join`, authenticates in their browser through `HumanAuthPort`, and
-  confirms the displayed pinned hub fingerprint and requested scope. The hub
-  verifies the contributor's write permission on each requested repository,
-  enforces per-viewer host caps, issues the same single-use signed join grant
-  bound to the host's ephemeral public key and verified `HostScope`, records
-  the contributor as the host's owner (`owner_viewer`), and audits the act in
-  `hub_enrollment_audit`. Pinned hub identity, 90-day credential rotation and
-  `jig hub revoke` remain unchanged.
+  `jig hub join`, signs in through `HumanAuthPort`, types the 8-character join
+  code, and confirms the displayed host ephemeral public-key fingerprint,
+  pinned hub fingerprint and requested scope. The hub runs a fresh live
+  write-permission check on each requested repository, enforces per-viewer and
+  hub host caps atomically at approval and redemption, binds the self-enrolled
+  host ID to `owner_viewer` (refusing conflicting manual or peer hosts with
+  `409 host-conflict`), issues the single-use signed join grant scoped to the
+  verified `HostScope`, records `owner_viewer` and `owner_eligible = 0`, and
+  audits the act in `hub_enrollment_audit`. Pinned hub identity, 90-day
+  credential rotation, `POST /v1/leave` and `jig hub revoke` remain intact.
 - **[Contributor-only dispatcher](../../GLOSSARY.md#contributor-only-dispatcher)
   mode (`owner: false`, `serve[]`-only).** Contributor workstations enroll as
   `owner_eligible: false` by default and run with `owner: false` (or top-level
   `mode: contributor`), serving only the people listed in their local `serve[]`
-  and never acquiring or thrashing repository [owner leases](../../GLOSSARY.md#owner-lease).
-  Headless owner hosts hold `owner_eligible: true` and run single-writer
-  repository owner duties (notices, labels, board writes, steward, reflection
-  findings, `epic-accept`, and Reactive Remediation in
+  and never acquiring, renewing, or deadlocking repository
+  [owner leases](../../GLOSSARY.md#owner-lease) (excluded from `release-owner
+  --to` and `release-owner --undo` acknowledgements). Headless owner hosts
+  hold `owner_eligible: true` and run single-writer repository owner duties
+  (notices, labels, board writes, steward, reflection findings, `epic-accept`,
+  and Reactive Remediation in
   [design/reactive-remediation.md](../../design/reactive-remediation.md)).
 - **[Host-owner-scoped visibility](../../GLOSSARY.md#host-owner-scoped-visibility)
   on `/feed`.** `hub_viewer_grants` extends beyond repository-only `public`
   facts and global `fleet: true` with a tri-state `fleetScope` (`none`,
-  `owned`, `all`) and persisted [grant revisions](../../GLOSSARY.md#grant-revision).
+  `owned`, `all`), a `source` column (`settings`, `github-oauth`, `oidc`), and
+  persisted [grant revisions](../../GLOSSARY.md#grant-revision) carried in
+  stateless feed cursors for [scope invalidation](../../GLOSSARY.md#scope-invalidation).
   An authenticated contributor receives `fleet` and `machine` facts (capacity,
   accounts, walls, tick receipts and workspace paths) for their own enrolled
-  hosts beside shared repository `public` work, without exposing any peer's
-  private host — fitting the Relay dashboard's Work and Health views directly.
+  hosts beside shared repository `public` work, with field-level scrubbing
+  across every `/feed` operation (`hello`, `snapshot`, `changes`, `log.rows`,
+  `receipt.get`, `thread.get`, `projections`, and `health.feeds`) so no peer's
+  private host leaks — fitting the Relay dashboard's Work and Health views
+  directly.
 - **Listener isolation and operational bounds.** `/webhooks/` remains isolated
-  on its own listener and public webhook tunnel; `/auth/`, `/feed` and the
-  dashboard never share the webhook listener or webhook tunnel, and `/v1/`
-  never accepts human session cookies. Compromised-laptop blast radius stays
-  bounded by `HostScope`, `owner_eligible: false`, per-host read-through
-  quotas, instant host and session revocation, and zero hub-minted forge
-  tokens. Simultaneous multi-laptop connectivity loss is throttled with
-  full-jitter exponential hub reconnect backoff and a divided fallback rate
-  budget built on `budget-counts-v1`.
+  on its own listener and public webhook tunnel; the `"auth"` listener stays
+  separate from both `/webhooks/` and the front-authenticated `"feed"` socket,
+  and `/v1/` never accepts human session cookies. Compromised-laptop blast
+  radius stays bounded by `HostScope`, collision-proof host IDs,
+  `owner_eligible: false`, per-host read-through quotas, instant host and
+  session revocation, and zero hub-minted forge tokens. Simultaneous
+  multi-laptop connectivity loss is throttled with full-jitter exponential hub
+  reconnect backoff, signed `error.retryMs` load shedding, and tiered fallback
+  budgets (`budget-counts-v2`) that protect owner hosts on shared quotas.
 - **Standing decisions preserved (`ADR-0013` and `ADR-0028`).**
   [ADR-0013](ADR-0013-records-not-a-daemon.md#when-to-reopen) explicitly names
   *"a second person acts through a host's dashboard, or needs a scope Jig

@@ -40,7 +40,8 @@ beside shared repository `public` work on `/feed` without exposing any peer's
 private host.
 
 This is the design of [plan.md](plan.md) item 63. Nothing in its build order is
-built yet. It reopens [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)
+built yet. It reopens
+[ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)
 (amended at v1.10) and builds directly on:
 
 - the hub's [portable core](../GLOSSARY.md) (`plugin/hub/core/`), partitioned
@@ -64,9 +65,9 @@ built yet. It reopens [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-
 - **Hosts keep authority and their own credentials
   ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).**
   The hub still mints no forge or tracker tokens for hosts and stores no user
-  OAuth access token after sign-in or permission verification. A person's
-  writes (merging, answering parked decisions, `jig send`) still go from the
-  person's own machine or browser under their own credentials
+  OAuth access token after sign-in. A person's writes (merging, answering parked
+  decisions, `jig send`) still go from the person's own machine or browser
+  under their own credentials
   ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md),
   [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)), with
   the [chat bridge](../GLOSSARY.md) remaining the hub's one named write
@@ -111,19 +112,32 @@ contract.
   `scripts/check-portability.ts` holds and both the process adapter
   (`plugin/hub/process/`) and the planned Cloudflare Workers and Durable
   Objects adapter run identical auth logic.
-- **Core port contract.** Each provider implements a small, stateless interface
-  returning `Outcome` values
-  ([ADR-0012](../docs/adr/ADR-0012-failures-as-values.md)):
+- **Immutable viewer identity keys.** Viewer identities used as primary keys in
+  `hub_viewer_grants.viewer`, `hub_human_sessions.viewer`,
+  `hub_enrollments.owner_viewer`, and `hub_enrollment_audit.actor` never rely
+  on mutable usernames:
+  - GitHub OAuth keys viewers by immutable numeric GitHub user ID:
+    `github:<numeric-id>` (storing `forgeLogin` as refreshed metadata).
+  - OIDC keys viewers by issuer-bound subject digest:
+    `oidc:<sha256(iss + "\0" + sub)>` so subjects from different issuers can
+    never collide.
+  - Private-network fronts keep their normalized front identity as today
+    (`feed-grants.ts`), namespace-disjoint from `github:` and `oidc:` prefixes.
+- **Core port contract.** Every method returns a typed failure-as-value
+  `Outcome` (`plugin/shared/outcome.ts`,
+  [ADR-0012](../docs/adr/ADR-0012-failures-as-values.md)):
 
 ```ts
 export type AuthProviderKind = "github-oauth" | "oidc";
 
 export interface AuthenticatedPrincipal {
-  /** Normalized viewer key, e.g. `github:alice` or `oidc:sub:...`. */
+  /** Immutable normalized viewer key: `github:<numeric-id>` or `oidc:<sha256(iss + "\0" + sub)>`. */
   readonly viewer: string;
   readonly provider: AuthProviderKind;
   readonly displayName: string;
-  /** Verified forge login when known (always set for GitHub OAuth). */
+  /** Verified numeric GitHub user ID when known (always set for GitHub OAuth). */
+  readonly forgeUserId: number | null;
+  /** Verified forge login when known (refreshed metadata, never the primary key). */
   readonly forgeLogin: string | null;
   /** Repositories granted for `/feed` reads, already intersected with served repos. */
   readonly readRepositories: readonly string[];
@@ -136,177 +150,261 @@ export interface AuthenticatedPrincipal {
 
 export interface HumanAuthPort {
   readonly kind: AuthProviderKind;
-  /** Builds the provider redirect URL with PKCE challenge, state and nonce. */
+  /** Builds the provider redirect URL with PKCE challenge, state, and optional OIDC nonce. */
   startFlow(
     context: UnitContext,
-    input: { readonly state: string; readonly nonce: string; readonly codeChallenge: string; readonly redirectUri: string },
+    input: {
+      readonly state: string;
+      readonly nonce?: string;
+      readonly codeChallenge: string;
+      readonly redirectUri: string;
+    },
   ): Promise<Outcome<{ readonly authorizationUrl: string }>>;
-  /** Exchanges the callback code, verifies identity and resolves live grants; discards upstream tokens before returning. */
+  /**
+   * Exchanges the callback code, verifies identity and resolves live grants;
+   * discards upstream user tokens before returning.
+   */
   completeFlow(
     context: UnitContext,
-    input: { readonly code: string; readonly codeVerifier: string; readonly expectedNonce: string; readonly redirectUri: string },
+    input: {
+      readonly code: string;
+      readonly codeVerifier: string;
+      readonly expectedNonceHash?: string;
+      readonly redirectUri: string;
+    },
   ): Promise<Outcome<AuthenticatedPrincipal>>;
+  /** Re-verifies current repository grants for an active session without stored user tokens. */
+  reverifyGrants?(
+    context: UnitContext,
+    principal: Pick<AuthenticatedPrincipal, "viewer" | "forgeUserId" | "forgeLogin">,
+  ): Promise<Outcome<Pick<AuthenticatedPrincipal, "forgeLogin" | "readRepositories" | "writeRepositories" | "fleetAdmin" | "verifiedAt">>>;
 }
 ```
+
+#### Core port extensions required for serving and outbound IdP calls
+
+- **`ServingPort` (`plugin/hub/core/serving.ts`) and 4th `"auth"` listener.**
+  - Add `"auth"` to `ListenerName` (`"host" | "webhook" | "feed" | "auth"`), so
+    `auth.mode: both` runs the front-authenticated `"feed"` socket and the
+    cookie-authenticated `"auth"` loopback listener as structurally separate
+    listeners with zero header-trust overlap.
+  - Extend `HubRequest` with optional fields populated only on the `"auth"`
+    listener: `cookies?: Readonly<Record<string, string>>`,
+    `origin?: string | null`, `secFetchSite?: string | null`, and
+    `csrfHeader?: string | null`.
+  - Extend `HubResponse` with optional `setCookies?: readonly string[]` so
+    `/auth/callback` and `/auth/logout` emit multiple `Set-Cookie` headers
+    (for example, setting `__Host-jig_session` and clearing `__Host-jig_flow`
+    in one response) without colliding in the single-value `headers` map.
+- **`OutboundPort` (`plugin/hub/core/outbound.ts`) for IdP HTTP calls.**
+  Existing `OutboundPort` supports only relative paths and JSON bodies for
+  `"github" | "linear" | "jira"` with adapter-injected installation credentials.
+  Add an ADR-0021-governed `idpRequest` method on `OutboundPort` (recording
+  cost under system `"idp"` in the outbound ledger) that supports:
+  - strict HTTPS-only URLs against an explicit origin allowlist (`github.com`,
+    `api.github.com`, or the configured OIDC `issuer` and its discovered
+    endpoints), rejecting private, loopback, and link-local addresses and
+    disabling HTTP redirects to block server-side request forgery;
+  - `application/x-www-form-urlencoded` and `application/json` request bodies;
+  - an explicit per-call `Authorization` header (for one-shot OAuth code
+    exchange and `GET /user`) that is never logged, cached, or persisted.
 
 #### Sessions, cookies, CSRF, logout and revocation
 
 All browser auth state lives in the hub's `directory` partition in Drizzle
 SQLite (`plugin/hub/storage/schema.ts`), registered in
 `plugin/shared/records/registry-hub.ts`, so both `bun:sqlite` and Durable
-Object SQLite share one schema and one contract suite:
+Object SQLite share one schema and one contract suite. Neither
+`hub_auth_flows` nor `hub_human_sessions` is included in
+`plugin/hub/process/backup.ts`'s `BACKED_UP` table list: browser sessions are
+ephemeral and must never be exported into enrollment backups or resurrected
+across restores.
 
-- **`hub_auth_flows` (short-lived login state).** Stores `flow_id` (hashed),
-  `provider`, `state_hash`, `nonce_hash`, `pkce_verifier` (encrypted or sealed
-  with a hub-local secret key), `return_to` (validated relative path only —
-  never an external URL, preventing open redirects), optional `join_code` when
-  started from self-enrollment, `created_at` and `expires_at` (10-minute
-  lifetime). Bound to a browser cookie `__Host-jig_flow` (`HttpOnly`, `Secure`,
-  `SameSite=Lax`, `Path=/`). Each row is deleted atomically on callback
-  redemption or expiry, preventing replay and login
-  [CSRF](../GLOSSARY.md#csrf) (cross-site request forgery).
+- **Key derivation outside SQLite.** Sealing [PKCE](../GLOSSARY.md#pkce) (Proof
+  Key for Code Exchange) verifiers and computing CSRF tokens derive
+  domain-separated subkeys via [HKDF](../GLOSSARY.md) from a dedicated 32-byte
+  hub auth secret (`auth.secret_file`, mode `0600`, owned by the hub user on
+  the process adapter; an encrypted platform secret on the Cloudflare adapter),
+  kept strictly outside SQLite and outside `hub_identity`.
+- **`hub_auth_flows` (short-lived login state).** Stores `flow_id_hash`
+  (SHA-256 of the cookie value), `provider`, `state_hash`, `nonce_hash`
+  (nullable for GitHub OAuth), `pkce_verifier_sealed` (encrypted with
+  [AES-GCM](../GLOSSARY.md) under the HKDF flow-sealing subkey), `return_to`,
+  optional `join_code`, `created_at` and `expires_at` (10-minute lifetime).
+  Bound to a browser cookie `__Host-jig_flow` (`HttpOnly`, `Secure`,
+  `SameSite=Lax`, `Path=/`).
+  - `return_to` validation rejects any path that does not start with `/`,
+    starts with `//` or `/\`, contains control characters, or whose
+    `new URL(returnTo, auth.public_url).origin` differs from `auth.public_url`'s
+    origin.
+  - On callback, the hub atomically deletes and returns the `hub_auth_flows`
+    row *before* calling `completeFlow`, preventing concurrent callback replay
+    and login [CSRF](../GLOSSARY.md#csrf) (cross-site request forgery).
 - **`hub_human_sessions` (server-side opaque sessions).** Stores only a SHA-256
   hash of the random 256-bit session token (`session_hash`), `viewer`,
-  `provider`, `display_name`, `forge_login`, `grant_revision`, `issued_at`,
-  `last_seen_at`, `verified_at`, `expires_at` and `revoked_at`. Raw session
-  tokens never touch storage or logs.
-- **Session cookie hardening.** Set `__Host-jig_session=<token>; HttpOnly;
-  Secure; SameSite=Lax; Path=/`. The `__Host-` prefix forces TLS, forbids
-  `Domain` attributes (preventing sibling-subdomain cookie injection), and pins
-  `Path=/`. Idle timeout defaults to 12 hours (sliding on activity) with a
-  7-day hard absolute cap.
+  `provider`, `display_name`, `forge_user_id`, `forge_login`, `grant_revision`,
+  `issued_at`, `last_seen_at`, `verified_at`, `expires_at` and `revoked_at`.
+  Raw session tokens never touch storage or logs.
+  - **Session fixation prevention:** `/auth/callback` always revokes any
+    existing `__Host-jig_session` carried by the request and mints a fresh
+    256-bit session token after authentication succeeds.
+- **Session cookie and response hardening.** Set
+  `__Host-jig_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`. The
+  `__Host-` prefix forces [TLS](../GLOSSARY.md#tls) (Transport Layer Security),
+  forbids `Domain` attributes (preventing sibling-subdomain cookie injection),
+  and pins `Path=/`. Every `/auth/*` and `/feed` response sets
+  `Cache-Control: no-store` and emits no permissive cross-origin resource
+  sharing headers. Idle timeout defaults to 12 hours (sliding on activity) with
+  a 7-day hard absolute cap.
 - **CSRF protection on state-changing routes.** Every `POST` under `/auth/`
   (`POST /auth/logout`, `POST /auth/logout-all`, `POST /auth/enroll/approve`,
-  `POST /auth/enroll/deny`) requires:
-  1. a matching `Origin` (or `Sec-Fetch-Site: same-origin`) matching the hub's
-     configured public auth origin;
-  2. a per-session synchronizer CSRF token derived via HMAC-SHA256 from the
-     session hash and hub key, submitted in a form field or `X-Jig-Csrf`
-     header and compared in constant time.
+  `POST /auth/enroll/deny`, `POST /auth/hosts/revoke`) requires both:
+  1. **Origin check:** if an `Origin` header is present, it must match
+     `auth.public_url`'s origin exactly (including rejecting `Origin: null`)
+     regardless of `Sec-Fetch-Site`; only when `Origin` is absent may
+     `Sec-Fetch-Site: same-origin` satisfy the check, and requests with neither
+     are rejected;
+  2. **Synchronizer token:** a per-session token derived via keyed-hash message
+     authentication code (HMAC-SHA256) from `session_hash` and the HKDF CSRF
+     subkey, submitted in the form body or `X-Jig-Csrf` header and compared in
+     constant time.
 - **Permission re-verification.** Sessions carry `verified_at`. When a session
-  exceeds the verification freshness window (`auth.reverify_interval`, default
-  15 minutes for OIDC/static mappings or on grant-revision bump; for GitHub
-  OAuth, where no user access token is persisted, the hub re-checks the user's
-  current permission against the hub's own GitHub App installation collaborator
-  permission endpoint via `OutboundPort` — keeping zero user tokens at rest).
-  If a contributor has lost repository access or been removed from the
-  organization, the hub narrows or clears their grant, bumps `grant_revision`
-  ([grant revision](../GLOSSARY.md#grant-revision)), and emits a
-  [scope invalidation](../GLOSSARY.md#scope-invalidation) on `/feed`. If
-  upstream verification fails transiently during an active session, the hub
-  fails closed on new self-enrollments and serves `/feed` only inside a short
-  grace bound (default 5 minutes) marked stale before requiring re-sign-in.
+  exceeds `auth.reverify_interval` (default 15 minutes) or a policy update
+  bumps grants, the hub calls `reverifyGrants`:
+  - For GitHub OAuth, the hub re-checks each served repository's collaborator
+    permission using the hub's own GitHub App installation token (`Metadata:
+    read`), never needing a stored user token.
+  - For OIDC, the hub re-evaluates configured group grants against the
+    session's stored claims (and, where `forge_login_claim` is mapped, checks
+    the GitHub App collaborator permission); revoking a user at the IdP takes
+    effect at the next forced re-sign-in (`auth.oidc.max_session_age`, default
+    12 hours) or immediately via `jig hub revoke-viewer`.
+  - If a contributor has lost repository access, the hub narrows or clears
+    their grant in `hub_viewer_grants`, advances `grant_revision`
+    ([grant revision](../GLOSSARY.md#grant-revision)), and emits a
+    [scope invalidation](../GLOSSARY.md#scope-invalidation) on `/feed`.
+  - If upstream re-verification fails transiently, self-enrollment fails closed
+    immediately; active `/feed` reads stay within a short grace window (default
+    5 minutes) marked stale before requiring re-sign-in.
 - **Logout and revocation.**
   - `POST /auth/logout` sets `revoked_at` on the current session and clears
     `__Host-jig_session`.
   - `POST /auth/logout-all` revokes every active session for the signed-in
     viewer.
-  - `jig hub revoke-viewer <viewer>` (run by a hub administrator) revokes every
-    active session for `<viewer>`, bumps `grant_revision`, optionally revokes
-    all hosts owned by `<viewer>` (`--with-hosts`), and appends a
-    `viewer-revoked` record to `hub_enrollment_audit`.
+  - `jig hub revoke-viewer <viewer>` revokes every active session for
+    `<viewer>`, advances `grant_revision`, optionally revokes all hosts owned
+    by `<viewer>` (`--with-hosts`), and records `viewer-revoked` in
+    `hub_enrollment_audit`.
 
 #### Provider 1: GitHub OAuth (first, zero-IdP teams)
 
-GitHub OAuth ships first because any team hosting repositories on GitHub can
-enable human sign-in and host self-enrollment without deploying or configuring
-a separate enterprise IdP:
+GitHub OAuth ships first so any team hosting repositories on GitHub can enable
+human sign-in and host self-enrollment without deploying a separate enterprise
+IdP:
 
 - **Dedicated OAuth client with minimal scopes.** Configured under
   `auth.github` with `client_id` and `client_secret_file` (mode `0600`, hub
-  user only — or encrypted platform secret on Cloudflare). Requests only
-  minimal identity scopes (`read:user`, plus `read:org` when organization
-  membership filtering is enabled) using authorization code flow with
-  [PKCE](../GLOSSARY.md#pkce) (Proof Key for Code Exchange), `state` and
-  short-lived flow binding. Never asks for `repo`, `write:org`, or any write
-  scope.
-- **Live repository permission verification.** During `completeFlow`, the hub
-  exchanges the authorization code for a short-lived user access token, reads
-  the authenticated user's canonical numeric GitHub user ID and login (`GET
-  /user`), verifies organization allowlist membership (`auth.github.allowed_orgs`,
-  defaulting to `webhooks.github.owners`) and Enterprise Managed User
-  compatibility ([Enterprise Managed User](../GLOSSARY.md#enterprise-managed-user)),
-  and checks the user's live permission level (`admin`, `maintain`, `write`,
-  `triage`, `read`) on each served repository.
-- **Immediate token disposal.** Before `completeFlow` returns, the OAuth access
-  token is discarded from memory and never written to SQLite, cookies, logs,
-  spans or host replies. Subsequent periodic permission checks query the
-  served repository's collaborator permission through the hub's existing
-  read-only GitHub App (using `Metadata: read` / installation permissions where
-  available; if an installation cannot verify a user's live permission without
-  user sign-in, the session expires at `auth.reverify_interval` and re-runs
-  silent OAuth re-verification).
+  user only, or encrypted platform secret on Cloudflare). Uses the
+  authorization code flow with PKCE and `state` bound to `__Host-jig_flow`
+  (GitHub OAuth does not support OIDC `nonce`). Requests only minimal identity
+  scopes (`read:user`, plus `read:org` when organization membership filtering
+  is configured) — never `repo` or any write scope.
+- **Startup precondition.** Because a `read:user`/`read:org` OAuth user token
+  cannot inspect collaborator permissions on private repositories, `auth.github`
+  requires `webhooks.github.app` (the hub's existing read-only GitHub App) and
+  startup fails closed when `webhooks.github.app` is absent.
+- **Identity and live repository permission verification.**
+  1. During `completeFlow`, the hub exchanges the authorization code for a
+     short-lived user token via `OutboundPort.idpRequest`, calls `GET /user` to
+     read the immutable numeric `id` and current `login` (checking
+     [Enterprise Managed User](../GLOSSARY.md#enterprise-managed-user) login
+     compatibility) and, when `auth.github.allowed_orgs` is set, calls
+     `GET /user/orgs` to confirm organization membership.
+  2. The hub immediately discards the user access token from memory — it is
+     never written to SQLite, cookies, logs, spans, or host replies.
+  3. Using the hub's own read-only GitHub App installation token (`Metadata:
+     read`, granted to every GitHub App installation with zero new permissions),
+     the hub queries `GET /repos/{owner}/{repo}/collaborators/{login}/permission`
+     for each served repository, verifying `response.user.id === authenticatedUserId`
+     (eliminating handle-rename race spoofing) and reading the base
+     `permission` field (`admin`, `write`, `read`, `none`, where GitHub maps
+     custom `maintain` into `write` and `triage` into `read`).
 - **Read vs. write permission split.**
   - `/feed` read access grants served repositories where the user holds at
     least `auth.github.feed_min_permission` (`write` by default; `read` when a
     team wants read-only collaborators to watch the dashboard).
-  - Host self-enrollment always requires verified `write` (or higher:
-    `maintain`, `admin`) permission on every requested repository; `read` or
-    `triage` is always refused.
+  - Host self-enrollment always requires verified `write` or `admin` base
+    permission on every requested repository; `read` and `none` are refused.
 
 #### Provider 2: OpenID Connect (OIDC, second, enterprise IdPs)
 
 OIDC ships second for organizations that centralize access and offboarding in
-Okta, Microsoft Entra ID, Google Workspace, Keycloak, or another standards-compliant
-[IdP](../GLOSSARY.md#idp):
+Okta, Microsoft Entra ID, Google Workspace, Keycloak, or another
+standards-compliant [IdP](../GLOSSARY.md#idp):
 
 - **Portable discovery and JWKS verification.** Configured under `auth.oidc`
-  with `issuer`, `client_id`, `client_secret_file` (optional when public PKCE
-  client is used), `scopes` (default `["openid", "profile", "email"]`, plus
-  groups scope when configured), and `redirect_uri`. On startup and on cache
+  with HTTPS `issuer`, `client_id`, optional `client_secret_file` (when using a
+  confidential client), `scopes` (default `["openid", "profile", "email"]`,
+  plus groups scope when configured), and `redirect_uri`. On startup and cache
   expiry, the hub fetches `<issuer>/.well-known/openid-configuration` and its
-  `jwks_uri` through `OutboundPort` ([ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md)),
-  caching discovery and [JWKS](../GLOSSARY.md#jwks) (JSON Web Key Set) keys in
-  the directory partition with bounded expiry and key-rotation refetch on
-  unknown `kid` (rate-limited to prevent cache-busting floods).
+  `jwks_uri` via `OutboundPort.idpRequest` (HTTPS only, non-private addresses
+  only, redirects disabled), caching discovery and
+  [JWKS](../GLOSSARY.md#jwks) (JSON Web Key Set) keys in the directory
+  partition with bounded expiry and rate-limited key-rotation refetch on
+  unknown `kid`.
 - **Strict ID token verification.** Uses Web Crypto (`crypto.subtle.verify`) to
   verify the [JWT](../GLOSSARY.md#jwt) (JSON Web Token) signature (`RS256` or
   `ES256`; `none` and symmetric algorithms refused), exact `iss`, exact `aud`
   (and `azp` when multiple audiences appear), `exp` and `nbf` with bounded
-  clock skew (60 seconds), exact `nonce` matching `hub_auth_flows`, and
-  `email_verified: true` whenever email is used as a claim key.
+  clock skew (60 seconds), `sha256(claims.nonce)` matching `expectedNonceHash`
+  in constant time, and `email_verified: true` whenever email is mapped.
 - **Claims mapping and repository grant resolution.** Maps verified IdP claims
   to repository grants strictly via hub settings (fail closed: unmapped users
   or groups receive zero repositories):
-  - `auth.oidc.group_claim` (e.g. `groups`) paired with
-    `auth.oidc.group_grants`: maps IdP group names or IDs to repository slugs
-    (or `"all"` for explicit organization-wide teams) and optional
+  - `auth.oidc.group_claim` (for example, `groups`) paired with
+    `auth.oidc.group_grants`: maps IdP group names or IDs to served repository
+    slugs (or `"all"` for explicit organization-wide teams) and optional
     `fleet_admin: true` for platform operators.
-  - Optional forge-login pairing (`auth.oidc.forge_login_claim`, or one-time
-    verified GitHub OAuth link): when `enrollment.self_enroll.require_forge_write`
-    is `true` (the default), OIDC self-enrollment verifies that the
-    contributor's mapped forge login also holds write permission on every
-    requested repository before signing a join grant.
+  - Optional forge-login verification (`auth.oidc.forge_login_claim`): when
+    `enrollment.self_enroll.require_forge_write` is `true` (the default), OIDC
+    self-enrollment reads the contributor's GitHub login from the verified ID
+    token claim and confirms live `write` or `admin` permission on every
+    requested repository via the hub's GitHub App installation token before
+    signing a join grant.
 
 #### Coexistence with private-network fronts
 
 Hub settings add an optional `auth` section whose `mode` defaults to `front`,
-preserving 100% backward compatibility for existing deployments:
+preserving existing deployments with zero configuration changes:
 
-| `auth.mode` | Accepted viewer sources | Typical deployment |
-| --- | --- | --- |
-| `front` (default) | Private-network front header (`Tailscale-User-Login`, `X-Jig-Viewer`, or validated Cloudflare Access JWT) on the front Unix socket or secret-guarded loopback port | Solo developer or small team on a private overlay network |
-| `hub` | Verified `__Host-jig_session` cookie issued by `HumanAuthPort` (GitHub OAuth or OIDC) on the human-auth/feed listener behind TLS | Multi-contributor team without a shared private-network front |
-| `both` | Front headers on the dedicated front socket or verified hub session cookie on the human-auth listener | Teams migrating from a private-network front or combining operator tailnet access with contributor browser single sign-on |
+| `auth.mode` | Active viewer listener(s) | Accepted viewer sources | Typical deployment |
+| --- | --- | --- | --- |
+| `front` (default) | `"feed"` only (Unix socket or loopback + `x-jig-front-secret`) | Private-network front header (`Tailscale-User-Login`, `X-Jig-Viewer`, or validated Cloudflare Access JWT) | Solo developer or small team on a private overlay network |
+| `hub` | `"auth"` only (loopback behind TLS reverse proxy or Cloudflare edge) | Verified `__Host-jig_session` cookie issued by `HumanAuthPort` (GitHub OAuth or OIDC) | Multi-contributor team without a shared private-network front |
+| `both` | Both `"feed"` (front socket) and `"auth"` (loopback behind TLS proxy) kept structurally separate | Front headers on `"feed"` only; verified `__Host-jig_session` cookie on `"auth"` only | Teams migrating from a private-network front or combining operator tailnet access with contributor browser single sign-on |
 
 Strict header-trust isolation holds in every mode:
 
-- The front listener (Unix socket or loopback with `x-jig-front-secret`) is the
-  only path that reads front identity headers.
-- The human-auth listener unconditionally strips and ignores
-  `Tailscale-User-Login`, `X-Jig-Viewer`, and `Tailscale-App-Capabilities` on
-  every inbound request, authenticating strictly from `__Host-jig_session`.
-- Both paths normalize into the same `AuthenticatedViewer` object (`viewer`,
+- The `"feed"` listener is the only listener that reads front identity headers.
+- The `"auth"` listener never reads `Tailscale-User-Login`, `X-Jig-Viewer`, or
+  `Tailscale-App-Capabilities`; identity comes strictly from
+  `__Host-jig_session`.
+- Both listeners normalize into one `AuthenticatedViewer` object (`viewer`,
   `repositories`, `fleetScope`, `grantRevision`, `grantExpiresAt`) before
   calling any `/feed` handler.
+- On startup, `syncViewerGrants` (`plugin/hub/storage/feed.ts`) scopes its diff
+  and deletion strictly to rows with `source = 'settings'`, so dynamic
+  `github-oauth` and `oidc` grant rows persist across hub restarts, and
+  `feedRoute` reads live grants from storage rather than an immutable startup
+  snapshot.
 
 ### IdP-verified host self-enrollment
 
 **Invariant.** A contributor with verified write access to a repository can
 enroll their own workstation without waiting on a hub administrator, while
 preserving every cryptographic guarantee of manual enrollment: pinned hub
-identity, host-key-sealed credentials, narrow `HostScope`, 90-day rotation,
-instant revocation, and full auditability.
+identity, host-key-sealed credentials, narrow `HostScope`, collision-proof host
+ownership, 90-day rotation, instant revocation, and full auditability.
 
 Manual enrollment (`jig hub approve <code>`) remains available and is the only
 mode enabled by default (`enrollment.self_enroll.enabled: false`). When a team
@@ -320,57 +418,81 @@ sequenceDiagram
 
   L->>H: POST /v1/join (machineId, user, publicKey, requested HostScope)
   H-->>L: code, pollToken, hub fingerprint, verificationUrl, expiresAt
-  Note over L: Contributor opens verificationUrl in browser
-  L->>H: GET /auth/enroll?code=XXXX-XXXX
-  H->>I: Redirect (PKCE + state + nonce)
-  I-->>H: Callback with verified identity + repo permissions
-  H-->>L: Confirmation screen (host, user, address, fingerprint, verified scope)
-  L->>H: POST /auth/enroll/approve (CSRF token + confirmed fingerprint)
-  Note over H: Verify write access on each repo, check per-viewer cap, sign JoinGrant, audit in hub_enrollment_audit
+  Note over L: Laptop prints code, host publicKey fingerprint and hub fingerprint
+  L->>H: GET /auth/enroll (contributor opens verificationUrl)
+  H->>I: Redirect (PKCE + state + optional OIDC nonce)
+  I-->>H: Callback with verified immutable viewer ID
+  H-->>L: Confirmation screen (enter 8-char code; inspect host, user, address, host publicKey fingerprint, verified scope)
+  L->>H: POST /auth/enroll/approve (CSRF token + typed code + confirmed host publicKey fingerprint)
+  Note over H: Fresh live write-access check, atomic cap check, sign JoinGrant with ownerViewer + ownerEligible=false
   L->>H: POST /v1/join-status (pollToken)
   H-->>L: Signed JoinGrant
   L->>H: POST /v1/join-redeem (JoinGrant + publicKey)
-  H-->>L: Sealed host & watch credentials (owner_viewer set, owner_eligible=false)
+  H-->>L: Sealed host & watch credentials (host ID bound to ownerViewer, conflict-checked, audited)
   Note over L: Verify hub Ed25519 signature against pinned fingerprint, save credentials
 ```
 
 - **Reuses `plugin/hub/core/host-enrollment.ts` directly.** `startJoin`,
-  `pollJoin`, and `useJoin` keep the exact 8-character `JOIN_CODE`, 10-minute
-  expiry (`JOIN_MS`), 5-failure lockout, per-address rate limit (`admitJoin`),
+  `pollJoin`, and `useJoin` keep the 8-character `JOIN_CODE`, 10-minute expiry
+  (`JOIN_MS`), 5-failure lockout, per-address admission limit (`admitJoin`),
   ephemeral public-key credential sealing (`sealCredentials`), and pinned
   Ed25519 hub fingerprint verification.
-- **Verification and scope narrowing.** On confirmation, the hub checks:
-  1. `enrollment.self_enroll.enabled` is `true` and the viewer is permitted by
-     any allowlist (`enrollment.self_enroll.allowed_viewers` or IdP group).
-  2. Every requested repository is served by the hub and present in the
-     contributor's verified `writeRepositories` (for GitHub OAuth, verified
-     live against the forge; for OIDC, verified against `group_grants` and
-     optional forge write check). Any unverified repository is refused fail-closed
-     (the confirmation page shows which repositories are eligible so the
-     contributor can explicitly approve the narrowed scope or cancel; the hub
-     never silently widens a scope).
-  3. Requested tracker queues (`HostScope.queues`) are checked against the
-     hub's served queues and any configured `queue_grants` mapping for that
-     viewer's repositories or groups.
-  4. The contributor's active (non-revoked) enrolled host count is below
-     `enrollment.self_enroll.max_hosts_per_viewer` (default `3`), and total
-     active hub enrollments are below `enrollment.max_hosts` (default `60`).
-  5. The contributor confirms the exact hub fingerprint shown on their terminal
-     so a phishing or man-in-the-middle redirect cannot trick a browser into
-     approving an attacker's host.
-- **Ownership and audit trail.** Redeeming a self-enrolled grant writes
-  `owner_viewer = <normalized viewer>`, `enrollment_mode = "self"`, and
-  `owner_eligible = 0` onto `hub_enrollments`, and records
-  `event: "host-self-enrolled"` in `hub_enrollment_audit` with `actor` set to
-  the authenticated viewer (`github:alice` or `oidc:<sub-hash>`), the calling
-  address, requested vs. approved `HostScope`, and hub fingerprint.
-- **Revocation and lifecycle unchanged.** Credentials still expire after 90
-  days (`CREDENTIAL_MS`) with automatic 14-day rotation (`ROTATE_MS`). An
-  administrator can revoke one host (`jig hub revoke <host>`) or every host
-  owned by a departing contributor (`jig hub revoke --owner <viewer>`). A
-  contributor can also revoke their own enrolled hosts from the authenticated
-  `/auth/hosts` page or via `jig hub leave` on the laptop; every revocation is
-  audited in `hub_enrollment_audit`.
+- **Defeating device-code phishing.** Because the hub's public fingerprint is
+  known to every contributor, confirming the hub fingerprint alone would not
+  stop an attacker from starting `POST /v1/join` and tricking a victim into
+  clicking a pre-filled approval link. Therefore:
+  1. `jig hub join` prints both the 8-character join code (formatted with an
+     optional display hyphen, normalized by stripping hyphens and spaces on
+     input against `JOIN_CODE`) and the short fingerprint of the joining host's
+     own ephemeral `publicKey`.
+  2. `/auth/enroll` never auto-approves or pre-confirms from a query parameter:
+     the contributor must type the 8-character join code on the authenticated
+     page, inspect the displayed host `name`, `user`, calling `address`, host
+     `publicKey` fingerprint, hub fingerprint, and requested scope, and submit
+     explicit confirmation with a valid CSRF token.
+- **Schema and grant propagation (`hub_joins` and `JoinGrant`).** Extend
+  `hub_joins` (`plugin/hub/storage/schema.ts`) and the signed `JoinGrant`
+  payload (`plugin/hub/core/host-enrollment.ts`) with `ownerViewer`,
+  `enrollmentMode` (`"manual" | "self"`), and `ownerEligible` (`boolean`), so
+  `useJoin` and `redeemJoin` atomically write all three fields onto
+  `hub_enrollments` and record the authenticated viewer as `actor` in
+  `hub_enrollment_audit`.
+- **Collision-proof host identity (preventing host hijack).** Self-enrolled
+  hosts derive their 32-hex-character `host` ID from
+  `sha256(JSON.stringify([ownerViewer, machineId, user])).slice(0, 32)` instead
+  of `[machineId, user]` alone, so two contributors can never collide on a
+  shared hostname or container machine ID. In addition, `redeemJoin` guards its
+  upsert atomically: if a `hub_enrollments` row already exists for `host` with
+  a different `owner_viewer`, `owner_eligible = 1`, or
+  `enrollment_mode = "manual"`, redemption fails closed with `409 host-conflict`
+  and overwrites nothing.
+- **Fresh verification and atomic cap checks.** On `POST /auth/enroll/approve`,
+  the hub:
+  1. checks `enrollment.self_enroll.enabled === true` and any viewer allowlist;
+  2. runs a **fresh live write-permission check** immediately before signing
+     `JoinGrant` (never relying on cached `session.verified_at`), verifying
+     that every requested repository is served by the hub and present in the
+     contributor's verified `writeRepositories` (unverified repositories are
+     refused fail-closed; the confirmation screen lists eligible repositories
+     so the contributor can approve a narrowed scope or cancel);
+  3. checks requested tracker queues (`HostScope.queues`) against served queues
+     and configured queue grants;
+  4. enforces `enrollment.self_enroll.max_hosts_per_viewer` (default `3`) and
+     `enrollment.max_hosts` (default `60`) atomically inside `approveJoin`
+     (counting active non-revoked enrollments plus unconsumed non-expired
+     approved joins) and re-verifies both caps atomically inside `redeemJoin`,
+     eliminating concurrent-approval time-of-check-to-time-of-use races.
+- **Lifecycle, leave, and revocation.** Credentials still expire after 90 days
+  (`CREDENTIAL_MS`) with automatic 14-day rotation (`ROTATE_MS`). Add
+  `POST /v1/leave` (authenticated with the host credential) so `jig hub leave`
+  makes a best-effort call to revoke the host on the hub, free its
+  `max_hosts_per_viewer` slot immediately, and record `host-left` in
+  `hub_enrollment_audit` before deleting local credentials (falling back to
+  local removal if the hub is unreachable). Administrators can revoke one host
+  (`jig hub revoke <host>`) or every host owned by a departing contributor
+  (`jig hub revoke --owner <viewer>`), and contributors can revoke their own
+  hosts from `/auth/hosts`; every revocation is audited in
+  `hub_enrollment_audit`.
 
 ### Contributor-only dispatcher mode (`owner: false`, `serve[]`-only)
 
@@ -380,7 +502,8 @@ projection, tracker board writes, steward passes, reflection findings,
 reconciliation) belong exclusively to dedicated owner-eligible hosts holding a
 hub [owner lease](../GLOSSARY.md#owner-lease). Contributor workstations run in
 contributor-only mode (`owner: false`, `serve[]`-only), serving only their own
-assigned work and never competing for or destabilizing owner leases.
+assigned work and never competing for, destabilizing, or deadlocking repository
+owner leases.
 
 #### Fleet topology
 
@@ -394,35 +517,48 @@ assigned work and never competing for or destabilizing owner leases.
 - **Ergonomic `mode: contributor` machine-file setting.** Alongside existing
   per-repository `repositories[].owner: false`, `~/.jig/dispatch.yaml` gains an
   optional top-level `mode: full | contributor` (default `full`):
-  - Sets the default of every `repositories[].owner` to `false` (and refuses
-    any repository entry that sets `owner: true` under `mode: contributor`).
+  - Defaults every `repositories[].owner` to `false` and refuses any repository
+    entry that sets `owner: true` or `owner_release_proof` under
+    `mode: contributor`.
   - Requires a non-empty `serve[]` list so a contributor laptop never
     accidentally dispatches unassigned or team-wide factory queues.
   - Refuses owner-only stages (`steward`, `notify`) at config validation time
-    so misconfiguration fails fast at `jig dispatch check` rather than silently
-    skipping work.
+    so misconfiguration fails fast at `jig dispatch check`.
   - Emits `ownerClaims.repositories[]` with `{ local: false, running: false }`
-    on every `hello` and skips owner-lease renewal on `/v1/renew`.
-- **Hub-side `owner_eligible` fence.** Self-enrolled hosts receive
-  `owner_eligible: false` in `hub_enrollments` (an admin may explicitly promote
-  or demote a host with `jig hub set-owner-eligible <host> true|false`, audited
-  in `hub_enrollment_audit`). Even if a contributor runs `mode: full` and
-  leaves `owner: true` in `~/.jig/dispatch.yaml`, the hub refuses to grant an
-  `owner_leases` row to any host with `owner_eligible = 0`, marks that
-  repository entry in `hello.ownerLeases` with `eligible: false`, and the
-  dispatcher suspends all owner duties for that repository and raises a local
-  host need instructing the contributor to set `mode: contributor` or
-  `owner: false`.
+    on every `hello` and skips `ownerRepositories` on `/v1/renew`.
+- **End-to-end hub-side `owner_eligible` enforcement.** Self-enrolled hosts
+  receive `owner_eligible = 0` in `hub_enrollments` (an admin may explicitly
+  promote or demote a host via `jig hub set-owner-eligible <host> true|false`,
+  audited in `hub_enrollment_audit`). `owner_eligible = 1` is enforced at every
+  owner-lease boundary:
+  1. **`hello` (`owner-routes.ts`) and `/v1/renew` (`claim-routes.ts`):** the
+     hub refuses to grant or renew an `owner_leases` row for any host with
+     `owner_eligible = 0`, marking that repository entry in `hello.ownerLeases`
+     with `eligible: false`; the dispatcher suspends all owner duties for that
+     repository and raises a local host need instructing the contributor to set
+     `mode: contributor` or `owner: false`.
+  2. **Offline release (`jig hub release-owner --to <host>`):**
+     `readOwnerRecipient` (`plugin/hub/storage/enrollment.ts`) refuses any host
+     with `owner_eligible = 0`, preventing an `owner_release_proof` from being
+     minted for a contributor workstation.
+  3. **Undo convergence (`sealOwnerUndo` in `plugin/hub/storage/owner-undos.ts`):**
+     owner-release undo challenges and required acknowledgements apply strictly
+     to `owner_eligible = 1` hosts (plus any explicit `designatedHost` recorded
+     on the active disable), so 48 sleeping or vacationing contributor laptops
+     never deadlock `jig hub release-owner --undo`.
+  4. **Safe demotion (`jig hub set-owner-eligible <host> false`):** refuses
+     while the host currently holds a live `owner_leases` row or is the active
+     `designatedHost` of an un-undone release, requiring an explicit owner
+     release/drain first.
 - **Clean sleep/wake lifecycle.** When a contributor closes their laptop lid:
   - No repository owner lease is affected, so notices, labels, steward passes,
-    `epic-accept` and Reactive Remediation continue uninterrupted on the
-    headless owner hosts.
+    `epic-accept`, and Reactive Remediation continue uninterrupted on headless
+    owner hosts.
   - Any in-flight drive or pickup hub claim held by the laptop lapses after the
-    standard 5-minute lease + 60-second drain margin (6 minutes), and its
-    unfinished work stays visible on the dashboard without paging the team as a
-    production owner outage (`silent-host` notices distinguish `owner_eligible`
-    fleet hosts from contributor laptops: a sleeping laptop shows stale on its
-    owner's dashboard without firing team-wide silent-host alerts).
+    standard 5-minute lease + 60-second drain margin (6 minutes).
+  - The `silent-host` scheduled job distinguishes `owner_eligible = 1` fleet
+    hosts from contributor workstations: a sleeping contributor laptop appears
+    stale on its owner's dashboard without firing team-wide silent-host alerts.
 - **ADR-0028 preserved.** `serve[]` stays strictly host-local identity and
   authorization (`name`, `forge`, `tracker`, optional `chat.slack`, optional
   `profile`), and `$JIG_HOME/person.yaml` (routine, time zone, quiet hours) and
@@ -436,16 +572,16 @@ every repository their grant covers, and sees `fleet` and `machine` operational
 details (accounts, walls, capacity gauges, tick receipts, workspace paths) only
 for hosts they own — unless they hold an explicit fleet-operator grant. No
 contributor ever sees another contributor's private host capacity, accounts,
-receipts or local file paths.
+receipts, staleness telemetry, or local file paths.
 
 #### Extended storage and grant model
 
 1. **`hub_enrollments` additions** (`plugin/hub/storage/schema.ts`, directory
    partition):
-   - `owner_viewer: text("owner_viewer")` (nullable normalized viewer ID, e.g.
-     `github:alice` or `oidc:sub:...`; set automatically on self-enrollment, or
-     assigned by an admin via `jig hub set-owner <host> <viewer>` for
-     manually-approved workstations; `null` for shared headless fleet hosts).
+   - `owner_viewer: text("owner_viewer")` (nullable immutable viewer ID, for
+     example `github:12345` or `oidc:<digest>`; set automatically on
+     self-enrollment or assigned by an admin via `jig hub set-owner <host>
+     <viewer>`; `null` for shared headless fleet hosts).
    - `owner_eligible: integer("owner_eligible").notNull().default(1)` (`1` for
      admin-approved hosts, `0` for self-enrolled contributor hosts).
    - `enrollment_mode: text("enrollment_mode").notNull().default("manual")`
@@ -462,11 +598,10 @@ receipts or local file paths.
        every host whose enrolled scope is fully covered by the viewer's
        repository grant (preserving
        [dispatch-dashboard.md](dispatch-dashboard.md#a-front-on-a-private-network)'s
-       existing `{fleet: true}` operator rule), plus `machine` facts for
-       unowned fleet hosts (`owner_viewer === null`) and the operator's own
-       hosts. Even a `fleet_scope: "all"` operator does not receive `machine`
-       local paths from another contributor's personal workstation unless
-       explicitly configured.
+       `{fleet: true}` operator rule), plus `machine` facts for unowned fleet
+       hosts (`owner_viewer === null`) and the operator's own hosts. Static
+       settings grants (`parseFeedGrants` in `plugin/hub/process/settings.ts`)
+       also parse optional `fleet: true` into `fleet_scope = "all"`.
    - `grant_revision: integer("grant_revision").notNull().default(1)` —
      monotonically increasing directory-partition sequence persisted across
      restarts ([grant revision](../GLOSSARY.md#grant-revision)).
@@ -476,81 +611,103 @@ receipts or local file paths.
 #### Three-tier visibility matrix enforced in one place
 
 Every `/feed` operation (`hello`, `snapshot`, `changes`, `log.rows`,
-`receipt.get`, `thread.get`) filters records in one central policy helper inside
-`plugin/hub/core/feed-grants.ts` and `plugin/hub/core/feed-routes.ts` before
+`receipt.get`, `thread.get`) passes through one shared visibility filter in
+`plugin/hub/core/feed-grants.ts`, `feed-fold.ts`, and `feed-routes.ts` before
 serializing any response:
 
 | Visibility class | Facts covered | `fleetScope: "none"` | `fleetScope: "owned"` (contributor) | `fleetScope: "all"` (fleet operator) |
 | --- | --- | --- | --- | --- |
-| `public` | Shared repo work: open PRs, queue items, needs, ready-to-merge lanes, drive ledgers, pickup progress, `thread.get` public entries, repo-scoped hub health | Allowed for granted repos | Allowed for granted repos | Allowed for granted repos |
-| `fleet` | Host capacity and operations: account names, slot/wall status, occupancy, load gauges, tick receipts (`receipt.get`), `log.rows` account metadata, per-host stale-report details | Withheld | Allowed only for hosts where `host.ownerViewer === grant.viewer` (scoped to granted repos) | Allowed for any host whose full enrolled repo scope is covered by the grant |
-| `machine` | Host-local paths and handles: local checkout paths, worktree paths, workspace IDs, terminal attach handles | Withheld | Allowed only for hosts where `host.ownerViewer === grant.viewer` | Allowed for unowned fleet hosts (`ownerViewer === null`) and operator's own hosts; withheld for peers' personal hosts |
+| `public` | Shared repo work: open PRs, queue items, public repo needs, ready-to-merge lanes, drive ledgers, pickup progress, `thread.get` public entries, repo-scoped hub health | Allowed for granted repos | Allowed for granted repos | Allowed for granted repos |
+| `fleet` | Host capacity and operations: account names, slot/wall status, occupancy, load gauges, tick receipts (`receipt.get` and `receipt` report rows), `log.rows` and `thread.get` account metadata, host-local operational needs (`account-sign-in`, `account-credential-command`, `low-quota`, `state-storage`), per-host staleness (`health.feeds` `host:*` entries, `lastReportAt`) | Withheld | Allowed only for hosts where `host.ownerViewer === grant.viewer` (scoped to granted repos) | Allowed for any host whose full enrolled repo scope is covered by the grant |
+| `machine` | Host-local paths and handles: local checkout paths, worktree paths, `line.needs[].workspace`/`workspaces`/`notified.workspace`, session workspace IDs, terminal attach handles | Withheld | Allowed only for hosts where `host.ownerViewer === grant.viewer` | Allowed for unowned fleet hosts (`ownerViewer === null`) and operator's own hosts; withheld for peers' personal hosts |
 
-#### Explicit visibility stamping and Relay dashboard alignment
+#### Field-level scrubbing and Relay dashboard alignment
 
-- **Explicit stamping in `feed-fold.ts`.** Today `envelopesFromProjection` and
-  `changeEnvelopeForRow` in `plugin/hub/core/feed-fold.ts` and
-  `plugin/hub/core/feed-routes.ts` tag every envelope as `visibility: "public"`.
-  This design explicitly separates `public`, `fleet`, and `machine` fields:
-  - `receipt.get` requires `fleet` visibility on the target host (returns `404
-    no-receipt` for non-owned hosts to avoid confirming existence).
-  - `FeedHostInfo` in `hello` and `snapshot` includes `ownership: "mine" |
-    "fleet" | "peer"` (never leaking another contributor's `owner_viewer`
-    identity string) and strips `fleet`/`machine` capacity, account, and path
-    fields from hosts where the viewer lacks `fleet`/`machine` visibility.
-  - `log.rows` strips `account` (a `fleet` field) from outcome rows belonging
-    to hosts where the viewer lacks `fleet` visibility while keeping public
-    repository/target/stage/outcome history.
+Every `/feed` payload applies field-level visibility scrubbing so no secondary
+endpoint can bypass `receipt.get` or leak peer host details:
+
+- **`changes` (`feed-routes.ts`):** withholds `kind === "receipt"` rows
+  completely when the viewer lacks `fleet` visibility on that host, and scrubs
+  `fleet`/`machine` fields from `line`, `launch`, and `outcome` envelopes
+  before emitting them with explicit `visibility` (`"public" | "fleet" |
+  "machine"`).
+- **`snapshot` and `changes` `projections` (`feed-fold.ts`):** scrubs
+  `launches[].account`, `line.sessions` account and workspace fields,
+  `line.needs[].workspace`/`workspaces`/`notified.workspace`, and host-local
+  operational `NeedCause` rows whenever the viewer lacks `fleet` or `machine`
+  visibility on that host.
+- **`thread.get` (`feed-fold.ts`):** clears `author` on `launch` and `outcome`
+  entries (which carry `obj.account`) whenever the viewer lacks `fleet`
+  visibility on the reporting host.
+- **`health.feeds` and `FeedHostInfo` (`feed-wire.ts`, `feed-routes.ts`):**
+  withholds `host:<peer>` entries from `filterHealthForGrant` and omits
+  `lastReportAt` / per-host staleness on `FeedHostInfo` for hosts where the
+  viewer lacks `fleet` visibility; `FeedHostInfo` exposes coarse
+  `ownership: "mine" | "fleet" | "peer"` and never reveals another
+  contributor's `owner_viewer` ID.
+- **`receipt.get`:** requires `fleet` visibility on the target host and returns
+  `404 no-receipt` for non-owned hosts to avoid confirming existence.
 - **Direct fit with Relay's Work and Health views
   ([Relay prototype](prototypes/relay-dashboard/README.md)).**
-  - **Work view** shows the unified priority queue across granted repositories
-    (all `public` work from owner hosts and peers alike), while the host filter
-    lets a contributor isolate their own workstation (`mine`) or shared owner
-    hosts (`fleet`) cleanly.
+  - **Work view** merges shared `public` items across granted repositories with
+    the contributor's own workstation status; the host filter lets a
+    contributor isolate their own workstation (`mine`) or shared owner hosts
+    (`fleet`).
   - **Health view** renders hub health for granted repositories alongside
-    capacity, occupancy, account walls and stale-host coverage strictly for the
-    hosts where the viewer holds `fleet` visibility — showing an engineer their
-    own laptop's slot occupancy and walls without leaking teammates' machines,
-    and showing a platform operator the full fleet's capacity.
-- **Grant revisions and scope invalidation.** Every `/feed` answer carries
-  `grantRevision` and `grantExpiresAt`. When a viewer's repository grant narrows
-  (for example, on permission re-verification or admin revocation) or an owned
-  host is revoked, the hub advances `grantRevision` and emits a
-  `scope-invalidation` event (`changes` response) naming the removed
-  repositories or hosts. Open dashboards drop those rows immediately without
-  marking any underlying work occurrence settled
-  ([scope invalidation](../GLOSSARY.md#scope-invalidation)).
+    capacity, occupancy, account walls and stale-host coverage strictly for
+    hosts where the viewer holds `fleet` visibility — honoring Relay's handoff
+    contract (*"Respect owner visibility for machine and fleet resources"*).
+- **Stateful cursor grant revisions and scope invalidation.** Extend
+  `FeedCursorData` (`plugin/hub/core/feed-wire.ts`) with `grantRevision` and a
+  digest of the viewer's granted repositories and owned hosts. Every `/feed`
+  response returns the active `grantRevision` and `grantExpiresAt`. When a
+  stateless `changes` call presents a cursor from an older `grantRevision` (due
+  to permission narrowing, admin revocation, or host ownership change), the hub
+  detects the mismatch and responds with `reset: true` and an explicit
+  `scopeInvalidation` list naming removed repositories or hosts so open
+  dashboards drop unauthorized rows immediately without marking underlying work
+  occurrences settled ([scope invalidation](../GLOSSARY.md#scope-invalidation)).
 
 ### Security and operational boundaries
 
 #### Explicit listener isolation
 
-The hub keeps its three listeners strictly separated so a bug or exposure in
-one surface never reaches another:
+The hub keeps its listeners strictly separated so a bug or exposure in one
+surface never reaches another:
 
 | Listener | Paths | Binding and edge front | Authentication | Never serves |
 | --- | --- | --- | --- | --- |
 | **Webhook listener** (`webhooks.listen`) | `/webhooks/<source>` (404 everywhere else) | Loopback or private address behind the public outbound webhook tunnel (Cloudflare Tunnel / Tailscale Funnel) | Source HMAC signature verification before body parse; 25 MiB cap; per-source rate limit | `/auth/`, `/feed`, dashboard pages, `/v1/` |
 | **Host protocol listener** (`host.listen`) | `/v1/*` | Loopback, private network, or a dedicated TLS reverse proxy (separate hostname/ingress from the webhook tunnel) | Host / watch bearer credential (plus rate-limited `/v1/join` for device-grant start); responses signed with hub Ed25519 key | Human session cookies, `/auth/`, `/feed`, `/webhooks/` |
-| **Feed & human-auth listener** (`feed` / `auth`) | `/feed`, `/auth/*`, `/health` (and dashboard upstream) | When `auth.mode: front`: Unix socket (`0660`/`0710`) or loopback + `x-jig-front-secret`. When `auth.mode: hub \| both`: loopback behind a TLS 1.2+ reverse proxy (or Cloudflare Workers TLS) with `Strict-Transport-Security` | Trusted front header (front socket only) or `__Host-jig_session` cookie (human-auth listener only; front headers stripped) | `/webhooks/`, `/v1/` |
+| **Front feed listener** (`feed`, active in `front` and `both`) | `/feed`, `/health` | Unix socket (`0660`/`0710`) or loopback + `x-jig-front-secret` | Trusted front header (`Tailscale-User-Login`, `X-Jig-Viewer`, or validated Cloudflare Access JWT) | `/webhooks/`, `/v1/`, `/auth/` |
+| **Human-auth listener** (`auth`, active in `hub` and `both`) | `/auth/*`, `/feed`, `/health` (and dashboard upstream) | Loopback behind a TLS 1.2+ reverse proxy (or Cloudflare Workers TLS) with `Strict-Transport-Security` | `__Host-jig_session` cookie only; front identity headers ignored | `/webhooks/`, `/v1/` |
 
 - **TLS and reverse-proxy expectations.** Cookie-based human sign-in requires
-  [TLS](../GLOSSARY.md#tls) (Transport Layer Security) end-to-end from the
-  browser to the reverse proxy or platform edge (`https://` public origin in
-  `auth.public_url`). The hub itself stays a plain HTTP loopback listener on
-  the process adapter so TLS certificates stay with the team's reverse proxy
-  (Caddy, nginx, Envoy, corporate load balancer, or Cloudflare edge).
-  `jig hub serve` refuses to start with `auth.mode: hub` or `both` if
-  `auth.public_url` is not `https://` (except an explicit loopback-only test
-  flag in test fixtures).
+  TLS end-to-end from the browser to the reverse proxy or platform edge
+  (`https://` public origin in `auth.public_url`). The process adapter keeps
+  its `"auth"` listener on plain HTTP loopback so TLS certificates stay with
+  the team's reverse proxy (Caddy, nginx, Envoy, corporate load balancer, or
+  Cloudflare edge). `jig hub serve` refuses to start with `auth.mode: hub` or
+  `both` if `auth.public_url` is not `https://` (except an explicit
+  loopback-only test flag in test fixtures).
+- **Reverse-proxy client address extraction for `/v1/join`.** When `/v1/` sits
+  behind a dedicated TLS reverse proxy, every joining laptop's direct network
+  peer would otherwise appear as `127.0.0.1` and collide on `admitJoin`'s
+  10-joins/hour per-address cap. Add an explicit opt-in
+  `host.trusted_proxy_header` setting (honored only when the direct network
+  peer is loopback, reading the rightmost untrusted client address from
+  `X-Forwarded-For` or a proxy-asserted header such as `CF-Connecting-IP`),
+  paired with a hub-wide join admission cap so onboarding scales smoothly to 50
+  engineers without opening a denial-of-service vector.
 - **Automated isolation checks in `jig doctor hub`.** `jig doctor hub` verifies:
-  1. `webhooks.listen`, `host.listen`, and the feed/auth listener bind distinct
+  1. `webhooks.listen`, `host.listen`, `feed`, and `auth` bind distinct
      ports/sockets;
-  2. the configured `auth.public_url` uses `https://` and does not share the
-     webhook tunnel's path prefix;
-  3. OAuth/OIDC client secret files have mode `0600` owned by the hub user;
+  2. `auth.public_url` uses `https://` and does not share the webhook tunnel's
+     path prefix;
+  3. `auth.secret_file` and OAuth/OIDC client secret files have mode `0600`
+     owned by the hub user;
   4. sending a forged `X-Jig-Viewer` or `Tailscale-User-Login` header to the
-     human-auth listener is refused with `401`.
+     `"auth"` listener is refused with `401`.
 
 #### Compromised-laptop blast radius
 
@@ -560,16 +717,22 @@ reach or disrupt across the rest of the organization:
 
 - **Zero hub-minted forge or tracker tokens.** Compromising a laptop never
   yields the hub's GitHub App private key, Linear application token, webhook
-  secrets, Ed25519 identity key, or any other contributor's credentials.
+  secrets, Ed25519 identity key, hub auth secret, or any other contributor's
+  credentials.
 - **Strict `HostScope` confinement.** The laptop's host and watch credentials
   can `read`, subscribe to `changes`, `report`, and `claim` only inside the
   repositories verified at enrollment. Any target outside `HostScope` returns
   `403 outside-scope`.
 - **No repository owner-lease takeover.** Because self-enrolled laptops carry
-  `owner_eligible: false`, a compromised laptop cannot acquire `owner_leases`,
-  cannot forge shared notices, cannot project dispatch labels, cannot trigger
-  steward or `epic-accept` passes, and cannot pollute Reactive Remediation's
-  canonical-issue reconciler.
+  `owner_eligible = 0`, a compromised laptop cannot acquire or renew
+  `owner_leases`, cannot receive an `owner_release_proof`, cannot deadlock
+  `release-owner --undo`, cannot forge shared notices, cannot project dispatch
+  labels, cannot trigger steward or `epic-accept` passes, and cannot pollute
+  Reactive Remediation's canonical-issue reconciler.
+- **Collision-proof host isolation.** Because self-enrolled host IDs include
+  `owner_viewer` and `redeemJoin` refuses conflicting owners or manual hosts, a
+  compromised contributor account cannot overwrite a headless owner host's or
+  teammate's enrollment.
 - **Per-host resource and quota bounds.** Existing hub limits stay enforced per
   host credential: at most 30 host read-throughs/minute + 10 watch
   read-throughs/minute (`world_rates`), at most 32 held `changes` calls
@@ -580,60 +743,65 @@ reach or disrupt across the rest of the organization:
   `hub_reports` is rendered as plain text on dashboards (never HTML/markup) and
   fenced as quoted data in `jig ask`; the hub never executes anything from a
   host report.
-- **Instant containment.** Running `jig hub revoke <host>` (or
-  `jig hub revoke --owner <viewer>` / `jig hub revoke-viewer <viewer> --with-hosts`)
-  immediately rejects all future `/v1/` calls from the laptop, revokes the
-  contributor's browser sessions, lets its active hub claims lapse after the
-  60-second drain margin, emits `scope-invalidation` to dashboards, and preserves
-  the full enrollment and revocation timeline in `hub_enrollment_audit`. Rotating
-  the contributor's own personal forge/tracker tokens stays an organizational
-  incident step outside the hub.
+- **Instant containment.** Running `jig hub revoke <host>` or
+  `jig hub revoke-viewer <viewer> --with-hosts` immediately rejects all future
+  `/v1/` calls from the laptop, revokes the contributor's browser sessions,
+  lets its active hub claims lapse after the 60-second drain margin, triggers
+  `scopeInvalidation` on dashboards, and preserves the full timeline in
+  `hub_enrollment_audit`. Rotating the contributor's own personal forge/tracker
+  tokens stays an organizational incident step outside the hub.
 
 #### Simultaneous fallback throttling (20–50 laptops losing hub connectivity)
 
-When a hub restarts, undergoes maintenance, or becomes unreachable over a
-corporate network outage, 20 to 50 enrolled laptops can detect failure within
-their 2-second ordinary call deadline at nearly the same moment. Without
-fleet-aware throttling, simultaneous fallback could exhaust shared upstream
+When a hub restarts, undergoes maintenance, or becomes unreachable during a
+network outage, 20 to 50 enrolled laptops can detect failure within their
+2-second ordinary call deadline at nearly the same moment. Without fleet-aware
+throttling, simultaneous fallback would starve always-on owner hosts on shared
 quotas (especially Linear's hourly complexity budget or GitHub organization
 secondary rate limits) and stampede the hub on recovery.
 
 Two complementary controls prevent thundering herds in both directions:
 
-1. **Full-jitter exponential reconnect backoff (protects the hub on recovery).**
-   Replace the fixed 0–60s reconnect jitter with full-jitter exponential backoff
-   across consecutive unreachable checks:
-   - Base delay `15s`, factor `2`, cap `300s`: on consecutive failure `k`, wait
-     uniformly at random in `[0, min(300s, 15s * 2^(k-1))]`.
-   - Honor any hub `Retry-After` or `hello` admission backoff response when a
-     restarting hub sheds initial load during its 6-minute claim quarantine.
-   - Spreads 50 returning laptops across several minutes rather than slamming
-     `/v1/hello` and `/v1/report` backfill in one second.
-2. **Divided fallback rate budget + contributor fallback tiering (protects
-   upstream APIs during outage).**
-   - **Shared-budget division (`budget-counts-v1`).** Every enrolled host
-     already caches the hub's service host counts in
-     `hub-budgets-<fingerprint>.json` ([plugin/hub/README.md](../plugin/hub/README.md))
-     and divides its fallback dispatcher and probe shares by `N` (for 50 hosts,
-     each host spends at most `1/50` of a shared tracker or organization
-     allowance).
-   - **Contributor-only outage austerity.** While the hub is unreachable, a host
-     running in contributor mode (`owner: false`) enforces two extra bounds:
+1. **Full-jitter exponential reconnect backoff and signed load shedding
+   (protects the hub on recovery).**
+   - Replace the fixed 0–60s reconnect jitter with full-jitter exponential
+     backoff across consecutive unreachable checks: base delay `15s`, factor
+     `2`, cap `300s` — on consecutive failure `k`, wait uniformly at random in
+     `[0, min(300s, 15s * 2^(k-1))]`.
+   - When a restarting hub's admission queue is saturated, `/v1/hello` may
+     answer with a signed `503 hello-busy` JSON body carrying `error.retryMs`
+     (covered by the hub's Ed25519 signature over `[nonce, status, body]`,
+     matching `plugin/hub/core/routes.ts` — hosts never honor unauthenticated
+     HTTP `Retry-After` headers on `/v1/`).
+   - Spreads 50 returning laptops smoothly across several minutes rather than
+     slamming `/v1/hello` and `/v1/report` backfill simultaneously.
+2. **Tiered fallback budgets and contributor outage austerity (protects owner
+   hosts and upstream APIs during outage).**
+   - **Separated budget counts (`budget-counts-v2`).** Extend
+     `plugin/hub/core/budget-counts.ts` and
+     `plugin/shared/outbound/fallback-share.ts` with additive
+     `ownerEligibleHosts` and `contributorHosts` counts alongside legacy
+     `hosts` in `hello.budgets`:
+     - On shared-credential or organization-wide tracker budgets (Linear
+       team/workspace quotas), reserve at least 50% of the fallback allowance
+       for `ownerEligibleHosts` (divided among them) and divide the remaining
+       share across `contributorHosts`, preventing 48 contributor laptops from
+       starving 2 headless owner hosts down to 2% of quota.
+     - On per-user forge credentials (where each contributor laptop uses its
+       own personal GitHub user token with its own primary hourly limit),
+       contributors apply jittered stagger and active-work-only austerity
+       (below) to stay under GitHub organization secondary abuse limits without
+       artificially dividing their personal primary limit by 50.
+   - **Contributor-only outage austerity.** While the hub is unreachable, a
+     host running in contributor mode (`owner: false`) enforces two extra
+     bounds:
      - **Fallback probe floor with full jitter:** background change probes back
        off to at least a 5-minute floor (`fallback.contributor_probe_floor`,
-       default `5m`) with full random jitter, preventing 50 laptops from polling
-       every minute.
+       default `5m`) with full random jitter.
      - **Active-work-only fallback reads:** ticks during hub outage query only
-       repositories where the laptop currently holds an active drive, pickup or
-       `serve[]`-assigned open work rather than scanning every enrolled
+       repositories where the laptop currently holds an active drive, pickup,
+       or `serve[]`-assigned open work rather than sweeping every enrolled
        repository's full open-PR and merge inventory.
-   - **Personal vs. shared credential awareness.** On GitHub, each contributor
-     laptop typically authenticates with its own user token (separate primary
-     hourly limit per user), yet concurrent bursts across 50 laptops against one
-     organization can still trigger secondary abuse limits; jittered stagger and
-     active-work-only fallback prevent concurrent spikes even when primary
-     quotas are per-user. On shared credentials or org-wide tracker budgets
-     (Linear team/workspace quotas), the `1/N` ceiling stays strictly enforced.
    - **Observable fallback state.** Each host records fallback entry time,
      suppressed probe count, and applied divisor on its local tick receipt and
      backfills those telemetry counts once the hub recovers.
@@ -651,91 +819,112 @@ coverage test:
   permission re-verifications (and revocations/narrowings), CSRF refusals, and
   JWKS refresh latency.
 - **Self-enrollment telemetry:** self-enroll confirmations, refusals by reason
-  (`no-write-permission`, `host-cap-reached`, `fingerprint-mismatch`,
-  `disabled`), and host revocations by owner.
+  (`no-write-permission`, `host-cap-reached`, `code-mismatch`, `host-conflict`,
+  `disabled`), `/v1/leave` calls, and host revocations by owner.
 - **Feed visibility and contributor telemetry:** `/feed` requests by `fleetScope`
-  (`none`, `owned`, `all`), `scope-invalidation` emissions, `owner-ineligible`
-  refusals in `hello`, and host-reported fallback-throttled probe counts.
+  (`none`, `owned`, `all`), `scopeInvalidation` emissions, `owner-ineligible`
+  refusals in `hello` and `/v1/renew`, `hello-busy` load-shedding counts, and
+  host-reported fallback-throttled probe counts.
 - **Telemetry safety:** planted-secret tests prove OAuth codes, OAuth access
-  tokens, OIDC ID tokens, session cookies, CSRF tokens, and PKCE verifiers
-  never reach logs, metrics, spans, or error reasons.
+  tokens, OIDC ID tokens, session cookies, CSRF tokens, HKDF subkeys, and PKCE
+  verifiers never reach logs, metrics, spans, error reasons, or enrollment
+  backups.
 
 ## Build order
 
 Each wave is one cohesive, shippable pull request with its own tests and
-acceptance bar. Start implementation only after the
-[fresh-context design review](README.md#review-before-building) completes and
-Hub Wave 2's owner leases (`owner-leases-v1`) are in place for Wave 4.
+acceptance bar.
 
-1. **Wave 1 — Portable `HumanAuthPort`, session storage, and GitHub OAuth
-   provider.**
-   Add `HumanAuthPort` in `plugin/hub/core/human-auth.ts`, `hub_auth_flows` and
-   `hub_human_sessions` in `plugin/hub/storage/schema.ts` (registered in
-   `plugin/shared/records/registry-hub.ts` with `drizzle-kit` migrations),
-   `/auth/{login,callback,logout,logout-all,me}` routes with `__Host-` session
-   cookies and CSRF/PKCE/nonce checks, the GitHub OAuth provider with live
-   repository write-permission verification through `OutboundPort` and
-   immediate token disposal, `jig hub revoke-viewer`, and `auth.mode: front |
-   hub | both` listener/header isolation plus `jig doctor hub` checks.
+1. **Wave 1 — Portable `HumanAuthPort`, `"auth"` listener, session storage, and
+   GitHub OAuth provider.**
+   Add `HumanAuthPort` in `plugin/hub/core/human-auth.ts`, extend `ServingPort`
+   (`"auth"` listener, `HubRequest` cookies/origin/CSRF fields, `HubResponse`
+   `setCookies`) and `OutboundPort` (`idpRequest`), add `hub_auth_flows`,
+   `hub_human_sessions`, and `hub_viewer_grants.source` in
+   `plugin/hub/storage/schema.ts` (registered in
+   `plugin/shared/records/registry-hub.ts`, keeping sessions out of
+   `backup.ts`), scope `syncViewerGrants` to `source = 'settings'`, switch
+   `feedRoute` to storage- and session-backed `public` grant resolution, implement
+   `/auth/{login,callback,logout,logout-all,me}` with HKDF-derived keys,
+   `__Host-` cookies, atomic flow consumption, session rotation, and CSRF/PKCE
+   checks, ship the GitHub OAuth provider verifying immutable `github:<id>` and
+   live repository permissions via the hub's GitHub App (`Metadata: read`), add
+   `jig hub revoke-viewer`, and add `auth.mode: front | hub | both` listener
+   isolation checks in `jig doctor hub`.
    - *Acceptance:* `scripts/check-portability.ts` and `scripts/check-records-registry.ts`
-     pass; negative tests reject invalid state, PKCE mismatch, wrong origin,
-     missing CSRF token, and spoofed front headers on the human-auth listener;
-     planted-secret fixtures prove zero tokens or session secrets appear in
-     storage or telemetry; existing `auth.mode: front` deployments pass without
-     configuration changes.
+     pass; negative tests reject invalid state, PKCE mismatch, wrong or `null`
+     `Origin`, missing CSRF token, open `return_to` redirects, session
+     fixation, concurrent callback replay, and spoofed front headers on
+     `"auth"`; planted-secret fixtures prove zero tokens or secrets appear in
+     storage, backups, or telemetry; a hub running `auth.mode: hub` serves
+     `/feed` across restarts and `auth.mode: front` passes unchanged.
 2. **Wave 2 — Host-owner-scoped `/feed` visibility and grant revisions.**
    Add `owner_viewer`, `owner_eligible`, and `enrollment_mode` to
-   `hub_enrollments`, add `fleet_scope` (`none | owned | all`), persisted
-   `grant_revision`, and `source` to `hub_viewer_grants`, enforce three-tier
-   `public`/`fleet`/`machine` filtering across all `/feed` operations (`hello`,
-   `snapshot`, `changes`, `log.rows`, `receipt.get`, `thread.get`) in
-   `plugin/hub/core/feed-grants.ts`, `feed-fold.ts`, and `feed-routes.ts`, emit
-   `scope-invalidation` events on grant narrowing or host revocation, and add
+   `hub_enrollments`, add `fleet_scope` (`none | owned | all`) and persisted
+   `grant_revision` to `hub_viewer_grants` (extending `parseFeedGrants` for
+   static `fleet: true`), implement field-level `public`/`fleet`/`machine`
+   scrubbing across every `/feed` operation (`hello`, `snapshot`, `changes`,
+   `log.rows`, `receipt.get`, `thread.get`, `projections`, and `health.feeds`),
+   encode `grantRevision` and scope digest in `FeedCursorData` to emit
+   `scopeInvalidation` on grant narrowing or host revocation, and add
    `jig hub set-owner`.
    - *Acceptance:* contract tests across every `/feed` operation prove a
      contributor (`fleetScope: "owned"`) sees shared `public` work plus their
      own enrolled host's `fleet`/`machine` facts and zero `fleet`/`machine`
-     facts from any peer's host; `receipt.get` returns `404` for non-owned
-     hosts; grant narrowing bumps `grantRevision` and emits `scope-invalidation`
-     without marking work settled; Relay Work and Health snapshot folds render
-     scoped views accurately.
-3. **Wave 3 — IdP-verified host self-enrollment.**
-   Add `/auth/enroll` confirmation flow bridging `HumanAuthPort` into
-   `plugin/hub/core/host-enrollment.ts`, live write-permission validation
-   against requested `HostScope`, per-viewer and hub-wide host caps,
-   `owner_eligible: false` and `owner_viewer` stamping on redemption,
-   `hub_enrollment_audit` entries naming the authenticated viewer,
-   `jig hub join` browser-open/device flow, `/auth/hosts` self-revocation, and
-   `jig hub revoke --owner <viewer>`.
+     facts from any peer's host (including `changes` receipts, `projections`
+     accounts/workspaces, `thread.get` accounts, and `health.feeds` staleness);
+     `receipt.get` returns `404` for non-owned hosts; grant narrowing bumps
+     `grantRevision` and emits `scopeInvalidation` without marking work
+     settled; Relay Work and Health snapshot folds render scoped views cleanly.
+3. **Wave 3 — IdP-verified host self-enrollment and `POST /v1/leave`.**
+   Extend `hub_joins` and signed `JoinGrant` with `ownerViewer`,
+   `enrollmentMode`, and `ownerEligible`, derive self-enrolled host IDs from
+   `[ownerViewer, machineId, user]` with atomic `409 host-conflict` protection
+   in `redeemJoin`, implement `/auth/enroll` with typed-code and host
+   `publicKey`-fingerprint confirmation, fresh live write-permission check, and
+   atomic per-viewer/hub host-cap enforcement in both `approveJoin` and
+   `redeemJoin`, add `host.trusted_proxy_header` for proxied `/v1/join` rate
+   limiting, add `POST /v1/leave` for `jig hub leave`, `/auth/hosts`
+   self-revocation, and `jig hub revoke --owner <viewer>`.
    - *Acceptance:* a contributor enrolls a workstation end-to-end without
-     running `jig hub approve`; pinned Ed25519 fingerprint verification holds;
-     unverified repositories and over-cap enrollments fail closed; revoking the
-     host or owner immediately stops `/v1/` access and records the audit trail.
+     `jig hub approve`; pinned Ed25519 fingerprint verification holds;
+     device-code phishing links without typed code/key confirmation fail;
+     host-ID collision against a manual or peer host fails with `409
+     host-conflict`; concurrent joins cannot bypass `max_hosts_per_viewer`;
+     `jig hub leave` and `jig hub revoke --owner` free slots and audit cleanly.
 4. **Wave 4 — Contributor-only dispatcher mode and simultaneous fallback
    throttling.**
+   Prerequisites: Hub Wave 2's `owner-leases-v1` and `silent-host` scheduled
+   job ([control-plane.md § Second wave](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice)).
    Add `mode: contributor` validation in `~/.jig/dispatch.yaml` (defaulting
-   `owner: false`, requiring non-empty `serve[]`, refusing owner-only stages),
-   enforce `owner_eligible` in `plugin/hub/core/owner-routes.ts` and `hello`
-   (refusing owner leases to non-eligible hosts with a surfaced local need),
-   distinguish `owner_eligible` hosts from contributor laptops in `silent-host`
-   alerts, and implement full-jitter exponential hub reconnect backoff plus
-   contributor outage austerity (5-minute jittered probe floor and
-   active-work-only fallback reads under `budget-counts-v1`).
+   `owner: false`, refusing `owner: true`, `owner_release_proof`, and
+   owner-only stages, requiring non-empty `serve[]`), enforce `owner_eligible =
+   1` across `hello`, `/v1/renew`, `readOwnerRecipient` (`release-owner --to`),
+   `sealOwnerUndo` (excluding sleeping contributor hosts from undo acks), and
+   `jig hub set-owner-eligible`, distinguish contributor laptops in
+   `silent-host`, add signed `503 hello-busy` + `error.retryMs` load shedding,
+   implement full-jitter exponential reconnect backoff, and ship
+   `budget-counts-v2` tiered fallback budgets plus contributor outage austerity.
    - *Acceptance:* a 50-host simulation (2 headless owner hosts + 48
      contributor laptops joining, sleeping, waking, and losing hub connectivity
-     simultaneously) verifies zero owner-lease thrashing, zero duplicate
-     notices or Reactive Remediation reconciler runs, bounded upstream fallback
-     spend within divided budgets, and spread-out hub reconnect recovery.
+     simultaneously) verifies zero owner-lease thrashing, non-deadlocking
+     `release-owner --undo` while 48 laptops sleep, refusal of `release-owner
+     --to` on contributor hosts, zero duplicate notices or Reactive Remediation
+     reconciler runs, protected owner-host fallback share on shared quotas, and
+     spread-out hub reconnect recovery.
 5. **Wave 5 — OIDC provider for enterprise identity providers.**
-   Add portable OIDC discovery, JWKS caching and Web Crypto JWT signature
-   verification in `plugin/hub/core/human-auth-oidc.ts` via `OutboundPort`,
-   fail-closed `auth.oidc.group_grants` mapping, optional forge write-permission
-   pairing for self-enrollment, and `jig doctor hub` OIDC verification.
+   Add portable OIDC discovery, JWKS caching, and Web Crypto JWT signature
+   verification in `plugin/hub/core/human-auth-oidc.ts` via
+   `OutboundPort.idpRequest` (HTTPS only, non-private addresses, no redirects),
+   fail-closed `auth.oidc.group_grants` mapping, optional
+   `auth.oidc.forge_login_claim` verified against the hub's GitHub App for
+   self-enrollment, and `jig doctor hub` OIDC verification.
    - *Acceptance:* tested against mock Okta, Microsoft Entra ID, and Google
      Workspace discovery and JWKS key-rotation fixtures; wrong issuer, wrong
      audience, expired token, nonce mismatch, `alg: none`, unverified email,
-     and unmapped groups all fail closed; `scripts/check-portability.ts` passes
-     on both the process adapter and the portable core suite.
+     private-address endpoints, HTTP redirects, and unmapped groups all fail
+     closed; `scripts/check-portability.ts` passes on both the process adapter
+     and the portable core suite.
 
 ## Left out
 
@@ -756,6 +945,10 @@ Hub Wave 2's owner leases (`owner-leases-v1`) are in place for Wave 4.
   [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)), and
   the chat bridge stays the hub's one named write exception
   ([ADR-0022](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md)).
+- **Interactive OIDC-to-GitHub account linking.** Wave 5 pairs OIDC viewers
+  with GitHub write checks through `auth.oidc.forge_login_claim`; a separate
+  account-linking table and OAuth handshake waits until a team's IdP cannot
+  emit a verified forge-login claim.
 - **[SAML](../GLOSSARY.md#saml) 2.0 and [SCIM](../GLOSSARY.md#scim) directory
   provisioning.** OIDC covers modern enterprise IdPs with portable Web Crypto
   verification; SAML and SCIM wait for an explicit team need and reopen
@@ -765,3 +958,9 @@ Hub Wave 2's owner leases (`owner-leases-v1`) are in place for Wave 4.
 - **Multi-tenant hubs across unrelated organizations.** One hub continues to
   serve one person or one organization, per
   [control-plane.md](control-plane.md#what-the-hub-is).
+
+## Review
+
+On 2026-12-15 an independent fresh-context reviewer subagent examined the
+design, ADR-0016 v1.10 amendment, and build order at commit
+`a0e718e5289ba4193403a16af799cda03b4146a4`.

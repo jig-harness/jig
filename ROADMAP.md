@@ -329,11 +329,12 @@ both its local process and serverless runtimes.
 Contributors enroll their own workstations after signing in, without waiting on
 an administrator. The hub verifies repository write access, limits each host's
 scope to those repositories, pins the hub's identity and records every
-enrollment in its audit trail. Each workstation runs in
-[contributor-only dispatcher](GLOSSARY.md#contributor-only-dispatcher) mode for
-that engineer's own work alone. Always-on owner hosts hold repository
-[owner leases](GLOSSARY.md#owner-lease) for shared notices, labels, reviews and
-reactive remediation, so sleeping laptops never interrupt them. On the
+enrollment in its audit trail. Each workstation dispatches only its engineer's own work, running as a
+[contributor-only dispatcher](GLOSSARY.md#contributor-only-dispatcher).
+Always-on owner hosts hold the renewable grants for shared notices, labels,
+reviews and reactive remediation, the repository's
+[owner leases](GLOSSARY.md#owner-lease), so sleeping laptops never interrupt
+them. On the
 dashboard, each contributor sees shared repository work beside their own
 workstation's capacity and health, never a teammate's private machine. Hosts
 keep their own credentials, webhooks stay isolated on their own listener, and

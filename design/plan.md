@@ -985,40 +985,53 @@ untouched; new hub SQLite tables registered in
 `$JIG_HOME/person.yaml` or personal routines synced to the hub). What it will
 build, one pull request per wave:
 
-- **Wave 1 — Portable `HumanAuthPort`, session storage, and GitHub OAuth
-  provider:** add `HumanAuthPort` in `plugin/hub/core/human-auth.ts` (zero
-  `bun:`/`node:` imports, held by `scripts/check-portability.ts`), `hub_auth_flows`
-  and `hub_human_sessions` in the directory partition, `__Host-` session cookies
-  with PKCE/state/nonce/CSRF protection, logout and `jig hub revoke-viewer`,
-  GitHub OAuth verifying live repository write permissions via `OutboundPort`
-  and discarding upstream tokens immediately, coexistence with private-network
-  fronts (`auth.mode: front | hub | both`), and listener-isolation checks in
-  `jig doctor hub`.
+- **Wave 1 — Portable `HumanAuthPort`, `"auth"` listener, session storage, and
+  GitHub OAuth provider:** add `HumanAuthPort` in `plugin/hub/core/human-auth.ts`
+  (zero `bun:`/`node:` imports, held by `scripts/check-portability.ts`), extend
+  `ServingPort` (4th `"auth"` listener, cookies, CSRF headers, `setCookies`)
+  and `OutboundPort` (`idpRequest`), add `hub_auth_flows`, `hub_human_sessions`,
+  and `hub_viewer_grants.source` (keeping sessions out of `backup.ts`, scoping
+  `syncViewerGrants` to `source = 'settings'`, and serving storage- and session-backed
+  `public` `/feed` grants), implement `__Host-` session cookies with
+  HKDF-derived keys, atomic flow consumption, session rotation, PKCE/state/CSRF
+  checks, logout and `jig hub revoke-viewer`, ship GitHub OAuth verifying
+  immutable `github:<numeric-id>` and live repository permissions via the hub's
+  GitHub App (`Metadata: read`), and add `auth.mode: front | hub | both`
+  listener-isolation checks in `jig doctor hub`.
 - **Wave 2 — Host-owner-scoped `/feed` visibility and grant revisions:** add
   `owner_viewer`, `owner_eligible`, and `enrollment_mode` on `hub_enrollments`,
   extend `hub_viewer_grants` with tri-state `fleet_scope` (`none | owned | all`)
-  and persisted `grant_revision`, enforce `public`/`fleet`/`machine` filtering
-  in one place across every `/feed` operation (`hello`, `snapshot`, `changes`,
-  `log.rows`, `receipt.get`, `thread.get`) for Relay's Work and Health views,
-  and emit `scope-invalidation` events on grant narrowing or host revocation.
-- **Wave 3 — IdP-verified host self-enrollment:** add `/auth/enroll` browser
-  confirmation bridging `HumanAuthPort` into `plugin/hub/core/host-enrollment.ts`,
-  live write-permission validation against requested `HostScope`, per-viewer
-  host caps, `owner_eligible: false` default, `hub_enrollment_audit` recording,
-  and `jig hub revoke --owner <viewer>`.
+  and persisted `grant_revision`, enforce field-level `public`/`fleet`/`machine`
+  scrubbing across every `/feed` operation (`hello`, `snapshot`, `changes`,
+  `log.rows`, `receipt.get`, `thread.get`, `projections`, `health.feeds`) for
+  Relay's Work and Health views, and encode `grantRevision` in `FeedCursorData`
+  to emit `scopeInvalidation` on grant narrowing or host revocation.
+- **Wave 3 — IdP-verified host self-enrollment and `POST /v1/leave`:** extend
+  `hub_joins` and `JoinGrant` with `ownerViewer`, `enrollmentMode`, and
+  `ownerEligible`, bind self-enrolled host IDs to `ownerViewer` with atomic `409
+  host-conflict` guards in `redeemJoin`, implement `/auth/enroll` with typed
+  join-code and host `publicKey`-fingerprint confirmation, fresh live
+  write-permission checks, atomic per-viewer and hub host caps in both
+  `approveJoin` and `redeemJoin`, `host.trusted_proxy_header` for proxied
+  `/v1/join`, `POST /v1/leave` for `jig hub leave`, `/auth/hosts`
+  self-revocation, and `jig hub revoke --owner <viewer>`.
 - **Wave 4 — Contributor-only dispatcher mode and simultaneous fallback
-  throttling:** add `mode: contributor` machine-file shorthand (defaulting
-  `owner: false`, requiring `serve[]`, refusing owner-only stages), enforce
-  `owner_eligible` in `hello` and `owner-routes.ts` so laptops never acquire or
-  thrash repository owner leases held by headless owner hosts, distinguish
-  contributor laptops from fleet hosts in `silent-host`, and add full-jitter
-  exponential hub reconnect backoff plus contributor outage austerity (5-minute
-  jittered probe floor and active-work-only fallback reads under
-  `budget-counts-v1`).
-- **Wave 5 — OIDC provider for enterprise IdPs:** add portable OIDC discovery,
-  JWKS caching, Web Crypto JWT verification in `plugin/hub/core/human-auth-oidc.ts`
-  via `OutboundPort`, fail-closed `auth.oidc.group_grants` mapping, and optional
-  forge write-permission pairing for self-enrollment.
+  throttling:** after Hub Wave 2's `owner-leases-v1` and `silent-host`, add
+  `mode: contributor` machine-file shorthand (defaulting `owner: false`,
+  refusing `owner: true`, `owner_release_proof`, and owner-only stages,
+  requiring `serve[]`), enforce `owner_eligible = 1` across `hello`,
+  `/v1/renew`, `release-owner --to`, `sealOwnerUndo` (excluding sleeping
+  contributor hosts from undo acks), and `set-owner-eligible`, distinguish
+  contributor laptops in `silent-host`, add signed `503 hello-busy` +
+  `error.retryMs` load shedding, full-jitter exponential hub reconnect backoff,
+  and `budget-counts-v2` tiered fallback budgets plus contributor outage
+  austerity.
+- **Wave 5 — OIDC provider for enterprise IdPs:** add portable HTTPS-only OIDC
+  discovery, JWKS caching, Web Crypto JWT verification in
+  `plugin/hub/core/human-auth-oidc.ts` via `OutboundPort.idpRequest` (blocking
+  private addresses and redirects), fail-closed `auth.oidc.group_grants`
+  mapping, and optional `auth.oidc.forge_login_claim` verified against the
+  hub's GitHub App for self-enrollment.
 
 Done when a contributor signs in via GitHub OAuth or OIDC without a
 private-network front (while front-authenticated deployments keep working
