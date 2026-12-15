@@ -20,6 +20,7 @@ import {
   shown,
   workKey,
 } from "./episodes.ts";
+import { subtracted, totalMs } from "./intervals.ts";
 import type { Step } from "./timeline.ts";
 
 export const DAY_MS = 86_400_000;
@@ -49,6 +50,8 @@ export interface CauseRow {
   waits: number;
   /** Their time inside the window. */
   waitMs: number;
+  /** Who or what cleared them: waits that ended inside the window, each whole. */
+  clearedBy: Partial<Record<ClosedBy, number>>;
   /** Waits that ended inside the window, each whole. */
   ended: Spread;
   /** Waits still open at the window's end. */
@@ -93,6 +96,7 @@ export interface QueueMeasures {
   unfinished: number;
   arrivals: number;
   clearances: number;
+  recentArrivals: number;
   recentClearances: number;
   days: number;
   recentDays: number;
@@ -146,26 +150,32 @@ function depthAt(
   return works.size;
 }
 
+/** Depth over the stretches the rows observe in `window`: an unobserved stretch is never counted as empty. */
 function depthFigures(
   episodes: readonly Episode[],
   steps: readonly Step[],
   window: Interval,
   upper: boolean,
+  gaps: readonly Interval[],
 ): DepthFigures {
   let peak = 0;
   let weighted = 0;
+  let total = 0;
   steps.forEach((step, i) => {
     const fromMs = Math.max(step.ms, window.fromMs);
     const toMs = Math.min(steps[i + 1]?.ms ?? window.toMs, window.toMs);
     if (toMs <= fromMs) return;
+    const seen = totalMs(subtracted([{ fromMs, toMs }], gaps));
+    if (seen === 0) return;
     peak = Math.max(peak, step.depth);
-    weighted += step.depth * (toMs - fromMs);
+    weighted += step.depth * seen;
+    total += seen;
   });
   return {
     atStart: depthAt(episodes, window.fromMs, upper),
     atEnd: depthAt(episodes, window.toMs, upper),
     peak,
-    mean: weighted / Math.max(1, window.toMs - window.fromMs),
+    mean: total === 0 ? 0 : weighted / total,
   };
 }
 
@@ -209,6 +219,7 @@ function causeRow(
     source: first.source,
     waits: waits.length,
     waitMs: waits.reduce((sum, e) => sum + overlapMs(e, window), 0),
+    clearedBy: clearedBy(waits.filter((e) => inside(e.closeMs, window))),
     ended: spread(
       waits
         .filter((e) => inside(e.closeMs, window))
@@ -281,8 +292,20 @@ export function queueMeasures(input: MeasureInput): QueueMeasures {
   return {
     queue: input.queue,
     coverage: input.coverage,
-    observed: depthFigures(input.counted, input.steps.observed, window, false),
-    upper: depthFigures(input.counted, input.steps.upper, window, true),
+    observed: depthFigures(
+      input.counted,
+      input.steps.observed,
+      window,
+      false,
+      input.coverage.gaps,
+    ),
+    upper: depthFigures(
+      input.counted,
+      input.steps.upper,
+      window,
+      true,
+      input.coverage.gaps,
+    ),
     oldestAtEnd: oldestAtEnd(counted, window),
     waitMs: counted.reduce((sum, e) => sum + overlapMs(e, window), 0),
     alreadyWaiting: counted.filter(
@@ -291,6 +314,9 @@ export function queueMeasures(input: MeasureInput): QueueMeasures {
     unfinished: counted.filter((e) => openAt(e, window.toMs)).length,
     arrivals: counted.filter((e) => inside(e.openMs, window)).length,
     clearances: closed.length,
+    recentArrivals: counted.filter(
+      (e) => inside(e.openMs, window) && e.openMs >= recentFrom,
+    ).length,
     recentClearances: closed.filter((e) => (e.closeMs as number) >= recentFrom)
       .length,
     days: (window.toMs - window.fromMs) / DAY_MS,

@@ -9,8 +9,10 @@
  * tick that observed it, except a park's, which carries its receipt's time.
  * Ended rows are timed when a run ended, whoever noticed, so they say
  * nothing about the tick running. A failure notice marks a repository's
- * reads failing until the next row about that repository, and the tick's
- * or the host's until the next need row, which only a written line produces.
+ * reads failing until the next of the tick's own rows about that repository
+ * that shows a read working (not another failure notice, a defect or the
+ * heartbeat row written whatever the turn read), and the tick's or the
+ * host's until the next need row, which only a written line produces.
  */
 import type { Interval } from "./episodes.ts";
 import {
@@ -87,13 +89,30 @@ function pairGap(
   return null;
 }
 
+/** Event rows a repository's failure notice does not end on: another failure, a defect, or the heartbeat row written whatever the turn read. */
+const NOT_RECOVERED: ReadonlySet<string> = new Set([
+  ...FAILURE_EVENTS,
+  "notices_read",
+  "defect",
+]);
+
+/** Whether `row` shows a repository's reads working again: the tick's own row about it that is no failure, defect or heartbeat. */
+function showsRecovery(row: TimedRow, failure: TimedRow): boolean {
+  return (
+    tickTimed(row) &&
+    row.kind === "event" &&
+    row.repo === failure.repo &&
+    !NOT_RECOVERED.has(row.event)
+  );
+}
+
 /** When the failure `rows[at]` reports stops holding: the next row that shows reads working again. */
 function failureEnd(rows: readonly TimedRow[], at: number): number {
   const failure = rows[at] as TimedRow;
-  const shows =
-    failure.kind === "event" && failure.event === "repository-failing"
-      ? (row: TimedRow) => row.repo === failure.repo
-      : isNeedRow;
+  const repository =
+    failure.kind === "event" && failure.event === "repository-failing";
+  const shows = (row: TimedRow) =>
+    repository ? showsRecovery(row, failure) : isNeedRow(row);
   for (let i = at + 1; i < rows.length; i++) {
     const row = rows[i] as TimedRow;
     if (row.ms > failure.ms && shows(row)) return row.ms;

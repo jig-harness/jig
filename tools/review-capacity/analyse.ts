@@ -100,6 +100,7 @@ interface Prepared {
   episodes: Episode[];
   decisions: Decision[];
   series: Interval;
+  historyKnown: boolean;
   startKnown: boolean;
 }
 
@@ -110,24 +111,26 @@ const inScope = (scope: Scope) => (e: Episode) =>
 /** A repository as rows name it, `owner/name`; rows about the host name none. */
 const isRepository = (repo: string) => repo.includes("/");
 
-function queuesOf(rows: readonly TimedRow[], options: StudyOptions): Queue[] {
-  const named = new Set(rows.map((r) => r.repo).filter(isRepository));
-  const repos = [...(options.repos ?? named)].sort();
+function queuesOf(
+  rows: readonly TimedRow[],
+  facts: readonly ForgeFact[],
+  options: StudyOptions,
+): Queue[] {
+  const named = new Set(
+    [...rows.map((r) => r.repo), ...facts.map((f) => f.repo)].filter(
+      isRepository,
+    ),
+  );
+  const repos = [...(options.repos ?? named)].sort((a, b) =>
+    a.localeCompare(b),
+  );
   if (options.pool)
     return [{ name: "all repositories", repos: new Set(repos) }];
   return repos.map((repo) => ({ name: repo, repos: new Set([repo]) }));
 }
 
-/**
- * Whether the rows reach back before need rows began, so no need already open then can be missing.
- * No row marks a pull request already ready when the rows begin, so the ready queue alone never has a known start.
- */
-function startKnown(
-  rows: readonly TimedRow[],
-  cov: Coverage,
-  scope: Scope,
-): boolean {
-  if (scope === "ready") return false;
+/** Whether the rows reach back before need rows began, so no need already open then can be missing. */
+function needHistoryKnown(rows: readonly TimedRow[], cov: Coverage): boolean {
   const first = rows.find(
     (r) => r.kind === "event" && !r.event.startsWith("park-"),
   );
@@ -136,6 +139,27 @@ function startKnown(
     cov.needHistoryMs !== null &&
     first.ms < cov.needHistoryMs
   );
+}
+
+/** Whether the grown history is whole for the study: need rows matter only when needs count. */
+function historyKnown(
+  rows: readonly TimedRow[],
+  cov: Coverage,
+  scope: Scope,
+): boolean {
+  return scope === "ready" || needHistoryKnown(rows, cov);
+}
+
+/**
+ * Whether waits open before the rows began are bounded: the need history is whole, and the
+ * study counts no ready pull request, since no row marks one already ready when the rows begin.
+ */
+function startKnown(
+  rows: readonly TimedRow[],
+  cov: Coverage,
+  scope: Scope,
+): boolean {
+  return scope === "needs" && needHistoryKnown(rows, cov);
 }
 
 function prepare(input: StudyInput, options: StudyOptions): Prepared {
@@ -149,6 +173,7 @@ function prepare(input: StudyInput, options: StudyOptions): Prepared {
   );
   const ready = readyEpisodes(input.rows, input.facts, options.unseenWaitMs);
   const baselineFrom = options.baselineFromMs ?? options.window.fromMs;
+  const length = options.window.toMs - options.window.fromMs;
   return {
     cov,
     episodes: [...needs, ...ready],
@@ -159,8 +184,10 @@ function prepare(input: StudyInput, options: StudyOptions): Prepared {
         options.window.fromMs,
         baselineFrom,
       ),
-      toMs: options.window.toMs,
+      // A baseline window need not end before the study window does: keep the series over both.
+      toMs: Math.max(options.window.toMs, baselineFrom + length),
     },
+    historyKnown: historyKnown(input.rows, cov, options.scope),
     startKnown: startKnown(input.rows, cov, options.scope),
   };
 }
@@ -273,7 +300,14 @@ function lostRows(now: Totals, base: Totals): ComparisonRow[] {
   ];
 }
 
-function withheld(now: Totals, base: Totals, floor: number): string | null {
+function withheld(
+  now: Totals,
+  base: Totals,
+  floor: number,
+  historyKnown: boolean,
+): string | null {
+  if (!historyKnown)
+    return "the rows do not reach back before need rows began, so a need already open then and never closed may be missing";
   const low = [now, base].find((t) => t.measures.coverage.share < floor);
   if (low !== undefined)
     return `the rows cover ${(low.measures.coverage.share * 100).toFixed(1)}% of a window, below the floor of ${(floor * 100).toFixed(0)}%`;
@@ -283,12 +317,17 @@ function withheld(now: Totals, base: Totals, floor: number): string | null {
 }
 
 /** A window the rows never observed shows unknown figures, never zeros. */
-function compare(now: Totals, base: Totals, floor: number): Comparison {
+function compare(
+  now: Totals,
+  base: Totals,
+  floor: number,
+  historyKnown: boolean,
+): Comparison {
   const seen = (t: Totals, value: number | null) =>
     t.measures.coverage.share > 0 ? value : null;
   return {
     baseline: base.window,
-    withheld: withheld(now, base, floor),
+    withheld: withheld(now, base, floor, historyKnown),
     rows: [
       {
         label: "share of the window observed",
@@ -334,7 +373,7 @@ function figureRows(now: Totals, base: Totals): ComparisonRow[] {
 /** The whole study over `input`. */
 export function analyse(input: StudyInput, options: StudyOptions): Study {
   const prepared = prepare(input, options);
-  const queues = queuesOf(input.rows, options);
+  const queues = queuesOf(input.rows, input.facts, options);
   const all: Queue = {
     name: "all repositories",
     repos: new Set(queues.flatMap((q) => [...q.repos])),
@@ -370,6 +409,7 @@ export function analyse(input: StudyInput, options: StudyOptions): Study {
               options,
             ),
             options.coverageFloor,
+            prepared.historyKnown,
           ),
     replay: summary(options.rule, main),
     sensitivity: options.sweep.map((rule) => summary(rule, replays(rule))),

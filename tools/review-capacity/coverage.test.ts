@@ -8,6 +8,7 @@ import { describe, expect, it } from "bun:test";
 import { coverage, NEED_ROWS_SINCE, windowCoverage } from "./coverage.ts";
 import {
   DAY,
+  ended,
   event,
   HOUR,
   heartbeat,
@@ -99,6 +100,41 @@ describe("coverage", () => {
     ]);
     const app = windowCoverage(cov, day, new Set([REPO]));
     expect(app.gaps.map((g) => g.reason)).toEqual(["ticks failing"]);
+  });
+
+  it("ends a repository's failing reads only at the tick's own row that shows a read working, not another notice, an ended row, a heartbeat or a defect", () => {
+    const other = "example/site";
+    const rows = rowsOf(
+      heartbeat(T0 - HOUR, T0 + DAY + HOUR),
+      event({
+        at: T0 + 2 * HOUR,
+        event: "repository-failing",
+        repo: other,
+      }),
+      event({
+        at: T0 + 3 * HOUR,
+        event: "repository-failing",
+        repo: other,
+      }),
+      ended({
+        launch: T0 + 4 * HOUR,
+        minutes: 10,
+        stage: "pickup",
+        target: "#1",
+        repo: other,
+      }),
+      event({
+        at: T0 + 4 * HOUR + MINUTE,
+        event: "notices_read",
+        repo: other,
+      }),
+      event({ at: T0 + 4 * HOUR + 2 * MINUTE, event: "defect", repo: other }),
+      event({ at: T0 + 5 * HOUR, event: "nudge", repo: other }),
+    );
+    const site = windowCoverage(coverage(rows, options), day, new Set([other]));
+    expect(site.gaps.map((g) => [g.fromMs, g.toMs, g.reason])).toEqual([
+      [T0 + 2 * HOUR, T0 + 5 * HOUR, "repository failing"],
+    ]);
   });
 
   it("calls a window with no rows unknown, never empty", () => {

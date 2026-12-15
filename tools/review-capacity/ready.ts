@@ -19,10 +19,12 @@
  * pull request is still open, it counts in the upper bound only.
  *
  * A merge that ends no wait the rows showed is still a wait nobody saw
- * begin: it is kept as an unseen wait, which began no earlier than the last
- * row about its pull request (or than `unseenWaitMs` before the merge, when
- * the study assumes a limit), so an upper bound on the queue includes it and
- * the observed queue does not.
+ * begin: it is kept as an unseen wait, which began no earlier than the
+ * last moment the rows show its pull request was not ready (a drive's
+ * start, which lost readiness), or than `unseenWaitMs` before the merge
+ * when the study assumes a limit, so an upper bound on the queue includes
+ * it and the observed queue does not. A merge or close the forge reports
+ * for a pull request no row names is an unseen wait too.
  */
 import type { ClosedBy, Episode, LostCause } from "./episodes.ts";
 import { type ForgeFact, launchMs, prNumber, type TimedRow } from "./rows.ts";
@@ -157,9 +159,20 @@ function close(episode: Episode, exit: Exit): Episode {
   };
 }
 
-/** A merge no seen wait led to: it began no earlier than the last row about its pull request, nor than the assumed limit. */
+/** The latest moment before `exit` at which the rows show the pull request not ready: a drive's start. */
+function notReadyAt(work: Work, exit: Exit): number | null {
+  let at: number | null = null;
+  for (const row of work.rows) {
+    if (row.kind !== "ended" || !DRIVES.has(row.stage)) continue;
+    const launch = launchMs(row);
+    if (launch < exit.ms && (at === null || launch > at)) at = launch;
+  }
+  return at;
+}
+
+/** A merge no seen wait led to: it began no earlier than the last proof of non-readiness before it, nor than the assumed limit. */
 function unseen(work: Work, exit: Exit, unseenWaitMs: number | null): Episode {
-  const before = work.rows.filter((row) => row.ms < exit.ms).at(-1)?.ms ?? null;
+  const before = notReadyAt(work, exit);
   const limit = unseenWaitMs === null ? null : exit.ms - unseenWaitMs;
   const earliest =
     before === null ? limit : limit === null ? before : Math.max(before, limit);
@@ -225,11 +238,18 @@ function sweep(
   return state.end(stillOpen);
 }
 
-function workOf(rows: readonly TimedRow[]): Map<string, Work> {
+const prKey = (repo: string, number: number) => `${repo} PR #${number}`;
+
+/** One pull request's rows, and a work entry for each forge fact whose pull request holds none. */
+function workOf(
+  rows: readonly TimedRow[],
+  facts: readonly ForgeFact[],
+): Map<string, Work> {
   const byWork = new Map<string, Work>();
   for (const row of rows) {
-    if (prNumber(row.target) === null) continue;
-    const key = `${row.repo} ${row.target}`;
+    const number = prNumber(row.target);
+    if (number === null) continue;
+    const key = prKey(row.repo, number);
     const work = byWork.get(key) ?? {
       repo: row.repo,
       target: row.target,
@@ -238,18 +258,27 @@ function workOf(rows: readonly TimedRow[]): Map<string, Work> {
     work.rows.push(row);
     byWork.set(key, work);
   }
+  for (const fact of facts) {
+    const key = prKey(fact.repo, fact.number);
+    if (!byWork.has(key))
+      byWork.set(key, {
+        repo: fact.repo,
+        target: `PR #${fact.number}`,
+        rows: [],
+      });
+  }
   return byWork;
 }
 
-/** Every ready pull request in `rows` as a wait, with the merges no seen wait led to. */
+/** Every ready pull request in `rows` (and every forge fact) as a wait, with the merges no seen wait led to. */
 export function readyEpisodes(
   rows: readonly TimedRow[],
   facts: readonly ForgeFact[],
   unseenWaitMs: number | null,
 ): Episode[] {
-  const forge = new Map(facts.map((f) => [`${f.repo} PR #${f.number}`, f]));
+  const forge = new Map(facts.map((f) => [prKey(f.repo, f.number), f]));
   const out: Episode[] = [];
-  for (const [key, work] of workOf(rows)) {
+  for (const [key, work] of workOf(rows, facts)) {
     const fact = forge.get(key);
     const moves = work.rows.flatMap((row) => movesOf(row, fact !== undefined));
     const stillOpen = fact !== undefined && fact.closedMs === null;

@@ -158,6 +158,30 @@ describe("replay", () => {
     );
   });
 
+  it("lifts a hold when a person's release starts, and cuts the hold time at the release", () => {
+    const held = [segment(0, 2, 0), segment(2, 5, 3), segment(5, 10, 0)];
+    const result = replay({
+      rule,
+      observed: held,
+      upper: held,
+      upperBounds: true,
+      decisions: [pickup(2, "#a"), pickup(3, "#b"), drive(3.25)],
+      releases: [{ fromMs: at(2.5), toMs: at(3.5) }],
+      window,
+    });
+    const a = result.judged.find((j) => j.pickup.target === "#a");
+    expect(a).toMatchObject({
+      verdict: "wait",
+      waitLeastMs: 0.5 * HOUR,
+      waitMostMs: 0.5 * HOUR,
+    });
+    expect(result.judged.find((j) => j.pickup.target === "#b")?.verdict).toBe(
+      "released",
+    );
+    expect(result.preservedWhileHeld.drive).toBe(0);
+    expect(summary(rule, [result]).holdMs).toBe(2 * HOUR);
+  });
+
   it("reads a person's releases in any order, overlapping or not", () => {
     const releases = [
       { fromMs: at(7.5), toMs: at(8.5) },

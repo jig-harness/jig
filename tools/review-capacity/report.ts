@@ -6,6 +6,7 @@
 import { isoFromMs } from "../../plugin/shared/time.ts";
 import type { Scope, Study, StudyOptions, Totals } from "./analyse.ts";
 import type { WindowCoverage } from "./coverage.ts";
+import type { ClosedBy } from "./episodes.ts";
 import type { CauseRow, Spread } from "./measures.ts";
 import type { Judged, ReplaySummary } from "./replay.ts";
 import type { Rule } from "./rule.ts";
@@ -19,6 +20,8 @@ export interface ReportSource {
   rows: number;
   unreadable: number;
   repeated: number;
+  /** Forge fact lines read, and how many did not read. */
+  facts: number;
   factsUnreadable: number;
 }
 
@@ -79,11 +82,21 @@ function header(
     "Review capacity study (experimental and read-only)",
     "It shows which new pickups would have waited and why. It changes no dispatch decision, and it does not show time saved.",
     "",
-    `Source    ${what}: ${source.label}; ${count(source.rows)} rows, ${count(source.unreadable)} lines unreadable, ${count(source.repeated)} repeated keys${source.factsUnreadable > 0 ? `, ${count(source.factsUnreadable)} forge fact lines unreadable` : ""}`,
+    `Source    ${what}: ${source.label}; ${count(source.rows)} rows, ${count(source.unreadable)} lines unreadable, ${count(source.repeated)} repeated keys; ${count(source.facts)} forge facts, ${count(source.factsUnreadable)} forge fact lines unreadable`,
     `Window    ${at(options.window.fromMs)} to ${at(options.window.toMs)} (${days.toFixed(1)} days); ${scope}; ${options.pool ? "one queue for every repository" : `one queue per repository (${study.queues.length})`}`,
     `Rule      ${ruleText(options.rule)}`,
   ];
 }
+
+/** The protocol fixed before scoring, kept in the report (`design/review-capacity-study.md`). */
+const PROTOCOL = [
+  "",
+  "Protocol (fixed before scoring)",
+  "  question        would a start limit on new pickups, keyed to the review queue, have held work while the queue was deep and old, and does the queue's depth go with lost readiness and longer waits per merged pull request?",
+  "  decision owner  the maintainer who sets a line's intake; the study informs that decision and makes none",
+  "  acting          arrivals outpace clearances over the window and its last week; the comparison is not withheld and the deeper window's wait and lost readiness per merged pull request are higher; the replay holds more new pickups than it starts, in more than one stretch, with unknown not outnumbering the held, and the nearest sensitivity rows show the same",
+  "  withholding     a window observed below the coverage floor; rows that do not reach back before need rows began (when needs count); a window that merged nothing; queues about as deep; unknown verdicts outnumbering either decisive one",
+];
 
 function gapLines(cov: WindowCoverage): string[] {
   const listed = cov.gaps
@@ -102,6 +115,13 @@ function gapLines(cov: WindowCoverage): string[] {
 function startLine(study: Study, scope: Scope): string {
   if (scope === "ready")
     return "  no row marks a pull request already ready when the rows begin, so no pickup is judged clear on the ready queue alone";
+  const readyMissing =
+    "no row marks a pull request already ready when the rows begin, so a ready wait already open then can be missing: no pickup is judged clear (study the needs alone to judge pickups clear)";
+  if (scope === "review") {
+    if (study.needHistoryMs === null)
+      return `  no row names a release that logs needs, so needs are not observed at all; ${readyMissing}`;
+    return `  need rows begin ${at(study.needHistoryMs)}; ${readyMissing}`;
+  }
   if (study.needHistoryMs === null)
     return "  no row names a release that logs needs, so needs are not observed at all";
   const begins = `need rows begin ${at(study.needHistoryMs)}`;
@@ -133,6 +153,7 @@ function causeLines(rows: readonly CauseRow[]): string[] {
       "act",
       "waits",
       "hours in window",
+      "cleared by",
       "ended",
       "open at end",
       "oldest open",
@@ -144,6 +165,7 @@ function causeLines(rows: readonly CauseRow[]): string[] {
         r.act,
         count(r.waits),
         hours(r.waitMs),
+        clearedText(r.clearedBy),
         spreadText(r.ended),
         count(r.open),
         maybe(r.oldestOpenMs),
@@ -151,13 +173,11 @@ function causeLines(rows: readonly CauseRow[]): string[] {
   );
 }
 
-function clearedText(t: Totals): string {
-  const entries = Object.entries(t.measures.clearedBy).sort(
-    (a, b) => (b[1] ?? 0) - (a[1] ?? 0),
-  );
+function clearedText(by: Partial<Record<ClosedBy, number>>): string {
+  const entries = Object.entries(by).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0));
   return entries.length === 0
     ? "none"
-    : entries.map(([by, n]) => `${by} ${count(n ?? 0)}`).join(", ");
+    : entries.map(([who, n]) => `${who} ${count(n ?? 0)}`).join(", ");
 }
 
 function waitingLines(t: Totals): string[] {
@@ -173,8 +193,8 @@ function waitingLines(t: Totals): string[] {
     `  depth          observed: start ${m.observed.atStart}, end ${m.observed.atEnd}, peak ${m.observed.peak}, mean ${m.observed.mean.toFixed(1)}; upper bound: start ${m.upper.atStart}, end ${m.upper.atEnd}, peak ${m.upper.peak}`,
     `  oldest open    ${oldest === null ? "none" : `${span(oldest.ageMs)} (${oldest.work}, ${oldest.cause})${oldest.mayBeOlder ? "; it may be older" : ""}`}`,
     `  waiting        ${count(m.alreadyWaiting)} already at the start, ${count(m.unfinished)} still at the end, ${hours(m.waitMs)} inside the window`,
-    `  arrived        ${count(m.arrivals)} (${(m.arrivals / m.days).toFixed(1)} a day); cleared ${count(m.clearances)} (${(m.clearances / m.days).toFixed(1)} a day, ${(m.recentClearances / Math.max(m.recentDays, 1 / 24)).toFixed(1)} a day over the last ${m.recentDays.toFixed(1)} days)`,
-    `  cleared by     ${clearedText(t)}`,
+    `  arrived        ${count(m.arrivals)} (${(m.arrivals / m.days).toFixed(1)} a day); cleared ${count(m.clearances)} (${(m.clearances / m.days).toFixed(1)} a day); over the last ${m.recentDays.toFixed(1)} days: arrived ${count(m.recentArrivals)} (${(m.recentArrivals / Math.max(m.recentDays, 1 / 24)).toFixed(1)} a day), cleared ${count(m.recentClearances)} (${(m.recentClearances / Math.max(m.recentDays, 1 / 24)).toFixed(1)} a day)`,
+    `  cleared by     ${clearedText(t.measures.clearedBy)}`,
     `  ended waits    ${spreadText(m.ended)}`,
     ...causeLines(m.byCause),
     `  readiness lost ${lost.length === 0 ? "none" : lost.join("; ")}`,
@@ -249,11 +269,15 @@ function judgedLine(j: Judged): string {
   return `    ${at(j.pickup.ms)} ${j.pickup.repo} ${j.pickup.target}: at least ${hours(j.waitLeastMs ?? 0)}, ${most}`;
 }
 
+function releasedLine(j: Judged): string {
+  return `    ${at(j.pickup.ms)} ${j.pickup.repo} ${j.pickup.target}: released by a person`;
+}
+
 function replayLines(study: Study): string[] {
   const r = study.replay;
-  const held = study.queues
-    .flatMap((q) => q.replay.judged)
-    .filter((j) => j.verdict === "wait");
+  const judged = study.queues.flatMap((q) => q.replay.judged);
+  const held = judged.filter((j) => j.verdict === "wait");
+  const released = judged.filter((j) => j.verdict === "released");
   const preserved = study.queues.map((q) => q.replay.preservedWhileHeld);
   const kinds = Object.keys(
     preserved[0] ?? {},
@@ -268,11 +292,18 @@ function replayLines(study: Study): string[] {
     `  holds: ${plural(r.holds, "stretch", "stretches")}, ${hours(r.holdMs)} in all (added over queues); unknown ${hours(r.unknownMs)}`,
     `  would have waited: at least ${hours(r.waitedLeastMs)} in all, each held pickup until its hold lifts; this is a delay, not time saved`,
     `  never judged, and carried on while it held: ${totals.join(", ")}`,
+    `  the text lists the first ${LISTED} of each list; --json lists every pickup`,
     ...(held.length === 0
       ? []
       : [
           "  first pickups that would have waited:",
           ...held.slice(0, LISTED).map(judgedLine),
+        ]),
+    ...(released.length === 0
+      ? []
+      : [
+          "  first pickups a person released:",
+          ...released.slice(0, LISTED).map(releasedLine),
         ]),
   ];
 }
@@ -335,6 +366,7 @@ export function report(
 ): string {
   return [
     ...header(study, options, source),
+    ...PROTOCOL,
     ...coverageLines(study, options.scope),
     ...(study.total.measures.coverage.status === "unknown"
       ? UNOBSERVED

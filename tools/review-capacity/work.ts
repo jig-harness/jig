@@ -52,6 +52,7 @@ export interface Feedback {
 
 const MERGED: ReadonlySet<ClosedBy> = new Set(["merged", "delegated merge"]);
 const PERSON: ReadonlySet<ClosedBy> = new Set(["person", ...MERGED]);
+const DRIVE_STAGES: ReadonlySet<string> = new Set(["rearm", "takeover"]);
 
 const within = (ms: number | null, window: Interval) =>
   ms !== null && ms >= window.fromMs && ms < window.toMs;
@@ -89,9 +90,14 @@ export function workDone(
       MERGED.has(e.closedBy) &&
       within(e.closeMs, window),
   );
+  // A drive that stopped because the pull request merged leaves an ended row of class `merged`, with no follow-up.
+  const driveMerges = inWindow.filter(
+    (r) =>
+      r.kind === "ended" && DRIVE_STAGES.has(r.stage) && r.class === "merged",
+  );
   const holds = events(inWindow, "hold-ended");
   return {
-    merged: new Set(merges.map(workKey)).size,
+    merged: new Set([...merges, ...driveMerges].map(workKey)).size,
     delegatedMerges: merges.filter((e) => e.closedBy === "delegated merge")
       .length,
     holds: { count: holds.length, ms: lived(holds).reduce((a, b) => a + b, 0) },

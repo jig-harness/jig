@@ -42,7 +42,8 @@ const USAGE = `usage: bun tools/review-capacity/study.ts (--log <file>... | --sc
   --resume-depth <n>       resume at this many or fewer (default 2)
   --sweep-depths <list>    hold depths the sensitivity table tries (default 2,4,8,16)
   --sweep-ages <list>      hold ages in hours it tries (default 0,24)
-  --release <from>/<to>    a stretch in which a person released the hold; repeat
+  --release <from>/<to>    a stretch in which a person released the hold (a held
+                           pickup starts when it begins); repeat
   --gap <minutes>          the longest silence between the tick's rows that is
                            still observed (default 60)
   --reopen <minutes>       a need reopened within this is the same wait (default 30)
@@ -193,6 +194,7 @@ function fromScenario(name: string): Loaded {
       rows: read.rows.length,
       unreadable: read.unreadable,
       repeated: read.repeated,
+      facts: 0,
       factsUnreadable: 0,
     },
     window: built.window,
@@ -218,6 +220,7 @@ function fromFiles(files: string[], forge: string | undefined): Loaded {
       rows: read.rows.length,
       unreadable: read.unreadable,
       repeated: read.repeated,
+      facts: facts.facts.length,
       factsUnreadable: facts.unreadable,
     },
     window: null,

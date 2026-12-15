@@ -74,11 +74,14 @@ describe("readForgeFacts", () => {
       '{"repo":"example/app","number":2,"mergedAt":null,"closedAt":"2026-02-02T02:00:00Z"}',
       '{"repo":"example/app","number":3,"mergedAt":null,"closedAt":null}',
       '{"repo":"example/app","number":"4"}',
+      '{"repo":"example/app","number":5,"mergedAt":"invalid","closedAt":null}',
+      '{"repo":"example/app","number":6,"mergedAt":null,"closedAt":"invalid"}',
+      '{"repo":"example/app","number":7,"mergedAt":"2026-02-02T01:00:00Z"}',
       "not json",
       "",
     ].join("\n");
     const read = readForgeFacts(text);
-    expect(read.unreadable).toBe(2);
+    expect(read.unreadable).toBe(5);
     expect(read.facts).toEqual([
       {
         repo: "example/app",

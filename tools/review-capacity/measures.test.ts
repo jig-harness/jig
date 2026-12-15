@@ -70,6 +70,7 @@ describe("queueMeasures", () => {
     expect(m.unfinished).toBe(1);
     expect(m.waitMs).toBe((4 + 4 + 4) * HOUR);
     expect([m.arrivals, m.clearances]).toEqual([2, 2]);
+    expect(m.recentArrivals).toBe(2);
     expect(m.ended).toMatchObject({
       count: 2,
       medianMs: 4 * HOUR,
@@ -121,10 +122,45 @@ describe("queueMeasures", () => {
       ready(5, { closedBy: "merged", openMs: T0 + 4 * HOUR }),
     ]);
     expect(m.clearedBy).toEqual({ person: 1, "lost readiness": 1, merged: 1 });
+    expect(
+      m.byCause.find((r) => r.cause === "lane unrecorded")?.clearedBy,
+    ).toEqual({ "lost readiness": 1, merged: 1 });
     expect(m.lost).toEqual([
       { cause: "conflict", count: 1, readyMs: 2 * HOUR, redriveMs: HOUR },
     ]);
     expect(m.endsBounded).toBe(1);
+  });
+
+  it("leaves an unobserved stretch out of the mean and peak, never counting it as empty", () => {
+    const counted = [wait("#1", 0, 2), wait("#2", 12, 16)];
+    const series = { fromMs: T0, toMs: T0 + DAY };
+    const m = queueMeasures({
+      queue: REPO,
+      counted,
+      operations: [],
+      steps: {
+        observed: depthSteps(counted, "observed", series),
+        upper: depthSteps(counted, "upper", series),
+      },
+      coverage: {
+        ...full,
+        observedMs: DAY / 2,
+        totalMs: DAY,
+        share: 0.5,
+        status: "partial",
+        gaps: [
+          {
+            fromMs: T0 + 6 * HOUR,
+            toMs: T0 + 18 * HOUR,
+            reason: "no rows",
+            repo: null,
+          },
+        ],
+      },
+      window,
+    });
+    expect(m.observed.mean).toBeCloseTo(2 / 12, 6);
+    expect(m.observed.peak).toBe(1);
   });
 
   it("keeps waits the rows do not show out of the observed figures, and in the upper bound", () => {
@@ -143,6 +179,29 @@ describe("queueMeasures", () => {
     expect(m.upper.atEnd).toBe(1);
     expect(m.unseenMerges).toBe(1);
     expect(m.endsUnseen).toEqual({ count: 1, oldestMs: 19 * HOUR });
+  });
+
+  it("counts arrivals over the window and its last week", () => {
+    const fortnight = { fromMs: T0, toMs: T0 + 14 * DAY };
+    const series = { fromMs: T0, toMs: T0 + 14 * DAY };
+    const counted = [wait("#1", 24, 30), wait("#2", 24 * 10, 24 * 11)];
+    const m = queueMeasures({
+      queue: REPO,
+      counted,
+      operations: [],
+      steps: {
+        observed: depthSteps(counted, "observed", series),
+        upper: depthSteps(counted, "upper", series),
+      },
+      coverage: {
+        ...full,
+        observedMs: 14 * DAY,
+        totalMs: 14 * DAY,
+      },
+      window: fortnight,
+    });
+    expect(m.arrivals).toBe(2);
+    expect(m.recentArrivals).toBe(1);
   });
 
   it("reports operations needs beside the queue, never in it", () => {

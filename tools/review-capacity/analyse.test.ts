@@ -88,16 +88,18 @@ describe("demonstrations", () => {
   });
 
   it("lets an age limit ignore a transient burst that a depth-only rule holds", () => {
-    expect(verdicts(demo("burst")).every((v) => v === "start")).toBe(true);
+    expect(
+      verdicts(demo("burst", { scope: "needs" })).every((v) => v === "start"),
+    ).toBe(true);
     const depthOnly = verdicts(
-      demo("burst", { rule: { ...RULE, holdAgeMs: 0 } }),
+      demo("burst", { scope: "needs", rule: { ...RULE, holdAgeMs: 0 } }),
     );
     expect(depthOnly.filter((v) => v === "wait")).toHaveLength(2);
     expect(depthOnly.filter((v) => v === "unknown")).toHaveLength(0);
   });
 
   it("resumes a recovering queue once it drains, and lets a person's release through first", () => {
-    const study = demo("recovery");
+    const study = demo("recovery", { scope: "needs" });
     const base = scenario("recovery").window.fromMs;
     const at = (hours: number) =>
       study.queues[0]?.replay.judged.find(
@@ -136,7 +138,10 @@ describe("partial logs", () => {
       heartbeat(T0 + 9 * HOUR, T0 + DAY + HOUR),
       pickups,
     );
-    const study = analyse({ rows, facts: [] }, options(window));
+    const study = analyse(
+      { rows, facts: [] },
+      options(window, { scope: "needs" }),
+    );
     expect(verdicts(study)).toEqual(["start", "unknown", "start", "start"]);
     expect(study.total.measures.coverage.status).toBe("partial");
   });
@@ -164,6 +169,23 @@ describe("partial logs", () => {
     );
     expect(study.startKnown).toBe(false);
     expect(verdicts(study).includes("start")).toBe(false);
+  });
+
+  it("judges no pickup clear in the review scope either, since the ready queue is no bound without a row for a pull request already ready", () => {
+    const rows = rowsOf(
+      heartbeat(T0 - 2 * DAY, T0 - DAY, null),
+      heartbeat(T0 - DAY, T0 + DAY + HOUR),
+      pickups,
+    );
+    const study = analyse({ rows, facts: [] }, options(window));
+    expect(study.startKnown).toBe(false);
+    expect(verdicts(study).includes("start")).toBe(false);
+    const needs = analyse(
+      { rows, facts: [] },
+      options(window, { scope: "needs" }),
+    );
+    expect(needs.startKnown).toBe(true);
+    expect(verdicts(needs)).toEqual(["start", "start", "start", "start"]);
   });
 
   it("compares a baseline window of the same length, and withholds a conclusion below the coverage floor", () => {
@@ -215,5 +237,117 @@ describe("partial logs", () => {
         (r) => r.label === "review queue depth, time-weighted mean (observed)",
       ),
     ).toMatchObject({ window: (12 + 1.5) / 24, baseline: null });
+  });
+
+  it("withholds a comparison when the log does not reach back before need rows began", () => {
+    const rows = rowsOf(
+      heartbeat(T0 - DAY, T0 + DAY + HOUR),
+      ...[-1, 0].flatMap((day) => [
+        ended({
+          launch: T0 + day * DAY + HOUR,
+          minutes: 30,
+          stage: "rearm",
+          target: `PR #${day + 10}`,
+        }),
+        ended({
+          launch: T0 + day * DAY + 3 * HOUR,
+          minutes: 10,
+          stage: "followup",
+          target: `PR #${day + 10}`,
+        }),
+      ]),
+    );
+    const compared = analyse(
+      { rows, facts: [] },
+      options(window, { baselineFromMs: T0 - DAY }),
+    ).comparison;
+    expect(compared?.withheld).toContain("reach back");
+    const ready = analyse(
+      { rows, facts: [] },
+      options(window, { baselineFromMs: T0 - DAY, scope: "ready" }),
+    ).comparison;
+    expect(ready?.withheld).toBeNull();
+  });
+
+  it("counts a drive that ended with the pull request merged as completed work", () => {
+    const rows = rowsOf(
+      heartbeat(T0 - 2 * DAY, T0 - DAY, null),
+      heartbeat(T0 - DAY, T0 + DAY + HOUR),
+      ended({
+        launch: T0 + 2 * HOUR,
+        minutes: 30,
+        stage: "rearm",
+        target: "PR #5",
+        class: "merged",
+      }),
+    );
+    const study = analyse(
+      { rows, facts: [] },
+      options(window, { scope: "needs" }),
+    );
+    expect(study.total.work.merged).toBe(1);
+  });
+
+  it("keeps the queue series over a baseline window that ends after the study window", () => {
+    const rows = rowsOf(
+      heartbeat(T0 - 2 * DAY, T0 - DAY, null),
+      heartbeat(T0 - DAY, T0 + 2 * DAY),
+      need("#1", "parked", T0 + 30 * HOUR, T0 + 34 * HOUR),
+      ended({
+        launch: T0 + 2 * HOUR,
+        minutes: 30,
+        stage: "rearm",
+        target: "PR #10",
+      }),
+      ended({
+        launch: T0 + 5 * HOUR,
+        minutes: 10,
+        stage: "followup",
+        target: "PR #10",
+      }),
+      ended({
+        launch: T0 + 14 * HOUR,
+        minutes: 30,
+        stage: "rearm",
+        target: "PR #11",
+      }),
+      ended({
+        launch: T0 + 17 * HOUR,
+        minutes: 10,
+        stage: "followup",
+        target: "PR #11",
+      }),
+    );
+    const compared = analyse(
+      { rows, facts: [] },
+      options(window, { baselineFromMs: T0 + 12 * HOUR }),
+    ).comparison;
+    const row = compared?.rows.find(
+      (r) => r.label === "review queue depth, time-weighted mean (observed)",
+    );
+    expect(row?.baseline).toBeCloseTo((4 + 2.5) / 24, 6);
+  });
+
+  it("counts a forge fact for a pull request no row names in the completed work and the upper queue", () => {
+    const rows = rowsOf(
+      heartbeat(T0 - 2 * DAY, T0 - DAY, null),
+      heartbeat(T0 - DAY, T0 + DAY + HOUR),
+    );
+    const facts = [
+      {
+        repo: "example/other",
+        number: 8,
+        mergedMs: T0 + 2 * HOUR,
+        closedMs: T0 + 2 * HOUR,
+      },
+    ];
+    const study = analyse({ rows, facts }, options(window));
+    expect(study.queues.map((q) => q.measures.queue)).toEqual([
+      "example/app",
+      "example/other",
+    ]);
+    expect(study.total.work.merged).toBe(1);
+    expect(study.total.measures.unseenMerges).toBe(1);
+    expect(study.total.measures.upper.atStart).toBe(1);
   });
 });

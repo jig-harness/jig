@@ -156,7 +156,7 @@ describe("readyEpisodes", () => {
     expect(wait?.endUnseen).toBe(true);
   });
 
-  it("keeps a merge no wait led to as unseen, begun no earlier than the last row about it or the assumed limit", () => {
+  it("keeps a merge no wait led to as unseen, begun no earlier than a drive's start that lost readiness or the assumed limit", () => {
     const parkedClose = event({
       at: T0 + HOUR,
       event: "need-closed",
@@ -172,8 +172,15 @@ describe("readyEpisodes", () => {
       unseen: true,
       openMs: T0 + 4 * HOUR,
       closeMs: T0 + 4 * HOUR,
-      earliestOpenMs: T0 + HOUR,
+      earliestOpenMs: null,
     });
+    const lost = drive(T0 + HOUR, undefined, "stalled");
+    const [bounded] = readyEpisodes(
+      rowsOf(lost, followup(T0 + 4 * HOUR)),
+      [],
+      null,
+    );
+    expect(bounded?.earliestOpenMs).toBe(T0 + HOUR);
     const [alone] = readyEpisodes(rowsOf(followup(T0 + 4 * HOUR)), [], null);
     expect(alone?.earliestOpenMs).toBeNull();
     const [limited] = readyEpisodes(
@@ -182,5 +189,26 @@ describe("readyEpisodes", () => {
       2 * HOUR,
     );
     expect(limited?.earliestOpenMs).toBe(T0 + 2 * HOUR);
+  });
+
+  it("keeps a forge fact for a pull request no row names as an unseen wait", () => {
+    const merged = {
+      repo: "example/app",
+      number: 8,
+      mergedMs: T0 + 2 * HOUR,
+      closedMs: T0 + 2 * HOUR,
+    };
+    const waits = readyEpisodes(
+      rowsOf(drive(T0), followup(T0 + 3 * HOUR)),
+      [merged],
+      null,
+    );
+    expect(waits).toContainEqual(
+      expect.objectContaining({
+        target: "PR #8",
+        unseen: true,
+        closeMs: T0 + 2 * HOUR,
+      }),
+    );
   });
 });

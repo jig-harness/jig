@@ -55,7 +55,7 @@ judges no pickup clear. Any usage error prints the full option list.
 | `--scope review\|needs\|ready` | `review` | Count needs and ready pull requests, or one of the two |
 | `--hold-depth`, `--hold-age`, `--resume-depth` | 4, 24 hours, 2 | The rule replayed |
 | `--sweep-depths`, `--sweep-ages` | 2,4,8,16 and 0,24 | The sensitivity table's rules |
-| `--release <from>/<to>` | none | A stretch in which a person released the hold; repeat it |
+| `--release <from>/<to>` | none | A stretch in which a person released the hold (a held pickup starts when it begins); repeat it |
 | `--gap <minutes>` | 60 | The longest silence between the tick's rows still counted as observed |
 | `--reopen <minutes>` | 30 | A need that reopens within this is the same wait |
 | `--coverage-floor <share>` | 0.9 | Below this share observed, the comparison is withheld |
@@ -77,18 +77,23 @@ gh pr list --repo owner/name --state all --limit 1000 --json number,mergedAt,clo
   | jq -c --arg repo owner/name '.[] | {repo: $repo, number, mergedAt, closedAt}' > forge.jsonl
 ```
 
-A fact then times each merge or close exactly, and a pull request the forge
-lists as open affirms that its ready wait is still waiting.
+A fact then times each merge or close exactly, a merge or close for a pull
+request no row names counts as an unseen wait in the upper bound, and a pull
+request the forge lists as open affirms that its ready wait is still waiting.
+The report counts the facts it read and the fact lines that did not read.
 
 ## What it reports
 
+- **Protocol** first: the question, decision owner, and the criteria for
+  acting and for withholding judgement, kept with the figures.
 - **Coverage** first: the share of the window the rows can speak for, each
   stretch they cannot (a silence longer than the gap, rows from before needs
   were logged, a failure notice), whether the rows reach back before need
   rows began, and the waits it can only bound.
 - **Waiting on a person** (unknown, with no figure, where the rows observe
   none of the window): the queue's depth at the start, end and peak
-  (observed, and its upper bound), the oldest outstanding wait, the waits
+  (observed, and its upper bound; the mean and peak over the stretches the
+  rows observe only), the oldest outstanding wait, the waits
   already open at the start and still open at the end, time waiting inside
   the window, arrivals and clearances a day over the window and its last
   week, who or what cleared each wait, the same by cause,
@@ -98,10 +103,13 @@ lists as open affirms that its ready wait is still waiting.
 - **Comparison** with the baseline window: the queue's mean depth, and wait
   and lost readiness per merged pull request, by cause, with no figure for
   a window the rows never observed; a conclusion is withheld below the
-  coverage floor or when a window merged nothing.
+  coverage floor, when the rows do not reach back before need rows began, or
+  when a window merged nothing.
 - **Replay**: each new pickup's verdict (would start, would wait, unknown,
   released by a person), how long the held ones would have waited, and the
-  starts the rule never judges that carried on while it held.
+  starts the rule never judges that carried on while it held. The text
+  lists the first ten pickups that would wait and the first ten a person
+  released; `--json` lists every judged pickup.
 - **Sensitivity**: the same replay under the other rules.
 - **What this cannot claim**, last.
 

@@ -55,24 +55,38 @@ A study states these before it reads a figure, and its report keeps them:
   ends.
 - **Criteria for acting.** Consider a start limit only when all of these
   hold. In the study window, the review queue's arrivals outpace its
-  clearances, over the window and over its last week. Between the windows,
-  review wait and lost readiness per merged pull request are higher in the
-  one whose queue is deeper (the comparison's time-weighted mean depth). In
-  the study window, the replay holds pickups mostly while the queue is deep
-  and old, not in a burst, and the sensitivity table shows the same at
-  neighbouring thresholds.
+  clearances, over the window and over its last week (the report's `arrived`
+  line: `arrivals` above `clearances`, and `recentArrivals` above
+  `recentClearances`, each at least one). Between the windows, the
+  comparison is not withheld, and the window whose queue is deeper (the
+  higher time-weighted mean depth, observed, over the stretches the rows
+  observe) has the higher review wait and lost readiness per merged pull
+  request. In the study window, the replay holds more new pickups than it
+  starts (`wait` above `start`), unknown verdicts do not outnumber the held
+  ones (`unknown` at most `wait`), and it holds them in more than one
+  stretch (`holds` above one, so the holds are not a single burst); and the
+  sensitivity table's nearest rows at the chosen hold depth (the next depth
+  below and above it in the sweep, each with a positive age limit) also
+  hold more new pickups than they start.
 - **Criteria for withholding judgement.** Either window observed below the
   coverage floor (90% by default); a log that does not reach back before
-  need rows began; windows whose queues are about as deep, which cannot
-  show whether depth goes with lost readiness; or unknown verdicts
-  outnumbering either decisive one. The report withholds its own
-  conclusion on the first two; the person reading it applies the last two.
-  A negative result, where the deeper
+  need rows began, when needs count; a window that merged no pull request
+  (nothing to compare per merged pull request); windows whose queues are
+  about as deep, which cannot show whether depth goes with lost readiness;
+  or unknown verdicts outnumbering either decisive one. The report withholds
+  its own conclusion on the first three; the person reading it applies the
+  last two. A negative result, where the deeper
   queue goes with no more lost readiness and no longer waits, is a result:
   record it.
 - **Evidence gaps, time and cost.** The report lists what it could not see,
   and ends with its own running time. It reads local files only; forge
   facts, when wanted, are one listing per repository that a person runs.
+- **Delay to first actionable feedback.** A wait's time from when it began
+  to the first end the log shows that settles it: for a need, a person's
+  close (not a tick, a steward or a facts change); for a ready pull
+  request, a merge or a delegated merge. A wait still open at the window's
+  end has had none yet and is not counted; the share of ended review waits
+  whose end names a person or a merge is reported beside it.
 
 ### What counts as waiting on a person
 
@@ -93,7 +107,10 @@ The log keeps two kinds of wait for a person, and the study reads both:
   fact's merge or close, at a delegated merge, at a follow-up's start (a
   merge came before it), or at a new drive's start: readiness lost, with
   the re-drive's cause (a conflict with its base, its head moved past the
-  verified head, or a re-arm).
+  verified head, or a re-arm). A forge fact decides over the log where the
+  two disagree: a follow-up the log shows starting on a pull request the
+  fact lists as open ends no wait, so the listing is taken after the window
+  ends.
 
 A delegated merge clears its wait without a person, so its wait counts as
 self-clearing, beside serialized holds, drives (waiting for checks happens
@@ -107,26 +124,39 @@ The study counts every wait as
 says, and these are the log's particulars:
 
 - The tick's own rows are the heartbeat. A silence between them longer than
-  an hour is a stretch the rows cannot speak for, and so is a stretch
-  written by a release that did not log needs. A failure notice marks a
-  repository's reads failing until the next row about it, and the tick's
-  until its next need row.
+  an hour is a stretch the rows cannot speak for, and so is, when needs
+  count, a stretch written by a release that did not log needs. A failure
+  notice marks a repository's reads failing until the next of the tick's own
+  rows about it that shows a read working (not another failure notice, a
+  defect, or the heartbeat row the tick writes whatever its turn read), and
+  the tick's until its next need row.
 - A need first seen by the tick that ended such a stretch may have begun
-  anywhere in it; one seen by the first tick that logged needs has no bound
-  at all. Each is a [censored wait](../GLOSSARY.md#censored-wait), counted
-  with its bound.
+  anywhere in it; a need within a minute of the first tick row of an
+  observed stretch was opened by the tick that ended the silence before it,
+  and a need seen later in the stretch is seen at its own time. A need seen
+  by the first tick that logged needs, or before the first observed
+  stretch, has no bound at all. Each is a
+  [censored wait](../GLOSSARY.md#censored-wait), counted with its bound.
 - The study keeps two series of the queue. The observed series counts the
   waits the rows show; the upper series adds every wait the rows allow but
-  do not show: a merge no row showed ready (it waited since the last row
-  about its pull request, or since the rows began), and a ready pull
-  request with no end seen and no forge fact to say it is still open (a
-  merge with no follow-up leaves no row). The queue as it was lies between
-  them wherever the rows are observed.
+  do not show: a merge no row showed ready (it waited since the last
+  moment the rows show its pull request was not ready, a drive's start
+  that lost readiness, or since the rows began; a forge fact for a pull
+  request no row names is an unseen wait too), and a ready pull request
+  with no end seen and no forge fact to say it is still open (a merge
+  with no follow-up leaves no row of its own; a drive that ended with the
+  pull request merged leaves an ended row of class `merged`, which counts
+  as completed work). The queue as it was lies between them wherever the
+  rows are observed.
+- The time-weighted mean depth and the peak are taken over the stretches
+  the rows observe in the window only; an unobserved stretch is unknown and
+  never counted as an empty or unchanged queue. The observed share of the
+  window is reported beside them.
 - When the rows begin after need rows did, a need already open then and
   never closed is invisible, so the upper series is no bound: the study
   judges no pickup clear. No row marks a pull request already ready when
-  the rows begin, so a study of the ready queue alone judges no pickup
-  clear either.
+  the rows begin, so a study that counts ready pull requests, alone or
+  with needs, judges no pickup clear either.
 
 ### The candidate rule
 
@@ -146,7 +176,10 @@ took, it runs over each series from the start of the rows. A new pickup
 **would wait** where even the observed series holds, **would start** where
 even the upper series is clear, and is **unknown** anywhere else. How long a
 held pickup would have waited runs from its launch to where the observed
-series' hold lifts (at least) and to where the upper series' does (at most).
+series' hold lifts (at least), and, where the upper series bounds the queue,
+to where the upper series' does (at most); where it does not bound the
+queue, the latest wait has no bound seen. A person's release cuts the
+hold's spans and lifts a hold already on when the release starts.
 
 The sensitivity table replays the same log under other thresholds, by
 default hold depths of 2, 4, 8 and 16, each with no age limit and with a
@@ -179,7 +212,9 @@ modelled on one the dispatcher already has:
 - **Resume for a stretch**, as `dispatch.red_base_resume_at` acknowledges a
   red base ([§ Pausing pickups on a red base](overlap-aware-admission.md#pausing-pickups-on-a-red-base)).
   The replay models it with `--release <from>/<to>`: a pickup in such a
-  stretch is released by a person, whatever the rule says.
+  stretch is released by a person, a hold already on lifts when the
+  stretch starts, and the stretch cuts the rule's hold time, whatever the
+  rule says.
 - **Let one item through**, the inverse of a pickup hold that `jig send`
   writes and `release` withdraws.
 - **Leave it off.** Like the [load factor](../GLOSSARY.md), which reports
@@ -227,8 +262,10 @@ reviewed again if a study's result leads to a live rule.
 3. Only if the criteria for acting hold: write the board's ready-episode
    rows, so the ready queue is observed rather than inferred, and run the
    study again.
-4. Only then: design a live rule as a gauge the dispatcher reports before a
-   person switches it on.
+4. Only if a later study, run on the board's own ready-episode rows from
+   step 3 with the same windows and rule, still meets the criteria for
+   acting: design a live rule as a gauge the dispatcher reports before a
+   person switches it on, and never enforce it.
 
 ## Left out
 
@@ -241,3 +278,15 @@ reviewed again if a study's result leads to a live rule.
   the study neither reads nor changes them.
 - **A claim of time saved.** The replay cannot make one, so the report says
   so.
+
+## Review
+
+Reviewed on 2026-12-16 by a fresh-context adversarial reviewer (a subagent
+that did not write the design), at commit `c30fcb2f2` plus this pull
+request's changes, covering the design and its build order. The review's
+points were settled in the text: the depth figures count observed stretches
+only, the criteria for acting and for withholding judgement name the
+figures the report prints, forge facts decide over the log and their
+completeness is counted, a drive that ended with the pull request merged
+counts as completed work, delay to first actionable feedback is defined,
+and every build-order step carries its evidence gate.

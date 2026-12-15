@@ -87,21 +87,29 @@ export interface ForgeFactsRead {
   unreadable: number;
 }
 
-function instantOf(value: unknown): number | null {
-  if (typeof value !== "string") return null;
+/** A fact's instant field: `null` for an explicit null, a time for a timestamp; `undefined` for a field that does not read. */
+function instantOf(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== "string") return undefined;
   const ms = parseMs(value);
-  return Number.isFinite(ms) ? ms : null;
+  return Number.isFinite(ms) ? ms : undefined;
 }
 
-/** One line's fact; `null` for a line that does not read. */
+/** One line's fact; `null` for a line that does not read, including a missing or invalid date. */
 function forgeFact(line: string): ForgeFact | null {
   try {
     const value: unknown = JSON.parse(line);
     if (!isMapping(value) || typeof value.repo !== "string") return null;
     if (typeof value.number !== "number") return null;
     const mergedMs = instantOf(value.mergedAt);
-    const closedMs = mergedMs ?? instantOf(value.closedAt);
-    return { repo: value.repo, number: value.number, mergedMs, closedMs };
+    const closed = instantOf(value.closedAt);
+    if (mergedMs === undefined || closed === undefined) return null;
+    return {
+      repo: value.repo,
+      number: value.number,
+      mergedMs,
+      closedMs: mergedMs ?? closed,
+    };
   } catch (error) {
     swallow(
       error,

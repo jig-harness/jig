@@ -4,8 +4,9 @@
  * even the observed queue holds, a new pickup would have waited; where even
  * the upper bound is clear, it would have started; anywhere else, and
  * wherever the rows are not observed, the answer is unknown. A person's
- * release lets pickups start whatever the rule says, as resuming a paused
- * line does today.
+ * release lets pickups start whatever the rule says, lifts a hold already
+ * on when the release starts, and cuts the rule's hold spans, as resuming a
+ * paused line does today.
  *
  * The replay changes nothing and proves nothing about time: the queue it
  * reads is the one that followed the starts that really happened, and a
@@ -26,7 +27,7 @@ import type { Segment } from "./timeline.ts";
 export type Verdict = "start" | "wait" | "unknown" | "released";
 
 export interface VerdictSpan extends Interval {
-  verdict: Exclude<Verdict, "released">;
+  verdict: Verdict;
 }
 
 export interface Judged {
@@ -71,26 +72,27 @@ function verdictOf(
   return upperBounds && high === "clear" ? "start" : "unknown";
 }
 
-/** The verdict a new pickup would have met over `window`, from the rule's spans on both bounds. */
+/** The verdict a new pickup would have met over `window`, from the rule's spans on both bounds, and a person's releases. */
 export function verdictSpans(
   low: readonly Span[],
   high: readonly Span[],
   window: Interval,
   upperBounds: boolean,
+  releases: readonly Interval[] = [],
 ): VerdictSpan[] {
+  const released = merged(releases);
   const sorted = cutsWithin(
     window,
-    [...low, ...high].flatMap((span) => [span.fromMs, span.toMs]),
+    [...low, ...high, ...released].flatMap((span) => [span.fromMs, span.toMs]),
   );
   const out: VerdictSpan[] = [];
   for (let i = 1; i < sorted.length; i++) {
     const fromMs = sorted[i - 1] as number;
     const toMs = sorted[i] as number;
-    const verdict = verdictOf(
-      stateAt(low, fromMs),
-      stateAt(high, fromMs),
-      upperBounds,
-    );
+    const verdict =
+      holding(released, fromMs) !== undefined
+        ? "released"
+        : verdictOf(stateAt(low, fromMs), stateAt(high, fromMs), upperBounds);
     const last = out.at(-1);
     if (last?.verdict === verdict && last.toMs === fromMs) last.toMs = toMs;
     else out.push({ fromMs, toMs, verdict });
@@ -110,7 +112,9 @@ function judge(
   if (span === undefined) return { ...none, verdict: "unknown" };
   if (span.verdict !== "wait") return { ...none, verdict: span.verdict };
   const lifts = spans.find(
-    (s) => s.fromMs >= span.toMs && s.verdict === "start",
+    (s) =>
+      s.fromMs >= span.toMs &&
+      (s.verdict === "start" || s.verdict === "released"),
   );
   return {
     pickup,
@@ -139,12 +143,18 @@ function preservedWhileHeld(
 export function replay(input: ReplayInput): Replay {
   const low = ruleSpans(input.rule, input.observed);
   const high = ruleSpans(input.rule, input.upper);
-  const spans = verdictSpans(low, high, input.window, input.upperBounds);
+  // A person's releases come from several sources in any order and may overlap; the lookup needs them sorted and disjoint.
+  const releases = merged(input.releases);
+  const spans = verdictSpans(
+    low,
+    high,
+    input.window,
+    input.upperBounds,
+    releases,
+  );
   const inWindow = input.decisions.filter(
     (d) => d.ms >= input.window.fromMs && d.ms < input.window.toMs,
   );
-  // A person's releases come from several sources in any order and may overlap; the lookup needs them sorted and disjoint.
-  const releases = merged(input.releases);
   return {
     rule: input.rule,
     judged: inWindow
