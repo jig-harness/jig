@@ -418,8 +418,9 @@ merged):
    tracker text is removed only by its poster, and a redacted decision
    record still reads with its schema, option IDs and answer binding. The
    outcome log and its monthly JSONL copies are never removed or redacted and
-   carry no log excerpts or hypothesis ledgers; they keep only closed outcome
-   codes, the `closing-report/v1` fields, evidence record IDs, and links.
+   carry no log excerpts or hypothesis ledgers; their `ended` rows keep the
+   `closing-report/v1` fields the closing report store retains beside closed
+   outcome codes, launch record IDs, target links and reason text.
    The reconciler suspends whenever the hub is unreachable or the owner lease
    lacks its drain margin.
 4. **Bounded investigation pickup with the closed exit contract.**

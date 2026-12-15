@@ -66,8 +66,9 @@ reconciler does the same for text it posted, and evidence-derived text from
 an identity no host owns is flagged as a conflict or a need for a person
 rather than overwritten. Redaction preserves a decision record's schema,
 option IDs and answer binding so readers still read it as that decision, and
-leaves the fingerprint, issue ID, CI run link, streak and breaker state the
-lifecycle needs. The outcome log
+leaves the fingerprint, classification, canonical issue ID, evidence record
+ID, CI run link, and durable streak and breaker state the lifecycle needs.
+The outcome log
 (`plugin/RECORDS.md` `log`) and its monthly `dispatch-outcome-log` JSONL
 copies are never removed or redacted; they carry no log excerpts or
 hypothesis ledgers, and their `ended` rows keep the `closing-report/v1`
@@ -178,6 +179,6 @@ other causes progressing when their independent state can be handled safely.
 
 Repairing the product, approving intended changes and provider-specific
 browser classification remain outside this reconciler. The retention period
-and the sanitizer's rules are consumer values; the sanitizing and deletion
-steps [above](#evidence-handling) are part of the reconciler. The heartbeat still detects schedules that stop;
+and the sanitizer's rules are consumer values; the sanitizing and removal or
+redaction steps [above](#evidence-handling) are part of the reconciler. The heartbeat still detects schedules that stop;
 absence of a result is never scheduled-failure recovery.
