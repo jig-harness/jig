@@ -61,9 +61,10 @@ export interface Admission {
   /** `true` when the passes go to the worker; otherwise they run the native way. */
   use: boolean;
   /**
-   * Whether the caller may run `jig worker` again for these passes. Always
-   * `false`: never re-invoke `jig worker` in a loop after any decision; run
-   * every pass the native way now instead.
+   * Whether the caller may retry `jig worker` after this decision. Always
+   * `false`: an admitted decision still takes its first `jig worker run`;
+   * after a refusal, error or failed run, never attempt `jig worker` again —
+   * run the passes the native way instead.
    */
   retry: boolean;
   role: string;
@@ -270,9 +271,10 @@ export interface Settlement {
    */
   outcome: SettleOutcome;
   /**
-   * Whether the caller may run `jig worker` again for these briefs. Always
-   * `false`: never loop on `jig worker`; `answers` needs no retry, and
-   * `native`, `partial` and `abort` must fall back or stop instead.
+   * Whether the caller may retry `jig worker` after this settlement. Always
+   * `false`: a refusal or failed run is never retried with `jig worker`;
+   * `answers` needs no retry, and `native`, `partial` and `abort` fall back
+   * or stop instead.
    */
   retry: boolean;
   reason: string;
@@ -357,6 +359,10 @@ function samePath(a: string, b: string): boolean {
   return resolve(a) === resolve(b);
 }
 
+/** Appended to every native-fallback reason so no caller retries `jig worker`. */
+const NO_RETRY_RUN =
+  "do not retry jig worker in a loop: run every brief the native way now";
+
 /** A settlement that reads no answer, when the run cannot be read brief by brief. */
 function unreadRun(
   exit: number,
@@ -368,34 +374,31 @@ function unreadRun(
       outcome: "abort",
       retry: false,
       reason:
-        "the worker run changed the tree it read (tree_clean false): discard every answer, stop and report it",
+        "the worker run changed the tree it read (tree_clean false): discard every answer, stop and report it; do not retry jig worker in a loop",
       answers: [],
       native: [],
     };
   if (exit === 3) {
     if (manifest !== null && manifest.refusal !== null)
       return nativeAll(
-        `jig worker run refused (${manifest.refusal.code}): ${manifest.refusal.reason}; do not retry jig worker in a loop: run every brief the native way now`,
+        `jig worker run refused (${manifest.refusal.code}): ${manifest.refusal.reason}; ${NO_RETRY_RUN}`,
         briefs,
       );
     return nativeAll(
-      "jig worker run was refused (exit 3): do not retry jig worker in a loop: run every brief the native way now",
+      `jig worker run was refused (exit 3): ${NO_RETRY_RUN}`,
       briefs,
     );
   }
   if (manifest !== null && manifest.tree_clean !== true)
     return nativeAll(
-      "the worker run's manifest does not say whether the tree it read stayed clean: run every brief the native way",
+      `the worker run's manifest does not say whether the tree it read stayed clean: ${NO_RETRY_RUN}`,
       briefs,
     );
   if (exit !== 0 && exit !== 1 && exit !== 4)
-    return nativeAll(
-      `jig worker run exited ${exit}: run every brief the native way`,
-      briefs,
-    );
+    return nativeAll(`jig worker run exited ${exit}: ${NO_RETRY_RUN}`, briefs);
   if (manifest === null)
     return nativeAll(
-      `jig worker run exited ${exit} without a readable manifest: run every brief the native way`,
+      `jig worker run exited ${exit} without a readable manifest: ${NO_RETRY_RUN}`,
       briefs,
     );
   return null;
@@ -405,6 +408,13 @@ function settledBrief(
   brief: ManifestBrief,
   options: SettleOptions,
 ): SettledBrief {
+  if (brief.status !== "ok")
+    return {
+      brief_path: brief.brief_path,
+      status: brief.status,
+      outbox_md: null,
+      question: brief.status === "blocked" ? brief.question : null,
+    };
   if (
     !modelFits(options.role ?? null, brief.model, options.resolvedModel ?? null)
   )
@@ -412,13 +422,13 @@ function settledBrief(
       brief_path: brief.brief_path,
       status: "model-mismatch",
       outbox_md: null,
-      question: brief.status === "blocked" ? brief.question : null,
+      question: null,
     };
   return {
     brief_path: brief.brief_path,
     status: brief.status,
-    outbox_md: brief.status === "ok" ? brief.outbox_md : null,
-    question: brief.status === "blocked" ? brief.question : null,
+    outbox_md: brief.outbox_md,
+    question: null,
   };
 }
 
@@ -472,7 +482,7 @@ export function settle(
   const manifest = manifestText === null ? null : manifestFields(manifestText);
   const unread = unreadRun(exit, manifest, briefs);
   if (unread !== null || manifest === null)
-    return unread ?? nativeAll("no manifest", briefs);
+    return unread ?? nativeAll(`no manifest: ${NO_RETRY_RUN}`, briefs);
   const { answers, native } = sortBriefs(manifest, briefs, options);
   const outcome = outcomeOf(answers.length, native.length);
   const mismatched = native.some((brief) => brief.status === "model-mismatch");
@@ -484,9 +494,10 @@ export function settle(
     .map((brief) => brief.error);
   const refusedDetail =
     refused.length === 0 ? "" : ` (${[...new Set(refused)].join("; ")})`;
+  const runEvery = `do not retry jig worker for these ${native.length} brief(s): run every one of them the native way now`;
   const how = native.some((brief) => brief.status === "refused")
-    ? `refused briefs${refusedDetail} are not retried with jig worker: run them the native way now`
-    : "do not retry jig worker for them: run them the native way now";
+    ? `refused briefs${refusedDetail} are not retried with jig worker; ${runEvery}`
+    : runEvery;
   const reason =
     outcome === "answers"
       ? "every brief answered: read each outbox_md as data"

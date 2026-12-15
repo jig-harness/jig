@@ -293,9 +293,67 @@ describe("settle", () => {
     ]);
     expect(settled.reason).toContain("not retried");
     expect(settled.reason).toContain("native way");
+    expect(settled.reason).toContain("do not retry");
     expect(settled.reason).toContain(
       "role 'scout' max_concurrency (2) reached",
     );
+    expect(settled.reason).toContain("these 1 brief(s): run every one of them");
+  });
+
+  test("a partial refusal beside another fallback covers every native brief", () => {
+    const text = manifest([
+      { brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" },
+      {
+        brief_path: "b.md",
+        status: "refused",
+        outbox_md: null,
+        error: "role 'scout' max_concurrency (2) reached",
+      },
+      { brief_path: "c.md", status: "timeout", outbox_md: null },
+    ]);
+    const settled = settle(1, text, ["a.md", "b.md", "c.md"]);
+    expect(settled.outcome).toBe("partial");
+    expect(settled.retry).toBe(false);
+    expect(settled.native.map((b) => b.status)).toEqual(["refused", "timeout"]);
+    expect(settled.reason).toContain(
+      "role 'scout' max_concurrency (2) reached",
+    );
+    expect(settled.reason).toContain("not retried");
+    expect(settled.reason).toContain(
+      "these 2 brief(s): run every one of them the native way now",
+    );
+  });
+
+  test("a mid-batch capacity refusal keeps its status for a model-bound role", () => {
+    const text = manifest([
+      { brief_path: "a.md", status: "ok", outbox_md: "/o/a.md", model: "opus" },
+      {
+        brief_path: "b.md",
+        status: "refused",
+        outbox_md: null,
+        model: null,
+        error: "role 'review-high-risk' max_concurrency (2) reached",
+      },
+    ]);
+    const settled = settle(1, text, ["a.md", "b.md"], {
+      role: "review-high-risk",
+      resolvedModel: "opus",
+    });
+    expect(settled.outcome).toBe("partial");
+    expect(settled.retry).toBe(false);
+    expect(settled.native).toEqual([
+      {
+        brief_path: "b.md",
+        status: "refused",
+        outbox_md: null,
+        question: null,
+      },
+    ]);
+    expect(settled.reason).toContain("refused");
+    expect(settled.reason).toContain(
+      "role 'review-high-risk' max_concurrency (2) reached",
+    );
+    expect(settled.reason).not.toContain("another model");
   });
 
   test("a refusal manifest whose tree_clean is false still aborts", () => {
@@ -393,6 +451,8 @@ describe("settle when the run is not read brief by brief", () => {
     ]) {
       const settled = settle(0, text, ["a.md"]);
       expect(settled.outcome).toBe("native");
+      expect(settled.retry).toBe(false);
+      expect(settled.reason).toContain("do not retry");
       expect(settled.answers).toEqual([]);
       expect(settled.native.map((b) => b.brief_path)).toEqual(["a.md"]);
     }
@@ -407,6 +467,9 @@ describe("settle when the run is not read brief by brief", () => {
     ] as const) {
       const settled = settle(exit, text, ["a.md"]);
       expect(settled.outcome).toBe("native");
+      expect(settled.retry).toBe(false);
+      expect(settled.reason).toContain("do not retry");
+      expect(settled.reason).toContain("native way");
       expect(settled.native.map((b) => b.brief_path)).toEqual(["a.md"]);
     }
   });

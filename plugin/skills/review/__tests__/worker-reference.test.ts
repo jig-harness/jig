@@ -73,10 +73,29 @@ describe("the review worker procedure", () => {
 
 describe("refusals stop the worker attempt", () => {
   test("forbids looping on a capacity-exhausted refusal and requires immediate native fallback", () => {
-    expect(PROCEDURE).toContain("capacity-exhausted");
-    expect(PROCEDURE).toContain("`retry` is always `false`");
-    expect(PROCEDURE.toLowerCase()).toContain("never retry");
-    expect(PROCEDURE).toContain("native way");
+    const start = PROCEDURE.indexOf("- **`use: false`**:");
+    const admission =
+      start < 0 ? "" : (PROCEDURE.slice(start).split(/\n\n|\n## /)[0] ?? "");
+    const row = (name: string): string =>
+      PROCEDURE.split("\n").find((line) =>
+        line.startsWith(`| \`${name}\` |`),
+      ) ?? "";
+    const partial = row("partial");
+    const native = row("native");
+
+    expect(admission).toContain("capacity-exhausted");
+    expect(admission.toLowerCase()).toContain("never retry");
+    expect(admission).toContain("`retry` is always `false`");
+    expect(admission).toContain("native way");
+
+    expect(partial).toContain("never retry");
+    expect(partial).toContain("refused brief is not retried");
+    expect(partial).toContain("native way");
+
+    expect(native).toContain("capacity-exhausted");
+    expect(native.toLowerCase()).toContain("never retry");
+    expect(native).toContain("`retry` is always `false`");
+    expect(native).toContain("native way");
   });
 });
 
