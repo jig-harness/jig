@@ -943,6 +943,96 @@ pickup terminates cleanly in each closed exit outcome with draft-only
 pull requests and framed `Do`/`Investigate` cards, and silent-host telemetry
 produces a framed ops card without remote host access.
 
+### 63. Enterprise hub authentication and per-contributor dispatch
+
+Teams of 20 to 50 engineers adopting the hub alongside headless repository
+owner hosts lack browser sign-in without a shared private-network front,
+bottleneck on manual `jig hub approve` enrollment, risk owner-lease churn from
+sleeping contributor laptops, and have no way on `/feed` for contributors to
+inspect their own workstation capacity without seeing peers' private hosts.
+[design/hub-enterprise-auth.md](hub-enterprise-auth.md) has how it works,
+reopening
+[ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)
+at v1.10 while preserving
+[ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md) (host-local dashboards
+untouched; new hub SQLite tables registered in
+`plugin/shared/records/registry-hub.ts`) and
+[ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md) (no
+`$JIG_HOME/person.yaml` or personal routines synced to the hub). What it will
+build, one pull request per wave:
+
+- **Wave 1 — Host-owner-scoped `/feed` visibility and grant revisions:** add
+  `owner_viewer`, `owner_eligible`, and `enrollment_mode` on `hub_enrollments`,
+  extend `hub_viewer_grants` with tri-state `fleet_scope` (`none | owned | all`),
+  persisted `grant_revision`, and `source`, migrate existing static settings
+  grants to `fleet_scope = "all"` (absent `fleet` parses as `"all"`, explicit
+  `fleet: false` as `"none"`) so existing front deployments keep their current
+  facts, enforce field-level `public`/`fleet`/`machine` scrubbing across every
+  `/feed` operation (`hello`, `snapshot`, `changes`, `log.rows`, `receipt.get`,
+  `thread.get`, `projections`, `health.feeds`) for Relay's Work and Health
+  views, and encode `grantRevision` plus HMAC-authenticated prior scope in
+  `FeedCursorData` to emit explicit `scopeInvalidation` on grant narrowing or
+  host revocation.
+- **Wave 2 — Portable `HumanAuthPort`, `"auth"` listener, session storage, and
+  GitHub OAuth provider:** after Wave 1's visibility filtering, add
+  `HumanAuthPort` in `plugin/hub/core/human-auth.ts` (zero `bun:`/`node:`
+  imports, held by `scripts/check-portability.ts`), extend `ServingPort` (4th
+  `"auth"` listener, cookies, CSRF headers, `setCookies`) and `OutboundPort`
+  (`idpRequest`), add `hub_auth_flows` and `hub_human_sessions` with sealed
+  verified OIDC groups claims (keeping sessions out of `backup.ts`), implement
+  `__Host-` session cookies with HKDF-derived keys, atomic flow consumption,
+  session rotation, PKCE/state/CSRF checks (only `/auth/login` and
+  `/auth/callback` unauthenticated, flow-cookie validated), logout,
+  `jig hub revoke-viewer` (revoking owned hosts by default), `reverifyGrants`
+  with stored sealed claims, owned-host scope reconciliation/revocation on
+  withdrawal, the reserved `front:` viewer namespace with migration, and
+  cookie-authenticated `/feed` over Wave 1's filter; ship GitHub OAuth
+  verifying immutable `github:<numeric-id>` and live repository permissions
+  via the hub's GitHub App (`Metadata: read`), and add
+  `auth.mode: front | hub | both` listener-isolation checks in
+  `jig doctor hub`.
+- **Wave 3 — IdP-verified host self-enrollment and `POST /v1/leave`:** before
+  enabling self-enrollment, enforce `owner_eligible = 1` across `hello`,
+  `/v1/renew`, `release-owner --to`, `sealOwnerUndo`, and
+  `set-owner-eligible`; extend `hub_joins` and `JoinGrant` with `ownerViewer`,
+  `enrollmentMode`, and `ownerEligible`, bind self-enrolled host IDs to
+  `ownerViewer` with atomic `409 host-conflict` guards in `redeemJoin`,
+  implement `/auth/enroll` with typed join-code and host
+  `publicKey`-fingerprint confirmation, fresh live write-permission checks at
+  approval and redemption, atomic per-viewer and hub host caps in both
+  `approveJoin` and `redeemJoin`, pinned hub fingerprint verification
+  against an independently obtained `--fingerprint`, `host.trusted_proxy_header`
+  for proxied `/v1/join`, `POST /v1/leave` with a retryable local revocation
+  intent for `jig hub leave`, `/auth/hosts` self-revocation, and
+  `jig hub revoke --owner <viewer>`.
+- **Wave 4 — Contributor-only dispatcher mode and simultaneous fallback
+  throttling:** after Hub Wave 2's `owner-leases-v1` and `silent-host` and
+  Wave 3's `owner_eligible` fence, add `mode: contributor` machine-file
+  shorthand (defaulting `owner: false`, refusing `owner: true`,
+  `owner_release_proof`, and owner-only stages, requiring `serve[]` and
+  filtering pickup, rearm, and follow-up candidates to `serve[]` identities),
+  distinguish contributor laptops in `silent-host`, add signed `503
+  hello-busy` + `error.retryMs` load shedding, full-jitter exponential hub
+  reconnect backoff, and `budget-counts-v2` tiered fallback budgets (with
+  legacy-safe per-host v1 divisors) plus contributor outage austerity.
+- **Wave 5 — OIDC provider for enterprise IdPs:** add portable HTTPS-only OIDC
+  discovery, JWKS caching, Web Crypto JWT verification in
+  `plugin/hub/core/human-auth-oidc.ts` via `OutboundPort.idpRequest` (blocking
+  private addresses and redirects), fail-closed `auth.oidc.group_grants`
+  mapping against stored sealed `groups`, and mandatory
+  `auth.oidc.forge_login_claim` verified against the hub's GitHub App for
+  self-enrollment.
+
+Done when a contributor signs in via GitHub OAuth or OIDC without a
+private-network front (while front-authenticated deployments keep working
+unchanged), self-enrolls a workstation scoped to verified write repositories
+with pinned hub identity and audit records, runs in contributor-only mode
+without acquiring or thrashing owner leases across 50 simulated hosts losing
+and regaining hub connectivity, sees their own host's `fleet`/`machine`
+capacity alongside shared `public` work on `/feed` without seeing any peer's
+private host, and `scripts/check-portability.ts`, `scripts/check-records-registry.ts`,
+listener-isolation checks, and planted-secret telemetry tests all pass.
+
 ### 26. `init`: setting a repository up for Jig
 
 A repository adopts Jig by hand today: read the configuration reference,
