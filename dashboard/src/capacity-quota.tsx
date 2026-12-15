@@ -224,6 +224,26 @@ function QuotaGauge({
   );
 }
 
+/**
+ * What an account without current quota windows says in place of the gauges;
+ * `null` when its spend cap is the only ceiling it has, which the spend cell
+ * shows alone. A flat-rate plan has no quota to spend, which is not the same
+ * as a plan whose quota was never read, so it says so in its own words.
+ */
+function unmeteredOf(
+  account: LineAccount,
+  usage: LineAccount["usage"],
+): { text: string; detail: string | null; flat: boolean } | null {
+  if (usage === undefined && account.spendCap !== undefined) return null;
+  if (account.billing === "flat-rate")
+    return { text: "∞ Flat rate", detail: "no quota windows", flat: true };
+  return {
+    text: usage === undefined ? "Quota unmetered" : "Quota windows unavailable",
+    detail: null,
+    flat: false,
+  };
+}
+
 export function QuotaWindows({
   account,
   clock,
@@ -234,10 +254,16 @@ export function QuotaWindows({
   const usage = account.usage;
   const note = usage?.unread ?? usage?.failure?.reason;
   if (usage?.windows.length === 0 || usage === undefined) {
-    if (usage === undefined && account.spendCap !== undefined) return null;
+    const unmetered = unmeteredOf(account, usage);
+    if (unmetered === null) return null;
     return (
       <div className="capacityUnmetered">
-        {usage === undefined ? "Quota unmetered" : "Quota windows unavailable"}
+        {unmetered.flat ? (
+          <span className="capacityFlat">{unmetered.text}</span>
+        ) : (
+          unmetered.text
+        )}
+        {unmetered.detail === null ? null : <span>{unmetered.detail}</span>}
         {note === undefined ? null : <p>{note}</p>}
       </div>
     );

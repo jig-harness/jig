@@ -23,6 +23,61 @@ function dispatchCost(page: Page) {
     .locator("dd");
 }
 
+/** How far the page scrolls sideways: nothing, at every width it serves. */
+function horizontalOverflow(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      document.documentElement.scrollWidth -
+      document.documentElement.clientWidth,
+  );
+}
+
+/** The left edge of each of a card's matrix cells, so two cards' columns can be compared. */
+function cellLefts(page: Page): Promise<number[][]> {
+  return page
+    .locator(".capacityAccount")
+    .evaluateAll((rows) =>
+      rows
+        .slice(0, 2)
+        .map((row) =>
+          [
+            ".capacityIdentity",
+            ".capacitySlotsCell",
+            ".capacityQuotaCell",
+            ".capacityRoutingCell",
+          ].map((selector) =>
+            Math.round(
+              (
+                row.querySelector(selector) as HTMLElement
+              ).getBoundingClientRect().left,
+            ),
+          ),
+        ),
+    );
+}
+
+/** The system's text colour, which forced colours draw the page in. */
+function systemTextColor(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "CanvasText";
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+}
+
+function styleOf(page: Page, selector: string, property: string) {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate(
+      (element, name) => getComputedStyle(element).getPropertyValue(name),
+      property,
+    );
+}
+
 for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
   browserIt(
     `shows account capacity and consumption at ${viewport.width}px`,
@@ -45,10 +100,10 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
           "Subscription",
           "pickup, rearm",
           "strategic, judgment",
-          "75 → 75",
+          "75 → 75 effective",
           "review",
           "interactive-editor-sessions-from-the-team-terminal",
-          "2 + 1 / 6",
+          "2 + 1 / 6 · 50%",
           "34% left",
           "12% left",
           "Burning behind pace",
@@ -97,17 +152,15 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
 
         const pool = account(page, "worker-pool");
         const spend = await pool.textContent();
-        const provider = pool.locator(".capacityRouting > div").first();
-        expect(await provider.locator("dt").textContent()).toBe("Provider");
-        expect(await provider.locator("dd").textContent()).toBe("openrouter");
         for (const entry of [
-          "1 + 2 / 4",
+          "1 + 2 / 4 · 75%",
           "Pay per token",
           "implement, scout",
           "$30.00 / $60.00",
           "$24.00 spent",
           "$6.00 reserved",
           "$3.00 per run",
+          "openrouter",
           "Resets Nov 4 00:00",
           "Clock 70% elapsed · Burning behind pace",
         ])
@@ -117,7 +170,8 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
         );
 
         const stale = account(page, "steady-plan");
-        expect(await stale.textContent()).toContain("Behind a wall");
+        expect(await stale.textContent()).toContain("walled");
+        expect(await stale.textContent()).toContain("Lifts 18:30");
         expect(await stale.textContent()).toContain("39% last read");
         expect(await stale.getByRole("meter").count()).toBe(0);
         expect(
@@ -126,6 +180,8 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
             .last()
             .evaluate((bar) => getComputedStyle(bar).borderTopStyle),
         ).toBe("dashed");
+        // A flat-rate plan without a current window says so in words, which
+        // no colour carries alone.
         const standby = account(page, "standby");
         expect(await standby.textContent()).toContain("Idle");
         expect(await standby.textContent()).toContain("Quota unmetered");
@@ -134,7 +190,8 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
         for (const entry of [
           "1 + ? / 3",
           "Worker leases unreadable",
-          "Not admitted",
+          "not admitted",
+          "The routing weight is zero.",
           "0 → 0",
           "Spend unavailable",
         ])
@@ -146,15 +203,53 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
           "unrecorded-weight",
         ).textContent();
         expect(unrecordedWeight).toContain("Unknown → 40 effective");
-        expect(unrecordedWeight).not.toContain("Not admitted");
+        expect(unrecordedWeight).not.toContain("not admitted");
         const unrecorded = await account(page, "quiet-reserve").textContent();
         for (const entry of [
-          "Wall not recorded",
+          "wall not recorded",
           "Rate limited",
           "Stale",
           "Reset 16:46",
         ])
           expect(unrecorded).toContain(entry);
+
+        // The slots legend stands once, in the Accounts header, and no card
+        // repeats it.
+        expect(
+          await page.locator(".capacityAccounts .capacityLegend").count(),
+        ).toBe(1);
+        expect(
+          await page.locator(".capacityAccount .capacityLegend").count(),
+        ).toBe(0);
+        expect(
+          await page.locator(".capacityAccounts .capacitySlotKey").count(),
+        ).toBe(2);
+
+        // The routing pills replace the seven-row `<dl>`, and the metadata
+        // behind them stays in the fold's own text.
+        expect(await page.locator("dl.capacityRouting").count()).toBe(0);
+        expect(await page.locator(".capacityPills").count()).toBe(7);
+        const routing = prime.locator(".capacityRouting");
+        const pills = await routing.locator(".capacityPills").textContent();
+        for (const entry of [
+          "stages:",
+          "excluded:",
+          "followup, steward",
+          "tiers:",
+          "worker:",
+          "weight 75",
+        ])
+          expect(pills).toContain(entry);
+        for (const entry of [
+          "codex",
+          "interactive-editor-sessions-from-the-team-terminal",
+        ])
+          expect(await routing.textContent()).toContain(entry);
+        expect(
+          await routing
+            .locator(".ghead")
+            .evaluate((head) => head.getBoundingClientRect().height),
+        ).toBeGreaterThanOrEqual(44);
 
         const dispatch = page.getByRole("region", {
           name: "Top-level dispatch",
@@ -193,23 +288,30 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
         expect(await workers.textContent()).toContain("claude-sonnet-4-6");
         expect(await workers.textContent()).toContain("worker-pool");
 
-        const frame = await page.evaluate(
-          () =>
-            document.documentElement.scrollWidth -
-            document.documentElement.clientWidth,
+        expect(await horizontalOverflow(page)).toBe(0);
+        // The named lines the matrix names are not tracks: only a track is
+        // one column.
+        const columns = await page.locator(".capacityAccountGrid").evaluate(
+          (grid) =>
+            getComputedStyle(grid)
+              .gridTemplateColumns.replace(/\[[^\]]*\]/g, "")
+              .trim()
+              .split(/\s+/).length,
         );
-        expect(frame).toBe(0);
-        const columns = await page
-          .locator(".capacityAccountGrid")
-          .evaluate(
-            (grid) =>
-              getComputedStyle(grid).gridTemplateColumns.split(" ").length,
-          );
-        if (viewport.width < 900) {
+        if (viewport.width < 1024) {
           expect(columns).toBe(1);
           expect(await shortControls(page)).toEqual([]);
+          expect(
+            await page.locator(".capacityColumnHead").first().isVisible(),
+          ).toBe(false);
         } else {
-          expect(columns).toBeGreaterThan(1);
+          // The matrix's five columns: account, slots, quota, spend, routing.
+          expect(columns).toBe(5);
+          const [first, second] = await cellLefts(page);
+          expect(first).toEqual(second);
+          expect(
+            await page.locator(".capacityColumnHead").first().isVisible(),
+          ).toBe(true);
         }
         expect(otherOrigins).toEqual([]);
         expect(problems).toEqual([]);
@@ -220,6 +322,187 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
     TIMEOUT,
   );
 }
+
+browserIt(
+  "wraps the account chips on a phone, each a full touch target",
+  async () => {
+    const server = await served("capacity");
+    for (const viewport of [{ width: 320, height: 568 }, PHONE]) {
+      const { page, context } = await open(
+        requireBrowser(),
+        server.origin,
+        `${server.url}&view=capacity`,
+        viewport,
+      );
+      try {
+        await shows(page, ".capacityGlance");
+        const chips = page.locator(".capacityGlance a");
+        expect(await chips.count()).toBe(7);
+        const boxes = await chips.evaluateAll((links) =>
+          links.map((link) => {
+            const box = link.getBoundingClientRect();
+            return {
+              width: Math.round(box.width),
+              height: Math.round(box.height),
+              href: link.getAttribute("href"),
+              name: link.textContent,
+            };
+          }),
+        );
+        for (const [at, box] of boxes.entries()) {
+          expect(box.width).toBeGreaterThanOrEqual(44);
+          expect(box.height).toBeGreaterThanOrEqual(44);
+          expect(box.href).toBe(`#capacity-account-${at}`);
+          expect(await page.locator(`#capacity-account-${at}`).count()).toBe(1);
+        }
+        // Every chip names its account and what it shows, so no chip depends
+        // on its colour.
+        expect(boxes[0]?.name).toContain("dispatch-prime");
+        expect(boxes[0]?.name).toContain("2 + 1 / 6");
+        expect(boxes[0]?.name).toContain("12% left");
+        expect(boxes[2]?.name).toContain("walled");
+        expect(boxes[4]?.name).toContain("quota unmetered");
+        expect(boxes[5]?.name).toContain("not admitted");
+        expect(boxes[6]?.name).toContain("wall not recorded");
+        expect(await horizontalOverflow(page)).toBe(0);
+      } finally {
+        await context.close();
+      }
+    }
+  },
+  TIMEOUT,
+);
+
+browserIt(
+  "draws the overview, its sparkline and each stage's split",
+  async () => {
+    const server = await served("capacity");
+    const { page, context } = await open(
+      requireBrowser(),
+      server.origin,
+      `${server.url}&view=capacity`,
+      LAPTOP,
+    );
+    try {
+      await shows(page, ".capacityOverview");
+      const tiles = await page.locator(".capacityTiles").textContent();
+      // The fleet holds four dispatcher slots and a worker slot the leases
+      // left unread, of twenty-five.
+      for (const entry of [
+        "Fleet slots",
+        "4 + ? / 25",
+        "Worker briefs",
+        "3 briefs",
+        "Frontier spend",
+        "At least 100% frontier",
+        "1 of 7 accounts flat-rate",
+      ])
+        expect(tiles).toContain(entry);
+      const spark = page.locator(".capacitySpark");
+      expect(await spark.getByRole("img").getAttribute("viewBox")).toBe(
+        "0 0 100 100",
+      );
+      expect(
+        await spark.getByRole("img").getAttribute("preserveAspectRatio"),
+      ).toBe("none");
+      expect(await spark.getByRole("img").getAttribute("aria-label")).toContain(
+        "at most 4 launches at once",
+      );
+      expect(await spark.textContent()).toContain("peak 4 at once");
+      expect(
+        await spark.locator("polyline").getAttribute("vector-effect"),
+      ).toBe("non-scaling-stroke");
+      expect(await styleOf(page, ".capacitySparkLine", "width")).toBe(
+        await styleOf(page, ".capacitySpark", "width"),
+      );
+      const stage = await page.locator(".capacityStage").first().textContent();
+      for (const entry of [
+        "pickup",
+        "100% frontier",
+        "0% other models",
+        "150,000 tokens",
+      ])
+        expect(stage).toContain(entry);
+      // The capacity scenario queues nothing, so no stage waits on any account.
+      expect(await page.locator(".capacityBottleneck").count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  },
+  TIMEOUT,
+);
+
+browserIt(
+  "calls out queued work no eligible account can start",
+  async () => {
+    const server = await served("capacity-bottleneck");
+    const { page, context } = await open(
+      requireBrowser(),
+      server.origin,
+      `${server.url}&view=capacity`,
+      LAPTOP,
+    );
+    try {
+      await shows(page, ".capacityBottleneck");
+      const callout = await page.locator(".capacityBottleneck").textContent();
+      for (const entry of [
+        "Bottleneck",
+        "followup",
+        "1 queued target",
+        "example-org/api",
+      ])
+        expect(callout).toContain(entry);
+      expect(
+        await page.locator(".capacityBottleneck").first().isVisible(),
+      ).toBe(true);
+    } finally {
+      await context.close();
+    }
+  },
+  TIMEOUT,
+);
+
+browserIt(
+  "draws the chips, the sparkline and the bottleneck in the system's colours",
+  async () => {
+    const server = await served("capacity-bottleneck");
+    const { page, context } = await open(
+      requireBrowser(),
+      server.origin,
+      `${server.url}&view=capacity`,
+      LAPTOP,
+    );
+    try {
+      await shows(page, ".capacityBottleneck");
+      await page.emulateMedia({ forcedColors: "active" });
+      expect(
+        await page.evaluate(
+          () => matchMedia("(forced-colors: active)").matches,
+        ),
+      ).toBe(true);
+      const system = await systemTextColor(page);
+      expect(await styleOf(page, ".capacityChip", "border-top-color")).toBe(
+        system,
+      );
+      expect(await styleOf(page, ".capacitySparkLine", "color")).toBe(system);
+      expect(
+        await styleOf(page, ".capacityBottleneck", "border-top-color"),
+      ).toBe(system);
+      // The state tag keeps its fill off colour alone: forced colours draw it
+      // in the system's colours, whatever the theme gives it.
+      expect(
+        await styleOf(
+          page,
+          ".capacityBottleneck .capacityState",
+          "background-color",
+        ),
+      ).toBe(system);
+    } finally {
+      await context.close();
+    }
+  },
+  TIMEOUT,
+);
 
 browserIt(
   "opens Capacity from a shared address and reads accounts from an older line",
@@ -237,15 +520,35 @@ browserIt(
       expect(
         await page.locator(".capacityAccount").first().textContent(),
       ).toContain("Worker slots unknown");
-      const vendor = page
-        .locator(".capacityRouting")
-        .first()
-        .locator("div")
-        .first();
-      expect(await vendor.locator("dt").textContent()).toBe("Vendor");
-      expect(await vendor.locator("dd").textContent()).toBe("claude");
+      // An older line records no weight and no stages, so the routing pills
+      // say what is unknown rather than what is zero.
+      const routing = page.locator(".capacityAccount .capacityRouting").first();
+      const pills = await routing.locator(".capacityPills").textContent();
+      expect(pills).toContain("all stages");
+      expect(pills).toContain("weight unknown");
+      expect(
+        await routing
+          .locator(".capacityDetails")
+          .first()
+          .locator("dt")
+          .first()
+          .textContent(),
+      ).toBe("Vendor");
+      expect(
+        await routing
+          .locator(".capacityDetails")
+          .first()
+          .locator("dd")
+          .first()
+          .textContent(),
+      ).toBe("claude");
       await shows(page, ".capacityAttribution");
       expect(await dispatchCost(page).textContent()).toBe("Unknown");
+      // The scenario carries no capacity report, so the overview says so
+      // instead of drawing an empty series.
+      expect(await page.locator(".capacityOverview").textContent()).toContain(
+        "Hourly concurrency unavailable.",
+      );
     } finally {
       await context.close();
     }

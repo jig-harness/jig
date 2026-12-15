@@ -1,6 +1,7 @@
 import { summarizeWorkers } from "../plugin/dispatch/lib/capacity-workers.ts";
 import type {
   DashboardCapacity,
+  DashboardConcurrencyHours,
   LineAccount,
   LineSnapshot,
   LineSpendCap,
@@ -41,6 +42,51 @@ const account: LineAccount = {
   wallUnrecorded: false,
   notAdmitted: null,
 };
+
+/** A day of hourly concurrency, its peak at four launches, for the sparkline. */
+const CONCURRENCY = [
+  0, 1, 2, 2, 3, 4, 3, 2, 1, 1, 2, 3, 4, 2, 1, 0, 1, 2, 3, 2, 1, 1, 0, 0,
+];
+
+/** Each hour of the last day, so the series is one bucket an hour at most. */
+function concurrencyHours(): DashboardConcurrencyHours {
+  return {
+    stepMinutes: 60,
+    buckets: CONCURRENCY.map((launches, at) => ({
+      at: isoFromMs(NOW_MS - (CONCURRENCY.length - at - 1) * HOUR_MS),
+      launches,
+    })),
+  };
+}
+
+/** The line an account's stages narrow, so queued work in another stage waits on none of them. */
+export function bottleneckLine(): LineSnapshot {
+  const snapshot = capacityLine();
+  return {
+    ...snapshot,
+    accounts: snapshot.accounts.map((entry) => ({
+      ...entry,
+      stages: ["pickup"],
+    })),
+    queue: [
+      {
+        source: "merged",
+        group: "followup-held",
+        repo: "example-org/api",
+        target: "PR #93",
+        pr: 93,
+        item: null,
+        url: null,
+        title: "Retry the webhook on a 5xx",
+        why: "A person's hold label stands its follow-up down.",
+        stale: false,
+        assignedBy: null,
+        hold: null,
+        launch: null,
+      },
+    ],
+  };
+}
 
 export function capacityLine(): LineSnapshot {
   return {
@@ -257,6 +303,7 @@ export function capacityReport(now: string): DashboardCapacity {
   return {
     ...emptyCapacity(now),
     dispatchCost: { costMicros: 1_200_000, pricedRuns: 2 },
+    concurrencyHours: concurrencyHours(),
     stages: [
       {
         stage: "pickup",

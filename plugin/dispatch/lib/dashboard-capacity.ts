@@ -1,13 +1,18 @@
 /** The local capacity read runs beside the server so a transcript scan cannot block its other routes. */
 import { join } from "node:path";
-import { REVIEW_STAGE } from "../../shared/capacity/snapshot.ts";
+import { ISO_SHAPE, REVIEW_STAGE } from "../../shared/capacity/snapshot.ts";
 import { validateSnapshot } from "../../shared/capacity/validate.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { CONCURRENCY_HOUR_MINUTES } from "./capacity-core.ts";
 import { collectDispatchConsumption } from "./capacity-collect.ts";
 import type { DispatchCost } from "./capacity-state.ts";
 import { unreadPrinter } from "./capacity-unread.ts";
-import type { DashboardCapacity } from "./dashboard-contract.ts";
+import {
+  type DashboardCapacity,
+  type DashboardConcurrencyHours,
+  MAX_CONCURRENCY_BUCKETS,
+} from "./dashboard-contract.ts";
 import {
   causeText,
   diagnostic,
@@ -42,15 +47,49 @@ function isDispatchCost(value: unknown): value is DispatchCost {
     : count(value.costMicros);
 }
 
-function capacityAnswer(value: unknown): Outcome<DashboardCapacity> {
+/** A bucket's start, as a moment: the shape the snapshot's times have, and a time it reads. */
+function isMoment(value: unknown): value is string {
+  return typeof value === "string" && ISO_SHAPE.test(value);
+}
+
+/**
+ * One bucket an hour at most, each with a time that reads and a count that is
+ * a count: a series of finer buckets, of more than `MAX_CONCURRENCY_BUCKETS`,
+ * or with a negative or fractional count, is not one the page can draw.
+ */
+function isConcurrencyHours(
+  value: unknown,
+): value is DashboardConcurrencyHours {
+  if (!isRecord(value)) return false;
+  const { stepMinutes, buckets } = value;
+  if (
+    !count(stepMinutes) ||
+    stepMinutes < CONCURRENCY_HOUR_MINUTES ||
+    stepMinutes > 1440
+  )
+    return false;
+  if (!Array.isArray(buckets) || buckets.length > MAX_CONCURRENCY_BUCKETS)
+    return false;
+  return buckets.every(
+    (bucket) =>
+      isRecord(bucket) && isMoment(bucket.at) && count(bucket.launches),
+  );
+}
+
+/** The answer the page reads, from what the collector printed; exported so a test can give it a series of its own. */
+export function capacityAnswer(value: unknown): Outcome<DashboardCapacity> {
   if (!isRecord(value))
     return unavailable("the capacity collector returned no report");
   const report = validateSnapshot(value.snapshot);
   if (!report.ok) return unavailable(failureDiagnostic(report.failure));
-  const { dispatchCost } = value;
+  const { dispatchCost, concurrencyHours } = value;
   if (dispatchCost !== undefined && !isDispatchCost(dispatchCost))
     return unavailable(
       "the capacity collector returned invalid dispatch costs",
+    );
+  if (concurrencyHours !== undefined && !isConcurrencyHours(concurrencyHours))
+    return unavailable(
+      "the capacity collector returned an invalid hourly concurrency series",
     );
   const { schema, generatedAt, window, stages, workers, unread } = report.value;
   return ok({
@@ -71,6 +110,7 @@ function capacityAnswer(value: unknown): Outcome<DashboardCapacity> {
             pricedRuns: dispatchCost.pricedRuns,
           },
         }),
+    ...(concurrencyHours === undefined ? {} : { concurrencyHours }),
     unread,
   });
 }

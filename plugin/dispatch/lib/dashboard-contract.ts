@@ -957,6 +957,22 @@ export type Answer<T> =
   | { ok: true; value: T }
   | { ok: false; failure: { code: string; reason: string } };
 
+/**
+ * The launches running at once over the report window, for the Capacity view's
+ * sparkline: at most one bucket an hour, so a week carries at most a
+ * `MAX_CONCURRENCY_BUCKETS` series. It belongs to this read alone, never to
+ * the shared snapshot.
+ */
+export interface DashboardConcurrencyHours {
+  /** The length of each bucket, in minutes. */
+  stepMinutes: number;
+  /** Each bucket's start and the launches running at once in it, the earliest first. */
+  buckets: Array<{ at: string; launches: number }>;
+}
+
+/** The longest hourly series a read carries: a week of buckets. */
+export const MAX_CONCURRENCY_BUCKETS = 168;
+
 /** Consumption for the dashboard's own dispatcher and workers over the same recent window. */
 export type DashboardCapacity = Pick<
   CapacitySnapshot,
@@ -964,4 +980,6 @@ export type DashboardCapacity = Pick<
 > & {
   /** Costs read from pass-usage rows for counted dispatch launches. */
   dispatchCost?: DispatchCost;
+  /** The hourly concurrency beside the snapshot; absent from a collector that did not read it. */
+  concurrencyHours?: DashboardConcurrencyHours;
 };
