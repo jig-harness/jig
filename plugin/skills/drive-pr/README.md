@@ -428,8 +428,9 @@ write is refused when an expansion builds any part of its endpoint path,
 since the value can name another target; its query string and field values
 may be expanded.
 
-On POSIX hosts, the driver also prepends a per-pass `PATH` shim directory
-for `git`, `gh`, `glab` and `hub` around every spawned pass. Those shims
+On POSIX hosts, the driver also prepends a
+[pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
+on `PATH` for `git`, `gh`, `glab` and `hub` around every spawned pass. Those shims
 enforce the same Git and forge refusal rules — direct pushes, direct
 merges (other than `--abort` and `--quit`), `git pull` (it fetches and
 merges), inline `alias.*` definitions in both their detached and attached

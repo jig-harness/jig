@@ -560,10 +560,11 @@ browser for the target repository's owner
   pasted one.
 - **Trust is `jig send`'s from a terminal.** A comment the page posts is the
   person's login's comment, counted by the drive's rule for an author
-  (`shared/trusted-authors.ts`), until
-  [item 40](plan.md#40-the-pass-trust-boundary-as-mechanisms) settles how a
-  comment a pass posts under the person's login is told from the person's
-  own. A pass that holds the person's login can already post an answer, so
+  (`shared/trusted-authors.ts`); under a shared login, separating a pass's
+  comments from the person's remains an accepted risk in
+  [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
+  until passes run under a separate identity. A pass that holds the person's
+  login can already post an answer, so
   Send opens no hole such a process does not have. The record names the
   person's login and `dashboard (browser)` as its writer, which tells a
   reader where the answer came from and adds no authority.
@@ -642,9 +643,11 @@ that keeps it.
 pinned merge command and the Orca panel until stage 3. On a host, drive
 passes run with the person's forge login, so a commit button the host
 serves could be pressed by any process running as the person, a pass
-included. So the server gains no write route until item 40 settles whose
-write is a person's; stage 3 then settles which proof that a person is
-present each of its commits asks for. The act route
+included (an accepted shared-login risk in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
+So the server gains no write route until a separate pass identity or
+attested proof can tell a person's write from a pass's; stage 3 then
+settles which proof that a person is present each of its commits asks for. The act route
 ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md#the-act-route))
 writes nothing itself: off by default and on the private socket alone, it
 hands a listed person's confirmed act to `jig send` and never merges. Answers to parked decisions are not
@@ -660,25 +663,30 @@ on an event the browser marks as the user's own (`isTrusted`). That stops a
 script sending it made-up events, not input that a process running as the
 person injects through the operating system, which the browser marks as
 the user's own too. If the try finds a way to drive the panel from outside
-Orca's window, the answer box and the merge button are held back until item 40
-settles, and the panel offers the answer line to copy. A pass or any
+Orca's window, the answer box and the merge button are held back until a
+separate pass identity or attested proof separates a person's action from a
+pass's, and the panel offers the answer line to copy. A pass or any
 process that holds the person's login can already post a comment or run a
-merge command under it, so it needs no panel to answer its own park or to
-merge, and until item 40 the panel opens no hole such a process does not
-already have. The panel's answers carry `jig send`'s record, which names
-the writer and its host, with no plan and no proof. Once item 40 tells a
-person's answer from a pass's, the panel's and the page's answers are held
-to the same rule as every other answer.
+merge command under it (an accepted shared-login risk in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
+so it needs no panel to answer its own park or to
+merge, and under that shared login the panel opens no hole such a process
+does not already have. The panel's answers carry `jig send`'s record, which
+names the writer and its host, with no plan and no proof. Once a separate
+identity or attested proof tells a person's answer from a pass's, the
+panel's and the page's answers are held to the same rule as every other
+answer.
 
 **The page's own acts are a different path.** Under [ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md) and
 [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md), the person's browser sends an act straight to the
 forge or tracker with the person's own token, never through the host, and an
-act is trusted as `jig send` from the person's terminal is. Item 40 is no
-prerequisite of them; the overview's physical-device probes must pass before
-any action code beyond Send is built, and item 40 only gives a class that
-needs proof its proof.
+act is trusted as `jig send` from the person's terminal is. Separate pass
+identity is no prerequisite of them; the overview's physical-device probes
+must pass before any action code beyond Send is built, and only a class
+that needs proof waits on a mechanism that supplies that proof.
 
-**If item 40 never settles**, the server never writes. Stage 3 still builds its
+**Without a separate pass identity or attested proof**, the server never
+writes. Stage 3 still builds its
 steps 2 and 3, not step 1: the runner, `plan` and the chat, which explains
 and drafts without writing. Its plan cards offer the command to copy, and a
 person answers with Send, `jig send` or the panel. Stages 1 and 2 stand on their
@@ -733,10 +741,11 @@ person's. These rules keep every write theirs:
   writes once; expired, it is refused and the page plans again. So a crash
   never doubles a write. A verb's audit lives in the forge's own event (who
   set the label or the assignment, who merged) and the plan's file, which
-  `jig gc` removes 90 days after it settles. Until item 40 settles, either
+  `jig gc` removes 90 days after it settles. Under a shared login, either
   is the word of the person's login, which a pass holding that login could
-  also write; item 40's protected mark or separate identity is what makes
-  it evidence.
+  also write (an accepted risk in
+  [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions));
+  a protected mark or separate identity is what would make it evidence.
 - **The runner is one implementation behind an interface, locked down.**
   The dashboard hands a runner the system prompt, the replayed turns and its tool
   server (a Model Context Protocol server started for the turn) and reads
@@ -1626,8 +1635,8 @@ that fixture; 8 needs 3, 6 and 7; 9 needs 8's fixtures; 10 needs 9.
    laptop reading two hosts through a hub. It draws stage 3's cards and the chat now,
    because one round is one person's session and the layout (where the
    cards sit at phone width and chat sits on desktop) is what a second
-   round would redo; if item 40 changes what a write asks for, a card is redrawn inside
-   that layout. The earlier round forbade any control that looks like a
+   round would redo; if a later proof mechanism changes what a write asks for,
+   a card is redrawn inside that layout. The earlier round forbade any control that looks like a
    write, so the cards that write are drawn as stage 3. The round itself is
    a person's; it lands under [`prototypes/`](prototypes/rubric.md) with
    its scorecard.
@@ -1676,10 +1685,13 @@ a requirement whatever that result.
 8. The Orca catalog and the host's staged install.
 9. A link from each notice to its Needs you card.
 
-**Stage 3: the chat, and writes once item 40 settles whose write is a
-person's.** Steps 2 and 3 need nothing from item 40. Step 1 waits for
-item 40 and commits the plans step 2 renders; until it is built, a plan
-card offers its command to copy.
+**Stage 3: the chat, and host writes once a separate identity or attested
+proof separates a person's write from a pass's.** Steps 2 and 3 need none of
+that. Step 1 waits for that separation (recorded as an accepted shared-login
+risk in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions))
+and commits the plans step 2 renders; until it is built, a plan card offers
+its command to copy.
 
 1. Proof that a person is present, `commit` with the plan's durable states,
    its file's `jig gc` kind and the plan id beside its record,

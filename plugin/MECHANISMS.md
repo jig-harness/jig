@@ -1143,7 +1143,9 @@ stops a model. A team that runs passes unattended should know which:
   endpoints, and non-object JSON hook payloads for Claude Code and for
   Codex when its registered hook is trusted (a script-file operand such as
   `bash <script file>` is outside the hook's static check). Second, on
-  POSIX hosts the driver prepends a per-pass `PATH` shim directory for
+  POSIX hosts the driver prepends a
+  [pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
+  on `PATH` for
   `git`, `gh`, `glab` and `hub` (`shared/drive-pass-shim.ts`) around every
   spawned pass — covering OpenCode passes, custom pass commands, Codex
   passes whose hook is not loaded, and commands executed from script files

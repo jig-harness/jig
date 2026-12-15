@@ -56,8 +56,12 @@ repository-scoped GitHub App with Contents and Pull requests write and
 Checks read. It must have no ruleset bypass. Without an eligible configured
 App, the dispatcher refuses to merge. Every merge remains subject to branch
 protection. Only the dispatcher issues delegated merge requests.
-The [pass trust boundary](../../design/plan.md#40-the-pass-trust-boundary-as-mechanisms)
-covers enforcement against a pass using the host’s credentials directly.
+The [pass trust boundary](../../GLOSSARY.md#pass-trust-boundary)
+([MECHANISMS.md](../../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions))
+enforces direct push and merge refusal through the pre-tool hook and POSIX
+[pass-guard shim directories](../../GLOSSARY.md#pass-guard-shim-directory),
+recording same-user, shared-credential and native-Windows escapes as
+accepted risks.
 
 Jig may delegate converged fixes with green `gates` and `AI review (majordomo)`
 checks and every review thread resolved. Security-labelled work stays with a

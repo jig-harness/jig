@@ -414,10 +414,12 @@ follows the guard structured answers sets for every surface
   changes and costs), and only the second click sends.
 - Any other pick sends on the first click.
 - **Attested classes** (`autonomy.attested_classes`: by default
-  destructive, release and legal) get no buttons until item 40 accepts the
-  hub's bridge, on a machine that runs no pass, as proof that a person
-  answered. A host's bridge never offers them, since its identity is the
-  passes' login. Their message carries the copy lines and the link.
+  destructive, release and legal) get no buttons until the hub's bridge, on a
+  machine that runs no pass, is accepted as proof that a person answered. A
+  host's bridge never offers them, since its identity is the passes' login (an
+  accepted shared-login risk in
+  [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
+  Their message carries the copy lines and the link.
 - No button sends several answers: there is no "approve all".
 
 Each decision whose writer accepts words, and whose class the placement may
@@ -650,8 +652,8 @@ One pull request per step, each shippable alone:
 7. **Across hosts.** The read commands from the hub's view of every host,
    and a new owner keeping its predecessor's threads. Waits on the hub's
    third stage.
-8. **Attested classes on the hub's bridge**, once item 40 accepts the
-   bridge on a machine that runs no pass as proof.
+8. **Attested classes on the hub's bridge**, once the bridge on a machine
+   that runs no pass is accepted as proof that a person answered.
 
 ## Left out
 

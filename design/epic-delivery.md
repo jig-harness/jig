@@ -275,10 +275,11 @@ edited, or malformed.
 
 ### Closure authority, trust boundary, and rejection flow
 
-#### Shared-credential trust boundary (item 40) and Wave 1 human closure
+#### Shared-credential trust boundary and Wave 1 human closure
 
 As [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-and plan item 40 record, an unattended pass running under a person's shared
+records as an accepted risk of the
+[pass trust boundary](../GLOSSARY.md#pass-trust-boundary), an unattended pass running under a person's shared
 login posts comments under that same credential. On a shared-login host, no
 script reading a tracker comment can mechanically separate a headless
 `/jig:accept-epic` pass from the person whose login it shares.
@@ -300,10 +301,13 @@ Because of that boundary:
   not a cryptographic human boundary: under a shared login a headless pass can
   forge the same comment, so no Wave 1 script may treat that comment as proof
   of personhood or trigger automatic closure from it.
-- **Opt-in deterministic `epic-close` is gated on plan item 40.** Once item 40
-  isolates pass credentials (so a headless acceptance pass uses a distinct
-  credential that cannot forge a person's sign-off, or closure reads an
-  attested human confirmation a pass cannot create), a repository and owner
+- **Opt-in deterministic `epic-close` is gated on pass credential isolation.**
+  Under a shared login, a pass's comments cannot be separated from a person's
+  (an accepted risk in
+  [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
+  Once a headless acceptance pass uses a distinct credential that cannot forge
+  a person's sign-off, or closure reads an attested human confirmation a pass
+  cannot create, a repository and owner
   host may opt in (`dispatch.epic_closure: auto-on-accept` on the default
   branch, default `human`, plus `epic-close` in the host's
   `repositories[].stages`) to let the deterministic tick close an epic on a
@@ -329,7 +333,7 @@ Because of that boundary:
     `childWatermark`;
   - no active person hold on the epic (`pickup_holds` or `hold` label).
 
-  Even after item 40, only a clean `ACCEPT` closes an epic: any tail or
+  Even with credential isolation or attested confirmation, only a clean `ACCEPT` closes an epic: any tail or
   plan/roadmap leftover first goes through the human-confirmed
   [follow-up settlement](#closing-an-accept-with-followups-epic).
 
@@ -357,8 +361,10 @@ bun epic-sweep.ts --close-accepted --epic "<KEY>" --input "<scope.json>" --reply
   verifies plan/roadmap removal on the fetched integration branch, then
   transitions the epic to `done`. It extracts no tails and records no operator
   steps: a clean `ACCEPT` has none left. The shared-login confirmation remains
-  process evidence only; item 40 is required before it can be treated as a
-  human attestation.
+  process evidence only (an accepted risk in
+  [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions));
+  a separate pass credential or attested proof is required before it can be
+  treated as a human attestation.
 - The existing `--propose` / `--accept` sweep (`<!-- jig:epic-waiver -->`)
   stays intact for multi-epic human waivers when nobody ran an acceptance
   review; a waiver never overrides a `REJECT` verdict or an invalid newest
@@ -853,18 +859,19 @@ tests, documentation, and the audit where applicable.
    handover, acceptance/rejection closure loop, and `docs/LIFECYCLE.md` / audit
    updates.
 
-### Gated on plan item 40 — Opt-in deterministic `epic-close`
+### Gated on pass credential isolation — Opt-in deterministic `epic-close`
 
 9. **Add opt-in `dispatch.epic_closure: auto-on-accept` and `epic-close`
-   stage** (waits on plan item 40 credential isolation or attested human
+   stage** (waits on separate pass credentials or attested human
    confirmation): deterministic tick-side closure on clean `ACCEPT` with
    independent re-reads and deterministic plan/roadmap heading verification.
 
 ## Left out
 
 - **Auto-closing epics under a shared login.** Wave 1 keeps closure
-  human-confirmed; opt-in `epic-close` waits on plan item 40 so an unattended
-  pass cannot satisfy its own closure authority.
+  human-confirmed; opt-in `epic-close` waits on separate pass credentials or
+  attested human confirmation so an unattended pass cannot satisfy its own
+  closure authority.
 - **Replacing or duplicating `jig dispatch` inside `/jig:do-epic`.** Child
   scheduling, overlap admission, auto-batching, drive monitoring, and delegated
   merges remain deterministic tick responsibilities; `/jig:do-epic` never

@@ -10,23 +10,11 @@ and what changed is recorded in [CHANGELOG.md](CHANGELOG.md).
 ## Now
 
 First comes what lets a team's pull requests reach merge-ready with nobody
-watching. An agent working alone cannot get past a person. The dispatcher
-leaves no work stranded. A person sees and steers the work from one
-place, with each piece of work and its correspondence together. Every run
-the dispatcher starts says what it concluded. Last, a host
-can run the line on its own model-provider accounts and on a choice of agent
-programs.
-
-### 40. The pass trust boundary as mechanisms
-
-An agent that works one round of a pull request's review with nobody
-watching, a [drive pass](plugin/MECHANISMS.md#the-two-kinds-of-part),
-usually uses the login of the person who started the drive. The shared
-login leaves two accepted risks. A script can trust a comment from the
-agent as if the person wrote it, and an agent's commit can loosen a check.
-The open work covers direct pushes and merges outside the pre-tool hook. The
-[mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-records which safeguards enforce those limits and which risks are accepted.
+watching. The dispatcher leaves no work stranded. A person sees and steers
+the work from one place, with each piece of work and its correspondence
+together. Every run the dispatcher starts says what it concluded. Last, a
+host can run the line on its own model-provider accounts and on a choice of
+agent programs.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 
@@ -82,8 +70,9 @@ close the epic or file gaps. Only a clean `ACCEPT` closes an epic: after
 removes the epic's plan and roadmap entries, then a fresh review must
 `ACCEPT`. A re-run a person asks for is recorded before its review starts,
 so a host crash repeats only a review that never finished. Opt-in automatic
-closure on a clean `ACCEPT` waits on
-[the pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms). Next,
+closure on a clean `ACCEPT` waits for passes to run under a separate
+credential, an accepted risk in the
+[mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions). Next,
 `jig ask --epic` combines one epic's tracker and line state. `/jig:do-epic`
 then lets a person steer one epic from planning to closure, on a dispatch
 host or locally without one.
@@ -232,20 +221,21 @@ metered use.
 
 ## Next
 
-Next comes delegated merge, once an agent cannot push or merge by any other
-path. Then come what lets a second team adopt Jig: one control plane for a
-team on several machines and a reference reviewer for pull requests. The
-control plane brings the line to a team's chat. Then come work that arrives
-complete, reviews that catch what checks cannot, practices the modules and
-skills lack, measurement and tooling for the developer machine.
+Next comes delegated merge. Then come what lets a second team adopt Jig: one
+control plane for a team on several machines and a reference reviewer for
+pull requests. The control plane brings the line to a team's chat. Then come
+work that arrives complete, reviews that catch what checks cannot, practices
+the modules and skills lack, measurement and tooling for the developer
+machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
 An opt-in setting that lets the dispatcher merge the exact commit a drive
-certified, for a repository that chooses to delegate the merge. Wider
-adoption waits until
-[the pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms) holds, so
-an agent has no other way to push or merge.
+certified, for a repository that chooses to delegate the merge. Hooks and
+command shims enforce direct push and merge limits for unattended passes
+(the [pass trust boundary](GLOSSARY.md#pass-trust-boundary)), with residual
+same-user and shared-credential risks in the
+[mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions).
 
 ### 60. A reference reviewer for pull requests
 
