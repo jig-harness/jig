@@ -1,0 +1,375 @@
+/**
+ * From tracks to findings. Each scope is judged alone; then the line is
+ * judged without the scopes that warned, and only a warning that survives
+ * there is a line-wide finding. One finding stands for one origin, however
+ * many scopes share it, and has one owner. Changes that claim to repair a
+ * finding the replay had already raised are left out, so a repair never
+ * reads as fresh rework. Nothing here changes a policy or starts a run.
+ */
+import type { Change, Decision, Evidence, Pending } from "./evidence.ts";
+import { analysePaths, type PathResult, statedReverts } from "./edits.ts";
+import { MEASURES, startedIn, tile } from "./measures.ts";
+import type { Protocol } from "./protocol.ts";
+import { type Ctx, judgeMeasure, type Track } from "./tracks.ts";
+
+export const LINE = "(line)";
+
+export interface Component {
+  label: string;
+  status: "warning" | "recovered";
+  /** The latest window's state: what the signal says now. */
+  latest: string;
+  /** What would clear it. */
+  clears: string;
+}
+export interface RepairClaim {
+  change: string;
+  outcome: Change["outcome"];
+  ended: number | null;
+  recheck: string;
+}
+export interface PauseItem {
+  id: string;
+  kind: Pending["kind"];
+  scope: string;
+  effect: "would wait" | "continues";
+  why: string;
+}
+export interface Finding {
+  id: string;
+  kind: "rework" | "backlog";
+  origin: string;
+  scopes: string[];
+  owner: string;
+  state: "warning" | "recovered";
+  firstSeen: number;
+  lastSeen: number;
+  raisedAt: number;
+  components: Component[];
+  /** The latest windows cannot say whether the cause persists. */
+  signalMissing: boolean;
+  repairs: RepairClaim[];
+  acts: Decision[];
+  stopInForce: boolean;
+  pause: PauseItem[];
+}
+export interface Analysis {
+  ctx: Ctx;
+  scopes: Record<string, Track[]>;
+  line: Track[] | null;
+  paths: PathResult[];
+  findings: Finding[];
+}
+
+const rework = (t: Track) => t.kind === "rework";
+const warned = (t: Track) => t.status !== "none";
+const MISSING = new Set([
+  "unavailable",
+  "sparse",
+  "undecided",
+  "incomparable",
+  "unknown",
+  "silent",
+]);
+
+function judgeAll(cs: Change[], ctx: Ctx): Track[] {
+  return MEASURES.map((m) => judgeMeasure(cs, m, ctx));
+}
+
+function clearsTrack(p: Protocol): string {
+  return `${p.recoverWindows} consecutive windows, each fully observed, with coverage of at least ${Math.round(p.coverageFloor * 100)}% and ${p.minSample} or more changes, whose upper bound is within ${Math.round(p.recoveryMargin * 100)} points of the baseline`;
+}
+
+/** The conflict cause behind at least half of the conflicts in the worse windows, if one is. */
+function causeOf(cs: Change[], tracks: Track[], ctx: Ctx): string | null {
+  const windows = new Set(tracks.filter(warned).flatMap((t) => t.worse));
+  const conflicts = [...windows]
+    .flatMap((i) =>
+      startedIn(cs, ctx.judged[i] as Ctx["judged"][number], ctx.cut),
+    )
+    .flatMap((c) => c.conflicts ?? []);
+  const counts = new Map<string, number>();
+  for (const k of conflicts)
+    if (k.cause) counts.set(k.cause, (counts.get(k.cause) ?? 0) + 1);
+  const [top] = [...counts].sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  );
+  return top && top[1] * 2 >= conflicts.length ? top[0] : null;
+}
+
+interface Group {
+  kind: Finding["kind"];
+  origin: string;
+  scopes: Set<string>;
+  line: boolean;
+  parts: {
+    status: Component["status"];
+    first: number;
+    last: number;
+    raisedAt: number;
+    component: Component;
+  }[];
+}
+
+function groupsOf(
+  p: Protocol,
+  ctx: Ctx,
+  changes: Change[],
+  scopes: Record<string, Track[]>,
+  line: Track[] | null,
+  paths: PathResult[],
+  remaining: string[],
+): Group[] {
+  const groups = new Map<string, Group>();
+  const add = (
+    kind: Finding["kind"],
+    origin: string,
+    scopeNames: string[],
+    isLine: boolean,
+    part: Group["parts"][number],
+  ) => {
+    const id = `${kind}:${origin}`;
+    const g = groups.get(id) ?? {
+      kind,
+      origin,
+      scopes: new Set<string>(),
+      line: false,
+      parts: [],
+    };
+    for (const s of scopeNames) g.scopes.add(s);
+    g.line ||= isLine;
+    g.parts.push(part);
+    groups.set(id, g);
+  };
+  const fromTracks = (
+    name: string,
+    tracks: Track[],
+    names: string[],
+    cs: Change[],
+    isLine: boolean,
+  ) => {
+    const live = tracks.filter(warned);
+    if (live.length === 0) return;
+    const opposed = paths
+      .filter(
+        (x) => x.status !== "none" && x.scopes.some((s) => names.includes(s)),
+      )
+      .sort(
+        (a, b) =>
+          b.undos.length - a.undos.length || a.path.localeCompare(b.path),
+      )[0];
+    const cause = causeOf(cs, tracks, ctx);
+    const origin = opposed
+      ? `path:${opposed.path}`
+      : cause
+        ? `cause:${cause}`
+        : isLine
+          ? "line"
+          : `scope:${name}`;
+    for (const t of live)
+      add(live.some(rework) ? "rework" : "backlog", origin, names, isLine, {
+        status: t.status === "warning" ? "warning" : "recovered",
+        first: t.first as number,
+        last: t.lastWorse as number,
+        raisedAt: t.raisedAt as number,
+        component: {
+          label: t.label,
+          status: t.status === "warning" ? "warning" : "recovered",
+          latest: t.latest,
+          clears: clearsTrack(p),
+        },
+      });
+  };
+  for (const [name, tracks] of Object.entries(scopes))
+    fromTracks(
+      name,
+      tracks,
+      [name],
+      changes.filter((c) => c.scope === name),
+      false,
+    );
+  if (line)
+    fromTracks(
+      LINE,
+      line,
+      remaining,
+      changes.filter((c) => remaining.includes(c.scope)),
+      true,
+    );
+  for (const x of paths.filter((y) => y.status !== "none"))
+    add("rework", `path:${x.path}`, x.scopes, false, {
+      status: x.status === "warning" ? "warning" : "recovered",
+      first: x.first as number,
+      last: x.lastSeen as number,
+      raisedAt: x.raisedAt as number,
+      component: {
+        label: `opposing edits at ${x.path}`,
+        status: x.status === "warning" ? "warning" : "recovered",
+        latest: x.latest,
+        clears: `${p.recoverWindows} consecutive observed windows in which the path is edited, every change has its edits collected and no undo occurs`,
+      },
+    });
+  return [...groups.values()];
+}
+
+function finding(g: Group, ev: Evidence, p: Protocol): Finding {
+  const scopes = [...g.scopes].sort();
+  const owner =
+    scopes.length === 1 && !g.line ? ev.owners[scopes[0] as string] : undefined;
+  const components = g.parts.map((x) => x.component);
+  const warning = components.some((c) => c.status === "warning");
+  return {
+    id: `${g.kind}:${g.origin}`,
+    kind: g.kind,
+    origin: g.origin,
+    scopes,
+    owner: owner ?? p.decisionOwner,
+    state: warning ? "warning" : "recovered",
+    firstSeen: Math.min(...g.parts.map((x) => x.first)),
+    lastSeen: Math.max(...g.parts.map((x) => x.last)),
+    raisedAt: Math.min(...g.parts.map((x) => x.raisedAt)),
+    components,
+    signalMissing:
+      warning &&
+      components.some((c) => c.status === "warning" && MISSING.has(c.latest)),
+    repairs: [],
+    acts: [],
+    stopInForce: false,
+    pause: [],
+  };
+}
+
+/** One pass: the findings over the changes that are not excluded. */
+export function analyse(
+  ev: Evidence,
+  p: Protocol,
+  excluded: ReadonlySet<string>,
+): Analysis {
+  const changes = ev.changes.filter((c) => !excluded.has(c.id));
+  const { baseline, judged } = tile(ev, p);
+  const ctx: Ctx = { p, cut: ev.cut, baseline, judged };
+  const names = [...new Set(changes.map((c) => c.scope))].sort();
+  const scopes = Object.fromEntries(
+    names.map((n) => [
+      n,
+      judgeAll(
+        changes.filter((c) => c.scope === n),
+        ctx,
+      ),
+    ]),
+  );
+  const paths = analysePaths(changes, [...baseline, ...judged], ev.cut, p);
+  const warnedScopes = new Set([
+    ...names.filter((n) => (scopes[n] as Track[]).some(warned)),
+    ...paths.filter((x) => x.status !== "none").flatMap((x) => x.scopes),
+  ]);
+  const remaining = names.filter((n) => !warnedScopes.has(n));
+  const rest = changes.filter((c) => remaining.includes(c.scope));
+  const line = rest.length > 0 ? judgeAll(rest, ctx) : null;
+  const groups = groupsOf(
+    p,
+    ctx,
+    changes,
+    scopes,
+    line?.some(warned) ? line : null,
+    paths,
+    remaining,
+  );
+  const findings = groups
+    .map((g) => finding(g, ev, p))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  return { ctx, scopes, line, paths, findings };
+}
+
+export interface Replay {
+  analysis: Analysis;
+  /** Changes that named a finding and were left out as its repair. */
+  matched: string[];
+  /** Claims that matched no finding raised before the change started; counted as ordinary work. */
+  unmatched: { change: string; claims: string; why: string }[];
+  statedReverts: ReturnType<typeof statedReverts>;
+  unmatchedActs: Decision[];
+}
+
+function recheck(c: Change, f: Finding, ctx: Ctx): string {
+  if (c.outcome !== "merged" || c.ended === null)
+    return `not merged (${c.outcome})`;
+  const after = ctx.judged.filter((w) => w.from >= (c.ended as number)).length;
+  const need = ctx.p.recoverWindows;
+  if (after < need)
+    return `pending: ${after} of ${need} windows have started since the merge`;
+  return f.state === "recovered"
+    ? "rechecked: the finding has recovered"
+    : "rechecked: the finding still warns";
+}
+
+/** Two passes: the findings with every claimed repair left out, then the final ones. */
+export function replay(ev: Evidence, p: Protocol): Replay {
+  const claims = ev.changes.filter((c) => c.repairs !== undefined);
+  const first = analyse(ev, p, new Set(claims.map((c) => c.id)));
+  const raised = new Map(first.findings.map((f) => [f.id, f.raisedAt]));
+  const matched = claims.filter(
+    (c) =>
+      (raised.get(c.repairs as string) ?? Number.POSITIVE_INFINITY) <=
+      c.started,
+  );
+  const analysis = analyse(ev, p, new Set(matched.map((c) => c.id)));
+  const unmatched: Replay["unmatched"] = claims
+    .filter((c) => !matched.includes(c))
+    .map((c) => ({
+      change: c.id,
+      claims: c.repairs as string,
+      why: raised.has(c.repairs as string)
+        ? "the finding was raised after the change started"
+        : "no such finding was raised",
+    }));
+  const known = new Set(analysis.findings.map((f) => f.id));
+  for (const c of matched)
+    if (!known.has(c.repairs as string))
+      unmatched.push({
+        change: c.id,
+        claims: c.repairs as string,
+        why: "the finding is gone once the repair is left out",
+      });
+  for (const f of analysis.findings) {
+    f.repairs = matched
+      .filter((c) => c.repairs === f.id)
+      .map((c) => ({
+        change: c.id,
+        outcome: c.outcome,
+        ended: c.ended,
+        recheck: recheck(c, f, analysis.ctx),
+      }));
+    f.acts = ev.decisions
+      .filter((d) => d.finding === f.id)
+      .sort((a, b) => a.at - b.at);
+    f.stopInForce = f.acts.at(-1)?.act === "stop";
+    f.pause =
+      f.state === "warning"
+        ? ev.pending
+            .filter((x) => f.scopes.includes(x.scope))
+            .map((x) => pauseOf(x, f))
+        : [];
+  }
+  return {
+    analysis,
+    matched: matched.map((c) => c.id),
+    unmatched,
+    statedReverts: statedReverts(ev.changes),
+    unmatchedActs: ev.decisions.filter((d) => !known.has(d.finding)),
+  };
+}
+
+/** What a scoped pause would do to one piece of pending work. Nothing is paused. */
+function pauseOf(x: Pending, f: Finding): PauseItem {
+  const base = { id: x.id, kind: x.kind, scope: x.scope };
+  if (x.repairs === f.id)
+    return { ...base, effect: "continues", why: "it is the linked repair" };
+  if (x.kind === "pickup")
+    return { ...base, effect: "would wait", why: "a new pickup in the scope" };
+  return {
+    ...base,
+    effect: "continues",
+    why: `${x.kind} work empties the queue`,
+  };
+}

@@ -1,0 +1,138 @@
+# Recurring rework replay
+
+A line of agents can finish every run inside its retry budget and still redo
+the same work again and again: the same changes conflict, one change undoes
+another, a person steps in more often than before. Each run looks fine; the
+accumulated cost shows only across runs. This tool replays a line's delivery
+evidence in fixed windows and reports persistent deterioration, so a person
+can investigate it. It separates work that is redone after a pickup from work
+that waits for a person, and it says which scope is affected and what
+evidence would clear the warning.
+
+It is **experimental and read-only**. It reads local files, writes nothing,
+calls nothing and starts nothing. A report never changes a policy, pauses
+anything or files an issue. It ships with no release and is no maturity
+requirement. The practice it serves is
+[M11's worked example](../../modules/M11-process-observability/README.md#rework-across-runs-a-worked-example),
+with
+[M12's conflict analysis](../../modules/M12-parallel-agent-ergonomics/README.md)
+and [M8's handling of a cause that returns](../../modules/M8-learning-loop/README.md#a-cause-that-returns).
+
+## Usage
+
+```sh
+# An observation: your own evidence file.
+bun tools/recurring-rework/replay.ts --evidence evidence.json
+
+# The same, with a protocol you declared beforehand, as JSON.
+bun tools/recurring-rework/replay.ts --evidence evidence.json --protocol protocol.json --json
+
+# A demonstration on synthetic evidence.
+bun tools/recurring-rework/replay.ts --scenario sustained
+```
+
+Scenarios: `opposing-edits`, `stated-revert`, `overlap-only`, `spike`,
+`sparse`, `sustained`, `recovery`, `unavailable`, `mix-shift`, `backlog`,
+`repair`. A demonstration says so in its first line.
+
+It exits 0 with the report, and 2 for a usage error, a file it cannot read,
+or evidence or a protocol that is invalid. Invalid evidence is refused with
+the field at fault named (a bad instant, a duplicate id, an end before its
+start, a change after the cut).
+
+## The protocol
+
+Every threshold is declared before any change is scored. `DEFAULT_PROTOCOL`
+in [protocol.ts](protocol.ts) holds them; `--protocol` replaces it as a
+whole (every field, no other). The report prints the values and a short
+SHA-256 digest of them, so a threshold edited after a result shows.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| window length, baseline windows | 7 days, 2 (pooled) | Windows end at the cut; the first two are the baseline |
+| minimum sample, per workload | 8, 3 | Fewer changes make a window `sparse`, or a workload too thin to compare |
+| coverage floor | 80% | Share of a window's changes whose measure was collected |
+| comparable share of the baseline mix | 50% | Less than this makes a window `incomparable` |
+| worse margin, recovery margin | 20, 10 points | Where the change from the baseline counts as worse, or as clear |
+| windows to warn, to recover | 2, 2 | Consecutive windows |
+| limits | over 3 rounds, 1 or more interventions, 24 h to a first answer | What makes a change count toward a measure |
+| opposing edits | 50% of lines, 2 undos | An undo reverses at least that share; a path warns at that many undos between owners |
+
+Five measures, each the share of changes that crossed a limit: conflict
+while being worked, late review rounds and unplanned interventions
+(rework), conflict while waiting for a person and a slow first answer
+(backlog). Open and unknown work has a place in each: the share is a pair of
+bounds, counting it as not over, then as over. Each window is compared
+like for like, with each workload's share weighted by the baseline's mix, so
+a shift in the work is reported as mix, never as deterioration.
+
+A **missing** field was not collected and is unknown; `null`, `[]` or `0`
+was collected and has not happened. Missing data never warns and never
+recovers: a window it makes unavailable leaves the streaks as they are.
+
+## The evidence
+
+One JSON file, `recurring-rework-evidence/v1`: `observed` (the intervals the
+collector covered), `cut` (when evidence ends), `changes`, `owners` (scope to
+owner), `decisions` (a person's `stop` and `resume`) and `pending` (work
+waiting in the line). A change carries `id`, `workload`, `scope`, `owner`,
+`started`, `ended` (null while open), `outcome` (`merged`, `closed` or
+`open`) and the fields below. `scenarios.ts` builds small examples.
+
+**No collector exists.** Jig does not write this file. The table says where
+each field can come from today, and what is missing.
+
+| Field | Where it can come from in Jig today |
+| --- | --- |
+| `id`, `started`, `ended`, `outcome` | The forge's pull request: opened, merged or closed time |
+| `workload` | The tracker item's type facet |
+| `scope` | The pull request's change areas ([`change-areas` skill](../../plugin/skills/change-areas/README.md)) |
+| `owner` | The change's author on the forge. A scope's owner (`owners`) is a person's declaration; Jig records none |
+| `conflicts` | The [live conflict record](../../plugin/skills/resolve-conflicts/SKILL.md#the-live-record) (path, cause, pull request), for this clone only, and the history report's replay of merges. Silence in either does not prove a clean pull request |
+| `rounds` | `drive-state.ts rounds <PR>` of the [`drive-pr` skill](../../plugin/skills/drive-pr/README.md) |
+| `interventions` | Re-arms and takeovers in the drive's ledger and the dispatcher's outcome log. An unplanned human act is not marked as such anywhere, so a collector decides which acts count |
+| `review_requested_at`, `first_answer_at` | The forge's pull request timeline: the review request, and the first review or comment by someone other than the author |
+| `edits` | The pull request's commits, with each changed line hashed. No Jig tool does this |
+| `reverts` | A revert's own commit message (`This reverts commit`); the live conflict record also logs reverts. The reason is a person's |
+| `repairs` | Nothing: a person writes the finding id this change repairs, in the pull request, for a collector to read |
+| `decisions` | `jig send` records and drive mailbox directives; each names a finding id the replay itself derives, so a person writes it down |
+| `pending` | `jig dispatch line --json` |
+
+## Stopping and resuming by hand
+
+The report previews what a scoped pause would do and pauses nothing. Jig has
+no scope-wide pause. Today a person holds new pickups one item at a time on
+the dispatching host, with `jig send 'pickup@owner/name#KEY' hold`, and
+withdraws a hold with `release` at the same address
+([plugin README](../../plugin/README.md#telling-a-station-what-to-do)). A
+running drive is held with `jig send drive@owner/name <PR> pause` and
+`resume pause`; drives, conflict repair, merges and follow-ups are not held
+by a pickup hold. Nothing resumes by itself: when a finding recovers while a
+stop is in force, the report says a person may resume.
+
+## Layout
+
+| File | Role |
+| --- | --- |
+| `evidence.ts`, `protocol.ts` | The evidence file and its boundary check; the protocol and its digest |
+| `measures.ts` | The five measures, their bounds and medians, and the windows |
+| `tracks.ts` | One measure over the windows: like-for-like state, streaks, warning |
+| `edits.ts` | Opposing edits: undo against overlap, a path's warning and recovery |
+| `findings.ts` | Smallest scope, one finding per origin, one owner, repairs, stop and resume, pause preview |
+| `report.ts`, `replay.ts` | The text report and the command |
+| `scenarios.ts` | The demonstrations, and the small builder the tests reuse |
+
+The tests sit beside the files and run from the repository root with
+`bun test tools/recurring-rework`, on synthetic evidence only.
+
+## Why the audit criteria stay as they are
+
+The audit scores observable facts about a repository: a file exists, a job
+runs, a hook is configured. This replay is an experiment with no collector
+and no result from a real line, so there is nothing a repository could show.
+The practice text asks for nothing new that an adopter's repository would
+hold, and the existing criteria already cover what it relies on
+([M12](../../plugin/skills/audit/criteria/M12-parallel-agent-ergonomics.yaml)'s
+measured conflict hotspots,
+[M8](../../plugin/skills/audit/criteria/M8-learning-loop.yaml)'s approval of
+scaffolding changes). A criterion waits until a real line has been studied.
