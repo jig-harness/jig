@@ -187,6 +187,7 @@ changes are marked **Breaking** and say what a consumer changes.
   program reports to its terminal through OSC 7501.
 - Defined the planned priorities record, progress review and overview terms,
   with a design for reproducible ranking and confirmed browser actions.
+- The glossary explains the proposed [Jig Procedures](GLOSSARY.md#jig-procedure) and [Jig Exchange](GLOSSARY.md#jig-exchange) and how a listing differs from permission to run a check.
 
 ### Changed
 
