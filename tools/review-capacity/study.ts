@@ -31,7 +31,7 @@ const USAGE = `usage: bun tools/review-capacity/study.ts (--log <file>... | --sc
                            {"repo": "owner/name", "number": 12, "mergedAt": …, "closedAt": …}
   --scenario <name>        a demonstration on synthetic rows instead of a log
   --from <instant>         the window's start (default: 14 days before its end)
-  --to <instant>           the window's end (default: the last row's time)
+  --to <instant>           the window's end (default: just after the last row)
   --baseline <instant>     the start of a baseline window as long as the window
   --repo <owner/name>      study only this repository; repeat for several
   --pool                   judge every repository against one shared queue
@@ -238,7 +238,9 @@ const FORTNIGHT_MS = 14 * DAY_MS;
 /** The window a run reads unless told otherwise: a scenario's own, else the fortnight up to the last row. */
 function fallbackWindow(loaded: Loaded): Interval {
   const lastMs = (loaded.rows.at(-1) as TimedRow).ms;
-  return loaded.window ?? { fromMs: lastMs - FORTNIGHT_MS, toMs: lastMs };
+  // The window is half-open, so it ends just after the last row to keep that row inside it.
+  const toMs = lastMs + 1;
+  return loaded.window ?? { fromMs: toMs - FORTNIGHT_MS, toMs };
 }
 
 /** `--from` and `--to` where given; a `--to` alone moves the fortnight with it. */

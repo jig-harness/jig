@@ -152,6 +152,20 @@ describe("partial logs", () => {
     expect(verdicts(study).includes("start")).toBe(false);
   });
 
+  it("judges no pickup clear on the ready queue alone, since no row marks a pull request already ready when the rows begin", () => {
+    const rows = rowsOf(
+      heartbeat(T0 - 2 * DAY, T0 - DAY, null),
+      heartbeat(T0 - DAY, T0 + DAY + HOUR),
+      pickups,
+    );
+    const study = analyse(
+      { rows, facts: [] },
+      options(window, { scope: "ready" }),
+    );
+    expect(study.startKnown).toBe(false);
+    expect(verdicts(study).includes("start")).toBe(false);
+  });
+
   it("compares a baseline window of the same length, and withholds a conclusion below the coverage floor", () => {
     const merged = (day: number) => [
       ended({

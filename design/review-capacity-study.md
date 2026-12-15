@@ -65,7 +65,9 @@ A study states these before it reads a figure, and its report keeps them:
   coverage floor (90% by default); a log that does not reach back before
   need rows began; windows whose queues are about as deep, which cannot
   show whether depth goes with lost readiness; or unknown verdicts
-  outnumbering either decisive one. A negative result, where the deeper
+  outnumbering either decisive one. The report withholds its own
+  conclusion on the first two; the person reading it applies the last two.
+  A negative result, where the deeper
   queue goes with no more lost readiness and no longer waits, is a result:
   record it.
 - **Evidence gaps, time and cost.** The report lists what it could not see,
@@ -122,7 +124,9 @@ says, and these are the log's particulars:
   them wherever the rows are observed.
 - When the rows begin after need rows did, a need already open then and
   never closed is invisible, so the upper series is no bound: the study
-  judges no pickup clear.
+  judges no pickup clear. No row marks a pull request already ready when
+  the rows begin, so a study of the ready queue alone judges no pickup
+  clear either.
 
 ### The candidate rule
 

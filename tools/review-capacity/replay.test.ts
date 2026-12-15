@@ -158,6 +158,27 @@ describe("replay", () => {
     );
   });
 
+  it("reads a person's releases in any order, overlapping or not", () => {
+    const releases = [
+      { fromMs: at(7.5), toMs: at(8.5) },
+      { fromMs: at(2.5), toMs: at(3.2) },
+      { fromMs: at(2.8), toMs: at(3.5) },
+    ];
+    const result = replay({
+      rule,
+      observed,
+      upper,
+      upperBounds: true,
+      decisions,
+      releases,
+      window,
+    });
+    const released = result.judged
+      .filter((j) => j.verdict === "released")
+      .map((j) => j.pickup.target);
+    expect(released).toEqual(["#2", "#5"]);
+  });
+
   it("adds replays into one summary", () => {
     const result = replay({
       rule,

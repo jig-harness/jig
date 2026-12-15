@@ -19,7 +19,7 @@ import {
   type PreservedKind,
 } from "./decisions.ts";
 import type { Interval } from "./episodes.ts";
-import { cutsWithin, holding, totalMs } from "./intervals.ts";
+import { cutsWithin, holding, merged, totalMs } from "./intervals.ts";
 import { type Rule, ruleSpans, type Span } from "./rule.ts";
 import type { Segment } from "./timeline.ts";
 
@@ -143,11 +143,13 @@ export function replay(input: ReplayInput): Replay {
   const inWindow = input.decisions.filter(
     (d) => d.ms >= input.window.fromMs && d.ms < input.window.toMs,
   );
+  // A person's releases come from several sources in any order and may overlap; the lookup needs them sorted and disjoint.
+  const releases = merged(input.releases);
   return {
     rule: input.rule,
     judged: inWindow
       .filter(isNewPickup)
-      .map((pickup) => judge(pickup, spans, input.releases)),
+      .map((pickup) => judge(pickup, spans, releases)),
     spans,
     preservedWhileHeld: preservedWhileHeld(inWindow, spans),
   };

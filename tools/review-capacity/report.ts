@@ -4,7 +4,7 @@
  * none of it can claim.
  */
 import { isoFromMs } from "../../plugin/shared/time.ts";
-import type { Study, StudyOptions, Totals } from "./analyse.ts";
+import type { Scope, Study, StudyOptions, Totals } from "./analyse.ts";
 import type { WindowCoverage } from "./coverage.ts";
 import type { CauseRow, Spread } from "./measures.ts";
 import type { Judged, ReplaySummary } from "./replay.ts";
@@ -99,7 +99,9 @@ function gapLines(cov: WindowCoverage): string[] {
   return [...listed, ...more];
 }
 
-function startLine(study: Study): string {
+function startLine(study: Study, scope: Scope): string {
+  if (scope === "ready")
+    return "  no row marks a pull request already ready when the rows begin, so no pickup is judged clear on the ready queue alone";
   if (study.needHistoryMs === null)
     return "  no row names a release that logs needs, so needs are not observed at all";
   const begins = `need rows begin ${at(study.needHistoryMs)}`;
@@ -108,7 +110,7 @@ function startLine(study: Study): string {
     : `  ${begins}; the rows do not reach back before then, so a need already open then that never closed is missing: no pickup is judged clear (give the earlier log)`;
 }
 
-function coverageLines(study: Study): string[] {
+function coverageLines(study: Study, scope: Scope): string[] {
   const m = study.total.measures;
   const cov = m.coverage;
   return [
@@ -116,7 +118,7 @@ function coverageLines(study: Study): string[] {
     "Coverage (all repositories)",
     `  observed ${share(cov.share)} of the window (${cov.status}); ${plural(cov.gaps.length, "stretch", "stretches")} not observed${cov.gaps.length > 0 ? ":" : ""}`,
     ...gapLines(cov),
-    startLine(study),
+    startLine(study, scope),
     `  ready waits come from drives that ended ready and ready notices; ${plural(m.unseenMerges, "merge shows", "merges show")} no ready wait and count in the upper bound only`,
     `  ready pull requests with no end seen and nothing to say they still wait: ${count(m.endsUnseen.count)}${m.endsUnseen.oldestMs === null ? "" : ` (the oldest began ${span(m.endsUnseen.oldestMs)} before the end)`}; they count in the upper bound only, and forge facts settle them`,
     `  ends timed by a follow-up's or re-drive's start, so the merge or the loss came earlier: ${count(m.endsBounded)}; waits whose start is bounded, not seen: ${count(m.startsBounded)}`,
@@ -197,7 +199,10 @@ function workLines(t: Totals): string[] {
 function queueLines(study: Study): string[] {
   if (study.queues.length < 2) return [];
   const busy = study.queues.filter(
-    (q) => q.measures.byCause.length > 0 || q.replay.judged.length > 0,
+    (q) =>
+      q.measures.coverage.status === "unknown" ||
+      q.measures.byCause.length > 0 ||
+      q.replay.judged.length > 0,
   );
   const idle = study.queues.length - busy.length;
   return [
@@ -210,6 +215,8 @@ function queueLines(study: Study): string[] {
         ]),
     ...busy.map((q) => {
       const m = q.measures;
+      if (m.coverage.status === "unknown")
+        return `  ${m.queue}: not observed in the window; its queue is unknown`;
       const s = q.replay.judged;
       const n = (v: string) => s.filter((j) => j.verdict === v).length;
       return `  ${m.queue}: observed ${share(m.coverage.share)}; depth ${m.observed.atStart} to ${m.observed.atEnd} (peak ${m.observed.peak}); oldest ${m.oldestAtEnd === null ? "none" : span(m.oldestAtEnd.ageMs)}; wait ${hours(m.waitMs)}; merged ${count(q.work.merged)}; new pickups: wait ${n("wait")}, start ${n("start")}, unknown ${n("unknown")}, released ${n("released")}`;
@@ -328,7 +335,7 @@ export function report(
 ): string {
   return [
     ...header(study, options, source),
-    ...coverageLines(study),
+    ...coverageLines(study, options.scope),
     ...(study.total.measures.coverage.status === "unknown"
       ? UNOBSERVED
       : [...waitingLines(study.total), ...workLines(study.total)]),

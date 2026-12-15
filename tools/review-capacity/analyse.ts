@@ -118,13 +118,16 @@ function queuesOf(rows: readonly TimedRow[], options: StudyOptions): Queue[] {
   return repos.map((repo) => ({ name: repo, repos: new Set([repo]) }));
 }
 
-/** Whether the rows reach back before need rows began, so no need already open then can be missing. */
+/**
+ * Whether the rows reach back before need rows began, so no need already open then can be missing.
+ * No row marks a pull request already ready when the rows begin, so the ready queue alone never has a known start.
+ */
 function startKnown(
   rows: readonly TimedRow[],
   cov: Coverage,
   scope: Scope,
 ): boolean {
-  if (scope === "ready") return true;
+  if (scope === "ready") return false;
   const first = rows.find(
     (r) => r.kind === "event" && !r.event.startsWith("park-"),
   );
