@@ -29,8 +29,10 @@ const forge = JSON.parse(readFileSync(process.env.FAKE_FORGE, "utf8"));
 if (forge.fail) { console.error("HTTP 401: Bad credentials"); process.exit(1); }
 const query = args.find((a) => a.startsWith("query=")) ?? "";
 const rateLimit = { cost: 1, remaining: 4999, resetAt: new Date().toISOString(), limit: 5000 };
+const baseRef = (tip) =>
+  tip === undefined ? {} : { baseRef: tip === null ? null : { target: { oid: tip } } };
 const repository = query.includes("EarlierBaseRetarget")
-  ? { pullRequest: { baseRefName: "main", baseRefOid: forge.baseOid ?? "f".repeat(40), ...(forge.baseTip === undefined ? {} : { baseRef: forge.baseTip === null ? null : { target: { oid: forge.baseTip } } }), timelineItems: { nodes: forge.retargets ?? [] } } }
+  ? { pullRequest: { baseRefName: "main", baseRefOid: forge.baseOid ?? "f".repeat(40), ...baseRef(forge.baseTip), timelineItems: { nodes: forge.retargets ?? [] } } }
   : { pullRequests: { nodes: forge.landings ?? [] } };
 console.log(JSON.stringify({ data: { rateLimit, repository } }));
 `;
@@ -672,6 +674,14 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     expect(s.git("log", "-1", "--format=%P").trim()).toBe(
       `${feature} ${rev("main")}`,
     );
+  });
+
+  it("refuses a base ref the forge names without a head commit", () => {
+    guardedFixture();
+    const r = guardedRun(3, {}, { oid: rev("main"), tip: "" });
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain("names no base commit");
+    expect(s.git("status", "--porcelain")).toBe("");
   });
 
   it("refuses a caller-chosen pull request that is not the driven one", () => {

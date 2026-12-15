@@ -314,15 +314,18 @@ function drivenIdentityRefusal(input: StartMergeInput): string | null {
  * The base branch's head as the forge names it: the live head of the
  * branch (`baseRef.target.oid`), which a fetch of the base reaches, or the
  * pull request's recorded base commit (`baseRefOid`) only when the forge
- * names no live head (a base ref it no longer has). The recorded commit
+ * has no base ref (a base branch it no longer has). The recorded commit
  * stays behind the branch whenever other pull requests merge into the base
  * before this one's head moves, so it is never preferred over the live one.
+ * Null when the answer names neither, or names a base ref without a head.
  */
 function forgeBaseHead(shape: Record<string, unknown>): string | null {
+  if (shape.baseRef === null || shape.baseRef === undefined) {
+    const recorded = shape.baseRefOid;
+    return isString(recorded) && recorded !== "" ? recorded : null;
+  }
   const live = valueAt(shape, "baseRef", "target", "oid");
-  if (isString(live) && live !== "") return live;
-  const recorded = shape.baseRefOid;
-  return isString(recorded) && recorded !== "" ? recorded : null;
+  return isString(live) && live !== "" ? live : null;
 }
 
 /**
