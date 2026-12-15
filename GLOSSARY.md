@@ -1726,6 +1726,20 @@ make, use the entry's term instead.
   group as one card, and one answer on it is sent to each target as that
   target's own answer; `jig ask --waiting` names each need's group
   ([design](design/need-classes.md#identical-questions-fold)).
+- **Durable question identifier** — the identifier of a need's question that
+  stays the same across ticks and reloads for as long as the question is open,
+  derived from the need's class, target, decision key (a thread park's own key
+  included) and occurrence identity rather than from its wording, so two
+  questions on one pull request, or one question reopened on the same target,
+  never share an identifier and an answer or receipt always names the
+  question it replies to.
+- **Option version** — the digest of a need's framing (question, options and
+  recommended option). A change to any of these produces a new option version,
+  and an answer to an older version is refused rather than applied.
+- **Heavier-first ranking** — the Merge view's order for ready pull requests:
+  priority, released pickup holds, high-risk changed lines, total changed lines
+  and time ready, so larger changes land first and smaller ones absorb the
+  conflicts ([design](design/dispatch-dashboard.md)).
 - **Decision class** — one row of the *HITL* registry, named by a short
   slug (`merge`, `scope`, `human-thread`, …): a kind of decision that must
   stay a person's. A repository lists its classes in
