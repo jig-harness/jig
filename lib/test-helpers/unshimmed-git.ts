@@ -25,13 +25,18 @@ function isShimDirectory(dir: string): boolean {
   );
 }
 
-/** `Bun.which("git")` on `path`, never a pass-guard shim. */
+/**
+ * `Bun.which("git")` past the active pass-guard shim: only the entries after
+ * the first shim directory, so a wrapper ahead of it (which calls the shim
+ * back) is never the answer. Without a shim directory, the whole `path`.
+ */
 export function unshimmedGit(path = process.env.PATH ?? ""): string | null {
-  const unshimmed = path
-    .split(delimiter)
-    .filter((dir) => !isShimDirectory(dir))
-    .join(delimiter);
-  return Bun.which("git", { PATH: unshimmed });
+  const entries = path.split(delimiter);
+  const at = entries.findIndex(isShimDirectory);
+  const rest = (at === -1 ? entries : entries.slice(at + 1)).filter(
+    (dir) => !isShimDirectory(dir),
+  );
+  return Bun.which("git", { PATH: rest.join(delimiter) });
 }
 
 class UnshimmedGitError extends Error {}

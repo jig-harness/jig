@@ -87,6 +87,10 @@ describe("unshimmedGit", () => {
       join(plain, "git"),
     );
     expect(() => requireUnshimmedGit(shim)).toThrow();
+    const wrapper = make("wrapper", ["git"]);
+    expect(unshimmedGit([wrapper, shim, plain].join(delimiter))).toBe(
+      join(plain, "git"),
+    );
   });
 
   it("detects live lookups and ignores comments", () => {
