@@ -41,6 +41,7 @@ import { dashboardSettings } from "../lib/dashboard-config.ts";
 import { hubDashboardSource } from "../lib/dashboard-hub-source.ts";
 import type {
   Answer,
+  LineHealth,
   RowsAnswer,
   StateAnswer,
 } from "../lib/dashboard-contract.ts";
@@ -81,6 +82,7 @@ function linePayload(repo: string, runId: string, pr: number, title: string) {
       notes: [],
     },
     sessions: [],
+    capacity: { busy: 70_707, slots: 80_808 },
     needs: [
       {
         cause: "parked",
@@ -392,6 +394,51 @@ describe("dashboard.hub config and hub-sourced dashboard server", () => {
     expect(bobState.value.line?.hosts?.map((h) => h.name)).toEqual([
       "worker-east",
     ]);
+
+    // Nothing of the other repository, its host or this host's machine is in
+    // any answer Bob reads, as it was sent.
+    const bobReads = await Promise.all(
+      ["/state", "/rows?window=7d", "/scoreboard", "/health"].map((path) =>
+        fetch(`http://dashboard${path}`, {
+          unix: dashSock,
+          headers: { "tailscale-user-login": "bob@example.com" },
+        } as RequestInit).then(async (res) => {
+          expect(res.status).toBe(200);
+          return res.text();
+        }),
+      ),
+    );
+    for (const secret of [
+      "acme/two",
+      "worker-west",
+      host2,
+      "/repos/",
+      "acct",
+      "needs a decision",
+      "70707",
+      "80808",
+    ])
+      expect(bobReads.join("\n")).not.toContain(secret);
+    expect(bobReads[0]).toContain("acme/one");
+    const bobReceiptRes = await fetch(
+      `http://dashboard/receipt?run=${host1}:run-1`,
+      {
+        unix: dashSock,
+        headers: { "tailscale-user-login": "bob@example.com" },
+      } as RequestInit,
+    );
+    expect(bobReceiptRes.status).toBe(403);
+
+    const aliceHealth = (await (
+      await fetch(
+        `${dashUrl.origin}/health?token=${encodeURIComponent(token ?? "")}`,
+      )
+    ).json()) as Answer<LineHealth>;
+    expect(aliceHealth.ok && aliceHealth.value).toMatchObject({
+      busy: 2 * 70_707,
+      slots: 2 * 80_808,
+      staleHosts: [],
+    });
 
     const noViewerRes = await fetch("http://dashboard/state", {
       unix: dashSock,

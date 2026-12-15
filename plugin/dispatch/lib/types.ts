@@ -138,6 +138,8 @@ export interface ClaimedItem {
   soleServedIdentity?: string;
   /** When the tracker last saw the item change; absent where the read has none. */
   updatedAt?: string;
+  /** The tracker's own row for it, where the read kept one. */
+  queueIssue?: import("../../skills/do-item/scripts/lib/tracker/port.ts").PoolIssue;
   /** Under `stalledScope: claimed`, a trusted claim marker naming the identity is on the item (`found`), or whether one is could not be read (`unread`); absent when none is. */
   claimMarker?: "found" | "unread";
 }
@@ -305,6 +307,8 @@ export interface DrivenPr {
   waiting?: WaitingPark[];
   /** For a ledger that read: every park it holds and the receipts of those re-arms unparked (`park-events.ts`). */
   parks?: import("./park-events.ts").LedgerParks;
+  /** For a ledger that read: its counted rounds and what their gates observed. */
+  rounds?: import("./work-rounds.ts").DriveRounds;
   /** For a `stale` ledger: what its stop does not settle. */
   stale?: StaleCause;
   /** A CI-repair re-drive that the ordinary allowance spent, kept only for the steward's separately guarded flake re-drive. */

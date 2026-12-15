@@ -29,7 +29,6 @@
  */
 import { FORGE_BODY_LIMIT } from "../../../../../shared/records/comment-limit.ts";
 export { FORGE_BODY_LIMIT } from "../../../../../shared/records/comment-limit.ts";
-import { isFixDependentOutcome } from "../outcome.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { redact, redactStrings } from "../../../../../shared/redact.ts";
 export { redact, redactStrings } from "../../../../../shared/redact.ts";
@@ -57,6 +56,15 @@ import {
   type VerifiedAuthor,
 } from "../../../../../shared/trusted-authors.ts";
 import { stallThresholdMs } from "../doctor.ts";
+import { heldFromLedger } from "./ledger-held.ts";
+export { heldFromLedger } from "./ledger-held.ts";
+import {
+  dropMalformedRounds,
+  ledgerRoundFields,
+  seedRoundRecords,
+  withOlderRoundRecordsCut,
+} from "./ledger-rounds.ts";
+import type { RoundRecord } from "./round-records.ts";
 import {
   type DriveState,
   type HeldItem,
@@ -191,6 +199,8 @@ export interface Ledger extends circuit.LedgerCircuit {
   roundPaths?: RoundPaths[];
   /** The round at which the brake's evidence was last consumed by a churn park. */
   churnAckRound?: number;
+  /** What each counted round's gate observed, for the dashboard (`round-records.ts`). */
+  roundRecords?: RoundRecord[];
   driver: LedgerDriver;
   /** The handoff narrative's last lines. */
   narrative: string[];
@@ -275,6 +285,7 @@ export function ledgerFromState(
         : receipt;
     }),
     ...ledgerChurnFields(s),
+    ...ledgerRoundFields(s),
     driver: ledgerDriverWithProbe(s, opts.driver),
     narrative: opts.narrative.slice(-NARRATIVE_LINES).map(redact),
     cut: [
@@ -451,7 +462,7 @@ export function renderLedger(
   if (bytes(body) <= limit) return { body, ledger: l };
   // This is optional telemetry. It must not prevent the resumable control
   // record, its decisions, or the visible summary from fitting on the forge.
-  l = withTelemetryCut(l);
+  l = withOlderRoundRecordsCut(withTelemetryCut(l));
   body = ledgerBody(l, true, writer);
   if (bytes(body) <= limit) return { body, ledger: l };
   l = withOlderFinishesCut(l);
@@ -635,6 +646,7 @@ export function parseLedger(body: string): ParsedLedger | null {
     !/^[a-f0-9]{40}$/.test(ledger.reviewCarriedFrom)
   )
     delete ledger.reviewCarriedFrom;
+  dropMalformedRounds(ledger);
   const refused = dropMalformedCircuit(ledger, read.fields);
   if (refused !== null) return refused;
   const { probe, ...driver } = ledger.driver;
@@ -976,37 +988,6 @@ export function claimFloor(claims: readonly ClaimComment[]): number {
   return effectiveClaims(claims).reduce((max, c) => Math.max(max, c.id), 0);
 }
 
-/** A ledger's held items that carry what a held item needs. */
-export function heldFromLedger(held: readonly LedgerHeld[]): {
-  held: HeldItem[];
-  dropped: string[];
-} {
-  const out: HeldItem[] = [];
-  const dropped: string[] = [];
-  for (const h of held) {
-    const answerless = h.kind === "finding" && (h.reason ?? "") === "";
-    if (
-      h.outcome === undefined ||
-      answerless ||
-      (h.kind === "thread" && !isFixDependentOutcome(h.outcome))
-    ) {
-      dropped.push(h.key);
-      continue;
-    }
-    out.push({
-      key: h.key,
-      kind: h.kind,
-      outcome: h.outcome,
-      round: h.round,
-      actor: h.actor,
-      ...(h.commentUrl === undefined ? {} : { commentUrl: h.commentUrl }),
-      ...(h.reason === undefined ? {} : { reason: h.reason }),
-      ...(h.verifiedSha === undefined ? {} : { verifiedSha: h.verifiedSha }),
-    });
-  }
-  return { held: out, dropped };
-}
-
 /**
  * `local` with the ledger's resumable subset laid over it. The quota park
  * stays this clone's own: the ledger carries no account, and a wall another
@@ -1050,6 +1031,7 @@ export function seedFromLedger(
     ...base,
     ...rewound,
     ...seedChurnFields(local, l),
+    ...seedRoundRecords(local, l),
     rounds: l.round,
     attempts: l.attempts,
     attemptsHead: l.attemptsHead,

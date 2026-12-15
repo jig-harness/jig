@@ -4,7 +4,8 @@
  * from `dashboard/`) reads the line
  * the newest tick wrote (`GET /state`, `lib/line-store.ts`) and the outcome log
  * (`GET /rows`, `lib/dashboard-log.ts`), a scoreboard by release over that
- * log (`GET /scoreboard`, `lib/scoreboard.ts`) and the live checks
+ * log (`GET /scoreboard`, `lib/scoreboard.ts`), the Health view's figures
+ * over it (`GET /health`, `lib/dashboard-health.ts`) and the live checks
  * (`GET /checks`). `GET /capacity` reads local dispatch and worker consumption.
  * Current PR state is read separately
  * through `GET /pr`, cached for a minute with bounded forge concurrency.
@@ -136,6 +137,7 @@ function readsOf(
     "/rows": (url, viewer) => source.rows(url.searchParams, now(), viewer),
     "/scoreboard": (url, viewer) =>
       source.scoreboard(url.searchParams, now(), viewer),
+    "/health": (url, viewer) => source.health(url.searchParams, now(), viewer),
     "/checks": () => readChecks(),
     "/capacity": () => readCapacity(now()),
   };
@@ -315,6 +317,7 @@ function readAnswer<T>(outcome: Outcome<T>, request: Request): Response {
     code === "viewer-required"
       ? 401
       : code === "viewer-refused" ||
+          code === "receipt-refused" ||
           code === "viewer-ambiguous" ||
           code === "repository-refused"
         ? 403

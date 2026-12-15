@@ -53,6 +53,7 @@ import {
 } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import { defaultReviewerCheckFor } from "../../skills/drive-pr/scripts/lib/overlay.ts";
 import { trustedAutomationOf } from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
+import type { PullDiff } from "../../skills/drive-pr/scripts/lib/pull-diff.ts";
 import { isNeed } from "./line.ts";
 import {
   automationFor,
@@ -106,6 +107,10 @@ export interface BoardCard {
   withheld: string | null;
   /** The pull requests that wait behind it in a serialized area. */
   unblocks: number[];
+  /** Its base branch's commit the facts were read against; absent when the forge gave none. */
+  base?: string;
+  /** Its size and changed files, for the line's merge evidence; a receipt leaves it out. Absent when the read lacked it. */
+  pullDiff?: PullDiff;
   /** When its drive converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
   /** In Coming only because this pull request, also behind its base, is in update next: the predicate places it in Ready to merge. */
@@ -653,6 +658,15 @@ async function placeAll(
   return { cards, unread };
 }
 
+/** What the board's read says of a merge beyond its conditions, for the line's merge evidence. */
+const mergeReads = ({
+  baseOid,
+  diff,
+}: ForgeFacts): Pick<BoardCard, "base" | "pullDiff"> => ({
+  ...(baseOid ? { base: baseOid } : {}),
+  ...(diff === undefined ? {} : { pullDiff: diff }),
+});
+
 /** Place one pull request: by the drive route for a converged drive, by the facts route for a candidate. */
 async function placeOne(
   { input, io, rules, startedMs }: Placing,
@@ -707,6 +721,7 @@ async function placeOne(
       .filter(([, hold]) => hold.leader === item.number)
       .map(([n]) => n)
       .sort((a, b) => a - b),
+    ...mergeReads(facts),
     since:
       drive === undefined
         ? isoFromMs(io.now())

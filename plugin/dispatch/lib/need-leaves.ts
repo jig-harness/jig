@@ -25,6 +25,7 @@ import { swallow } from "../../shared/errors.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { LineNeed, LineSettled } from "./dashboard-contract.ts";
 import type { ParkLeft } from "./park-events.ts";
+import { settledQuestions } from "./question-record.ts";
 
 /** How far back the line's settled list reaches. */
 export const SETTLED_WINDOW_MS = 24 * 3_600_000;
@@ -263,6 +264,7 @@ export function leaveOf(
     tickActed(acted.filter((a) => a.steward !== undefined)) ??
     (gone ? null : tickActed(acted)) ??
     factsChanged(need, after, open);
+  const settled = { outcome: "left" as const, ...why, at: why.at ?? at };
   return {
     repo: need.repo,
     targets: [need.target],
@@ -271,9 +273,8 @@ export function leaveOf(
     title: need.title,
     url: need.url,
     question: questionOf(need),
-    outcome: "left",
-    ...why,
-    at: why.at ?? at,
+    ...settled,
+    ...settledQuestions(need, settled),
   };
 }
 
@@ -341,6 +342,13 @@ function parsed(value: string): LineSettled | null {
   }
 }
 
+/** Adds `e`'s targets and questions to the entry of the same answer. */
+function join(same: LineSettled, e: LineSettled): void {
+  same.targets.push(...e.targets.filter((t) => !same.targets.includes(t)));
+  if (e.questions !== undefined)
+    same.questions = [...(same.questions ?? []), ...e.questions];
+}
+
 /** One answer that settled several needs is one entry listing every target. */
 function grouped(entries: readonly LineSettled[]): LineSettled[] {
   const out: LineSettled[] = [];
@@ -356,8 +364,7 @@ function grouped(entries: readonly LineSettled[]): LineSettled[] {
       const copy = { ...e, targets: [...e.targets] };
       out.push(copy);
       if (key !== null) byAnswer.set(key, copy);
-    } else
-      same.targets.push(...e.targets.filter((t) => !same.targets.includes(t)));
+    } else join(same, e);
   }
   return out;
 }
@@ -381,6 +388,15 @@ function unsettledEntry(
   need: LineNeed,
 ): LineSettled {
   const outcome = a.outcome === "refused" ? "refused" : "held";
+  const settled = {
+    at: a.claimedAt,
+    outcome,
+    by: "person",
+    who: a.author,
+    option: a.option,
+    how: `chose ${a.option}, ${outcome}${a.detail === null ? "" : `: ${a.detail}`}; its card stays open`,
+    answer: linkOf(a.answer),
+  } as const;
   return {
     repo: a.repo,
     targets: [a.target],
@@ -389,16 +405,17 @@ function unsettledEntry(
     title: need.title,
     url: need.url,
     question: questionOf(need),
-    at: a.claimedAt,
-    outcome,
-    by: "person",
-    who: a.author,
+    ...settled,
     via: where(a.target),
-    option: a.option,
     recommended: null,
-    how: `chose ${a.option}, ${outcome}${a.detail === null ? "" : `: ${a.detail}`}; its card stays open`,
-    answer: linkOf(a.answer),
     occurrence: a.answer,
+    ...settledQuestions(
+      {
+        ...need,
+        decisions: need.decisions.filter((d) => answersDecision(a, d)),
+      },
+      settled,
+    ),
   };
 }
 

@@ -17,6 +17,7 @@
  * data.
  */
 import type {
+  HostCapacity,
   HubHealth,
   LineAnsweredHold,
   LineCarried,
@@ -29,7 +30,9 @@ import type {
   LineSession,
   LineSettled,
   LineSnapshot,
+  LineWork,
 } from "../../dispatch/lib/dashboard-contract.ts";
+import { withReadableEvidence } from "../../dispatch/lib/line-evidence-fields.ts";
 import { dropped } from "../../shared/dropped.ts";
 import { isRepoIconDataUrl } from "../../shared/repo-icon-url.ts";
 import { attempt } from "../../shared/outcome.ts";
@@ -42,7 +45,7 @@ import { asObject, LINE_PART_KIND } from "./host-wire.ts";
  * or its derivation changes so stored projections rebuild automatically
  * from `hub_reports`.
  */
-export const FOLD_VERSION = 2;
+export const FOLD_VERSION = 3;
 
 /**
  * How many of the newest rows (by `revision`) a projection keeps for each
@@ -101,6 +104,10 @@ export interface ReportedRepoLine {
   readonly parks: readonly LinePark[];
   readonly settled: readonly LineSettled[];
   readonly answeredHolds: readonly LineAnsweredHold[];
+  /** Absent from the report of a host that does not keep work evidence. */
+  readonly work?: readonly LineWork[];
+  /** The whole host's slots, as its tick counted them; absent from the report of a host that does not send them. */
+  readonly capacity?: HostCapacity;
 }
 
 export interface ProjectedLedger {
@@ -222,11 +229,23 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+/** A host's reported slots; `null` when it reported none that read. */
+function capacityOf(value: unknown): HostCapacity | null {
+  const capacity = asObject(value);
+  return capacity === null
+    ? null
+    : {
+        busy: numberOrNull(capacity.busy),
+        slots: numberOrNull(capacity.slots),
+      };
+}
+
 /** Extracts a typed `ReportedRepoLine` from an assembled line report object. */
-function normalizeReportedLine(
-  raw: Record<string, unknown> | null,
+export function normalizeReportedLine(
+  reported: Record<string, unknown> | null,
 ): ReportedRepoLine | null {
-  if (raw === null) return null;
+  if (reported === null) return null;
+  const raw = withReadableEvidence(reported);
   const repo = asObject(raw.repo);
   if (
     repo === null ||
@@ -241,6 +260,7 @@ function normalizeReportedLine(
       : Object.fromEntries(
           Object.entries(repo).filter(([key]) => key !== "icon"),
         );
+  const capacity = capacityOf(raw.capacity);
   return {
     runId: raw.runId,
     startedAt: raw.startedAt,
@@ -256,6 +276,8 @@ function normalizeReportedLine(
     parks: arrayOf<LinePark>(raw.parks),
     settled: arrayOf<LineSettled>(raw.settled),
     answeredHolds: arrayOf<LineAnsweredHold>(raw.answeredHolds),
+    ...(raw.work === undefined ? {} : { work: arrayOf<LineWork>(raw.work) }),
+    ...(capacity === null ? {} : { capacity }),
   };
 }
 
@@ -426,6 +448,7 @@ function toHubHealth(report: HealthReport): HubHealth {
       wakeups: report.changes.wakeups,
       cursorsExpired: report.changes.cursorsExpired,
     },
+    ...(report.withheld === undefined ? {} : { withheld: report.withheld }),
   };
 }
 
@@ -495,6 +518,9 @@ interface SnapshotAccum {
   readonly settled: LineSettled[];
   readonly answeredHolds: LineAnsweredHold[];
   readonly repos: LineRepo[];
+  readonly work: LineWork[];
+  /** Each host's slots, from the newest of its repositories' lines. */
+  readonly capacity: Map<string, { finishedMs: number; slots: HostCapacity }>;
   newestRunId: string;
   newestStartedAtMs: number;
   newestFinishedAtMs: number;
@@ -540,6 +566,13 @@ function appendProjectionLine(
   pushStamped(accum.carried, line.carried, stamp);
   accum.parks.push(...line.parks);
   pushStamped(accum.settled, line.settled, stamp);
+  pushStamped(accum.work, line.work ?? [], stamp);
+  const counted = accum.capacity.get(proj.host);
+  if (
+    line.capacity !== undefined &&
+    (counted === undefined || finishedMs > counted.finishedMs)
+  )
+    accum.capacity.set(proj.host, { finishedMs, slots: line.capacity });
   for (const ah of line.answeredHolds) {
     accum.answeredHolds.push({
       ...ah,
@@ -594,6 +627,8 @@ export function foldHubSnapshot(input: {
     settled: [],
     answeredHolds: [],
     repos: [],
+    work: [],
+    capacity: new Map(),
     newestRunId: "hub",
     newestStartedAtMs: 0,
     newestFinishedAtMs: 0,
@@ -649,7 +684,11 @@ export function foldHubSnapshot(input: {
     ready: accum.ready,
     repos: accum.repos,
     parks: accum.parks,
-    hosts: lineHosts,
+    work: accum.work,
+    hosts: lineHosts.map((host) => {
+      const capacity = accum.capacity.get(host.host)?.slots;
+      return capacity === undefined ? host : { ...host, capacity };
+    }),
     ...(hubHealth === undefined ? {} : { hubHealth }),
   };
 }

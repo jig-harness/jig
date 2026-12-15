@@ -296,6 +296,40 @@ test("confirmation changes with the note, destination, or credential", () => {
   expect(confirmationSignature(n, [answer], "maintainer-a 1")).not.toBe(before);
 });
 
+test("confirmation changes with the question's identity, version or receiver", () => {
+  const source = fixture("picks").line?.needs[0];
+  const decision = source?.decisions[0];
+  assert(source && decision);
+  const record = {
+    id: "question-1",
+    version: "aaaaaaaaaaaa",
+    receiver: "drive@example-org/web#7",
+    evidence: [],
+    sent: null,
+    receipt: null,
+  };
+  const signed = (over: Partial<typeof record>) => {
+    const n = needView(
+      {
+        ...source,
+        decisions: [{ ...decision, questionRecord: { ...record, ...over } }],
+      },
+      { nowMs: 0, timeZone: "UTC" },
+    );
+    const row = n.rows[0];
+    assert(row);
+    return confirmationSignature(n, [rowAnswer(row, null)], "");
+  };
+  const before = signed({});
+  expect(signed({})).toBe(before);
+  for (const over of [
+    { id: "question-2" },
+    { version: "bbbbbbbbbbbb" },
+    { receiver: "drive@example-org/web#8" },
+  ])
+    expect(signed(over)).not.toBe(before);
+});
+
 test("an issue destination is checked against its configured tracker repository", () => {
   const base = {
     repo: "example-org/web",

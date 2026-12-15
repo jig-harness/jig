@@ -7,7 +7,8 @@
  * with `x-jig-front-secret`), never on the webhook tunnel or the host
  * protocol port. Every call requires a viewer identity named by the front
  * and a matching grant from `feed.grants`; every response is filtered
- * strictly to repositories that grant permits.
+ * strictly to repositories that grant permits, and a grant that lists
+ * repositories reads their public facts only (`feed-scope.ts`).
  *
  * Supported operations (`POST /feed` with `{ op, params? }`, or
  * `GET /feed?op=hello|snapshot`):
@@ -15,7 +16,7 @@
  * - `snapshot`: per-partition projections, record envelopes, cursor, health
  * - `changes`: incremental report records after `since` cursor (or `reset: true`)
  * - `log.rows`: bounded outcome rows across visible hosts
- * - `receipt.get`: one tick receipt across granted repositories
+ * - `receipt.get`: one tick receipt, for a grant of `all`
  * - `thread.get`: chronological thread folded from reported records
  */
 import { dropped } from "../../shared/dropped.ts";
@@ -40,6 +41,7 @@ import {
   type ViewerGrant,
 } from "./feed-grants.ts";
 import {
+  type HostChangeRow,
   readActiveIncarnation,
   readHostChanges,
   readHostOutcomes,
@@ -63,6 +65,14 @@ import {
 } from "./feed-wire.ts";
 import type { HealthReport } from "./health.ts";
 import { type Enrollment, listHosts } from "./host-operations.ts";
+import {
+  scopeHostInfo,
+  scopeOutcome,
+  scopeProjection,
+  scopeRecord,
+  scopeThreadEntry,
+  seesFleet,
+} from "./feed-scope.ts";
 import { repoSlug } from "./host-wire.ts";
 import { DIRECTORY_PARTITION, hostPartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
@@ -156,8 +166,11 @@ async function resolveVisibleHosts(
   return ok(resolved);
 }
 
-function toFeedHostInfo(resolved: ResolvedHost): FeedHostInfo {
-  return {
+function toFeedHostInfo(
+  grant: ViewerGrant,
+  resolved: ResolvedHost,
+): FeedHostInfo {
+  return scopeHostInfo(grant, {
     host: resolved.enrollment.host,
     name: resolved.enrollment.request.name,
     incarnation: resolved.active?.incarnation ?? null,
@@ -165,7 +178,7 @@ function toFeedHostInfo(resolved: ResolvedHost): FeedHostInfo {
     repositories: resolved.repositories,
     lastReportAt: resolved.lastReportAt,
     health: resolved.health,
-  };
+  });
 }
 
 /**
@@ -307,7 +320,7 @@ async function handleHello(
         id: grant.viewer,
         repositories: grant.repositories,
       },
-      hosts: ctx.value.hosts.map(toFeedHostInfo),
+      hosts: ctx.value.hosts.map((host) => toFeedHostInfo(grant, host)),
       health: filterHealthForGrant(
         ctx.value.health,
         ctx.value.visibleIds,
@@ -338,9 +351,10 @@ async function handleSnapshot(
     if (!loaded.ok) return loaded;
     for (const proj of loaded.value) {
       if (!grantAllows(grant, proj.repository)) continue;
-      projections.push(proj);
+      const visible = scopeProjection(grant, proj);
+      projections.push(visible);
       records.push(
-        ...envelopesFromProjection(host.enrollment.request.name, proj),
+        ...envelopesFromProjection(host.enrollment.request.name, visible),
       );
     }
   }
@@ -349,8 +363,9 @@ async function handleSnapshot(
     okFeed({
       at: nowMs,
       foldVersion: FOLD_VERSION,
+      viewer: { id: grant.viewer, repositories: grant.repositories },
       cursor: buildCursorForHosts(hosts),
-      hosts: hosts.map(toFeedHostInfo),
+      hosts: hosts.map((host) => toFeedHostInfo(grant, host)),
       projections,
       records,
       health: filterHealthForGrant(health, visibleIds, grant),
@@ -397,6 +412,28 @@ function changeEnvelopeForRow(
     at: isoFromMs(row.reportedAt),
     visibility: "public",
     body,
+  };
+}
+
+/** The changed rows this viewer may read, and the granted repositories whose projection they change. */
+function visibleChanges(
+  grant: ViewerGrant,
+  host: ResolvedHost,
+  rows: readonly HostChangeRow[],
+): { records: FeedRecordEnvelope[]; changedRepos: string[] } {
+  const granted = rows.filter((row) => grantAllows(grant, row.repository));
+  return {
+    records: granted.flatMap((row) => {
+      const envelope = changeEnvelopeForRow(host, row);
+      return envelope === null ? [] : (scopeRecord(grant, envelope) ?? []);
+    }),
+    changedRepos: [
+      ...new Set(
+        granted
+          .filter((row) => PROJECTION_KINDS.has(row.kind))
+          .map((row) => row.repository),
+      ),
+    ],
   };
 }
 
@@ -450,16 +487,8 @@ async function collectChangesForHost(
       ? lastRow.revision
       : host.active.acknowledgement;
 
-  const records: FeedRecordEnvelope[] = [];
-  const changedRepos = new Set<string>();
-  for (const row of rows.value) {
-    if (!grantAllows(grant, row.repository)) continue;
-    if (PROJECTION_KINDS.has(row.kind)) changedRepos.add(row.repository);
-    const envelope = changeEnvelopeForRow(host, row);
-    if (envelope !== null) records.push(envelope);
-  }
-
-  if (changedRepos.size === 0)
+  const { records, changedRepos } = visibleChanges(grant, host, rows.value);
+  if (changedRepos.length === 0)
     return ok({ records, projections: [], scannedRevision, hasMore });
   const rebuilt = await options.ports.storage.run(
     context,
@@ -468,14 +497,14 @@ async function collectChangesForHost(
     {
       host: host.enrollment.host,
       incarnation: host.active.incarnation,
-      repositories: [...changedRepos],
+      repositories: changedRepos,
       now: nowMs,
     },
   );
   if (!rebuilt.ok) return rebuilt;
   return ok({
     records,
-    projections: [...rebuilt.value],
+    projections: rebuilt.value.map((proj) => scopeProjection(grant, proj)),
     scannedRevision,
     hasMore,
   });
@@ -497,7 +526,7 @@ async function handleChanges(
   if (!ctx.ok) return ctx;
   const { nowMs, health, hosts, visibleIds } = ctx.value;
   const filteredHealth = filterHealthForGrant(health, visibleIds, grant);
-  const hostInfos = hosts.map(toFeedHostInfo);
+  const hostInfos = hosts.map((host) => toFeedHostInfo(grant, host));
 
   const resetReason = resetReasonForCursor(decoded, hosts);
   if (resetReason !== null || decoded === null) {
@@ -606,11 +635,12 @@ async function collectOutcomesForHost(
     if (query.repoFilter !== null && item.repository !== query.repoFilter)
       continue;
     const obj = parseJsonBody(item.body);
-    if (obj === null) continue;
+    const row = obj === null ? null : scopeOutcome(grant, item.repository, obj);
+    if (row === null) continue;
     out.push({
       reportedAt: item.reportedAt,
       row: {
-        ...obj,
+        ...row,
         host: host.enrollment.host,
         hostName: host.enrollment.request.name,
       },
@@ -735,17 +765,36 @@ function assembleReceiptAnswer(
   };
 }
 
+/** The run a receipt request names, or why it is turned away before any read. */
+function parseReceiptQuery(
+  grant: ViewerGrant,
+  params: Record<string, unknown>,
+): { readonly runId: string } | HubResponse {
+  const runId = optionalText(params.run);
+  if (runId === null)
+    return failFeed(
+      400,
+      "invalid-params",
+      "receipt.get requires a non-empty run",
+    );
+  return seesFleet(grant)
+    ? { runId }
+    : failFeed(
+        403,
+        "receipt-refused",
+        "a receipt says how a host ran, so only a viewer granted `all` reads one",
+      );
+}
+
 async function handleReceiptGet(
   options: FeedRouteOptions,
   context: UnitContext,
   grant: ViewerGrant,
   params: Record<string, unknown>,
 ): Promise<Outcome<HubResponse>> {
-  const runId = optionalText(params.run);
-  if (runId === null)
-    return ok(
-      failFeed(400, "invalid-params", "receipt.get requires a non-empty run"),
-    );
+  const query = parseReceiptQuery(grant, params);
+  if ("status" in query) return ok(query);
+  const { runId } = query;
   const hostFilter = optionalText(params.host);
   const ctx = await loadFeedContext(options, context, grant);
   if (!ctx.ok) return ctx;
@@ -859,7 +908,7 @@ async function handleThreadGet(
   const allEntries: FeedThreadEntry[] = foldThreadEntries(rows, {
     pr: query.pr,
     item: query.item,
-  });
+  }).map((entry) => scopeThreadEntry(grant, entry));
   const truncated = allEntries.length > query.limit;
   const entries = truncated
     ? allEntries.slice(allEntries.length - query.limit)

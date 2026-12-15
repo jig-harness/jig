@@ -5,6 +5,7 @@
  * receipt and makes the tick's exit `1`; what the tick launched stands, and
  * the next tick writes both again.
  */
+import { withEvidence } from "./line-evidence.ts";
 import { accountStartupNeeds } from "./account-startup.ts";
 import { narrowing } from "./account-tiers.ts";
 import { creditNeeds } from "./provider-park.ts";
@@ -713,7 +714,7 @@ function writeKept(
     "line-unwritten",
     "the dashboard's line was not written, so it keeps showing the tick before",
     () => {
-      const fresh = readBy(
+      const built = readBy(
         buildLine({
           runId: receipt.runId,
           startedAt: receipt.startedAt,
@@ -745,7 +746,7 @@ function writeKept(
         receipt.runId,
         receipt.startedAt,
       );
-      fresh.needs.push(
+      built.needs.push(
         ...accountStartupNeeds(machine.accounts),
         ...creditNeeds(machine.accounts),
         ...sharedAccountQuotaNeeds(
@@ -756,6 +757,11 @@ function writeKept(
           sharedAccountNotified(reports, receipt.finishedAt),
         ),
       );
+      const fresh = withEvidence(built, before, {
+        reports,
+        inputs: tick.inputs,
+        at: receipt.finishedAt,
+      });
       // Even a whole tick merges: another tick may have written a newer part since this one read.
       // A first write leaves the part of a report that brought nothing out: there is no earlier part to keep.
       // A tracker the tick had no credential for leaves its repositories' tracker part as last read with one.

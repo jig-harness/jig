@@ -101,30 +101,37 @@ export function failFeed(
 
 const SPEND_PREFIX = "spend-against-host:";
 
+/**
+ * The hub's health as `grant` may read it. A grant of `all` reads it whole. A
+ * grant that lists repositories reads how fresh the hosts it sees are and what
+ * its own repositories spend: the hub's jobs, sinks, other thresholds and
+ * counts of waiting readers cover every repository, so they are left out
+ * rather than sent as if they were the viewer's.
+ */
 export function filterHealthForGrant(
   health: HealthReport,
   visibleHosts: ReadonlySet<string>,
   grant: ViewerGrant,
 ): HealthReport {
-  const feeds = health.feeds.filter((feed) => {
-    if (feed.feed.startsWith("host:")) {
-      const hostId = feed.feed.slice("host:".length);
-      return visibleHosts.has(hostId);
-    }
-    return true;
-  });
-  const thresholds = health.thresholds.filter((row) => {
-    if (row.signal.startsWith(SPEND_PREFIX)) {
-      const repo = row.signal.slice(SPEND_PREFIX.length);
-      return grantAllows(grant, repo);
-    }
-    return true;
-  });
+  if (grant.repositories === "all") return health;
+  const feeds = health.feeds.filter(
+    ({ feed }) =>
+      feed.startsWith("host:") && visibleHosts.has(feed.slice("host:".length)),
+  );
+  const thresholds = health.thresholds.filter(
+    ({ signal }) =>
+      signal.startsWith(SPEND_PREFIX) &&
+      grantAllows(grant, signal.slice(SPEND_PREFIX.length)),
+  );
   return {
-    ...health,
-    class: overallHealthClass(health.jobs, thresholds, health.sinks),
+    at: health.at,
+    class: overallHealthClass([], thresholds, []),
+    jobs: [],
     feeds,
     thresholds,
+    sinks: [],
+    changes: { held: {}, wakeups: 0, cursorsExpired: 0 },
+    withheld: true,
   };
 }
 

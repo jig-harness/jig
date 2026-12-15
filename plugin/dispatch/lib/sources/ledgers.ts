@@ -120,6 +120,7 @@
  * (`dispatch.adopt`, `adopt.ts`), whatever the labels. No state label is
  * read here.
  */
+import { driveRounds } from "../work-rounds.ts";
 import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { observeHubPull } from "../../../hub/host/report.ts";
 import { stallThresholdMs } from "../../../skills/drive-pr/scripts/lib/doctor.ts";
@@ -857,6 +858,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
     },
     ...waitingOf(classified, park, pr.author?.login),
     parks: ledgerParks(ledger, observedParkReceipts(park)),
+    rounds: driveRounds(ledger),
   };
 }
 

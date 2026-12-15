@@ -16,6 +16,7 @@
  * `--apply`, each stage is a boundary of its own (`stageDefect`): a defect
  * in one stops that stage only, and the turn's other stages still run.
  */
+import { repoEvidence } from "./repo-evidence.ts";
 import { linkPickupConditions } from "./tick-pickup-conditions.ts";
 import { stateRoot } from "../receipts.ts";
 import { defectOf, logDefect, logStageDefect } from "./defect.ts";
@@ -320,6 +321,14 @@ export async function observeOpenedTurn(
     }),
     ...(icon === undefined ? {} : { icon }),
     finalParks,
+    evidence: repoEvidence({
+      slug: opened.repo.slug,
+      open: forge.open,
+      prFiles: observation.prFiles,
+      overlap: observation.overlap,
+      pickups: tracked.pickups,
+      claimed: tracked.claimed,
+    }),
   });
   return { turn, opened, observation };
 }

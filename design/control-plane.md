@@ -1522,7 +1522,10 @@ People sign in to the hub's page through that front, which names the
 viewer, and see the repositories its grants give them. A viewer's grant is
 a line in the hub's settings: the identity the front names, and the
 repositories or the word `all` it may see; editing it is recorded in the
-audit trail. A host's reported records are shown only to viewers, and
+audit trail. `all` is the view of whoever runs the fleet, with the hosts'
+accounts, receipts, paths and slots; a list gives the public facts of its
+repositories alone
+([dispatch-dashboard.md § A front on a private network](dispatch-dashboard.md#a-front-on-a-private-network)). A host's reported records are shown only to viewers, and
 through `jig ask` to hosts, whose grant or scope covers their repository.
 What hosts report is untrusted text, as the forge's text is: the page
 renders it as text, never as markup, and `jig ask` hands it to an agent

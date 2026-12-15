@@ -2,10 +2,10 @@
  * The line after a tick that read only some of the repositories the machine
  * file lists: another tick held the rest (busy), or a wake-up asked for a
  * few. Each repository's part of the line (its needs, its queue, its
- * sessions, its Ready cards and its own entry) comes from the newest tick
- * that read it, and the entry names that tick and when it started (`runId`,
- * `readAt`), so the page can say which part is old and why. A repository the
- * tick read replaces its whole part. A report that found no slug, got no
+ * sessions, its Ready cards, its work and its own entry) comes from the
+ * newest tick that read it, and the entry names that tick and when it started
+ * (`runId`, `readAt`), so the page can say which part is old and why. A
+ * repository the tick read replaces its whole part. A report that found no slug, got no
  * further than opening the repository, or was stopped by a defect before
  * its needs were planned (`unobserved`) brings nothing: its entry
  * carries this tick's refusal, and the part the line before held under the
@@ -68,6 +68,7 @@ export function withoutUnreadParts(fresh: LineSnapshot): LineSnapshot {
     ...(fresh.carried === undefined ? {} : { carried: part(fresh.carried) }),
     queue: part(fresh.queue),
     ...(fresh.ready === undefined ? {} : { ready: part(fresh.ready) }),
+    ...(fresh.work === undefined ? {} : { work: part(fresh.work) }),
   };
 }
 
@@ -158,6 +159,7 @@ export function mergeLine(
     carried: part(previous.carried ?? [], fresh.carried ?? []),
     queue: part(previous.queue, fresh.queue),
     ready: part(previous.ready ?? [], fresh.ready ?? []),
+    work: part(previous.work ?? [], fresh.work ?? []),
     repos: listed.flatMap(({ path }) => {
       const now = freshPaths.get(path);
       const before = keptPaths.get(path);

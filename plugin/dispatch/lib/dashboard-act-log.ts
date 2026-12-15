@@ -20,6 +20,7 @@ import {
 import { dirname, join } from "node:path";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import type { ActQuestion } from "./line-evidence-contract.ts";
 
 /** How one act ended: `started` (written before `jig send` runs; a send with no later line did not finish or was not recorded), `jig send` ran and exited 0, ran and did not, or the route refused the request. */
 export type ActOutcome = "started" | "sent" | "failed" | "refused";
@@ -46,6 +47,8 @@ export interface ActLine {
   exit: number | null;
   /** How to take the act back, as `jig send` printed it; `null` when it printed none. */
   undo: string | null;
+  /** The question it answers, as the server's own line named it when it was planned; absent for another act, and where the line named none. */
+  question?: ActQuestion;
   /** A refusal's or failure's code and reason. */
   code?: string;
   reason?: string;

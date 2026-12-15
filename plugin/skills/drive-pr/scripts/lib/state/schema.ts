@@ -47,6 +47,7 @@ import type { UnattendedDecision } from "./decisions.ts";
 import type { DriveEvent } from "./events.ts";
 import type { CiAction } from "./ci-actions.ts";
 import type { ArbiterRuling } from "./rulings.ts";
+import type { RoundRecord } from "./round-records.ts";
 import type { RecordedLadderVerdict } from "./ladder-verdict-model.ts";
 import { hasUsableOptionalFields } from "./optional-fields.ts";
 import { isoOf, parseMs } from "../../../../../shared/time.ts";
@@ -390,6 +391,8 @@ export interface DriveState extends CircuitBreakerState {
    * on rounds recorded after it. Absent until the brake first parks.
    */
   churnAckRound?: number;
+  /** What each counted round's gate observed (`round-records.ts`). */
+  roundRecords?: RoundRecord[];
   /** The tree the last attach prepared, `null` before one (`driven-branch.ts`). */
   drivenBranch?: DrivenBranch | null;
   /** Every `drive.ts --take-over` of this drive, oldest first (`takeover.ts`). */

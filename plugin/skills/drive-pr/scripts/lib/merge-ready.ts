@@ -42,6 +42,7 @@
 
 /** The lanes of Ready to merge, in the order of the work they ask. */
 import type { Outcome } from "../../../../shared/outcome.ts";
+import type { PullDiff } from "./pull-diff.ts";
 import { parseMs } from "../../../../shared/time.ts";
 import {
   type AutomationFacts,
@@ -134,6 +135,8 @@ export interface ForgeFacts {
   number: number;
   head: string;
   base?: string;
+  /** The size of its diff and its files, which no condition reads; absent when they were not read. */
+  diff?: PullDiff;
   draft: boolean;
   /** `MERGEABLE`, `CONFLICTING` or `UNKNOWN`. */
   mergeable: string;

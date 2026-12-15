@@ -15,6 +15,7 @@ import {
   foldHubSnapshot,
   type HostRepoProjection,
 } from "../../hub/core/feed-fold.ts";
+import type { ViewerRepositories } from "../../hub/core/feed-grants.ts";
 import type { HealthReport } from "../../hub/core/health.ts";
 import {
   FRONT_SECRET_HEADER,
@@ -25,6 +26,7 @@ import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { HUB_SCHEMA } from "../../shared/records/registry-hub.ts";
 import type { DashboardHub } from "./dashboard-config.ts";
 import type { RowsAnswer, StateAnswer } from "./dashboard-contract.ts";
+import { healthQuery, hubHealthFigures } from "./dashboard-health.ts";
 import { type LogFilter, parseFilter } from "./dashboard-log.ts";
 import type { DashboardSource, ReceiptRecord } from "./dashboard-source.ts";
 import { hostTimeZone } from "./host-time.ts";
@@ -50,6 +52,8 @@ interface FeedSnapshotValue {
   hosts: FeedHostInfo[];
   projections: HostRepoProjection[];
   health: HealthReport;
+  /** Whose grant filtered the answer; absent from a hub that does not say. */
+  viewer?: { id: string; repositories: ViewerRepositories };
 }
 
 interface FeedLogRowsValue {
@@ -254,7 +258,8 @@ function buildRowsAnswer(
   for (const row of allRows) {
     repos.add(row.repo);
     stages.add(row.stage);
-    if (row.account !== null) accounts.add(row.account);
+    // A row whose account this viewer may not read names none.
+    if (row.account) accounts.add(row.account);
     const bucket = rowBucket(row);
     buckets.add(bucket);
     if (row.kind === "ended") {
@@ -355,6 +360,41 @@ export function hubDashboardSource(
           null,
           res.value.truncated,
         ),
+      );
+    },
+
+    async health(params, nowMs, viewer) {
+      const query = healthQuery(params, nowMs, tz);
+      const host = params.get("host")?.trim() || null;
+      const snap = await callHubFeed<FeedSnapshotValue>(
+        config,
+        "snapshot",
+        {},
+        viewer,
+      );
+      if (!snap.ok) return snap;
+      const { hosts, projections, viewer: reader } = snap.value;
+      const log = await callHubFeed<FeedLogRowsValue>(
+        config,
+        "log.rows",
+        {
+          fromMs: query.fromMs,
+          toMs: query.toMs,
+          ...(host === null ? {} : { host }),
+        },
+        viewer,
+      );
+      if (!log.ok) return log;
+      const line = foldHubSnapshot({ hosts, projections, health: null, nowMs });
+      return ok(
+        hubHealthFigures({
+          query,
+          rows: log.value.rows,
+          truncated: log.value.truncated,
+          hosts: line?.hosts ?? [],
+          host,
+          fleet: reader === undefined || reader.repositories === "all",
+        }),
       );
     },
 

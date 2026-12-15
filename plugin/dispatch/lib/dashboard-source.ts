@@ -8,7 +8,12 @@
  */
 import { attempt, type Outcome } from "../../shared/outcome.ts";
 import { workersDirectory } from "./capacity-workers.ts";
-import type { RowsAnswer, StateAnswer } from "./dashboard-contract.ts";
+import type {
+  LineHealth,
+  RowsAnswer,
+  StateAnswer,
+} from "./dashboard-contract.ts";
+import { localHealth } from "./dashboard-health.ts";
 import { queryLog } from "./dashboard-log.ts";
 import { type DashboardPr, prReader } from "./dashboard-pr.ts";
 import { hostTimeZone } from "./host-time.ts";
@@ -41,6 +46,11 @@ export interface DashboardSource {
   ):
     | Promise<Outcome<ScoreboardAnswer, string>>
     | Outcome<ScoreboardAnswer, string>;
+  health(
+    params: URLSearchParams,
+    nowMs: number,
+    viewer: string | null,
+  ): Promise<Outcome<LineHealth, string>> | Outcome<LineHealth, string>;
   receipt(
     run: string | null,
     host: string | null,
@@ -80,6 +90,18 @@ export function localDashboardSource(
       const line = readLine(root);
       return attempt("log-unreadable", "the outcome log cannot be read", () =>
         readScoreboard(params, nowMs, root, line.ok ? line.value : null),
+      );
+    },
+    health: (params, nowMs) => {
+      const line = readLine(root);
+      return attempt("log-unreadable", "the outcome log cannot be read", () =>
+        localHealth(
+          params,
+          nowMs,
+          shownTimeZone(root),
+          root,
+          line.ok ? line.value : null,
+        ),
       );
     },
     receipt: () => readLineReceipt(root),

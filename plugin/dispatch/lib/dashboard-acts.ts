@@ -8,10 +8,13 @@
  *   `jig send --dry-run <address> <verb> <args…>` and answers its plan, the
  *   plan's digest (`sha256:<hex>`) and a single-use nonce, good for five
  *   minutes, for the tailnet login that asked. A dry run that exits non-zero
- *   answers its output and exit, and no nonce.
+ *   answers its output and exit, and no nonce. An answer's plan also names
+ *   the question it answers, as this server's line does (`act-question.ts`).
  * - `POST /act/send` with `{nonce, digest}` consumes the nonce and, when
  *   the digest is the plan's, runs the same command without `--dry-run`,
- *   once, and answers its exit, its output and how to take it back.
+ *   once, and answers its exit, its output and how to take it back. An
+ *   answer that was sent names its question and its sender, and no receipt:
+ *   whether the station acted on it is on the line, once it has.
  * - `GET /acts` answers the act log's newest lines (`dashboard-act-log.ts`).
  *
  * Every request needs a granted login (`dashboard-act-guard.ts`); a POST
@@ -61,7 +64,9 @@ import {
   spawnSend,
   writesAsLogin,
 } from "./dashboard-act-send.ts";
+import { actQuestion, sentAnswer } from "./act-question.ts";
 import type { Answer } from "./dashboard-contract.ts";
+import type { ActQuestion } from "./line-evidence-contract.ts";
 
 /** The paths the act route answers. */
 export const ACT_PATHS: ReadonlySet<string> = new Set([
@@ -119,6 +124,7 @@ interface Issued {
   digest: string;
   login: string;
   forgeLogin: string | null;
+  question: { question?: ActQuestion };
   issuedMs: number;
 }
 
@@ -290,14 +296,24 @@ class ActRoute {
       if (now - held.issuedMs >= NONCE_MS) this.issued.delete(nonce);
     const nonce = randomBytes(32).toString("base64url");
     const digest = planDigest(stdout);
+    const found = actQuestion(this.options.root, act);
+    const question = found === null ? {} : { question: found };
     this.issued.set(nonce, {
       request: act,
       digest,
       login: String(asker.login).toLowerCase(),
       forgeLogin: writesAsLogin(stdout),
+      question,
       issuedMs: now,
     });
-    return success({ plan: stdout, output: stderr, digest, nonce, exit });
+    return success({
+      plan: stdout,
+      output: stderr,
+      digest,
+      nonce,
+      exit,
+      ...question,
+    });
   }
 
   private async send(request: Request): Promise<ActReply> {
@@ -399,9 +415,9 @@ class ActRoute {
   private sent(line: ActLine, ran: Awaited<ReturnType<ActRunner>>): ActReply {
     const exit = ran.ok ? ran.value.exit : null;
     const undo = ran.ok ? planRow(ran.value.stdout, "undo") : null;
+    const ended = { ...line, at: isoFromMs(this.options.now()) };
     const wrote = appendAct(this.logPath, {
-      ...line,
-      at: isoFromMs(this.options.now()),
+      ...ended,
       outcome: exit === 0 ? "sent" : "failed",
       exit,
       undo,
@@ -422,7 +438,13 @@ class ActRoute {
     const output = [ran.value.stdout, ran.value.stderr]
       .filter((t) => t !== "")
       .join("\n");
-    return success({ exit, output, undo });
+    return success({
+      exit,
+      output,
+      undo,
+      ...(line.question === undefined ? {} : { question: line.question }),
+      ...sentAnswer(ended, ran.value),
+    });
   }
 
   private list(request: Request): ActReply {
@@ -454,6 +476,7 @@ function sendLine(
     args,
     forgeLogin: held.forgeLogin,
     digest: held.digest,
+    ...held.question,
   };
 }
 

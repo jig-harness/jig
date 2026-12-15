@@ -260,6 +260,9 @@ const payloadFields = <const V extends readonly number[]>(
     // before these fields existed; the reader checks both (`ledger-churn.ts`).
     roundPaths: s.optional(s.unknown()),
     churnAckRound: s.optional(s.unknown()),
+    // The per-round telemetry, unrestricted for the same reason; the reader
+    // leaves a malformed one out (`ledger-rounds.ts`).
+    roundRecords: s.optional(s.unknown()),
     driver: LEDGER_DRIVER_SHAPE,
     narrative: texts,
     cut: texts,

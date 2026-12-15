@@ -1736,6 +1736,12 @@ make, use the entry's term instead.
 - **Option version** — the digest of a need's framing (question, options and
   recommended option). A change to any of these produces a new option version,
   and an answer to an older version is refused rather than applied.
+- **Evidence gap** — a fact that a record on the dispatcher's line does not
+  hold, named with the reason nobody observed it: the checks had no verdict
+  yet, a thread was too long for one read, no tick ran. The record's value is
+  `null`, never zero or "no", since those say that somebody looked; a view
+  shows the reason in its place
+  ([design](design/dispatch-dashboard.md#a-piece-of-work-and-its-views)).
 - **Heavier-first ranking** — the Merge view's order for ready pull requests:
   priority, pickups waiting for that merge, high-risk changed lines, total changed lines
   and time ready, so larger changes land first and smaller ones absorb the
@@ -3503,6 +3509,11 @@ make, use the entry's term instead.
   hosts report; without a hub a dashboard reads its own machine only. Not the
   *views API*, which a page uses to talk to its own server. See
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md#the-source-feed-from-a-host-to-a-dashboard).
+- **Fleet view** — what a viewer whose *hub* grant is `all` reads of the
+  *source feed*: every repository, and what each host runs (accounts, slots,
+  workspaces, paths, receipts). A viewer whose grant lists repositories reads
+  their public facts only, and counts made from those
+  ([configuration](plugin/CONFIGURATION.md#the-hubs-settings-file)).
 - **Views API** — the protocol between the *dispatch dashboard*'s page and the server that
   serves it: a `hello` that names the protocol version, the viewer and each
   source's state; the reads that draw each view, Needs you and Running

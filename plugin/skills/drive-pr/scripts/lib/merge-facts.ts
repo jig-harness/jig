@@ -2,7 +2,8 @@
  * The forge's facts the Ready predicate (`merge-ready.ts`) needs, for a set
  * of pull requests of one repository in one GraphQL query: each one's head,
  * draft state, mergeability and merge state, review decision, author
- * association, login and fork flag, its base branch, labels, review threads'
+ * association, login and fork flag, its base branch, the size of its diff
+ * with its changed files (`pull-diff.ts`), labels, review threads'
  * resolution, the head's check contexts
  * (with whether each is required and which app posted it), the review
  * requests and the reviewers' latest reviews; and the repository's merge
@@ -28,6 +29,7 @@ import {
 import type { ForgeFacts, HeadCheck, HeadReview } from "./merge-ready.ts";
 import { ghRepoEnvFor } from "../../../../shared/gh-repo-env.ts";
 import { ghCall } from "./proc.ts";
+import { DIFF_FIELDS, diffOf } from "./pull-diff.ts";
 import { authorLogin } from "./trusted-automation.ts";
 import { currentMs } from "../../../../shared/time.ts";
 
@@ -117,9 +119,10 @@ function pullFields(n: number, delegated: boolean): string {
   return `pr${n}: pullRequest(number: ${n}) {
       number headRefOid baseRefOid isDraft mergeable mergeStateStatus reviewDecision authorAssociation isMergeQueueEnabled
       author { __typename login } isCrossRepository
+      ${DIFF_FIELDS}
       ${
         delegated
-          ? `id state baseRefName headRefName changedFiles body
+          ? `id state headRefName body
         closingIssuesReferences(first: 50) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }`
           : ""
       }
@@ -268,6 +271,7 @@ export function parsePull(
     number: node.number,
     head,
     ...(typeof node.baseRefOid === "string" ? { base: node.baseRefOid } : {}),
+    ...diffOf(node),
     ...states(node),
     labels: nodes(at(node, "labels"))
       .map((l) => str(at(l, "name")))

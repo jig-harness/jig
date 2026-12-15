@@ -4,13 +4,16 @@
  *
  * Three input forms: repeated `--path`, newline-delimited paths on stdin
  * (`--stdin`), or one JSON object on stdin (`--stdin-json`:
- * `{"paths": [...], "severe"?: bool, "blobs"?: {path: id}, "round"?: n}`,
- * `churn-facts.ts`). A `round` binds the write to that round: when a later
- * round was counted, the entry is kept and the judged round's facts are
- * stripped (exit 3) so evidence the recheck rejected cannot be judged later.
+ * `{"paths": [...], "severe"?: bool, "blobs"?: {path: id}, "round"?: n,
+ * "evidence"?: {…}}`, `churn-facts.ts`). `evidence` is what the gate observed
+ * of the round, kept beside the paths for the dashboard (`round-records.ts`).
+ * A `round` binds the write to that round: when a later round was counted, the
+ * entry is kept and the judged round's facts are stripped (exit 3) so evidence
+ * the recheck rejected cannot be judged later.
  * The first two record paths alone, as they always have; only the JSON form
  * records the facts.
  */
+import { currentIso } from "../../../../../shared/time.ts";
 import { fail, printCliErr, readStdinAll, writeCliStdout } from "../cli.ts";
 import { parseRoundInput, type RoundFacts } from "./churn-facts.ts";
 import {
@@ -19,6 +22,7 @@ import {
   ROUND_PATHS_MAX_PER_ROUND,
 } from "./round-paths.ts";
 import type { RoundPaths } from "./round-paths.ts";
+import { type RoundObservation, withObservedRound } from "./round-records.ts";
 import type { StateStore } from "./store.ts";
 
 interface RecordPathsArgs {
@@ -32,6 +36,7 @@ async function readInput(a: RecordPathsArgs): Promise<{
   facts: RoundFacts;
   round?: number;
   judged?: RoundFacts;
+  evidence?: RoundObservation;
 }> {
   if (!a.stdinJson)
     return {
@@ -90,6 +95,7 @@ export async function recordPathsCommand(
     facts,
     round: expectedRound,
     judged,
+    evidence,
   } = await readInput(a);
   // The cap `foldRoundPaths` applies is silent by construction — sort,
   // then slice — so a round with genuinely more distinct anchor paths
@@ -171,6 +177,7 @@ export async function recordPathsCommand(
         s.lastEscalatedRound,
         facts,
       ),
+      ...withObservedRound(s, evidence, currentIso()),
     };
   });
   if (stale) {

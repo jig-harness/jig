@@ -26,6 +26,16 @@ import type {
 import type { NeedAct } from "../../shared/acts.ts";
 import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
 import type { DispatchCost } from "./capacity-state.ts";
+import type { HubHealth, LineLoad, LocalView } from "./host-contract.ts";
+import type {
+  HostCapacity,
+  LineMergeEvidence,
+  LineWork,
+  QuestionRecord,
+} from "./line-evidence-contract.ts";
+
+export type * from "./host-contract.ts";
+export type * from "./line-evidence-contract.ts";
 
 /** The work a row is linked to: for a pull request, the items it closes or was opened from; for an item, the open pull requests that do. Absent from a line written before it was kept, and when the tick could not tell (`work-links.ts`). */
 export interface LineLinks {
@@ -90,6 +100,8 @@ export interface LineDecision {
     outcome: "done" | "refused" | "held" | null;
     detail: string | null;
   };
+  /** The question's durable record: its identity, its framing, who receives its answer, and what was sent and done (`question-record.ts`); absent from a line written before it was kept. */
+  questionRecord?: QuestionRecord;
 }
 
 /** A park on a ledger the tick read, kept so the next tick can tell how it left (`park-events.ts`). */
@@ -474,6 +486,8 @@ export interface LineRepo {
   slug: string | null;
   /** The repository's visual icon as a bounded base64 SVG or PNG `data:` URI; absent when the repository has none. */
   icon?: string;
+  /** How many pieces of work its bound left out of `LineSnapshot.work`; absent when it left none out, and for a hub viewer granted listed repositories, who is not told. */
+  workOmitted?: number;
   /** The slug this path last had, kept while reports find none, so a repeated failure still recovers it. On an entry that read nothing and kept an earlier part, the slug that part is under, whatever slug the newest attempt found. */
   lastSlug?: string;
   path: string;
@@ -579,6 +593,8 @@ export interface LineReady {
   conditions: Array<{ name: string; met: boolean | null; fact: string }>;
   /** The pull requests that wait behind it in a serialized area. */
   unblocks: number[];
+  /** What ranks it and what merging it does; absent from a line written before it was kept. */
+  evidence?: LineMergeEvidence;
   /** When it converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
   host?: string;
@@ -621,62 +637,6 @@ export interface LineTick {
   refused?: string[];
 }
 
-/** The host's gauges the load factor reads (`load.ts`). */
-export type LoadGauge =
-  | "memory"
-  | "processors"
-  | "test-lock"
-  | "validation"
-  | "disk"
-  | "forge"
-  | "accounts";
-
-/** The kinds of launch, each with its own memory reservation. */
-export type LoadKind = "pickup" | "drive" | "followup" | "steward";
-
-/** One gauge as the tick read it, under the act lock. */
-export interface LineLoadGauge {
-  gauge: LoadGauge;
-  /** Its fill against its line: `1` at the line; `null` when the host cannot read it. */
-  fill: number | null;
-  /** What it read, for a person ("12.3 GiB available of 62.5 GiB"); why not, when it read nothing. */
-  reads: string;
-  /** Its line, for a person ("15% of memory kept free"). */
-  line: string;
-}
-
-/** A launch a gauge refused: held when enforcement is on, else started and reported as one it would hold. */
-export interface LineLoadHold {
-  repo: string;
-  target: string;
-  kind: LoadKind;
-  gauge: LoadGauge;
-  detail: string;
-  /** Whether it was held (`load.enforce: true`) rather than started. */
-  held: boolean;
-}
-
-/** What the load factor read and decided in a tick. */
-export interface LineLoad {
-  /** Whether it holds the launches a gauge refuses (`load.enforce`). */
-  enforce: boolean;
-  /** Where the load enforcement setting came from, when the local file supplied it. */
-  enforceReason?: string;
-  /** The fullest gauge's fill; `null` when no gauge read. */
-  factor: number | null;
-  /** The gauge whose fill is the factor. */
-  binds: LoadGauge | null;
-  gauges: LineLoadGauge[];
-  /** Each kind's reservation: its 90th percentile once it has five samples, else its default. */
-  reservations: Array<{
-    kind: LoadKind;
-    bytes: number;
-    samples: number;
-    measured: boolean;
-  }>;
-  holds: LineLoadHold[];
-}
-
 /** One enrolled host as the hub reports it on a multi-host dashboard. */
 export interface LineHost {
   host: string;
@@ -686,40 +646,8 @@ export interface LineHost {
   repositories: string[];
   lastReportAt: string | null;
   health: "green" | "stale";
-}
-
-/** The hub's health summary, shown beside its enrolled hosts on a hub-sourced dashboard. */
-export interface HubHealth {
-  at: string;
-  class: "green" | "degraded" | "stale" | "red";
-  jobs: Array<{
-    job: string;
-    class: string;
-    lastRunAt: string | null;
-    consecutiveFailures: number;
-  }>;
-  feeds: Array<{
-    feed: string;
-    ageMs: number | null;
-    class: "green" | "stale";
-  }>;
-  thresholds: Array<{
-    signal: string;
-    class: "green" | "degraded" | "red";
-    value: number | null;
-    detail: string;
-  }>;
-  sinks: Array<{
-    sink: string;
-    set: boolean;
-    class: "green" | "degraded";
-    lastCode: string | null;
-  }>;
-  changes: {
-    held: Record<string, number>;
-    wakeups: number;
-    cursorsExpired: number;
-  };
+  /** What its last report said of its slots; absent for a host that does not report it, and for a viewer who may not see the whole fleet. */
+  capacity?: HostCapacity;
 }
 
 /** The line as one tick found it. */
@@ -769,6 +697,8 @@ export interface LineSnapshot {
   queue: LineQueued[];
   /** The converged pull requests the board read placed, Ready to merge first in its order; absent from a line written before the board read. */
   ready?: LineReady[];
+  /** The evidence of each piece of work on the line: its rounds, its time and its size (`line-work.ts`); absent from a line written before it was kept. */
+  work?: LineWork[];
   /** The host's load as the tick read it, and what it held or would hold; absent from a line written before the load factor. */
   load?: LineLoad;
   repos: LineRepo[];
@@ -817,6 +747,8 @@ export interface LineSettled {
   answer: string | null;
   /** The answer's occurrence (its comment link and the time it was counted from, or the park's digest and time): what makes entries one answer. */
   occurrence?: string | null;
+  /** The durable records of the questions it settled, in the order of `targets`; absent from an entry written before they were kept, and for a need that asked no question. */
+  questions?: QuestionRecord[];
   host?: string;
   hostName?: string;
 }
@@ -851,69 +783,6 @@ export interface StateAnswer {
   local?: LocalView | null;
   /** Why the local loop's view did not read, when it did not: `local` is then `null` though a view was written. */
   localUnread?: string;
-}
-
-/** A recorded run as the local loop read its processes. */
-export interface LocalRun {
-  /** The launch record's id. */
-  id: string;
-  /** `owner/name`. */
-  repo: string;
-  target: string;
-  action: string;
-  /** `alive`: a process of the run runs; `gone`: its processes are gone and no record shows its end; `pending`: no wrapper claimed it yet; `unknown`: a process of it could not be judged from here. */
-  processes: "alive" | "gone" | "pending" | "unknown";
-  /** Why it is gone or unknown; `null` otherwise. */
-  why: string | null;
-  /** When the process table was read. */
-  readAt: string;
-}
-
-/** One repository's sessions as the session runtime listed them for the local loop. */
-export interface LocalSessions {
-  /** The repository's checkout, as the machine file names it. */
-  repo: string;
-  readAt: string;
-  /** Each agent the runtime lists in the repository's workspaces; `null` when the listing did not read. */
-  agents: Array<{ workspace: string; agent: string; state: string }> | null;
-  /** Why the listing did not read; absent when it did. */
-  unread?: string;
-}
-
-/** A tick the local loop asked for, and how the request went. */
-export interface LocalWake {
-  /** The repository's checkout, as the machine file names it. */
-  repo: string;
-  why: string;
-  /** `woken`, `taken by the waiter already holding the wake`, why it did not record, or `would wake` from a run without `--apply`. */
-  outcome: string;
-}
-
-/** The local loop's record of the host (`local-view.ts`): for showing and waking, never an input to admitting a launch. */
-export interface LocalView {
-  version: 1;
-  /** When the run that wrote it started reading. */
-  readAt: string;
-  /** How often the loop runs, as the machine file sets it. */
-  intervalMs: number;
-  /** Each gauge's fill and the gauge that binds, read by the reader the tick's load factor uses; or why the host was not read. */
-  load:
-    | {
-        readAt: string;
-        factor: number | null;
-        binds: LoadGauge | null;
-        gauges: LineLoadGauge[];
-      }
-    | { readAt: string; unread: string };
-  /** Why the newest tick's line did not read, when it did not: no launch held for load is woken then. */
-  lineUnread?: string;
-  /** Each recorded run that holds its stage or whose end no record shows yet. */
-  runs: LocalRun[];
-  sessions: LocalSessions[];
-  /** The ticks this run asked for. */
-  wakes: LocalWake[];
-  /** Each condition a tick was woken for, with when: a condition wakes once while it holds. */
-  woke: Record<string, string>;
 }
 
 /** The windows the page names. `range` is `from` and `to`. */

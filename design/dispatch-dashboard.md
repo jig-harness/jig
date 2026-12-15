@@ -380,6 +380,46 @@ names: GitHub Issues, Linear or Jira, an unknown adapter by its own word.
 Where the line does not say, it speaks of the repository's issues; no
 string the page shows says "tracker".
 
+**What the line carries for the views.** Each view reads optional records of
+the version 1 line, so a line written without them still reads and its view
+says that it does not know. A fact nobody observed is `null` with its reason
+beside it (an [evidence gap](../GLOSSARY.md)), never zero, an empty list or
+"no".
+
+- **Work** (`work`): one record for each pull request or item in motion, at
+  most 200 a repository with the rest counted. It holds the item's priority
+  (*unset* kept apart from *not known*), the head commit, the change areas with
+  their risk, the diff size, the last 20 rounds and up to 60 stretches of its
+  time. The drive writes a round's facts once, at its round gate, on its
+  [drive ledger](../GLOSSARY.md): the new review comments, the unresolved
+  threads, whether a check was failing and whether the pull request
+  conflicted, each on its own. New comments are those on the threads open at
+  the gate whose id is above every id an earlier gate saw, so a comment on a
+  thread opened and resolved between two gates is in no round's count. Every
+  round up to the current one is listed, one nobody observed as a gap. Time is
+  folded from tick to tick: a stretch no tick observed is *unknown*, and
+  only work the line itself calls stalled is *stalled*.
+- **Merge** (`evidence` on a Ready card): what ranks the card, computed once a
+  tick from the board's one read of the forge. The pickups a merge releases are
+  the holds whose own recorded condition is that merge; a hold a person placed
+  with no condition is never one, and `unblocks` still names the serialized
+  pull requests. The other Ready pull requests into the same branch that change
+  the same files are listed as ones to check again, never as conflicts. One
+  read returns a pull request's first hundred files; past that, the facts that
+  need every file are not known.
+- **Inbox** (`questionRecord` on a decision, `questions` on a settled entry):
+  the question's durable identifier, its option version, the station that
+  receives the answer, links to its evidence, and two stages kept apart.
+  `sent` names the login the forge, the tracker or the private network
+  established; `receipt` is the station's own word. The act route finds the
+  question on its own line and names it in the plan, the send's answer and the
+  act log; an identifier or a version that a request claims is not read.
+- **Health** (`GET /health`, for `yesterday`, `7d` or `14d`): computed on the
+  server from the outcome log's rows and the hosts' last reports. A host with
+  no current report is named and left out of the slots, and the answer says
+  that it is partial; with no current host the slots are not known. A merge
+  that no run observed is in no row and is not counted.
+
 **Where the facts come from.** Work, Merge, Inbox and Health are drawn from
 scoped snapshots of the line each tick writes, the outcome log and the forge
 facts the board read gathered, so drawing them makes no live per-row forge or
@@ -1393,7 +1433,13 @@ its 1.104 command line, not yet with the dashboard.
   host enrolled with; otherwise the host's combined receipts, workspaces
   and paths are withheld and only the facts of the repositories in the
   scope are returned. Without `fleet` a viewer gets public facts only, as
-  above.
+  above. The hub's own setting, `feed.grants`, has no separate word for it: an
+  entry of `all` is the `fleet` view of every host, and an entry that lists
+  repositories is the public view of those. The hub cuts every answer to the
+  grant before it serializes it (`plugin/hub/core/feed-scope.ts`): a record is
+  rebuilt from a list of its public fields, so a field added later stays
+  private until somebody lists it, and every count and median is taken from
+  the rows that are left.
 - **It does not unblock writes.** Tailscale says who is looking, not whose
   forge login writes. Every write is the person's browser acting with the
   person's own token (Send, [When the dashboard writes](#when-the-dashboard-writes),
@@ -1694,7 +1740,10 @@ that fixture; 8 needs 3, 6 and 7; 9 needs 8's fixtures; 10 needs 9.
    approved prototype's integration contracts for standalone Dispatch and Hub,
    item 36's step 6 among them, alongside preserved standalone routing, refresh
    and administrative views (including Help explaining the columns, Ready
-   conditions, marks and what `only_labeled` leaves out). Work records per-round
+   conditions, marks and what `only_labeled` leaves out). The line, the drive
+   ledger, the hub's feed and `GET /health` already carry what these views read
+   ([A piece of work, and its views](#a-piece-of-work-and-its-views)); the
+   views are what is left. Work records per-round
    comments, first-observed unresolved counts, revisions, freshness, gaps,
    overlapping change areas and activity intervals; Merge verifies fresh head
    and base evidence with explicit pickup-hold dependencies; Inbox binds
