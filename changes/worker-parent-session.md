@@ -17,4 +17,5 @@ delegated run can be traced back to the pass that ordered it.
   link between a delegated run and the pass that started it. A dispatched
   stage now hands on the session its launch record minted, and the worker
   records the parent from the explicit option, then the harness's own session
-  variable, then the dispatcher's session or the launch the process runs under.
+  variable, then the session the dispatcher minted for the stage, then the
+  launch the process runs under.
