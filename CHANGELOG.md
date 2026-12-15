@@ -404,6 +404,34 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.428.0] - 2026-12-15
+
+### Changed
+
+- The dispatch dashboard's Capacity view leads with a chip an account (its
+  slots held, then the lowest quota its current windows leave, or the state
+  that keeps the quota unknown), a fleet overview (the slots held, the worker
+  briefs, the frontier share of the tokens, the hourly concurrency and each
+  stage's split) and a callout for queued work no eligible account can
+  start. At 1024px and wider the accounts line up as one comparison matrix
+  with aligned Account, Slots, Quota, Spend and Routing columns; on a phone
+  they stay tight single-column cards.
+- Each account's routing state is a set of word pills: the stages it serves
+  and the ones it leaves out, its tiers, its worker roles and its effective
+  weight, plus the state that keeps it out of admission. The harness, the
+  provider, the outside consumers and the weight's detail sit behind the
+  account's one disclosure. The dispatcher and worker slot legend now
+  stands once in the Accounts header, and each card shows its occupancy
+  beside the slot counts.
+- A flat-rate plan with no usage windows says so in words (`∞ Flat rate`)
+  rather than reading as an unmetered one; one whose recorded windows have
+  all reset or expired reads as `quota stale`, not unlimited, and one whose
+  read failed says its windows are unreadable. A pay-per-token account's
+  spend cap stands without a quota block beside it. `GET /capacity` also
+  carries an hourly concurrency series, at most one bucket an hour, which
+  says whether every launch record was read; the shared
+  `capacity-snapshot/v1` report is unchanged.
+
 ## [0.427.1] - 2026-12-15
 
 ### Fixed
@@ -15353,7 +15381,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.427.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.428.0...HEAD
+[0.428.0]: https://github.com/jig-harness/jig/compare/v0.427.1...v0.428.0
 [0.427.1]: https://github.com/jig-harness/jig/compare/v0.427.0...v0.427.1
 [0.427.0]: https://github.com/jig-harness/jig/compare/v0.426.0...v0.427.0
 [0.426.0]: https://github.com/jig-harness/jig/compare/v0.425.0...v0.426.0
