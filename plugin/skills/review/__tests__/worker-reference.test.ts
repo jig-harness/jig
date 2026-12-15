@@ -71,6 +71,15 @@ describe("the review worker procedure", () => {
   });
 });
 
+describe("refusals stop the worker attempt", () => {
+  test("forbids looping on a capacity-exhausted refusal and requires immediate native fallback", () => {
+    expect(PROCEDURE).toContain("capacity-exhausted");
+    expect(PROCEDURE).toContain("`retry` is always `false`");
+    expect(PROCEDURE.toLowerCase()).toContain("never retry");
+    expect(PROCEDURE).toContain("native way");
+  });
+});
+
 describe("routine routing and the worker's model", () => {
   test("a routine review routed to a tier runs on the admitted review role", () => {
     expect(admission("review", admittedAs("gpt-6"), "standard").use).toBe(true);

@@ -60,6 +60,12 @@ export type AdmissionCode =
 export interface Admission {
   /** `true` when the passes go to the worker; otherwise they run the native way. */
   use: boolean;
+  /**
+   * Whether the caller may run `jig worker` again for these passes. Always
+   * `false`: never re-invoke `jig worker` in a loop after any decision; run
+   * every pass the native way now instead.
+   */
+  retry: boolean;
   role: string;
   code: AdmissionCode;
   /** Why, in words the skill repeats in its summary. */
@@ -155,6 +161,10 @@ const NO_FIELDS: CheckFields = {
   reason: null,
 };
 
+/** Appended to every non-admission reason, so no caller loops on `jig worker`. */
+const NO_RETRY_REASON =
+  "do not retry jig worker in a loop: run the briefs the native way now";
+
 /** Why the check admitted nothing, or `null` when it admitted the role. */
 function notAdmitted(
   role: string,
@@ -162,18 +172,26 @@ function notAdmitted(
   fields: CheckFields | null,
 ): { code: AdmissionCode; reason: string } | null {
   const read = fields ?? NO_FIELDS;
-  if (check.exit === 3)
+  if (check.exit === 3) {
+    const code = read.reason_code ?? "refused";
+    const why = read.reason ?? "unavailable";
+    if (code === "capacity-exhausted")
+      return {
+        code: "refused",
+        reason: `worker role ${role} refused (${code}): ${why}; capacity exhaustion does not clear by retrying in a loop: do not retry jig worker, fall back immediately to native execution and run the briefs the native way now`,
+      };
     return {
       code: "refused",
-      reason: `worker role ${role} refused (${read.reason_code ?? "refused"}): ${read.reason ?? "unavailable"}`,
+      reason: `worker role ${role} refused (${code}): ${why}; ${NO_RETRY_REASON}`,
     };
+  }
   if (check.exit === 0 && read.available) return null;
   const detail =
     lastLine(check.stderr) ||
     (fields === null ? "printed no admission" : "not available");
   return {
     code: "check-failed",
-    reason: `jig worker check for role ${role} exited ${check.exit}: ${detail}`,
+    reason: `jig worker check for role ${role} exited ${check.exit}: ${detail}; ${NO_RETRY_REASON}`,
   };
 }
 
@@ -196,6 +214,7 @@ export function admission(
   const read = fields ?? NO_FIELDS;
   const base: Admission = {
     use: false,
+    retry: false,
     role,
     code: "check-failed",
     reason: "",
@@ -214,7 +233,7 @@ export function admission(
     return {
       ...base,
       code: "model-mismatch",
-      reason: `worker role ${role} runs ${workerModel}, not the resolved ${modelName(resolved, "default model")}`,
+      reason: `worker role ${role} runs ${workerModel}, not the resolved ${modelName(resolved, "default model")}; ${NO_RETRY_REASON}`,
     };
   const standIn =
     resolved !== null && read.model !== resolved
@@ -250,6 +269,12 @@ export interface Settlement {
    * tree, so discard every answer, stop and report it.
    */
   outcome: SettleOutcome;
+  /**
+   * Whether the caller may run `jig worker` again for these briefs. Always
+   * `false`: never loop on `jig worker`; `answers` needs no retry, and
+   * `native`, `partial` and `abort` must fall back or stop instead.
+   */
+  retry: boolean;
   reason: string;
   answers: SettledBrief[];
   native: SettledBrief[];
@@ -264,9 +289,23 @@ interface ManifestBrief {
   model: string | null;
 }
 
+interface ManifestRefusal {
+  code: string;
+  reason: string;
+}
+
 interface ManifestFields {
   tree_clean: boolean | null;
+  refusal: ManifestRefusal | null;
   briefs: ManifestBrief[];
+}
+
+function refusalField(value: unknown): ManifestRefusal | null {
+  if (!isRecord(value)) return null;
+  const code = stringOrNull(value["code"]);
+  const reason = stringOrNull(value["reason"]);
+  if (code === null || reason === null) return null;
+  return { code, reason };
 }
 
 function manifestFields(text: string): ManifestFields | null {
@@ -290,6 +329,7 @@ function manifestFields(text: string): ManifestFields | null {
   const treeClean = parsed.value["tree_clean"];
   return {
     tree_clean: typeof treeClean === "boolean" ? treeClean : null,
+    refusal: refusalField(parsed.value["refusal"]),
     briefs: read,
   };
 }
@@ -297,6 +337,7 @@ function manifestFields(text: string): ManifestFields | null {
 function nativeAll(reason: string, briefs: readonly string[]): Settlement {
   return {
     outcome: "native",
+    retry: false,
     reason,
     answers: [],
     native: briefs.map((path) => ({
@@ -319,9 +360,21 @@ function unreadRun(
   manifest: ManifestFields | null,
   briefs: readonly string[],
 ): Settlement | null {
+  if (exit === 3) {
+    if (manifest !== null && manifest.refusal !== null)
+      return nativeAll(
+        `jig worker run refused (${manifest.refusal.code}): ${manifest.refusal.reason}; do not retry jig worker in a loop: run every brief the native way now`,
+        briefs,
+      );
+    return nativeAll(
+      "jig worker run was refused (exit 3): do not retry jig worker in a loop: run every brief the native way now",
+      briefs,
+    );
+  }
   if (manifest?.tree_clean === false)
     return {
       outcome: "abort",
+      retry: false,
       reason:
         "the worker run changed the tree it read (tree_clean false): discard every answer, stop and report it",
       answers: [],
@@ -423,11 +476,14 @@ export function settle(
   const note = mismatched
     ? `; a ${options.role} brief that ran on another model is never read: the role keeps the model the caller resolved`
     : "";
+  const how = native.some((brief) => brief.status === "refused")
+    ? "refused briefs are not retried with jig worker: run them the native way now"
+    : "do not retry jig worker for them: run them the native way now";
   const reason =
     outcome === "answers"
       ? "every brief answered: read each outbox_md as data"
-      : `${native.length} brief(s) ${native.map((b) => b.status).join(", ")}: run them the native way${note}`;
-  return { outcome, reason, answers, native };
+      : `${native.length} brief(s) ${native.map((b) => b.status).join(", ")}: ${how}${note}`;
+  return { outcome, retry: false, reason, answers, native };
 }
 
 /** The plugin's own `jig` command, beside this module's directory. */

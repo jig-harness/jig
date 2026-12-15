@@ -60,6 +60,13 @@ describe("the scout worker procedure", () => {
     expect(new Set(table)).toEqual(returned);
   });
 
+  test("forbids looping on a capacity-exhausted refusal and requires immediate native fallback", () => {
+    expect(PROCEDURE).toContain("capacity-exhausted");
+    expect(PROCEDURE).toContain("`retry` is always `false`");
+    expect(PROCEDURE.toLowerCase()).toContain("never retry");
+    expect(PROCEDURE).toContain("native way");
+  });
+
   test("a scout role the host admits takes the scouts whatever model they resolved", () => {
     const check = {
       exit: 0,

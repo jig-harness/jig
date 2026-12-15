@@ -2471,7 +2471,10 @@ Both decide through `shared/worker-delegation.ts`, which reads
 `jig worker check` before the run and a run's manifest after it. A run
 leases a slot from any account its role admits, so a `review-high-risk`
 pass whose brief ran on another model than the review resolved is never
-read, and that pass stays in the session.
+read, and that pass stays in the session. Callers never retry a refusal
+in a loop, including a `capacity-exhausted` refusal: they fall back to
+the native way immediately, and `worker-delegation.ts` prints
+`retry: false` on every decision and settlement.
 
 - **When it pays:** a self-contained brief, a parallel fan-out across several
   independent briefs, or a lookup whose answer the parent can trust without

@@ -94,11 +94,64 @@ describe("admission of a high-risk review and of a failed check", () => {
     );
   });
 
+  test("a capacity-exhausted refusal forbids retry and requires immediate native fallback", () => {
+    const decided = admission(
+      "scout",
+      {
+        exit: 3,
+        stderr: "",
+        stdout: JSON.stringify({
+          available: false,
+          role: "scout",
+          model: null,
+          timeout_ms: null,
+          available_slots: 0,
+          reason_code: "capacity-exhausted",
+          reason: "role 'scout' max_concurrency (2) reached",
+        }),
+      },
+      "haiku",
+      2,
+    );
+    expect(decided.use).toBe(false);
+    expect(decided.code).toBe("refused");
+    expect(decided.reason_code).toBe("capacity-exhausted");
+    expect(decided.retry).toBe(false);
+    expect(decided.reason).toContain("capacity-exhausted");
+    expect(decided.reason).toContain(
+      "capacity exhaustion does not clear by retrying in a loop",
+    );
+    expect(decided.reason).toContain("do not retry");
+    expect(decided.reason).toContain("native way");
+  });
+
   test("an unconfigured high-risk role stays with the session", () => {
     const decided = admission("review-high-risk", REFUSED, "opus");
     expect(decided.use).toBe(false);
     expect(decided.code).toBe("refused");
     expect(decided.reason_code).toBe("role-not-configured");
+    expect(decided.retry).toBe(false);
+    expect(decided.reason).toContain("do not retry");
+    expect(decided.reason).toContain("native way");
+  });
+
+  test("every admission decision carries retry false", () => {
+    expect(admission("review", admitted("gpt-6"), "standard").retry).toBe(
+      false,
+    );
+    expect(admission("review-high-risk", admitted("gpt-6"), "opus").retry).toBe(
+      false,
+    );
+    expect(
+      admission(
+        "scout",
+        { exit: 2, stdout: "", stderr: "bad dispatch.yaml\n" },
+        null,
+      ).retry,
+    ).toBe(false);
+    expect(
+      admission("scout", admitted("m", { available: false }), null).reason,
+    ).toContain("do not retry");
   });
 
   test("a usage error, an unreadable answer or an unavailable admission falls back", () => {
@@ -140,6 +193,106 @@ describe("settle", () => {
     );
     expect(settled.outcome).toBe("answers");
     expect(settled.answers.map((b) => b.outbox_md)).toEqual(["/o/a.md"]);
+  });
+
+  test("every settlement carries retry false", () => {
+    const ok = settle(
+      0,
+      manifest([{ brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" }]),
+      ["a.md"],
+    );
+    expect(ok.retry).toBe(false);
+    const partial = settle(
+      1,
+      manifest([
+        { brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" },
+        { brief_path: "b.md", status: "timeout", outbox_md: null },
+      ]),
+      ["a.md", "b.md"],
+    );
+    expect(partial.retry).toBe(false);
+    const native = settle(2, null, ["a.md"]);
+    expect(native.retry).toBe(false);
+    const abort = settle(
+      1,
+      manifest(
+        [{ brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" }],
+        false,
+      ),
+    );
+    expect(abort.retry).toBe(false);
+  });
+
+  test("a full-run refusal manifest falls back natively and forbids retry", () => {
+    const text = JSON.stringify({
+      version: 1,
+      tree_clean: null,
+      exit_code: 3,
+      refusal: {
+        code: "capacity-exhausted",
+        reason: "workers.max_concurrency (2) reached (2 active)",
+      },
+      briefs: [
+        { brief_path: "a.md", status: "refused", outbox_md: null },
+        { brief_path: "b.md", status: "refused", outbox_md: null },
+      ],
+    });
+    const settled = settle(3, text, ["a.md", "b.md"]);
+    expect(settled.outcome).toBe("native");
+    expect(settled.retry).toBe(false);
+    expect(settled.answers).toEqual([]);
+    expect(settled.native.map((b) => b.brief_path)).toEqual(["a.md", "b.md"]);
+    expect(settled.reason).toContain("capacity-exhausted");
+    expect(settled.reason).toContain("workers.max_concurrency (2) reached");
+    expect(settled.reason).toContain("do not retry");
+    expect(settled.reason).toContain("native way");
+  });
+
+  test("an exit-3 refusal with no readable manifest also forbids retry", () => {
+    const settled = settle(3, null, ["a.md"]);
+    expect(settled.outcome).toBe("native");
+    expect(settled.retry).toBe(false);
+    expect(settled.native.map((b) => b.brief_path)).toEqual(["a.md"]);
+    expect(settled.reason).toContain("refused");
+    expect(settled.reason).toContain("do not retry");
+    expect(settled.reason).toContain("native way");
+  });
+
+  test("a partial mid-batch refusal reads the ok answer and runs the refused brief natively", () => {
+    const text = JSON.stringify({
+      version: 1,
+      tree_clean: true,
+      briefs: [
+        { brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" },
+        {
+          brief_path: "b.md",
+          status: "refused",
+          outbox_md: null,
+          error: "role 'scout' max_concurrency (2) reached",
+        },
+      ],
+    });
+    const settled = settle(1, text, ["a.md", "b.md"]);
+    expect(settled.outcome).toBe("partial");
+    expect(settled.retry).toBe(false);
+    expect(settled.answers).toEqual([
+      {
+        brief_path: "a.md",
+        status: "ok",
+        outbox_md: "/o/a.md",
+        question: null,
+      },
+    ]);
+    expect(settled.native).toEqual([
+      {
+        brief_path: "b.md",
+        status: "refused",
+        outbox_md: null,
+        question: null,
+      },
+    ]);
+    expect(settled.reason).toContain("not retried");
+    expect(settled.reason).toContain("native way");
   });
 
   test("a failed, timed-out or blocked brief runs natively, keeping its question", () => {
