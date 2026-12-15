@@ -557,6 +557,8 @@ export interface LineRepo {
   notes: string[];
   /** What its delegated merge policy, in shadow mode, decided at the newest tick: each candidate's refusal, or the merge it would have sent. A read the shadow failed stays in `failedReads`, marked `shadow`. Absent when the shadow decided nothing. */
   shadowMerges?: Array<{ detail: string; pr?: number }>;
+  /** What its real delegated merge policy refused at the newest tick after reading the evidence. Absent when no such refusal occurred. */
+  mergeRefusals?: Array<{ detail: string; pr?: number }>;
   /** Why the board read did not place its converged pull requests at the newest tick; `null` when it did, absent when it did not run. */
   boardUnread?: string | null;
   /** Cards beyond the line's per-repository bound; absent before Ready was read. */

@@ -123,6 +123,9 @@ const ENTRY_FIELDS = {
     shadowMerges: (v) =>
       v === undefined ||
       (Array.isArray(v) && v.every((x) => isMapping(x) && isString(x.detail))),
+    mergeRefusals: (v) =>
+      v === undefined ||
+      (Array.isArray(v) && v.every((x) => isMapping(x) && isString(x.detail))),
   },
 } satisfies Record<string, Fields>;
 

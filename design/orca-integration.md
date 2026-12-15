@@ -399,9 +399,10 @@ links its pull request and opens the Orca workspace that holds the work
   the command line drives workspaces, terminals and Orca's browser, and
   nothing Jig knows of drives a plugin's panel. If the try finds a way to
   drive the panel from outside Orca's window, the answer box and the merge
-  button are held back until
-  [item 40](plan.md#40-the-pass-trust-boundary-as-mechanisms) settles, and
-  the panel offers the answer line to copy.
+  button are held back until a separate pass identity or attested proof
+  separates a person's action from a pass's (the shared-login risk recorded in
+  [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
+  and the panel offers the answer line to copy.
 - **A merge button** on a merge-now entry: a person's click runs the
   drive's pinned merge command, exactly as the line gives it and only after
   it passes the command's strict forms, as that person and nothing else. A
