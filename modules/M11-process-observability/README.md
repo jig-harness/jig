@@ -339,8 +339,9 @@ when the change persists:
    warn; two clear ones in a row recover. One bad window is a spike and warns
    nobody.
 6. **A missing signal is not recovery.** A window with too few changes
-   (*sparse*), too little coverage, or a gap in what the collector watched is
-   *unavailable*. It neither warns nor recovers: a warning stands until clear
+   (*sparse*), too little coverage or a gap in what the collector watched
+   (*unavailable*), or mostly work of a kind the baseline has too little of
+   (*incomparable*) neither warns nor recovers: a warning stands until clear
    windows are seen, and the report says that the signal is missing. Say, with
    each warning, what evidence would clear it.
 7. **One finding per origin, with one owner.** Tell rework from backlog:
