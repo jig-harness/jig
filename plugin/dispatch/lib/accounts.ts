@@ -377,7 +377,12 @@ function workerSlotsOn(stateDir: string): {
     const inspected = inspectWorkerLeaseFile(join(dir, name));
     if (inspected.kind === "unreadable") {
       swallow(new Error(inspected.reason), inspected.reason);
-      return { byAccount: new Map(), unreadable: inspected.reason };
+      const unreadable = inspected.reason.includes(
+        "is malformed or has an unsupported version",
+      )
+        ? `worker lease ${name} is malformed or has an unsupported version`
+        : `worker lease ${name} could not be read`;
+      return { byAccount: new Map(), unreadable };
     }
     if (inspected.kind === "empty" || inspected.kind === "dead") continue;
     const account = inspected.lease.account;
