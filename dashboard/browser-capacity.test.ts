@@ -196,14 +196,16 @@ for (const viewport of [{ width: 320, height: 740 }, PHONE, LAPTOP]) {
           "Spend unavailable",
         ])
           expect(blocked).toContain(entry);
-        // A weight the machine file never recorded is unknown, so the account
-        // is not called out of admission the way a configured zero is.
+        // A weight recorded as unreadable closes admission (`accounts.ts`), so
+        // the card names it where a configured zero is named too, while the
+        // weight's own detail still reads its effective figure.
         const unrecordedWeight = await account(
           page,
           "unrecorded-weight",
         ).textContent();
         expect(unrecordedWeight).toContain("Unknown → 40 effective");
-        expect(unrecordedWeight).not.toContain("not admitted");
+        expect(unrecordedWeight).toContain("not admitted");
+        expect(unrecordedWeight).toContain("weight not recorded");
         const unrecorded = await account(page, "quiet-reserve").textContent();
         for (const entry of [
           "wall not recorded",
@@ -356,14 +358,17 @@ browserIt(
           expect(await page.locator(`#capacity-account-${at}`).count()).toBe(1);
         }
         // Every chip names its account and what it shows, so no chip depends
-        // on its colour.
-        expect(boxes[0]?.name).toContain("dispatch-prime");
-        expect(boxes[0]?.name).toContain("2 + 1 / 6");
-        expect(boxes[0]?.name).toContain("12% left");
-        expect(boxes[2]?.name).toContain("walled");
-        expect(boxes[4]?.name).toContain("quota unmetered");
-        expect(boxes[5]?.name).toContain("not admitted");
-        expect(boxes[6]?.name).toContain("wall not recorded");
+        // on its colour. Look a chip up by its account, so the checks do not
+        // break when the fixture gains one.
+        const chipOf = (name: string): string =>
+          boxes.find((box) => box.name?.startsWith(name))?.name ?? "";
+        expect(chipOf("dispatch-prime")).toContain("2 + 1 / 6");
+        expect(chipOf("dispatch-prime")).toContain("12% left");
+        expect(chipOf("steady-plan")).toContain("walled");
+        expect(chipOf("standby")).toContain("quota unmetered");
+        expect(chipOf("unrecorded-weight")).toContain("not admitted");
+        expect(chipOf("paid-fallback")).toContain("not admitted");
+        expect(chipOf("quiet-reserve")).toContain("wall not recorded");
         expect(await horizontalOverflow(page)).toBe(0);
       } finally {
         await context.close();
