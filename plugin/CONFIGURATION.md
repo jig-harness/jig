@@ -426,7 +426,16 @@ merge queue was found, or why they would refuse it. That is not proof the
 branch would permit the merge: classic push restrictions, for example, are
 not evaluated. A check that gets no answer, or an answer that does not read, is
 recorded as a failed read (`… but the merge App and branch protection
-checks did not read (<class>): <reason>`), not as a refusal. A shadow sends
+checks did not read (<class>): <reason>`), not as a refusal. An HTTP 401, or
+a 403 that is not rate-limited, from GitHub while the shadow reads the App's
+installation, mints its token or lists its repositories is an answer: the
+App's credential or installation is refused, a merge sent through it would
+be refused the same way, and the line says the merge App or branch protection
+would refuse it, with GitHub's reason. A 403 that reports an exhausted quota,
+`Retry-After`, or a rate-limit message is a failed read that waits for the
+limit instead. A review summary whose findings read but have no
+disposition is a verdict that read and holds the merge back; only a summary
+that does not read is a failed read. A shadow sends
 no merge, adds no `jig:auto-merged` label, writes no merge journal entry
 and never writes `$JIG_HOME/merge.pause` or raises a need.
 
@@ -841,7 +850,9 @@ Claude Code's `bypassPermissions` still honours explicit ask rules, tools that
 need a person and the checks before removing critical paths; Codex's flag runs
 with no sandbox and no approvals at all. The drive's command hook refuses
 direct pushes and merge commands when the harness runs it, and on POSIX
-hosts per-pass `PATH` shims enforce the same Git and forge rules for
+hosts a
+[pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
+on `PATH` enforces the same Git and forge rules for
 OpenCode, custom pass commands, Codex passes without hook trust, and script
 files run inside a pass. Guarded pushes
 target the pull request's branch. The hook

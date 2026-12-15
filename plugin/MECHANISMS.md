@@ -1111,8 +1111,8 @@ stops a model. A team that runs passes unattended should know which:
   the person's tracker login, it can post that confirmation itself: the
   confirmation is process evidence, and that a pass never posts one is a rule
   of its instructions. Revisit this when a pass has a credential that cannot
-  write as the person
-  ([plan item 40](https://github.com/jig-harness/jig/blob/main/design/plan.md)).
+  write as the person or closure reads an attested human confirmation a pass
+  cannot create.
 - **Sending a person's command.** `jig send` refuses a person's commands
   in a session the line started (`JIG_LAUNCH`), but in a person's own
   session it cannot tell their yes from the model's: that the operator
@@ -1156,8 +1156,13 @@ stops a model. A team that runs passes unattended should know which:
   endpoints, and non-object JSON hook payloads for Claude Code and for
   Codex when its registered hook is trusted (a script-file operand such as
   `bash <script file>` is outside the hook's static check). Second, on
-  POSIX hosts the driver prepends a per-pass `PATH` shim directory for
-  `git`, `gh`, `glab` and `hub` (`shared/drive-pass-shim.ts`) around every
+  POSIX hosts the driver prepends a
+  [pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
+  on `PATH` for those of
+  `git`, `gh`, `glab` and `hub` (`shared/drive-pass-shim.ts`) found on
+  `PATH` at installation — a tool missing then has no wrapper, so one
+  installed later into an already searched directory is unguarded where the
+  hook does not cover the pass — around every
   spawned pass — covering OpenCode passes, custom pass commands, Codex
   passes whose hook is not loaded, and commands executed from script files
   inside a pass — reusing the same Git and forge refusal rules while

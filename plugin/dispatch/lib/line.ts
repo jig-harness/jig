@@ -614,6 +614,7 @@ function repoOf(
     ],
     ...boardUnread(report),
     ...shadowMerges(report),
+    ...mergeRefusals(report),
   };
 }
 
@@ -626,6 +627,17 @@ function shadowMerges(report: RepoReport): Pick<LineRepo, "shadowMerges"> {
       ...(r.pr === undefined ? {} : { pr: r.pr }),
     }));
   return shadow.length === 0 ? {} : { shadowMerges: shadow };
+}
+
+/** What a real delegated merge policy refused after reading its evidence; failed reads remain among the failed reads. */
+function mergeRefusals(report: RepoReport): Pick<LineRepo, "mergeRefusals"> {
+  const refusals = report.records
+    .filter((r) => r.mergeRefusal === true)
+    .map((r) => ({
+      detail: r.detail,
+      ...(r.pr === undefined ? {} : { pr: r.pr }),
+    }));
+  return refusals.length === 0 ? {} : { mergeRefusals: refusals };
 }
 
 /** Whether the steward started on the judgment backlog this tick, and if not, why. */

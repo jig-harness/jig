@@ -2472,7 +2472,10 @@ Both decide through `shared/worker-delegation.ts`, which reads
 `jig worker check` before the run and a run's manifest after it. A run
 leases a slot from any account its role admits, so a `review-high-risk`
 pass whose brief ran on another model than the review resolved is never
-read, and that pass stays in the session.
+read, and that pass stays in the session. Callers never retry a refusal
+in a loop, including a `capacity-exhausted` refusal: they fall back to
+the native way immediately, and `worker-delegation.ts` prints
+`retry: false` on every decision and settlement.
 
 - **When it pays:** a self-contained brief, a parallel fan-out across several
   independent briefs, or a lookup whose answer the parent can trust without
@@ -3527,10 +3530,13 @@ and the practice is [M1's rung](https://github.com/jig-harness/jig/blob/main/mod
 The same hook refuses direct push and merge commands (and non-object JSON
 hook payloads) that the harness receives during an unattended drive pass.
 That check uses the pass environment and runs independently of the turn
-budget. On POSIX hosts, the driver also wraps every spawned pass with
-per-pass `PATH` shims for `git`, `gh`, `glab` and `hub` so OpenCode passes,
-custom pass commands, Codex passes without hook trust, and script files run
-inside a pass face the same refusal rules.
+budget. On POSIX hosts, the driver also wraps every spawned pass with a
+[pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
+on `PATH` for those of `git`, `gh`, `glab` and `hub` found at installation
+so OpenCode passes, custom pass commands, Codex passes without hook
+trust, and script files run inside a pass face the same refusal rules; a
+tool missing at installation gets no wrapper, so one a pass installs later
+into an already searched directory faces no shim.
 
 ## Releases
 
