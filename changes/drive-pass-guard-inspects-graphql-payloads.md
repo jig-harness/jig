@@ -4,7 +4,6 @@ release: patch
 
 ### Fixed
 
-- A guarded drive pass now allows a safe non-merge `gh api graphql` request
-  whose document is passed via `--input` (stdin or an absolute file path) or
-  `query=@<file>`, while still refusing merge mutations, unreadable request
-  documents, and relative request-file paths at the hook layer.
+- Guarded drive passes can send review replies through `gh api graphql --input -`.
+  The guard checks the query in the JSON request and still blocks direct
+  merges, auto-merge mutations, unreadable requests and file-backed queries.

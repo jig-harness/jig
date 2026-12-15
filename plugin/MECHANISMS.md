@@ -1114,14 +1114,13 @@ stops a model. A team that runs passes unattended should know which:
   further answer; standalone installs without the drive stay strict. In an
   unattended drive pass, the
   [drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard)
-  refuses direct `gh api graphql` calls carrying `resolveReviewThread` in
-  their query or a readable request document (as well as merge mutations and
-  unreadable request documents) on Claude Code and Codex (when its registered
-  hook is trusted), so thread resolution goes through `resolve-thread.ts`. A
-  readable non-merge request document — inline, through `--input` (stdin or an
-  absolute JSON file path) or through `query=@<file>`/`query=@-` — is allowed.
-  The hook refuses a relative request-file path; the `PATH` shim resolves it in
-  the command's working directory. These limits remain and are recorded as accepted risks:
+  refuses direct `gh api graphql` calls carrying `resolveReviewThread` on
+  Claude Code and Codex (when its registered hook is trusted), so thread
+  resolution goes through `resolve-thread.ts`. For `--input -`, the hook
+  checks a single literal here-document or here-string. The `PATH` shim
+  checks the JSON query on standard input and forwards the same request.
+  Both refuse merge mutations and file-backed queries, since a file could
+  change before `gh` reads it. These limits remain and are recorded as accepted risks:
   first, a pass running outside the pre-tool hook (OpenCode, custom pass
   commands, an untrusted Codex hook, a script file, an executable name built by an expansion, or a direct HTTP/GraphQL
   client using the forge credential) can still send `resolveReviewThread`

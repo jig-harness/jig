@@ -3,18 +3,14 @@
  * that cannot be read before it runs is refused rather than passed.
  */
 
-import { isAbsolute } from "node:path";
 import {
   API_OPTIONS_WITH_VALUE,
   apiValues,
-  type FileReader,
   FIELD_OPTION,
   FORGE_MERGE_REFUSAL,
   graphqlRefusal,
-  readRequestFile,
   shortOptionConsumesNext,
   type StdinReader,
-  threadResolutionRefusal,
 } from "./drive-pass-graphql.ts";
 import { EXPANDED, expandingHereDocText } from "./drive-pass-quoting.ts";
 import { isRecord } from "./guards.ts";
@@ -610,12 +606,12 @@ function forgeRefusal(
   name: string,
   args: string[],
   readStdin?: StdinReader,
-  readFile?: FileReader,
+  hook = false,
 ): string | null {
   if (name === "hub") return hubRefusal(args);
   if (name !== "gh" && name !== "glab") return null;
   if (name === "gh" && args[0] === "api") {
-    return graphqlRefusal(args, readStdin, readFile) ?? githubApiMerge(args);
+    return graphqlRefusal(args, readStdin, hook) ?? githubApiMerge(args);
   }
   return prMrMergeRefusal(args);
 }
@@ -656,48 +652,14 @@ function inspectShell(
     : inspectShellCommand(args, depth, stdin);
 }
 
-function directActionRefusal(
-  name: string,
-  args: string[],
-  readStdin?: StdinReader,
-  readFile?: FileReader,
-): string | null {
-  return (
-    forgeRefusal(name, args, readStdin, readFile) ??
-    threadResolutionRefusal(name, args, readStdin, readFile)
-  );
-}
-
-const hookRequestFile: FileReader = (path) =>
-  isAbsolute(path) ? readRequestFile(path) : null;
-
-/** Inline here-docs and here-strings are the only stdin a hook may inspect. */
+/** The hook can inspect a single inline source. Redirections can replace it. */
 function inlineStdinText(input: CommandInput): string | null {
-  const parts: string[] = [];
-  for (const doc of input.heredocs) {
-    if (doc.body === undefined || doc.body.includes(EXPANDED)) return null;
-    const body = doc.quoted ? doc.body : expandingHereDocText(doc.body);
-    if (body === null) return null;
-    parts.push(body);
-  }
-  for (const text of input.hereStrings) {
-    if (text.includes(EXPANDED)) return null;
-    parts.push(text);
-  }
-  return parts.length === 0 ? null : parts.join("\n");
-}
-
-function hookDirectActionRefusal(
-  name: string,
-  args: string[],
-  input: CommandInput,
-): string | null {
-  return directActionRefusal(
-    name,
-    args,
-    () => inlineStdinText(input),
-    hookRequestFile,
-  );
+  const { externalStdin, heredocs, hereStrings } = input;
+  if (externalStdin || heredocs.length + hereStrings.length !== 1) return null;
+  const doc = heredocs[0];
+  const text = doc ? doc.body : hereStrings[0];
+  if (text === undefined || text.includes(EXPANDED)) return null;
+  return doc && !doc.quoted ? expandingHereDocText(text) : text;
 }
 
 function refusalForCommand(
@@ -712,7 +674,7 @@ function refusalForCommand(
     const [program = "", ...args] = current;
     const name = programName(program);
     if (name === "git") return refuseGit(args);
-    const direct = hookDirectActionRefusal(name, args, stdin);
+    const direct = forgeRefusal(name, args, () => inlineStdinText(stdin), true);
     if (direct !== null) return direct;
     if (name === "eval" || SHELL_EXECUTABLES.has(name))
       return inspectShell(name, args, depth, stdin);
@@ -725,10 +687,11 @@ function refusalForCommand(
 }
 
 /**
- * Why a single direct program invocation (`[program, ...args]`) is refused
- * inside a drive pass, or null when no guarded git or forge action was found.
- * Shared with the process-boundary PATH shims so they enforce the exact same
- * rules as the pre-tool hook.
+ * Why a direct program invocation (`[program, ...args]`) is refused inside a
+ * drive pass, or null when no guarded git or forge action was found. Shared
+ * with the PATH shims, which differ deliberately: they read the command's
+ * actual stdin, while the hook only sees literal redirections and also
+ * refuses direct review-thread resolution.
  */
 export function refusalForArgv(
   argv: readonly string[],
