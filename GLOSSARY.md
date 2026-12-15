@@ -2329,7 +2329,7 @@ make, use the entry's term instead.
   timer and inside its *probe share*. The forge's makes one search a minute
   by default over every repository it dispatches (one search for each forge account it reads them with, on a host serving several), and wakes only the ticks
   of the repositories where a pull request was updated or its checks
-  changed. Linear's asks each tracker scope the tick reads (one team, read
+  changed, or, for a served pickup repository, an issue changed. Linear's asks each tracker scope the tick reads (one team, read
   with one credential) once a minute by default whether an item it serves,
   or a comment on one, changed, and wakes every repository of a scope that
   did. A run with no change starts nothing.
