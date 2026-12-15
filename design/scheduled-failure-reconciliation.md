@@ -70,12 +70,15 @@ leaves the fingerprint, classification, canonical issue ID, evidence record
 ID, CI run link, and durable streak and breaker state the lifecycle needs.
 The outcome log
 (`plugin/RECORDS.md` `log`) and its monthly `dispatch-outcome-log` JSONL
-copies are never removed or redacted; they carry no log excerpts or
-hypothesis ledgers, and their `ended` rows keep the `closing-report/v1`
-fields the closing report store retains (conclusion, cause, next step,
-question, decision, gate failure and writer) beside closed outcome codes,
-launch record IDs, target links and reason text. The retention period is a
-consumer value.
+copies are never removed or redacted, so nothing evidence-derived enters
+them. They carry no log excerpts or hypothesis ledgers. Their `ended` rows
+keep the `closing-report/v1` fields the closing report store retains
+(conclusion, cause, next step, question, decision, gate failure and writer)
+beside closed outcome codes, launch record IDs, target links and reason text,
+but those fields are written without evidence-derived text: an `uncertain`
+outcome's hypothesis ledger appears in the row only as the ID of the
+decision record that expiry redacts. The retention period is a consumer
+value.
 
 ### Durable per-cause state
 
@@ -160,7 +163,9 @@ other causes progressing when their independent state can be handled safely.
   plugin skill if skills run it, or an M11 reference if they do not.
 - Reuse the shared tracker interface and its Linear adapter
   ([above](#tracker-interface-and-retry-safety)); add only the operation
-  support needed for verified retries and creator checks. Test duplicate
+  support needed for verified retries and creator checks, and the comment
+  edit that expiry of evidence-derived tracker text needs (the interface has
+  `deleteComment` but no edit), each with conformance tests. Test duplicate
   observations, concurrent first failures, a fingerprint copied onto an issue
   the reconciler did not create, a stale owner's tracker write landing after
   a replacement took the lock, ambiguous create/comment timeouts, crashes, out-of-order
@@ -179,6 +184,8 @@ other causes progressing when their independent state can be handled safely.
 
 Repairing the product, approving intended changes and provider-specific
 browser classification remain outside this reconciler. The retention period
-and the sanitizer's rules are consumer values; the sanitizing and removal or
-redaction steps [above](#evidence-handling) are part of the reconciler. The heartbeat still detects schedules that stop;
-absence of a result is never scheduled-failure recovery.
+and the sanitizer's rules are consumer values. The sanitizing step and the
+reconciler's own removal or redaction of the text it posted are part of the
+reconciler; expiry of everything else is each host's scheduled job
+([above](#evidence-handling)). The heartbeat still detects schedules that
+stop; absence of a result is never scheduled-failure recovery.

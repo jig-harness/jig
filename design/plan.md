@@ -936,12 +936,9 @@ pull request per step:
   default-branch script) that can miss secrets and fails visibly when missing,
   unreadable on the default branch or failing, so output that has not passed
   through it never reaches durable state, model prompts or tracker text.
-  Stored observations record consumer-selected expiry. The outcome log and its
-  monthly `dispatch-outcome-log` JSONL copies are never removed or redacted;
-  they carry no log excerpts or hypothesis ledgers, and their `ended` rows
-  keep the `closing-report/v1` fields the closing report store retains
-  beside closed outcome codes, launch record IDs, target links and reason
-  text.
+  Stored observations record consumer-selected expiry; the outcome log is
+  never redacted and so never carries evidence-derived text (rules in
+  [scheduled-failure-reconciliation.md § Evidence handling](scheduled-failure-reconciliation.md#evidence-handling)).
 - **Owner-leased M11 canonical-issue reconciler and expiry jobs** (after
   `#3219`): read `ci.watch_workflows` strictly from the repository's default
   branch, confirm failed runs on the forge at use, run
@@ -984,25 +981,22 @@ pull request per step:
 
 Done when a watched non-PR workflow failure wakes an enrolled owner host
 through the hub's `changes` feed without adding App permissions or storing raw
-logs on the hub, a missing, unreadable or failing consumer-defined sanitizer
-fails visibly without leaking output, expiry removes or redacts stored
-observations and launch and decision records on each host and re-reports
-redacted launch records so the hub's report copy and `hub_feed_projections`
-fold are recomputed, each host's own expiry job removes or redacts
-evidence-derived tracker text its passes or reconciler posted under that
-host's tracker identity while the owner-leased reconciler does the same for
-text it posted and unknown-identity text is flagged for a person, the
-evidence record ID and CI run link stay when evidence expires, the outcome
-log and its monthly `dispatch-outcome-log` JSONL copies are never removed or
-redacted and carry no log excerpts or hypothesis ledgers; their `ended` rows
-keep the `closing-report/v1` fields the closing report store retains beside
-closed outcome codes, launch record IDs, target links and reason text; the
-reconciler
-maintains one canonical issue per cause across recurrences and closes it on a
-complete passing run that covers the failing job, a claimed investigation
-pickup terminates cleanly in each closed exit outcome with draft-only pull
-requests and framed `Do`/`Investigate` cards, and silent-host telemetry
-produces a framed ops card without remote host access.
+logs on the hub, and a missing, unreadable or failing consumer-defined
+sanitizer fails visibly without leaking output. Expiry removes or redacts
+stored observations and launch and decision records on each host and
+re-reports redacted launch records so the hub's report copy and
+`hub_feed_projections` fold are recomputed. Each host's own expiry job
+removes or redacts evidence-derived tracker text its passes or reconciler
+posted under that host's tracker identity, the owner-leased reconciler does
+the same for text it posted, and unknown-identity text is flagged for a
+person. The evidence record ID and CI run link stay when evidence expires,
+and the outcome log and its JSONL copies are never redacted and carry no
+evidence-derived text. The reconciler maintains one canonical issue per cause
+across recurrences and closes it on a complete passing run that covers the
+failing job, a claimed investigation pickup terminates cleanly in each closed
+exit outcome with draft-only pull requests and framed `Do`/`Investigate`
+cards, and silent-host telemetry produces a framed ops card without remote
+host access.
 
 ### 26. `init`: setting a repository up for Jig
 

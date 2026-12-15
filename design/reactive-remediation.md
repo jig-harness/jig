@@ -158,34 +158,11 @@ Evidence handling and identity normalization live in shared plugin modules
   sanitized or not; they carry the classification, fingerprint, evidence
   record IDs, the CI run link (which keeps the forge's access control and
   retention), and evidence-derived text (a summary, hypothesis ledger or
-  framed card) that passes through the sanitizer. The outcome log (`plugin/RECORDS.md` `log`) and its monthly
-  `dispatch-outcome-log` JSONL copies are never removed or redacted. They
-  carry no log excerpts or hypothesis ledgers; their `ended` rows keep the
-  `closing-report/v1` fields the closing report store retains (conclusion,
-  cause, next step, question, decision, gate failure and writer) beside
-  closed outcome codes, launch record IDs, target links and reason text.
-  Evidence in durable state
-  carries a consumer-selected expiry. Each host's own scheduled job removes
-  or redacts expired evidence in its local durable state (stored
-  observations, launch and decision records); for launch records it
-  re-reports the redacted records through its outbox, so the hub's retained
-  host report copy
-  ([How long it keeps things](control-plane.md#how-long-it-keeps-things)) and
-  `hub_feed_projections` fold are recomputed; the dashboard and `jig ask`
-  read those records and store no copy. The same host job removes or
-  redacts evidence-derived tracker text (the canonical issue summary, and
-  any hypothesis ledger or framed card) that its passes or reconciler posted
-  under that host's tracker identity, through journaled and fenced `Tracker`
-  operations (adding a comment edit to the shared interface), reserving
-  each edit or deletion durably before calling the tracker so a crash cannot
-  repeat or lose it; the owner-leased reconciler does the same for text it
-  posted. Evidence-derived text from an identity no host owns is flagged as
-  a conflict or a need for a person rather than overwritten. Redaction
-  preserves a decision record's schema, option IDs, and answer binding so
-  readers still read it as that decision. It leaves the fingerprint,
-  classification, canonical issue binding, evidence record ID, CI run link,
-  and durable streak and breaker state in place; sanitizing an excerpt does
-  not licence keeping it.
+  framed card) that passes through the sanitizer. Expiry, redaction, the
+  outcome log's never-removed rule and what its `ended` rows may carry are
+  stated once, in
+  [scheduled-failure-reconciliation.md § Evidence handling](scheduled-failure-reconciliation.md#evidence-handling),
+  and apply here unchanged.
 - **Versioned cause fingerprint.** Sanitized diagnostics extracted via
   `plugin/skills/fix-ci/scripts/parse-ci-log.ts` and `plugin/shared/ci-log.ts`
   reduce to a deterministic [cause fingerprint](../GLOSSARY.md) containing:
@@ -413,14 +390,12 @@ merged):
    deletion durably before calling the tracker; the owner-leased reconciler
    does the same for text it posted, and evidence-derived text from an
    identity no host owns is flagged as a conflict or need for a person
-   rather than overwritten. Add tests proving expired local evidence and stored records
-   are removed or redacted and re-reported, each host's and the reconciler's
-   tracker text is removed only by its poster, and a redacted decision
-   record still reads with its schema, option IDs and answer binding. The
-   outcome log and its monthly JSONL copies are never removed or redacted and
-   carry no log excerpts or hypothesis ledgers; their `ended` rows keep the
-   `closing-report/v1` fields the closing report store retains beside closed
-   outcome codes, launch record IDs, target links and reason text.
+   rather than overwritten. Add tests proving expired local evidence and
+   stored records are removed or redacted and re-reported, each host's and the
+   reconciler's tracker text is removed only by its poster, a redacted
+   decision record still reads with its schema, option IDs and answer
+   binding, and no `ended` outcome-log row carries evidence-derived text
+   ([Evidence handling](scheduled-failure-reconciliation.md#evidence-handling)).
    The reconciler suspends whenever the hub is unreachable or the owner lease
    lacks its drain margin.
 4. **Bounded investigation pickup with the closed exit contract.**
@@ -436,9 +411,8 @@ merged):
    posted cards carry no log excerpts, expiry removes or redacts
    evidence-derived tracker text and stored launch and decision records
    through the paths above while redacted decision records still read with
-   their schema, option IDs and answer binding, and the outcome log and its
-   monthly JSONL copies are never removed or redacted and carry no log
-   excerpts or hypothesis ledgers.
+   their schema, option IDs and answer binding, and no outcome-log row carries
+   evidence-derived text.
 5. **Host-health read-only ops framing.** Prerequisite: Hub Wave 2 silent-host
    job ([#3220](https://github.com/jig-harness/jig/issues/3220)). Turn
    read-only hub silent-host and host-health telemetry into deduplicated framed
