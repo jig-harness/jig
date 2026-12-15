@@ -7,6 +7,7 @@ import {
   admitAccount,
   dropRecord,
   holdRecord,
+  workerOverfill,
   launchHeld,
   readRoomMs,
   RESERVATION_NOT_KEPT,
@@ -557,6 +558,12 @@ async function startFollowup(
   record.marker = null;
   if (!holdRecord(state, record, slots)) {
     unavailable(observation, targetOf(record), RESERVATION_NOT_KEPT);
+    return;
+  }
+  const overfull = workerOverfill(state, slots);
+  if (overfull !== null) {
+    dropRecord(state, record);
+    unavailable(observation, targetOf(record), overfull);
     return;
   }
   if (

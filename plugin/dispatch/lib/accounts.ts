@@ -348,6 +348,27 @@ export function workerSlotsHeld(slots: Pick<Slots, "workerHeld">): number {
   return slots.workerHeld ?? 0;
 }
 
+function tallyWorkerLease(
+  dir: string,
+  name: string,
+  byAccount: Map<string, number>,
+): string | null {
+  const inspected = inspectWorkerLeaseFile(join(dir, name));
+  if (inspected.kind === "unreadable") {
+    swallow(new Error(inspected.reason), inspected.reason);
+    return inspected.reason.includes(
+      "is malformed or has an unsupported version",
+    )
+      ? `worker lease ${name} is malformed or has an unsupported version`
+      : `worker lease ${name} could not be read`;
+  }
+  if (inspected.kind === "active") {
+    const account = inspected.lease.account;
+    byAccount.set(account, (byAccount.get(account) ?? 0) + 1);
+  }
+  return null;
+}
+
 /**
  * Count the active worker leases in `stateDir`'s leases directory, per
  * account, without reaping or writing anything. No directory is none; one
@@ -374,19 +395,8 @@ function workerSlotsOn(stateDir: string): {
   }
   for (const name of entries) {
     if (!name.endsWith(".json")) continue;
-    const inspected = inspectWorkerLeaseFile(join(dir, name));
-    if (inspected.kind === "unreadable") {
-      swallow(new Error(inspected.reason), inspected.reason);
-      const unreadable = inspected.reason.includes(
-        "is malformed or has an unsupported version",
-      )
-        ? `worker lease ${name} is malformed or has an unsupported version`
-        : `worker lease ${name} could not be read`;
-      return { byAccount: new Map(), unreadable };
-    }
-    if (inspected.kind === "empty" || inspected.kind === "dead") continue;
-    const account = inspected.lease.account;
-    byAccount.set(account, (byAccount.get(account) ?? 0) + 1);
+    const unreadable = tallyWorkerLease(dir, name, byAccount);
+    if (unreadable !== null) return { byAccount: new Map(), unreadable };
   }
   return { byAccount };
 }
@@ -622,24 +632,47 @@ export function effectiveAccountWeight(
     : (slots.weight.configured ?? 0);
 }
 
+function describeAccountCapacity(s: Slots): string {
+  const cap = dispatchCap(s.account);
+  const reserved = reservedForWorkers(s.account);
+  const worker = workerSlotsHeld(s);
+  const capNoteText =
+    cap === s.account.maxPerAccount ? "" : ` of ${s.account.maxPerAccount}`;
+  const reserveText =
+    reserved === 0 ? "" : ` (${reserved} reserved for workers)`;
+  const workerText = worker === 0 ? "" : ` (${worker} held by workers)`;
+  return `${s.held}/${cap}${capNoteText}${reserveText}${workerText}`;
+}
+
+function describeAccountNotes(s: Slots): string {
+  const capped = capRefusal(s.spend);
+  const sourceNote =
+    s.account.maxPerAccountSource === undefined
+      ? ""
+      : ` (max_per_account from ${s.account.maxPerAccountSource})`;
+  const wallNote = s.wall === null ? "" : ` (${formatWallBlock(s.wall)})`;
+  const unrecordedNote = s.wallUnrecorded ? " (wall not recorded)" : "";
+  const spendNote = capped === null ? capNote(s.spend) : ` (${capped})`;
+  const leaseNote =
+    s.workerLeasesUnread === undefined
+      ? ""
+      : ` (worker leases unreadable: ${s.workerLeasesUnread})`;
+  return `${sourceNote}${wallNote}${unrecordedNote}${spendNote}${leaseNote}`;
+}
+
+function describeOneSlot(s: Slots, launch: LaunchKind): string {
+  const passed = launchEligibilityRefusal(s.account, launch);
+  if (passed !== null) return `${s.account.name} (${passed})`;
+  const refused = accountRefusal(s.account, launch);
+  const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
+  if (refused !== null) return `${weight} (${refused})`;
+  return `${weight}, ${describeAccountCapacity(s)}${describeAccountNotes(s)}`;
+}
+
 /** Every account's slots, in one line for a report, an account `launch` is never admitted on named so. */
 function describeSlots(table: Slots[], launch: LaunchKind): string {
   if (table.length === 0) return "the machine file lists no accounts";
-  return table
-    .map((s) => {
-      const passed = launchEligibilityRefusal(s.account, launch);
-      if (passed !== null) return `${s.account.name} (${passed})`;
-      const refused = accountRefusal(s.account, launch);
-      const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
-      if (refused !== null) return `${weight} (${refused})`;
-      const capped = capRefusal(s.spend);
-      const cap = dispatchCap(s.account);
-      const reserved = reservedForWorkers(s.account);
-      const worker = workerSlotsHeld(s);
-      const capacity = `${s.held}/${cap}${cap === s.account.maxPerAccount ? "" : ` of ${s.account.maxPerAccount}`}${reserved === 0 ? "" : ` (${reserved} reserved for workers)`}${worker === 0 ? "" : ` (${worker} held by workers)`}`;
-      return `${weight}, ${capacity}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (${formatWallBlock(s.wall)})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}${s.workerLeasesUnread === undefined ? "" : ` (worker leases unreadable: ${s.workerLeasesUnread})`}`;
-    })
-    .join(", ");
+  return table.map((s) => describeOneSlot(s, launch)).join(", ");
 }
 
 /** Why the account's launch weight closes admission; shared by new launches and pending replays. */
@@ -700,6 +733,17 @@ export function replaySlotBlock(
   return null;
 }
 
+function capacityBlock(slots: Slots): string | null {
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return zeroCap;
+  if (slots.workerLeasesUnread !== undefined)
+    return `worker leases could not be read, so no slot can be told free (${slots.workerLeasesUnread})`;
+  return slots.held >= dispatchCap(slots.account) ||
+    slots.held + workerSlotsHeld(slots) >= slots.account.maxPerAccount
+    ? "full"
+    : null;
+}
+
 /** Why an account cannot take `launch` now; `null` when it can. */
 function closed(slots: Slots, launch: LaunchKind): string | null {
   const passed = launchEligibilityRefusal(slots.account, launch);
@@ -711,16 +755,7 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (slots.wallUnrecorded)
     return "its wall was not recorded; it stays closed until that launch record is cleared";
   if (slots.wall !== null) return formatWallBlock(slots.wall);
-  const capped = capRefusal(slots.spend);
-  if (capped !== null) return capped;
-  const zeroCap = zeroCapBlock(slots);
-  if (zeroCap !== null) return zeroCap;
-  if (slots.workerLeasesUnread !== undefined)
-    return `worker leases could not be read, so no slot can be told free (${slots.workerLeasesUnread})`;
-  return slots.held >= dispatchCap(slots.account) ||
-    slots.held + workerSlotsHeld(slots) >= slots.account.maxPerAccount
-    ? "full"
-    : null;
+  return capRefusal(slots.spend) ?? capacityBlock(slots);
 }
 
 /** A slot can clear this wait only if it is the reason an eligible account is closed. */

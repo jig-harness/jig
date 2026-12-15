@@ -1,6 +1,5 @@
 /** Account admission, launch records and outcomes shared by the apply stages. */
 import type { HostTurn } from "../apply-order.ts";
-import { formatWallBlock } from "../account-reserve.ts";
 import type { SignInChecks } from "./account-sign-in.ts";
 import { identityOf } from "./account-identity.ts";
 import { allowListOf } from "./provider-check.ts";
@@ -19,6 +18,10 @@ import {
   type Slots,
   slotsOf,
 } from "../accounts.ts";
+import {
+  accountWaitWhileOpening,
+  workerOverfillAfterHold,
+} from "./launch-worker-guard.ts";
 import {
   unrecordedDriverMatches,
   takeoverHostDriver,
@@ -829,20 +832,8 @@ async function changedWhileOpening(
   const name = slots.account.name;
   if (state.halted !== undefined) return waits(action, state.halted, name);
   refreshAdmission(state);
-  if (slots.wallUnrecorded)
-    return waits(
-      action,
-      `${name} ended on a wall that was not recorded while the workspace opened`,
-      name,
-      "accounts",
-    );
-  if (slots.wall !== null)
-    return waits(
-      action,
-      `${name} was ${formatWallBlock(slots.wall)} while the workspace opened`,
-      name,
-      "accounts",
-    );
+  const accountWait = accountWaitWhileOpening(isTakeover(action), slots);
+  if (accountWait !== null) return waits(action, accountWait, name, "accounts");
   const after = await identityOf(state, slots);
   if ("waits" in after) return waits(action, after.waits, name, after.waitsOn);
   // The launch that follows is a runtime call of its own.
@@ -880,6 +871,11 @@ export function holdRecord(
   state.records.push({ record, state: { kind: "pending" }, result: null });
   state.last = slots.account.name;
   return true;
+}
+
+/** Publish-then-verify against `jig worker` after a dispatch launch record is written. */
+export function workerOverfill(state: ApplyState, slots: Slots): string | null {
+  return workerOverfillAfterHold(() => refreshAdmission(state), slots);
 }
 
 /** Why a launch is refused when its provider reservation could not be kept. */
@@ -954,6 +950,21 @@ export interface LaunchClaimer {
   release(record: LaunchRecord, claim: number): Promise<void>;
 }
 
+function notStarted(
+  record: LaunchRecord,
+  outcome: "refused" | "waits",
+  detail: string,
+): LaunchOutcome {
+  return {
+    target: targetOfRecord(record),
+    action: record.action,
+    outcome,
+    account: record.account,
+    record: null,
+    detail,
+  };
+}
+
 /**
  * Write the record, hold its slot, claim the launch through `claimer` where
  * one is given, then call `launch` under its token. A claim refused, or a
@@ -966,28 +977,18 @@ export async function startRecord(
   slots: Slots,
   claimer?: LaunchClaimer,
 ): Promise<LaunchOutcome> {
-  if (!holdRecord(state, record, slots)) {
-    return {
-      target: targetOfRecord(record),
-      action: record.action,
-      outcome: "refused",
-      account: record.account,
-      record: null,
-      detail: RESERVATION_NOT_KEPT,
-    };
+  if (!holdRecord(state, record, slots))
+    return notStarted(record, "refused", RESERVATION_NOT_KEPT);
+  const overfull = workerOverfill(state, slots);
+  if (overfull !== null) {
+    dropRecord(state, record);
+    return notStarted(record, "waits", overfull);
   }
   const taken = claimer === undefined ? null : await claimer.claim(record);
   if (taken !== null && "refused" in taken) {
     if (record.cancelledAt !== undefined) dropPendingRecord(state, record);
     else dropRecord(state, record);
-    return {
-      target: targetOfRecord(record),
-      action: record.action,
-      outcome: "refused",
-      account: record.account,
-      record: null,
-      detail: taken.refused,
-    };
+    return notStarted(record, "refused", taken.refused);
   }
   const launched = await launchHeld(state, record);
   const gone = !state.records.some((r) => r.record.id === record.id);

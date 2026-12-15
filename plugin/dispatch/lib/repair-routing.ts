@@ -17,7 +17,12 @@
  */
 import { escalatesRepairs, isRepairRedrive } from "./account-escalation.ts";
 import { serves } from "./account-stages.ts";
-import { accountRefusal, type LaunchKind, type Slots } from "./accounts.ts";
+import {
+  accountRefusal,
+  dispatchCap,
+  type LaunchKind,
+  type Slots,
+} from "./accounts.ts";
 import type { Action } from "./types.ts";
 
 /** Whether `action` is a repair re-drive: a `rearm` for a conflict stop or a spent CI-repair budget. */
@@ -48,7 +53,7 @@ export function hasNonEscalatingSeat(
       serves(slots.account, "rearm") &&
       accountRefusal(slots.account, rearm) === null &&
       (slots.weight.configured ?? 0) > 0 &&
-      slots.account.maxPerAccount > 0,
+      dispatchCap(slots.account) > 0,
   );
 }
 
