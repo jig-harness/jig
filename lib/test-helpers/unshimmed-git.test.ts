@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
+import { expectSpawnExit } from "./expect-spawn-exit.ts";
 import { requireUnshimmedGit, unshimmedGit } from "./unshimmed-git.ts";
 import { skipsOnWindows } from "./windows-skip.ts";
 
@@ -105,7 +106,7 @@ describe("unshimmedGit", () => {
       ["git", "ls-files", "--", "*.test.ts", "*/__tests__/*.ts"],
       { cwd: ROOT },
     );
-    expect(listed.exitCode).toBe(0);
+    expectSpawnExit(listed, 0, "git ls-files");
     const offenders: string[] = [];
     for (const path of listed.stdout.toString().split("\n")) {
       if (path === "" || ALLOWED.has(path) || !existsSync(join(ROOT, path)))

@@ -34,10 +34,14 @@ export function unshimmedGit(path = process.env.PATH ?? ""): string | null {
   return Bun.which("git", { PATH: unshimmed });
 }
 
+class UnshimmedGitError extends Error {}
+
 /** The same, for a stand-in that spawns it: never a bare name that would search the stand-in's own directory again. */
 export function requireUnshimmedGit(path?: string): string {
   const git = unshimmedGit(path);
   if (git === null)
-    throw new Error("no git on PATH outside a pass-guard shim directory");
+    throw new UnshimmedGitError(
+      "no git on PATH outside a pass-guard shim directory",
+    );
   return git;
 }
