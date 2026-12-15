@@ -2,7 +2,7 @@
 title: "ADR-0019: The dashboard's page answers a parked decision as the person"
 type: adr
 status: amended
-description: "The dispatch dashboard's page may post a parked decision's answer: from the browser, to the forge's API, with the fine-grained token the person pasted into that browser for the target repository's owner, one per forge account, which the host never receives; the dashboard's server writes nothing itself, and its one route that leads to a write is a guarded act route on its private socket, off by default, that hands a granted person's confirmed act to `jig send` and marks the answer `via: hub`, never attested; the dispatcher never relays an answer, and the answer is trusted as one `jig send` writes from a terminal until item 40 tells a pass's comment from a person's"
+description: "The dispatch dashboard's page may post a parked decision's answer: from the browser, to the forge's API, with the fine-grained token the person pasted into that browser for the target repository's owner, one per forge account, which the host never receives; the dashboard's server writes nothing itself, and its one route that leads to a write is a guarded act route on its private socket, off by default, that hands a granted person's confirmed act to `jig send` and marks the answer `via: hub`, never attested; the dispatcher never relays an answer, and the answer is trusted as one `jig send` writes from a terminal while a shared login leaves separating a pass's comment from a person's as an accepted risk"
 lifecycle: permanent
 version: "1.2"
 last_updated: 2026-11-30
@@ -36,10 +36,13 @@ The forces:
   answers reads only, and its passes run with the person's forge login, so
   a write button the host serves could be pressed by any process running
   as the person, a pass included.
-- **Item 40 is not settled.** Nothing yet tells a comment a pass posts
-  under the person's login from the person's own, so no surface can offer
-  stronger proof of a person than `jig send` does, and a pass that holds
-  the login can already post an answer without any surface.
+- **Shared-login comments are an accepted risk.** Under the
+  [pass trust boundary](../../GLOSSARY.md#pass-trust-boundary)
+  ([MECHANISMS.md](../../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
+  nothing separates a comment a pass posts under the person's login from the
+  person's own, so no surface can offer stronger proof of a person than
+  `jig send` does, and a pass that holds the login can already post an answer
+  without any surface.
 - **A phone has no terminal**, and the dashboard's phone scope must answer
   as well as read.
 
@@ -85,8 +88,9 @@ from the browser, as the person:
 - The page's content security policy lets it connect to its own server and
   `https://api.github.com` alone, and runs only its own script.
 - An answer the page posts is trusted as one `jig send` posts from a
-  terminal, by the person's login, until item 40 settles how a pass's
-  comments are told from a person's.
+  terminal, by the person's login, while a shared login leaves separating a
+  pass's comments from a person's as an accepted risk
+  ([MECHANISMS.md](../../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
 
 Send is offered only where a station reads an answer comment on a GitHub
 issue or pull request (a parked drive's decisions, and the pickup,
@@ -191,7 +195,9 @@ person's latest answer counts.
 - **A `POST /answer` route on the dashboard's server, gated by a passkey.**
   Rejected: it needs enrolment and HTTPS before the first answer, and the
   server would write the answer itself rather than hand it to `jig send`.
-  Until item 40, the answer it posts is still the person's login's comment,
+  Under a shared login (an accepted risk in
+  [MECHANISMS.md](../../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
+  the answer it posts is still the person's login's comment,
   so the passkey proves a person to the dashboard, not to the drive that
   reads the answer.
 - **A token per repository rather than per owner.** Rejected: the token
@@ -233,16 +239,18 @@ person's latest answer counts.
   act log records it under the login it named. That includes a session
   the line launched, which `jig send` refuses a person's verbs when it
   runs them itself: through the socket it reaches them, since the route
-  runs `jig send` without the line's variables. Until the
-  [pass trust boundary](../../GLOSSARY.md) tells a pass from the front,
+  runs `jig send` without the line's variables. Because the
+  [pass trust boundary](../../GLOSSARY.md#pass-trust-boundary) accepts
+  same-user bypasses on a host
+  ([MECHANISMS.md](../../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
   turning acts on trusts every process of that user as the person.
 
 ## When to reopen
 
 Reopen this when one of these holds:
 
-- item 40 settles how a person's answer is told from a pass's, and that
-  proof needs something the browser does not hold;
+- a separate pass identity or attested proof separates a person's answer
+  from a pass's, and that proof needs something the browser does not hold;
 - a station reads an answer from somewhere other than a comment on a
   GitHub issue or pull request, or another forge's pull requests are
   parked on;
