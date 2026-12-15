@@ -746,9 +746,14 @@ const SIGNAL_NUMBERS: Record<string, number> = {
   SIGTERM: 15,
 };
 
-function forwardToReal(realBinary: string, args: string[]): number {
+function forwardToReal(
+  realBinary: string,
+  args: string[],
+  stdinText?: string,
+): number {
   const result = Bun.spawnSync([realBinary, ...args], {
-    stdin: "inherit",
+    stdin:
+      stdinText === undefined ? "inherit" : new TextEncoder().encode(stdinText),
     stdout: "inherit",
     stderr: "inherit",
     env: process.env,
@@ -757,6 +762,30 @@ function forwardToReal(realBinary: string, args: string[]): number {
   const signal = result.signalCode;
   if (signal != null) return 128 + (SIGNAL_NUMBERS[signal] ?? 0);
   return 1;
+}
+
+/** Read stdin only when the guard inspects a request carried on it. */
+function createStdinReader(): {
+  read: () => string | null;
+  readText: () => string | undefined;
+} {
+  let read = false;
+  let text: string | null = null;
+  return {
+    read: () => {
+      if (!read) {
+        read = true;
+        try {
+          text = readFileSync(0, "utf8");
+        } catch (error) {
+          swallow(error, "the guarded command's stdin could not be read");
+          text = null;
+        }
+      }
+      return text;
+    },
+    readText: () => (text === null ? undefined : text),
+  };
 }
 
 /**
@@ -790,6 +819,19 @@ function envDefinedAliasRefusal(
   return `drive pass guard: refusing a git alias the invocation's own environment defines (alias.${subcommand}); run the literal subcommand instead`;
 }
 
+function guardShimInvocation(
+  tool: string,
+  args: string[],
+): { refusal: string | null; readText: () => string | undefined } {
+  const stdinReader = createStdinReader();
+  const refusal = refusalForArgv(
+    [tool, ...args],
+    { [PASS_GUARD_ENV]: "1" },
+    stdinReader.read,
+  );
+  return { refusal, readText: stdinReader.readText };
+}
+
 function runShimMain(argv: string[]): number {
   const [configPath = "", tool = "", ...args] = argv;
   const config = configPath === "" ? null : readConfig(configPath);
@@ -804,12 +846,12 @@ function runShimMain(argv: string[]): number {
     process.stderr.write(`${tool}: command not found\n`);
     return 127;
   }
-  const refusal = refusalForArgv([tool, ...args], { [PASS_GUARD_ENV]: "1" });
-  if (refusal !== null) {
+  const guarded = guardShimInvocation(tool, args);
+  if (guarded.refusal !== null) {
     if (tool === "git" && isIsolatedScratchGitOp(realBinary, args, config)) {
       return forwardToReal(realBinary, args);
     }
-    process.stderr.write(`${refusal}\n`);
+    process.stderr.write(`${guarded.refusal}\n`);
     return 2;
   }
   if (tool === "git" || tool === "hub") {
@@ -819,7 +861,7 @@ function runShimMain(argv: string[]): number {
       return 2;
     }
   }
-  return forwardToReal(realBinary, args);
+  return forwardToReal(realBinary, args, guarded.readText());
 }
 
 if (import.meta.main) {

@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -222,12 +223,20 @@ describe.skipIf(
       "hub pr merge 42",
       "gh api repos/example/project/pulls/42/merge -X PUT",
       "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { pullRequest { merged } } }'",
-      "gh api graphql --input /tmp/query.json",
     ]) {
       const blocked = runSh(cmd);
       expectSpawnExit(blocked, 2, cmd);
       expect(blocked.stderr).toContain("refusing direct forge merge");
     }
+
+    // A GraphQL request document the guard cannot read is refused.
+    const missingRequest = runSh(
+      `gh api graphql --input '${join(root, "missing-query.json")}'`,
+    );
+    expectSpawnExit(missingRequest, 2, "gh api graphql missing input");
+    expect(missingRequest.stderr).toContain(
+      "refusing a GraphQL request the guard could not read",
+    );
 
     // hub forwards unknown subcommands to git, so its push, merge and pull are
     // refused as the git operations they are; git pull, an inline alias
@@ -317,6 +326,161 @@ describe.skipIf(
     const shimDir = installed.shimDir ?? "";
     installed.cleanup();
     expect(existsSync(shimDir)).toBe(false);
+  });
+
+  it("inspects GraphQL request documents passed through stdin or a file", () => {
+    const root = scratch("pass-shim-graphql-");
+    const { tree } = initRepo(root, "driven");
+    const fakeBin = join(root, "fake-bin");
+    const logFile = join(root, "called.log");
+    const stdinFile = join(root, "stdin.out");
+    mkdirSync(fakeBin, { recursive: true });
+    writeExecutable(
+      join(fakeBin, "gh"),
+      `#!/bin/sh\ncat > '${stdinFile}'\nprintf '%s\\n' "$*" >> '${logFile}'\nprintf 'ok:gh\\n'\n`,
+    );
+    const safeReply = JSON.stringify({
+      query:
+        "mutation($threadId:ID!, $body:String!){ addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId, body:$body}){ comment{ url } } }",
+      variables: { threadId: "PRRT_1", body: "reply" },
+    });
+    const mergeRequest = JSON.stringify({
+      query:
+        "mutation($id:ID!){ mergePullRequest(input:{pullRequestId:$id}){ pullRequest{ merged } } }",
+    });
+    const autoMergeRequest = JSON.stringify({
+      query:
+        "mutation($id:ID!){ enablePullRequestAutoMerge(input:{pullRequestId:$id}){ clientMutationId } }",
+    });
+    const safeQuery = JSON.parse(safeReply).query as string;
+    const mergeQuery = JSON.parse(mergeRequest).query as string;
+    const safeQueryFile = join(root, "safe-query.graphql");
+    const mergeQueryFile = join(root, "merge-query.graphql");
+    writeFileSync(safeQueryFile, safeQuery, "utf8");
+    writeFileSync(mergeQueryFile, mergeQuery, "utf8");
+    const safeRequestFile = join(root, "safe-request.json");
+    const mergeRequestFile = join(root, "merge-request.json");
+    const autoMergeRequestFile = join(root, "auto-merge-request.json");
+    writeFileSync(safeRequestFile, safeReply, "utf8");
+    writeFileSync(mergeRequestFile, mergeRequest, "utf8");
+    writeFileSync(autoMergeRequestFile, autoMergeRequest, "utf8");
+    const invalidRequestFile = join(root, "invalid-request.json");
+    writeFileSync(invalidRequestFile, "not json\n", "utf8");
+    const noQueryRequestFile = join(root, "no-query-request.json");
+    writeFileSync(
+      noQueryRequestFile,
+      JSON.stringify({ variables: { id: "x" } }),
+      "utf8",
+    );
+    const missingRequestFile = join(root, "missing-request.json");
+
+    const installed = installPassGuardShims(
+      cleanEnv({
+        PATH: `${fakeBin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        [PASS_GUARD_ENV]: "1",
+      }),
+      tree,
+    );
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
+    cleanups.push(installed.cleanup);
+    const passEnv = installed.env as Record<string, string>;
+    const runSh = (script: string) => {
+      const r = spawnSync("sh", ["-c", script], {
+        cwd: tree,
+        env: passEnv,
+        encoding: "utf8",
+      });
+      return { ...r, exitCode: r.status };
+    };
+    const expectRefused = (label: string, script: string, refusal: string) => {
+      rmSync(logFile, { force: true });
+      const result = runSh(script);
+      expectSpawnExit(result, 2, label);
+      expect(result.stderr).toContain(refusal);
+      expect(existsSync(logFile)).toBe(false);
+    };
+
+    const safeViaStdin = runSh(
+      `printf '%s' '${safeReply}' | gh api graphql --input -`,
+    );
+    expectSpawnExit(safeViaStdin, 0, "safe GraphQL request on stdin");
+    expect(safeViaStdin.stdout).toContain("ok:gh");
+    expect(readFileSync(stdinFile, "utf8")).toBe(safeReply);
+
+    expectSpawnExit(
+      runSh(`gh api graphql --input '${safeRequestFile}'`),
+      0,
+      "safe GraphQL request file",
+    );
+    expectSpawnExit(
+      runSh(`gh api graphql -F query=@'${safeQueryFile}'`),
+      0,
+      "safe GraphQL query file",
+    );
+    expectSpawnExit(
+      runSh(`gh api graphql -f query=@'${safeQueryFile}'`),
+      0,
+      "safe GraphQL query file with -f",
+    );
+    writeFileSync(join(tree, "relative-request.json"), safeReply, "utf8");
+    writeFileSync(join(tree, "relative-merge.json"), mergeRequest, "utf8");
+    expectSpawnExit(
+      runSh("gh api graphql --input relative-request.json"),
+      0,
+      "relative safe GraphQL request file",
+    );
+    expectRefused(
+      "relative merge mutation in request file",
+      "gh api graphql --input relative-merge.json",
+      "refusing direct forge merge",
+    );
+
+    expectRefused(
+      "merge mutation on stdin",
+      `printf '%s' '${mergeRequest}' | gh api graphql --input -`,
+      "refusing direct forge merge",
+    );
+    expectRefused(
+      "auto-merge mutation on stdin",
+      `printf '%s' '${autoMergeRequest}' | gh api graphql --input -`,
+      "refusing direct forge merge",
+    );
+    expectRefused(
+      "merge mutation in request file",
+      `gh api graphql --input '${mergeRequestFile}'`,
+      "refusing direct forge merge",
+    );
+    expectRefused(
+      "auto-merge mutation in request file",
+      `gh api graphql --input '${autoMergeRequestFile}'`,
+      "refusing direct forge merge",
+    );
+    expectRefused(
+      "merge mutation in query file",
+      `gh api graphql -F query=@'${mergeQueryFile}'`,
+      "refusing direct forge merge",
+    );
+    expectRefused(
+      "missing request file",
+      `gh api graphql --input '${missingRequestFile}'`,
+      "refusing a GraphQL request the guard could not read",
+    );
+    expectRefused(
+      "invalid request file",
+      `gh api graphql --input '${invalidRequestFile}'`,
+      "refusing a GraphQL request the guard could not read",
+    );
+    expectRefused(
+      "request file without a query",
+      `gh api graphql --input '${noQueryRequestFile}'`,
+      "refusing a GraphQL request the guard could not read",
+    );
+    expectRefused(
+      "missing query file",
+      `gh api graphql -F query=@'${missingRequestFile}'`,
+      "refusing a GraphQL request the guard could not read",
+    );
   });
 
   it("keeps the guarded PATH for the hooks an authorized git call launches", () => {

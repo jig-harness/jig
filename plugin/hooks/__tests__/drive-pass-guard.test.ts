@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative } from "node:path";
 import {
   commandFromPayload,
   PASS_GUARD_ENV,
@@ -9,6 +12,42 @@ import {
 import { PASS_GUARD_ENV as HOOK_PASS_GUARD_ENV } from "../turn-budget-guard.ts";
 
 const pass = { JIG_DRIVE_PASS_GUARD: "1" };
+const requestDir = mkdtempSync(join(tmpdir(), "drive-pass-guard-request-"));
+afterAll(() => rmSync(requestDir, { recursive: true, force: true }));
+
+const SAFE_QUERY = "query { viewer { login } }";
+const MERGE_QUERY =
+  'mutation { mergePullRequest(input:{pullRequestId:"x"}) { pullRequest { merged } } }';
+const AUTO_MERGE_QUERY =
+  'mutation { enablePullRequestAutoMerge(input:{pullRequestId:"x"}) { clientMutationId } }';
+const RESOLVE_QUERY =
+  'mutation { resolveReviewThread(input:{threadId:"t"}){ thread{ isResolved } } }';
+const PLACEHOLDER_QUERY =
+  'mutation { {repo}(input:{threadId:"t"}) { thread { isResolved } } }';
+
+function requestFile(name: string, body: string): string {
+  const path = join(requestDir, name);
+  writeFileSync(path, body, "utf8");
+  return path;
+}
+
+const safeRequest = JSON.stringify({ query: SAFE_QUERY });
+const mergeRequest = JSON.stringify({ query: MERGE_QUERY });
+const resolveRequest = JSON.stringify({ query: RESOLVE_QUERY });
+const safeRequestFile = requestFile("safe.json", safeRequest);
+const mergeRequestFile = requestFile("merge.json", mergeRequest);
+const autoMergeRequestFile = requestFile(
+  "auto-merge.json",
+  JSON.stringify({ query: AUTO_MERGE_QUERY }),
+);
+const resolveRequestFile = requestFile("resolve.json", resolveRequest);
+const placeholderRequestFile = requestFile(
+  "placeholder.json",
+  JSON.stringify({ query: PLACEHOLDER_QUERY }),
+);
+const safeQueryFile = requestFile("safe.graphql", SAFE_QUERY);
+const mergeQueryFile = requestFile("merge.graphql", MERGE_QUERY);
+const resolveQueryFile = requestFile("resolve.graphql", RESOLVE_QUERY);
 
 test.each(["git push origin HEAD", "git -C /tmp/tree push origin HEAD"])(
   "a drive pass refuses a raw push (%s)",
@@ -356,15 +395,125 @@ test.each([
 test.each([
   "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { pullRequest { merged } } }'",
   "gh api /graphql -F query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
-  "gh api graphql --input /tmp/query.json",
-  "gh api graphql -F query=@/tmp/query.graphql",
-  "gh api graphql --raw-field=query=@/tmp/query.graphql",
+])("GraphQL merge mutations are refused (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain("refusing direct forge merge");
+});
+
+test.each([
+  "gh api graphql --input /dev/null/query.json",
+  "gh api graphql -F query=@/dev/null/query.graphql",
+  "gh api graphql --raw-field=query=@/dev/null/query.graphql",
+])("unreadable GraphQL request documents are refused (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain(
+    "refusing a GraphQL request the guard could not read",
+  );
+});
+
+test.each([
+  `gh api graphql --input '${safeRequestFile}'`,
+  `gh api graphql --input='${safeRequestFile}'`,
+  `gh api graphql -F query=@'${safeQueryFile}'`,
+  `gh api graphql -f query=@'${safeQueryFile}'`,
+  `gh api graphql --raw-field=query=@'${safeQueryFile}'`,
+])("readable safe GraphQL request documents are allowed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toBeNull();
+});
+
+test.each([
+  `gh api graphql --input '${mergeRequestFile}'`,
+  `gh api graphql --input '${autoMergeRequestFile}'`,
+  `gh api graphql -F query=@'${mergeQueryFile}'`,
+  `gh api graphql -f query=@'${mergeQueryFile}'`,
 ])(
-  "GraphQL merge mutations and uninspectable GraphQL payloads are refused (%s)",
+  "GraphQL merge mutations in request documents are refused (%s)",
   (command) => {
     expect(refusalFor(command, pass)).toContain("refusing direct forge merge");
   },
 );
+
+test.each([
+  [`gh api graphql --input - <<'EOF'\n${safeRequest}\nEOF`, null],
+  [`gh api graphql --input - <<< '${safeRequest}'`, null],
+  [
+    `gh api graphql --input - <<'EOF'\n${mergeRequest}\nEOF`,
+    "refusing direct forge merge",
+  ],
+  [
+    `gh api graphql --input - <<< '${mergeRequest}'`,
+    "refusing direct forge merge",
+  ],
+] as const)(
+  "stdin GraphQL request documents are inspected (%s)",
+  (command, expected) => {
+    const refusal = refusalFor(command, pass);
+    if (expected === null) expect(refusal).toBeNull();
+    else expect(refusal).toContain(expected);
+  },
+);
+
+test("a GraphQL request document built by an expansion in a heredoc is refused", () => {
+  const command = `gh api graphql --input - <<EOF\n{"query":"${SAFE_QUERY} $OWNER"}\nEOF`;
+  expect(refusalFor(command, pass)).toContain(
+    "refusing a GraphQL request the guard could not read",
+  );
+});
+
+test.each([
+  "gh api graphql --input -",
+  'echo \'{"query":"query { viewer { login } }"}\' | gh api graphql --input -',
+  "gh api graphql -F query=@-",
+])(
+  "a hook GraphQL request reading foreign stdin is refused (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toContain(
+      "refusing a GraphQL request the guard could not read",
+    );
+  },
+);
+
+test.each([
+  `gh api graphql --input '${resolveRequestFile}'`,
+  `gh api graphql -F query=@'${resolveQueryFile}'`,
+  `gh api graphql --input - <<'EOF'\n${resolveRequest}\nEOF`,
+  `gh api graphql --input - <<< '${resolveRequest}'`,
+])(
+  "a drive pass refuses direct GraphQL review-thread resolution in a request document (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toBe(DIRECT_RESOLVE_REFUSAL);
+  },
+);
+
+test("the hook refuses a relative GraphQL request file path", () => {
+  const existingAtHookCwd = relative(process.cwd(), safeRequestFile);
+  expect(isAbsolute(existingAtHookCwd)).toBe(false);
+  expect(
+    refusalFor(`gh api graphql --input '${existingAtHookCwd}'`, pass),
+  ).toContain("refusing a GraphQL request the guard could not read");
+  expect(refusalFor("gh api graphql --input relative.json", pass)).toContain(
+    "refusing a GraphQL request the guard could not read",
+  );
+  expect(
+    refusalFor(
+      `gh api graphql -F query=@'${relative(process.cwd(), safeQueryFile)}'`,
+      pass,
+    ),
+  ).toContain("refusing a GraphQL request the guard could not read");
+  expect(
+    refusalFor(`gh api graphql --input '${safeRequestFile}'`, pass),
+  ).toBeNull();
+});
+
+test("a gh placeholder in a GraphQL request document is refused as unreadable", () => {
+  expect(
+    refusalFor(`gh api graphql --input '${placeholderRequestFile}'`, pass),
+  ).toContain("built by an expansion");
+  expect(
+    refusalFor(
+      `gh api graphql --input - <<'EOF'\n${JSON.stringify({ query: PLACEHOLDER_QUERY })}\nEOF`,
+      pass,
+    ),
+  ).toContain("built by an expansion");
+});
 
 test.each([
   'gh api graphql -f query="$QUERY"',
@@ -588,8 +737,11 @@ test("refusalForArgv enforces the same git and forge rules on direct invocations
     ),
   ).toContain("refusing direct forge merge");
   expect(
-    refusalForArgv(["gh", "api", "graphql", "--input", "/tmp/q.json"], pass),
-  ).toContain("refusing direct forge merge");
+    refusalForArgv(
+      ["gh", "api", "graphql", "--input", "/dev/null/q.json"],
+      pass,
+    ),
+  ).toContain("refusing a GraphQL request the guard could not read");
   expect(
     refusalForArgv(
       ["gh", "api", "graphql", "-f", "query=query { viewer { login } }"],
@@ -597,6 +749,84 @@ test("refusalForArgv enforces the same git and forge rules on direct invocations
     ),
   ).toBeNull();
   expect(refusalForArgv(["git", "push", "origin", "HEAD"], {})).toBeNull();
+});
+
+test("refusalForArgv reads a GraphQL request document from stdin or a file", () => {
+  const safeJson = JSON.stringify({ query: SAFE_QUERY });
+  const mergeJson = JSON.stringify({ query: MERGE_QUERY });
+  expect(
+    refusalForArgv(
+      ["gh", "api", "graphql", "--input", "-"],
+      pass,
+      () => safeJson,
+    ),
+  ).toBeNull();
+  expect(
+    refusalForArgv(
+      ["gh", "api", "graphql", "--input", "-"],
+      pass,
+      () => mergeJson,
+    ),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(["gh", "api", "graphql", "--input", "-"], pass, () => null),
+  ).toContain("refusing a GraphQL request the guard could not read");
+  expect(
+    refusalForArgv(["gh", "api", "graphql", "--input", "-"], pass),
+  ).toContain("refusing a GraphQL request the guard could not read");
+  expect(
+    refusalForArgv(["gh", "api", "graphql", "--input", safeRequestFile], pass),
+  ).toBeNull();
+  expect(
+    refusalForArgv(
+      [
+        "gh",
+        "api",
+        "graphql",
+        "--input",
+        relative(process.cwd(), safeRequestFile),
+      ],
+      pass,
+    ),
+  ).toBeNull();
+  expect(
+    refusalForArgv(
+      [
+        "gh",
+        "api",
+        "graphql",
+        "--input",
+        relative(process.cwd(), mergeRequestFile),
+      ],
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(
+      ["gh", "api", "graphql", "-F", `query=@${safeQueryFile}`],
+      pass,
+    ),
+  ).toBeNull();
+  expect(
+    refusalForArgv(
+      ["gh", "api", "graphql", "-F", `query=@${mergeQueryFile}`],
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+  // Thread resolution stays a hook-layer refusal: the PATH shim cannot run
+  // `resolve-thread.ts`'s own `gh api graphql` subprocess.
+  expect(
+    refusalForArgv(
+      ["gh", "api", "graphql", "--input", resolveRequestFile],
+      pass,
+    ),
+  ).toBeNull();
+  expect(
+    refusalForArgv(
+      ["gh", "api", "graphql", "-f", `query=${RESOLVE_QUERY}`],
+      pass,
+    ),
+  ).toBeNull();
 });
 
 test("refusalForArgv refuses git pull, inline git aliases, and hub's git-forwarded subcommands", () => {

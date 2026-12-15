@@ -422,9 +422,14 @@ than `--abort` and `--quit`), merge commands, and non-object JSON hook
 payloads. It also refuses a shell script built by an expansion of the outer
 shell or read from a pipe or a file on standard input; a script-file operand
 (such as `bash <script file>`) is outside the hook's static check. A
-`gh api graphql` call is refused in the same way when its query is built by
-an expansion or read from a file; its variables may be expanded. A `gh api`
-write is refused when an expansion builds any part of its endpoint path,
+`gh api graphql` call is refused when its request document carries a merge
+mutation or `resolveReviewThread`, inline or through `--input` (stdin or an
+absolute JSON file path) or `query=@<file>`/`query=@-`; an unreadable or
+expansion-built request document is refused, while a readable non-merge
+request document is allowed and its variables may be expanded. A relative
+request-file path is refused by the hook and resolved in the command's
+working directory by the `PATH` shim. A `gh api` write is refused when an
+expansion builds any part of its endpoint path,
 since the value can name another target; its query string and field values
 may be expanded.
 

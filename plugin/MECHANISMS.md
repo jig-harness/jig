@@ -1114,10 +1114,14 @@ stops a model. A team that runs passes unattended should know which:
   further answer; standalone installs without the drive stay strict. In an
   unattended drive pass, the
   [drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard)
-  refuses direct `gh api graphql` calls carrying `resolveReviewThread` (and
-  unreadable or file-backed GraphQL queries) on Claude Code and Codex (when
-  its registered hook is trusted), so thread resolution goes through
-  `resolve-thread.ts`. These limits remain and are recorded as accepted risks:
+  refuses direct `gh api graphql` calls carrying `resolveReviewThread` in
+  their query or a readable request document (as well as merge mutations and
+  unreadable request documents) on Claude Code and Codex (when its registered
+  hook is trusted), so thread resolution goes through `resolve-thread.ts`. A
+  readable non-merge request document — inline, through `--input` (stdin or an
+  absolute JSON file path) or through `query=@<file>`/`query=@-` — is allowed.
+  The hook refuses a relative request-file path; the `PATH` shim resolves it in
+  the command's working directory. These limits remain and are recorded as accepted risks:
   first, a pass running outside the pre-tool hook (OpenCode, custom pass
   commands, an untrusted Codex hook, a script file, an executable name built by an expansion, or a direct HTTP/GraphQL
   client using the forge credential) can still send `resolveReviewThread`
@@ -1139,8 +1143,8 @@ stops a model. A team that runs passes unattended should know which:
   direct `git pull` (it fetches and merges), git invocations carrying an
   `alias.*` configuration, `hub`-forwarded pushes, merges and pulls,
   pull-request merge commands, shell scripts built by expansion or read
-  from standard input, unreadable `gh api` GraphQL queries and write
-  endpoints, and non-object JSON hook payloads for Claude Code and for
+  from standard input, unreadable `gh api` GraphQL request documents and
+  write endpoints, and non-object JSON hook payloads for Claude Code and for
   Codex when its registered hook is trusted (a script-file operand such as
   `bash <script file>` is outside the hook's static check). Second, on
   POSIX hosts the driver prepends a per-pass `PATH` shim directory for

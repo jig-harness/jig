@@ -3,6 +3,19 @@
  * that cannot be read before it runs is refused rather than passed.
  */
 
+import { isAbsolute } from "node:path";
+import {
+  API_OPTIONS_WITH_VALUE,
+  apiValues,
+  type FileReader,
+  FIELD_OPTION,
+  FORGE_MERGE_REFUSAL,
+  graphqlRefusal,
+  readRequestFile,
+  shortOptionConsumesNext,
+  type StdinReader,
+  threadResolutionRefusal,
+} from "./drive-pass-graphql.ts";
 import { EXPANDED, expandingHereDocText } from "./drive-pass-quoting.ts";
 import { isRecord } from "./guards.ts";
 
@@ -274,17 +287,6 @@ function unwrapEnv(args: string[], depth = 0): EnvUnwrap {
   return { kind: "argv", argv: [] };
 }
 
-function shortOptionConsumesNext(
-  value: string,
-  optionsWithValue: Set<string>,
-): boolean {
-  if (value.startsWith("--") || value.length <= 2) return false;
-  for (let i = 1; i < value.length; i++) {
-    if (optionsWithValue.has(`-${value[i]}`)) return i === value.length - 1;
-  }
-  return false;
-}
-
 function unwrapPrefixOptions(args: string[], rule: PrefixRule): string[] {
   let index = 0;
   while (index < args.length) {
@@ -418,15 +420,6 @@ function parseShellInvocation(args: string[]): ShellInvocation {
   return { ...flags, operand: args[index] ?? null };
 }
 
-const FORGE_MERGE_REFUSAL =
-  "drive pass guard: refusing direct forge merge; a person merges the pull request";
-
-const THREAD_RESOLUTION_REFUSAL =
-  "drive pass guard: refusing direct review-thread resolution; resolve threads only through resolve-thread.ts";
-
-const UNREADABLE_QUERY_REFUSAL =
-  "drive pass guard: refusing a GraphQL query built by an expansion; pass it as literal, single-quoted text";
-
 const UNREADABLE_SCRIPT_REFUSAL =
   "drive pass guard: refusing a shell script built by an expansion; pass it as literal, single-quoted text";
 
@@ -495,93 +488,7 @@ function gitSubcommand(args: string[]): string[] {
   return args.slice(index);
 }
 
-const API_OPTIONS_WITH_VALUE = new Set([
-  ...["-f", "-F", "--field", "--raw-field", "--input", "--hostname"],
-  ...["-H", "--header", "-q", "--jq", "-t", "--template"],
-  ...["-X", "--method", "-p", "--preview", "--cache"],
-]);
-
-// `-i` takes no value, so another short option may be bundled after it.
-const FIELD_OPTION = /^(?:-i*[fF]=?|--(?:raw-)?field(?:=|$))(.*)$/s;
 const METHOD_OPTION = /^(?:-i*X=?|--method(?:=|$))(.*)$/s;
-
-/** The values `gh api` reads for an option, however it is spelled. */
-function apiValues(args: string[], option: RegExp): string[] {
-  return args.flatMap((arg, index) => {
-    const match = option.exec(arg);
-    return match === null ? [] : [match[1] || (args[index + 1] ?? "")];
-  });
-}
-
-/** An expansion that can supply the query: its field, or a whole argument. */
-function expandedQuery(args: string[]): boolean {
-  const field = apiValues(args, FIELD_OPTION).some((text) => {
-    const [key = ""] = text.split("=", 1);
-    return (
-      key.includes(EXPANDED) || (key === "query" && text.includes(EXPANDED))
-    );
-  });
-  return (
-    field ||
-    args.some(
-      (arg, index) =>
-        arg.startsWith(EXPANDED) &&
-        !API_OPTIONS_WITH_VALUE.has(args[index - 1] ?? ""),
-    )
-  );
-}
-
-function isGraphqlEndpoint(args: string[]): boolean {
-  return args.some((arg) =>
-    /^(?:https?:\/\/[^/]+\/|\/)?(?:api\/)?graphql(?:[?#].*)?$/i.test(arg),
-  );
-}
-
-function graphqlRefusal(args: string[]): string | null {
-  if (!isGraphqlEndpoint(args)) return null;
-  const merges = args.some((arg) =>
-    /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/i.test(arg),
-  );
-  const fromFile =
-    args.some((arg) => arg === "--input" || arg.startsWith("--input=")) ||
-    apiValues(args, FIELD_OPTION).some((text) => /^query=@/i.test(text));
-  if (merges || fromFile) return FORGE_MERGE_REFUSAL;
-  return expandedQuery(args) ? UNREADABLE_QUERY_REFUSAL : null;
-}
-
-/**
- * Refuse direct `gh api graphql` `resolveReviewThread` calls from a pass's
- * shell tool so thread resolution goes through `resolve-thread.ts`. Kept at
- * the hook command layer so `resolve-thread.ts` itself can still run its own
- * `gh api graphql` subprocess once the reply check passes.
- */
-function stripGraphqlLiterals(query: string): string {
-  // One pass in source order, so a quote inside a comment (or a comment
-  // marker inside a string) cannot hide executable text.
-  return query.replace(
-    /"""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\n])*"|#[^\r\n]*/g,
-    " ",
-  );
-}
-
-function threadResolutionRefusal(name: string, args: string[]): string | null {
-  if (name !== "gh" || args[0] !== "api" || !isGraphqlEndpoint(args)) {
-    return null;
-  }
-  let placeholder = false;
-  const resolvesThread = apiValues(args, FIELD_OPTION).some((text) => {
-    const eq = text.indexOf("=");
-    if (eq < 0 || text.slice(0, eq) !== "query") return false;
-    const code = stripGraphqlLiterals(text.slice(eq + 1));
-    // `gh` expands {owner}, {repo} and {branch} in typed field values before
-    // sending, so such a placeholder can become a mutation name.
-    if (/\{(?:owner|repo|branch)\}/.test(code)) placeholder = true;
-    return /\bresolveReviewThread\b/i.test(code);
-  });
-  if (placeholder) return UNREADABLE_QUERY_REFUSAL;
-  return resolvesThread ? THREAD_RESOLUTION_REFUSAL : null;
-}
-
 /** The arguments of `gh api` that no option takes; the endpoint is the first. */
 function apiPositionals(args: string[]): string[] {
   const positionals: string[] = [];
@@ -699,11 +606,16 @@ function hubRefusal(args: string[]): string | null {
   return forwarded !== null ? forwarded : prMrMergeRefusal(args);
 }
 
-function forgeRefusal(name: string, args: string[]): string | null {
+function forgeRefusal(
+  name: string,
+  args: string[],
+  readStdin?: StdinReader,
+  readFile?: FileReader,
+): string | null {
   if (name === "hub") return hubRefusal(args);
   if (name !== "gh" && name !== "glab") return null;
   if (name === "gh" && args[0] === "api") {
-    return graphqlRefusal(args) ?? githubApiMerge(args);
+    return graphqlRefusal(args, readStdin, readFile) ?? githubApiMerge(args);
   }
   return prMrMergeRefusal(args);
 }
@@ -744,8 +656,48 @@ function inspectShell(
     : inspectShellCommand(args, depth, stdin);
 }
 
-function directActionRefusal(name: string, args: string[]): string | null {
-  return forgeRefusal(name, args) ?? threadResolutionRefusal(name, args);
+function directActionRefusal(
+  name: string,
+  args: string[],
+  readStdin?: StdinReader,
+  readFile?: FileReader,
+): string | null {
+  return (
+    forgeRefusal(name, args, readStdin, readFile) ??
+    threadResolutionRefusal(name, args, readStdin, readFile)
+  );
+}
+
+const hookRequestFile: FileReader = (path) =>
+  isAbsolute(path) ? readRequestFile(path) : null;
+
+/** Inline here-docs and here-strings are the only stdin a hook may inspect. */
+function inlineStdinText(input: CommandInput): string | null {
+  const parts: string[] = [];
+  for (const doc of input.heredocs) {
+    if (doc.body === undefined || doc.body.includes(EXPANDED)) return null;
+    const body = doc.quoted ? doc.body : expandingHereDocText(doc.body);
+    if (body === null) return null;
+    parts.push(body);
+  }
+  for (const text of input.hereStrings) {
+    if (text.includes(EXPANDED)) return null;
+    parts.push(text);
+  }
+  return parts.length === 0 ? null : parts.join("\n");
+}
+
+function hookDirectActionRefusal(
+  name: string,
+  args: string[],
+  input: CommandInput,
+): string | null {
+  return directActionRefusal(
+    name,
+    args,
+    () => inlineStdinText(input),
+    hookRequestFile,
+  );
 }
 
 function refusalForCommand(
@@ -760,7 +712,7 @@ function refusalForCommand(
     const [program = "", ...args] = current;
     const name = programName(program);
     if (name === "git") return refuseGit(args);
-    const direct = directActionRefusal(name, args);
+    const direct = hookDirectActionRefusal(name, args, stdin);
     if (direct !== null) return direct;
     if (name === "eval" || SHELL_EXECUTABLES.has(name))
       return inspectShell(name, args, depth, stdin);
@@ -781,13 +733,14 @@ function refusalForCommand(
 export function refusalForArgv(
   argv: readonly string[],
   env: Record<string, string | undefined> = process.env,
+  readStdin?: StdinReader,
 ): string | null {
   if (env[PASS_GUARD_ENV] !== "1") return null;
   if (argv.length === 0) return null;
   const [program = "", ...args] = argv;
   const name = programName(program);
   if (name === "git") return refuseGit(args);
-  return forgeRefusal(name, args);
+  return forgeRefusal(name, args, readStdin);
 }
 
 /** Why a pass command is refused, or null when no guarded action was found. */
