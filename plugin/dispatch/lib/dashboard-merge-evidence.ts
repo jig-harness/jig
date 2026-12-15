@@ -32,31 +32,43 @@ const PRIORITY_RANK: Readonly<Record<IssuePriority, number>> = {
   unknown: -1,
 };
 
+const NUMERIC_PRIORITY: Readonly<Record<string, IssuePriority>> = {
+  "0": "unset",
+  "1": "urgent",
+  "2": "high",
+  "3": "medium",
+  "4": "low",
+};
+
+const TEXT_PRIORITY: Readonly<Record<string, IssuePriority>> = {
+  "": "unset",
+  unset: "unset",
+  none: "unset",
+  urgent: "urgent",
+  p0: "urgent",
+  critical: "urgent",
+  high: "high",
+  p1: "high",
+  medium: "medium",
+  normal: "medium",
+  p2: "medium",
+  low: "low",
+  p3: "low",
+  p4: "low",
+};
+
 /** Normalize a tracker priority label or numeric value into the closed `IssuePriority` set. */
 export function normalizeIssuePriority(
   raw: string | number | null | undefined,
 ): IssuePriority {
   if (raw === null || raw === undefined) return "unknown";
-  if (typeof raw === "number") {
-    if (raw === 1) return "urgent";
-    if (raw === 2) return "high";
-    if (raw === 3) return "medium";
-    if (raw === 4) return "low";
-    if (raw === 0) return "unset";
-    return "unknown";
-  }
+  if (typeof raw === "number")
+    return NUMERIC_PRIORITY[String(raw)] ?? "unknown";
   const token = raw
     .trim()
     .toLowerCase()
     .replace(/^priority:/, "");
-  if (token === "" || token === "unset" || token === "none") return "unset";
-  if (token === "urgent" || token === "p0" || token === "critical")
-    return "urgent";
-  if (token === "high" || token === "p1") return "high";
-  if (token === "medium" || token === "normal" || token === "p2")
-    return "medium";
-  if (token === "low" || token === "p3" || token === "p4") return "low";
-  return "unknown";
+  return TEXT_PRIORITY[token] ?? "unknown";
 }
 
 /** Pick the highest priority across linked issues; `"unknown"` when none are readable. */

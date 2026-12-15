@@ -11,6 +11,7 @@
  */
 import type { RowsAnswer, WindowName } from "./dashboard-contract.ts";
 import {
+  publicLogRow,
   viewerAllowsRepo,
   type ViewerScope,
   viewerSeesFleetResources,
@@ -252,8 +253,15 @@ export function queryLog(
   const db = existingStateDb(root);
   if (db === null) return emptyRowsAnswer(window);
   const fleet = scope === undefined ? true : viewerSeesFleetResources(scope);
+  const activeFilter: LogFilter =
+    fleet || filter.account === undefined
+      ? filter
+      : (() => {
+          const { account: _account, ...rest } = filter;
+          return rest;
+        })();
   return db.transaction(() => {
-    const args = [...filterArgs(filter), ...scoped.args];
+    const args = [...filterArgs(activeFilter), ...scoped.args];
     const keptAny = `${KEPT_ANY_CLASS}${scoped.sql}`;
     const keptAll = `${KEPT}${scoped.sql}`;
     const counted = db
@@ -276,14 +284,14 @@ export function queryLog(
         )
         .all(...args) as Array<{ row: string }>,
     );
-    const rows = fleet
-      ? rawRows
-      : rawRows.map((row) =>
-          row.kind === "ended"
-            ? { ...row, account: "" }
-            : { ...row, account: null },
-        );
-    const values = windowValues(db, filter, scoped.sql, scoped.args, fleet);
+    const rows = fleet ? rawRows : rawRows.map(publicLogRow);
+    const values = windowValues(
+      db,
+      activeFilter,
+      scoped.sql,
+      scoped.args,
+      fleet,
+    );
     const recurring = recurringClasses(db, nowMs, timeZone).filter((entry) =>
       scope === undefined ? true : viewerAllowsRepo(scope, entry.repo),
     );

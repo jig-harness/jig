@@ -47,6 +47,10 @@ export function refused(
 /** A checked act request. */
 export interface ActRequest {
   address: string;
+  /** The address's station, repository (`owner/name`) and key, resolved from `address`. */
+  station: string;
+  repo: string;
+  key: string;
   verb: string;
   args: string[];
   /** What one act at a time runs on: the station, the repository's name (never its owner, so two spellings of one repository share it) and the key. */
@@ -97,6 +101,16 @@ function optionalShortText(
       );
 }
 
+function optionalReceiverField(
+  value: unknown,
+  field: string,
+): Outcome<string | null | undefined, "act-malformed"> {
+  if (value === undefined || value === null) return ok(value);
+  return shortText(value)
+    ? ok(value)
+    : failed("act-malformed", `receiver.${field} must be a bounded string`);
+}
+
 function optionalReceiver(
   value: unknown,
 ): Outcome<InboxReceiver | undefined, "act-malformed"> {
@@ -112,34 +126,15 @@ function optionalReceiver(
       "act-malformed",
       "receiver must name a valid station and address",
     );
-  const host =
-    value.host === undefined || value.host === null
-      ? value.host
-      : shortText(value.host)
-        ? value.host
-        : null;
-  if (value.host !== undefined && value.host !== null && host === null)
-    return failed("act-malformed", "receiver.host must be a bounded string");
-  const hostName =
-    value.hostName === undefined || value.hostName === null
-      ? value.hostName
-      : shortText(value.hostName)
-        ? value.hostName
-        : null;
-  if (
-    value.hostName !== undefined &&
-    value.hostName !== null &&
-    hostName === null
-  )
-    return failed(
-      "act-malformed",
-      "receiver.hostName must be a bounded string",
-    );
+  const host = optionalReceiverField(value.host, "host");
+  if (!host.ok) return host;
+  const hostName = optionalReceiverField(value.hostName, "hostName");
+  if (!hostName.ok) return hostName;
   return ok({
     station: value.station as InboxReceiver["station"],
     address: value.address,
-    ...(host === undefined ? {} : { host }),
-    ...(hostName === undefined ? {} : { hostName }),
+    ...(host.value === undefined ? {} : { host: host.value }),
+    ...(hostName.value === undefined ? {} : { hostName: hostName.value }),
   });
 }
 
@@ -194,6 +189,9 @@ export function actRequest(
   const name = repo.slice(repo.lastIndexOf("/") + 1).toLowerCase();
   return ok({
     address,
+    station,
+    repo,
+    key: key.replace(/^#/, ""),
     verb,
     args: args.value,
     target: `${station}@${name}#${key.replace(/^#/, "").toLowerCase()}`,

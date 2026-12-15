@@ -26,6 +26,11 @@ import type {
   LineSnapshot,
   LineUsage,
 } from "./dashboard-contract.ts";
+import type { DependencyHoldRef } from "./dashboard-relay-contract.ts";
+import {
+  isRoundObservation,
+  type LedgerRoundObservation,
+} from "../../skills/drive-pr/scripts/lib/state/ledger-round-evidence.ts";
 import {
   answersFrom,
   insertLeaves,
@@ -107,6 +112,98 @@ export function copyLog(receipt: TickReceipt): boolean {
   }
 }
 
+function issuePrioritiesOf(tracked: {
+  pickups: WantedItem[];
+}): Map<string, string | number | null> {
+  const priorities = new Map<string, string | number | null>();
+  for (const pickup of tracked.pickups) {
+    const priority = pickup.queueIssue?.priority;
+    if (typeof priority === "number" && Number.isFinite(priority))
+      priorities.set(pickup.key, priority);
+  }
+  return priorities;
+}
+
+function blockingRelations(
+  pickup: WantedItem | undefined,
+): readonly { type: string; issue: string }[] {
+  const relations = (
+    pickup?.queueIssue as
+      | { relations?: readonly { type: string; issue: string }[] | null }
+      | undefined
+  )?.relations;
+  return (relations ?? []).filter((relation) => relation.type === "blocks");
+}
+
+function holdRefOf(
+  slug: string,
+  relation: { issue: string },
+  byKey: ReadonlyMap<string, WantedItem>,
+): DependencyHoldRef {
+  const target = byKey.get(relation.issue);
+  return {
+    repo: slug,
+    item: relation.issue,
+    title: target?.title ?? null,
+    url: target?.url ?? null,
+    source: "tracker-blocks",
+  };
+}
+
+function holdsForPr(
+  slug: string,
+  pr: number,
+  links: ReturnType<typeof workLinks>,
+  byKey: ReadonlyMap<string, WantedItem>,
+): DependencyHoldRef[] {
+  const keys = links.itemsOf(pr) ?? [];
+  return keys.flatMap((key) =>
+    blockingRelations(byKey.get(key)).map((relation) =>
+      holdRefOf(slug, relation, byKey),
+    ),
+  );
+}
+
+function dependencyHoldsOf(
+  repo: { slug: string } | null,
+  forge: { open: ReadonlyArray<{ number: number }> },
+  drives: readonly DrivenPr[],
+  tracked: { pickups: WantedItem[] },
+  links: ReturnType<typeof workLinks> | null,
+): Map<number, DependencyHoldRef[]> {
+  const holds = new Map<number, DependencyHoldRef[]>();
+  if (repo === null || links === null) return holds;
+  const byKey = new Map(tracked.pickups.map((p) => [p.key, p]));
+  const prs = new Set([
+    ...forge.open.map((p) => p.number),
+    ...drives.map((d) => d.number),
+  ]);
+  for (const pr of prs) {
+    const found = holdsForPr(repo.slug, pr, links, byKey);
+    if (found.length > 0) holds.set(pr, found);
+  }
+  return holds;
+}
+
+function roundEvidenceOf(
+  drives: readonly DrivenPr[],
+): Map<number, readonly LedgerRoundObservation[]> {
+  const evidence = new Map<number, readonly LedgerRoundObservation[]>();
+  for (const drive of drives) {
+    const raw = drive.evidence.roundEvidence;
+    if (typeof raw !== "string" || raw === "") continue;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      const entries = parsed.filter(isRoundObservation);
+      if (entries.length > 0) evidence.set(drive.number, entries);
+    } catch {
+      // A ledger's round evidence that does not parse is left unknown.
+    }
+  }
+  return evidence;
+}
+
 /** What a repository's reads add to its report for the line: its drives, each other target's title and link, its tracker, and, where `repo` names how its branches are named, what links its open pull requests to its items. */
 export function lineInputOf(
   drives: DrivenPr[],
@@ -130,6 +227,15 @@ export function lineInputOf(
 ): RepoLineInput {
   const { keys, adapter } = tracked;
   const open = forge.open.map((p) => p.number);
+  const links =
+    repo === null || keys == null || forge.linkTexts === undefined
+      ? null
+      : workLinks(forge.linkTexts, {
+          keys,
+          branchPattern: repo.branchPattern,
+          repository: repo.slug,
+          issueRepository: tracked.issueRepository ?? null,
+        });
   return {
     drives,
     open: forge.ok === false ? null : open,
@@ -169,15 +275,10 @@ export function lineInputOf(
                     : { repository: tracked.issueRepository }),
                 },
         }),
-    links:
-      repo === null || keys == null || forge.linkTexts === undefined
-        ? null
-        : workLinks(forge.linkTexts, {
-            keys,
-            branchPattern: repo.branchPattern,
-            repository: repo.slug,
-            issueRepository: tracked.issueRepository ?? null,
-          }),
+    links,
+    issuePriorities: issuePrioritiesOf(tracked),
+    dependencyHolds: dependencyHoldsOf(repo, forge, drives, tracked, links),
+    prRoundEvidence: roundEvidenceOf(drives),
   };
 }
 

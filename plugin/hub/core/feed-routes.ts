@@ -22,6 +22,11 @@ import { dropped } from "../../shared/dropped.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import {
+  redactFeedValue,
+  sanitizeProjection,
+  viewerScopeOf,
+} from "./feed-redact.ts";
+import {
   envelopesFromProjection,
   type FeedHostInfo,
   type FeedRecordEnvelope,
@@ -97,6 +102,12 @@ interface ResolvedHost {
   } | null;
   readonly health: "green" | "stale";
   readonly lastReportAt: number | null;
+  readonly capacity?:
+    | import("../../dispatch/lib/dashboard-relay-contract.ts").HostHealthCapacity
+    | null;
+  readonly resources?:
+    | import("../../dispatch/lib/dashboard-relay-contract.ts").HostHealthResources
+    | null;
 }
 
 /** Loads active non-revoked enrolled hosts visible to `grant` with their active incarnations. */
@@ -165,6 +176,8 @@ function toFeedHostInfo(resolved: ResolvedHost): FeedHostInfo {
     repositories: resolved.repositories,
     lastReportAt: resolved.lastReportAt,
     health: resolved.health,
+    ...(resolved.capacity == null ? {} : { capacity: resolved.capacity }),
+    ...(resolved.resources == null ? {} : { resources: resolved.resources }),
   };
 }
 
@@ -327,6 +340,8 @@ async function handleSnapshot(
   const { nowMs, health, hosts, visibleIds } = ctx.value;
   const projections: HostRepoProjection[] = [];
   const records: FeedRecordEnvelope[] = [];
+  const scope = viewerScopeOf(grant);
+  const fleet = grant.repositories === "all";
 
   for (const host of hosts) {
     const loaded = await loadHostProjections(
@@ -338,9 +353,11 @@ async function handleSnapshot(
     if (!loaded.ok) return loaded;
     for (const proj of loaded.value) {
       if (!grantAllows(grant, proj.repository)) continue;
-      projections.push(proj);
+      const visible = sanitizeProjection(proj, scope, fleet);
+      if (visible === null) continue;
+      projections.push(visible);
       records.push(
-        ...envelopesFromProjection(host.enrollment.request.name, proj),
+        ...envelopesFromProjection(host.enrollment.request.name, visible),
       );
     }
   }
@@ -374,6 +391,7 @@ function changeEnvelopeForRow(
     readonly reportedAt: number;
     readonly body: string | null;
   },
+  fleet: boolean,
 ): FeedRecordEnvelope | null {
   let body: unknown = null;
   if (row.body !== null) {
@@ -387,7 +405,7 @@ function changeEnvelopeForRow(
       );
       return null;
     }
-    body = parsed.value;
+    body = fleet ? parsed.value : redactFeedValue(parsed.value);
   }
   return {
     host: host.enrollment.host,
@@ -456,10 +474,11 @@ async function collectChangesForHost(
 
   const records: FeedRecordEnvelope[] = [];
   const changedRepos = new Set<string>();
+  const fleet = grant.repositories === "all";
   for (const row of rows.value) {
     if (!grantAllows(grant, row.repository)) continue;
     if (PROJECTION_KINDS.has(row.kind)) changedRepos.add(row.repository);
-    const envelope = changeEnvelopeForRow(host, row);
+    const envelope = changeEnvelopeForRow(host, row, fleet);
     if (envelope !== null) records.push(envelope);
   }
 
@@ -611,13 +630,17 @@ async function collectOutcomesForHost(
       continue;
     const obj = parseJsonBody(item.body);
     if (obj === null) continue;
+    const row: Record<string, unknown> = {
+      ...obj,
+      host: host.enrollment.host,
+      hostName: host.enrollment.request.name,
+    };
     out.push({
       reportedAt: item.reportedAt,
-      row: {
-        ...obj,
-        host: host.enrollment.host,
-        hostName: host.enrollment.request.name,
-      },
+      row:
+        grant.repositories === "all"
+          ? row
+          : (redactFeedValue(row) as Record<string, unknown>),
     });
   }
   return ok(out);

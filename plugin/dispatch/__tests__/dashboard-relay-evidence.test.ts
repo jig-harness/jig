@@ -167,6 +167,7 @@ describe("Relay step 1: Work rounds, missing-evidence gaps, areas, and intervals
       createdAt: "2026-12-10T10:00:00.000Z",
       heartbeat: "2026-12-10T11:00:00.000Z",
       nowIso: "2026-12-10T12:00:00.000Z",
+      agentSince: "2026-12-10T11:00:00.000Z",
       waiting: "waiting on review past threshold",
       episodes: [
         {
@@ -525,6 +526,9 @@ describe("Relay step 1: Merge ranking, high-risk line deduplication, and depende
       },
     ]);
     expect(built.ready?.[0]?.mergeEvidence?.highRiskChangedLines).toBe(286);
+    expect(built.ready?.[0]?.workEvidence?.head).toBe("b3af109");
+    expect(built.ready?.[0]?.workEvidence?.additions).toBe(200);
+    expect(built.ready?.[0]?.workEvidence?.deletions).toBe(86);
     const workEv: WorkEvidence | undefined = built.sessions[0]?.workEvidence;
     expect(workEv?.rounds).toHaveLength(2);
     expect(workEv?.rounds[0]?.unresolvedThreads).toBe(3);
@@ -550,6 +554,9 @@ describe("Relay step 1: Merge ranking, high-risk line deduplication, and depende
     if (!answered.ok) return;
     expect(answered.value.line?.ready?.[0]?.mergeEvidence).toEqual(
       built.ready?.[0]?.mergeEvidence,
+    );
+    expect(answered.value.line?.ready?.[0]?.workEvidence).toEqual(
+      built.ready?.[0]?.workEvidence,
     );
     expect(answered.value.line?.sessions[0]?.workEvidence).toEqual(workEv);
   });

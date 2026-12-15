@@ -129,6 +129,47 @@ function validCapacity(
   };
 }
 
+interface HostCapacityTotals {
+  includedHosts: string[];
+  excludedStaleHosts: string[];
+  busyTotal: number;
+  slotsTotal: number;
+  partialCoverage: boolean;
+}
+
+function summarizeHost(
+  h: HealthHostInput,
+  nowMs: number,
+  fleetResourcesVisible: boolean,
+  totals: HostCapacityTotals,
+): HostHealthSummary {
+  const cap = h.health === "green" ? validCapacity(h.capacity) : null;
+  const includedInCapacity = h.health === "green" && cap !== null;
+  if (includedInCapacity) {
+    totals.includedHosts.push(h.host);
+    totals.busyTotal += cap.busySlots ?? 0;
+    totals.slotsTotal += cap.totalSlots ?? 0;
+  } else {
+    totals.excludedStaleHosts.push(h.host);
+    totals.partialCoverage = true;
+  }
+  return {
+    host: h.host,
+    name: h.name,
+    health: h.health,
+    reportAgeMs: reportAgeMs(h.lastReportAt, nowMs),
+    lastReportAt: h.lastReportAt,
+    repositories: [...h.repositories].sort((a, b) => a.localeCompare(b)),
+    includedInCapacity,
+    ...(fleetResourcesVisible && includedInCapacity && cap !== null
+      ? { capacity: cap }
+      : {}),
+    ...(fleetResourcesVisible && h.resources != null
+      ? { resources: h.resources }
+      : {}),
+  };
+}
+
 function summarizeHosts(
   hosts: readonly HealthHostInput[],
   nowMs: number,
@@ -137,61 +178,33 @@ function summarizeHosts(
   summaries: HostHealthSummary[];
   capacity: DashboardHealthSummary["capacity"];
 } {
-  const summaries: HostHealthSummary[] = [];
-  const includedHosts: string[] = [];
-  const excludedStaleHosts: string[] = [];
-  let busyTotal = 0;
-  let slotsTotal = 0;
-  let partialCoverage = false;
-
+  const totals: HostCapacityTotals = {
+    includedHosts: [],
+    excludedStaleHosts: [],
+    busyTotal: 0,
+    slotsTotal: 0,
+    partialCoverage: false,
+  };
   const sorted = [...hosts].sort(
     (a, b) => a.name.localeCompare(b.name) || a.host.localeCompare(b.host),
   );
-
-  for (const h of sorted) {
-    const cap = h.health === "green" ? validCapacity(h.capacity) : null;
-    const includedInCapacity = h.health === "green" && cap !== null;
-    if (includedInCapacity) {
-      includedHosts.push(h.host);
-      busyTotal += cap.busySlots ?? 0;
-      slotsTotal += cap.totalSlots ?? 0;
-    } else {
-      excludedStaleHosts.push(h.host);
-      partialCoverage = true;
-    }
-
-    summaries.push({
-      host: h.host,
-      name: h.name,
-      health: h.health,
-      reportAgeMs: reportAgeMs(h.lastReportAt, nowMs),
-      lastReportAt: h.lastReportAt,
-      repositories: [...h.repositories].sort((a, b) => a.localeCompare(b)),
-      includedInCapacity,
-      ...(fleetResourcesVisible && includedInCapacity && cap !== null
-        ? { capacity: cap }
-        : {}),
-      ...(fleetResourcesVisible && h.resources != null
-        ? { resources: h.resources }
-        : {}),
-    });
-  }
-
-  if (!fleetResourcesVisible) {
-    return { summaries, capacity: null };
-  }
-
-  const hasIncluded = includedHosts.length > 0;
+  const summaries = sorted.map((h) =>
+    summarizeHost(h, nowMs, fleetResourcesVisible, totals),
+  );
+  if (!fleetResourcesVisible) return { summaries, capacity: null };
+  const hasIncluded = totals.includedHosts.length > 0;
   return {
     summaries,
     capacity: {
-      busySlots: hasIncluded ? busyTotal : null,
-      totalSlots: hasIncluded ? slotsTotal : null,
+      busySlots: hasIncluded ? totals.busyTotal : null,
+      totalSlots: hasIncluded ? totals.slotsTotal : null,
       occupancy:
-        hasIncluded && slotsTotal > 0 ? round2(busyTotal / slotsTotal) : null,
-      includedHosts,
-      excludedStaleHosts,
-      partialCoverage,
+        hasIncluded && totals.slotsTotal > 0
+          ? round2(totals.busyTotal / totals.slotsTotal)
+          : null,
+      includedHosts: totals.includedHosts,
+      excludedStaleHosts: totals.excludedStaleHosts,
+      partialCoverage: totals.partialCoverage,
     },
   };
 }
@@ -203,6 +216,51 @@ interface DedupedMerge {
   readonly cycleTimeMs: number | null;
 }
 
+function mergeKey(repo: string, pr: number): string {
+  return `${repo.trim().toLowerCase()}#${pr}`;
+}
+
+function validCycleTime(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function preferMerge(
+  existing: DedupedMerge,
+  atMs: number,
+  cycleTimeMs: number | null,
+): boolean {
+  if (existing.cycleTimeMs === null && cycleTimeMs !== null) return true;
+  return (
+    cycleTimeMs !== null &&
+    existing.cycleTimeMs !== null &&
+    atMs < existing.mergedAtMs
+  );
+}
+
+function considerMerge(
+  byKey: Map<string, DedupedMerge>,
+  repo: string,
+  pr: number,
+  atIso: string,
+  cycleTimeMs: number | null,
+  fromMs: number,
+  toMs: number,
+): void {
+  const atMs = parseMs(atIso);
+  if (!Number.isFinite(atMs) || atMs < fromMs || atMs > toMs) return;
+  const key = mergeKey(repo, pr);
+  const validCycle = validCycleTime(cycleTimeMs);
+  const existing = byKey.get(key);
+  if (existing !== undefined && !preferMerge(existing, atMs, validCycle))
+    return;
+  byKey.set(key, {
+    key,
+    day: utcDayOf(atMs),
+    mergedAtMs: atMs,
+    cycleTimeMs: validCycle,
+  });
+}
+
 function collectDedupedMerges(
   outcomes: readonly LogRow[],
   explicitMerges: readonly HealthMergeRecord[],
@@ -210,60 +268,128 @@ function collectDedupedMerges(
   toMs: number,
 ): DedupedMerge[] {
   const byKey = new Map<string, DedupedMerge>();
-
-  const consider = (
-    repo: string,
-    pr: number,
-    atIso: string,
-    cycleTimeMs: number | null,
-  ) => {
-    const atMs = parseMs(atIso);
-    if (!Number.isFinite(atMs) || atMs < fromMs || atMs > toMs) return;
-    const key = `${repo.trim().toLowerCase()}#${pr}`;
-    const validCycle =
-      cycleTimeMs !== null && Number.isFinite(cycleTimeMs) && cycleTimeMs >= 0
-        ? cycleTimeMs
-        : null;
-    const existing = byKey.get(key);
-    if (existing === undefined) {
-      byKey.set(key, {
-        key,
-        day: utcDayOf(atMs),
-        mergedAtMs: atMs,
-        cycleTimeMs: validCycle,
-      });
-      return;
-    }
-    // Prefer an observation with a known cycle-time sample, else earliest timestamp.
-    if (
-      (existing.cycleTimeMs === null && validCycle !== null) ||
-      (validCycle !== null &&
-        existing.cycleTimeMs !== null &&
-        atMs < existing.mergedAtMs)
-    ) {
-      byKey.set(key, {
-        key,
-        day: utcDayOf(atMs),
-        mergedAtMs: atMs,
-        cycleTimeMs: validCycle,
-      });
-    }
-  };
-
   for (const merge of explicitMerges) {
-    if (Number.isSafeInteger(merge.pr) && merge.pr > 0) {
-      consider(merge.repo, merge.pr, merge.mergedAt, merge.cycleTimeMs);
-    }
+    if (Number.isSafeInteger(merge.pr) && merge.pr > 0)
+      considerMerge(
+        byKey,
+        merge.repo,
+        merge.pr,
+        merge.mergedAt,
+        merge.cycleTimeMs,
+        fromMs,
+        toMs,
+      );
   }
-
   for (const row of outcomes) {
     if (!isEndedRow(row) || row.class !== "merged") continue;
     const pr = prNumberOf(row.target);
     if (pr === null) continue;
-    consider(row.repo, pr, row.at, row.durationMs ?? null);
+    // `EndedRow.durationMs` is one launch record's duration, not the pull
+    // request's cycle time, so it never becomes a cycle-time sample.
+    considerMerge(byKey, row.repo, pr, row.at, null, fromMs, toMs);
   }
-
   return [...byKey.values()];
+}
+
+interface DayBucket {
+  merges: number;
+  cycleSamples: number[];
+  stalled: number;
+  occupancyMs: number;
+}
+
+function emptyDayMap(
+  windowDays: number,
+  startDayMs: number,
+): {
+  dayOrder: string[];
+  dayMap: Map<string, DayBucket>;
+} {
+  const dayMap = new Map<string, DayBucket>();
+  const dayOrder: string[] = [];
+  for (let i = 0; i < windowDays; i++) {
+    const day = utcDayOf(startDayMs + i * DAY_MS);
+    dayOrder.push(day);
+    dayMap.set(day, {
+      merges: 0,
+      cycleSamples: [],
+      stalled: 0,
+      occupancyMs: 0,
+    });
+  }
+  return { dayOrder, dayMap };
+}
+
+function applyMerges(
+  dedupedMerges: readonly DedupedMerge[],
+  dayMap: Map<string, DayBucket>,
+): number[] {
+  const allCycleSamples: number[] = [];
+  for (const merge of dedupedMerges) {
+    const bucket = dayMap.get(merge.day);
+    if (bucket !== undefined) {
+      bucket.merges += 1;
+      if (merge.cycleTimeMs !== null)
+        bucket.cycleSamples.push(merge.cycleTimeMs);
+    }
+    if (merge.cycleTimeMs !== null) allCycleSamples.push(merge.cycleTimeMs);
+  }
+  return allCycleSamples;
+}
+
+function outcomeOccupancyMs(row: LogRow): number {
+  return isEndedRow(row) &&
+    typeof row.durationMs === "number" &&
+    row.durationMs > 0
+    ? row.durationMs
+    : 0;
+}
+
+function applyOutcomeStats(
+  outcomes: readonly LogRow[],
+  dayMap: Map<string, DayBucket>,
+  fromMs: number,
+  toMs: number,
+): { totalStalled: number; totalOccupancyMs: number } {
+  let totalStalled = 0;
+  let totalOccupancyMs = 0;
+  for (const row of outcomes) {
+    const atMs = parseMs(row.at);
+    if (!Number.isFinite(atMs) || atMs < fromMs || atMs > toMs) continue;
+    const bucket = dayMap.get(utcDayOf(atMs));
+    if (isStalledRow(row)) {
+      totalStalled += 1;
+      if (bucket !== undefined) bucket.stalled += 1;
+    }
+    const occupancy = outcomeOccupancyMs(row);
+    if (occupancy > 0) {
+      totalOccupancyMs += occupancy;
+      if (bucket !== undefined) bucket.occupancyMs += occupancy;
+    }
+  }
+  return { totalStalled, totalOccupancyMs };
+}
+
+function dailySeries(
+  dayOrder: readonly string[],
+  dayMap: Map<string, DayBucket>,
+): HealthDailyBucket[] {
+  return dayOrder.map((day) => {
+    const bucket = dayMap.get(day) ?? {
+      merges: 0,
+      cycleSamples: [],
+      stalled: 0,
+      occupancyMs: 0,
+    };
+    return {
+      day,
+      merges: bucket.merges,
+      medianCycleMs: pooledMedian(bucket.cycleSamples),
+      cycleSamples: bucket.cycleSamples.length,
+      stalled: bucket.stalled,
+      occupancyHours: round2(bucket.occupancyMs / HOUR_MS),
+    };
+  });
 }
 
 /**
@@ -290,84 +416,21 @@ export function aggregateHealthSummary(
     input.nowMs,
     input.fleetResourcesVisible,
   );
-
   const outcomes = input.outcomes ?? [];
-  const explicitMerges = input.merges ?? [];
   const dedupedMerges = collectDedupedMerges(
     outcomes,
-    explicitMerges,
+    input.merges ?? [],
     fromMs,
     toMs,
   );
-
-  const dayMap = new Map<
-    string,
-    {
-      merges: number;
-      cycleSamples: number[];
-      stalled: number;
-      occupancyMs: number;
-    }
-  >();
-  const dayOrder: string[] = [];
-  for (let i = 0; i < windowDays; i++) {
-    const day = utcDayOf(startDayMs + i * DAY_MS);
-    dayOrder.push(day);
-    dayMap.set(day, {
-      merges: 0,
-      cycleSamples: [],
-      stalled: 0,
-      occupancyMs: 0,
-    });
-  }
-
-  const allCycleSamples: number[] = [];
-  for (const merge of dedupedMerges) {
-    const bucket = dayMap.get(merge.day);
-    if (bucket !== undefined) {
-      bucket.merges += 1;
-      if (merge.cycleTimeMs !== null)
-        bucket.cycleSamples.push(merge.cycleTimeMs);
-    }
-    if (merge.cycleTimeMs !== null) allCycleSamples.push(merge.cycleTimeMs);
-  }
-
-  let totalStalled = 0;
-  let totalOccupancyMs = 0;
-  for (const row of outcomes) {
-    const atMs = parseMs(row.at);
-    if (!Number.isFinite(atMs) || atMs < fromMs || atMs > toMs) continue;
-    const bucket = dayMap.get(utcDayOf(atMs));
-    if (isStalledRow(row)) {
-      totalStalled += 1;
-      if (bucket !== undefined) bucket.stalled += 1;
-    }
-    if (
-      isEndedRow(row) &&
-      typeof row.durationMs === "number" &&
-      row.durationMs > 0
-    ) {
-      totalOccupancyMs += row.durationMs;
-      if (bucket !== undefined) bucket.occupancyMs += row.durationMs;
-    }
-  }
-
-  const series: HealthDailyBucket[] = dayOrder.map((day) => {
-    const bucket = dayMap.get(day) ?? {
-      merges: 0,
-      cycleSamples: [],
-      stalled: 0,
-      occupancyMs: 0,
-    };
-    return {
-      day,
-      merges: bucket.merges,
-      medianCycleMs: pooledMedian(bucket.cycleSamples),
-      cycleSamples: bucket.cycleSamples.length,
-      stalled: bucket.stalled,
-      occupancyHours: round2(bucket.occupancyMs / HOUR_MS),
-    };
-  });
+  const { dayOrder, dayMap } = emptyDayMap(windowDays, startDayMs);
+  const allCycleSamples = applyMerges(dedupedMerges, dayMap);
+  const { totalStalled, totalOccupancyMs } = applyOutcomeStats(
+    outcomes,
+    dayMap,
+    fromMs,
+    toMs,
+  );
 
   return {
     generatedAt: isoFromMs(input.nowMs),
@@ -380,7 +443,7 @@ export function aggregateHealthSummary(
     },
     stalled: totalStalled,
     occupancyHours: round2(totalOccupancyMs / HOUR_MS),
-    series,
+    series: dailySeries(dayOrder, dayMap),
     hosts,
     fleetResourcesVisible: input.fleetResourcesVisible,
   };

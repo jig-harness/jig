@@ -21,17 +21,25 @@ import type {
   LineRepo,
   LineSnapshot,
   LocalView,
-  RowsAnswer,
   StateAnswer,
 } from "./dashboard-contract.ts";
 import type {
   DashboardHealthSummary,
   LineSummaryCounts,
 } from "./dashboard-relay-contract.ts";
+import type { ReportedRepoLine } from "../../hub/core/feed-fold.ts";
 import type { LogRow } from "./log.ts";
 
-const HIDDEN_BUCKET = "event: notices_read";
 const SPEND_PREFIX = "spend-against-host:";
+
+/** One log row as a viewer without fleet visibility receives it: no account, transcript or diagnostic path. */
+export function publicLogRow(row: LogRow): LogRow {
+  if (row.kind === "ended") {
+    const { transcript: _transcript, diagnostic: _diagnostic, ...rest } = row;
+    return { ...rest, account: "" };
+  }
+  return { ...row, account: null };
+}
 
 /** Authenticated viewer grant evaluated on the server before serialization. */
 export interface ViewerScope {
@@ -42,7 +50,8 @@ export interface ViewerScope {
   /**
    * Whether this viewer may see machine/fleet-level resources (accounts,
    * host load, drivers, local views, ticks, hub jobs/sinks, capacity totals).
-   * Defaults to `repositories === "all"`.
+   * Machine/fleet resources require an all-repositories grant (`"all"`);
+   * defaults to `true`, and `false` hides them.
    */
   readonly fleetResources?: boolean;
 }
@@ -54,7 +63,7 @@ function normRepo(repo: string): string {
 
 /** Whether `scope` grants access to machine/fleet-level resources. */
 export function viewerSeesFleetResources(scope: ViewerScope): boolean {
-  return scope.fleetResources ?? scope.repositories === "all";
+  return scope.repositories === "all" && (scope.fleetResources ?? true);
 }
 
 /** Whether `scope` permits reading records belonging to `repository`. */
@@ -119,9 +128,20 @@ function filterReadyCard(card: LineReady, scope: ViewerScope): LineReady {
   };
 }
 
+function publicNeed(need: LineNeed): LineNeed {
+  return {
+    ...need,
+    workspace: null,
+    workspaces: [],
+    notified:
+      need.notified === null ? null : { ...need.notified, workspace: null },
+  };
+}
+
 function filterAnsweredHold(
   hold: LineAnsweredHold,
   scope: ViewerScope,
+  fleet: boolean,
 ): LineAnsweredHold | null {
   if (!viewerAllowsRepo(scope, hold.repo)) return null;
   if (hold.need === undefined) return hold;
@@ -129,7 +149,7 @@ function filterAnsweredHold(
     const { need: _omitted, ...rest } = hold;
     return rest;
   }
-  return hold;
+  return fleet ? hold : { ...hold, need: publicNeed(hold.need) };
 }
 
 function filterHostsForViewer(
@@ -213,6 +233,90 @@ function filterHealthSummaryForViewer(
   return { ...health, hosts, fleetResourcesVisible: true };
 }
 
+function filterReposForViewer(
+  repos: LineSnapshot["repos"],
+  scope: ViewerScope,
+  fleet: boolean,
+): LineSnapshot["repos"] {
+  return repos
+    .filter((repo) => viewerAllowsRepo(scope, repoSlugOf(repo)))
+    .map((repo) => (fleet ? repo : { ...repo, path: "" }));
+}
+
+function filterSessionsForViewer(
+  sessions: LineSnapshot["sessions"],
+  scope: ViewerScope,
+  fleet: boolean,
+): LineSnapshot["sessions"] {
+  return sessions
+    .filter((session) => viewerAllowsRepo(scope, session.repo))
+    .map((session) =>
+      fleet ? session : { ...session, account: "", workspace: null },
+    );
+}
+
+function filterNeedsForViewer(
+  needs: LineSnapshot["needs"],
+  scope: ViewerScope,
+  fleet: boolean,
+): LineNeed[] {
+  return needs
+    .filter((need) => viewerAllowsRepo(scope, need.repo))
+    .map((need) => (fleet ? need : publicNeed(need)));
+}
+
+function keepReposOf<T extends { repo: string }>(
+  items: readonly T[] | undefined,
+  scope: ViewerScope,
+): T[] | undefined {
+  return items?.filter((item) => viewerAllowsRepo(scope, item.repo));
+}
+
+function filterReadyForViewer(
+  ready: LineSnapshot["ready"],
+  scope: ViewerScope,
+): LineSnapshot["ready"] {
+  return ready
+    ?.filter((card) => viewerAllowsRepo(scope, card.repo))
+    .map((card) => filterReadyCard(card, scope));
+}
+
+function filterAnsweredHoldsForViewer(
+  holds: LineSnapshot["answeredHolds"],
+  scope: ViewerScope,
+  fleet: boolean,
+): LineSnapshot["answeredHolds"] {
+  return holds
+    ?.map((hold) => filterAnsweredHold(hold, scope, fleet))
+    .filter((hold): hold is LineAnsweredHold => hold !== null);
+}
+
+function filterHostsPart(
+  hosts: LineSnapshot["hosts"],
+  scope: ViewerScope,
+): LineSnapshot["hosts"] {
+  return hosts === undefined ? undefined : filterHostsForViewer(hosts, scope);
+}
+
+function filterHubHealthPart(
+  hubHealth: LineSnapshot["hubHealth"],
+  hosts: LineSnapshot["hosts"],
+  scope: ViewerScope,
+): LineSnapshot["hubHealth"] {
+  if (hubHealth === undefined) return undefined;
+  const ids = new Set((hosts ?? []).map((h) => h.host));
+  return filterHubHealthForViewer(hubHealth, ids, scope);
+}
+
+function filterHealthPart(
+  health: LineSnapshot["health"],
+  scope: ViewerScope,
+  healthScoped: boolean,
+): LineSnapshot["health"] {
+  if (health === undefined || !healthScoped) return undefined;
+  return filterHealthSummaryForViewer(health, scope);
+}
+
 /**
  * Filter a `LineSnapshot` strictly against `scope`, omitting ungranted
  * repositories and out-of-scope machine/fleet details from both individual
@@ -221,60 +325,27 @@ function filterHealthSummaryForViewer(
 export function filterLineSnapshotForViewer(
   line: LineSnapshot,
   scope: ViewerScope,
+  options?: { readonly healthScoped?: boolean },
 ): LineSnapshot {
   const fleet = viewerSeesFleetResources(scope);
-  const repos = line.repos
-    .filter((repo) => viewerAllowsRepo(scope, repoSlugOf(repo)))
-    .map((repo) => (fleet ? repo : { ...repo, path: "" }));
-  const sessions = line.sessions
-    .filter((session) => viewerAllowsRepo(scope, session.repo))
-    .map((session) =>
-      fleet ? session : { ...session, account: "", workspace: null },
-    );
-  const needs: LineNeed[] = line.needs
-    .filter((need) => viewerAllowsRepo(scope, need.repo))
-    .map((need) =>
-      fleet
-        ? need
-        : {
-            ...need,
-            workspace: null,
-            workspaces: [],
-            notified:
-              need.notified === null
-                ? null
-                : { ...need.notified, workspace: null },
-          },
-    );
+  const repos = filterReposForViewer(line.repos, scope, fleet);
+  const sessions = filterSessionsForViewer(line.sessions, scope, fleet);
+  const needs = filterNeedsForViewer(line.needs, scope, fleet);
   const queue = line.queue.filter((item) => viewerAllowsRepo(scope, item.repo));
-  const ready = line.ready
-    ?.filter((card) => viewerAllowsRepo(scope, card.repo))
-    .map((card) => filterReadyCard(card, scope));
-  const carried = line.carried?.filter((entry) =>
-    viewerAllowsRepo(scope, entry.repo),
+  const ready = filterReadyForViewer(line.ready, scope);
+  const carried = keepReposOf(line.carried, scope);
+  const parks = keepReposOf(line.parks, scope);
+  const settled = keepReposOf(line.settled, scope);
+  const answeredHolds = filterAnsweredHoldsForViewer(
+    line.answeredHolds,
+    scope,
+    fleet,
   );
-  const parks = line.parks?.filter((park) =>
-    viewerAllowsRepo(scope, park.repo),
-  );
-  const settled = line.settled?.filter((entry) =>
-    viewerAllowsRepo(scope, entry.repo),
-  );
-  const answeredHolds = line.answeredHolds
-    ?.map((hold) => filterAnsweredHold(hold, scope))
-    .filter((hold): hold is LineAnsweredHold => hold !== null);
-  const hosts =
-    line.hosts === undefined
-      ? undefined
-      : filterHostsForViewer(line.hosts, scope);
-  const visibleHostIds = new Set((hosts ?? []).map((h) => h.host));
-  const hubHealth =
-    line.hubHealth === undefined
-      ? undefined
-      : filterHubHealthForViewer(line.hubHealth, visibleHostIds, scope);
-  const health =
-    line.health === undefined
-      ? undefined
-      : filterHealthSummaryForViewer(line.health, scope);
+  const hosts = filterHostsPart(line.hosts, scope);
+  const hubHealth = filterHubHealthPart(line.hubHealth, hosts, scope);
+  const healthScoped =
+    scope.repositories === "all" || options?.healthScoped === true;
+  const health = filterHealthPart(line.health, scope, healthScoped);
 
   const {
     drivers: _drivers,
@@ -313,18 +384,48 @@ export function filterLineSnapshotForViewer(
   };
 }
 
+/** Filter one hub feed `ReportedRepoLine` against `scope` before it leaves `/feed`. */
+export function filterReportedLineForViewer(
+  line: ReportedRepoLine,
+  scope: ViewerScope,
+): ReportedRepoLine | null {
+  const fleet = viewerSeesFleetResources(scope);
+  if (!viewerAllowsRepo(scope, repoSlugOf(line.repo))) return null;
+  return {
+    ...line,
+    repo: fleet ? line.repo : { ...line.repo, path: "" },
+    sessions: line.sessions
+      .filter((session) => viewerAllowsRepo(scope, session.repo))
+      .map((session) =>
+        fleet ? session : { ...session, account: "", workspace: null },
+      ),
+    needs: line.needs
+      .filter((need) => viewerAllowsRepo(scope, need.repo))
+      .map((need) => (fleet ? need : publicNeed(need))),
+    queue: line.queue.filter((item) => viewerAllowsRepo(scope, item.repo)),
+    ready: line.ready
+      .filter((card) => viewerAllowsRepo(scope, card.repo))
+      .map((card) => filterReadyCard(card, scope)),
+    carried: line.carried.filter((entry) =>
+      viewerAllowsRepo(scope, entry.repo),
+    ),
+    parks: line.parks.filter((park) => viewerAllowsRepo(scope, park.repo)),
+    settled: line.settled.filter((entry) =>
+      viewerAllowsRepo(scope, entry.repo),
+    ),
+    answeredHolds: line.answeredHolds
+      .map((hold) => filterAnsweredHold(hold, scope, fleet))
+      .filter((hold): hold is LineAnsweredHold => hold !== null),
+  };
+}
+
 /** Filter a host-local `LocalView` against `scope` (`null` when viewer lacks fleet/machine visibility). */
 export function filterLocalViewForViewer(
   local: LocalView | null | undefined,
   scope: ViewerScope,
 ): LocalView | null {
   if (local == null) return null;
-  if (!viewerSeesFleetResources(scope)) return null;
-  if (scope.repositories === "all") return local;
-  return {
-    ...local,
-    runs: local.runs.filter((run) => viewerAllowsRepo(scope, run.repo)),
-  };
+  return viewerSeesFleetResources(scope) ? local : null;
 }
 
 /** Filter `StateAnswer` strictly against `scope` before serialization. */
@@ -346,79 +447,5 @@ export function filterStateAnswerForViewer(
     ...(fleet && answer.localUnread !== undefined
       ? { localUnread: answer.localUnread }
       : {}),
-  };
-}
-
-function rowBucket(row: LogRow): string {
-  if (row.kind === "ended") return row.class;
-  return row.class ?? `event: ${row.event}`;
-}
-
-/**
- * Filter `RowsAnswer` strictly against `scope`, recomputing `rows`, `counts`,
- * `total`, `options`, `recurring`, `logHasRows`, and `truncated` solely from
- * records the viewer is granted to read.
- */
-export function filterRowsAnswerForViewer(
-  answer: RowsAnswer,
-  scope: ViewerScope,
-  selectedClass?: string,
-): RowsAnswer {
-  const fleet = viewerSeesFleetResources(scope);
-  const keptRows: LogRow[] = answer.rows
-    .filter((row) => viewerAllowsRepo(scope, row.repo))
-    .map(
-      (row): LogRow =>
-        fleet
-          ? row
-          : row.kind === "ended"
-            ? { ...row, account: "" }
-            : { ...row, account: null },
-    );
-  const counts: Record<string, number> = {};
-  const repos = new Set<string>();
-  const stages = new Set<string>();
-  const accounts = new Set<string>();
-  const classes = new Set<string>(
-    answer.options.class.filter((bucket) => !bucket.startsWith("event: ")),
-  );
-  const causes = new Set<string>();
-  const bys = new Set<string>();
-
-  for (const row of keptRows) {
-    repos.add(row.repo);
-    stages.add(row.stage);
-    if (fleet && row.account !== null) accounts.add(row.account);
-    const bucket = rowBucket(row);
-    classes.add(bucket);
-    if (row.kind === "ended") {
-      if (row.cause) causes.add(row.cause);
-      bys.add(row.by ?? "none");
-    }
-    if (bucket !== HIDDEN_BUCKET || selectedClass === HIDDEN_BUCKET) {
-      counts[bucket] = (counts[bucket] ?? 0) + 1;
-    }
-  }
-
-  const recurring = answer.recurring.filter((entry) =>
-    viewerAllowsRepo(scope, entry.repo),
-  );
-
-  return {
-    ...answer,
-    counts,
-    total: keptRows.length,
-    rows: keptRows,
-    truncated: answer.truncated && keptRows.length > 0,
-    options: {
-      repo: [...repos].sort((a, b) => a.localeCompare(b)),
-      stage: [...stages].sort((a, b) => a.localeCompare(b)),
-      account: fleet ? [...accounts].sort((a, b) => a.localeCompare(b)) : [],
-      class: [...classes],
-      cause: [...causes].sort((a, b) => a.localeCompare(b)),
-      by: [...bys].sort((a, b) => a.localeCompare(b)),
-    },
-    recurring,
-    logHasRows: keptRows.length > 0,
   };
 }

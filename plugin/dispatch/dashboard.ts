@@ -61,10 +61,11 @@ import {
   localDashboardSource,
 } from "./lib/dashboard-source.ts";
 import {
-  filterRowsAnswerForViewer,
   filterStateAnswerForViewer,
   findViewerScope,
+  publicLogRow,
   type ViewerScope,
+  viewerAllowsRepo,
   viewerSeesFleetResources,
 } from "./lib/dashboard-viewer-scope.ts";
 import { hostTimeZone } from "./lib/host-time.ts";
@@ -462,30 +463,47 @@ function wrapSourceWithGrants(
     async rows(params, nowMs, viewer) {
       const scope = check(viewer);
       if (!scope.ok) return scope;
+      if (scope.value.repositories !== "all")
+        return failed(
+          "viewer-refused",
+          "row answers from a supplied source cannot be scoped to a partial grant after limiting",
+        );
       const res = await inner.rows(params, nowMs, viewer);
       if (!res.ok) return res;
+      if (viewerSeesFleetResources(scope.value)) return res;
       return {
         ok: true,
-        value: filterRowsAnswerForViewer(
-          res.value,
-          scope.value,
-          params.get("class") ?? undefined,
-        ),
+        value: {
+          ...res.value,
+          rows: res.value.rows.map(publicLogRow),
+          options: { ...res.value.options, account: [] },
+        },
       };
     },
     async scoreboard(params, nowMs, viewer) {
       const scope = check(viewer);
       if (!scope.ok) return scope;
+      if (scope.value.repositories !== "all")
+        return failed(
+          "viewer-refused",
+          "scoreboards from a supplied source require an all-repositories grant",
+        );
       return inner.scoreboard(params, nowMs, viewer);
     },
     async receipt(run, host, viewer) {
       const scope = check(viewer);
       if (!scope.ok) return scope;
+      if (!viewerSeesFleetResources(scope.value))
+        return failed(
+          "viewer-refused",
+          "receipts require owner/fleet visibility over every repository",
+        );
       return inner.receipt(run, host, viewer);
     },
     async readPr(repo, pr, viewer) {
       const scope = check(viewer);
       if (!scope.ok) return null;
+      if (!viewerAllowsRepo(scope.value, repo)) return null;
       return inner.readPr(repo, pr, viewer);
     },
   };
@@ -644,7 +662,14 @@ export function serveDashboard(options: {
     options.socket !== undefined &&
     options.hub === undefined &&
     snapshot === null
-      ? actRoute({ ...options.acts, root, now })
+      ? actRoute({
+          ...options.acts,
+          root,
+          now,
+          ...(options.viewerGrants === undefined
+            ? {}
+            : { viewerGrants: options.viewerGrants }),
+        })
       : null;
 
   async function route(
@@ -801,6 +826,7 @@ export async function dashboardMain(
   socket: string | null = null,
   acts: ActSettings | null = null,
   hub: DashboardHub | null = null,
+  viewerGrants: readonly ViewerScope[] | null = null,
 ): Promise<number> {
   if (listen === null)
     throw new ExitError(
@@ -815,6 +841,7 @@ export async function dashboardMain(
     ...(socket === null ? {} : { socket }),
     ...(acts === null ? {} : { acts }),
     ...(hub === null ? {} : { hub }),
+    ...(viewerGrants === null ? {} : { viewerGrants }),
     ...(port === undefined ? {} : { port }),
     ...(requireToken ? {} : { token: null, allowedHosts }),
   });

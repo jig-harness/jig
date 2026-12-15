@@ -23,7 +23,9 @@ export type EvidenceGapKind =
   | "ledger-unread"
   | "priority-unread"
   | "files-unread"
-  | "base-unread";
+  | "line-counts-unread"
+  | "base-unread"
+  | "round-window";
 
 /** An explicit missing-evidence gap recorded rather than coercing silence to zero or a stall. */
 export interface EvidenceGap {
@@ -190,7 +192,8 @@ export type AnswerSubmissionState =
   | "pending"
   | "submitted"
   | "failed"
-  | "refused";
+  | "refused"
+  | "indeterminate";
 
 /** Separate station-receipt state (dispatcher / station side). */
 export type StationReceiptState =

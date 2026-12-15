@@ -37,6 +37,7 @@ import { groupItems } from "./release-groups.ts";
 import {
   boardUnread,
   type ReadyEvidenceContext,
+  readyEvidenceContext,
   readyOf,
   storedDrive,
   withReadyMergeEvidence,
@@ -732,6 +733,44 @@ function ledgerOf(
   };
 }
 
+function sessionEvidenceOf(
+  read: ReadRecord,
+  view: RepoView | undefined,
+  nowIso: string,
+  parts: {
+    agent: ReturnType<typeof agentOf>;
+    ledger: Pick<LineSession, "round" | "heartbeat">;
+    drifting: string | null;
+    waiting: string | null;
+  },
+): LineSession["workEvidence"] {
+  const { record } = read;
+  const pr = record.pr;
+  const drive = view?.drive(pr);
+  const ledgerRounds =
+    pr === null ? undefined : view?.input?.prRoundEvidence?.get(pr);
+  const files = pr === null ? undefined : view?.input?.prFiles?.get(pr);
+  const areaRules = view?.input?.areaRules;
+  return buildWorkEvidence({
+    currentRound: parts.ledger.round,
+    currentHead: drive?.head ?? null,
+    ...(ledgerRounds === undefined ? {} : { ledgerRounds }),
+    samples: record.samples ?? [],
+    observedAt: parts.ledger.heartbeat ?? nowIso,
+    ...(drive?.readFailed === true ? { ledgerUnread: drive.why } : {}),
+    createdAt: record.createdAt,
+    heartbeat: parts.ledger.heartbeat,
+    nowIso,
+    waiting: parts.waiting,
+    drifting: parts.drifting,
+    agentState: parts.agent?.state ?? null,
+    agentSince: parts.agent?.since ?? null,
+    ...(record.episodes === undefined ? {} : { episodes: record.episodes }),
+    ...(files === undefined ? {} : { files }),
+    ...(areaRules === undefined ? {} : { areaRules }),
+  });
+}
+
 function sessionOf(
   read: ReadRecord,
   view: RepoView | undefined,
@@ -752,30 +791,11 @@ function sessionOf(
   const ledger = ledgerOf(evidence);
   const drifting = reasonOf(view, record.id, "drifting");
   const waiting = reasonOf(view, record.id, "waiting");
-  const ledgerRounds =
-    record.pr === null
-      ? undefined
-      : view?.input?.prRoundEvidence?.get(record.pr);
-  const files =
-    record.pr === null ? undefined : view?.input?.prFiles?.get(record.pr);
-  const areaRules = view?.input?.areaRules;
-  const workEvidence = buildWorkEvidence({
-    currentRound: ledger.round,
-    currentHead: drive?.head ?? null,
-    ...(ledgerRounds === undefined ? {} : { ledgerRounds }),
-    samples: record.samples ?? [],
-    observedAt: ledger.heartbeat ?? nowIso,
-    ...(drive?.readFailed === true ? { ledgerUnread: drive.why } : {}),
-    createdAt: record.createdAt,
-    heartbeat: ledger.heartbeat,
-    nowIso,
-    waiting,
+  const workEvidence = sessionEvidenceOf(read, view, nowIso, {
+    agent,
+    ledger,
     drifting,
-    agentState: agent?.state ?? null,
-    agentSince: agent?.since ?? null,
-    ...(record.episodes === undefined ? {} : { episodes: record.episodes }),
-    ...(files === undefined ? {} : { files }),
-    ...(areaRules === undefined ? {} : { areaRules }),
+    waiting,
   });
   return {
     record: record.id,
@@ -804,7 +824,7 @@ function sessionOf(
     ...wallOf(record, view),
     drifting,
     waiting,
-    workEvidence,
+    ...(workEvidence === undefined ? {} : { workEvidence }),
   };
 }
 
@@ -854,27 +874,15 @@ export function buildLine(input: LineInput): LineSnapshot {
   );
   const recentTicksMs = [...input.recentTicksMs, tookMs].slice(-RECENT_TICKS);
   const readyContextByRepo = new Map<string, ReadyEvidenceContext>();
-  for (const view of views) {
-    const boardCards = new Map(
-      (view.report.board?.cards ?? []).map((card) => [card.number, card]),
+  for (const view of views)
+    readyContextByRepo.set(
+      view.slug,
+      readyEvidenceContext(
+        view.input,
+        view.report.board?.cards,
+        input.finishedAt,
+      ),
     );
-    readyContextByRepo.set(view.slug, {
-      observedAt: input.finishedAt,
-      ...(view.input?.areaRules === undefined
-        ? {}
-        : { areaRules: view.input.areaRules }),
-      ...(view.input?.prFiles === undefined
-        ? {}
-        : { prFiles: view.input.prFiles }),
-      ...(view.input?.issuePriorities === undefined
-        ? {}
-        : { issuePriorities: view.input.issuePriorities }),
-      ...(view.input?.dependencyHolds === undefined
-        ? {}
-        : { dependencyHolds: view.input.dependencyHolds }),
-      boardCards,
-    });
-  }
   const linkedReady = readyOf(input.reports).map((r) => ({
     ...r,
     ...bySlug.get(r.repo)?.linksOf(r.pr, null),

@@ -11,7 +11,12 @@ import {
   type ReadyPeerForRecheck,
 } from "./dashboard-merge-evidence.ts";
 import type { DependencyHoldRef } from "./dashboard-relay-contract.ts";
-import type { AreaRule, FileLineStat } from "./dashboard-work-evidence.ts";
+import {
+  buildWorkEvidence,
+  type AreaRule,
+  type FileLineStat,
+} from "./dashboard-work-evidence.ts";
+import type { LedgerRoundObservation } from "../../skills/drive-pr/scripts/lib/state/ledger-round-evidence.ts";
 import type { BoardCard } from "./board.ts";
 import type { RepoReport } from "./types.ts";
 
@@ -78,10 +83,71 @@ export interface ReadyEvidenceContext {
   readonly prFiles?: ReadonlyMap<number, readonly FileLineStat[]>;
   readonly issuePriorities?: ReadonlyMap<string, string | number | null>;
   readonly dependencyHolds?: ReadonlyMap<number, readonly DependencyHoldRef[]>;
+  readonly prRoundEvidence?: ReadonlyMap<
+    number,
+    readonly LedgerRoundObservation[]
+  >;
   readonly boardCards?: ReadonlyMap<number, BoardCard>;
 }
 
-/** Attach governed `mergeEvidence` to each `LineReady` card without issuing live forge/tracker reads. */
+/** The governed per-repository context one tick passes to `withReadyMergeEvidence`. */
+export function readyEvidenceContext(
+  input:
+    | {
+        readonly areaRules?: readonly AreaRule[] | null;
+        readonly prFiles?: ReadonlyMap<number, readonly FileLineStat[]>;
+        readonly issuePriorities?: ReadonlyMap<string, string | number | null>;
+        readonly dependencyHolds?: ReadonlyMap<
+          number,
+          readonly DependencyHoldRef[]
+        >;
+        readonly prRoundEvidence?: ReadonlyMap<
+          number,
+          readonly LedgerRoundObservation[]
+        >;
+      }
+    | undefined,
+  cards: readonly BoardCard[] | undefined,
+  observedAt: string,
+): ReadyEvidenceContext {
+  return {
+    observedAt,
+    ...(input?.areaRules === undefined ? {} : { areaRules: input.areaRules }),
+    ...(input?.prFiles === undefined ? {} : { prFiles: input.prFiles }),
+    ...(input?.issuePriorities === undefined
+      ? {}
+      : { issuePriorities: input.issuePriorities }),
+    ...(input?.dependencyHolds === undefined
+      ? {}
+      : { dependencyHolds: input.dependencyHolds }),
+    ...(input?.prRoundEvidence === undefined
+      ? {}
+      : { prRoundEvidence: input.prRoundEvidence }),
+    boardCards: new Map((cards ?? []).map((card) => [card.number, card])),
+  };
+}
+
+function readyWorkEvidence(card: LineReady, ctx: ReadyEvidenceContext) {
+  return buildWorkEvidence({
+    currentRound: null,
+    currentHead: card.head,
+    ...(ctx.prRoundEvidence === undefined
+      ? {}
+      : (() => {
+          const ledgerRounds = ctx.prRoundEvidence.get(card.pr);
+          return ledgerRounds === undefined ? {} : { ledgerRounds };
+        })()),
+    samples: [],
+    observedAt: ctx.observedAt,
+    nowIso: ctx.observedAt,
+    ...(ctx.prFiles === undefined
+      ? {}
+      : { files: ctx.prFiles.get(card.pr) ?? null }),
+    ...(ctx.areaRules === undefined ? {} : { areaRules: ctx.areaRules }),
+  });
+}
+
+/** Attach governed `mergeEvidence` and `workEvidence` to each `LineReady` card without issuing live forge/tracker reads. */
 export function withReadyMergeEvidence(
   cards: readonly LineReady[],
   contextByRepo: ReadonlyMap<string, ReadyEvidenceContext>,
@@ -121,7 +187,11 @@ export function withReadyMergeEvidence(
       areaRules: ctx.areaRules ?? null,
       otherReady: peers,
     });
-    return { ...card, mergeEvidence };
+    return {
+      ...card,
+      mergeEvidence,
+      workEvidence: readyWorkEvidence(card, ctx),
+    };
   });
 }
 

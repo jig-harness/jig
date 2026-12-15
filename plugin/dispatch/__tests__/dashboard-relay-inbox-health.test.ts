@@ -26,6 +26,7 @@ import type {
   InboxReceiver,
   InboxSubmissionStatus,
   LineDecision,
+  LineSnapshot,
   LineSummaryCounts,
   StationReceiptState,
 } from "../lib/dashboard-contract.ts";
@@ -112,6 +113,7 @@ describe("Relay step 1: durable Inbox metadata & confirmation/send round-trip", 
       target: "PR #46",
       key: decisionA.key,
       digest: "a1b2c3d4e5f6",
+      parkedAt: "2026-12-10T10:00:00.000Z",
     });
     const optVer = optionVersionOf(decisionA);
     const meta: InboxDecisionMetadata = buildInboxMetadata(decisionA, {
@@ -275,6 +277,71 @@ describe("Relay step 1: durable Inbox metadata & confirmation/send round-trip", 
       });
     };
 
+    const currentLine: LineSnapshot = {
+      version: 1,
+      runId: "run-act",
+      startedAt: "2026-12-10T11:55:00.000Z",
+      finishedAt: "2026-12-10T11:59:55.000Z",
+      exitStatus: 0,
+      apply: true,
+      applyWithheld: null,
+      intervalMs: 120_000,
+      longestTickMs: 1000,
+      plugin: "0.429.0",
+      timeZone: "UTC",
+      accounts: [],
+      lastAccount: null,
+      sessions: [],
+      needs: [
+        {
+          cause: "parked",
+          stage: "rearm",
+          repo: "acme/core",
+          target: "PR #46",
+          pr: 46,
+          item: null,
+          url: null,
+          title: "Clear shared device team",
+          since: "2026-12-10T11:50:00.000Z",
+          reason: "parked on decision",
+          decisions: [
+            {
+              key: "auth-clear",
+              kind: "finding",
+              digest: "a1b2c3d4e5f6",
+              parkedAt: "2026-12-10T10:00:00.000Z",
+              lines: [],
+              question: null,
+              recommendation: null,
+              decisionClass: null,
+              options: [],
+              inbox: {
+                questionId: "q_0123456789abcdef",
+                optionVersion: "opt_fedcba9876543210",
+                receiver: { station: "drive", address: ADDRESS },
+                evidence: [],
+                submission: { state: "not-sent", at: null },
+                receipt: { state: "awaiting-receipt", at: null },
+              },
+            },
+          ],
+          notified: null,
+          workspaces: [],
+        },
+      ],
+      queue: [],
+      repos: [
+        {
+          slug: "acme/core",
+          path: "/srv/core",
+          stages: ["drive"],
+          refused: null,
+          failedReads: [],
+          notes: [],
+        },
+      ],
+    };
+    writeLine(currentLine, "{}", root);
     const dash: Dashboard = serveDashboard({
       listen: { host: "127.0.0.1", port: null },
       port: 0,
@@ -511,6 +578,44 @@ describe("Relay step 1: Health aggregation rules", () => {
         },
       ],
       outcomes,
+      merges: [
+        {
+          repo: "acme/core",
+          pr: 1,
+          mergedAt: "2026-12-10T08:00:00.000Z",
+          cycleTimeMs: 100,
+        },
+        {
+          repo: "acme/core",
+          pr: 2,
+          mergedAt: "2026-12-10T08:10:00.000Z",
+          cycleTimeMs: 100,
+        },
+        {
+          repo: "acme/core",
+          pr: 3,
+          mergedAt: "2026-12-10T08:20:00.000Z",
+          cycleTimeMs: 100,
+        },
+        {
+          repo: "acme/core",
+          pr: 4,
+          mergedAt: "2026-12-10T08:30:00.000Z",
+          cycleTimeMs: 100,
+        },
+        {
+          repo: "acme/core",
+          pr: 5,
+          mergedAt: "2026-12-10T08:40:00.000Z",
+          cycleTimeMs: 100,
+        },
+        {
+          repo: "acme/studio",
+          pr: 6,
+          mergedAt: "2026-12-10T09:00:00.000Z",
+          cycleTimeMs: 1000,
+        },
+      ],
     });
 
     // Combined capacity sums ONLY fresh hosts Cedar (4/6) + Elm (2/4) = 6/10, excluding stale Pine!

@@ -25,6 +25,7 @@
  * no shell and without the line's variables, by `dashboard-act-send.ts`.
  */
 import { randomBytes } from "node:crypto";
+import { parseAddress } from "../../shared/address.ts";
 import { failed } from "../../shared/outcome.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import {
@@ -33,6 +34,18 @@ import {
   appendAct,
   readActs,
 } from "./dashboard-act-log.ts";
+import type {
+  LineDecision,
+  LineNeed,
+  LineSnapshot,
+} from "./dashboard-contract.ts";
+import { durableQuestionId, optionVersionOf } from "./dashboard-inbox.ts";
+import {
+  findViewerScope,
+  viewerAllowsRepo,
+  type ViewerScope,
+} from "./dashboard-viewer-scope.ts";
+import { readLine } from "./line-store.ts";
 import {
   askerOf,
   type Asker,
@@ -109,6 +122,8 @@ export interface ActsOptions extends ActSettings {
   /** The state root the act log lives under. */
   root: string;
   now: () => number;
+  /** Repository grants enforced on act targets and the act log, when configured. */
+  viewerGrants?: readonly ViewerScope[];
   /** How `jig send` is run; a real child unless a check supplies its own. */
   run?: ActRunner;
   /** The `jig.ts` run as `jig send`; this plugin's own unless a check supplies a stand-in. */
@@ -171,6 +186,125 @@ const tooMany = (what: string) =>
     "act-rate-limited",
     `at most ${ACTS_PER_MINUTE} ${what} start a minute; wait and ask again`,
   );
+
+type ScopeAccess =
+  | { readonly scoped: false }
+  | { readonly scoped: true; readonly scope: ViewerScope }
+  | { readonly scoped: true; readonly refusal: Refusal };
+
+function scopeAccess(
+  grants: readonly ViewerScope[] | undefined,
+  asker: Asker,
+): ScopeAccess {
+  if (grants === undefined) return { scoped: false };
+  const scope =
+    asker.login === null ? null : findViewerScope(grants, asker.login);
+  return scope === null
+    ? {
+        scoped: true,
+        refusal: refusal(
+          403,
+          "viewer-refused",
+          `viewer ${asker.login ?? "(none)"} is not granted access to this dashboard`,
+        ),
+      }
+    : { scoped: true, scope };
+}
+
+function needMatchesRequest(need: LineNeed, request: ActRequest): boolean {
+  if (need.repo.toLowerCase() !== request.repo.toLowerCase()) return false;
+  if (request.station === "drive" || request.station === "followup") {
+    const pr = Number(request.key);
+    return (
+      (Number.isSafeInteger(pr) && need.pr === pr) ||
+      need.target.trim().toLowerCase() === `pr #${request.key.toLowerCase()}`
+    );
+  }
+  if (request.station === "pickup")
+    return need.item === request.key || need.target === request.key;
+  return true;
+}
+
+interface DecisionIdentity {
+  readonly questionId: string;
+  readonly optionVersion: string;
+}
+
+function decisionIdentity(
+  need: LineNeed,
+  decision: LineDecision,
+): DecisionIdentity {
+  return {
+    questionId:
+      decision.inbox?.questionId ??
+      durableQuestionId({
+        repo: need.repo,
+        target: need.target,
+        key: decision.key,
+        ...(decision.digest === undefined ? {} : { digest: decision.digest }),
+        ...(decision.parkedAt === undefined
+          ? {}
+          : { parkedAt: decision.parkedAt }),
+      }),
+    optionVersion: decision.inbox?.optionVersion ?? optionVersionOf(decision),
+  };
+}
+
+function currentDecisionIdentities(
+  line: LineSnapshot,
+  request: ActRequest,
+): DecisionIdentity[] {
+  const identities: DecisionIdentity[] = [];
+  for (const need of line.needs) {
+    if (!needMatchesRequest(need, request)) continue;
+    for (const decision of need.decisions)
+      identities.push(decisionIdentity(need, decision));
+  }
+  return identities;
+}
+
+function sendStatusOf(
+  exit: number | null,
+  at: string,
+  line: ActLine,
+  sentRef: string | null,
+): {
+  actor: InboxActorMetadata;
+  submission: InboxSubmissionStatus;
+  receipt: InboxReceiptStatus;
+} {
+  const actor: InboxActorMetadata = {
+    viewerLogin: line.tailnetLogin,
+    forgeLogin: line.forgeLogin,
+    device: line.device,
+  };
+  const state =
+    exit === null ? "indeterminate" : exit === 0 ? "submitted" : "failed";
+  const detail =
+    exit === null
+      ? "send did not finish; the remote effect is unknown, reconcile before retrying"
+      : exit === 0
+        ? "submitted; awaiting station receipt on next tick"
+        : "send exited non-zero; no station receipt expected";
+  return {
+    actor,
+    submission: {
+      state,
+      at,
+      optionVersion: line.optionVersion ?? null,
+      actor,
+      reference: sentRef,
+      detail: null,
+    },
+    receipt: {
+      state: "awaiting-receipt",
+      at: null,
+      outcome: null,
+      actor: null,
+      detail,
+    },
+  };
+}
 
 /** The route's state: the plans whose nonces may be sent, the targets an act runs on, the limits. */
 class ActRoute {
@@ -236,6 +370,66 @@ class ActRoute {
     return failure(why.status, why.code, why.reason);
   }
 
+  private scopeOf(asker: Asker): ScopeAccess {
+    return scopeAccess(this.options.viewerGrants, asker);
+  }
+
+  private scopeRefusal(asker: Asker, repo: string): Refusal | null {
+    const access = this.scopeOf(asker);
+    if (!access.scoped) return null;
+    if ("refusal" in access) return access.refusal;
+    return viewerAllowsRepo(access.scope, repo)
+      ? null
+      : refusal(
+          403,
+          "repository-refused",
+          `this viewer's grant does not cover ${repo}`,
+        );
+  }
+
+  private verifyDecision(request: ActRequest): Refusal | null {
+    if (request.questionId === undefined && request.optionVersion === undefined)
+      return null;
+    const line = readLine(this.options.root);
+    if (!line.ok)
+      return refusal(
+        503,
+        "line-unreadable",
+        `the current decision cannot be read to verify the act: ${line.failure.reason}`,
+      );
+    if (line.value === null)
+      return refusal(
+        409,
+        "question-refused",
+        "no current decision is held on the line for this work; plan the act again",
+      );
+    const identities = currentDecisionIdentities(line.value, request);
+    if (
+      request.questionId !== undefined &&
+      !identities.some((id) => id.questionId === request.questionId)
+    )
+      return refusal(
+        403,
+        "question-refused",
+        "the questionId does not match any current decision for this work; plan the act again",
+      );
+    if (
+      request.optionVersion !== undefined &&
+      !identities.some(
+        (id) =>
+          id.optionVersion === request.optionVersion &&
+          (request.questionId === undefined ||
+            id.questionId === request.questionId),
+      )
+    )
+      return refusal(
+        403,
+        "option-version-refused",
+        "the optionVersion does not match the current decision's option set; plan the act again",
+      );
+    return null;
+  }
+
   /** The checks every POST passes before its own: origin, grant, body. */
   private async admit(
     request: Request,
@@ -245,6 +439,9 @@ class ActRoute {
     if (cross !== null) return refused(403, "origin-refused", cross);
     const grant = ungranted(asker, this.options.logins);
     if (grant !== null) return refused(403, "login-refused", grant);
+    const access = this.scopeOf(asker);
+    if (access.scoped && "refusal" in access)
+      return { ok: false, refusal: access.refusal };
     return jsonBody(request);
   }
 
@@ -278,6 +475,10 @@ class ActRoute {
     const described = { ...line, ...asked(body.value) };
     const act = actRequest(body.value);
     if (!act.ok) return this.refuse(described, act.refusal);
+    const scoped = this.scopeRefusal(asker, act.value.repo);
+    if (scoped !== null) return this.refuse(described, scoped);
+    const verified = this.verifyDecision(act.value);
+    if (verified !== null) return this.refuse(described, verified);
     const why = this.blocked(act.value.target, this.planAllowed, "plans");
     if (why !== null) return this.refuse(described, why);
     const ran = await this.runOnce(act.value, true);
@@ -358,6 +559,10 @@ class ActRoute {
       optionVersion,
     );
     if (!spent.ok) return this.refuse(described, spent.refusal);
+    const permitted = this.scopeRefusal(asker, spent.value.repo);
+    if (permitted !== null) return this.refuse(described, permitted);
+    const verified = this.verifyDecision(spent.value);
+    if (verified !== null) return this.refuse(described, verified);
     const begun = appendAct(this.logPath, {
       ...described,
       at: isoFromMs(this.options.now()),
@@ -438,21 +643,22 @@ class ActRoute {
         "digest-refused",
         "the digest is not the plan's this nonce was issued for; read the plan again",
       );
-    if (questionId !== undefined && questionId !== held.request.questionId)
-      return refused(
-        403,
-        "question-refused",
-        "the questionId does not match the confirmed plan; plan the act again",
-      );
-    if (
-      optionVersion !== undefined &&
-      optionVersion !== held.request.optionVersion
-    )
-      return refused(
-        403,
-        "option-version-refused",
-        "the optionVersion does not match the confirmed plan; plan the act again",
-      );
+    const plannedQ = held.request.questionId;
+    const plannedV = held.request.optionVersion;
+    if (plannedQ !== undefined || plannedV !== undefined) {
+      if (questionId !== plannedQ)
+        return refused(
+          403,
+          "question-refused",
+          "the questionId does not match the confirmed plan; plan the act again",
+        );
+      if (optionVersion !== plannedV)
+        return refused(
+          403,
+          "option-version-refused",
+          "the optionVersion does not match the confirmed plan; plan the act again",
+        );
+    }
     const target = held.request.target;
     return this.running.has(target)
       ? { ok: false, refusal: busy(target) }
@@ -465,16 +671,15 @@ class ActRoute {
     const undo = ran.ok ? planRow(ran.value.stdout, "undo") : null;
     const sentRef = ran.ok ? planRow(ran.value.stdout, "sent") : null;
     const at = isoFromMs(this.options.now());
-    const submissionState = exit === 0 ? "submitted" : "failed";
-    const receiptState = "awaiting-receipt";
+    const status = sendStatusOf(exit, at, line, sentRef);
     const wrote = appendAct(this.logPath, {
       ...line,
       at,
       outcome: exit === 0 ? "sent" : "failed",
       exit,
       undo,
-      submissionState,
-      receiptState,
+      submissionState: status.submission.state,
+      receiptState: status.receipt.state,
       ...(ran.ok ? {} : { code: ran.failure.code, reason: ran.failure.reason }),
     });
     if (!wrote.ok) {
@@ -492,29 +697,6 @@ class ActRoute {
     const output = [ran.value.stdout, ran.value.stderr]
       .filter((t) => t !== "")
       .join("\n");
-    const actor: InboxActorMetadata = {
-      viewerLogin: line.tailnetLogin,
-      forgeLogin: line.forgeLogin,
-      device: line.device,
-    };
-    const submission: InboxSubmissionStatus = {
-      state: submissionState,
-      at,
-      optionVersion: line.optionVersion ?? null,
-      actor,
-      reference: sentRef,
-      detail: null,
-    };
-    const receipt: InboxReceiptStatus = {
-      state: receiptState,
-      at: null,
-      outcome: null,
-      actor: null,
-      detail:
-        exit === 0
-          ? "submitted; awaiting station receipt on next tick"
-          : "send exited non-zero; no station receipt expected",
-    };
     return success({
       exit,
       output,
@@ -524,17 +706,36 @@ class ActRoute {
         ? {}
         : { optionVersion: line.optionVersion }),
       ...(line.receiver === undefined ? {} : { receiver: line.receiver }),
-      actor,
-      submission,
-      receipt,
+      ...status,
     });
   }
 
   private list(request: Request): ActReply {
-    const grant = ungranted(askerOf(request), this.options.logins);
+    const asker = askerOf(request);
+    const grant = ungranted(asker, this.options.logins);
     if (grant !== null) return failure(403, "login-refused", grant);
+    const access = this.scopeOf(asker);
+    if (access.scoped && "refusal" in access)
+      return failure(
+        access.refusal.status,
+        access.refusal.code,
+        access.refusal.reason,
+      );
     const read = readActs(this.logPath);
-    if (read.ok) return success(read.value);
+    if (read.ok) {
+      if (!access.scoped) return success(read.value);
+      const scope = access.scope;
+      const acts = read.value.acts.filter((line) => {
+        if (line.address === null) return false;
+        const parsed = parseAddress(line.address);
+        return (
+          parsed.ok &&
+          parsed.value.repo !== null &&
+          viewerAllowsRepo(scope, parsed.value.repo)
+        );
+      });
+      return success({ ...read.value, acts });
+    }
     console.error(
       `jig dispatch dashboard: ${read.failure.reason}`,
       read.failure.cause ?? "",

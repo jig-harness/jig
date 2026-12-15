@@ -21,11 +21,14 @@ import type {
 } from "./dashboard-relay-contract.ts";
 import type { ThreadSample } from "./launches.ts";
 
-/** Changed-line stats for one file in a pull request diff. */
+/** Most per-round observations rendered in one work evidence block. */
+const ROUND_EVIDENCE_RENDER_WINDOW = 100;
+
+/** Changed-line stats for one file in a pull request diff; counts are `null` when unread. */
 export interface FileLineStat {
   readonly path: string;
-  readonly additions: number;
-  readonly deletions: number;
+  readonly additions: number | null;
+  readonly deletions: number | null;
 }
 
 /** Normalized change-area rule used to match paths and identify high-risk areas. */
@@ -66,10 +69,160 @@ export interface ClassifiedFileStats {
   readonly gaps: EvidenceGap[];
 }
 
+const MAX_SAFE = Number.MAX_SAFE_INTEGER;
+
+function lineCount(value: unknown): number | null {
+  return typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= MAX_SAFE
+    ? value
+    : null;
+}
+
+function unreadCountGap(
+  path: string,
+  observedAt: string | undefined,
+): EvidenceGap {
+  return {
+    kind: "line-counts-unread",
+    reason: `changed line counts for ${path} were not read`,
+    ...(observedAt === undefined ? {} : { observedAt }),
+  };
+}
+
+function totalsOf(
+  files: readonly FileLineStat[],
+  gaps: EvidenceGap[],
+  observedAt: string | undefined,
+): Pick<
+  ClassifiedFileStats,
+  "highRiskChangedLines" | "totalChangedLines" | "additions" | "deletions"
+> {
+  let additions = 0;
+  let deletions = 0;
+  let known = true;
+  for (const file of files) {
+    const add = lineCount(file.additions);
+    const del = lineCount(file.deletions);
+    if (add === null || del === null) {
+      known = false;
+      gaps.push(unreadCountGap(file.path, observedAt));
+      continue;
+    }
+    additions += add;
+    deletions += del;
+  }
+  return {
+    highRiskChangedLines: null,
+    totalChangedLines: known ? additions + deletions : null,
+    additions: known ? additions : null,
+    deletions: known ? deletions : null,
+  };
+}
+
+function areaOfRule(rule: AreaRule): WorkChangeArea {
+  return {
+    area: rule.area,
+    highRisk: rule.highRisk,
+    ...(rule.flags !== undefined && rule.flags.length > 0
+      ? { flags: [...rule.flags] }
+      : {}),
+    ...(rule.serialized === true ? { serialized: true } : {}),
+  };
+}
+
+function matchFileAreas(
+  path: string,
+  rules: readonly AreaRule[],
+  matched: Map<string, WorkChangeArea>,
+): boolean {
+  let highRisk = false;
+  for (const rule of rules) {
+    if (!rule.globs.some((glob) => matchesGlob(path, glob))) continue;
+    if (!matched.has(rule.area)) matched.set(rule.area, areaOfRule(rule));
+    if (rule.highRisk) highRisk = true;
+  }
+  return highRisk;
+}
+
+interface HighRiskTotals {
+  paths: Set<string>;
+  lines: number;
+  known: boolean;
+}
+
+function addHighRiskFile(
+  file: FileLineStat,
+  values: { add: number | null; del: number | null; known: boolean },
+  touchesHighRisk: boolean,
+  totals: HighRiskTotals,
+): void {
+  if (!touchesHighRisk || totals.paths.has(file.path)) return;
+  totals.paths.add(file.path);
+  if (!values.known) {
+    totals.known = false;
+    return;
+  }
+  totals.lines += (values.add as number) + (values.del as number);
+}
+
+function classifyWithRules(
+  files: readonly FileLineStat[],
+  rules: readonly AreaRule[],
+  observedAt: string | undefined,
+  gaps: EvidenceGap[],
+): ClassifiedFileStats {
+  const matchedAreas = new Map<string, WorkChangeArea>();
+  const highRisk: HighRiskTotals = {
+    paths: new Set(),
+    lines: 0,
+    known: true,
+  };
+  for (const file of files) {
+    const add = lineCount(file.additions);
+    const del = lineCount(file.deletions);
+    const known = add !== null && del !== null;
+    if (!known) gaps.push(unreadCountGap(file.path, observedAt));
+    const touchesHighRisk = matchFileAreas(file.path, rules, matchedAreas);
+    addHighRiskFile(file, { add, del, known }, touchesHighRisk, highRisk);
+  }
+  const totals = totalsOf(files, [], observedAt);
+  return {
+    changeAreas: [...matchedAreas.values()],
+    highRiskChangedLines: highRisk.known ? highRisk.lines : null,
+    totalChangedLines: totals.totalChangedLines,
+    additions: totals.additions,
+    deletions: totals.deletions,
+    gaps,
+  };
+}
+
+function unreadClassifyGaps(
+  filesMissing: boolean,
+  rulesMissing: boolean,
+  observedAt: string | undefined,
+): EvidenceGap[] {
+  const gaps: EvidenceGap[] = [];
+  if (filesMissing)
+    gaps.push({
+      kind: "files-unread",
+      reason: "changed file statistics were not read for this pull request",
+      ...(observedAt === undefined ? {} : { observedAt }),
+    });
+  if (rulesMissing)
+    gaps.push({
+      kind: "areas-unread",
+      reason: "change-area catalog was not read for this repository",
+      ...(observedAt === undefined ? {} : { observedAt }),
+    });
+  return gaps;
+}
+
 /**
  * Classify changed files into change areas and sum high-risk changed lines.
  * Each file's changed lines are counted at most once even when multiple
- * sensitive/high-risk areas match the same file. Unread files or rules
+ * sensitive/high-risk areas match the same file. Unread files, counts or rules
  * produce explicit gaps and `null` counts rather than `0`.
  */
 export function classifyChangedFiles(
@@ -77,88 +230,17 @@ export function classifyChangedFiles(
   rules: readonly AreaRule[] | null | undefined,
   observedAt?: string,
 ): ClassifiedFileStats {
-  const gaps: EvidenceGap[] = [];
-  if (files == null) {
-    gaps.push({
-      kind: "files-unread",
-      reason: "changed file statistics were not read for this pull request",
-      ...(observedAt === undefined ? {} : { observedAt }),
-    });
-    if (rules == null) {
-      gaps.push({
-        kind: "areas-unread",
-        reason: "change-area catalog was not read for this repository",
-        ...(observedAt === undefined ? {} : { observedAt }),
-      });
-    }
+  if (files == null)
     return {
       highRiskChangedLines: null,
       totalChangedLines: null,
       additions: null,
       deletions: null,
-      gaps,
+      gaps: unreadClassifyGaps(true, rules == null, observedAt),
     };
-  }
-
-  let additions = 0;
-  let deletions = 0;
-  for (const file of files) {
-    additions += Math.max(0, file.additions);
-    deletions += Math.max(0, file.deletions);
-  }
-  const totalChangedLines = additions + deletions;
-
-  if (rules == null) {
-    gaps.push({
-      kind: "areas-unread",
-      reason: "change-area catalog was not read for this repository",
-      ...(observedAt === undefined ? {} : { observedAt }),
-    });
-    return {
-      highRiskChangedLines: null,
-      totalChangedLines,
-      additions,
-      deletions,
-      gaps,
-    };
-  }
-
-  const matchedAreas = new Map<string, WorkChangeArea>();
-  const countedHighRiskPaths = new Set<string>();
-  let highRiskChangedLines = 0;
-
-  for (const file of files) {
-    let touchesHighRisk = false;
-    for (const rule of rules) {
-      if (!rule.globs.some((glob) => matchesGlob(file.path, glob))) continue;
-      if (!matchedAreas.has(rule.area)) {
-        matchedAreas.set(rule.area, {
-          area: rule.area,
-          highRisk: rule.highRisk,
-          ...(rule.flags !== undefined && rule.flags.length > 0
-            ? { flags: [...rule.flags] }
-            : {}),
-          ...(rule.serialized === true ? { serialized: true } : {}),
-        });
-      }
-      if (rule.highRisk) touchesHighRisk = true;
-    }
-    // Count each changed file at most once across overlapping sensitive areas.
-    if (touchesHighRisk && !countedHighRiskPaths.has(file.path)) {
-      countedHighRiskPaths.add(file.path);
-      highRiskChangedLines +=
-        Math.max(0, file.additions) + Math.max(0, file.deletions);
-    }
-  }
-
-  return {
-    changeAreas: [...matchedAreas.values()],
-    highRiskChangedLines,
-    totalChangedLines,
-    additions,
-    deletions,
-    gaps,
-  };
+  const gaps = unreadClassifyGaps(false, rules == null, observedAt);
+  if (rules == null) return { ...totalsOf(files, gaps, observedAt), gaps };
+  return classifyWithRules(files, rules, observedAt, gaps);
 }
 
 /** Inputs to `buildRoundEvidence`, sourced from existing ledger + launch samples + tick facts. */
@@ -175,6 +257,10 @@ export interface RoundEvidenceInput {
   readonly ledgerUnread?: string;
 }
 
+function observationTime(value: string | null | undefined): string | null {
+  return value != null && Number.isFinite(parseMs(value)) ? value : null;
+}
+
 function firstObservedSamples(
   samples: readonly ThreadSample[],
 ): Map<number, ThreadSample> {
@@ -185,6 +271,232 @@ function firstObservedSamples(
       first.set(sample.round, sample);
   }
   return first;
+}
+
+interface RoundSources {
+  readonly ledgerObs: LedgerRoundObservation | undefined;
+  readonly sample: ThreadSample | undefined;
+  readonly isCurrent: boolean;
+  readonly input: RoundEvidenceInput;
+}
+
+function chosenThreadObservation(
+  ledgerObs: LedgerRoundObservation | undefined,
+  sample: ThreadSample | undefined,
+): { count: number | null; at: string | null } {
+  const ledgerCount = ledgerObs?.unresolvedThreads ?? null;
+  const ledgerAt = observationTime(ledgerObs?.observedAt);
+  const sampleAt = sample === undefined ? null : observationTime(sample.at);
+  if (ledgerCount !== null && sample !== undefined) {
+    const ledgerMs = ledgerAt === null ? Infinity : parseMs(ledgerAt);
+    const sampleMs = sampleAt === null ? Infinity : parseMs(sampleAt);
+    return ledgerMs < sampleMs
+      ? { count: ledgerCount, at: ledgerAt }
+      : { count: sample.threads, at: sampleAt };
+  }
+  if (sample !== undefined) return { count: sample.threads, at: sampleAt };
+  if (ledgerCount !== null) return { count: ledgerCount, at: ledgerAt };
+  return { count: null, at: null };
+}
+
+function gapAt(
+  kind: EvidenceGap["kind"],
+  reason: string,
+  round: number | null,
+  observedAt: string | undefined,
+): EvidenceGap {
+  return {
+    kind,
+    round,
+    reason,
+    ...(observedAt === undefined ? {} : { observedAt }),
+  };
+}
+
+interface RoundValues {
+  head: string | null;
+  newComments: number | null;
+  unresolvedThreads: number | null;
+  observedAt: string | null;
+  buildFailed: boolean | null;
+  hasConflict: boolean | null;
+  present: boolean;
+}
+
+function currentValue<T>(
+  value: T | null | undefined,
+  isCurrent: boolean,
+): T | null {
+  return isCurrent ? (value ?? null) : null;
+}
+
+function ledgerField<T>(
+  ledgerObs: LedgerRoundObservation | undefined,
+  pick: (obs: LedgerRoundObservation) => T | null,
+): T | null {
+  return ledgerObs === undefined ? null : pick(ledgerObs);
+}
+
+function mergedObservation<T>(
+  fresh: T | null,
+  ledgerObs: LedgerRoundObservation | undefined,
+  pick: (obs: LedgerRoundObservation) => T | null,
+): T | null {
+  return fresh ?? ledgerField(ledgerObs, pick);
+}
+
+function headFor(
+  ledgerObs: LedgerRoundObservation | undefined,
+  isCurrent: boolean,
+  currentHead: string | null,
+): string | null {
+  const reported = ledgerField(ledgerObs, (obs) => obs.head);
+  return reported ?? (isCurrent ? currentHead : null);
+}
+
+function observedAtFor(
+  threadAt: string | null,
+  ledgerObs: LedgerRoundObservation | undefined,
+  isCurrent: boolean,
+  observedAtIso: string | null,
+): string | null {
+  const ledgerAt = ledgerField(ledgerObs, (obs) =>
+    observationTime(obs.observedAt),
+  );
+  return threadAt ?? ledgerAt ?? (isCurrent ? observedAtIso : null);
+}
+
+function roundIsPresent(
+  ledgerObs: LedgerRoundObservation | undefined,
+  sample: ThreadSample | undefined,
+  isCurrent: boolean,
+  buildFailed: boolean | null,
+  hasConflict: boolean | null,
+): boolean {
+  if (ledgerObs !== undefined || sample !== undefined) return true;
+  return isCurrent && (buildFailed !== null || hasConflict !== null);
+}
+
+function roundValues(sources: RoundSources): RoundValues {
+  const { ledgerObs, sample, isCurrent, input } = sources;
+  const observedAtIso = observationTime(input.observedAt);
+  const thread = chosenThreadObservation(ledgerObs, sample);
+  const buildFailed = mergedObservation(
+    currentValue(input.currentBuildFailed, isCurrent),
+    ledgerObs,
+    (obs) => obs.buildFailed,
+  );
+  const hasConflict = mergedObservation(
+    currentValue(input.currentHasConflict, isCurrent),
+    ledgerObs,
+    (obs) => obs.hasConflict,
+  );
+  return {
+    head: headFor(ledgerObs, isCurrent, input.currentHead),
+    newComments: ledgerField(ledgerObs, (obs) => obs.newComments),
+    unresolvedThreads: thread.count,
+    observedAt: observedAtFor(thread.at, ledgerObs, isCurrent, observedAtIso),
+    buildFailed,
+    hasConflict,
+    present: roundIsPresent(
+      ledgerObs,
+      sample,
+      isCurrent,
+      buildFailed,
+      hasConflict,
+    ),
+  };
+}
+
+function roundGapsFor(
+  round: number,
+  values: RoundValues,
+  observedAt: string | undefined,
+): EvidenceGap[] {
+  if (!values.present)
+    return [
+      gapAt(
+        "round-missing",
+        `round ${round} had no recorded observation`,
+        round,
+        observedAt,
+      ),
+    ];
+  const gaps: EvidenceGap[] = [];
+  if (values.newComments === null)
+    gaps.push(
+      gapAt(
+        "comments-unread",
+        `new comment count for round ${round} was not observed`,
+        round,
+        observedAt,
+      ),
+    );
+  if (values.unresolvedThreads === null)
+    gaps.push(
+      gapAt(
+        "threads-unread",
+        `unresolved thread count for round ${round} was not sampled`,
+        round,
+        observedAt,
+      ),
+    );
+  if (values.buildFailed === null)
+    gaps.push(
+      gapAt(
+        "checks-unread",
+        `CI check outcome for round ${round} was not observed`,
+        round,
+        observedAt,
+      ),
+    );
+  if (values.hasConflict === null)
+    gaps.push(
+      gapAt(
+        "conflict-unread",
+        `mergeability for round ${round} was not freshly observed`,
+        round,
+        observedAt,
+      ),
+    );
+  return gaps;
+}
+
+function buildRoundEntry(
+  round: number,
+  sources: RoundSources,
+): { entry: RoundEvidence; gaps: EvidenceGap[] } {
+  const values = roundValues(sources);
+  const observedAt = observationTime(sources.input.observedAt) ?? undefined;
+  const gaps = roundGapsFor(round, values, observedAt);
+  return {
+    gaps,
+    entry: {
+      round,
+      head: values.head,
+      newComments: values.newComments,
+      unresolvedThreads: values.unresolvedThreads,
+      observedAt: values.observedAt,
+      buildFailed: values.buildFailed,
+      hasConflict: values.hasConflict,
+      ...(gaps.length === 0 ? {} : { gaps }),
+    },
+  };
+}
+
+function maxRoundOf(
+  currentRound: number | null,
+  byRound: ReadonlyMap<number, LedgerRoundObservation>,
+  sampleByRound: ReadonlyMap<number, ThreadSample>,
+): number {
+  const valid = (round: number): number =>
+    Number.isSafeInteger(round) && round > 0 ? round : 0;
+  const rounds = [
+    valid(currentRound ?? 0),
+    ...[...byRound.keys()].map(valid),
+    ...[...sampleByRound.keys()].map(valid),
+  ];
+  return Math.max(0, ...rounds);
 }
 
 /**
@@ -198,108 +510,38 @@ export function buildRoundEvidence(input: RoundEvidenceInput): {
   gaps: EvidenceGap[];
 } {
   const gaps: EvidenceGap[] = [];
-  const obsAt = input.observedAt ?? undefined;
-  if (input.ledgerUnread !== undefined) {
-    gaps.push({
-      kind: "ledger-unread",
-      round: null,
-      reason: input.ledgerUnread,
-      ...(obsAt === undefined ? {} : { observedAt: obsAt }),
-    });
-  }
+  const obsAt = observationTime(input.observedAt) ?? undefined;
+  if (input.ledgerUnread !== undefined)
+    gaps.push(gapAt("ledger-unread", input.ledgerUnread, null, obsAt));
 
   const byRound = new Map<number, LedgerRoundObservation>();
   for (const obs of input.ledgerRounds ?? []) byRound.set(obs.round, obs);
   const sampleByRound = firstObservedSamples(input.samples ?? []);
-
-  let maxRound = input.currentRound ?? 0;
-  for (const round of byRound.keys()) if (round > maxRound) maxRound = round;
-  for (const round of sampleByRound.keys())
-    if (round > maxRound) maxRound = round;
-
+  const maxRound = maxRoundOf(input.currentRound, byRound, sampleByRound);
   if (maxRound <= 0) return { rounds: [], gaps };
 
+  const firstRound = Math.max(1, maxRound - ROUND_EVIDENCE_RENDER_WINDOW + 1);
+  if (firstRound > 1)
+    gaps.push(
+      gapAt(
+        "round-window",
+        `rounds 1-${firstRound - 1} were outside the rendered round window`,
+        null,
+        obsAt,
+      ),
+    );
+
   const rounds: RoundEvidence[] = [];
-  for (let round = 1; round <= maxRound; round++) {
-    const ledgerObs = byRound.get(round);
-    const sample = sampleByRound.get(round);
-    const isCurrent = input.currentRound === round;
-    const roundGaps: EvidenceGap[] = [];
-
-    const head = ledgerObs?.head ?? (isCurrent ? input.currentHead : null);
-    const newComments = ledgerObs?.newComments ?? null;
-    const unresolvedThreads =
-      sample?.threads ?? ledgerObs?.unresolvedThreads ?? null;
-    const observedAt =
-      sample?.at ??
-      ledgerObs?.observedAt ??
-      (isCurrent ? (input.observedAt ?? null) : null);
-    const buildFailed =
-      ledgerObs?.buildFailed ??
-      (isCurrent ? (input.currentBuildFailed ?? null) : null);
-    const hasConflict =
-      ledgerObs?.hasConflict ??
-      (isCurrent ? (input.currentHasConflict ?? null) : null);
-
-    if (
-      ledgerObs === undefined &&
-      sample === undefined &&
-      !(isCurrent && (buildFailed !== null || hasConflict !== null))
-    ) {
-      roundGaps.push({
-        kind: "round-missing",
-        round,
-        reason: `round ${round} had no recorded observation`,
-        ...(obsAt === undefined ? {} : { observedAt: obsAt }),
-      });
-    } else {
-      if (newComments === null) {
-        roundGaps.push({
-          kind: "comments-unread",
-          round,
-          reason: `new comment count for round ${round} was not observed`,
-          ...(obsAt === undefined ? {} : { observedAt: obsAt }),
-        });
-      }
-      if (unresolvedThreads === null) {
-        roundGaps.push({
-          kind: "threads-unread",
-          round,
-          reason: `unresolved thread count for round ${round} was not sampled`,
-          ...(obsAt === undefined ? {} : { observedAt: obsAt }),
-        });
-      }
-      if (buildFailed === null) {
-        roundGaps.push({
-          kind: "checks-unread",
-          round,
-          reason: `CI check outcome for round ${round} was not observed`,
-          ...(obsAt === undefined ? {} : { observedAt: obsAt }),
-        });
-      }
-      if (hasConflict === null) {
-        roundGaps.push({
-          kind: "conflict-unread",
-          round,
-          reason: `mergeability for round ${round} was not freshly observed`,
-          ...(obsAt === undefined ? {} : { observedAt: obsAt }),
-        });
-      }
-    }
-
-    gaps.push(...roundGaps);
-    rounds.push({
-      round,
-      head,
-      newComments,
-      unresolvedThreads,
-      observedAt,
-      buildFailed,
-      hasConflict,
-      ...(roundGaps.length === 0 ? {} : { gaps: roundGaps }),
+  for (let round = firstRound; round <= maxRound; round++) {
+    const built = buildRoundEntry(round, {
+      ledgerObs: byRound.get(round),
+      sample: sampleByRound.get(round),
+      isCurrent: input.currentRound === round,
+      input,
     });
+    gaps.push(...built.gaps);
+    rounds.push(built.entry);
   }
-
   return { rounds, gaps };
 }
 
@@ -331,10 +573,158 @@ function spanMs(fromIso: string, toIso: string): number | null {
   return Math.max(0, to - from);
 }
 
+function observedSince(
+  value: string | null | undefined,
+  start: string,
+  end: string,
+): string | null {
+  const at = observationTime(value);
+  if (at === null) return null;
+  const atMs = parseMs(at);
+  if (atMs < parseMs(start) || atMs > parseMs(end)) return null;
+  return at;
+}
+
+function interval(
+  kind: ActivityInterval["kind"],
+  from: string,
+  to: string | null,
+  end: string,
+  detail?: string,
+): ActivityInterval {
+  return {
+    kind,
+    from,
+    to,
+    durationMs: to === null ? spanMs(from, end) : spanMs(from, to),
+    ...(detail === undefined ? {} : { detail }),
+  };
+}
+
+function unreadIntervalsGap(reason: string, observedAt: string): EvidenceGap {
+  return { kind: "intervals-unread", round: null, reason, observedAt };
+}
+
+function episodeIntervals(
+  input: ActivityIntervalsInput,
+  end: string,
+): ActivityInterval[] {
+  return (input.episodes ?? []).map((episode) =>
+    interval(
+      "waiting",
+      episode.observedAt,
+      episode.resetAt,
+      end,
+      episode.evidence,
+    ),
+  );
+}
+
+function ciIntervals(input: ActivityIntervalsInput): ActivityInterval[] {
+  return (input.ciActions ?? []).map((ci) => ({
+    kind: "ci",
+    from: ci.at,
+    to: ci.at,
+    durationMs: 0,
+    detail: `${ci.action}: ${ci.detail}`,
+  }));
+}
+
+function transitionIntervals(
+  start: string,
+  end: string,
+  since: string | null,
+  kind: ActivityInterval["kind"],
+  detail: string,
+  unreadReason: string,
+): { intervals: ActivityInterval[]; gaps: EvidenceGap[] } {
+  if (since === null)
+    return {
+      intervals: [interval("unknown", start, null, end, detail)],
+      gaps: [unreadIntervalsGap(unreadReason, end)],
+    };
+  return {
+    intervals: [
+      ...(since === start ? [] : [interval("active", start, since, end)]),
+      interval(kind, since, null, end, detail),
+    ],
+    gaps: [],
+  };
+}
+
+function branchIntervals(
+  input: ActivityIntervalsInput,
+  since: string | null,
+  start: string,
+  end: string,
+): { intervals: ActivityInterval[]; gaps: EvidenceGap[] } {
+  if (input.waiting != null)
+    return transitionIntervals(
+      start,
+      end,
+      since,
+      "stalled",
+      input.waiting,
+      "waiting start time was not observed; activity intervals are unknown",
+    );
+  if (input.drifting != null)
+    return transitionIntervals(
+      start,
+      end,
+      since,
+      "review",
+      input.drifting,
+      "review start time was not observed; activity intervals are unknown",
+    );
+  if (input.agentState === "waiting" || input.agentState === "blocked")
+    return transitionIntervals(
+      start,
+      end,
+      since,
+      "waiting",
+      input.agentState,
+      "agent waiting start time was not observed; activity intervals are unknown",
+    );
+  if (input.agentState != null)
+    return {
+      intervals: [interval("active", start, null, end)],
+      gaps: [],
+    };
+  return {
+    intervals: [
+      interval("unknown", start, null, end, "runtime state was not observed"),
+    ],
+    gaps: [
+      unreadIntervalsGap(
+        "runtime state was not observed; activity intervals are unknown",
+        end,
+      ),
+    ],
+  };
+}
+
+function observedIntervals(
+  input: ActivityIntervalsInput,
+  start: string,
+  end: string,
+): { intervals: ActivityInterval[]; gaps: EvidenceGap[] } {
+  const since = observedSince(input.agentSince, start, end);
+  const branch = branchIntervals(input, since, start, end);
+  return {
+    intervals: [
+      ...episodeIntervals(input, end),
+      ...ciIntervals(input),
+      ...branch.intervals,
+    ],
+    gaps: branch.gaps,
+  };
+}
+
 /**
  * Derive structured activity intervals (active, waiting, stalled, review, CI,
- * unknown) from existing timestamps. Missing start times emit an explicit
- * `intervals-unread` gap rather than claiming a stall from silence.
+ * unknown) from existing timestamps. Missing start or transition times emit
+ * explicit `intervals-unread` gaps and `unknown` intervals rather than
+ * claiming a stall or active time from silence.
  */
 export function buildActivityIntervals(input: ActivityIntervalsInput): {
   intervals: ActivityInterval[];
@@ -358,96 +748,11 @@ export function buildActivityIntervals(input: ActivityIntervalsInput): {
       ],
     };
   }
-
-  const intervals: ActivityInterval[] = [];
   const start = input.createdAt;
   const end = input.nowIso;
-
-  // Record explicit usage-limit wait episodes.
-  for (const episode of input.episodes ?? []) {
-    const to = episode.resetAt ?? end;
-    intervals.push({
-      kind: "waiting",
-      from: episode.observedAt,
-      to: episode.resetAt,
-      durationMs: spanMs(episode.observedAt, to),
-      detail: episode.evidence,
-    });
-  }
-
-  // Record CI actions observed on the drive ledger.
-  for (const ci of input.ciActions ?? []) {
-    intervals.push({
-      kind: "ci",
-      from: ci.at,
-      to: ci.at,
-      durationMs: 0,
-      detail: `${ci.action}: ${ci.detail}`,
-    });
-  }
-
-  if (input.waiting !== null && input.waiting !== undefined) {
-    const since = input.agentSince ?? input.heartbeat ?? start;
-    if (since !== start) {
-      intervals.push({
-        kind: "active",
-        from: start,
-        to: since,
-        durationMs: spanMs(start, since),
-      });
-    }
-    intervals.push({
-      kind: "stalled",
-      from: since,
-      to: null,
-      durationMs: spanMs(since, end),
-      detail: input.waiting,
-    });
-  } else if (input.drifting !== null && input.drifting !== undefined) {
-    const since = input.heartbeat ?? start;
-    if (since !== start) {
-      intervals.push({
-        kind: "active",
-        from: start,
-        to: since,
-        durationMs: spanMs(start, since),
-      });
-    }
-    intervals.push({
-      kind: "review",
-      from: since,
-      to: null,
-      durationMs: spanMs(since, end),
-      detail: input.drifting,
-    });
-  } else if (input.agentState === "waiting" || input.agentState === "blocked") {
-    const since = input.agentSince ?? input.heartbeat ?? start;
-    if (since !== start) {
-      intervals.push({
-        kind: "active",
-        from: start,
-        to: since,
-        durationMs: spanMs(start, since),
-      });
-    }
-    intervals.push({
-      kind: "waiting",
-      from: since,
-      to: null,
-      durationMs: spanMs(since, end),
-      detail: input.agentState,
-    });
-  } else {
-    intervals.push({
-      kind: "active",
-      from: start,
-      to: null,
-      durationMs: spanMs(start, end),
-    });
-  }
-
-  intervals.sort((a, b) => a.from.localeCompare(b.from));
-  return { intervals, gaps: [] };
+  const observed = observedIntervals(input, start, end);
+  observed.intervals.sort((a, b) => a.from.localeCompare(b.from));
+  return observed;
 }
 
 /** Compose complete `WorkEvidence` from existing governed tick/ledger/launch/catalog facts. */
@@ -469,17 +774,11 @@ export function buildWorkEvidence(
         )
       : null;
 
-  const gaps = [
-    ...roundPart.gaps,
-    ...(filePart?.gaps ?? []),
-    ...intervalPart.gaps,
-  ];
-
   return {
     head: input.currentHead,
     observedAt: input.observedAt ?? input.nowIso,
     rounds: roundPart.rounds,
-    gaps,
+    gaps: [...roundPart.gaps, ...(filePart?.gaps ?? []), ...intervalPart.gaps],
     ...(filePart?.changeAreas === undefined
       ? {}
       : { changeAreas: filePart.changeAreas }),

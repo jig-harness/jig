@@ -36,6 +36,7 @@ import {
   filterLineSnapshotForViewer,
   summarizeLine,
   type ViewerScope,
+  viewerAllowsRepo,
   viewerSeesFleetResources,
 } from "../../dispatch/lib/dashboard-viewer-scope.ts";
 import type { LogRow } from "../../dispatch/lib/log.ts";
@@ -187,6 +188,14 @@ export interface FeedHostInfo {
   readonly repositories: readonly string[];
   readonly lastReportAt: number | null;
   readonly health: "green" | "stale";
+  /** Current slot capacity, when the host reported one. */
+  readonly capacity?:
+    | import("../../dispatch/lib/dashboard-relay-contract.ts").HostHealthCapacity
+    | null;
+  /** Machine load resources, when the host reported them. */
+  readonly resources?:
+    | import("../../dispatch/lib/dashboard-relay-contract.ts").HostHealthResources
+    | null;
 }
 
 /** One chronological entry returned by `/feed` `thread.get`. */
@@ -584,6 +593,8 @@ export function foldHubSnapshot(input: {
     repositories: [...h.repositories],
     lastReportAt: h.lastReportAt === null ? null : isoFromMs(h.lastReportAt),
     health: h.health,
+    ...(h.capacity == null ? {} : { capacity: h.capacity }),
+    ...(h.resources == null ? {} : { resources: h.resources }),
   }));
 
   const hubHealth =
@@ -637,6 +648,11 @@ export function foldHubSnapshot(input: {
     input.viewerScope === undefined
       ? true
       : viewerSeesFleetResources(input.viewerScope);
+  const viewerScope = input.viewerScope;
+  const outcomes =
+    viewerScope === undefined || input.outcomes === undefined
+      ? input.outcomes
+      : input.outcomes.filter((row) => viewerAllowsRepo(viewerScope, row.repo));
   const healthSummary = aggregateHealthSummary({
     nowMs: input.nowMs,
     fleetResourcesVisible,
@@ -649,7 +665,7 @@ export function foldHubSnapshot(input: {
       capacity: h.capacity ?? null,
       resources: h.resources ?? null,
     })),
-    ...(input.outcomes === undefined ? {} : { outcomes: input.outcomes }),
+    ...(outcomes === undefined ? {} : { outcomes }),
   });
 
   const assembled: LineSnapshot = {
@@ -687,7 +703,11 @@ export function foldHubSnapshot(input: {
   };
   return input.viewerScope === undefined
     ? { ...assembled, summary: summarizeLine(assembled) }
-    : filterLineSnapshotForViewer(assembled, input.viewerScope);
+    : {
+        ...filterLineSnapshotForViewer(assembled, input.viewerScope, {
+          healthScoped: true,
+        }),
+      };
 }
 
 /** One raw row with its reporting host, used by `foldThreadEntries`. */

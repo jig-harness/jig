@@ -45,7 +45,8 @@ export function durableQuestionId(input: {
     input.repo.trim().toLowerCase(),
     input.target.trim(),
     input.key.trim(),
-    input.digest ?? input.parkedAt ?? "unversioned",
+    input.digest ?? null,
+    input.parkedAt ?? null,
   ]);
   return `q_${sha256(canonical).slice(0, 16)}`;
 }
@@ -215,6 +216,19 @@ function receiptStatusOf(decision: LineDecision): InboxReceiptStatus {
   };
 }
 
+function stampedReceiver(
+  receiver: InboxReceiver,
+  ctx: InboxDecisionContext,
+): InboxReceiver {
+  return {
+    ...receiver,
+    ...(receiver.host == null && ctx.host != null ? { host: ctx.host } : {}),
+    ...(receiver.hostName == null && ctx.hostName != null
+      ? { hostName: ctx.hostName }
+      : {}),
+  };
+}
+
 /** Build durable `InboxDecisionMetadata` for one decision on a need. */
 export function buildInboxMetadata(
   decision: LineDecision,
@@ -233,7 +247,10 @@ export function buildInboxMetadata(
     });
   const optionVersion =
     decision.inbox?.optionVersion ?? optionVersionOf(decision);
-  const receiver = decision.inbox?.receiver ?? receiverOf(decision, ctx);
+  const receiver = stampedReceiver(
+    decision.inbox?.receiver ?? receiverOf(decision, ctx),
+    ctx,
+  );
   const submission =
     decision.inbox?.submission ?? submissionStatusOf(decision, optionVersion);
   const receipt = decision.inbox?.receipt ?? receiptStatusOf(decision);

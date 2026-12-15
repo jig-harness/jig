@@ -307,6 +307,13 @@ export function hubDashboardSource(
         viewer,
       );
       if (!snap.ok) return snap;
+      const outcomes = await callHubFeed<FeedLogRowsValue>(
+        config,
+        "log.rows",
+        { fromMs: nowMs - 14 * DAY_MS, toMs: nowMs },
+        viewer,
+      );
+      if (!outcomes.ok) return outcomes;
       const viewerScope =
         snap.value.viewer === undefined
           ? undefined
@@ -318,6 +325,7 @@ export function hubDashboardSource(
         hosts: snap.value.hosts,
         projections: snap.value.projections,
         health: snap.value.health,
+        outcomes: outcomes.value.rows,
         nowMs,
         timeZone: tz,
         ...(viewerScope === undefined ? {} : { viewerScope }),

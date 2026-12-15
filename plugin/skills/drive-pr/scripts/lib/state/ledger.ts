@@ -98,9 +98,9 @@ import {
   cutRoundPathsToFit,
   isOptionalChurnAckRound,
   isOptionalLedgerRoundPaths,
+  isRoundHistoryCut,
   ledgerChurnFields,
   OLDER_ROUND_PATHS_CUT,
-  ROUND_PATHS_CUT,
   seedChurnFields,
 } from "./ledger-churn.ts";
 import {
@@ -446,8 +446,7 @@ export function renderLedger(
       (c) =>
         c === RESOLVED_PARKS_CUT ||
         c === OLDER_PARKS_CUT ||
-        c === ROUND_PATHS_CUT ||
-        c === OLDER_ROUND_PATHS_CUT,
+        isRoundHistoryCut(c),
     ),
   };
   let body = ledgerBody(l, true, writer);
