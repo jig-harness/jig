@@ -260,6 +260,22 @@ the [glossary](../../GLOSSARY.md).
     workflow; the next-release channel per runtime is in
     [mappings](mappings.md#canary-on-the-next-release).
 
+## Check where the expected answer came from
+
+A test can fail on a broken implementation and still encode the same
+misunderstanding as the working one. For a consequential change, derive
+expected results from a contract, a worked example or a property that holds
+independently of the implementation. One way to check independence is to
+give a fresh reviewer the requirement alone and have them record boundary
+cases and expected results before seeing the code or its tests.
+
+For example, a reservation expires **at** its deadline. Code and tests might
+both treat it as valid through that instant. Derive cases just before, at
+and just after the deadline from the rule. Use a fixed clock and check that
+changing the comparison to include the deadline breaks the test. If the
+requirement leaves equality open, settle that question before treating
+either answer as a defect.
+
 ## Maturity levels
 
 - **Lite** — the tiers are written down, each suite with its trigger and
