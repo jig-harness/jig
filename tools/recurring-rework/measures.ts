@@ -21,10 +21,10 @@ export interface Measure {
   judge(c: Change, p: Protocol, cut: number): Verdict;
 }
 
-type Phase = "working" | "waiting" | "unknown";
+export type Phase = "working" | "waiting" | "unknown";
 
 /** Whether a change was being worked, or waiting for a person's first answer, at `at`. */
-function phase(c: Change, at: number): Phase {
+export function phase(c: Change, at: number): Phase {
   const asked = c.reviewRequestedAt;
   if (asked === undefined) return "unknown";
   if (asked === null || at < asked) return "working";
@@ -152,24 +152,50 @@ export function median(xs: number[]): number | null {
     : ((s[mid - 1] as number) + (s[mid] as number)) / 2;
 }
 
-export interface Medians {
-  rounds: number | null;
-  interventions: number | null;
-  answerHours: number | null;
+export interface Summary {
+  rounds: { median: number | null; collected: number };
+  /** A total over the changes collected: the median is nearly always 0. */
+  interventions: { total: number; collected: number };
+  /** The median covers answered changes only, so it hides the longest waits. */
+  answer: {
+    median: number | null;
+    answered: number;
+    asked: number;
+    waiting: number;
+    oldestWaitHours: number | null;
+  };
 }
-/** Medians of what was collected, never of what was not. */
-export function medians(cs: readonly Change[]): Medians {
-  const collect = (f: (c: Change) => number | undefined) =>
-    median(cs.flatMap((c) => f(c) ?? []));
+const present = (xs: (number | undefined)[]): number[] =>
+  xs.filter((x): x is number => x !== undefined);
+
+/** What was collected, never what was not; waits still open are counted up to the cut. */
+export function summarise(cs: readonly Change[], cut: number): Summary {
+  const rounds = present(cs.map((c) => c.rounds));
+  const interventions = present(cs.map((c) => c.interventions));
+  const asked = cs.filter((c) => typeof c.reviewRequestedAt === "number");
+  const answered = asked.filter((c) => typeof c.firstAnswerAt === "number");
+  const waits = asked
+    .filter((c) => c.firstAnswerAt === null && c.ended === null)
+    .map((c) => (cut - (c.reviewRequestedAt as number)) / HOUR);
   return {
-    rounds: collect((c) => c.rounds),
-    interventions: collect((c) => c.interventions),
-    answerHours: collect((c) =>
-      typeof c.reviewRequestedAt === "number" &&
-      typeof c.firstAnswerAt === "number"
-        ? (c.firstAnswerAt - c.reviewRequestedAt) / HOUR
-        : undefined,
-    ),
+    rounds: { median: median(rounds), collected: rounds.length },
+    interventions: {
+      total: interventions.reduce((n, x) => n + x, 0),
+      collected: interventions.length,
+    },
+    answer: {
+      median: median(
+        answered.map(
+          (c) =>
+            ((c.firstAnswerAt as number) - (c.reviewRequestedAt as number)) /
+            HOUR,
+        ),
+      ),
+      answered: answered.length,
+      asked: asked.length,
+      waiting: waits.length,
+      oldestWaitHours: waits.length === 0 ? null : Math.max(...waits),
+    },
   };
 }
 
@@ -191,26 +217,31 @@ function covers(
   return at >= to;
 }
 
-/** Windows of `windowDays` ending at the cut: the first `baselineWindows` are the baseline, the rest are judged. */
+/**
+ * Whole windows of `windowDays` ending at the cut, starting at the first whole
+ * window at or after the earliest observed instant: the first `baselineWindows`
+ * are the baseline, the rest are judged. A change that started before the
+ * first window is left out of the measures, and counted.
+ */
 export function tile(
   ev: Evidence,
   p: Protocol,
-): { baseline: Win[]; judged: Win[] } {
-  const origin = Math.min(
-    ...ev.observed.map((w) => w.from),
-    ...ev.changes.map((c) => c.started),
-    ev.cut - 1,
-  );
+): { baseline: Win[]; judged: Win[]; leftOut: number } {
   const width = p.windowDays * DAY;
-  const n = Math.max(1, Math.ceil((ev.cut - origin) / width));
+  const earliest = Math.min(...ev.observed.map((w) => w.from));
+  const n = Number.isFinite(earliest)
+    ? Math.max(0, Math.floor((ev.cut - earliest) / width))
+    : 0;
   const all = Array.from({ length: n }, (_, i): Win => {
     const from = ev.cut - (n - i) * width;
     const to = from + width;
     return { from, to, observed: covers(ev.observed, from, to) };
   });
+  const first = ev.cut - n * width;
   return {
     baseline: all.slice(0, p.baselineWindows),
     judged: all.slice(p.baselineWindows),
+    leftOut: ev.changes.filter((c) => c.started < first).length,
   };
 }
 

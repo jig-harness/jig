@@ -8,19 +8,25 @@
  */
 import type { Change, Decision, Evidence, Pending } from "./evidence.ts";
 import { analysePaths, type PathResult, statedReverts } from "./edits.ts";
-import { MEASURES, startedIn, tile } from "./measures.ts";
+import { MEASURES, type Phase, phase, startedIn, tile } from "./measures.ts";
 import type { Protocol } from "./protocol.ts";
 import { type Ctx, judgeMeasure, type Track } from "./tracks.ts";
 
 export const LINE = "(line)";
 
 export interface Component {
+  /** The scope (or scopes, for a path) the component belongs to. */
+  scope: string;
   label: string;
   status: "warning" | "recovered";
   /** The latest window's state: what the signal says now. */
   latest: string;
   /** What would clear it. */
   clears: string;
+  /** How many times it warned again after recovering. */
+  returns: number;
+  /** Each window, and whether it could be judged. */
+  windows: { from: number; judged: boolean }[];
 }
 export interface RepairClaim {
   change: string;
@@ -45,6 +51,10 @@ export interface Finding {
   firstSeen: number;
   lastSeen: number;
   raisedAt: number;
+  /** How many times it warned again after recovering. */
+  returns: number;
+  /** No narrower scope warned alone: only the line without the scopes that warned shows it. */
+  lineWide: boolean;
   components: Component[];
   /** The latest windows cannot say whether the cause persists. */
   signalMissing: boolean;
@@ -63,6 +73,8 @@ export interface Analysis {
 
 const rework = (t: Track) => t.kind === "rework";
 const warned = (t: Track) => t.status !== "none";
+/** The states of a window that could be judged; the others say nothing yet. */
+const JUDGED = new Set(["worse", "clear", "steady", "undecided"]);
 const MISSING = new Set([
   "unavailable",
   "sparse",
@@ -80,14 +92,29 @@ function clearsTrack(p: Protocol): string {
   return `${p.recoverWindows} consecutive windows, each fully observed, with coverage of at least ${Math.round(p.coverageFloor * 100)}% and ${p.minSample} or more changes, whose upper bound is within ${Math.round(p.recoveryMargin * 100)} points of the baseline`;
 }
 
-/** The conflict cause behind at least half of the conflicts in the worse windows, if one is. */
+const CONFLICT_PHASE: Record<string, Phase> = {
+  conflict: "working",
+  "conflict-waiting": "waiting",
+};
+
+/**
+ * The conflict cause behind at least half of the conflicts in the worse windows
+ * of a conflict measure that warned, counting the conflicts of its own phase.
+ */
 function causeOf(cs: Change[], tracks: Track[], ctx: Ctx): string | null {
-  const windows = new Set(tracks.filter(warned).flatMap((t) => t.worse));
-  const conflicts = [...windows]
-    .flatMap((i) =>
-      startedIn(cs, ctx.judged[i] as Ctx["judged"][number], ctx.cut),
-    )
-    .flatMap((c) => c.conflicts ?? []);
+  const conflicts = tracks
+    .filter((t) => warned(t) && Object.hasOwn(CONFLICT_PHASE, t.measure))
+    .flatMap((t) =>
+      t.worse
+        .flatMap((i) =>
+          startedIn(cs, ctx.judged[i] as Ctx["judged"][number], ctx.cut),
+        )
+        .flatMap((c) =>
+          (c.conflicts ?? []).filter(
+            (k) => phase(c, k.at) === CONFLICT_PHASE[t.measure],
+          ),
+        ),
+    );
   const counts = new Map<string, number>();
   for (const k of conflicts)
     if (k.cause) counts.set(k.cause, (counts.get(k.cause) ?? 0) + 1);
@@ -102,6 +129,8 @@ interface Group {
   origin: string;
   scopes: Set<string>;
   line: boolean;
+  /** Some part came from one scope or one path, not only from the line. */
+  narrow: boolean;
   parts: {
     status: Component["status"];
     first: number;
@@ -134,10 +163,12 @@ function groupsOf(
       origin,
       scopes: new Set<string>(),
       line: false,
+      narrow: false,
       parts: [],
     };
     for (const s of scopeNames) g.scopes.add(s);
     g.line ||= isLine;
+    g.narrow ||= !isLine;
     g.parts.push(part);
     groups.set(id, g);
   };
@@ -152,7 +183,10 @@ function groupsOf(
     if (live.length === 0) return;
     const opposed = paths
       .filter(
-        (x) => x.status !== "none" && x.scopes.some((s) => names.includes(s)),
+        (x) =>
+          live.some(rework) &&
+          x.status !== "none" &&
+          x.scopes.some((s) => names.includes(s)),
       )
       .sort(
         (a, b) =>
@@ -173,10 +207,16 @@ function groupsOf(
         last: t.lastWorse as number,
         raisedAt: t.raisedAt as number,
         component: {
+          scope: name,
           label: t.label,
           status: t.status === "warning" ? "warning" : "recovered",
           latest: t.latest,
           clears: clearsTrack(p),
+          returns: t.returns,
+          windows: t.windows.map((w) => ({
+            from: w.from,
+            judged: JUDGED.has(w.state),
+          })),
         },
       });
   };
@@ -203,10 +243,16 @@ function groupsOf(
       last: x.lastSeen as number,
       raisedAt: x.raisedAt as number,
       component: {
+        scope: x.scopes.join(", "),
         label: `opposing edits at ${x.path}`,
         status: x.status === "warning" ? "warning" : "recovered",
         latest: x.latest,
         clears: `${p.recoverWindows} consecutive observed windows in which the path is edited, every change has its edits collected and no undo occurs`,
+        returns: x.returns,
+        windows: x.signals.map((w) => ({
+          from: w.from,
+          judged: w.signal === "undo" || w.signal === "clear",
+        })),
       },
     });
   return [...groups.values()];
@@ -228,6 +274,8 @@ function finding(g: Group, ev: Evidence, p: Protocol): Finding {
     firstSeen: Math.min(...g.parts.map((x) => x.first)),
     lastSeen: Math.max(...g.parts.map((x) => x.last)),
     raisedAt: Math.min(...g.parts.map((x) => x.raisedAt)),
+    returns: Math.max(...components.map((c) => c.returns)),
+    lineWide: !g.narrow,
     components,
     signalMissing:
       warning &&
@@ -246,8 +294,8 @@ export function analyse(
   excluded: ReadonlySet<string>,
 ): Analysis {
   const changes = ev.changes.filter((c) => !excluded.has(c.id));
-  const { baseline, judged } = tile(ev, p);
-  const ctx: Ctx = { p, cut: ev.cut, baseline, judged };
+  const { baseline, judged, leftOut } = tile(ev, p);
+  const ctx: Ctx = { p, cut: ev.cut, baseline, judged, leftOut };
   const names = [...new Set(changes.map((c) => c.scope))].sort();
   const scopes = Object.fromEntries(
     names.map((n) => [
@@ -287,17 +335,33 @@ export interface Replay {
   matched: string[];
   /** Claims that matched no finding raised before the change started; counted as ordinary work. */
   unmatched: { change: string; claims: string; why: string }[];
+  /** Claims matched in the first pass whose finding is gone in the final one: still left out of the measures. */
+  orphaned: { change: string; claims: string }[];
   statedReverts: ReturnType<typeof statedReverts>;
   unmatchedActs: Decision[];
+}
+
+/** The windows after a merge: how many started, and how many could be judged, by the least-served component. */
+function sinceMerge(
+  f: Finding,
+  ended: number,
+): { started: number; judged: number } {
+  const after = f.components.map((c) =>
+    c.windows.filter((w) => w.from >= ended),
+  );
+  return {
+    started: Math.min(...after.map((w) => w.length)),
+    judged: Math.min(...after.map((w) => w.filter((x) => x.judged).length)),
+  };
 }
 
 function recheck(c: Change, f: Finding, ctx: Ctx): string {
   if (c.outcome !== "merged" || c.ended === null)
     return `not merged (${c.outcome})`;
-  const after = ctx.judged.filter((w) => w.from >= (c.ended as number)).length;
   const need = ctx.p.recoverWindows;
-  if (after < need)
-    return `pending: ${after} of ${need} windows have started since the merge`;
+  const { started, judged } = sinceMerge(f, c.ended);
+  if (judged < need)
+    return `pending: ${judged} of ${need} windows since the merge could be judged (${started} started${started > judged ? "; the others were unavailable, sparse or had no edits collected" : ""})`;
   return f.state === "recovered"
     ? "rechecked: the finding has recovered"
     : "rechecked: the finding still warns";
@@ -324,13 +388,9 @@ export function replay(ev: Evidence, p: Protocol): Replay {
         : "no such finding was raised",
     }));
   const known = new Set(analysis.findings.map((f) => f.id));
-  for (const c of matched)
-    if (!known.has(c.repairs as string))
-      unmatched.push({
-        change: c.id,
-        claims: c.repairs as string,
-        why: "the finding is gone once the repair is left out",
-      });
+  const orphaned = matched
+    .filter((c) => !known.has(c.repairs as string))
+    .map((c) => ({ change: c.id, claims: c.repairs as string }));
   for (const f of analysis.findings) {
     f.repairs = matched
       .filter((c) => c.repairs === f.id)
@@ -355,6 +415,7 @@ export function replay(ev: Evidence, p: Protocol): Replay {
     analysis,
     matched: matched.map((c) => c.id),
     unmatched,
+    orphaned,
     statedReverts: statedReverts(ev.changes),
     unmatchedActs: ev.decisions.filter((d) => !known.has(d.finding)),
   };

@@ -93,7 +93,7 @@ export const edit =
       { path, at: isoFromMs(s + HOUR), removed, added },
     ];
   };
-const only =
+export const only =
   (index: number, tweak: Tweak): Tweak =>
   (c, s, j) => {
     if (j === index) tweak(c, s, j);

@@ -173,10 +173,9 @@ older version.
 
 ## A cause that returns
 
-A repair can fail quietly: the same cause comes back in a later window,
-under another name or at another path. The learning loop treats a cause that
-returns as a finding it has not closed, and keeps the judgement away from the
-agents that produced the work:
+A repair can fail quietly: the same cause comes back in a later window. The
+learning loop treats a cause that returns as a finding it has not closed, and
+keeps the judgement away from the agents that produced the work:
 
 - **Independent check.** Someone other than the author of the changes the
   finding is about, and other than the author of the repair, checks the
@@ -188,11 +187,14 @@ agents that produced the work:
   [Session reflection](#the-two-companion-cycles)).
 - **The same comparison rechecks it.** After the repair merges, the
   comparison that raised the finding runs again over windows that start after
-  the merge. The finding recovers only on the clear windows its rule asks
-  for; an unavailable signal is not recovery.
-- **A return reopens the finding.** If the cause shows again, the finding
-  reopens under the same identity rather than starting a second one, so the
-  count of returns stays attached to the cause.
+  the merge. It concludes only from windows that could be judged, and the
+  finding recovers only on the clear windows its rule asks for; an unavailable
+  signal is not recovery.
+- **A return reopens the finding.** If the same origin shows again, the
+  finding reopens under its own identity and its count of returns grows, so
+  the count stays attached to the cause. If the cause shows under a different
+  origin (another path, say), the comparison names a new finding, and the
+  reviewer links it to the earlier one instead of counting it as unrelated.
 
 [M11 § Rework across runs](../M11-process-observability/README.md#rework-across-runs-a-worked-example)
 works one such comparison through, and an experimental replay

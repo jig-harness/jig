@@ -324,7 +324,9 @@ when the change persists:
    share with two bounds: open and unknown work counted as not over, then as
    over. Report coverage, the share of changes whose measure is known, beside
    it. A field that is **missing** was not collected; `null`, an empty list or
-   0 was collected and did not happen. The two are never the same.
+   0 was collected and did not happen. The two are never the same. Medians
+   hide what is missing, so print a count where you can: interventions in
+   total, and for first answers the number still waiting and the oldest wait.
 4. **Compare like with like.** A window may hold more of a kind of work that
    always conflicts more (a different [workload
    mix](../../GLOSSARY.md#workload-mix)). Weight each workload's share by the
@@ -332,7 +334,7 @@ when the change persists:
    like-for-like change: the difference is mix, and only the like-for-like
    change may warn.
 5. **Warn only on a persistent change.** A window is *worse* when even its
-   low bound is a set margin above the baseline's high bound, and *clear*
+   low bound sits a set margin above the baseline's high bound, and *clear*
    when its high bound is within a smaller margin. Two worse windows in a row
    warn; two clear ones in a row recover. One bad window is a spike and warns
    nobody.
@@ -341,31 +343,31 @@ when the change persists:
    *unavailable*. It neither warns nor recovers: a warning stands until clear
    windows are seen, and the report says that the signal is missing. Say, with
    each warning, what evidence would clear it.
-7. **Tell rework from backlog.** Conflicts, late rounds and interventions
-   mean work is redone after a pickup. A conflict that arrives while the
-   change waits for a person's first answer, and a slow first answer, mean
-   work waits for a person. Those are a backlog: more pickups would add to
-   it. Name which it is.
-8. **Judge the smallest scope, then the line.** Judge each area alone. Judge
-   the rest of the line without the areas that warned, and report a line-wide
-   problem only if that still warns.
-9. **One finding per origin, with one owner.** Group repeated evidence by its
-   origin: first a path that changes keep undoing, then one recorded conflict
-   cause behind at least half of the conflicts, else the area itself. Two
-   areas with the same origin are one finding. The origin is a lead to check,
-   not a proven cause. The finding goes to the area's owner, or to the
-   decision owner when it spans areas.
-10. **Do not count a repair as the problem.** A change that says it repairs a
-    finding the replay had already raised is left out of the measures, so the
-    fix never reads as fresh rework. It is listed on the finding and the same
-    comparison rechecks it once the clear windows have started after its
-    merge. A claim that matches no finding is ordinary work.
-11. **Opposing edits are lines, not files.** Two changes touching one file is
-    overlap. Change B undoes change A only when, at the same path and later,
-    it removes lines A added and puts back lines A removed, reversing at least
-    a declared share of A's lines. Keep apart a revert someone states, a
-    person correcting their own change, and an undo between different owners:
-    only the last warns, at a declared number of undos.
+7. **One finding per origin, with one owner.** Tell rework from backlog:
+   conflicts, late rounds and interventions mean work is redone after a
+   pickup; a conflict while the change waits for a person's first answer, or a
+   slow first answer, mean work waits for a person, and more pickups would
+   add to it. Judge each area alone, then the rest of the line without the
+   areas that warned, and report a line-wide problem only if that still
+   warns. Group repeated evidence by its origin: a path that changes keep
+   undoing, then one recorded conflict cause behind at least half of the
+   conflicts, else the area itself. Areas with the same origin are one
+   finding, which goes to the area's owner, or to the decision owner when it
+   spans areas. The origin is a lead to check, not a proven cause. A finding
+   that recovers and warns again keeps its identity, and the report counts its
+   returns.
+8. **Do not count a repair as the problem.** A change that says it repairs a
+   finding the replay had already raised is left out of the measures, so the
+   fix never reads as fresh rework. It is listed on the finding and the same
+   comparison rechecks it, concluding only from windows after its merge that
+   could be judged. A claim that matches no finding is ordinary work.
+9. **Opposing edits are lines, not files.** Two changes touching one file is
+   overlap. Change B undoes change A only when, at the same path and later,
+   it removes the lines A added and puts back the lines A removed, each by at
+   least a declared share. Replacing A's lines with other lines is no undo,
+   and a change counts at most one undo. Keep apart a revert someone states,
+   a person correcting their own change, and an undo between different
+   owners: only the last warns, at a declared number of undos.
 
 The report changes nothing. It may show what a scoped pause of new pickups
 would affect (drives, conflict repair, merges, follow-ups and the linked repair
@@ -379,7 +381,7 @@ ten changes, and in the scenarios about conflicts, 2 of the 20 conflicted
 
 | Scenario | What was built | What the replay reports |
 | --- | --- | --- |
-| Opposing edits | One path is changed, undone by another owner, and changed back, in two windows | Two undos between owners: a warning at that path. The path is then untouched, so the signal is missing and the warning stands |
+| Opposing edits | One path is changed, then changed back by another owner, then changed again, over two windows | Two undos between owners: a warning at that path. The path is then untouched, so the signal is missing and the warning stands |
 | Stated revert | Two reverts that say so, by a different owner each time | Two undos, both stated reverts: no finding |
 | Overlap only | Four changes each add different lines to one file | Six pairs overlap, none undoes another: no finding |
 | Spike | 5 of 10 changes conflict in one window, then 1 of 10 | One worse window (+40 points), then clear: no finding |
@@ -389,7 +391,7 @@ ten changes, and in the scenarios about conflicts, 2 of the 20 conflicted
 | Unavailable | Two such windows, then two whose conflicts were never collected | Coverage 0% in both: unavailable, not clear; the warning stands and the signal is missing |
 | Mix shift | Docs work falls from 14 of 20 changes to 3 of 10; feature work conflicts in 2 of 6, then 3 of 7 | Change +20 points as measured, +3 like for like: no finding |
 | Backlog | First answers take 40 hours and 5 of 10 changes conflict while waiting | 10 of 10 slow answers against 0 of 20, and 5 of 10 waiting conflicts: a backlog finding; rework measures stay clear |
-| Repair | A warning, a repair change that names it, a stop and pending work | The repair is left out and listed (0 of 2 clear windows started since its merge); a new pickup would wait, the linked repair, drives, conflict repair, merges and follow-ups continue |
+| Repair | A warning, a repair change that names it, a stop and pending work | The repair is left out and listed, its recheck pending (0 of 2 windows since its merge could be judged); a new pickup would wait, the linked repair, drives, conflict repair, merges and follow-ups continue |
 
 An experimental, read-only replay
 ([tools/recurring-rework/](../../tools/recurring-rework/README.md)) runs the

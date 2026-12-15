@@ -3,7 +3,7 @@ import { expect } from "bun:test";
 import { type Evidence, parseEvidence } from "./evidence.ts";
 import { type Replay, replay } from "./findings.ts";
 import { DEFAULT_PROTOCOL, type Protocol } from "./protocol.ts";
-import { type Line, SCENARIOS } from "./scenarios.ts";
+import { both, edit, type Line, only, PATH, SCENARIOS } from "./scenarios.ts";
 import type { Track } from "./tracks.ts";
 
 /** A built scenario's line. */
@@ -44,3 +44,22 @@ export function track(r: Replay, scope: string, measure: string): Track {
 }
 
 export const states = (t: Track): string[] => t.windows.map((w) => w.state);
+
+/** A week where change 0 (alice) swaps `old` lines for `now` at PATH and change 3 (bob) swaps them back: one undo between owners. */
+export function undoneWeek(
+  line: Line,
+  week: number,
+  old: string[],
+  now: string[],
+): void {
+  line.fill(
+    week,
+    10,
+    both(only(0, edit(PATH, old, now)), only(3, edit(PATH, now, old))),
+  );
+}
+
+/** A week where change 0 only adds lines at PATH: the path is edited, nothing is undone. */
+export function touchWeek(line: Line, week: number, lines: string[]): void {
+  line.fill(week, 10, only(0, edit(PATH, [], lines)));
+}

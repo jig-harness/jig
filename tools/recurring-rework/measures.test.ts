@@ -10,7 +10,7 @@ import {
   coverage,
   HOUR,
   MEASURES,
-  medians,
+  summarise,
   tally,
 } from "./measures.ts";
 import { DEFAULT_PROTOCOL as P } from "./protocol.ts";
@@ -127,9 +127,33 @@ describe("a missing field is unknown; null, [] and 0 happened not at all", () =>
     );
   });
 
-  it("takes the median of what was collected only", () => {
-    const m = medians([change({ rounds: 1 }), change({ rounds: 5 }), change()]);
-    expect(m.rounds).toBe(3);
-    expect(m.interventions).toBeNull();
+  it("summarises what was collected only, with its denominators", () => {
+    const m = summarise(
+      [change({ rounds: 1 }), change({ rounds: 5 }), change()],
+      CUT,
+    );
+    expect(m.rounds).toEqual({ median: 3, collected: 2 });
+    expect(m.interventions).toEqual({ total: 0, collected: 0 });
+  });
+
+  it("totals interventions and keeps open waits beside the answered median", () => {
+    const asked = { reviewRequestedAt: CUT - 100 * HOUR };
+    const m = summarise(
+      [
+        change({ interventions: 2, ...asked, firstAnswerAt: CUT - 98 * HOUR }),
+        change({ interventions: 0, ...asked, firstAnswerAt: CUT - 90 * HOUR }),
+        change({ ...asked, firstAnswerAt: null, ended: null, outcome: "open" }),
+        change({ reviewRequestedAt: null }),
+      ],
+      CUT,
+    );
+    expect(m.interventions).toEqual({ total: 2, collected: 2 });
+    expect(m.answer).toEqual({
+      median: 6,
+      answered: 2,
+      asked: 3,
+      waiting: 1,
+      oldestWaitHours: 100,
+    });
   });
 });

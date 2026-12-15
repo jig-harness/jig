@@ -8,7 +8,15 @@ import type { Change } from "./evidence.ts";
 import { DAY } from "./measures.ts";
 import { DEFAULT_PROTOCOL as P } from "./protocol.ts";
 import { both, edit, Line, PATH } from "./scenarios.ts";
-import { build, ids, parsed, run, runRaw } from "./test-helpers.ts";
+import {
+  build,
+  ids,
+  parsed,
+  run,
+  runRaw,
+  touchWeek,
+  undoneWeek,
+} from "./test-helpers.ts";
 
 const T0 = Date.parse("2026-03-02T00:00:00Z");
 
@@ -160,5 +168,122 @@ describe("a path's warning", () => {
     const r = runRaw(line.evidence());
     expect(r.analysis.paths[0]?.status).toBe("warning");
     expect(r.analysis.paths[0]?.latest).toBe("unknown");
+  });
+});
+
+const lines = (prefix: string, n: number) =>
+  Array.from({ length: n }, (_, i) => `${prefix}${i}`);
+
+describe("what counts as an undo", () => {
+  it("is not an undo when B rewrites A's lines into other lines", () => {
+    const a = touch("a", "alice", 1, lines("r", 4), lines("a", 4));
+    const rewrite = touch("b", "bob", 2, lines("a", 4), lines("n", 4));
+    const [path] = paths([a, rewrite]);
+    expect(path?.undos).toEqual([]);
+    expect(path?.overlap).toBe(1);
+  });
+
+  it("needs the declared share on each side A has", () => {
+    const a = touch("a", "alice", 1, lines("r", 5), lines("a", 5));
+    const reverse = (n: number) =>
+      touch("b", "bob", 2, lines("a", n), lines("r", n));
+    expect(paths([a, reverse(2)])[0]?.undos).toEqual([]);
+    expect(paths([a, reverse(3)])[0]?.undos).toHaveLength(1);
+    // One side fully reversed, the other not at all.
+    const added = touch("b", "bob", 2, lines("a", 5), []);
+    expect(paths([a, added])[0]?.undos).toEqual([]);
+  });
+
+  it("lets the one side decide when A only added or only removed", () => {
+    const added = touch("a", "alice", 1, [], lines("a", 2));
+    expect(
+      paths([added, touch("b", "bob", 2, lines("a", 2), [])])[0]?.undos,
+    ).toHaveLength(1);
+    const removed = touch("c", "alice", 1, lines("r", 2), []);
+    expect(
+      paths([removed, touch("d", "bob", 2, [], lines("r", 2))])[0]?.undos,
+    ).toHaveLength(1);
+  });
+});
+
+describe("one undo per undoing change", () => {
+  it("counts a chain once per link, though D also matches A", () => {
+    const swap = (id: string, owner: string, day: number, odd: boolean) =>
+      touch(id, owner, day, odd ? ["y"] : ["x"], odd ? ["x"] : ["y"]);
+    const [path] = paths([
+      swap("a", "alice", 1, false),
+      swap("b", "bob", 2, true),
+      swap("c", "alice", 3, false),
+      swap("d", "bob", 4, true),
+    ]);
+    expect(path?.undos.map((u) => `${u.b}>${u.a}`)).toEqual([
+      "b>a",
+      "c>b",
+      "d>c",
+    ]);
+  });
+
+  it("counts a change that undoes two earlier changes once, the latest", () => {
+    const [path] = paths([
+      touch("a1", "alice", 1, [], ["x1"]),
+      touch("a2", "carol", 2, [], ["x2"]),
+      touch("b", "bob", 3, ["x1", "x2"], []),
+    ]);
+    expect(path?.undos.map((u) => `${u.b}>${u.a}`)).toEqual(["b>a2"]);
+  });
+
+  it("prefers the change a revert names", () => {
+    const [path] = paths([
+      touch("a1", "alice", 1, [], ["x1"]),
+      touch("a2", "carol", 2, [], ["x2"]),
+      touch("b", "bob", 3, ["x1", "x2"], [], {
+        reverts: { change: "a1", reason: "wrong" },
+      }),
+    ]);
+    expect(path?.undos).toMatchObject([{ a: "a1", b: "b", kind: "revert" }]);
+  });
+});
+
+describe("undos far apart", () => {
+  /** Two opposed undos, weeks 2 and 8; optionally the path is edited without an undo in weeks 4 and 5. */
+  function months(between: boolean): Line {
+    const line = new Line(10);
+    for (let w = 0; w < 10; w++) {
+      if (w === 2) undoneWeek(line, w, ["x1"], ["a1"]);
+      else if (w === 8) undoneWeek(line, w, ["y1"], ["b1"]);
+      else if (between && (w === 4 || w === 5)) touchWeek(line, w, [`t${w}`]);
+      else line.fill(w, 10);
+    }
+    return line;
+  }
+
+  it("do not warn once clear windows came between them", () => {
+    const r = run(months(true));
+    expect(r.analysis.paths[0]?.undos).toHaveLength(2);
+    expect(ids(r)).toEqual([]);
+  });
+
+  it("warn when windows in which nobody touched the path came between them", () => {
+    expect(ids(run(months(false)))).toEqual(["rework:path:src/router.ts"]);
+  });
+});
+
+describe("a path that returns", () => {
+  it("counts the return after a recovery", () => {
+    const line = new Line(12);
+    for (let w = 0; w < 12; w++) {
+      if (w === 2) undoneWeek(line, w, ["x1"], ["a1"]);
+      else if (w === 3) undoneWeek(line, w, ["y1"], ["b1"]);
+      else if (w === 4 || w === 5) touchWeek(line, w, [`t${w}`]);
+      else if (w === 8) undoneWeek(line, w, ["z1"], ["c1"]);
+      else if (w === 9) undoneWeek(line, w, ["u1"], ["d1"]);
+      else line.fill(w, 10);
+    }
+    const r = run(line);
+    expect(r.analysis.paths[0]).toMatchObject({
+      status: "warning",
+      returns: 1,
+    });
+    expect(r.analysis.findings[0]?.returns).toBe(1);
   });
 });

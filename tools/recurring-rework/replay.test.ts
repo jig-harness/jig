@@ -55,7 +55,7 @@ const EXPECTED: Record<string, { findings: string[]; says: string }> = {
   },
   repair: {
     findings: ["rework:cause:shared-counter"],
-    says: "pending: 0 of 2 windows have started since the merge",
+    says: "pending: 0 of 2 windows since the merge could be judged (0 started)",
   },
 };
 
@@ -85,6 +85,27 @@ describe("scenarios", () => {
   it("leaves an unavailable warning standing, which is not a recovery", () => {
     const f = run(build("unavailable")).analysis.findings[0];
     expect(f).toMatchObject({ state: "warning", signalMissing: true });
+  });
+});
+
+describe("the report's figures", () => {
+  it("labels the answer median, totals interventions and shows what still waits", () => {
+    const line = build("sustained");
+    line.fill(5, 1, (c) => {
+      c.id = "open-wait";
+      c.ended = null;
+      c.outcome = "open";
+      c.first_answer_at = null;
+    });
+    const text = report(parsed(line), DEFAULT_PROTOCOL, run(line), {
+      kind: "demonstration",
+      label: "x",
+    });
+    expect(text).toContain("interventions: 0 in total over 11 collected");
+    expect(text).toContain(
+      "median 2 h over 10 answered of 11 asked (answered only, so it hides the longest waits)",
+    );
+    expect(text).toContain("1 still waiting, oldest open wait 163.6 h");
   });
 });
 

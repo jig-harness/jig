@@ -49,14 +49,14 @@ SHA-256 digest of them, so a threshold edited after a result shows.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| window length, baseline windows | 7 days, 2 (pooled) | Windows end at the cut; the first two are the baseline |
+| window length, baseline windows | 7 days, 2 (pooled) | Whole windows end at the cut and start at the first whole window at or after the earliest observed instant; the first two are the baseline. A change that started before that is left out of the measures, and the report counts it |
 | minimum sample, per workload | 8, 3 | Fewer changes make a window `sparse`, or a workload too thin to compare |
 | coverage floor | 80% | Share of a window's changes whose measure was collected |
 | comparable share of the baseline mix | 50% | Less than this makes a window `incomparable` |
 | worse margin, recovery margin | 20, 10 points | Where the change from the baseline counts as worse, or as clear |
 | windows to warn, to recover | 2, 2 | Consecutive windows |
 | limits | over 3 rounds, 1 or more interventions, 24 h to a first answer | What makes a change count toward a measure |
-| opposing edits | 50% of lines, 2 undos | An undo reverses at least that share; a path warns at that many undos between owners |
+| opposing edits | 50% of lines, 2 undos | An undo reverses at least that share of each side the undone change has (of its added lines, those removed; of its removed lines, those put back); a path warns at that many undos between owners |
 
 Five measures, each the share of changes that crossed a limit: conflict
 while being worked, late review rounds and unplanned interventions
@@ -65,6 +65,17 @@ while being worked, late review rounds and unplanned interventions
 bounds, counting it as not over, then as over. Each window is compared
 like for like, with each workload's share weighted by the baseline's mix, so
 a shift in the work is reported as mix, never as deterioration.
+
+**Opposing edits** are lines, not files. Change B undoes change A when, at the
+same path and later, B removes A's added lines and puts back A's removed
+lines, each side by the declared share; where A only added (or only removed),
+the one side decides. A rewrite that replaces A's lines with other lines is no
+undo, and neither is sharing a file, which is only overlap. A change counts at
+most one undo per path: the change it names in `reverts` if it undoes that
+one, else the latest one it undoes. Undos kept apart by what they are (a
+stated revert, a person correcting their own change, and an undo between
+different owners) warn only when between owners; undos far apart do not add
+up, since clear windows in a row forget them.
 
 A **missing** field was not collected and is unknown; `null`, `[]` or `0`
 was collected and has not happened. Missing data never warns and never
@@ -97,6 +108,17 @@ each field can come from today, and what is missing.
 | `repairs` | Nothing: a person writes the finding id this change repairs, in the pull request, for a collector to read |
 | `decisions` | `jig send` records and drive mailbox directives; each names a finding id the replay itself derives, so a person writes it down |
 | `pending` | `jig dispatch line --json` |
+
+## What it cannot see
+
+- **A renamed file is a new path.** An undo across a rename is not seen, and
+  neither is the overlap.
+- **A finding's id can change.** It derives from its kind and its origin, so
+  if later evidence gives the same problem a different origin (a recorded
+  cause where there was none, or an opposed path), it appears under a new id,
+  and a repair claim or a person's stop that named the old id no longer
+  matches. The report lists a stop or a repair claim it cannot match.
+- **It judges with what is known at the cut**, not as the windows looked live.
 
 ## Stopping and resuming by hand
 

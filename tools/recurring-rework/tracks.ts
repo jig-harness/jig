@@ -19,8 +19,8 @@ import {
   type Interval,
   type Kind,
   type Measure,
-  medians,
-  type Medians,
+  summarise,
+  type Summary,
   startedIn,
   type Tally,
   tally,
@@ -42,6 +42,8 @@ export interface Ctx {
   cut: number;
   baseline: Win[];
   judged: Win[];
+  /** Changes that started before the first whole window, left out of the measures. */
+  leftOut: number;
 }
 export interface WinResult {
   from: number;
@@ -57,7 +59,7 @@ export interface WinResult {
   like?: Interval;
   /** The share of the baseline's mix the window can be compared on. */
   comparable?: number;
-  medians: Medians;
+  summary: Summary;
 }
 export interface Track {
   measure: string;
@@ -68,13 +70,15 @@ export interface Track {
     bounds: Interval;
     coverage: number;
     why: string | null;
-    medians: Medians;
+    summary: Summary;
   };
   windows: WinResult[];
   status: "none" | "warning" | "recovered";
   first?: number;
   lastWorse?: number;
   raisedAt?: number;
+  /** How many times it warned again after recovering. */
+  returns: number;
   /** Indexes of the judged windows that were worse. */
   worse: number[];
   latest: State | "none";
@@ -160,7 +164,7 @@ function judgeWindow(
     bounds: bounds(t),
     coverage: coverage(t),
     state: "unavailable",
-    medians: medians(win),
+    summary: summarise(win, cut),
   };
   const why = unavailableWhy(w, t, baseWhy, p);
   if (why !== null) return { ...result, why };
@@ -181,7 +185,7 @@ interface Run {
 }
 type Followed = Pick<
   Track,
-  "status" | "first" | "lastWorse" | "raisedAt" | "worse" | "latest"
+  "status" | "first" | "lastWorse" | "raisedAt" | "returns" | "worse" | "latest"
 >;
 
 /** Streaks: worse and clear each end the other, steady ends both, the rest leave both. */
@@ -199,24 +203,30 @@ function count(run: Run, w: WinResult): void {
   }
 }
 
+/** The streak has reached the warning count: raise the warning, or raise it again after a recovery. */
+function raise(run: Run, out: Followed, w: WinResult): void {
+  run.warning = true;
+  if (out.first !== undefined) out.returns += 1;
+  out.first ??= run.from;
+  out.raisedAt ??= w.to;
+  out.lastWorse = w.from;
+}
+
 /** One window: update the streaks, then warn or recover. */
 function advance(run: Run, out: Followed, w: WinResult, p: Protocol): void {
   count(run, w);
-  if (run.warning && w.state === "worse") out.lastWorse = w.from;
-  else if (run.warning && run.clear >= p.recoverWindows)
+  if (!run.warning) {
+    if (run.worse >= p.warnWindows) raise(run, out, w);
+  } else if (w.state === "worse") out.lastWorse = w.from;
+  else if (run.clear >= p.recoverWindows)
     Object.assign(run, { warning: false, worse: 0, clear: 0 });
-  else if (!run.warning && run.worse >= p.warnWindows) {
-    run.warning = true;
-    out.first ??= run.from;
-    out.raisedAt ??= w.to;
-    out.lastWorse = w.from;
-  }
 }
 
 /** Apply the streak rules to the states, oldest first. */
 function follow(windows: WinResult[], p: Protocol): Followed {
   const out: Followed = {
     status: "none",
+    returns: 0,
     worse: windows.flatMap((w, i) => (w.state === "worse" ? [i] : [])),
     latest: windows.at(-1)?.state ?? "none",
   };
@@ -234,7 +244,7 @@ export function judgeMeasure(cs: Change[], m: Measure, ctx: Ctx): Track {
   const why =
     ctx.baseline.length < p.baselineWindows ||
     ctx.baseline.some((w) => !w.observed)
-      ? "the baseline was not fully observed"
+      ? "the evidence holds fewer whole windows than the baseline needs, or the baseline was not fully observed"
       : bt.den < p.minSample
         ? `the baseline holds ${bt.den} changes, under the minimum ${p.minSample}`
         : coverage(bt) < p.coverageFloor
@@ -252,7 +262,7 @@ export function judgeMeasure(cs: Change[], m: Measure, ctx: Ctx): Track {
       bounds: bounds(bt),
       coverage: coverage(bt),
       why,
-      medians: medians(base),
+      summary: summarise(base, cut),
     },
     windows,
     ...follow(windows, p),

@@ -5,7 +5,7 @@
 import type { Evidence } from "./evidence.ts";
 import type { Finding, Replay } from "./findings.ts";
 import { digest, type Protocol } from "./protocol.ts";
-import type { Interval, Medians } from "./measures.ts";
+import type { Interval, Summary } from "./measures.ts";
 import { isoFromMs } from "../../plugin/shared/time.ts";
 import type { Track, WinResult } from "./tracks.ts";
 
@@ -22,8 +22,12 @@ const span = (i: Interval, f: (x: number) => string) =>
   f(i.low) === f(i.high) ? f(i.low) : `${f(i.low)} to ${f(i.high)}`;
 const num = (x: number | null) =>
   x === null ? "-" : String(Math.round(x * 10) / 10);
-const meds = (m: Medians) =>
-  `medians: rounds ${num(m.rounds)}, interventions ${num(m.interventions)}, answer ${num(m.answerHours)} h`;
+function summaryText(m: Summary): string {
+  const a = m.answer;
+  const wait =
+    a.waiting > 0 ? `, oldest open wait ${num(a.oldestWaitHours)} h` : "";
+  return `rounds: median ${num(m.rounds.median)} over ${m.rounds.collected} collected; interventions: ${m.interventions.total} in total over ${m.interventions.collected} collected; first answer: median ${num(a.median)} h over ${a.answered} answered of ${a.asked} asked (answered only, so it hides the longest waits), ${a.waiting} still waiting${wait}`;
+}
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function protocolLine(p: Protocol): string[] {
@@ -49,7 +53,7 @@ function windowRow(w: WinResult, p: Protocol): string {
     w.raw && w.raw.low >= p.worseMargin && w.state !== "worse"
       ? " (a shift in the mix of work, not deterioration)"
       : "";
-  return `${head}${change}; ${meds(w.medians)}: ${w.state}${w.why ? ` (${w.why})` : ""}${mix}`;
+  return `${head}${change}; ${summaryText(w.summary)}: ${w.state}${w.why ? ` (${w.why})` : ""}${mix}`;
 }
 
 function trackLines(t: Track, p: Protocol): string[] {
@@ -61,19 +65,34 @@ function trackLines(t: Track, p: Protocol): string[] {
   return shown ? [head, ...t.windows.map((w) => windowRow(w, p))] : [head];
 }
 
+function clearLines(f: Finding): string[] {
+  const warning = f.components.filter((c) => c.status === "warning");
+  const texts = [...new Set(warning.map((c) => c.clears))];
+  if (warning.length === 1) return [`  What would clear it: ${texts[0]}.`];
+  if (texts.length === 1)
+    return [
+      `  What would clear it: all ${warning.length} warning components must clear, each by ${texts[0]}.`,
+    ];
+  return [
+    `  What would clear it: all ${warning.length} warning components must clear:`,
+    ...texts.map(
+      (t) =>
+        `    ${warning
+          .filter((c) => c.clears === t)
+          .map((c) => c.label)
+          .join("; ")}: ${t}`,
+    ),
+  ];
+}
+
 function signalLines(f: Finding): string[] {
-  const clears = f.components
-    .filter((c) => c.status === "warning")
-    .map((c) => c.clears);
   return [
     ...(f.signalMissing
       ? [
           "  The warning stands: the latest windows cannot say whether it persists. A missing signal is not recovery.",
         ]
       : []),
-    ...(f.state === "warning"
-      ? [`  What would clear it: ${clears.join("; or ")}.`]
-      : []),
+    ...(f.state === "warning" ? clearLines(f) : []),
   ];
 }
 
@@ -106,12 +125,105 @@ function findingLines(f: Finding): string[] {
   return [
     `${f.id}  ${f.state.toUpperCase()}  owner: ${f.owner}  scopes: ${f.scopes.join(", ")}`,
     `  first seen ${day(f.firstSeen)}, last seen ${day(f.lastSeen)}, raised ${day(f.raisedAt)}; origin ${f.origin} is a lead to check, not a proven cause`,
+    ...(f.lineWide
+      ? [
+          "  No narrower scope warned alone: each of these scopes was judged alone and none warned; only the line without the scopes that warned does.",
+        ]
+      : []),
+    ...(f.returns > 0
+      ? [`  It has returned ${plural(f.returns, "time")} after recovering.`]
+      : []),
     ...f.components.map(
-      (c) => `  ${c.label}: ${c.status}, latest window ${c.latest}`,
+      (c) => `  ${c.scope}: ${c.label}: ${c.status}, latest window ${c.latest}`,
     ),
     ...signalLines(f),
     ...actLines(f),
     ...pauseLines(f),
+  ];
+}
+
+function headerLines(
+  ev: Evidence,
+  p: Protocol,
+  r: Replay,
+  source: Source,
+): string[] {
+  const { ctx, findings } = r.analysis;
+  const all = [...ctx.baseline, ...ctx.judged];
+  return [
+    source.kind === "demonstration"
+      ? `Recurring rework replay: a demonstration on synthetic evidence (${source.label}), not an observation of any line.`
+      : `Recurring rework replay: an observation of ${source.label}.`,
+    `Coverage: ${all.filter((w) => w.observed).length} of ${all.length} whole windows fully observed, to ${day(ev.cut)}; ${plural(ev.changes.length, "change")}; baseline is the first ${plural(ctx.baseline.length, "window")}, ${plural(ctx.judged.length, "window")} judged.`,
+    ...(ctx.leftOut > 0
+      ? [
+          `${plural(ctx.leftOut, "change")} started before the first whole window and ${ctx.leftOut === 1 ? "is" : "are"} left out of the measures.`,
+        ]
+      : []),
+    "",
+    ...protocolLine(p),
+    "",
+    findings.length === 0
+      ? "No finding: nothing warned."
+      : `${plural(findings.length, "finding")}:`,
+    ...findings.flatMap((f) => ["", ...findingLines(f)]),
+  ];
+}
+
+/** Claims and acts the replay could not place on a finding. */
+function noteLines(r: Replay): string[] {
+  return [
+    ...r.unmatched.flatMap((x) => [
+      "",
+      `Repair claim ${x.change} names ${x.claims}: ${x.why}. It counts as ordinary work.`,
+    ]),
+    ...r.orphaned.flatMap((x) => [
+      "",
+      `Repair claim ${x.change} named ${x.claims}, which the replay raised while every claimed repair was set aside. With this repair left out that finding no longer appears, and the change stays left out of the measures.`,
+    ]),
+    ...r.unmatchedActs.flatMap((a) => [
+      "",
+      `${a.by}'s ${a.act} at ${minute(a.at)} names ${a.finding}, which this replay did not raise.`,
+    ]),
+  ];
+}
+
+function scopeLines(r: Replay, p: Protocol): string[] {
+  const { scopes, line } = r.analysis;
+  return [
+    "",
+    "Windows by scope (states, oldest first; detail where a measure warned):",
+    ...Object.entries(scopes).flatMap(([name, tracks]) => [
+      ` ${name}`,
+      ...tracks.flatMap((t) => trackLines(t, p)),
+    ]),
+    ...(line
+      ? [
+          " the line without the scopes that warned",
+          ...line.flatMap((t) => trackLines(t, p)),
+        ]
+      : []),
+  ];
+}
+
+function pathLines(r: Replay): string[] {
+  const { paths } = r.analysis;
+  const one = (x: Replay["analysis"]["paths"][number]) => {
+    const n = (k: string) => x.undos.filter((u) => u.kind === k).length;
+    return `  ${x.path}: ${plural(x.changes, "change")}; undos: ${n("opposed")} between owners, ${n("self")} by the same owner, ${n("revert")} stated reverts; overlap only: ${x.overlap}; ${x.status === "none" ? "no warning" : x.status}`;
+  };
+  return [
+    ...(paths.length > 0
+      ? [
+          "",
+          "Opposing edits (paths touched by two or more changes):",
+          ...paths.map(one),
+        ]
+      : []),
+    ...r.statedReverts.map(
+      (v) =>
+        `  stated revert: ${v.change} reverts ${v.reverts} (${v.reason}); not counted as opposing edits`,
+    ),
   ];
 }
 
@@ -121,56 +233,11 @@ export function report(
   r: Replay,
   source: Source,
 ): string {
-  const { ctx, scopes, line, paths, findings } = r.analysis;
-  const all = [...ctx.baseline, ...ctx.judged];
-  const out: string[] = [
-    source.kind === "demonstration"
-      ? `Recurring rework replay: a demonstration on synthetic evidence (${source.label}), not an observation of any line.`
-      : `Recurring rework replay: an observation of ${source.label}.`,
-    `Coverage: ${all.filter((w) => w.observed).length} of ${all.length} windows fully observed, to ${day(ev.cut)}; ${plural(ev.changes.length, "change")}; baseline is the first ${plural(ctx.baseline.length, "window")}, ${plural(ctx.judged.length, "window")} judged.`,
-    "",
-    ...protocolLine(p),
-    "",
-    findings.length === 0
-      ? "No finding: nothing warned."
-      : `${plural(findings.length, "finding")}:`,
-    ...findings.flatMap((f) => ["", ...findingLines(f)]),
-  ];
-  for (const x of r.unmatched)
-    out.push(
-      "",
-      `Repair claim ${x.change} names ${x.claims}: ${x.why}. It counts as ordinary work.`,
-    );
-  for (const a of r.unmatchedActs)
-    out.push(
-      "",
-      `${a.by}'s ${a.act} at ${minute(a.at)} names ${a.finding}, which this replay did not raise.`,
-    );
-  out.push(
-    "",
-    "Windows by scope (states, oldest first; detail where a measure warned):",
-  );
-  for (const [name, tracks] of Object.entries(scopes))
-    out.push(` ${name}`, ...tracks.flatMap((t) => trackLines(t, p)));
-  if (line)
-    out.push(
-      " the line without the scopes that warned",
-      ...line.flatMap((t) => trackLines(t, p)),
-    );
-  if (paths.length > 0) {
-    out.push("", "Opposing edits (paths touched by two or more changes):");
-    for (const x of paths) {
-      const n = (k: string) => x.undos.filter((u) => u.kind === k).length;
-      out.push(
-        `  ${x.path}: ${plural(x.changes, "change")}; undos: ${n("opposed")} between owners, ${n("self")} by the same owner, ${n("revert")} stated reverts; overlap only: ${x.overlap}; ${x.status === "none" ? "no warning" : x.status}`,
-      );
-    }
-  }
-  for (const v of r.statedReverts)
-    out.push(
-      `  stated revert: ${v.change} reverts ${v.reverts} (${v.reason}); not counted as opposing edits`,
-    );
-  out.push(
+  return [
+    ...headerLines(ev, p, r, source),
+    ...noteLines(r),
+    ...scopeLines(r, p),
+    ...pathLines(r),
     "",
     "What this cannot claim:",
     "  - The windows are judged with everything known at the cut, not as they looked live.",
@@ -181,6 +248,5 @@ export function report(
           "  - Synthetic evidence shows how the rules behave. It says nothing about any real line.",
         ]
       : []),
-  );
-  return out.join("\n");
+  ].join("\n");
 }

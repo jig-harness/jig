@@ -6,7 +6,16 @@ import { describe, expect, it } from "bun:test";
 import { isoFromMs } from "../../plugin/shared/time.ts";
 import { DEFAULT_PROTOCOL } from "./protocol.ts";
 import { hot, Line } from "./scenarios.ts";
-import { build, ids, run, runRaw, states, track } from "./test-helpers.ts";
+import {
+  build,
+  ids,
+  parsed,
+  run,
+  runRaw,
+  states,
+  track,
+} from "./test-helpers.ts";
+import { report } from "./report.ts";
 
 /** Rates in ten per window; `null` drops the conflicts' collection for the window. */
 function conflicting(rates: (number | null)[]): Line {
@@ -94,10 +103,12 @@ describe("streaks", () => {
     expect(conflict([5, 5, 1, 3, 1]).status).toBe("warning");
   });
 
-  it("warns again after a recovery", () => {
+  it("warns again after a recovery, and counts the return", () => {
     const t = conflict([5, 5, 1, 1, 5, 5]);
     expect(t.status).toBe("warning");
     expect(t.first).toBe(t.windows[0]?.from);
+    expect(t.returns).toBe(1);
+    expect(conflict([5, 5, 1, 1]).returns).toBe(0);
   });
 });
 
@@ -118,11 +129,41 @@ describe("availability", () => {
 
   it("withholds every window when the baseline was not fully observed", () => {
     const line = conflicting([5, 5, 5]);
-    line.observedFrom += 3 * 24 * 3_600_000;
-    const t = track(run(line), "api", "conflict");
+    const e = line.evidence();
+    const gapFrom = isoFromMs(line.weekStart(0) + 24 * 3_600_000);
+    const gapTo = isoFromMs(line.weekStart(0) + 48 * 3_600_000);
+    e.observed = [
+      { from: isoFromMs(line.observedFrom), to: gapFrom },
+      { from: gapTo, to: isoFromMs(line.cut) },
+    ];
+    const t = track(runRaw(e), "api", "conflict");
     expect(states(t)).toEqual(["unavailable", "unavailable", "unavailable"]);
     expect(t.baseline.why).toContain("not fully observed");
     expect(t.status).toBe("none");
+  });
+
+  it("starts at the first whole window and counts the changes it leaves out", () => {
+    const line = conflicting([5, 5, 5]);
+    // The collector began three days into what would be an earlier, partial window.
+    line.observedFrom -= 3 * 24 * 3_600_000;
+    line.fill(-1, 1, (c) => {
+      c.id = "early";
+    });
+    const r = run(line);
+    expect(r.analysis.ctx.leftOut).toBe(1);
+    expect(r.analysis.ctx.baseline).toHaveLength(2);
+    const t = track(r, "api", "conflict");
+    expect(states(t)).toEqual(["worse", "worse", "worse"]);
+    expect(t.baseline.why).toBeNull();
+    expect(t.baseline.tally.den).toBe(20);
+    expect(
+      report(parsed(line), DEFAULT_PROTOCOL, r, {
+        kind: "observation",
+        label: "x",
+      }),
+    ).toContain(
+      "1 change started before the first whole window and is left out of the measures.",
+    );
   });
 
   it("withholds a window the collector did not cover", () => {

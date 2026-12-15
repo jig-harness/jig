@@ -1,8 +1,13 @@
 /**
  * Opposing edits. Change B undoes change A when, at the same path and later,
- * B removes lines A added and puts back lines A removed, reversing at least
- * the declared share of A's lines. Two changes touching the same path is
- * overlap and nothing more: it is counted and never called an undo.
+ * B removes A's added lines and puts back A's removed lines, and reverses at
+ * least the declared share of each side A has: of A's added lines, those B
+ * removes; of A's removed lines, those B puts back. Where A only added (or
+ * only removed), the one side decides. A rewrite that replaces A's lines with
+ * other lines reverses one side only, so it is no undo. Two changes touching
+ * the same path is overlap and nothing more: it is counted and never called
+ * an undo. A change counts at most one undo per path: the change it names in
+ * `reverts` if it undoes that one, else the latest change it undoes.
  *
  * Undos are kept apart by what they are: a stated revert (B names A in
  * `reverts`), a self-correction (the same owner) and an opposed undo (a
@@ -33,19 +38,24 @@ export interface PathResult {
   first?: number;
   lastSeen?: number;
   raisedAt?: number;
+  /** How many times it warned again after recovering. */
+  returns: number;
   latest: Signal;
+  /** What each window showed, oldest first. */
+  signals: { from: number; signal: Signal }[];
 }
 
-/** The share of A's lines that B reverses. */
-function reversedShare(a: Edit, b: Edit): number {
-  const total = a.added.length + a.removed.length;
-  if (total === 0) return 0;
-  const removed = new Set(b.removed);
-  const added = new Set(b.added);
-  const n =
-    a.added.filter((h) => removed.has(h)).length +
-    a.removed.filter((h) => added.has(h)).length;
-  return n / total;
+/** Whether B reverses the declared share of each side A's edit has. */
+function reverses(a: Edit, b: Edit, min: number): boolean {
+  const sides = [
+    { lines: a.added, by: new Set(b.removed) },
+    { lines: a.removed, by: new Set(b.added) },
+  ].filter((x) => x.lines.length > 0);
+  const hits = sides.map((x) => x.lines.filter((h) => x.by.has(h)).length);
+  return (
+    hits.some((n) => n > 0) &&
+    sides.every((x, i) => (hits[i] as number) / x.lines.length >= min)
+  );
 }
 
 interface Touch {
@@ -55,17 +65,33 @@ interface Touch {
 const pairKey = (a: string, b: string): string =>
   a < b ? `${a}|${b}` : `${b}|${a}`;
 
-/** The undo of `a` that `b` makes, if it reverses enough of a's lines. */
-function undoOf(a: Touch, b: Touch, p: Protocol): Undo | null {
-  const share = reversedShare(a.edit, b.edit);
-  if (share === 0 || share < p.opposing.minReversedShare) return null;
+interface Candidate {
+  undo: Undo;
+  /** When the undone edit was made. */
+  of: number;
+}
+
+/** The undo `b` makes of `a`, if it reverses enough of a's lines. */
+function candidate(a: Touch, b: Touch, p: Protocol): Candidate | null {
+  if (b.edit.at <= a.edit.at) return null;
+  if (!reverses(a.edit, b.edit, p.opposing.minReversedShare)) return null;
   const kind: UndoKind =
     b.change.reverts?.change === a.change.id
       ? "revert"
       : a.change.owner === b.change.owner
         ? "self"
         : "opposed";
-  return { a: a.change.id, b: b.change.id, at: b.edit.at, kind };
+  const undo = { a: a.change.id, b: b.change.id, at: b.edit.at, kind };
+  return { undo, of: a.edit.at };
+}
+
+/** One undo for an undoing change: the one it names, else the latest it undoes. */
+function chosen(all: Candidate[]): Undo {
+  const named = all.find((c) => c.undo.kind === "revert");
+  const latest = [...all].sort(
+    (x, y) => y.of - x.of || y.undo.a.localeCompare(x.undo.a),
+  );
+  return (named ?? (latest[0] as Candidate)).undo;
 }
 
 function undosAt(
@@ -73,20 +99,21 @@ function undosAt(
   p: Protocol,
 ): { undos: Undo[]; pairs: number } {
   const sorted = [...touches].sort((x, y) => x.edit.at - y.edit.at);
-  const found = new Map<string, Undo>();
   const pairs = new Set<string>();
+  const matched = new Set<string>();
+  const byUndoer = new Map<string, Candidate[]>();
   for (const [i, a] of sorted.entries())
     for (const b of sorted
       .slice(i + 1)
       .filter((x) => x.change.id !== a.change.id)) {
       pairs.add(pairKey(a.change.id, b.change.id));
-      const key = `${a.change.id}>${b.change.id}`;
-      const undo =
-        b.edit.at > a.edit.at && !found.has(key) ? undoOf(a, b, p) : null;
-      if (undo) found.set(key, undo);
+      const found = candidate(a, b, p);
+      if (!found) continue;
+      matched.add(pairKey(a.change.id, b.change.id));
+      byUndoer.set(b.change.id, [...(byUndoer.get(b.change.id) ?? []), found]);
     }
-  const undone = new Set([...found.values()].map((u) => pairKey(u.a, u.b)));
-  return { undos: [...found.values()], pairs: pairs.size - undone.size };
+  const undos = [...byUndoer.values()].map(chosen).sort((x, y) => x.at - y.at);
+  return { undos, pairs: pairs.size - matched.size };
 }
 
 /** What a window shows of a path. */
@@ -107,7 +134,7 @@ interface Streaks {
   warning: boolean;
 }
 
-/** Not warning: count opposed undos until enough of them warn the path. */
+/** Not warning: count opposed undos until enough warn the path; clear windows in a row forget them. */
 function arm(
   path: PathResult,
   s: Streaks,
@@ -115,9 +142,15 @@ function arm(
   undos: Undo[],
   p: Protocol,
 ): void {
+  if (path.latest === "undo") s.clear = 0;
+  else if (path.latest === "clear" && ++s.clear >= p.recoverWindows) {
+    s.count = 0;
+    s.clear = 0;
+  }
   s.count += undos.filter((u) => u.kind === "opposed").length;
   if (s.count < p.opposing.minUndos) return;
   s.warning = true;
+  if (path.first !== undefined) path.returns += 1;
   path.first ??= w.from;
   path.raisedAt ??= w.to;
   path.lastSeen = w.from;
@@ -160,6 +193,7 @@ function walk(
       (c) => c.edits !== undefined,
     );
     path.latest = signalIn(undos, w, collected, edited.some(within));
+    path.signals.push({ from: w.from, signal: path.latest });
     if (s.warning) hold(path, s, w, path.latest, p);
     else arm(path, s, w, undos, p);
   }
@@ -195,7 +229,9 @@ export function analysePaths(
       overlap: pairs,
       undos,
       status: "none",
+      returns: 0,
       latest: "silent",
+      signals: [],
     };
     walk(
       result,

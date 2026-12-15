@@ -4,8 +4,11 @@
  */
 import { describe, expect, it } from "bun:test";
 import { DEFAULT_PROTOCOL } from "./protocol.ts";
-import { conflictAt, hot, Line, STOP } from "./scenarios.ts";
-import { build, ids, run } from "./test-helpers.ts";
+import { isoFromMs } from "../../plugin/shared/time.ts";
+import { HOUR } from "./measures.ts";
+import { report } from "./report.ts";
+import { conflictAt, edit, hot, Line, PATH, STOP } from "./scenarios.ts";
+import { build, ids, parsed, run, track } from "./test-helpers.ts";
 
 describe("the smallest scope", () => {
   it("names the scope that warned, and finds nothing line-wide beside it", () => {
@@ -92,7 +95,7 @@ describe("repairs", () => {
     expect(r.matched).toEqual(["api-repair"]);
     const f = r.analysis.findings[0];
     expect(f?.repairs[0]?.recheck).toBe(
-      "pending: 0 of 2 windows have started since the merge",
+      "pending: 0 of 2 windows since the merge could be judged (0 started)",
     );
     // Counted, the repair's five rounds and its intervention would show in the last window.
     const lastWindow = r.analysis.scopes.api
@@ -184,5 +187,191 @@ describe("stop and resume", () => {
       "PR 79": "continues",
       "PR 80": "continues",
     });
+  });
+});
+
+describe("origins follow the measure that warned", () => {
+  it("does not take an opposed path as the origin of a backlog", () => {
+    const line = build("backlog");
+    // The same scope also has opposing edits, in two other windows.
+    for (const [week, old, now] of [
+      [2, ["x1"], ["a1"]],
+      [3, ["y1"], ["b1"]],
+    ] as const)
+      for (const c of line.changes.filter((x) => x.id === `api-w${week}-0`)) {
+        edit(PATH, [...old], [...now])(c, Date.parse(c.started as string), 0);
+      }
+    for (const c of line.changes.filter((x) => x.id === "api-w3-3"))
+      edit(PATH, ["b1"], ["y1"])(c, Date.parse(c.started as string), 3);
+    for (const c of line.changes.filter((x) => x.id === "api-w2-3"))
+      edit(PATH, ["a1"], ["x1"])(c, Date.parse(c.started as string), 3);
+    expect(ids(run(line))).toEqual([
+      "backlog:scope:api",
+      "rework:path:src/router.ts",
+    ]);
+  });
+
+  it("takes a conflict cause for a backlog from conflicts that arrived while waiting", () => {
+    const line = new Line(6);
+    line.fill(0, 10);
+    line.fill(1, 10);
+    for (let w = 2; w < 6; w++)
+      line.fill(w, 10, (c, s, j) => {
+        c.first_answer_at = isoFromMs(s + 40 * HOUR);
+        c.ended = isoFromMs(s + 50 * HOUR);
+        if (j < 5) conflictAt(20, "slow-review")(c, s, j);
+      });
+    expect(ids(run(line))).toEqual(["backlog:cause:slow-review"]);
+  });
+
+  it("takes no cause from conflicts when no conflict measure warned", () => {
+    const line = new Line(6);
+    line.fill(0, 10, hot(1, "rebase"));
+    line.fill(1, 10, hot(1, "rebase"));
+    for (let w = 2; w < 6; w++)
+      line.fill(w, 10, (c, s, j) => {
+        c.rounds = 5;
+        hot(1, "shared-counter")(c, s, j);
+      });
+    const r = run(line);
+    expect(track(r, "api", "conflict").status).toBe("none");
+    expect(ids(r)).toEqual(["rework:scope:api"]);
+  });
+
+  it("reads the cause from the conflicts of the measure's own phase", () => {
+    // Every window has many conflicts while waiting (cause "b"), as the baseline does: they do not warn.
+    // Only the conflicts while being worked grow, and they carry cause "a".
+    const line = new Line(6);
+    for (let w = 0; w < 6; w++)
+      line.fill(w, 10, (c, s, j) => {
+        c.first_answer_at = isoFromMs(s + 40 * HOUR);
+        c.ended = isoFromMs(s + 50 * HOUR);
+        const working = j < (w < 2 ? 1 : 5);
+        c.conflicts = [
+          ...(working
+            ? [{ at: isoFromMs(s + HOUR), cause: w < 2 ? "rebase" : "a" }]
+            : []),
+          ...(j < 8 ? [{ at: isoFromMs(s + 20 * HOUR), cause: "b" }] : []),
+        ];
+      });
+    const r = run(line);
+    expect(track(r, "api", "conflict-waiting").status).toBe("none");
+    expect(ids(r)).toEqual(["rework:cause:a"]);
+  });
+});
+
+describe("rechecking a repair", () => {
+  /** A warning in weeks 2 and 3, a repair merged in week 4, and `after` in the weeks after it. */
+  function repaired(after: "missing" | "clear"): Line {
+    const line = new Line(7);
+    line.fill(0, 10, hot(1, "rebase"));
+    line.fill(1, 10, hot(1, "rebase"));
+    line.fill(2, 10, hot(5));
+    line.fill(3, 10, hot(5));
+    line.fill(4, 10);
+    line.fill(4, 1, (c) => {
+      c.id = "api-repair";
+      c.repairs = STOP;
+    });
+    for (const w of [5, 6])
+      line.fill(w, 10, (c) => {
+        if (after === "missing") delete c.conflicts;
+      });
+    return line;
+  }
+
+  it("stays pending, and says why, while the windows after the merge cannot be judged", () => {
+    const f = run(repaired("missing")).analysis.findings[0];
+    expect(f?.state).toBe("warning");
+    expect(f?.repairs[0]?.recheck).toBe(
+      "pending: 0 of 2 windows since the merge could be judged (2 started; the others were unavailable, sparse or had no edits collected)",
+    );
+  });
+
+  it("concludes from windows that could be judged", () => {
+    const f = run(repaired("clear")).analysis.findings[0];
+    expect(f?.state).toBe("recovered");
+    expect(f?.repairs[0]?.recheck).toBe("rechecked: the finding has recovered");
+  });
+});
+
+describe("a repair whose finding disappears", () => {
+  it("stays left out of the measures and says so, never ordinary work", () => {
+    const line = new Line(5);
+    line.fill(0, 10, hot(1, "rebase"));
+    line.fill(1, 10, hot(1, "rebase"));
+    for (const w of [2, 3]) {
+      line.fill(w, 10, hot(5));
+      // Unmatched claims: clean changes that dilute the window once they count.
+      line.fill(w, 10, (c, _s, j) => {
+        c.id = `bogus-${w}-${j}`;
+        c.repairs = "rework:cause:none";
+      });
+    }
+    line.fill(4, 1, (c) => {
+      c.id = "api-repair";
+      c.repairs = STOP;
+    });
+    const r = run(line);
+    expect(r.matched).toEqual(["api-repair"]);
+    expect(r.analysis.findings).toEqual([]);
+    expect(r.orphaned).toEqual([{ change: "api-repair", claims: STOP }]);
+    expect(r.unmatched.map((u) => u.change)).not.toContain("api-repair");
+    const text = report(parsed(line), DEFAULT_PROTOCOL, r, {
+      kind: "demonstration",
+      label: "x",
+    });
+    expect(text).toContain("the change stays left out of the measures");
+    expect(text).not.toContain("Repair claim api-repair names");
+  });
+});
+
+describe("what the report says of a finding", () => {
+  const text = (line: Line) => {
+    const r = run(line);
+    return report(parsed(line), DEFAULT_PROTOCOL, r, {
+      kind: "demonstration",
+      label: "x",
+    });
+  };
+
+  it("names the scope of each component and prints a shared clearing rule once", () => {
+    const line = new Line(4);
+    line.owners.web = "bob";
+    for (const scope of ["api", "web"])
+      for (let w = 0; w < 4; w++)
+        line.fill(w, 10, w < 2 ? hot(0) : hot(6), scope);
+    const out = text(line);
+    expect(out).toContain("api: conflict while being worked: warning");
+    expect(out).toContain("web: conflict while being worked: warning");
+    expect(out).toContain(
+      "all 2 warning components must clear, each by 2 consecutive windows",
+    );
+    expect(out.split("2 consecutive windows, each fully observed").length).toBe(
+      2,
+    );
+    expect(out).not.toContain("; or ");
+  });
+
+  it("says that no narrower scope warned alone for a line-wide finding", () => {
+    const line = new Line(4);
+    for (let s = 0; s < 6; s++)
+      for (let w = 0; w < 4; w++)
+        line.fill(w, 3, w < 2 ? hot(0, "") : hot(2, ""), `scope${s}`);
+    expect(run(line).analysis.findings[0]?.lineWide).toBe(true);
+    expect(text(line)).toContain("No narrower scope warned alone");
+    expect(run(build("sustained")).analysis.findings[0]?.lineWide).toBe(false);
+    expect(text(build("sustained"))).not.toContain("No narrower scope");
+  });
+
+  it("counts a finding's returns", () => {
+    const line = new Line(8);
+    line.fill(0, 10, hot(1, "rebase"));
+    line.fill(1, 10, hot(1, "rebase"));
+    for (const [i, n] of [5, 5, 1, 1, 5, 5].entries())
+      line.fill(2 + i, 10, hot(n));
+    const out = text(line);
+    expect(run(line).analysis.findings[0]?.returns).toBe(1);
+    expect(out).toContain("It has returned 1 time after recovering.");
   });
 });
