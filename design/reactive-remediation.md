@@ -142,19 +142,31 @@ Evidence handling and identity normalization live in shared plugin modules
 [scheduled-failure-reconciliation.md § Evidence handling](scheduled-failure-reconciliation.md#evidence-handling).
 
 - **Fail-closed sanitizer.** CI logs and failure excerpts can contain tokens,
-  credentials, or personal data. Every log excerpt passes through the
-  repository's configured sanitizer before it enters durable state, a model
-  prompt, or a tracker write. If `ci.remediation.sanitizer` is unconfigured,
-  unreadable on the default branch, or fails at runtime, triage fails visibly
-  with a coded `Outcome` and raises a host or repository need; raw or
-  unsanitized output never enters durable state, model context, or tracker
-  comments. Tracker issues and comments carry the classification, fingerprint,
-  and links to the CI run's own URL (keeping the forge's access control and
-  retention), never raw log dumps. Sanitized evidence in durable state
-  carries a consumer-selected expiry, and a scheduled deletion pass removes
-  expired evidence while keeping the fingerprint, the canonical issue
-  binding, and the streak and breaker state the lifecycle needs; sanitizing
-  an excerpt does not licence keeping it.
+  credentials, or personal data. `ci.remediation.sanitizer` is a required
+  consumer-defined redaction step — redaction patterns or a default-branch
+  script — that every log excerpt passes through before it enters durable
+  state, a model prompt, or a tracker write; evidence-derived text such as a
+  summary or hypothesis ledger passes through the same sanitizer before it is
+  posted. A successful run reduces risk but does not prove the excerpt or
+  derived text is secret-free: it can succeed while missing a secret the
+  consumer's patterns or script do not match. If
+  `ci.remediation.sanitizer` is missing, unreadable on the default branch,
+  or fails at runtime, triage fails visibly with a coded `Outcome` and raises
+  a host or repository need; output that has not passed through the
+  configured sanitizer never enters durable state, model context, or tracker
+  comments. Tracker issues, comments, and framed cards never carry log
+  excerpts, sanitized or not; they carry the classification, fingerprint,
+  evidence record IDs, and links to the CI run and stored evidence (the CI
+  run links keep the forge's access control and retention). Evidence in
+  durable state carries a consumer-selected expiry, and a scheduled deletion
+  pass removes expired evidence while keeping the fingerprint, the canonical
+  issue binding, and the streak and breaker state the lifecycle needs. The
+  same pass removes or redacts evidence-derived text posted to the tracker,
+  such as the canonical issue summary and any posted hypothesis ledger or
+  framed card, when its evidence expires, leaving the fingerprint,
+  classification, canonical issue binding, and links in place while keeping
+  the durable streak and breaker state; sanitizing an excerpt does not
+  licence keeping it.
 - **Versioned cause fingerprint.** Sanitized diagnostics extracted via
   `plugin/skills/fix-ci/scripts/parse-ci-log.ts` and `plugin/shared/ci-log.ts`
   reduce to a deterministic [cause fingerprint](../GLOSSARY.md) containing:
@@ -216,10 +228,12 @@ other owner duties.
   [scheduled-failure-reconciliation.md § Tracker interface and retry safety](scheduled-failure-reconciliation.md#tracker-interface-and-retry-safety):
   - **Open or reopen:** a confirmed failure opens (or reopens, if closed) one
     canonical issue carrying the versioned fingerprint marker, workflow and
-    branch metadata, sanitized summary, and run link, with the repository's
-    configured labels. Only an issue created by the reconciler's own identity
-    is adopted; a foreign issue carrying the same fingerprint is flagged as a
-    conflict for a person to repair rather than overwritten.
+    branch metadata, classification, an evidence-derived summary removed or
+    redacted when its evidence expires, and links to the CI run and stored
+    evidence, with the repository's configured labels. Only an issue created
+    by the reconciler's own identity is adopted; a foreign issue carrying the
+    same fingerprint is flagged as a conflict for a person to repair rather
+    than overwritten.
   - **Recurrence and suppression:** each recurrence adds a bounded run-link
     comment until the `N`-th consecutive failure (`suppression_threshold`),
     when the flood breaker announces suppression and stops posting recurrence
@@ -274,7 +288,7 @@ claim remaining the authoritative fence.
 | `code-regression` | Implements the minimal fix and a seen-to-fail regression test ([M14](../modules/M14-testing-strategy/README.md)), verifies the validation plan locally, and opens a **draft pull request** linked to the canonical issue with its `## Evidence` section | Ordinary `/jig:drive-pr` rounds drive review to convergence. A person merges under [ADR-0003](../docs/adr/ADR-0003-a-person-merges.md) (or a separately approved delegated-merge policy under [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)). The canonical issue closes only when a post-merge workflow run passes. |
 | `ops-or-env` | Opens no pull request and executes no operations or infrastructure mutation. Frames a `parked-decision/v1` record (`act: Do`) on `pickup@<owner>/<name>#<KEY>` naming the suspected root cause, CI run evidence links, exact manual operations steps in `steps`, and explicit options (confirming completion for re-check, or holding) | Surfaces on the dispatch dashboard, `jig ask`, and configured notification channels as a `Do` need for a person. No agent executes the manual procedure. |
 | `flake` | Records attribution evidence (including any fresh-base probe result) on the canonical issue and, when within the repository's per-run cap, requests at most one rerun of the failed workflow | Closes automatically if the rerun or next scheduled run passes. When the rolling flake rate crosses `flake_rate_threshold`, escalates the canonical issue into a tracked stabilization task or framed `Investigate` need instead of masking it with reruns. |
-| `uncertain` | Stops when the hypothesis or time budget runs out without guessing further. Posts the sanitized hypothesis ledger (ruled-out causes, evidence record IDs, and suggested next check) as a framed `parked-decision/v1` record (`act: Investigate`) on `pickup@<owner>/<name>#<KEY>` | Places the item in `Needs you` for a person to inspect or answer (`jig send pickup@<owner>/<name>#<KEY> answer …`), with `cooldown_minutes` preventing immediate re-pickup of the same unchanged failure. |
+| `uncertain` | Stops when the hypothesis or time budget runs out without guessing further. Posts the evidence-derived hypothesis ledger (ruled-out causes, evidence record IDs, and suggested next check, removed or redacted when its evidence expires) as a framed `parked-decision/v1` record (`act: Investigate`) on `pickup@<owner>/<name>#<KEY>` | Places the item in `Needs you` for a person to inspect or answer (`jig send pickup@<owner>/<name>#<KEY> answer …`), with `cooldown_minutes` preventing immediate re-pickup of the same unchanged failure. |
 
 - **Trust boundary.** CI logs can contain untrusted external text (test
   fixtures, third-party API responses, or upstream error messages), and that
@@ -289,8 +303,9 @@ claim remaining the authoritative fence.
   `ops-or-env` and `uncertain` only frame a card for a person; no pickup
   mutates operations; and `ci.watch_workflows` is read strictly from the
   default branch, so a pull-request head cannot widen what is watched.
-  Running the sanitizer before prompt construction keeps secrets out of the
-  excerpt; it is not what makes an instruction harmless.
+  Running the configured sanitizer before prompt construction is a required
+  redaction step, not proof that the excerpt is secret-free, and it is not
+  what makes an instruction harmless.
 
 ### Host-health extension (silent or unhealthy dispatch hosts)
 
@@ -354,13 +369,16 @@ merged):
    sanitizer.** Add `plugin/shared/remediation-fingerprint.ts` and
    `plugin/shared/remediation-sanitizer.ts` with versioned normalization
    (stripping run IDs, commit SHAs, timestamps, and transient IDs), fail-closed
-   handling when sanitizer configuration is missing or fails, and
-   planted-secret tests proving raw credentials never reach durable state,
-   model prompts, or tracker comments. Each stored observation carries a
+   handling when sanitizer configuration is missing, unreadable on the default
+   branch, or fails, and planted-secret tests proving the configured
+   sanitizer redacts a planted credential before durable state, model
+   prompts, or tracker writes. Each stored observation carries a
    consumer-selected expiry, and a scheduled deletion pass removes expired
-   evidence while keeping the fingerprint, issue binding, streak and breaker
-   state, with a test proving an expired observation is gone once the pass
-   runs.
+   evidence from durable state and removes or redacts evidence-derived tracker
+   text (the canonical issue summary and any posted hypothesis ledger or
+   framed card), keeping the fingerprint, classification, issue binding,
+   links, streak and breaker state, with tests proving an expired
+   observation and its tracker text are gone or redacted once the pass runs.
 3. **Owner-leased M11 canonical-issue reconciler.** Prerequisite: Hub Wave 2
    owner leases ([#3219](https://github.com/jig-harness/jig/issues/3219)). Add
    default-branch `ci.watch_workflows` reading, forge confirmation at use,
@@ -379,7 +397,9 @@ merged):
    inspection (`parse-ci-log.ts`, `probe-base.ts`), hypothesis and time
    budgets, and schema-validated exits for `code-regression`, `ops-or-env`,
    `flake`, and `uncertain`, including framed `parked-decision/v1` `Do` and
-   `Investigate` cards on `pickup@<owner>/<name>#<KEY>`.
+   `Investigate` cards on `pickup@<owner>/<name>#<KEY>`, with tests proving
+   posted cards carry no log excerpts and that expiry removes or redacts
+   evidence-derived tracker text.
 5. **Host-health read-only ops framing.** Prerequisite: Hub Wave 2 silent-host
    job ([#3220](https://github.com/jig-harness/jig/issues/3220)). Turn
    read-only hub silent-host and host-health telemetry into deduplicated framed
