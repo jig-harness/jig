@@ -6,7 +6,7 @@ release: minor
 
 ### Added
 
-- `accounts[].reserve_for_workers`, and `accounts.<name>.reserve_for_workers` in `dispatch.local.yaml`, keeps that many slots free from dispatch admission. Active worker leases under the host's `workers/leases/` count against `max_per_account` even when no reservation is set. See [CONFIGURATION.md](../plugin/CONFIGURATION.md).
+- `accounts[].reserve_for_workers`, and `accounts.<name>.reserve_for_workers` in `dispatch.local.yaml`, keeps that many slots free from dispatch admission. Active worker leases under the host's `workers/leases/` count against `max_per_account` even when no reservation is set, are read again before each launch decision, and the ones beyond an account's reserve count against the load factor's accounts gauge. See [CONFIGURATION.md](../plugin/CONFIGURATION.md).
 
 ### Fixed
 

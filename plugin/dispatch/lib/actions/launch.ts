@@ -144,6 +144,8 @@ export interface ApplyState {
   /** How many repositories the tick walks, the radix the stages' and targets' turns count in. */
   repos?: number;
   root?: string;
+  /** The worker state directory whose active leases the table counts, re-read before each launch decision; absent when the table reads none. */
+  workerRoot?: string;
   weights?: import("../local-weights.ts").AccountWeights | undefined;
   /** The host's gauges as this tick read them under the act lock, and what its launches have reserved of them (`load.ts`). */
   load?: LoadState;
@@ -522,6 +524,18 @@ export async function replay(
   return outcome(record, attempt, true);
 }
 
+/** Read every account's walls and the active worker leases again before a launch decision (`refreshWalls`). */
+export function refreshAdmission(state: ApplyState): void {
+  refreshWalls(
+    state.table,
+    state.records,
+    currentMs(),
+    state.root,
+    state.machine.wallBackoffMs,
+    state.workerRoot,
+  );
+}
+
 /** Why the account a pending record names cannot take its replayed launch now; `null` when it can. */
 export async function accountBlock(
   state: ApplyState,
@@ -539,13 +553,7 @@ export async function accountBlock(
       "admission",
     );
   if (state.halted !== undefined) return blocked(state.halted, "admission");
-  refreshWalls(
-    state.table,
-    state.records,
-    currentMs(),
-    state.root,
-    state.machine.wallBackoffMs,
-  );
+  refreshAdmission(state);
   const slots = slotsOf(state.table, record);
   if (slots === undefined)
     return blocked(`${record.account} is no longer in the machine file`);
@@ -732,13 +740,7 @@ export async function admitAccount(
   delete state.admitting;
   if (state.halted !== undefined)
     return { outcome: waits(action, state.halted) };
-  refreshWalls(
-    state.table,
-    state.records,
-    currentMs(),
-    state.root,
-    state.machine.wallBackoffMs,
-  );
+  refreshAdmission(state);
   const checked = await preflightHolds(state, repo, action, pickupDeadlineSec);
   if ("outcome" in checked) return checked;
   const { held } = checked;
@@ -826,13 +828,7 @@ async function changedWhileOpening(
 ): Promise<LaunchOutcome | null> {
   const name = slots.account.name;
   if (state.halted !== undefined) return waits(action, state.halted, name);
-  refreshWalls(
-    state.table,
-    state.records,
-    currentMs(),
-    state.root,
-    state.machine.wallBackoffMs,
-  );
+  refreshAdmission(state);
   if (slots.wallUnrecorded)
     return waits(
       action,

@@ -20,6 +20,7 @@ import {
   admitTakeover,
   effectiveAccountWeight,
   hasFullAccount,
+  refreshWalls,
   type Slots,
   slotTable,
 } from "../lib/accounts.ts";
@@ -345,6 +346,82 @@ describe("dispatch admission with worker slots", () => {
     expect(closed.capacity).toBe(0);
   });
 
+  it("counts worker leases beyond an account's reserve against the gauge", () => {
+    // An unreserved account with live worker leases reads the slots they
+    // take, so the last free one is not spent on a stale count.
+    expect(
+      accountsReading(
+        [
+          {
+            account: account(),
+            held: 0,
+            workerHeld: 3,
+            wall: null,
+            wallUnrecorded: false,
+          },
+        ],
+        [],
+      ),
+    ).toEqual({ held: 3, capacity: 4 });
+    // A lease inside the reserve takes a slot kept for workers, not one of
+    // dispatch's.
+    expect(
+      accountsReading(
+        [
+          {
+            account: account({ reserveForWorkers: 2 }),
+            held: 0,
+            workerHeld: 1,
+            wall: null,
+            wallUnrecorded: false,
+          },
+        ],
+        [],
+      ),
+    ).toEqual({ held: 0, capacity: 2 });
+    // A lease beyond the reserve takes a slot dispatch may fill.
+    expect(
+      accountsReading(
+        [
+          {
+            account: account({ reserveForWorkers: 2 }),
+            held: 1,
+            workerHeld: 3,
+            wall: null,
+            wallUnrecorded: false,
+          },
+        ],
+        [],
+      ),
+    ).toEqual({ held: 2, capacity: 2 });
+  });
+
+  it("re-reads worker leases before a launch decision", () => {
+    const workerRoot = scratch();
+    const root = scratch();
+    const records = [holding("one")];
+    const built = slotTable(
+      [account()],
+      records,
+      nowMs,
+      root,
+      undefined,
+      [],
+      WALL_BACKOFF_MS,
+      workerRoot,
+    );
+    expect(admitRearm(built, null, PASS)).toHaveProperty("admitted");
+    // A worker acquires leases after the table was built.
+    lease(workerRoot, "w1");
+    lease(workerRoot, "w2");
+    lease(workerRoot, "w3");
+    refreshWalls(built, records, nowMs, root, WALL_BACKOFF_MS, workerRoot);
+    const admission = admitRearm(built, null, PASS);
+    expect(admission).toHaveProperty("waits");
+    if ("waits" in admission)
+      expect(admission.waits).toContain("held by workers");
+  });
+
   it("shows the reservation and worker slots on the line", () => {
     const read = parseMachineConfigText(
       `accounts:
@@ -377,5 +454,35 @@ describe("dispatch admission with worker slots", () => {
       dispatchHeld: 1,
       workerHeld: 1,
     });
+  });
+
+  it("carries the lease reading's reason onto the line", () => {
+    const read = parseMachineConfigText(
+      `accounts:
+  - name: work
+    vendor: claude
+    config_dir: /config/work
+    identity: work@example.invalid
+    max_per_account: 4
+`,
+      "/machine/dispatch.yaml",
+    );
+    if (!read.ok) throw new Error(read.failure.reason);
+    const workerRoot = scratch();
+    const dir = workerLeasesDirectory(workerRoot);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "broken.json"), "not a lease");
+    const [shown] = accountsOf(
+      read.value,
+      [],
+      nowMs,
+      { on: false, why: "test" },
+      undefined,
+      [],
+      scratch(),
+      workerRoot,
+    );
+    expect(shown?.workerLeasesUnread).toContain("malformed");
+    expect(shown?.workerHeld).toBeUndefined();
   });
 });

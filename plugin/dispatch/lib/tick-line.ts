@@ -17,6 +17,7 @@ import {
   lastAccount,
   notAdmitted,
   slotTable,
+  workerSlotsHeld,
 } from "./accounts.ts";
 import { readNudges } from "./actions/steer.ts";
 import type {
@@ -67,7 +68,6 @@ import {
 import { hostTimeZone } from "./host-time.ts";
 import { keepFollowupNeeds } from "./line-followup-kept.ts";
 import { keepTrackerPart } from "./line-keyless.ts";
-import { withWorkerSlots } from "./line-worker-slots.ts";
 import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
 import { raisedProbes } from "./probe-intervals.ts";
@@ -241,6 +241,12 @@ export function accountsOf(
         ? {}
         : { reserveForWorkers: account.reserveForWorkers }),
       held: slots.held,
+      dispatchHeld: slots.held,
+      // The one lease read the table made, not a second one: two could
+      // disagree within one line build.
+      ...(slots.workerLeasesUnread === undefined
+        ? { workerHeld: workerSlotsHeld(slots) }
+        : { workerLeasesUnread: slots.workerLeasesUnread }),
       ...narrowing(account),
       ...(outsideConsumers === undefined
         ? {}
@@ -255,7 +261,7 @@ export function accountsOf(
       ...usagePart(account, nowMs, root),
     };
   });
-  return withWorkerSlots(accounts, workerRoot);
+  return accounts;
 }
 
 /** An account's usage windows as last read, for a plan whose windows are read; nothing otherwise. */

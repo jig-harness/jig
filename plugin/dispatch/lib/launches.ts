@@ -94,7 +94,7 @@ import { allPickupClaims, pickupClaims } from "./pickup-claim-table.ts";
 import { DRIVER_REFUSAL_EXITS } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { stateRoot } from "../receipts.ts";
 import { upsertLaunchRecord } from "./launch-record-write.ts";
-import { existingStateDb, inTransaction, stateDb, statePath } from "./state.ts";
+import { inTransaction, stateDb, statePath } from "./state.ts";
 import type { StaleCause } from "./types.ts";
 import { cancelledBeforeExecution } from "./cancellation.ts";
 import type { RoutineFields, StandingAnswer } from "./routine-questions.ts";
@@ -655,38 +655,9 @@ export function recordExit(
 }
 
 /** A row's exit, when it has one that reads. */
-function exitOf(row: Pick<LaunchRow, "id" | "exit">): LaunchExit | null {
+export function exitOf(row: Pick<LaunchRow, "id" | "exit">): LaunchExit | null {
   const exit = parseJson(row.exit, `the exit of launch record ${row.id}`);
   return isExit(exit) ? exit : null;
-}
-
-/** Every row's recorded exit among `ids`, read in chunks so none exceeds the query's parameters. */
-export function launchExitRows(
-  db: Database,
-  ids: readonly string[],
-): Array<Pick<LaunchRow, "id" | "exit">> {
-  const rows: Array<Pick<LaunchRow, "id" | "exit">> = [];
-  for (let i = 0; i < ids.length; i += 500) {
-    const chunk = ids.slice(i, i + 500);
-    rows.push(
-      ...(db
-        .query(
-          `SELECT id, exit FROM launches WHERE exit IS NOT NULL AND id IN (${chunk.map(() => "?").join(",")})`,
-        )
-        .all(...chunk) as Array<Pick<LaunchRow, "id" | "exit">>),
-    );
-  }
-  return rows;
-}
-
-/** The ids among `ids` whose exit says the account's wall could not be recorded. */
-export function unrecordedWalls(ids: string[], root = stateRoot()): string[] {
-  const db = existingStateDb(root);
-  if (db === null || ids.length === 0) return [];
-  const found: string[] = [];
-  for (const r of launchExitRows(db, ids))
-    if (exitOf(r)?.wallUnrecorded === true) found.push(r.id);
-  return found;
 }
 
 /** One record's state, read from its row and `rows` (one process-table read per tick). */

@@ -17,7 +17,8 @@
  * other gauge must stay under its line.
  *
  * Account slots and walls are admitted as before (`accounts.ts`); their
- * gauge only reports how full they are, beside the others. With
+ * gauge only reports how full they are, beside the others, its held count
+ * adding the worker leases beyond an account's `reserve_for_workers`. With
  * `load.enforce: false`, the default, a launch a gauge refuses still starts
  * and is reported as one the load factor would hold, except a launch whose
  * caller names gauges that hold it whatever enforcement says: the relaunch
@@ -98,7 +99,10 @@ function reservationsOf(
  * from every stage named, not refused, with a positive dispatch cap
  * (`max_per_account` less `reserve_for_workers`) and worker leases that
  * read. Its capacity is each open account's dispatch cap, the slots
- * dispatch may fill.
+ * dispatch may fill, and its held count adds the worker leases beyond an
+ * account's reserve, which take the slots dispatch may otherwise fill: a
+ * lease inside the reserve takes a slot kept for workers, not one of
+ * dispatch's.
  */
 export function accountsReading(
   table: ReadonlyArray<{
@@ -109,6 +113,7 @@ export function accountsReading(
       stages?: readonly ServedStage[] | undefined;
     };
     held: number;
+    workerHeld?: number | undefined;
     wall: unknown;
     wallUnrecorded: boolean;
     weight?: { configured: number | null };
@@ -130,7 +135,13 @@ export function accountsReading(
       !refused.some((r) => r.account === s.account.name),
   );
   return {
-    held: open.reduce((n, s) => n + s.held, 0),
+    held: open.reduce(
+      (n, s) =>
+        n +
+        s.held +
+        Math.max(0, (s.workerHeld ?? 0) - (s.account.reserveForWorkers ?? 0)),
+      0,
+    ),
     capacity: open.reduce(
       (n, s) =>
         n + (s.account.maxPerAccount - (s.account.reserveForWorkers ?? 0)),

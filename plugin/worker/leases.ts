@@ -22,11 +22,8 @@ import {
 import { join } from "node:path";
 import { accountOf } from "../dispatch/lib/account-of.ts";
 import { holdingRecords, sharesSlot } from "../dispatch/lib/accounts.ts";
-import {
-  launchExitRows,
-  type ReadRecord,
-  readLaunches,
-} from "../dispatch/lib/launches.ts";
+import { type ReadRecord, readLaunches } from "../dispatch/lib/launches.ts";
+import { launchExitRows } from "../dispatch/lib/launch-exits.ts";
 import type { MachineAccount } from "../dispatch/lib/machine-config.ts";
 import { readOnlyStateDb } from "../dispatch/lib/state.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";

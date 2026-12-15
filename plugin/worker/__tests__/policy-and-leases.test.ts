@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseMachineConfigText } from "../../dispatch/lib/machine-config.ts";
+import { dispatchCap } from "../../dispatch/lib/accounts.ts";
 import { writeRecord, type LaunchRecord } from "../../dispatch/lib/launches.ts";
 import { closeStateDb, statePath } from "../../dispatch/lib/state.ts";
 import { writeWall } from "../../dispatch/lib/walls.ts";
@@ -563,6 +564,13 @@ describe("slot leases, state.sqlite coordination, and stale-lease recovery", () 
       maxPerAccount: 4,
       reserveForWorkers: 2,
     };
+    // The reservation is what lowers dispatch's ceiling to two slots; with
+    // none reserved, a dispatcher that filled the account leaves the burst
+    // nothing, so the burst's outcome follows this number.
+    expect(dispatchCap(account)).toBe(2);
+    const { reserveForWorkers: _none, ...unreserved } = account;
+    expect(dispatchCap(unreserved)).toBe(4);
+    const dispatchHeld = new Map([[account.name, dispatchCap(account)]]);
     const acquire = (briefId: string) =>
       tryAcquireLease({
         stateDir,
@@ -572,7 +580,7 @@ describe("slot leases, state.sqlite coordination, and stale-lease recovery", () 
         candidates: [account],
         hostMaxConcurrency: 4,
         roleMaxConcurrency: 4,
-        dispatchHeldByAccount: new Map([[account.name, 2]]),
+        dispatchHeldByAccount: dispatchHeld,
       });
     const first = acquire("01-a");
     expect(first.ok).toBe(true);
