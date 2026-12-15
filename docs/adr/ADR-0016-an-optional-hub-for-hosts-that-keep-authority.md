@@ -500,28 +500,37 @@ design is
   - **[OIDC](../../GLOSSARY.md#oidc) (OpenID Connect) comes second**, serving
     enterprise identity providers (such as Okta, Microsoft Entra ID and Google
     Workspace) with portable HTTPS-only discovery, [JWKS](../../GLOSSARY.md#jwks)
-    signature verification, fail-closed claims mapping and optional forge
-    write-permission verification via a mapped login claim.
+    signature verification, fail-closed claims mapping and forge
+    write-permission verification via a required mapped login claim for
+    self-enrollment (the claim is mandatory whenever self-enrollment is
+    enabled).
 - **[Host self-enrollment](../../GLOSSARY.md#host-self-enrollment) verified by
   the IdP.** When explicitly enabled by hub settings, a contributor starts
-  `jig hub join`, signs in through `HumanAuthPort`, types the 8-character join
-  code, and confirms the displayed host ephemeral public-key fingerprint,
-  pinned hub fingerprint and requested scope. The hub runs a fresh live
-  write-permission check on each requested repository, enforces per-viewer and
-  hub host caps atomically at approval and redemption, binds the self-enrolled
-  host ID to `owner_viewer` (refusing conflicting manual or peer hosts with
-  `409 host-conflict`), issues the single-use signed join grant scoped to the
-  verified `HostScope`, records `owner_viewer` and `owner_eligible = 0`, and
-  audits the act in `hub_enrollment_audit`. Pinned hub identity, 90-day
-  credential rotation, `POST /v1/leave` and `jig hub revoke` remain intact.
+  `jig hub join` with the independently obtained `--fingerprint` (verified
+  against the pinned hub identity), signs in through `HumanAuthPort`, types the
+  8-character join code, and confirms the displayed host ephemeral public-key
+  fingerprint, pinned hub fingerprint and requested scope. The hub runs a fresh
+  live write-permission check on each requested repository at both approval
+  and redemption, enforces per-viewer and hub host caps atomically at
+  approval and redemption, binds the self-enrolled host ID to `owner_viewer`
+  (refusing conflicting manual or peer hosts with `409 host-conflict`), issues
+  the single-use signed join grant scoped to the verified `HostScope`, records
+  `owner_viewer` and `owner_eligible = 0`, and audits the act in
+  `hub_enrollment_audit`. Pinned hub identity, 90-day credential rotation,
+  `POST /v1/leave` (with a retryable local revocation intent until
+  confirmed) and `jig hub revoke` remain intact.
 - **[Contributor-only dispatcher](../../GLOSSARY.md#contributor-only-dispatcher)
   mode (`owner: false`, `serve[]`-only).** Contributor workstations enroll as
   `owner_eligible: false` by default and run with `owner: false` (or top-level
   `mode: contributor`), serving only the people listed in their local `serve[]`
   and never acquiring, renewing, or deadlocking repository
   [owner leases](../../GLOSSARY.md#owner-lease) (excluded from `release-owner
-  --to` and `release-owner --undo` acknowledgements). Headless owner hosts
-  hold `owner_eligible: true` and run single-writer repository owner duties
+  --to` and `release-owner --undo` acknowledgements); pickup, rearm, and
+  follow-up candidates are filtered to `serve[]` identities rather than added
+  to factory and pool lanes. Before self-enrollment is enabled, `hello`,
+  `/v1/renew`, `readOwnerRecipient`, and `sealOwnerUndo` refuse
+  `owner_eligible = 0` hosts. Headless owner hosts hold
+  `owner_eligible: true` and run single-writer repository owner duties
   (notices, labels, board writes, steward, reflection findings, `epic-accept`,
   and Reactive Remediation in
   [design/reactive-remediation.md](../../design/reactive-remediation.md)).
