@@ -24,8 +24,10 @@ affects another, replay both paths in isolation. Keep live checks running.
   Mark unsupported measurements **unknown**. Investigate missing evidence.
 - Use [M8’s parity report](../M8-learning-loop/reference/parity-report/).
   Match findings by change and underlying defect. A confirmed catch is unique
-  if it disappears without the candidate. Otherwise it overlaps. Count a
-  disproved finding as a false alarm. Keep unresolved findings separate.
+  if, without the candidate, no check reports it or a defect it blocked is no
+  longer blocked at the same enforcement point. An advisory report never
+  stands in for a block. Otherwise it overlaps. Count a disproved finding as
+  a false alarm. Keep unresolved findings separate.
 - Keep unique protection. Consider demoting a noisy blocker to advice only
   if another blocker preserves the protection. Replace a check only after
   [M1’s side-by-side trial](README.md#core-pieces). Consider retirement only
@@ -82,6 +84,8 @@ not save that much waiting time. Cost uses available charges in US dollars.
 
 Save each recommendation with the evidence references, owner, date, decision,
 reason and [recheck condition](../M8-learning-loop/#when-to-revisit-a-check).
+For a retirement, demotion or replacement, also save what replaces the check
+(or that nothing does), the coverage lost and the condition for restoring it.
 For example, the owner rejected dropping the lens under A because a single
 overlap could not establish equivalent protection. Keep that refusal and
 update the last observation without asking again on unchanged evidence.
