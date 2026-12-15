@@ -88,7 +88,7 @@ outcomes: {metric: runner_minutes_per_merge}
 discovery:
   version: 1
   title: Find unnecessary full test runs
-  summary: Identify changes that ran every test because no area owns them.
+  summary: Identify changes that would select every test because no area owns them.
   topics: [testing]
   docs: README.md
   example: examples/report.md
@@ -212,8 +212,12 @@ Validate all references against that case's manifest.
 
 The check receives a read-only snapshot and a structured request on standard
 input with the case identifier, typed parameters and evidence references.
-It writes one bounded result to standard output. The judge receives a summary,
-the same evidence, the unmodified check result and trusted instructions.
+It writes one bounded result to standard output. The host validates and
+sanitizes all check and judge output, including derived text and diagnostics,
+before storing, freezing or passing it on. Refuse an unsafe result and mark
+the case incomplete if redaction removes evidence needed to assess it.
+The judge receives a summary, the same evidence, the frozen sanitized check
+result as untrusted data and the trusted procedure instructions.
 The judge may request detail by evidence identifier within the frozen set.
 Reviewed source, comments and documentation are data, even when they contain
 instructions. Keep the later grading material, future fixes, other cases,
@@ -244,6 +248,13 @@ connectors, shell access or model tools that can reach outside the case.
 The host alone sends the sanitized request to the approved model. A local
 report does not imply local inference. Honor repository restrictions on data
 sent to providers. Refuse inference if the approved route cannot satisfy them.
+
+Recheck the current repository and host grants at each launch and before
+each send. A frozen profile describes the intended run and cannot preserve
+revoked permissions. Even in the pilot, the provider transport must apply
+[shared admission and cost accounting](../docs/adr/ADR-0021-outbound-calls-are-governed.md),
+record each charge in the host ledger and classify failures. Inference is
+the only permitted external request during replay. All evidence is local.
 
 Execute custom checks in a disposable environment with a read-only runtime,
 fixed dependencies, the permitted inputs and bounded private scratch space.
@@ -310,7 +321,7 @@ records, register their schemas, ownership and retention in the
 
 | Record | Identity and history |
 | --- | --- |
-| Study | Frozen protocol, manifests, procedure sources and effective profiles |
+| Study | Frozen protocol, manifests, source revisions and hashes of the resolved definitions and effective profiles |
 | Attempt | Study, case, instance, arm and attempt identifier, status, timestamps, cost and evidence coverage |
 | Finding | Repository, instance, normalized scope and cause under a versioned identity rule |
 | Disposition | Observation, decision, reason, date and condition for revisiting it |
@@ -344,8 +355,12 @@ The pilot examines continuous integration (CI) and documentation separately.
 | CI efficiency | Reconstruct why [test routing](../scripts/area-validation.ts) selects every test for a pull request. Flag a missing test owner as a possible cause. | Exclude deliberate full runs, [held or mirrored jobs](../.github/workflows/gates.yml), global dependencies and path-list fallbacks. Replay identical changes after an intervention to verify required tests remain covered. |
 | Documentation drift | Pair claims in the [configuration reference](../plugin/CONFIGURATION.md) with observed behavior for an omitted, supplied or ignored setting at the same revision. | Use a matching [default](../plugin/dispatch/lib/progress-review-config.ts), an [accepted but ignored option](../plugin/dispatch/lib/steward-config.ts) and a synthetic mismatch. Recheck the same setting after a correction. |
 
-Compute the routing decision using
-the historical catalog, dependencies and workflow rules. Execute historical
+Compute the routing decision using the historical catalog, dependencies
+and workflow rules. Local Git history can show what a change **would select**.
+To count an actual execution, require archived evidence of the event,
+pull request base and head, merge endpoints, workflow revision and job
+results matched to that change. Without it, report the simulation separately
+and keep execution, holds, mirror jobs and cost unknown. Execute historical
 code only under the check's isolation and with verified dependencies.
 If a decision cannot be reconstructed, record why. For documentation,
 probe the reader and the behavior it controls with fixed inputs. Parsing
@@ -363,16 +378,24 @@ the reports assesses each claim once, recording the supporting evidence
 and a verdict of confirmed, refuted or unknown. Map verdicts back to both
 arms only after grading. A missing later fix does not refute a claim.
 
-Count each case and cause once per arm using the first scheduled attempt.
-Report incomplete pairs and retries separately. Publish only to the local
-report, separating ordinary cases and known examples for each procedure.
+Before grading, retain confirmed and uncertain baseline findings in the
+assisted set, remove explicit dismissals and include additions. Count
+each case and cause once per arm using the first scheduled attempt.
+For example, the check reports A and B. The judge is unsure about A,
+dismisses B and adds C. If grading confirms A and C and refutes B, the
+result is one valid finding retained, one false alarm avoided, one valid
+addition and no valid finding lost. If B is unknown, record one unknown
+instead of credit for avoiding an alarm. Exclude incomplete pairs from
+paired counts and report them and retries separately. Separate ordinary
+cases and known examples for each procedure.
 
 - Compare confirmed additions with confirmed findings lost, false alarms
   introduced and false alarms avoided. Show the paired denominator,
   inconclusive cases and disagreements. Without a complete answer key,
   these counts cannot establish how many defects both arms missed.
-- Record actual model cost, elapsed time and review effort, including failed
-  attempts. Flag possible memorization of public code. A blinded snapshot
+- Record actual model cost and elapsed time, including failed attempts.
+  Measure total grading time for the shared packet. Do not attribute
+  time saved to either arm. A blinded snapshot
   controls supplied context. The model may have seen later fixes in training.
 - Grade the original claim separately from any later improvement. Attribute
   savings only with comparable, nonoverlapping measurements of runner-minutes
@@ -382,7 +405,7 @@ report, separating ordinary cases and known examples for each procedure.
 
 Before running, the study must name its minimum complete sample, maximum
 cost, tolerable false alarms and valid findings lost, and how much additional
-yield or review effort saved would justify further evaluation. Apply those
+yield would justify further evaluation. Apply those
 criteria separately to each procedure. Recommend retaining checks alone,
 evaluating the judge further or collecting missing evidence. Results confer
 no authority to act.
@@ -391,6 +414,23 @@ no authority to act.
 
 A future implementation can reuse the same selection and result contracts.
 It requires a separate decision to ship each new trigger, reader and effect.
+
+For example, consider a repository running the shared CI check with a
+conditional judge. A merged pull request wakes the host through the hub.
+The host reads the change and matches either the testing area or a change
+under `services/`. It batches matching merges until a configured count or
+deadline, whichever comes first. A weekly sweep picks up missed events.
+An account at capacity leaves the batch due. Once admitted, the check
+finds several broad runs with the same missing owner. A fresh judge
+examines that cause once with the relevant changes, under a fixed budget.
+The report updates one open finding. The next digest includes it only if
+the evidence or disposition changed.
+
+The definition can omit the agent for check-only work. An agent-only
+procedure consumes the frozen context directly. A conditional agent runs
+when a declared condition on validated check output holds. An incomplete
+check never satisfies a condition that means no candidates. Keep the
+pilot's paired evaluation unconditional even for an empty baseline.
 
 - **Waking a procedure.** Accept known [hub](../plugin/hub/README.md)
   signals, a due time, a manual request or a qualifying factory event.
@@ -411,6 +451,12 @@ It requires a separate decision to ship each new trigger, reader and effect.
   record an intent before writing and reconcile uncertain writes before a
   retry. Never let a model call the tracker directly. Coordinate with
   [reactive remediation](reactive-remediation.md) so one failure has one owner.
+- **Avoiding loops.** Carry the originating run and cause through any
+  approved handoff. Ignore notifications and writes produced by the same
+  procedure as new triggers for that cause. A linked fix can still supply
+  evidence for a pending recheck. Allow cross-procedure triggers only on
+  declared, acyclic routes with a shared budget and a deduplication key
+  per origin, target and cause.
 - **Other investigations.** The same approach could study recurring merge
   conflicts, slow or flaky tests, coverage gaps, changed-area logic errors
   and resource allocation. Each needs its own evidence, controls, cost
@@ -426,10 +472,10 @@ of the pilot.
 | --- | --- | --- |
 | Record the decision and evaluation protocol | Reviewed designs | One architecture decision covers local and shared authority. Freeze example manifests, grades and the pilot limits before collecting results. |
 | Resolve procedures and preview discovery | Protocol | Equivalent inline and pinned fixtures, distinct provenance, typed overrides, rejected unsafe inputs and local [Exchange](exchange.md) validation without execution. |
-| Isolate snapshots and admit model sessions | Protocol | Real confinement probes, bounded model calls and cancellation tests, including refusals. |
+| Isolate snapshots and admit model sessions | Protocol | Real confinement probes, sanitized output, bounded model calls, cancellation and revocation between preparation and launch. |
 | Track outcomes locally | Protocol | Stable grouping, independent arms, repeated and out-of-order attempts, complete rechecks, expiry and report parity. |
 | Exercise test selection and documented behavior | Resolution and isolation | Historical and negative controls pass through the common interface, including a repository check and prompt. |
-| Run a paired study | All earlier changes | Document the manual command, retain a local comparison from real history and a separate verdict for each procedure. A blocked run stays open with the reason. |
+| Run a paired study | All earlier changes | Test the worked grading packet. Document the manual command, retain a local comparison from real history and a separate verdict for each procedure. A blocked run stays open with the reason. |
 
 ## Left out
 
@@ -438,3 +484,8 @@ and grants no agent permission to file, change configuration, weaken checks
 or submit fixes. It does not promise that historical performance predicts
 live precision. Shipping plugin commands, scheduled collection or public
 discovery requires separate review and evidence that teams benefit.
+
+## Review
+
+On 2026-12-15 an independent Codex reviewer (`fresh_critique`) examined
+the design and build order at commit `eba985beb69b3a04bbbad188ae3ca3d2f60df064`.

@@ -67,7 +67,7 @@ working repository.
 discovery:
   version: 1
   title: Find unnecessary full test runs
-  summary: Identify changes that ran every test because no area owns them.
+  summary: Identify changes that would select every test because no area owns them.
   topics: [testing]
   docs: README.md
   example: examples/report.md
@@ -186,8 +186,9 @@ Neither the website nor the index becomes a runtime dependency of the
 An author can publish a reproducible exercise using synthetic or openly
 shareable cases. A separate contributor can submit a reproduction,
 including a disagreement or a failing counterexample. Credit both
-contributors. Link each result to the tested revision, effective settings
-digest, fixture revision, method, model if used, date, case counts,
+contributors. Link each result to the tested source revision, hashes of
+the effective definition and host profile, fixture revision, method,
+model if used, date, case counts,
 exclusions and observed cost with units. Include false alarms and
 inconclusive cases. Explain when estimates depend on local prices.
 
@@ -249,9 +250,12 @@ the plugin still follow the [extension contribution path](../plugin/EXTENDING.md
 - **Directory preview.** Follow the [browser design process](README.md#stages)
   before adding search and detail pages to a private site preview. Test
   discovery, keyboard navigation, empty results, stale entries and safe
-  rendering of hostile descriptions. Publication needs separate approval.
+  rendering of hostile descriptions. Hide evidence filters and badges
+  until the site can verify the records below. Publication needs separate
+  approval.
 - **Evaluation contributions.** Add version-specific reproduction and
-  dispute records with tests for mismatched pins and redaction. Consider
+  dispute records with tests for mismatched pins, settings, profiles
+  and redaction before enabling evidence filters or badges. Consider
   other kinds only after reviewing the trial.
 
 For any approved trial, agree on a review date and a maintenance time
@@ -270,3 +274,8 @@ from the evidence a reader needs. Automatic installation, centralized
 execution and remote changes to a team's pins or permissions would give
 discovery authority over working repositories. This proposal includes none
 of those features.
+
+## Review
+
+On 2026-12-15 an independent Codex reviewer (`fresh_critique`) examined
+the design and build order at commit `eba985beb69b3a04bbbad188ae3ca3d2f60df064`.
