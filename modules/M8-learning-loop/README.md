@@ -171,6 +171,33 @@ an optional [deep-review tracker](templates/deep-review-tracker.md) keeps the
 list versioned and queues a re-review of every area last reviewed under an
 older version.
 
+## A cause that returns
+
+A repair can fail quietly: the same cause comes back in a later window,
+under another name or at another path. The learning loop treats a cause that
+returns as a finding it has not closed, and keeps the judgement away from the
+agents that produced the work:
+
+- **Independent check.** Someone other than the author of the changes the
+  finding is about, and other than the author of the repair, checks the
+  finding against the evidence. That reviewer picks the cause or rejects it:
+  the origin a comparison names is a lead, not a verdict.
+- **A person approves changes to rules.** A repair that edits instructions,
+  gates or reviewer configuration is a scaffolding change, so it waits for a
+  person's approval like every other one (see
+  [Session reflection](#the-two-companion-cycles)).
+- **The same comparison rechecks it.** After the repair merges, the
+  comparison that raised the finding runs again over windows that start after
+  the merge. The finding recovers only on the clear windows its rule asks
+  for; an unavailable signal is not recovery.
+- **A return reopens the finding.** If the cause shows again, the finding
+  reopens under the same identity rather than starting a second one, so the
+  count of returns stays attached to the cause.
+
+[M11 § Rework across runs](../M11-process-observability/README.md#rework-across-runs-a-worked-example)
+works one such comparison through, and an experimental replay
+([tools/recurring-rework/](../../tools/recurring-rework/README.md)) runs it.
+
 ## Maturity levels
 
 - **Lite** — the flywheel is written down ([`FLYWHEEL.md`](templates/FLYWHEEL.md))
