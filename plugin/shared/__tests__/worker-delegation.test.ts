@@ -293,6 +293,27 @@ describe("settle", () => {
     ]);
     expect(settled.reason).toContain("not retried");
     expect(settled.reason).toContain("native way");
+    expect(settled.reason).toContain(
+      "role 'scout' max_concurrency (2) reached",
+    );
+  });
+
+  test("a refusal manifest whose tree_clean is false still aborts", () => {
+    const text = JSON.stringify({
+      version: 1,
+      tree_clean: false,
+      exit_code: 3,
+      refusal: {
+        code: "capacity-exhausted",
+        reason: "workers.max_concurrency (2) reached (2 active)",
+      },
+      briefs: [{ brief_path: "a.md", status: "ok", outbox_md: "/o/a.md" }],
+    });
+    const settled = settle(3, text, ["a.md"]);
+    expect(settled.outcome).toBe("abort");
+    expect(settled.retry).toBe(false);
+    expect(settled.answers).toEqual([]);
+    expect(settled.native).toEqual([]);
   });
 
   test("a failed, timed-out or blocked brief runs natively, keeping its question", () => {

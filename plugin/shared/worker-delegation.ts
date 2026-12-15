@@ -285,6 +285,8 @@ interface ManifestBrief {
   status: string;
   outbox_md: string | null;
   question: string | null;
+  /** Why a `refused` or `failed` brief did not answer, e.g. capacity exhaustion. */
+  error: string | null;
   /** The model the brief itself ran on (`null`: its account's default). */
   model: string | null;
 }
@@ -323,6 +325,7 @@ function manifestFields(text: string): ManifestFields | null {
       status: stringOrNull(brief["status"]) ?? "unknown",
       outbox_md: stringOrNull(brief["outbox_md"]),
       question: stringOrNull(brief["question"]),
+      error: stringOrNull(brief["error"]),
       model: stringOrNull(brief["model"]),
     });
   }
@@ -360,6 +363,15 @@ function unreadRun(
   manifest: ManifestFields | null,
   briefs: readonly string[],
 ): Settlement | null {
+  if (manifest?.tree_clean === false)
+    return {
+      outcome: "abort",
+      retry: false,
+      reason:
+        "the worker run changed the tree it read (tree_clean false): discard every answer, stop and report it",
+      answers: [],
+      native: [],
+    };
   if (exit === 3) {
     if (manifest !== null && manifest.refusal !== null)
       return nativeAll(
@@ -371,15 +383,6 @@ function unreadRun(
       briefs,
     );
   }
-  if (manifest?.tree_clean === false)
-    return {
-      outcome: "abort",
-      retry: false,
-      reason:
-        "the worker run changed the tree it read (tree_clean false): discard every answer, stop and report it",
-      answers: [],
-      native: [],
-    };
   if (manifest !== null && manifest.tree_clean !== true)
     return nativeAll(
       "the worker run's manifest does not say whether the tree it read stayed clean: run every brief the native way",
@@ -476,8 +479,13 @@ export function settle(
   const note = mismatched
     ? `; a ${options.role} brief that ran on another model is never read: the role keeps the model the caller resolved`
     : "";
+  const refused = manifest.briefs
+    .filter((brief) => brief.status === "refused" && brief.error !== null)
+    .map((brief) => brief.error);
+  const refusedDetail =
+    refused.length === 0 ? "" : ` (${[...new Set(refused)].join("; ")})`;
   const how = native.some((brief) => brief.status === "refused")
-    ? "refused briefs are not retried with jig worker: run them the native way now"
+    ? `refused briefs${refusedDetail} are not retried with jig worker: run them the native way now`
     : "do not retry jig worker for them: run them the native way now";
   const reason =
     outcome === "answers"
