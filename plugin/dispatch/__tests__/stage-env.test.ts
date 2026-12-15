@@ -67,4 +67,35 @@ describe("buildStageEnv", () => {
     expect(answers.none).toBeNull();
     expect(answers.blank).toBeNull();
   });
+
+  test("clears a stale harness session id the outer process left, beside the one the record minted", () => {
+    // A stale harness id outranks `JIG_SESSION_ID` in the worker's parent
+    // ladder, so one that survives the stage boundary would attribute the
+    // stage's workers to the outer session.
+    const program = `import { buildStageEnv } from ${JSON.stringify(STAGE_ENV)};
+import { launchRecord } from ${JSON.stringify(RECORDS)};
+import { openLaunch } from ${JSON.stringify(PROVIDER_HELD)};
+openLaunch(${JSON.stringify(ID)}, []);
+const env = buildStageEnv(${JSON.stringify(ID)}, launchRecord(${JSON.stringify(ID)}, { sessionId: "minted-session-1" }));
+process.stdout.write(JSON.stringify([
+  env.CLAUDE_CODE_SESSION_ID ?? null,
+  env.CODEX_THREAD_ID ?? null,
+  env[${JSON.stringify(SESSION_VARIABLE)}] ?? null,
+]));`;
+    const child = Bun.spawnSync([process.execPath, "-e", program], {
+      env: {
+        ...process.env,
+        CLAUDE_CODE_SESSION_ID: "outer-claude-session",
+        CODEX_THREAD_ID: "outer-codex-thread",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(child, 0);
+    expect(JSON.parse(child.stdout.toString())).toEqual([
+      null,
+      null,
+      "minted-session-1",
+    ]);
+  });
 });

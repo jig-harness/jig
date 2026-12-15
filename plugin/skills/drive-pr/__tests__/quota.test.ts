@@ -31,6 +31,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeAdapter } from "../scripts/lib/quota/claude.ts";
 import { codexAdapter } from "../scripts/lib/quota/codex.ts";
+import { SESSION_VARIABLE } from "../../../shared/launched-session.ts";
 import {
   detectQuotaBlock,
   maxSleepMs,
@@ -2394,6 +2395,16 @@ describe("binding evidence to the spawned pass", () => {
         FOO: "bar",
         JIG_SESSION_ID: prepared?.correlation.sessionId ?? undefined,
       });
+    });
+
+    it("replaces a session id the driver's environment carried with the pass's own", () => {
+      const prepared = prepareQuotaSpawn(["claude", "-p", "go"], {
+        JIG_SESSION_ID: "stale-driver-session",
+      });
+      expect(prepared?.env[SESSION_VARIABLE]).toBe(
+        prepared?.correlation.sessionId ?? undefined,
+      );
+      expect(prepared?.env[SESSION_VARIABLE]).not.toBe("stale-driver-session");
     });
   });
 
