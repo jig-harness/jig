@@ -437,12 +437,26 @@ threads and whether a pull request can merge are on the forge. Nothing
 shows a tracker item, its pull request and its follow-up as one piece of
 work, nothing shows a pickup's progress before its pull request exists,
 and answering a parked question takes a terminal.
-[design/dispatch-dashboard.md](dispatch-dashboard.md) has how it works. What it will build: the
-dispatch dashboard (item 33) grown into one page, `jig dashboard` in
-`plugin/dashboard/`, with the dispatcher's views (Merge, where it opens while anything
-is safe to merge, Needs you, Running, Queue and History), a Work page for
-each piece of work with its thread, and Hosts, each derived from the line's records at every
-read and none of them stored; marks on item 36's status row (the
+[design/dispatch-dashboard.md](dispatch-dashboard.md) has how it works, with the
+approved Relay prototype in
+[`design/prototypes/relay-dashboard/`](prototypes/relay-dashboard/README.md)
+([scorecard](prototypes/relay-dashboard.scorecard.md)) as the visual and
+interaction reference for both standalone Dispatch and Hub. What it will build:
+the dispatch dashboard (item 33) grown into one page, `jig dashboard` in
+`plugin/dashboard/`, with the Relay views (**Work**, combining dispatchers by
+default with priority, multiple change areas, per-round review history,
+freshness and gaps, activity intervals and each piece of work's detail and
+thread; **Merge**, with heavier-first ranking, local `Move first` and
+`Preview first` recheck impact, fresh head and base verification and explicit
+dependency-hold evidence; **Inbox**, separating decisions and receipts from
+work with durable question identifiers, option versions, authenticated actors
+and separate send versus station receipt; and **Health**, with deduplicated
+merges, pooled cycle-time samples, slot occupancy, capacity excluding stale
+hosts and owner-scoped machine and fleet resources), System, Light and Dark
+themes, Jig's mark, desktop and 390 and 320 CSS pixel phone bottom navigation, and a shared
+host display filter, each derived from the line's records at every read with
+viewer grants enforced server-side before sending records or aggregate counts
+and none of them stored; marks on item 36's status row (the
 drive's round and its time, the unresolved threads by bot and not a bot,
 and the CI hold, which reads held and never failing); a `pickup-progress`
 record that `do-item` and `work-batch` write at each phase, so a Picking
@@ -504,13 +518,14 @@ commit then asks for proof that a person is present. Only the card's Send is bui
 step: the per-pull-request status on the dashboard that exists (rounds and
 resolved parks in the drive ledger, item 36's board read, the phone
 measurement fixture, Ready to merge and placement with the marks, a line one
-repository's tick refreshes, pickup progress, then one design round for the
-whole dashboard and the Running, Queue and Work views), with phone support part of
+repository's tick refreshes, pickup progress, then the approved Relay design
+prototype and the Work, Merge, Inbox and Health views), with phone support part of
 each view's acceptance and the resident dashboard install, URL sharing and
 private-network front guidance filed as items that do not wait on the later
 stages ([dispatch-dashboard.md § Phone scope and access](dispatch-dashboard.md#phone-scope-and-access)); then each piece of work across machines (the shared thread and the list
 of threads waiting on a person, `jig send --json` with `--expect`, the `jig dashboard` server, its
-Needs you across every source, Hosts and History views and its install,
+multi-host Work, Merge, Inbox and Health views behind the shared host display
+filter and its install,
 the private-network front, the Orca plugin's "Open the dashboard" command and its install from a catalog);
 then the chat, and writes once item 40 settles. Stages 2 and 3 are
 planned in detail once stage 1 has been in use for four weeks, and the

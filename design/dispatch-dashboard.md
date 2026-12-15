@@ -4,44 +4,51 @@
 [stations](../GLOSSARY.md) (pick-up, drive, follow-up), often across
 machines: a headless Linux host running the [dispatcher](../GLOSSARY.md)
 and Orca's server, work started from a laptop, a look from a phone. Where a
-piece of work stands is spread out. Today's dispatch dashboard shows one
+piece of work stands is spread out. A single-host page shows one
 host's dispatcher and no pull request that host does not hold; `jig ask` answers
 one [address](../GLOSSARY.md) at a time; checks, threads and whether a pull
 request can merge are on the forge. Nothing shows an item, its pull request
 and its follow-up as one thing, nothing shows progress before a pull
 request exists, and answering a parked question means a terminal. With this
-built, one page, the [dispatch dashboard](../GLOSSARY.md), opens on what
-is safe to merge or else on what waits for the person, shows what runs and what is queued,
-opens each one end to end
-with its thread, and carries a chat with the [operator](../GLOSSARY.md)
-that explains why work is stuck and drafts what to do, for the person to
-confirm. A host serves the page read-only on its loopback address, a laptop
-serves it to any browser, and Orca, where a person uses it, opens it in its
-own browser. A dashboard that names the person's [hub](../GLOSSARY.md),
-the optional shared control plane ([control-plane.md](control-plane.md),
-item 49), shows every host the hub serves. The page talks to its own
-server through one protocol, and a dashboard reads the hub through a
-second, the source feed.
+built, one page, the [dispatch dashboard](../GLOSSARY.md), serves both a
+standalone dispatcher and a multi-host [hub](../GLOSSARY.md) through the same
+interface: **Work** opens on a combined priority queue across dispatchers with
+each piece of work's detail and review history; **Merge** ranks ready pull
+requests and previews merge impact; **Inbox** separates human decisions and
+receipts from the work queue; and **Health** reports throughput, cycle time,
+agent slot occupancy and host capacity. A chat with the
+[operator](../GLOSSARY.md) explains why work is stuck and drafts what to do,
+for the person to confirm. A host serves the page read-only on its loopback
+address, a laptop serves it to any browser, and Orca, where a person uses it,
+opens it in its own browser. A dashboard that names the person's
+[hub](../GLOSSARY.md), the optional shared control plane
+([control-plane.md](control-plane.md), item 49), shows every host the hub
+serves behind a shared host filter. The page talks to its own server through
+one protocol, and a dashboard reads the hub through a second, the source feed.
 
 **Phone access is a first-class requirement.** A person away from a
 computer must be able to open the dashboard in a phone browser, see what
 waits for them, read enough to decide their next act and answer a parked
-decision. The phone has a deliberate subset, with visible touch controls and a supported
+decision. The phone has a deliberate subset, with bottom navigation at 390 and
+320 [CSS](../GLOSSARY.md) (Cascading Style Sheets) pixels, visible touch controls and a supported
 way in that stays available after a terminal closes. It requires neither
 Orca nor a keyboard. [Phone scope and access](#phone-scope-and-access)
 defines that subset and its acceptance checks; a desktop layout that
 merely fits a narrow screen does not satisfy it.
 
-This is the design of [plan.md](plan.md) item 42. The local dashboard's
-initial views, card filters and Send, which posts a parked decision's answer
-from the browser, are implemented. The cross-machine source feed, the hub and
-the browser writes beyond Send described below remain deferred. It serves the setup the
+This is the design of [plan.md](plan.md) item 42. The approved Relay prototype
+in [`design/prototypes/relay-dashboard/`](prototypes/relay-dashboard/README.md)
+(reviewed in its [scorecard](prototypes/relay-dashboard.scorecard.md)) is the
+visual and interaction reference for both standalone Dispatch and Hub. The
+local dashboard's initial views, filters and Send, which posts a parked
+decision's answer from the browser, are implemented; the Relay views, the
+cross-machine source feed, the hub integration and browser writes beyond Send
+described below follow the [Build order](#build-order). It serves the setup the
 dispatcher is built for: a host that dispatches while people start and steer
 work from their own machines. Its first stage is of use wherever the dispatcher
 runs; the later stages matter where work runs on more than one machine, and
-whether they are built is decided once the first is in use
-([Build order](#build-order)). It grows from today's
-dispatch dashboard and the line it serves
+whether they are built is decided once the first is in use. It grows from the
+dispatch line
 ([dark-factory-dispatch.md § Control](dark-factory-dispatch.md#control-observe-record-report-steer),
 item 33), from [the address commands](../plugin/protocol/addresses.md) and
 the [operator skill](../plugin/skills/operator/SKILL.md),
@@ -75,11 +82,24 @@ for the conversation record.
   forge or the tracker, through `jig send`, the page's Send or, for a merge,
   the pinned merge command. No dashboard server writes for a person: the
   page's Send posts a parked decision's answer from the person's browser to
-  the forge with a token kept in that browser alone, and a laptop's further
-  server writes come from stage 3
-  ([When the dashboard writes](#when-the-dashboard-writes)). The page's own
-  acts, which the person's browser sends straight to the forge or tracker, do
-  not wait for it ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
+  the forge with a token kept in that browser alone
+  ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md)),
+  and a laptop's further server writes come from stage 3 once item 40 settles
+  whose write is a person's
+  ([When the dashboard writes](#when-the-dashboard-writes)). Merge ranking and
+  local ordering or preview grant no merge authority; delegated auto-merge
+  remains gated on item 40 and item 9. The page's own acts, which the person's
+  browser sends straight to the forge or tracker, do not wait for stage 3
+  ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
+- **Viewer grants are enforced server-side before data leaves.** Every view
+  and aggregate count (work rows, merge candidates and holds, inbox counts and
+  receipts, health totals, medians and host capacity) is filtered by the
+  viewer's grant and visibility class on the server before anything is sent to
+  the browser.
+- **Governed data sources, never live per-row requests.** Every view draws from
+  scoped snapshots and existing governed sources
+  ([ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md)); rendering
+  lists and counts never triggers a live forge or tracker request per row.
 - **The dashboard stores no copy of the line.** Each read derives its views from
   the records the line keeps ([plugin/RECORDS.md](../plugin/RECORDS.md)).
   What it holds in memory, each source's last snapshot and a minute of
@@ -110,161 +130,134 @@ pull request it opens and that pull request's follow-up, joined by their
 aliases (the item key, the branch, the pull request). A pull request with
 no item is one, and so is an item with no pull request yet.
 
+Standalone Dispatch and the [hub](../GLOSSARY.md) share one Relay interface,
+whose visual and interaction reference is the approved prototype in
+[`design/prototypes/relay-dashboard/`](prototypes/relay-dashboard/README.md)
+([scorecard](prototypes/relay-dashboard.scorecard.md)). It organizes the line
+into **Work**, **Merge**, **Inbox** and **Health**:
+
 | View | It answers | Built from |
 | --- | --- | --- |
-| **Merge**, where the dashboard opens while merge now holds a pull request | What can I merge now: merge now, approve first, update next, in order | item 36's [merge-ready predicate](dispatch-board.md#ready-exactly) |
-| **Needs you**, where it opens otherwise | What waits on me: parks with their framed decisions, approve-first pull requests, a follow-up's question, stalled pickups, double claims, a host that stopped answering, each opening with its act | the line's needs, the Ready to merge lanes, each source's state |
-| **Running** | What is being worked on, and where: Driven and Picking up, under the host's load, every gauge against its own line | item 36's board read and placement, with pickup progress |
-| **Queue** | What starts next, and why not yet: Coming, the served people's ranked queue and each held item's reason | item 36's placement and item 44's ranking |
-| **Work**, an opened card | In stage 1, one pull request or one item: its rounds with their times, checks, the CI hold, answered parks and the follow-up. From stage 2, one piece of work end to end: its stations, each round with its unresolved threads, and one thread | stage 1: the line and the [drive ledger](../GLOSSARY.md); from stage 2, `jig ask` and the fold by aliases |
-| **History** | What ended and why, filterable, by piece of work too | the outcome log |
-| **Hosts** | Each source's last tick and how overdue, accounts and walls, failed reads, protocol version | each host's line and `hello` |
+| **Work** | What is in flight across dispatchers in priority order: combined work queue by default, state, multiple [change areas](../GLOSSARY.md), per-round review history, freshness and gaps, activity intervals and an opened item's detail and thread | scoped snapshots, item 36's board read and placement, pickup progress, [drive ledgers](../GLOSSARY.md) and on-demand `jig ask --thread` for an opened detail |
+| **Merge** | What is ready to merge and in what order: heavier-first ranking by issue priority, released pickup holds, high-risk lines, total changed lines and time ready; local `Move first` and `Preview first` recheck impact; fresh head and base verification; explicit dependency-hold evidence | item 36's [merge-ready predicate](dispatch-board.md#ready-exactly), scoped readiness snapshots, change-area risk metadata and explicit pickup-hold dependency evidence |
+| **Inbox** | What needs a human decision and what became of recent answers: open questions separated from the work queue, durable question identifiers, option versions, authenticated actor, confirmation preview, separate send versus station receipt states and settled outcomes | the line's framed needs (`jig ask --waiting`), [question groups](../GLOSSARY.md), browser Send state and `need_leaves` settled receipts |
+| **Health** | How the line and its hosts are performing: merged pull requests deduplicated by repository and pull request, pooled pickup-to-merge median cycle time, agent slot occupancy hours, new stalls, current capacity excluding stale hosts and per-host report freshness and status | the [outcome log](../GLOSSARY.md), host capacity and load reports and `hello` source status (with machine and fleet resources gated by owner visibility) |
 
-Merge, Needs you, Running, Queue and History are the views in the
-[dispatcher](../plugin/README.md#the-dispatcher), each a tab with its count and each one
-column of full-width cards, with the merge flash above every other view
-while merge now holds a pull request, and the keys and the ⌘K palette
-[dispatch-board.md § Five views](dispatch-board.md#five-views-one-column-of-cards)
-lists. The dashboard's design round starts from them. Each question gets a page
-of its own; the counts on every tab and the flash provide the morning
-glance across views. A card shows the act, the ask and the recommended option with
-its cost, never a full framed decision in place, with the other options,
-the steps and the evidence folded.
+**Shell, branding and navigation.** The top bar carries the Jig symbol and
+wordmark (retaining the repository's existing vector paths with theme-specific
+ink and accent), primary view navigation with live counts on **Merge** and
+**Inbox**, the host scope selector and a theme selector offering **System**,
+**Light** and **Dark**. **System** follows device color-scheme changes, browser
+storage retains an explicit preference where supported, and an optional
+`?theme=` query parameter overrides it for that visit. Desktop places
+navigation in the top bar with quick-jump links from **Work** to **Merge** and
+**Inbox**. At phone widths (390 and 320 CSS pixels), navigation moves to a
+bottom bar while detail panes drill in cleanly with back links.
 
-**A card and how it opens.** Every card on every view, and every row of
-History and of the tick strip, is a [card with gutter](../GLOSSARY.md):
-its first column is a gutter of one width holding a bare chevron, so the
-chevron sits at the same place on every card of a view whatever text
-follows it. The chevron is a real button with its open state, which Enter
-and `o` reach on the focused card; the tick strip's rows, which the
-keyboard's card order leaves out, open by their chevron or a tap. A click
-or tap anywhere else on the card opens and closes it too, unless it lands on a link, a button or a field, or
-inside what the card opened; a press that moved on its way (a scroll or a
-drag) or that ends a text selection does not count as one. A double-click
-that selects a word leaves the card open or closed as it was: its second
-click undoes what its first one did, so a single tap still toggles at once,
-with no wait for a second. An open card draws a line down its gutter beside
-what it opened. The load's holds and
-reservations, the accounts list and the list of repositories on Running, and
-the folds of the Help view, are headings on the same gutter, opened by their
-chevron or a tap on the heading. The accounts list starts open. On Needs you,
-each act heading uses the same disclosure. It shows the act icon, matching
-count and oldest wait. It opens on the first ten cards, with a control to show
-the rest. Investigate starts folded when Decide or Authorize cards are
-present. The cards a person's answer hid fold into one muted line above the
-list (`6 cards hidden by answers · show`), a full touch target at every width,
-that opens to one note per hidden card and closes again; with none hidden,
-nothing shows.
+**Host selector as a display filter.** Standalone Dispatch and Hub share one
+shell, preserving standalone single-host operation, routing, refresh and
+administrative views (Help, settings and diagnostics). When multiple hosts
+report through a hub, **Work** opens on **All dispatches** by default so work
+across hosts appears in one priority queue rather than separate host silos.
+Choosing a host in the header narrows **Work**, **Merge**, **Inbox** and
+**Health** as a display filter only; filtering or sorting in the browser never
+alters dispatcher scheduling. Stale hosts are flagged directly in the selector
+and view headers alongside partial-coverage notices.
 
-**Filters.** On desktop, the text filter comes first. A **dashboard filter
-facet** is one independent card property, such as repository or act, that a
-person can select to narrow a view; it is unrelated to a [label
-facet](../GLOSSARY.md). Filters below it show each value with its icon,
-name and matching count. Selected values within a dashboard filter facet match
-any of those values, and the dashboard filter facets combine with one another.
-A dashboard filter facet with more than six values uses a select. An active filter shows
-“Showing N of M” and a Clear control. Sharing the address preserves the view
-and its filters. Needs you shows the oldest wait alongside its act and
-repository filters, with additional facets for who is waiting, stage and
-age when they have multiple values. Merge and Running offer a repository
-facet when the view contains multiple repositories.
+**Work view.** Work lists every piece of work in flight across the selected
+scope in priority order by default (`Urgent`, `High`, `Medium`, `Low`, `Unset`,
+`Unknown`), with search, repository filter and display sort (priority first,
+most rounds, longest stall, or the **dispatch order** the dispatcher would start
+next, with each held target's reason). Each row shows issue priority, title,
+repository, host, real local, forge and tracker links (rendering plain
+identifiers where a link is unavailable), current state and wait duration, diff
+size (`+additions` / `-deletions`) with multiple change areas (flagging
+high-risk areas and counting each changed file's lines once even when several
+areas overlap), round count with a per-round new-comments sparkline and latest
+open threads, and elapsed and active time.
 
-**Running's load.** Running opens with the host's load as the tick read it
-(the line's `load`). The headline gives the [load factor](../GLOSSARY.md)
-and names the gauge that binds ("Load 150%, processors binds"), and one
-fixed sentence under it says what the figure is: "The fullest gauge
-against its own line, not a sum." Below it each gauge has a row of its
-own, always open on every viewport, so every gauge's fill shows without
-opening anything: the gauge's icon and name, a bar, its percent, and what
-it read with its line ("load 21.6 on 16 cores · line: 0.9 per core"). The
-bar runs from 0 to 150%, and the gauge's line is a vertical tick two
-thirds along it, at 100%. A gauge at or past its line draws the part of
-its fill past the tick in the alarm colour with a hatch, and an "over its
-line" tag with its warning icon, so the state does not rest on colour
-alone. The gauge that binds has a bold name and a "binds" tag. A gauge the
-host did not read has an empty dashed bar, "not read" in place of its
-percent, and the reason it read nothing where the reading goes. Each bar
-names itself to a screen reader ("Processors at 150% of its line, over
-it"). On a wide row the name, bar, percent and reading sit on one line, in
-columns the gauge rows share; on a phone the name and percent lead, the
-bar runs the row's width, and what it read moves under the bar. Under
-[forced colours](../GLOSSARY.md) (the operating system's high-contrast
-mode) the bar's edge, the tick and the dashed edge are borders in the
-system's text colour and the fill is drawn in it. The launches the factor
-held or would have held and each kind's memory reservation sit under the
-gauges in one fold titled with its count: "Would have held 2 launches ·
-reservations" while the dispatcher only reports, "Held 2 launches ·
-reservations" once it enforces the load, and "no launch" when none was;
-the fold is left out when nothing was held and no reservation is known. A
-percent under 100% never rounds up to it, so "100%" always means a gauge
-at or past its line (a fill just past it, such as 100.4%, still reads "100%"). A
-stacked bar is not used (it reads as a sum), nor a dial per gauge (a row of
-dials does not fit a phone), and the gauges are not folded away. The gauge row is
-Running's own, not a shared part of the card system.
+Opening a piece of work shows its detail pane (a side panel on desktop, a
+drill-in view on a phone): full state reason, direct links to **Merge** preview
+or **Inbox** decision when applicable, expandable change areas with risk flags,
+time since pickup broken into **Active**, **Stalled**, **Waiting** and
+**Unknown** activity intervals, and **per-round review history**. The review
+history chart plots new comments per round as columns, the **first-observed
+unresolved thread count** per round as a line, and independent tracks for build
+failures and merge conflicts, which can overlap in the same round. A range
+scrubber and previous/next steppers inspect any round with its commit revision.
+Missing observations leave an explicit gap (`?`) rather than zero: silence
+never establishes zero comments or a stall. Freshness indicators name stale
+hosts and incomplete coverage explicitly.
 
-**What is coming.** Queue lists every target in the dispatcher's order, by
-what will happen to it. "Starts next" always leads and has no fold; held,
-reported and "Will not start" follow, each a folding heading with its count.
-"Will not start" starts folded when it holds more than five cards as the view
-opens, and a later refresh leaves it as it is. Its heading says why in counts, the commonest reasons first ("68 assigned by
-someone who cannot write, 2 who assigned it cannot be read again"), counting
-only the cards a filter leaves. Each card's meta line shows its repository and
-its source. Beside the text filter, Queue offers repository, source, kind
-(pull request or item) and group, each with its counts, in an order that does
-not move when the cards are regrouped. A **Group by** switch lays the same
-cards out by what happens (the default), repository, source or not at all; a
-card outside the default says what will happen to it. Every grouping keeps the
-dispatcher's order within it, so going back to what happens restores that
-order exactly. A grouping other than the default travels in the address as
-`group-by`.
+In stage 1, an opened item shows one pull request or one item from the line and
+the drive ledger; from stage 2, it joins its item, pull request and follow-up
+end to end with their correspondence thread via `jig ask --thread`.
 
-**One identity for a pull request and an issue.** Wherever a card names a
-pull request or an issue it draws its [work identity](../GLOSSARY.md): an
-icon, the number or key as its link, and a Copy of the number or key. The
-icon opens a popover, by a tap, a click, focus or a resting mouse: the
-kind with its product ("Linear issue", "GitHub pull request, open"), the
-quoted title or that the read holds none, where the dispatcher holds a pull
-request, the repository, the standing and number or key, the linked work,
-and one link out ("Open in Linear", "Open on GitHub"). A pull request's
-icon shows only its standing on the forge (open, draft, merged, closed, or
-dashed while not read); where the dispatcher holds it stays with the card's
-status mark and stage chip. An issue's icon is the same for GitHub Issues,
-Linear and Jira, since the page reads no live state of an issue. The
-identity is a card's one link to its pull request or issue; a link that
-goes elsewhere stays on the card and says where.
+**Merge view.** Merge ranks only pull requests in the `merge-now` lane of
+[`Ready to merge`](dispatch-board.md#ready-exactly), whose scoped readiness
+snapshot proves them ready against the exact current head and target base and
+which carry a pinned merge command. The `approve-first` and `update-next` lanes
+stay visible in a separate, unranked group beneath the candidates, each marked
+with what it still needs (an approval or a branch update).
+Readiness is never inferred from ranking. Candidates follow a **heavier-first
+ranking** so larger or higher-risk changes land first and smaller changes
+absorb any resulting conflicts. The ranking compares, in order:
 
-**Linked work.** From the line's `links` field, a card shows its
-[linked work](../GLOSSARY.md) inline after its identity, behind a link
-icon, as smaller identities with their Copy in their popover: up to two,
-then "+N more". The popover and the opened card list all of it, or say
-which case holds: "none found" when the tick found none (for an issue,
-"none found among this repository's open pull requests"), and "not known
-for this read" when the line has no `links` for the row. The face says
-nothing in either case.
+1. issue priority (`Urgent`, `High`, `Medium`, `Low`, `Unset`, `Unknown`);
+2. confirmed pickup holds released;
+3. changed lines touching high-risk change areas, counting each file once even
+   when several high-risk areas cover it;
+4. total changed lines (`+additions` + `-deletions`);
+5. longest time ready;
 
-**Naming a repository's tracker.** The page names a repository's tracker
-by the product its configuration's adapter (`tracker.adapter` on the line)
-names: GitHub Issues, Linear or Jira, an unknown adapter by its own word.
-Where the line does not say, it speaks of the repository's issues; no
-string the page shows says "tracker".
+with repository name, then issue number (absent last), then pull request number
+settling ties so the order is total even for pull requests with no item, and
+unknown values sorting last in each comparison.
 
-**Decision cards in Needs you.** The closed card shows each decision's
-position, class, question, recommended option and any different pick. Tap a
-question to open the card and read the remaining options, steps and evidence.
-Option buttons pick an answer directly. On a touch device the card offers
-picking and copying. Notes and answers in your own words are available on
-the expanded desktop card.
+**Explicit dependency-hold evidence.** Released pickup holds must come from
+explicit dependency evidence rather than `LineReady.unblocks` alone, which
+tracks serialized pull requests. Releasing a hold does not guarantee immediate
+pickup, because other dispatcher eligibility checks still apply.
 
-The copy controls gather the active answers into one comment. Guarded picks
-first show a check panel with the option's effects and costs and the reason
-for confirmation. Changing an answer, updating its framing or moving focus
-away clears confirmation. The “Paste in a pull request comment” link and the `p` key open the
-same place to paste the comment; the card’s pull-request identity link
-opens the pull request itself. The For everyone filter uses the line's
-answer state. Counts marked “here” reflect answers kept by this browser, and the decision totals count every card, so they are hidden while a filter is on.
+**Local merge preview and fresh head/base recheck.** Selecting a ready pull
+request shows its verified checks, change-area risk breakdown, pickup holds it
+would release and pull requests targeting the same repository and base that
+will need a fresh check after the merge. **Move first** reorders candidates
+locally in the browser (the local order also appears in Work detail until
+reload), **Preview first** shows the hypothetical post-merge state within
+Merge, and **Reset** restores the suggested order. Shared files among ready
+pull requests highlight where to recheck, while only fresh forge checks against
+the exact head and updated base can confirm a conflict. Ranking and local
+preview grant no authority to merge: merging remains the person's act through
+the pinned merge command, the forge or the Orca panel, while server commits and
+delegated auto-merge remain gated on item 40 and item 9. Any future GitHub App
+approval flow requires separate authorization, revision binding, refresh,
+confirmation and auditing.
+
+**Inbox view.** Inbox carries every need the board's Needs you holds, including
+needs with no choice to pick (stopped drives, double claims, forge-blocked pull
+requests): these show as **Needs your action** cards with their evidence and
+acts (open, copy command) and no Send. Inbox separates human decisions and
+their receipts from the
+Work queue into **Needs your answer** (open requests) and **Recent outcomes**
+(answered, acted on, held, refused or expired). Every request carries a
+**durable question identifier**, decision class, **option version** (framing
+digest), target receiver, linked work record, evidence, recommended option with
+costs and alternatives. Answering requires an explicit choice and a
+confirmation preview naming the exact option, target, receiver and
+authenticated actor. Under
+[ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md),
+Send posts the comment directly from the person's browser with the person's own
+token (and Copy offers the `jig send` command where Send is unavailable).
+**Sending a choice** (`Answered`, recorded when the forge accepts the comment)
+and **station receipt** (`Acted`, `Held` or `Refused`, recorded when
+the station reads and processes it) are distinct events displayed separately so
+a person always sees whether the station has acted on their reply. `Expired` is
+separate from both: an unanswered park that reaches its expiry records an
+expired-park receipt with no answer sent or processed.
 
 **One card for an identical question.** Needs whose decisions are identical
-apart from their own target are one card, a [question group](../GLOSSARY.md)
+apart from their own target fold into one [question group](../GLOSSARY.md)
 ([need-classes.md § Identical questions fold](need-classes.md#identical-questions-fold)).
 The card asks the question once, with the target replaced by "each item" or
 "each pull request", says how many it covers ("8 items"), and lists every
@@ -293,85 +286,157 @@ now. A pick is kept for the targets and framings it was made for: a target
 joining or leaving, or one framed or parked again, drops it and says so, and
 a send that reached every target forgets it. A target whose answer the tick
 refused, or whose facts changed so it no longer matches, leaves the group and
-is a card of its own. The tab, the answer and
-each act's heading count needs, one per target, as `jig ask --waiting`
-lists one entry per target address. The filter shows a group's card when
-any of its targets' repositories, stages or people matches; the card still
-lists, counts and answers every target, so leave out the ones the filter
-would hide before sending.
+is a card of its own. The Inbox tab badge and group headings count needs, one
+per target, as `jig ask --waiting` lists one entry per target address. A filter
+shows a group's card when any of its targets matches; the card still lists,
+counts and answers every target, so leave out the ones the filter would hide
+before sending.
 
-**Where the facts come from.** Merge, Needs you, Running, Queue and
-Hosts are drawn from the line each tick writes, with the forge facts its
-board read gathered, so drawing them makes no forge or tracker call, and
-they are as fresh as the tick the page's strip names. The dashboard reads the
-forge itself only for what no tick holds: an opened Work card's thread,
-through `jig ask --thread`, whose forge reads are conditional, so an
-unchanged pull request costs nothing against the forge's limit; a piece of
-work no line holds, such as a drive a person started on a laptop with no
-dispatcher, through `jig ask` in the same way; and, from stage 3, the
-operator's reads and the dry run. Every page the dashboard serves shares those
-answers, which it keeps for a minute per pull request and head. Each
-budget is read on its own: the forge's [GraphQL](../GLOSSARY.md) points
-from `rateLimit`, its [REST](../GLOSSARY.md) (Representational State
-Transfer) requests from the rate-limit headers, and the tracker's own
-limit. A thread's forge reads are REST requests, so they spend none of the
-GraphQL points the board read uses. The dashboard keeps to a share of its own, a
-tenth of each hour's budget (on GitHub, 500 requests or points), and stops
-at that share or when a budget shows less than two fifths of its hour left,
-above the fifth at which the tick skips its board read; its cards then say
-"not read: the forge budget is kept for the drives". However many pages are
-open, the dashboard adds at most a tenth to what the line spends, which with the
-board read's eighth at the size it is built for leaves about three quarters
-of each hour to the drives and `jig send`, whose own spend the tick's floor
-guards as it does with no dashboard. A Work card reads, for its pull request, the
-pull request and its comments, and its timeline when a label request is on
-it: two or three forge requests for a pull request whose comments and
-timeline each number fewer than 100 entries, which its follow-up shares. A
-listing ends at the first page of fewer than 100, so each further 100
-comments or timeline entries is one more request, up to the 30 pages `jig
-ask` reads of each, and a count that is an exact multiple of 100 costs one
-more, empty request to show the end: a pull request with 201 comments costs
-three comment requests beside the pull request's own read, and one with
-exactly 100 comments and 100 timeline entries five forge requests. Each item costs
-one tracker read, its issue links among them. So a pull request of that
-size with its item and follow-up costs two or three forge requests and one
-tracker read, and a five-item batch the same forge requests and five
-tracker reads. An unchanged conditional read costs nothing, so a person who
-opens 30 Work cards of that size in an hour spends about 90 forge requests
-and 30 tracker reads, the first time each card is read, and a card with
-long threads costs more by its pages. `jig dashboard status` reports what the dashboard spent
-against each budget, and `jig doctor dashboard` fails when a tick skipped its
-board read in an hour the dashboard read.
+**Settled recently.** What left Inbox does not vanish without a trace. Under
+**Recent outcomes** (and the 24-hour settled list, folded when long), each need
+that left the line in the window appears newest first: its target, repository
+and link, the question or act it carried, when it left, by whom and how, and a
+link to its outcome rows. *By whom* is the person (their login, and the comment
+they answered in), the tick (naming the rule), the steward (naming its record),
+or no one because the need's facts changed (its pull request is no longer
+open). An answer a station took and did not carry out shows with its outcome,
+held or refused, and its reason, while its open request stays above; one answer
+that settled several targets is one entry listing them. The tick writes one
+`need_leaves` row for every need that the line it writes no longer holds that
+the line before held, whatever its notify stage did, so a need that leaves and
+returns is two entries, and the line's `settled` list is the last day of those
+rows with the unsettled answers. The section adds no forge or tracker call.
+`jig ask --settled --json` answers the same list for the Orca panel and for an
+agent.
 
-Needs you is read again at each request: nothing is queued in it, and
-acting on an entry writes the record its station reads. Every card ends
-with the tick and the host it was read at.
+**Health view.** Health reports line activity, outcomes and host capacity
+across selectable time windows (yesterday, 7 days and 14 days) narrowed by the shared host
+selector:
 
-**Settled recently.** What left Needs you does not vanish without a trace.
-Below the open cards, a section folded to one line with its count ("12
-settled in the last 24 hours · show") lists each need that left the line in
-the window, newest first: its target, repository and link, the question or
-act it carried, when it left, by whom and how, and a link to its History
-rows. *By whom* is the person (their login, and the comment they answered
-in), the tick (naming the rule), the steward (naming its record), or no one
-because the need's facts changed (its pull request is no longer open).
-An answer a station took and did not carry out shows with its outcome, held
-or refused, and its reason, while its card stays open above; one answer that
-settled several targets is one entry listing them. The tick writes one
-`need_leaves` row for every need that the line it writes no longer holds
-that the line before held, whatever its notify stage did, so a need that
-leaves and returns is two entries, and the line's `settled` list is the last
-day of those rows with the unsettled answers. The section adds no forge or
-tracker call. `jig ask --settled --json` answers the same list for the
-panel's inbox and for an agent.
+- **Yesterday's outcomes.** The yesterday window counts the pull requests that
+  became ready, merged, remained waiting or were lost that day.
+- **Deduplicated merges and pooled cycle time.** Daily merged pull-request
+  counts deduplicate by repository and pull request number so overlapping host
+  reports never count one merge twice. Median cycle time (pickup to merge)
+  first deduplicates samples by repository and pull request number (taking the
+  latest observation when reports disagree), then pools the distinct samples
+  across the selected scope before taking the median rather than averaging per-host medians.
+- **Agent slot occupancy and stalls.** Agent hours measure occupied time across
+  agent slots, including simultaneous sessions. Stalled work counts each new
+  stall once when work becomes blocked, even when several blockers overlap.
+- **Current capacity excluding stale hosts.** Combined active capacity (`busy`
+  / `slots` and per-host load gauges) includes only current dispatch reports;
+  missing or stale host reports never count as idle slots. The combined view
+  flags partial coverage and names every stale host. Selecting a stale host
+  shows its historical data through its last report timestamp and reports
+  current load as unknown.
+- **Host load gauges.** For a host's own capacity detail (and standalone
+  Dispatch), the [load factor](../GLOSSARY.md) names the binding gauge ("Load
+  150%, processors binds") with one fixed sentence ("The fullest gauge against
+  its own line, not a sum") and an open row per gauge: icon, name, 0–150% bar
+  with a vertical tick at 100%, percent (values under 100% never round up to
+  100%) and reading with its line. A gauge at or past its line adds an alarm
+  hatch and "over its line" tag; an unread gauge shows an empty dashed bar and
+  "not read" with its reason; forced-colour mode keeps borders and fills in
+  system text colours. Held launches and per-kind memory reservations sit in
+  one disclosure fold under the gauges.
+- **Host reports and owner visibility.** The dispatch reports list shows each
+  host's freshness, load, accounts, walls, failed reads and protocol version,
+  and lets a person click a host to pivot the shared display filter. Machine
+  and fleet resources (capacity gauges, accounts, walls, workspaces, terminals,
+  paths and receipts) respect **owner visibility**: only the host's owner
+  locally, or a hub viewer with a `fleet` grant covering the host's enrolled
+  repositories, receives them. Scoped non-owner viewers receive only permitted
+  public repository metrics computed strictly from their granted repositories.
 
-**Marks on every pull request card.** To item 36's status row (conflicts,
+**Disclosure rows and filters.** Expandable rows, cards and disclosure folds
+keep a consistent chevron button (`Enter` and `o` on keyboard, tap on touch)
+whose open state ignores drags, scrolls, text selections and clicks on nested
+links or controls. Sharing the URL preserves the active view and filters.
+
+**One identity for a pull request and an issue.** Wherever a row or card names
+a pull request or an issue it draws its [work identity](../GLOSSARY.md): an
+icon, the number or key as its real forge or tracker link (or a plain
+identifier when no link is available), and a Copy control. The icon opens a
+popover by tap, click, focus or resting mouse showing the kind with its product
+("Linear issue", "GitHub pull request, open"), quoted title, standing,
+repository, [linked work](../GLOSSARY.md) and one link out ("Open in Linear",
+"Open on GitHub"). A pull request's icon shows only its standing on the forge
+(open, draft, merged, closed, or dashed while not read); where the dispatcher
+holds it stays with the row's state badge. An issue's icon is the same for
+GitHub Issues, Linear and Jira, since the page reads no live state of an issue.
+
+**Linked work.** From the line's `links` field, a piece of work shows its
+[linked work](../GLOSSARY.md) inline after its identity, behind a link icon, as
+smaller identities with their Copy in their popover: up to two, then "+N more".
+The popover and the opened detail pane list all of it, or say which case holds:
+"none found" when the tick found none (for an issue, "none found among this
+repository's open pull requests"), and "not known for this read" when the line
+has no `links` for the row.
+
+**Naming a repository's tracker.** The page names a repository's tracker
+by the product its configuration's adapter (`tracker.adapter` on the line)
+names: GitHub Issues, Linear or Jira, an unknown adapter by its own word.
+Where the line does not say, it speaks of the repository's issues; no
+string the page shows says "tracker".
+
+**Where the facts come from.** Work, Merge, Inbox and Health are drawn from
+scoped snapshots of the line each tick writes, the outcome log and the forge
+facts the board read gathered, so drawing them makes no live per-row forge or
+tracker request, and they are as fresh as the tick or host report named in the
+view. Server-side viewer grants are applied before sending any record or
+aggregate count. The dashboard reads the forge itself only for what no tick
+holds: an opened Work item's full correspondence thread, through
+`jig ask --thread`, whose forge reads are conditional, so an unchanged pull
+request costs nothing against the forge's limit; a piece of work no line holds,
+such as a drive a person started on a laptop with no dispatcher, through
+`jig ask` in the same way; and, from stage 3, the operator's reads and the dry
+run. Every page the dashboard serves shares those answers, which it keeps for a
+minute per pull request and head. Each budget is read on its own: the forge's
+[GraphQL](../GLOSSARY.md) points from `rateLimit`, its
+[REST](../GLOSSARY.md) (Representational State Transfer) requests from the
+rate-limit headers, and the tracker's own limit. A thread's forge reads are
+REST requests, so they spend none of the GraphQL points the board read uses.
+The dashboard keeps to a share of its own, a tenth of each hour's budget (on
+GitHub, 500 requests or points), and stops at that share or when a budget shows
+less than two fifths of its hour left, above the fifth at which the tick skips
+its board read; its detail panes then say "not read: the forge budget is kept
+for the drives". However many pages are open, the dashboard adds at most a
+tenth to what the line spends, which with the board read's eighth at the size
+it is built for leaves about three quarters of each hour to the drives and
+`jig send`, whose own spend the tick's floor guards as it does with no
+dashboard. A Work detail reads, for its pull request, the pull request and its
+comments, and its timeline when a label request is on it: two or three forge
+requests for a pull request whose comments and timeline each number fewer than
+100 entries, which its follow-up shares. A listing ends at the first page of
+fewer than 100, so each further 100 comments or timeline entries is one more
+request, up to the 30 pages `jig ask` reads of each, and a count that is an
+exact multiple of 100 costs one more, empty request to show the end: a pull
+request with 201 comments costs three comment requests beside the pull
+request's own read, and one with exactly 100 comments and 100 timeline entries
+five forge requests. Each item costs one tracker read, its issue links among
+them. So a pull request of that size with its item and follow-up costs two or
+three forge requests and one tracker read, and a five-item batch the same forge
+requests and five tracker reads. An unchanged conditional read costs nothing,
+so a person who opens 30 Work details of that size in an hour spends about 90
+forge requests and 30 tracker reads, the first time each item is read, and an
+item with long threads costs more by its pages. `jig dashboard status` reports
+what the dashboard spent against each budget, and `jig doctor dashboard` fails
+when a tick skipped its board read in an hour the dashboard read.
+
+Inbox is read again at each request: nothing is queued in it, and acting on an
+entry writes the record its station reads. Every record carries the tick and
+the host it was read at.
+
+**Marks on every pull request.** To item 36's status row (conflicts,
 checks, threads, merge;
 [dispatch-board.md](dispatch-board.md#the-status-row-on-every-pull-request-card))
 the dashboard adds:
 
 - **Round**: "round 4 · 18 min", from the ledger's `rounds[]`, so any
-  machine shows it, not only the one that launched the drive.
+  machine shows it, not only the one that launched the drive, feeding Work's
+  per-round review history alongside each round's revision, new comments and
+  first-observed unresolved thread count.
 - **Threads, by bot and not a bot.** An unattended drive works only the
   threads an app opened (on GitHub, a GitHub App: `--bots-only`) and leaves
   the rest to a person, so the unresolved count is split the same way, to
@@ -385,76 +450,57 @@ the dashboard adds:
   card's history (stage 1's step 8) only for a thread it has not seen
   before
   ([dispatch-board.md § The board read](dispatch-board.md#the-board-read)).
-  A card outside the detail set, or with a thread whose author the cap or
-  the budget floor left unread, shows the total, and the receipt records
+  A pull request outside the detail set, or with a thread whose author the cap
+  or the budget floor left unread, shows the total, and the receipt records
   the split's cost.
 - **CI hold.** Under the [CI hold](../GLOSSARY.md) label, required checks
-  fail on purpose, so a held card says "held", never "failing", and is
-  never in merge now. Once the board keeps each card's history (stage 1's
+  fail on purpose, so a held pull request says "held", never "failing", and is
+  never eligible for Merge. Once the board keeps each card's history (stage 1's
   step 8), the mark names the last head a tick saw built, "held: not built
   since `a1b2c3d`"; before that, and wherever no tick saw one, it says
   "held: not built at this head". A failing check that is not required
   still reads failing.
 
-A Picking up card shows the pickup's last phase, when it was reported and
-whether its session lives: "validating · 6 min ago · session alive".
+A piece of work in pickup shows the pickup's last phase, when it was reported
+and whether its session lives: "validating · 6 min ago · session alive".
 
 **Opening the workspace.** Where the session runs on the machine whose dashboard
-serves the page, a card opens its workspace and terminal: in Orca through
+serves the page, a detail view opens its workspace and terminal: in Orca through
 `orca terminal switch`, in Herdr through its attach command. Anywhere else
-the card shows the path and the command as text.
+the view shows the path and the command as text.
 
 ### Words and their icons
 
 The page draws each word the records give a closed set with one icon, so a
 reader learns a drawing once and finds it on every view. One map in the
 page's source (`dashboard/src/icons.ts`) ties each word to its icon from
-the pinned `lucide-react` package, as the design round's icon table gives
-it ([round 2's handoff](prototypes/dispatch-dashboard/generated/round-2-handoff.html),
-with round 2b's rows for the answer states): what a
-card is about and a pull request's standing, the acts, the stages, where a
-coming item came from and what will happen to it, the Ready to merge lanes,
-the load gauges, an account's state, why a need waits, the answer states
-and the page's own controls. Every view and the Help view draw from that
-map, and a test reads each recorded set where the code declares it, so a
-word added to a set with no icon in the map fails the gates. A word the map
-does not hold, such as a cause, stage, source or answer state a newer
-dispatcher records, is drawn as its word alone. An act or queue group the
-views do not enumerate is not drawn at all: the grouping lists only the known
-ones. The map also holds the icons the card system's work identity and
-decision rows draw (an issue, linked work, a person's own words, a note)
-and a retry control's, which no view draws today.
+the pinned `lucide-react` package, matching the approved
+[Relay prototype](prototypes/relay-dashboard/README.md) across navigation,
+priority levels, pull request standing, decision acts and outcomes, work
+states, merge readiness and impact cues, load gauges, host freshness and page
+controls. Every view and the Help view draw from that map, and a test reads
+each recorded set where the code declares it, so a word added to a set with no
+icon in the map fails the gates. A word the map does not hold, such as a cause,
+stage, source or answer state a newer dispatcher records, is drawn as its word
+alone.
 
 - **Every icon keeps its word.** The word stands beside the icon, or names
   the control the icon is on; the icon itself is hidden from a screen
-  reader. A need's cause keeps its own words beside its icon, and the
-  status roles keep their key caps (`~`, `…`, `=` and the rest), which
-  already read in greyscale (with every colour shown as a shade of grey) and
-  in [forced colours](../GLOSSARY.md) (the operating system's high-contrast
-  mode, which replaces the page's colours with its own). Where the design keeps a
-  word alone (an answer still waiting, a draft that does not count), the
-  map holds the word with no icon.
-- **A family is told apart by its container.** An act is a filled pill on
-  a card, a stage an outlined chip, a source a dashed chip; a cause, a
-  standing, an account's state and an answer's state are a bare icon beside
-  its word; an act's group, a coming group, a lane and a gauge lead their
-  heading or row. The shapes carry the difference, so it holds in
-  greyscale, and under forced colours the pill is filled with the system's
-  text colour and the chips keep their solid or dashed borders.
-- **A shared word shares its icon** where the meaning is the same: a
-  re-armable source and the rearm stage, a held source and the held group,
-  a merged source and the merged standing. The act Merge asks a person to
-  merge, so it has an icon of its own.
-- **The Help view lists every icon with its word**, set by set, each in its
-  family's container, from the same map.
+  reader. Priority glyphs, review-history markers (`×` failed, `◆` conflict,
+  `?` missing) and status indicators pair shape with text so every state reads
+  in greyscale (with every colour shown as a shade of grey) and in
+  [forced colours](../GLOSSARY.md) (the operating system's high-contrast mode,
+  which replaces the page's colours with its own).
+- **A family is told apart by its container.** Acts, stages, priority badges,
+  state pills, high-risk change-area tags and outcome receipts keep distinct
+  containers and borders so meaning does not rest on colour alone.
+- **The Help view lists every icon with its word**, set by set, from the same
+  map.
 
 A pull request is drawn by its forge standing alone (open, draft, merged,
 closed, or dashed while the forge is not read), and an issue by one icon
-whatever its tracker. Where the dispatcher holds a pull request is the
-card's status mark and stage chip, and its popover says it beside the same
-icons: queued, held, reported and refused take the queue groups' icons,
-needs a person the cause's and following up the followup stage's, and
-driving and waiting have interim icons the design's table does not name.
+whatever its tracker. Where the dispatcher holds a pull request stays with the
+row's state badge and detail pane.
 
 ### Progress before a pull request
 
@@ -639,7 +685,11 @@ that keeps it.
   another address asks for the token again.
 
 **Other writes.** Merging and every other act stay with `jig send`, the
-pinned merge command and the Orca panel until stage 3. On a host, drive
+pinned merge command and the Orca panel until stage 3. Merge's heavier-first
+ranking, `Move first` and `Preview first` are local browser operations that
+grant no merge authority; delegated auto-merge stays gated on item 40 and item
+9, and any future GitHub App approval flow requires separate authorization,
+revision binding, refresh, confirmation and auditing. On a host, drive
 passes run with the person's forge login, so a commit button the host
 serves could be pressed by any process running as the person, a pass
 included. So the server gains no write route until item 40 settles whose
@@ -879,10 +929,10 @@ envelope: the value, or a coded failure with a reason.
 The dashboard's answers name private repositories, threads, accounts and paths,
 read with the person's forge login. So the server answers only its own
 pages, and the page treats every text it shows as data. The content
-security policy and the renderer's rules below hold from stage 1: today's
-dashboard already pins its one script by hash and refuses framing, and the
-Running, Queue and Work views stage 1 adds render text anyone can write through the
-same renderer, HTML off, a remote image shown as its link. Stage 2's server
+security policy and the renderer's rules below hold from stage 1: the page
+pins its script by hash and refuses framing, and Work, Merge, Inbox and Health
+render text anyone can write through the same renderer, HTML off, a remote
+image shown as its link. Stage 2's server
 adds the checks of `Host` and `Origin`, and ships with each of these from
 its first version:
 
@@ -950,7 +1000,7 @@ own machine only.
   a working host) and each pickup's progress record. At the size it is
   built for, 50 cards a repository on the board, that is at most 500
   ledgers a host, about 1 MiB, and 32 MiB only if every ledger were at
-  its cap. History is read when the page asks, never sent in a snapshot.
+  its cap. Outcome history is read when Health asks, never sent in a snapshot.
   `changes(since)` derives what changed from the records the hub holds of
   each host: each record written after the cursor, and the newest line. A
   drive or pickup is sent as `gone` only after a complete authoritative read
@@ -1004,7 +1054,7 @@ own machine only.
   cursor.
 - **Every record a source sends is untrusted.** The laptop checks it
   against the feed's schema, drops one that fails and counts it on the
-  Hosts view, renders its text as text, hands it to the operator as quoted
+  Health view's host status, renders its text as text, hands it to the operator as quoted
   data, and takes a source's `work.merged` only for keys that source holds.
   A host's records show as that host's, never as the laptop's own, and the
   laptop acts on none of them.
@@ -1025,11 +1075,11 @@ own machine only.
   typed actors. No field is there for the shared control plane alone.
 - **A piece of work is a set of aliases** (item keys, pull request
   references), joined on every read from the tracker's issue links, the
-  branch name and the pickup records, each join with its evidence. The
-  Running, Queue and Needs you views join on the branch names and pickup records the line
-  holds, with no tracker call, and an opened Work card adds its items'
+  branch name and the pickup records, each join with its evidence. Work, Merge
+  and Inbox join on the branch names and pickup records the line
+  holds, with no tracker call, and an opened Work detail adds its items'
   issue links from its tracker reads, so a pull request linked to its item
-  only on the tracker is joined on its Work page, not on Running or Queue. A join
+  only on the tracker is joined in Work detail, not in the Work list view. A join
   counts only on evidence the repository's own people wrote: a pickup
   record, a tracker link, or a branch in the repository itself, never a
   fork's, on a pull request whose author is the repository's own
@@ -1066,8 +1116,9 @@ documents for remote workspaces.
 
 **A laptop's dashboard** reads its own machine's records and, when the
 user file names a hub (`dashboard.hub`), the hub's source feed, and the
-forge and the tracker as the person. Its Needs you view says "host silent
-since 09:12" when the hub reports a host silent. Without a hub, a host
+forge and the tracker as the person. Its Inbox and Health views report "host
+silent since 09:12" (and Work flags partial coverage) when the hub reports a
+host silent. Without a hub, a host
 that is off tells nobody, and a phone's page through the host's own front
 fails to open with the host; the hub is the watcher outside the host that
 tells a person
@@ -1076,11 +1127,11 @@ tells a person
 **In Orca**, the plugin keeps its inbox panel, with the merge button that
 runs a merge-now card's pinned command as the person, and its status bar,
 and adds "Open the dashboard", which opens the board and each piece of work in
-Orca's browser. The panel's inbox follows Needs you's rules rather than
-rules of its own: the fold library derives Needs you, and the panel's
+Orca's browser. The panel's inbox follows Inbox's rules rather than
+rules of its own: the fold library derives Inbox, and the panel's
 worker reads it through `jig ask --waiting --json`, which runs the same
 fold, so a rule is changed and tested in one place. Notifications stay
-Orca's notices, each linking to its Needs you card.
+Orca's notices, each linking to its Inbox decision.
 
 **What a team runs, stage by stage.** Stage 1 uses
 `jig dispatch dashboard`; today a person starts it in a terminal. Phone
@@ -1104,21 +1155,19 @@ rules, timestamps and failure states serve desktop and phone.
 
 | On the phone | Scope and reason |
 | --- | --- |
-| Merge, Needs you, Running, Queue and History | Read the next act, progress and recent outcomes while away. Repository selection and History's time window are the basic filters; pagination keeps long lists bounded. |
-| An opened Work card and its decisions | Read the status, ask, recommended option, costs, alternatives and evidence. Stage 1 shows one item or pull request; stage 2 adds the joined thread. Expand details with a visible control. |
+| Work, Merge, Inbox and Health | Reach every view from a bottom navigation bar at 390 and 320 CSS pixels. Narrow by host scope, repository and Health's time window; bounded lists and drill-in detail panes keep mobile screens scannable. |
+| Opened Work detail, Merge impact preview and Inbox decisions | Read status, per-round review history, change areas, local Merge recheck impact, and each decision's ask, recommended option, costs, alternatives, evidence and separate send versus station receipt. Stage 1 shows one item or pull request; stage 2 adds the joined thread. Expand details with a visible control and return via explicit back links. |
 | Copy the pinned merge command or an answer line | Carry the proposed act to the person's terminal without executing it. Copy success must be confirmed; when browser clipboard access fails, select the complete text for manual copying. |
 | Send a parked decision's answer | Once an option is picked, post each decision's answer as the comment `jig send` writes, from the phone's browser to GitHub with a token kept in that browser, over the HTTPS front ([When the dashboard writes](#when-the-dashboard-writes)); a guarded pick sends on the second step, by tap. |
 | Open the pull request or issue | Follow an explicit link to the forge or tracker, which owns its login and any action there. The dashboard's server stays read-only; the page's own writes are described below the table. |
-| A failed or stale read | Show the last successful read and its age while the page is open; after a reconnect, read again before displaying readiness as current. A failed connection never means the queue is empty. |
+| A failed or stale read | Show the last successful read and its age while the page is open, flag partial coverage when a host is stale, and after a reconnect read again before displaying readiness as current. A failed connection never means the queue is empty, and stale hosts never count as idle slots. |
 
 The phone excludes operator chat, command palettes and advanced filter
-composition. On the card views, repository is the editable filter. A link
-with text or other facets still narrows the view and shows those selections
-as read-only, with a Clear control. Queue's groups fold as they do on a
-computer. Each has its own Show all past its first two cards, except a group
-that starts folded, which shows all of its cards once opened; a filter shows
-every match. Queue's grouping stays on the default, whatever a shared link
-names. It excludes session chat and steering,
+composition. On Work, host scope, repository and sort stay reachable with
+compact controls, and a shared link with text or other facets still narrows
+the view with a Clear control. List views drill into single-column detail
+panes with explicit back links and keep every touch target at least 44 × 44
+CSS pixels. It excludes session chat and steering,
 which need the workspace and its context. Its one write today is Send, which
 answers a parked decision as the person from the phone's own browser, over the
 HTTPS front, as the comment `jig send` writes, record included ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md)). The
@@ -1222,7 +1271,7 @@ Record the measurement and set the first-paint ceiling in an acceptance
 fixture before that implementation begins; every view implementation must
 fail its browser checks above it. No phone chat bundle is loaded.
 Data is budgeted separately:
-History reads at most 100 rows per page and decision details load on open.
+Health's outcome history reads at most 100 rows per page and decision details load on open.
 An unset first-paint ceiling is an unmet acceptance check, not an unlimited
 budget.
 
@@ -1290,20 +1339,21 @@ its 1.104 command line, not yet with the dashboard.
   `{owners: ["org-a"]}`. Serve with `--accept-app-caps` forwards it as
   `Tailscale-App-Capabilities` (Tailscale 1.92 or later), and it becomes
   the viewer's scope per repository. Without a grant only the host's owner
-  sees anything. Scope ships with the first front because a front exists
+  sees anything (a viewer with a `fleet` grant is the hub's owner view, below). Scope ships with the first front because a front exists
   to let a person other than the owner read, and the grant carries scope
   with no account in Jig. An owner-only front would leave out the filter
   and its tests, `--accept-app-caps`, doctor's listing of the logins grants
   name, the 5-minute end of a stream through a front and the risk of a
   wrong grant, and no reader other than the owner is named yet.
-- **Scope is applied in one place.** The server filters every answer and
-  every notice by the viewer's scope before it leaves: `work.list`,
-  `work.get`, `inbox`, `log.rows`, `host.list`, `receipt.get` and the keys
-  `changes` names alike. A viewer other than the owner gets the public
-  facts of the repositories the scope names, never a fleet or machine fact
-  (an account, a wall, a workspace, a terminal, a path) and never a
-  receipt, which are the owner's. A test of each call and of the stream
-  holds it, and another that the stream ends at its 5 minutes.
+- **Scope is applied in one place.** The server filters every answer,
+  aggregate count and notice by the viewer's scope before it leaves:
+  `work.list`, `work.get`, `inbox`, `log.rows`, `host.list`, `receipt.get`,
+  Health totals and medians, and the keys `changes` names alike. A viewer
+  other than the owner, and without a covering `fleet` grant, gets the public facts and repository-scoped aggregates
+  of the repositories the scope names, never a fleet or machine fact
+  (capacity gauges, an account, a wall, a workspace, a terminal, a path) and
+  never a receipt, which are the owner's. A test of each call and of the
+  stream holds it, and another that the stream ends at its 5 minutes.
 - **A grant shows what the owner can read.** A host's dashboard reads every
   repository with the owner's forge login, or the read-only token the user
   file names, so a grant shows its viewer what the owner reads in the
@@ -1354,17 +1404,18 @@ names. The outcome log grows by one row per ended launch, and nothing
 removes a row. The fixtures of the dashboard's tests are built at that size, and
 a test fails a view that answers slower than its target:
 
-- **A view drawn from the line** (Merge, Needs you, Running, Queue,
-  Hosts) answers within 1 second, since it folds records read on its own
-  machine or already held from the hub, and makes no forge or hub call.
-- **An opened Work card** shows what the line holds at once and its thread
+- **A view drawn from the line** (Work, Merge, Inbox and Health's current
+  capacity and host-status summary) answers within 1 second, since it folds
+  records read on its own machine or already held from the hub, and makes no
+  forge or hub call.
+- **An opened Work detail** shows what the line holds at once and its thread
   within 5 seconds. It reads one thread per address of the piece of work,
   4 at a time, each read conditional. A thread read that misses the target
   shows what the line holds and "still reading" with the time it started.
-- **History** reads one page of 100 rows within a time window, the
-  dashboard's default one, through the log's indexes by time and by
-  repository and target, so a filtered read stays under a second at a year
-  of rows.
+- **Health's historical activity and outcome log** reads one bounded time
+  window (or one page of 100 outcome rows) through the log's indexes by time
+  and by repository and target, so a filtered read stays under a second at a
+  year of rows.
 - **The page a phone loads** is the read views alone, with no chat bundle.
   Its first paint must meet the measured ceiling in
   [Phone acceptance](#phone-scope-and-access), at both phone widths.
@@ -1431,8 +1482,8 @@ own figures say when it is slow:
   otherwise with the dispatcher's login, which `jig doctor dashboard` reports as
   a warning. `doctor` flags a mismatch, and any variable the dashboard was given
   and does not read.
-- **It never migrates a database.** Every read opens read-only, the Hosts
-  view shows `source-too-new` or `source-too-old`, and a test fails if the
+- **It never migrates a database.** Every read opens read-only, Health's host
+  status shows `source-too-new` or `source-too-old`, and a test fails if the
   dashboard imports an open that migrates.
 - **An isolated host stays supported.** A dashboard run as a service user with no
   network and a copy of the database shows the views from the line alone,
@@ -1465,8 +1516,8 @@ of its own (its read-only token is one the person issues and revokes on
 the forge), so it notices at its next read:
 
 - **A laptop**: remove its person's grant at the hub's front, as for any
-  front's viewer below. Its next request is refused, and its Hosts view
-  says refused.
+  front's viewer below. Its next request is refused, and its Health host
+  status says refused.
 - **A front's viewer**: remove the grant from the tailnet's policy, or the
   login or device from the tailnet. Serve sends the capability with each
   request, so the next request sees the narrower scope. The dashboard ends a
@@ -1551,10 +1602,12 @@ repository's `.config/jig.yaml`, on unless set to `false`. The capability
 
 The [hub](../GLOSSARY.md), the [shared control plane](../GLOSSARY.md) for
 many dispatchers, has a design of its own
-([control-plane.md](control-plane.md), item 49). For this page it is one
-more source: it serves the source feed of every enrolled host, so a
-dashboard that names it shows every host with no change to the page or to
-a host's records. Nothing in this design is built for it alone.
+([control-plane.md](control-plane.md), item 49). Standalone Dispatch and the
+hub share the same Relay interface (**Work**, **Merge**, **Inbox** and
+**Health**): for the dashboard the hub is one more source serving the source
+feed of every enrolled host, and the host selector filters across them without
+splitting the page into per-host silos or changing a host's records. Nothing
+in this design is built for the hub alone.
 
 ## Build order
 
@@ -1577,7 +1630,7 @@ machines; no second team is named yet, which is why the gate exists, and
 whether that first team's need alone is reason enough to build a stage is
 part of the call and its reason. Item 36's measurement of the waiting loss
 is a baseline for stage 1, not a gate: the board is what a person asked
-for, so its placement, the design round and the Running and Queue views are built
+for, so its placement, the Relay design prototype and the dashboard views are built
 whatever the counts show.
 
 **Stage 1: the per-pull-request status, on the dashboard that exists.** It
@@ -1613,30 +1666,31 @@ that fixture; 8 needs 3, 6 and 7; 9 needs 8's fixtures; 10 needs 9.
    reads of it.
 8. **Every card on the board**: item 36's step 4, with Picking up fed by
    step 7 and the CI hold naming the last head a tick saw built.
-9. **The dashboard's design round**, in place of item 36's step 5: one brief from
-   [`design-brief-builder`](../plugin/skills/design-brief-builder/SKILL.md),
-   from the fixtures of steps 3 to 8, for the whole dashboard with the chat,
-   starting from item 44's five views and their keys
-   ([§ A piece of work, and its views](#a-piece-of-work-and-its-views)): Merge,
-   Needs you, Running, Queue and History, the Work page with its thread,
-   and the plan and decision cards, at desktop, Orca's browser pane and phone
-   width, light and dark. It keeps item 36's scenarios and adds a park with
-   three decisions, a thread from pickup to follow-up, a CI hold beside a
-   broken build, a batch of five items mid-pickup, a silent host and a
-   laptop reading two hosts through a hub. It draws stage 3's cards and the chat now,
-   because one round is one person's session and the layout (where the
-   cards sit at phone width and chat sits on desktop) is what a second
-   round would redo; if item 40 changes what a write asks for, a card is redrawn inside
-   that layout. The earlier round forbade any control that looks like a
-   write, so the cards that write are drawn as stage 3. The round itself is
-   a person's; it lands under [`prototypes/`](prototypes/rubric.md) with
-   its scorecard.
-10. **The Running, Queue and Work views** as the round designed them, item 36's step
-   6 among them, with the Help view explaining the columns, the Ready
-   conditions, the marks and what `only_labeled` leaves out. This Work view
-   is one pull request or one item: its rounds with their times, checks,
-   the CI hold, answered parks and the follow-up, from the line and the
-   ledger. The fold of a piece of work's addresses into one page and one
+9. **The approved Relay design prototype**
+   ([`prototypes/relay-dashboard/`](prototypes/relay-dashboard/README.md),
+   [scorecard](prototypes/relay-dashboard.scorecard.md)), in place of item
+   36's step 5: the visual and interaction reference for both standalone
+   Dispatch and Hub across **Work**, **Merge**, **Inbox** and **Health**, with
+   System, Light and Dark themes, Jig's symbol and wordmark, desktop and 390
+   and 320 CSS pixel phone bottom navigation, the shared host display filter,
+   per-round review history with gaps, heavier-first Merge ranking with local
+   `Move first` and `Preview first` recheck impact, separated Inbox decisions
+   and receipts, and deduplicated Health activity and capacity views. Stage
+   3's operator chat sits alongside that layout; if item 40 changes what a
+   write asks for, a confirmation card adapts inside it.
+10. **The Relay views (Work, Merge, Inbox and Health)** implementing the
+   approved prototype's integration contracts for standalone Dispatch and Hub,
+   item 36's step 6 among them, alongside preserved standalone routing, refresh
+   and administrative views (including Help explaining the columns, Ready
+   conditions, marks and what `only_labeled` leaves out). Work records per-round
+   comments, first-observed unresolved counts, revisions, freshness, gaps,
+   overlapping change areas and activity intervals; Merge verifies fresh head
+   and base evidence with explicit pickup-hold dependencies; Inbox binds
+   durable question identifiers, option versions, authenticated actors and
+   separate send versus station receipts; Health deduplicates merges, pools
+   cycle-time samples, excludes stale capacity and enforces owner visibility.
+   In stage 1, Work detail shows one pull request or one item from the line
+   and the ledger; folding a piece of work's addresses into one page and one
    thread arrives with stage 2's step 1.
 
 **Phone access alongside stage 1.** The supported view subset is part of
@@ -1660,8 +1714,10 @@ a requirement whatever that result.
    the hub's source feed where the user file names a hub, and the fold
    library. Showing several hosts waits for the hub's stage 3
    ([control-plane.md § Build order](control-plane.md#build-order)).
-4. The views the server adds to stage 1's: Needs you across every source,
-   derived by `jig ask --waiting`, Hosts, and History by piece of work.
+4. The multi-host views the server adds to stage 1's: combined Work across
+   sources behind the shared host display filter, cross-host Merge and Inbox
+   derived by `jig ask --waiting`, and multi-host Health with host status,
+   capacity excluding stale hosts and outcome history by piece of work.
 5. The `resident` job kind and `jig install dashboard`, with
    `jig dispatch dashboard` starting the dashboard's server on loopback.
 6. The private-network front: the socket the service manager hands the
@@ -1674,7 +1730,7 @@ a requirement whatever that result.
    for Orca and for Herdr; the panel's inbox read through
    `jig ask --waiting --json`.
 8. The Orca catalog and the host's staged install.
-9. A link from each notice to its Needs you card.
+9. A link from each notice to its Inbox decision card.
 
 **Stage 3: the chat, and writes once item 40 settles whose write is a
 person's.** Steps 2 and 3 need nothing from item 40. Step 1 waits for
@@ -1699,9 +1755,12 @@ starts with seams in the dispatcher that these stages do not need.
 ## Left out
 
 - **A merge button outside the Orca panel, until stage 3's proof of
-  presence.** The page gives the link and the
+  presence, and any merge authority from Merge ranking.** Merge ranking and
+  local `Move first` / `Preview first` preview order without granting merge
+  authority. The page gives the link and the
   [pinned merge command](dispatch-board.md#the-merge-command); the panel's
-  button runs that command as the person, with no route into a host.
+  button runs that command as the person, with no route into a host. Server
+  commits and delegated auto-merge stay gated on item 40 and item 9.
 - **A forwarded dashboard per host, or the forge's own views, in place of
   stages 2 and 3.** Forwarding a host's dashboard over SSH (`ssh -L`) is
   how a laptop reads stage 1's page; it shows one host per tab and joins
@@ -1712,7 +1771,7 @@ starts with seams in the dispatcher that these stages do not need.
 - **A watcher for a host that stopped.** Telling a person that a host
   stopped, when nothing of theirs is running, needs a watcher outside the
   host, which is one of ADR-0013's conditions for reopening. Until then a
-  laptop's Needs you view says so while its dashboard runs.
+  laptop's Inbox and Health views say so while its dashboard runs.
 - **Free text to a running session.** The dashboard composes no prompt for a
   session, as `jig send` does not; a person who wants to talk to one opens
   its workspace.
