@@ -20,6 +20,7 @@ import { linkPickupConditions } from "./tick-pickup-conditions.ts";
 import { stateRoot } from "../receipts.ts";
 import { defectOf, logDefect, logStageDefect } from "./defect.ts";
 import { PhaseTimer } from "./phase-timer.ts";
+import { machineRepository } from "./machine-config.ts";
 import { actObserved } from "./tick-apply.ts";
 import {
   allRecords,
@@ -131,10 +132,37 @@ export async function openTurn(
       busy: "its repository lock was waited for again after the last reopen",
     };
   if (heldBy !== null) return { busy: heldBy };
+  selectOwner(opened, path, context);
   turn.report = opened.report;
-  const { owner, reflection } = opened;
-  context.reflections.push({ slug: opened.repo.slug, path, reflection, owner });
+  const { owner, ownerPermit, reflection } = opened;
+  context.reflections.push({
+    slug: opened.repo.slug,
+    path,
+    reflection,
+    owner,
+    ...(ownerPermit === undefined ? {} : { ownerPermit }),
+  });
   return { turn, opened };
+}
+
+function selectOwner(
+  opened: OpenedRepo,
+  path: string,
+  context: TickContext,
+): void {
+  const proof = machineRepository(
+    context.options.machine ?? null,
+    path,
+  )?.ownerReleaseProof;
+  if (context.hub === undefined && proof !== undefined) {
+    opened.owner = false;
+    opened.ownerPermit = async () => false;
+  } else if (context.hub !== undefined) {
+    const slug = opened.repo.slug.toLowerCase();
+    const local = opened.listed && opened.owner;
+    opened.owner = context.hub.owner(slug, local, proof);
+    opened.ownerPermit = context.hub.permitOwner(slug, local, proof);
+  }
 }
 
 /** Read the pending follow-up arms again where a follow-up command runs, and note a read that failed. */
@@ -347,6 +375,9 @@ export async function actTurn(
           slug: opened.repo.slug,
           root: stateRoot(),
           bound: tickBound(context),
+          ...(opened.ownerPermit === undefined
+            ? {}
+            : { ownerPermit: opened.ownerPermit }),
         },
         report,
       ),

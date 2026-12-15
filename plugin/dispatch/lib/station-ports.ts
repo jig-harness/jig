@@ -34,11 +34,18 @@ import { type OpenPort, orcaAnswer } from "../../shared/orca-workspace/port.ts";
 import { localContext, withLimit } from "../../shared/orca-workspace/runner.ts";
 import { supervisedHook } from "../../shared/orca-workspace/supervised-hook.ts";
 import { listCommentsKept } from "../../shared/records/comment-pages.ts";
+import type { ClaimTarget } from "../../shared/records/forge-claims.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { stateRoot } from "../receipts.ts";
 import { readMarkers } from "./followup-marker.ts";
 import { recordTerminalWaiver } from "./followup-waivers.ts";
-import { openPullRequest, pullRequestLabels } from "./forge.ts";
+import { editLabels, openPullRequest, pullRequestLabels } from "./forge.ts";
+import {
+  OWNER_EFFECT_MS,
+  OWNER_WAIT,
+  type OwnerPermit,
+  runOwnerEffect,
+} from "./owner-effects.ts";
 import { holding } from "./holding.ts";
 import { commandLabel, hasCommand } from "./labels.ts";
 import { releaseNamedSiblings, wholeBatchQuestion } from "./batch-question.ts";
@@ -58,7 +65,11 @@ import { type TickBound, within } from "./sources/bounded.ts";
 import { rerunReleaseGates } from "./release-gates.ts";
 import { recordReleasesTaken } from "./release-needs.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
-import { rearmableStop, writeRearmBinding } from "./rearm-binding.ts";
+import {
+  rearmableStop,
+  type RearmStop,
+  writeRearmBinding,
+} from "./rearm-binding.ts";
 import { writeCommandLabel } from "./requests.ts";
 import type { SessionsReport, Workspace } from "./runtime/port.ts";
 import type { SharedContext } from "./shared-launches.ts";
@@ -83,6 +94,7 @@ const refused = (reason: string) => failed("refused", reason);
 
 /** What the ports read and write through, for one repository's tick. */
 export interface StationInputs {
+  ownerPermit?: OwnerPermit | undefined;
   repo: RepoTarget;
   /** The stages the machine file switches on for the repository. */
   enabled: ReadonlySet<string>;
@@ -180,11 +192,18 @@ async function release(
   inputs: StationInputs,
   pr: number,
   marker: number,
-): Promise<Outcome<void, "refused">> {
-  const released = await inputs.shared.records.release(
-    { repo: inputs.repo.slug, pr },
-    marker,
+): Promise<Outcome<void, StepFailure>> {
+  const permit = inputs.ownerPermit;
+  const released = await runOwnerEffect(permit, "board", () =>
+    inputs.shared.records.release(
+      { repo: inputs.repo.slug, pr },
+      marker,
+      permit === undefined
+        ? undefined
+        : { timeoutSec: OWNER_EFFECT_MS / 1_000 },
+    ),
   );
+  if (released === undefined) return failed("waiting", OWNER_WAIT);
   return released.ok
     ? ok(undefined)
     : refused(
@@ -197,7 +216,7 @@ async function checkedRelease(
   inputs: StationInputs,
   pr: number,
   marker: number,
-): Promise<Outcome<void, "refused">> {
+): Promise<Outcome<void, StepFailure>> {
   const fault = await followupFault(inputs, pr, marker);
   return fault === null ? release(inputs, pr, marker) : refused(fault);
 }
@@ -206,7 +225,7 @@ async function rerunFollowup(
   inputs: StationInputs,
   pr: number,
   marker: number,
-): Promise<Outcome<string, "refused">> {
+): Promise<Outcome<string, StepFailure>> {
   const released = await checkedRelease(inputs, pr, marker);
   return released.ok
     ? ok(
@@ -256,9 +275,10 @@ async function doneFollowup(
   inputs: StationInputs,
   pr: number,
   marker: number,
-): Promise<Outcome<string, "refused">> {
+): Promise<Outcome<string, StepFailure>> {
   const fault = await followupFault(inputs, pr, marker);
   if (fault !== null) return refused(fault);
+  const permit = inputs.ownerPermit;
   // The marker is marked done where it stands, so it blocks a new run throughout and is never missing between steps.
   const ended = await inputs.shared.records.end(
     { repo: inputs.repo.slug, pr },
@@ -270,7 +290,19 @@ async function doneFollowup(
       exit: null,
       outcome: "done",
     },
+    undefined,
+    permit === undefined
+      ? undefined
+      : {
+          timeoutSec: OWNER_EFFECT_MS / 1_000,
+          beforeWrite: async () =>
+            (await permit("board"))
+              ? ok(undefined)
+              : failed("admission-refused", OWNER_WAIT),
+        },
   );
+  if (!ended.ok && ended.failure.code === "admission-refused")
+    return failed("waiting", OWNER_WAIT);
   return ended.ok
     ? ok(`marked marker comment ${marker} of PR #${pr} done`)
     : refused(
@@ -384,9 +416,16 @@ async function moveTo(
   tracker: Tracker,
   item: string,
   state: CanonicalState,
+  ownerPermit: OwnerPermit | undefined,
 ): Promise<string | null> {
+  if (ownerPermit !== undefined && !(await ownerPermit("board")))
+    return OWNER_WAIT;
   try {
-    await tracker.transition(item, state, AbortSignal.timeout(60_000));
+    await tracker.transition(
+      item,
+      state,
+      AbortSignal.timeout(ownerPermit === undefined ? 60_000 : OWNER_EFFECT_MS),
+    );
     return null;
   } catch (error) {
     return `the issue service did not move ${item} to ${state}: ${failureText(error)}`;
@@ -555,7 +594,9 @@ async function releasePickup(
   const held = await sessionHolds(inputs, (w) => w.items.includes(item), item);
   if (held !== null) return refused(held);
   const unclaimed = UNCLAIMED_TYPES.includes(current.state.type);
-  const stuck = unclaimed ? null : await moveTo(tracker, item, state);
+  const stuck = unclaimed
+    ? null
+    : await moveTo(tracker, item, state, inputs.ownerPermit);
   if (stuck !== null) return refused(stuck);
   const unreleased =
     recordId === null ? null : releaseRecord(inputs, item, recordId);
@@ -783,14 +824,41 @@ async function rearmDrive(
     !rearmableStop(canonical.parsed.ledger)
   )
     return refused(`PR #${pr} has no eligible stopped drive to re-arm`);
-  const bound = await writeRearmBinding(target, inputs.login, label, {
+  return publishStationRearm(inputs.ownerPermit, inputs.login, target, label, {
     comment: canonical.comment.id,
     generation: canonical.parsed.ledger.generation,
   });
+}
+
+/** Publish the stopped drive's binding before signaling it with the label. */
+async function publishStationRearm(
+  permit: OwnerPermit | undefined,
+  login: string | null,
+  target: ClaimTarget,
+  label: string,
+  stop: RearmStop,
+): Promise<Outcome<string, "refused">> {
+  const timeoutSec = OWNER_EFFECT_MS / 1_000;
+  const options =
+    permit === undefined ? undefined : { deadline: { timeoutSec } };
+  const bound = await runOwnerEffect(permit, "labels", () =>
+    writeRearmBinding(target, login, label, stop, options),
+  );
+  if (bound === undefined) return refused(OWNER_WAIT);
   if (!bound.ok) return bound;
-  const written = await writeCommandLabel(inputs.repo.slug, pr, label, true);
+  const edit: Parameters<typeof writeCommandLabel>[4] =
+    permit === undefined
+      ? undefined
+      : (repo, number, add, remove) =>
+          editLabels(repo, number, add, remove, timeoutSec);
+  const written = await runOwnerEffect(permit, "labels", () =>
+    writeCommandLabel(target.repo, target.number, label, true, edit),
+  );
+  if (written === undefined) return refused(OWNER_WAIT);
   return written.ok
-    ? ok(`added ${label} to PR #${pr}; the next tick re-arms its drive`)
+    ? ok(
+        `added ${label} to PR #${target.number}; the next tick re-arms its drive`,
+      )
     : refused(written.failure.reason);
 }
 
@@ -888,6 +956,7 @@ export function stationPorts(inputs: StationInputs): StationPorts {
             inputs.root,
             inputs.rerunBound?.() ?? inputs.bound,
             inputs.tagPrefix ?? "",
+            inputs.ownerPermit,
           )
         : Promise.resolve(refused(off));
     },

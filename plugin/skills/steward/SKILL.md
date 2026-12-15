@@ -121,9 +121,10 @@ completion. A read or submit failure must be reported explicitly; it is
 never a successful submission. Report
 what stays a person's, then, as the pass's last act, write its closing
 report with the `jig dispatch report` command the prompt names (the shape
-it gives: what the pass concluded and the next step) and end the pass. The dispatcher enforces its
-15-minute deadline and starts no steward until its judgment backlog holds a
-member no pass has seen.
+it gives: what the pass concluded and the next step) and end the pass. The
+dispatcher enforces a 15-minute deadline on a standalone host or a 30-second
+deadline on a hub-enrolled host, and starts no steward until its judgment
+backlog holds a member no pass has seen.
 
 ## Boundaries
 

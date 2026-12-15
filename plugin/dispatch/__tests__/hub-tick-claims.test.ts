@@ -99,7 +99,7 @@ const seen = { calls: [], receipts: [], claims: [] };
 const tick = async (next) => {
   mode = next;
   calls = [];
-  const hub = await beginHubTick(machine, launches);
+  const hub = await beginHubTick(machine, { launches });
   const receipt = {};
   if (next === "up") await hub.report(receipt);
   seen.calls.push(calls.filter((c) => c.call !== "report"));

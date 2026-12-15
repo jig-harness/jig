@@ -29,7 +29,8 @@ import {
 import { hostJson } from "./host-enrollment.ts";
 import { MAX_ATTEMPT } from "./claim-operations.ts";
 import type { Authorized } from "./host-operations.ts";
-import { scopeCovers } from "./host-wire.ts";
+import { readScope, scopeCovers } from "./host-wire.ts";
+import { ownerAnswers } from "./owner-routes.ts";
 import { repositoryPartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
@@ -41,7 +42,8 @@ type Answer = Promise<Outcome<HubResponse>>;
 
 /** One authenticated host call, as `host-routes.ts` hands it over. */
 export interface ClaimCall {
-  readonly ports: Pick<HubPorts, "storage" | "observability">;
+  readonly ports: Pick<HubPorts, "storage" | "observability"> &
+    Partial<Pick<HubPorts, "disableRecords">>;
   readonly context: UnitContext;
   readonly request: HubRequest;
   readonly auth: Authorized;
@@ -195,6 +197,23 @@ export async function renewCall({
       "renew",
       "a list of at most 500 leases, each a claim and its attempt",
     );
+  const wantsOwners = body.ownerRepositories !== undefined;
+  const ownerScope = wantsOwners
+    ? readScope({ repositories: body.ownerRepositories, queues: [] })
+    : null;
+  if (wantsOwners && ownerScope === null)
+    return invalid(
+      "renew",
+      "ownerRepositories to be a list of at most 500 repositories",
+    );
+  const ownerFields = await renewOwners(
+    ports,
+    context,
+    auth,
+    ownerScope?.repositories,
+    request.receivedAt,
+  );
+  if (!ownerFields.ok) return ownerFields;
   const inScope = leases.filter((lease) => covers(auth, lease.repository));
   const renewed = await renewAll(ports.storage, context, {
     host: auth.host,
@@ -218,7 +237,30 @@ export async function renewCall({
       at: request.receivedAt,
       labels: { outcome },
     });
-  return ok(hostJson({ leases: answers }));
+  return ok(hostJson({ leases: answers, ...ownerFields.value }));
+}
+
+async function renewOwners(
+  ports: ClaimCall["ports"],
+  context: UnitContext,
+  auth: Authorized,
+  repositories: readonly string[] | undefined,
+  now: number,
+): Promise<Outcome<Record<string, unknown>>> {
+  if (repositories === undefined || ports.disableRecords === undefined)
+    return ok({});
+  const renewed = await ownerAnswers(
+    { ...ports, disableRecords: ports.disableRecords },
+    context,
+    auth,
+    repositories.filter((repository) => covers(auth, repository)),
+    new Set(),
+    now,
+    "renew",
+  );
+  return renewed.ok
+    ? ok({ ownerLeases: renewed.value, ownerAt: now })
+    : renewed;
 }
 
 /** `POST /v1/end`: writes the stage's end onto the host's claim. */

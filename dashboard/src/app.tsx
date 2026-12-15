@@ -49,6 +49,7 @@ import {
 } from "./page-view.ts";
 import { QueuePanel } from "./queue.tsx";
 import {
+  type CapacityRead,
   type Read,
   type StateRead,
   useCapacityRead,
@@ -423,7 +424,6 @@ function Page({
             />
             <ViewBody
               tab={tab}
-              token={token}
               view={view}
               log={rows.data}
               filter={filter}
@@ -432,6 +432,7 @@ function Page({
               filterActive={filterIsActive(steer.cardFilter, facetsFor(tab))}
               filterKey={JSON.stringify(steer.cardFilter)}
               grouping={grouping}
+              capacity={capacity}
             />
           </main>
           <footer className="foot">
@@ -524,7 +525,6 @@ function ViewTop({
 /** The view the tab names. */
 function ViewBody({
   tab,
-  token,
   view,
   log,
   filter,
@@ -533,9 +533,9 @@ function ViewBody({
   filterActive,
   filterKey,
   grouping,
+  capacity,
 }: {
   tab: ViewId;
-  token: string;
   view: PageView;
   log: RowsAnswer | null;
   filter: LogFilter;
@@ -544,6 +544,7 @@ function ViewBody({
   filterActive: boolean;
   filterKey: string;
   grouping: QueueGrouping;
+  capacity: CapacityRead;
 }) {
   const { line, clock } = view;
   const today = hostDay(clock.nowMs, clock.timeZone);
@@ -554,7 +555,7 @@ function ViewBody({
   const forges = useMemo(() => forgesOf(line), [line]);
   if (tab === "help") return <HelpView Fold={Fold} />;
   if (tab === "capacity")
-    return <CapacityView line={line} clock={clock} token={token} />;
+    return <CapacityView line={line} clock={clock} capacity={capacity} />;
   // The needs view mounts without an answer: the token settings it holds must stay reachable when the first state read fails.
   if (view.answer === null && tab !== "needs") return null;
   if (tab !== "history")

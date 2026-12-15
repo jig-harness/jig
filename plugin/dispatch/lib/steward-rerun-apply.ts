@@ -20,6 +20,7 @@ import type { StewardRecord } from "./steward-record-shapes.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import { releaseRerunTarget } from "./steward-rerun-release.ts";
 import { currentMs } from "../../shared/time.ts";
+import { OWNER_WAIT, runOwnerEffect } from "./owner-effects.ts";
 
 type RerunChecks = Extract<StewardRecord, { kind: "rerun-checks" }>;
 type ReadCheckHistory = (
@@ -103,6 +104,7 @@ function forgeOf(
 ): RerunForge {
   const slug = observation.opened.repo.slug;
   const path = observation.opened.repo.path;
+  const permit = observation.opened.ownerPermit;
   const seconds = (most: number) => {
     const left = readRoomMs(state);
     return left === null ? most : Math.min(most, Math.floor(left / 1000));
@@ -123,6 +125,12 @@ function forgeOf(
       return workflowRunReading(run.value, jobs.value);
     },
     ...target,
+    async comment(body) {
+      return (
+        (await runOwnerEffect(permit, "steward", () => target.comment(body))) ??
+        failed("refused", OWNER_WAIT)
+      );
+    },
     async log(id) {
       if (seconds(30) < 1 || !takeStewardForgeReads(observation, 1))
         return null;
@@ -133,6 +141,14 @@ function forgeOf(
       );
     },
     async rerun(id) {
+      if (permit !== undefined && !(await permit("steward")))
+        return failed("refused", OWNER_WAIT);
+      const timeout = seconds(10);
+      if (timeout < 1)
+        return failed(
+          "refused",
+          "the tick ran out of time before requesting the rerun",
+        );
       const asked = await ghText(
         [
           "api",
@@ -140,7 +156,7 @@ function forgeOf(
           "POST",
           `repos/${slug}/actions/runs/${id}/rerun-failed-jobs`,
         ],
-        Math.max(1, seconds(10)),
+        timeout,
         slug,
       );
       return asked.ok

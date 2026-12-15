@@ -57,6 +57,7 @@ export const HUB_EVENT_NAMES = [
   "hub.report.line-refused",
   "hub.hello.budgets-unread",
   "hub.claims.quarantine-started",
+  "hub.owner.control",
   "hub.health.sources-unreadable",
   "hub.health.unwritable",
   "hub.sink.failed",

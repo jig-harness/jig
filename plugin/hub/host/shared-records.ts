@@ -470,8 +470,15 @@ export function hubFronted(
       return answer;
     },
 
-    async end(target, stage, own, ended, host) {
-      const answer = await forge.end(target, stage, own, ended, host);
+    async end(target, stage, own, ended, host, admission) {
+      const answer = await forge.end(
+        target,
+        stage,
+        own,
+        ended,
+        host,
+        admission,
+      );
       // The hub grant is settled only once the forge's own claim has ended:
       // the forge is the fence, so a failed write leaves the grant in place.
       const lease = answer.ok ? leaseOf(target, stage, own) : undefined;

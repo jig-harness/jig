@@ -20,6 +20,8 @@ const BACKED_UP = [
   "hub_enrollment_audit",
   "hub_viewer_grants",
   "hub_claims",
+  "owner_leases",
+  "owner_disables",
 ];
 
 export function backupEnrollment(sqlite: HubSqlite): Outcome<string> {

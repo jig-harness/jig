@@ -54,10 +54,12 @@ with the review.
 | Design | Plan items |
 |--------|---------------|
 | [Declared priorities, a progress review and the overview](priorities-and-overview.md) | 58; Later: the overview |
+| [Jig Procedures](procedures.md) | Later: replay maintenance checks |
+| [Jig Exchange](exchange.md) | Later: discover shared extensions |
 | [Scheduled-failure reconciliation](scheduled-failure-reconciliation.md) | Later: reusable M11 reconciler |
 | [Reflection stores](reflection.md) | Later: the Jira store |
 | [The audit experience](audit-experience.md) | 8 |
-| [The jig-harness.dev website](website.md) | 18; 52 |
+| [The jig-harness.dev website](website.md) and its [Relay prototype](prototypes/relay-website/README.md) | 18; 52 |
 | [Merge conflicts, measured](merge-conflicts.md) | 22 |
 | [Review lenses](review-lenses.md) | 23 |
 | [Resource garbage collection](resource-gc.md) | 24 |
@@ -71,7 +73,7 @@ with the review.
 | [One look for Jig's pages, and a theme a repository can set](ui-theming.md) | 38; Later: a repository's theme |
 | [The dispatch board, what is driven and what is ready to merge](dispatch-board.md) | 36 |
 | [Threads for the dispatch dashboard](addresses.md) | 42 |
-| [The dispatch dashboard, including required phone access](dispatch-dashboard.md) | 42 |
+| [The dispatch dashboard, including required phone access](dispatch-dashboard.md) and the [approved Hub and Dispatch prototype](prototypes/relay-dashboard/README.md) | 42 |
 | [The hub, a shared control plane for many dispatchers](control-plane.md) | 49 |
 | [The line in a team's chat](chat.md) | 54 |
 | [Event-driven reactive remediation, watched workflow failures to draft fix or framed runbook](reactive-remediation.md) | 62 |

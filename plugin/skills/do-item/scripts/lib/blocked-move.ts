@@ -80,6 +80,12 @@ type BlockTracker = Pick<
   | "transitionBlocked"
 >;
 
+/** An optional permission and deadline for a linked item's whole move. */
+interface BlockWriteBound {
+  readonly permit: () => Promise<string | null>;
+  readonly timeoutMs: number;
+}
+
 const same = (a: string, b: string) =>
   a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -126,6 +132,7 @@ export async function projectBlocked(
   now: () => Temporal.Instant = () => Temporal.Now.instant(),
   /** Asked before each item's reads and writes: `false` when the caller's ledger is no longer the current one. */
   stillOurs: () => Promise<boolean> = async () => true,
+  writeBound?: BlockWriteBound,
 ): Promise<BlockedOutcome[]> {
   if (standsAside(tracker, labels, pr) !== null) return [];
   const want = wantOf(pr.projected);
@@ -142,7 +149,9 @@ export async function projectBlocked(
       });
       break;
     }
-    out.push(await projectItem(tracker, pr, want, key, now, stillOurs));
+    out.push(
+      await projectItem(tracker, pr, want, key, now, stillOurs, writeBound),
+    );
   }
   return out;
 }
@@ -154,6 +163,7 @@ async function projectItem(
   key: string,
   now: () => Temporal.Instant,
   stillOurs: () => Promise<boolean>,
+  writeBound: BlockWriteBound | undefined,
 ): Promise<BlockedOutcome> {
   try {
     const issue = await tracker.getIssue(key);
@@ -200,6 +210,13 @@ async function projectItem(
         outcome: "refused",
         detail: "its drive ledger no longer belongs to this driver",
       };
+    const waiting = await writeBound?.permit();
+    if (waiting != null)
+      return { item: key, outcome: "skipped", detail: waiting };
+    const signal =
+      writeBound === undefined
+        ? undefined
+        : AbortSignal.timeout(writeBound.timeoutMs);
     if (decision.move === "block")
       return await block(
         tracker,
@@ -208,6 +225,7 @@ async function projectItem(
         issue.state.name,
         decision.marker,
         now,
+        signal,
       );
     return await unblock(
       tracker,
@@ -215,6 +233,7 @@ async function projectItem(
       key,
       decision.to as CanonicalState,
       issue,
+      signal,
     );
   } catch (error) {
     return { item: key, outcome: "refused", detail: message(error) };
@@ -228,6 +247,7 @@ async function block(
   fromName: string,
   marker: BlockedMarker,
   now: () => Temporal.Instant,
+  signal: AbortSignal | undefined,
 ): Promise<BlockedOutcome> {
   const value = {
     reason: blockedReason(pr.causes),
@@ -235,8 +255,8 @@ async function block(
   };
   let sent: Array<keyof BlockedFields> = [];
   if (tracker.transitionBlocked === undefined)
-    await tracker.transition(key, "blocked");
-  else sent = await tracker.transitionBlocked(key, value);
+    await tracker.transition(key, "blocked", signal);
+  else sent = await tracker.transitionBlocked(key, value, signal);
   try {
     await tracker.postComment(
       key,
@@ -247,11 +267,12 @@ async function block(
         fromName,
         marker,
       }),
+      signal,
     );
   } catch (error) {
     const why = message(error);
     try {
-      await tracker.transition(key, marker.from as CanonicalState);
+      await tracker.transition(key, marker.from as CanonicalState, signal);
     } catch (undo) {
       return {
         item: key,
@@ -268,6 +289,7 @@ async function block(
             key,
             null,
             (["reason", "since"] as const).filter((r) => !sent.includes(r)),
+            signal,
           )
         : "";
     return {
@@ -276,7 +298,7 @@ async function block(
       detail: `${key}'s blocking comment did not post, so the move was undone: ${why}${cleared}`,
     };
   }
-  const fields = await writeFields(tracker, key, value, sent);
+  const fields = await writeFields(tracker, key, value, sent, signal);
   const carried =
     sent.length > 0 ? `; sent with the move: ${sent.join(", ")}` : "";
   return {
@@ -292,6 +314,7 @@ async function unblock(
   key: string,
   to: CanonicalState,
   context: StateContext,
+  signal: AbortSignal | undefined,
 ): Promise<BlockedOutcome> {
   const name = tracker.stateName(to, context);
   if (name === null)
@@ -300,14 +323,14 @@ async function unblock(
       outcome: "refused",
       detail: `${key} left ${to}, which issue_tracker.states no longer names: a person moves it out of blocked`,
     };
-  await tracker.transition(key, to);
+  await tracker.transition(key, to, signal);
   let commented = "";
   try {
-    await tracker.postComment(key, returningComment(pr, name));
+    await tracker.postComment(key, returningComment(pr, name), signal);
   } catch (error) {
     commented = `; its comment did not post (${message(error)})`;
   }
-  const fields = await writeFields(tracker, key, null);
+  const fields = await writeFields(tracker, key, null, [], signal);
   return {
     item: key,
     outcome: "returned",
@@ -322,15 +345,11 @@ async function writeFields(
   value: BlockedFields | null,
   /** The roles the move already carried. */
   except: ReadonlyArray<keyof BlockedFields> = [],
+  signal?: AbortSignal,
 ): Promise<string> {
   if (tracker.writeBlockedFields === undefined) return "";
   try {
-    const wrote = await tracker.writeBlockedFields(
-      key,
-      value,
-      undefined,
-      except,
-    );
+    const wrote = await tracker.writeBlockedFields(key, value, signal, except);
     return wrote
       ? value === null
         ? "; its blocked fields cleared"

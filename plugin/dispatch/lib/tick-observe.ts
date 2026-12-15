@@ -174,6 +174,7 @@ export interface OpenedRepo {
   /** Whether the machine file lists it, and whether this host owns it there. */
   listed: boolean;
   owner: boolean;
+  ownerPermit?: import("./owner-effects.ts").OwnerPermit;
   reflection: RepoReflection["reflection"];
 }
 

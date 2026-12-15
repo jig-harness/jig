@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { systemClock } from "../../shared/clock.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -17,15 +16,10 @@ import {
 import { HOST_ID, JOIN_CODE } from "../core/host-wire.ts";
 import { runUnit, type UnitContext } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
-import { configuredHubUid, runningUid } from "./account.ts";
-import { type BACKUP_JOB, backupEnrollment, DATABASE_FILE } from "./backup.ts";
+import { openHubAdmin } from "./admin-storage.ts";
+import { type BACKUP_JOB, backupEnrollment } from "./backup.ts";
 import { processObservability } from "./observability.ts";
-import {
-  checkPrivate,
-  defaultSettingsPath,
-  readHubSettings,
-} from "./settings.ts";
-import { type HubSqlite, openHubSqlite } from "./sqlite.ts";
+import type { HubSqlite } from "./sqlite.ts";
 
 export type EnrollmentAction =
   | {
@@ -133,27 +127,6 @@ async function approve(
   return ok(undefined);
 }
 
-function openAdmin(
-  action: EnrollmentAction,
-): Outcome<{ sqlite: HubSqlite; actor: string }> {
-  const settings = readHubSettings(action.settings ?? defaultSettingsPath());
-  if (!settings.ok) return settings;
-  const account = configuredHubUid(settings.value);
-  if (!account.ok) return account;
-  const uid = runningUid();
-  if (uid !== account.value)
-    return failed(
-      "wrong-user",
-      `this command runs as the configured hub user (${settings.value.user})`,
-    );
-  const kept = checkPrivate(settings.value, { uid });
-  if (!kept.ok) return kept;
-  const opened = openHubSqlite(join(settings.value.database, DATABASE_FILE));
-  return opened.ok
-    ? ok({ sqlite: opened.value, actor: settings.value.user })
-    : opened;
-}
-
 async function revoke(
   input: Extract<EnrollmentAction, { action: "revoke" }>,
   storage: ReturnType<typeof createStorage>,
@@ -224,13 +197,14 @@ async function backup(
 export async function enrollmentCommand(
   input: EnrollmentAction,
 ): Promise<number> {
-  const opened = openAdmin(input);
+  const opened = openHubAdmin(input.settings);
   const prefix = `jig hub ${input.action}`;
   if (!opened.ok) {
     console.error(`${prefix}: ${opened.failure.reason}`);
     return 1;
   }
-  const { sqlite, actor } = opened.value;
+  const { sqlite, settings } = opened.value;
+  const actor = settings.user;
   const storage = createStorage(sqlite.db, sqlite);
   try {
     // Approval may wait for a person but the stored code expires on its own.

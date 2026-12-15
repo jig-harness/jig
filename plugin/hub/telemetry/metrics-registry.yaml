@@ -106,6 +106,14 @@ metrics:
     description: what became of each claim a host replayed on hello (restored, unbacked, held, outside-scope, or the storage's failure), per stage
     source: plugin/hub/core/claim-routes.ts
     owner: hub
+  - id: hub_owner_leases
+    description: owner decisions per host call and outcome, including grants, renewals, quarantine and release
+    source: plugin/hub/core/owner-routes.ts
+    owner: hub
+  - id: hub_owner_controls
+    description: owner disables and undo requests, cancellations and completions, per outcome
+    source: plugin/hub/core/owner-routes.ts
+    owner: hub
 
   # --- the host protocol and the hosts ---
   - id: hub_host_call_ms

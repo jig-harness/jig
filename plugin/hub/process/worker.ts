@@ -10,6 +10,7 @@ import { systemClock } from "../../shared/clock.ts";
 import { Defect, failed, ok } from "../../shared/outcome.ts";
 import { signalingStorage } from "../core/change-wait.ts";
 import type { HubPorts } from "../core/ports.ts";
+import { disableRecordFile } from "./owner-disable-file.ts";
 import { runUnit } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
 import { readHealthSources } from "./health-sources.ts";
@@ -46,6 +47,13 @@ else {
   const ports: HubPorts = {
     storage: signalingStorage(createStorage(sqlite.db, sqlite), changes),
     changes,
+    disableRecords:
+      data.disablePath === undefined
+        ? {
+            read: async () => unsupported("read owner disables"),
+            write: async () => unsupported("write owner disables"),
+          }
+        : disableRecordFile(data.disablePath),
     clock: systemClock,
     observability: forwardingObservability(post),
     serving: { serve: async () => unsupported("serve") },

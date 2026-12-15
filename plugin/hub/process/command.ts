@@ -38,6 +38,10 @@ import {
   installRecordPath,
   pluginVersion,
 } from "./install.ts";
+import {
+  ownerDisablePath,
+  prepareOwnerDirectory,
+} from "./owner-disable-file.ts";
 import { startHub } from "./serve.ts";
 import { defaultSettingsPath, readHubSettings } from "./settings.ts";
 
@@ -196,6 +200,8 @@ async function imageRun(
   if (!version.ok) return version;
   const settings = readHubSettings(settingsPath);
   if (!settings.ok) return settings;
+  const records = prepareOwnerDirectory(ownerDisablePath(settings.value.path));
+  if (!records.ok) return records;
   const present = await run(imageExistsCommand(runtime, version.value), {
     timeoutSec: 60,
   });

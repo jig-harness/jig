@@ -96,6 +96,7 @@ import { defectOf, logDefect } from "./lib/defect.ts";
 import { applyInTurns } from "./lib/apply-order.ts";
 import { hostTurns } from "./lib/host-order.ts";
 import { beginHubTick } from "./lib/hub-tick.ts";
+import { ownerTickTracker } from "./lib/owner-ticks.ts";
 import { hubServed } from "./lib/hub-world.ts";
 import { tickWorld, worldOf } from "./lib/world-view.ts";
 import {
@@ -127,6 +128,7 @@ import {
   deadlineOf,
   type TickContext,
   type TickOptions,
+  tickInstant,
 } from "./lib/tick-context.ts";
 import { boundAt, heldTo } from "./lib/sources/bounded.ts";
 import {
@@ -230,15 +232,11 @@ const UNANSWERED_FILE = "unanswered.json";
 async function startTick(
   options: TickOptions,
   runId: string,
+  lifetime: TickLifetime,
 ): Promise<StartedTick> {
   // The deadline counts from here, so the startup read below spends it too.
   const startedMs = currentMs();
-  const now =
-    options.now === undefined
-      ? Temporal.Now.instant()
-      : options.now instanceof Date
-        ? Temporal.Instant.from(options.now.toISOString())
-        : options.now;
+  const now = tickInstant(options.now);
   const machine = options.machine ?? null;
   // The tick's own calls, to the trackers and the forge, keep to their share of each credential's budget.
   setDispatcherShare(machine?.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
@@ -262,7 +260,12 @@ async function startTick(
     unreadableLaunches: read.unreadable,
     repos: [],
   };
-  const hub = await beginHubTick(machine, read.records, options, bound);
+  const hub = await beginHubTick(machine, {
+    bound,
+    apply: options.apply === true,
+    launches: read.records,
+    track: options.apply === true ? ownerTickTracker(lifetime) : undefined,
+  });
   const medium = machine?.sharedRecords;
   // An enrolled tick reads refs and files through its checkouts' clones.
   const reads = tickReads(runtime, options.poolSize, bound, !!hub, medium);
@@ -612,7 +615,6 @@ async function actAll(
   if (busy.length > 0) receipt.busy = busy;
 }
 
-/** One repository's act part inside the per-repository boundary. */
 async function boundedAct(
   observed: Settled,
   context: TickContext,
@@ -700,7 +702,6 @@ async function closeTick(
   finalizeTickFailure(receipt, context);
 }
 
-/** The repositories this tick read: one another tick held was not. */
 function readRepos(receipt: TickReceipt, context: TickContext): string[] {
   const busy = new Set((receipt.busy ?? []).map((b) => b.path));
   return context.options.repos.filter((path) => !busy.has(path));
@@ -758,7 +759,6 @@ function lineOfHeldTick(
   });
 }
 
-/** The act phase and the close under the act lock, and the receipt written. */
 async function actAndClose(
   started: StartedTick,
   observe: ObservedAll,
@@ -825,23 +825,21 @@ function abortedReceipt(
 }
 
 export function runTick(options: TickOptions): Promise<TickResult> {
-  const now = options.now;
-  const runId = newRunId(
-    now === undefined
-      ? Temporal.Now.instant()
-      : now instanceof Date
-        ? Temporal.Instant.from(now.toISOString())
-        : now,
-  );
+  const runId = newRunId(tickInstant(options.now));
   return withCaller(`tick:${runId}`, () => runTickWithCaller(options, runId));
+}
+
+interface TickLifetime {
+  acting: boolean;
+  upgrade?: ScheduledUpgrade;
+  releaseOwnerTick?: () => void;
 }
 
 async function runTickWithCaller(
   options: TickOptions,
   runId: string,
 ): Promise<TickResult> {
-  // A plugin host may run inside Electron. Its Node mode and crash reporter
-  // belong to that host, not to programs this tick starts.
+  // Keep the host's Electron variables out of programs the tick starts.
   for (const key of Object.keys(process.env))
     if (
       key === "ELECTRON_RUN_AS_NODE" ||
@@ -851,10 +849,7 @@ async function runTickWithCaller(
       delete process.env[key];
   const timer = new PhaseTimer<TickPhase>();
   const at = options.now ?? Temporal.Now.instant();
-  // The act phase writes its own receipt, a defect's included.
-  const tick: { acting: boolean; upgrade?: ScheduledUpgrade } = {
-    acting: false,
-  };
+  const tick: TickLifetime = { acting: false };
   try {
     return await lockedTick(options, timer, tick, runId);
   } catch (error) {
@@ -868,6 +863,7 @@ async function runTickWithCaller(
       );
     throw error;
   } finally {
+    tick.releaseOwnerTick?.();
     stopHolding();
   }
 }
@@ -882,7 +878,7 @@ interface Acted {
 async function lockedTick(
   options: TickOptions,
   timer: PhaseTimer<TickPhase>,
-  tick: { acting: boolean; upgrade?: ScheduledUpgrade },
+  tick: TickLifetime,
   runId: string,
 ): Promise<TickResult> {
   const acted: Acted = {};
@@ -936,11 +932,13 @@ async function afterAct(
 async function underLocks(
   options: TickOptions,
   timer: PhaseTimer<TickPhase>,
-  tick: { acting: boolean; upgrade?: ScheduledUpgrade },
+  tick: TickLifetime,
   runId: string,
   acted: Acted,
 ): Promise<TickResult> {
-  const started = await timer.time("start", () => startTick(options, runId));
+  const started = await timer.time("start", () =>
+    startTick(options, runId, tick),
+  );
   // The scheduled upgrade is taken once, so a throw after this carries it.
   if (started.receipt.upgrade !== undefined)
     tick.upgrade = started.receipt.upgrade;

@@ -1437,6 +1437,24 @@ make, use the entry's term instead.
 
 ## Review & learning
 
+<a id="jig-procedure"></a>
+
+- **Jig procedure** — a proposed way to repeat a maintenance check. It
+  names the evidence to examine, where a model may help and how to verify
+  the result. A team could define one locally or select it by name at a
+  fixed revision of a shared *procedure catalog*.
+- **Procedure catalog** — a proposed collection of named procedures,
+  checks and instructions that a team maintains in its own repository.
+- **Judge** — in the proposed Procedures pilot, a model that examines
+  the same evidence as a check and can propose adding or dismissing a
+  finding. An independent grader assesses the result.
+
+<a id="jig-exchange"></a>
+
+- **Jig Exchange** — a proposed directory for finding extensions, their
+  authors, access requirements and evaluation results. A listing grants
+  no permission to run an extension.
+
 - **Shadow reviewer** — an in-house automated PR reviewer that runs alongside
   commercial review bots in comment-only mode, so its quality can be measured
   against them before it's ever allowed to block anything.
@@ -1708,6 +1726,20 @@ make, use the entry's term instead.
   group as one card, and one answer on it is sent to each target as that
   target's own answer; `jig ask --waiting` names each need's group
   ([design](design/need-classes.md#identical-questions-fold)).
+- **Durable question identifier** — the identifier of a need's question that
+  stays the same across ticks and reloads for as long as the question is open,
+  derived from the need's class, target, decision key (a thread park's own key
+  included) and occurrence identity rather than from its wording, so two
+  questions on one pull request, or one question reopened on the same target,
+  never share an identifier and an answer or receipt always names the
+  question it replies to.
+- **Option version** — the digest of a need's framing (question, options and
+  recommended option). A change to any of these produces a new option version,
+  and an answer to an older version is refused rather than applied.
+- **Heavier-first ranking** — the Merge view's order for ready pull requests:
+  priority, pickups waiting for that merge, high-risk changed lines, total changed lines
+  and time ready, so larger changes land first and smaller ones absorb the
+  conflicts ([design](design/dispatch-dashboard.md)).
 - **Decision class** — one row of the *HITL* registry, named by a short
   slug (`merge`, `scope`, `human-thread`, …): a kind of decision that must
   stay a person's. A repository lists its classes in
@@ -1769,21 +1801,21 @@ make, use the entry's term instead.
 - **Attested class** — a *decision class* whose answers count only with
   proof that a person, not a pass posting under their login, gave them
   ([design](design/structured-answers.md#who-may-answer)).
-- **Pass trust boundary** — the mechanisms that hold an unattended drive pass
-  to its limits rather than relying on its instructions alone: refusing direct
-  pushes and merges (the *drive pass guard* and remaining runtimes outside the
-  hook), checking review-thread resolution, verifying launch records and the
-  installed plugin copy, and validating the site's sync record — each with the
-  residual bypass the
+- <a id="pass-trust-boundary"></a>**Pass trust boundary** — the mechanisms
+  that hold an unattended drive pass to its limits rather than relying on its
+  instructions alone: refusing direct pushes and merges (the
+  *drive pass guard* and the POSIX *pass-guard shim directory*), checking
+  review-thread resolution, verifying launch records and the installed plugin
+  copy, and validating the site's sync record — each with the residual
+  bypasses the
   [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-  records, whether as open work or an accepted risk. It distinguishes those
-  mechanism-backed boundaries from the two accepted shared-login risks no
-  mechanism narrows: a pass's shared login does not establish that a trusted
-  comment (such as a park answer, drive ledger entry, takeover claim, or
-  follow-up marker) or a `Ratchet-Loosen` trailer came from a person. Without
-  a separate pass identity, an act from the dashboard's page is trusted as
-  `jig send` from the person's terminal is
-  ([plan item 40](design/plan.md#40-the-pass-trust-boundary-as-mechanisms)).
+  records as accepted risks. It distinguishes those mechanism-backed
+  boundaries from the two accepted shared-login risks no mechanism narrows: a
+  pass's shared login does not establish that a trusted comment (such as a
+  park answer, drive ledger entry, takeover claim, or follow-up marker) or a
+  `Ratchet-Loosen` trailer came from a person. Without a separate pass
+  identity, an act from the dashboard's page is trusted as `jig send` from
+  the person's terminal is.
 - <a id="drive-pass-guard"></a>**Drive pass guard** — the pre-tool
   *agent-runtime hook* check that the driver's pass marker switches on for an
   unattended drive pass to refuse direct Git pushes, Git merges, forge
@@ -1796,6 +1828,25 @@ make, use the entry's term instead.
   on instructions
   ([drive-pr](plugin/skills/drive-pr/README.md#push-hold),
   [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
+- <a id="pass-guard-shim-directory"></a>**Pass-guard shim directory** — the
+  per-pass temporary directory `drive-pr` prepends to `PATH` on POSIX hosts
+  for each spawned pass, holding wrapper scripts for those of `git`, `gh`,
+  `glab` and `hub` found on the installation-time `PATH` that enforce the
+  pass guard's direct push, merge and pull refusal rules outside the pre-tool
+  hook (OpenCode passes, custom pass commands, Codex passes without hook
+  trust, and script files run inside a pass). A tool missing at installation
+  gets no wrapper, so a pass that later installs it into an already searched
+  directory reaches it without a shim where no pre-tool hook covers the pass.
+  The installation exports `JIG_DRIVE_PASS_SHIM_DIR` and writes a
+  configuration file recording the pass's driven pull request, worktree,
+  common git directory, remotes and temporary-directory root (recorded on
+  native Windows as well, without wrapper scripts). `start-merge.ts` binds
+  its exempt merge to that install-time record, while `guarded-push.ts`
+  takes its target from the pass's `DRIVE_PR_TARGET` environment value,
+  which the pass can change or unset; the remaining same-user and platform
+  gaps stay recorded as accepted risks
+  ([mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions),
+  [drive-pr](plugin/skills/drive-pr/README.md#push-hold)).
 - **Autonomy level** — how far an agent may decide without asking a person:
   `attended`, the default, `unattended`, or `wide`, which also takes
   *provisional decisions*. A repository sets it and caps it with its
@@ -2311,7 +2362,7 @@ make, use the entry's term instead.
   timer and inside its *probe share*. The forge's makes one search a minute
   by default over every repository it dispatches (one search for each forge account it reads them with, on a host serving several), and wakes only the ticks
   of the repositories where a pull request was updated or its checks
-  changed. Linear's asks each tracker scope the tick reads (one team, read
+  changed, or, for a served pickup repository, an issue changed. Linear's asks each tracker scope the tick reads (one team, read
   with one credential) once a minute by default whether an item it serves,
   or a comment on one, changed, and wakes every repository of a scope that
   did. A run with no change starts nothing.
@@ -3303,7 +3354,7 @@ make, use the entry's term instead.
   the lease passed. A host is granted at most the free slots its latest
   `hello` declared. See [plugin/hub/README.md](plugin/hub/README.md#claims-and-leases).
 - <a id="drain-margin"></a>**Drain margin** — the 60 seconds after a *hub
-  claim*'s lease passes during which its target stays the host's, so a host
+  claim* or *owner lease* passes during which its target stays the host's, so a host
   that stopped renewing stops acting before another host starts: the
   target lapses 6 minutes after the last renewal.
 - <a id="claim-quarantine"></a>**Claim quarantine** — the 6 minutes (a lease
@@ -3312,6 +3363,21 @@ make, use the entry's term instead.
   predate grants made since, during which it grants no new *hub claim*;
   hosts replay the claims they hold in that time, and every other call
   keeps working.
+- <a id="owner-lease"></a>**Owner lease** — a renewable 5-minute grant to
+  one enrolled host for a repository's owner duties. The host checks it
+  before each effect and leaves a *drain margin* for effects to finish
+  before a successor can start. See [repository owners](plugin/hub/README.md#repository-owners).
+- **Owner release proof** — a signed, time-limited designation that lets one
+  enrolled host perform a repository's owner duties while the hub is offline.
+  The dispatcher verifies it against its enrollment, credentials and private
+  release state before each effect. See [repository owners](plugin/hub/README.md#repository-owners).
+- **Private release state** — owner-only state stored with a designated host's
+  credentials that binds its *owner release proof* to the local enrollment.
+  Losing it ends the proof's offline permission.
+- **Disable generation** — the monotonically increasing version of a
+  repository's owner-disable record. The hub uses the highest version in its
+  database and disable file after a restore, so releases and undos remain in
+  force.
 - <a id="watch-credential"></a>**Watch credential** — a separate secret a
   drive pass uses to wait for updates on the hub's *change feed* for work
   within the host's approved scope, and to read its own pull request from

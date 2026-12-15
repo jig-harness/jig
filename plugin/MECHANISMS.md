@@ -606,9 +606,16 @@ development and shipped as a version.
   that host), a launch whose claim loses its attempt (withdrawn, the launch
   record given back), and a pull request whose claims do not read
   (unplaced). A takeover of a driver another host started needs its ledger's
-  heartbeat past the lease window, never a claim alone. One host owns each
-  repository (`owner` in the machine file): only it notifies, writes the
-  dispatch labels and writes outcome-log rows for what it did not launch.
+  heartbeat past the lease window, never a claim alone. For an enrolled
+  repository the hub can name one owner with a renewable lease. Dispatch
+  checks the signed permission at the effect boundary for notices,
+  dispatch labels, tracker board writes, steward launches and reflection
+  findings. The shared launch boundary also checks the `epic-accept` stage
+  before a start or replay. At an outage repeatable work continues and
+  leased owner effects wait. A hub-signed release proof authorizes just the
+  designated enrollment to work offline. Undo waits until that host stores
+  the revocation and every enrolled host clears its claim. A repository
+  managed entirely without a hub takes ownership from its machine file.
   With `records.shared: hub` the hub's grant comes before each forge claim
   (`hub/host/shared-records.ts`): the tick asks the hub's `claim` first and
   stops at once on another host's grant, writes and reads back the forge
@@ -618,12 +625,11 @@ development and shipped as a version.
   key through the hub before its workspace opens
   (`dispatch/lib/pickup-claims.ts`). The grants the host holds are kept in
   its state directory (`hub/host/leases.ts`); each tick ends those of
-  launches that have ended and renews the rest in one `renew` per 500 grants, as
-  does each
-  change-probe cycle (`hub/host/renew.ts`), and the first `hello` after an
-  outage replays them, 100 per `hello` and the rest in later cycles (a pickup's
-grant is renewed but never replayed: its tracker claim names no host the hub
-can attribute). Each claim call is an ordinary hub call
+  launches that have ended and renews the rest in one `renew` per 500 grants,
+  as does each change-probe cycle (`hub/host/renew.ts`), and the first `hello`
+  after an outage replays them, 100 per `hello` and the rest in later cycles
+  (a pickup's grant is renewed but never replayed: its tracker claim names no
+  host the hub can attribute). Each claim call is an ordinary hub call
   (`hub/host/claim-session.ts`): 2 seconds, within the tick's 10-second
   budget, and the first that fails, times out or meets the hub's quarantine
   sends the rest of the tick to the forge alone, recorded as a fallback on
@@ -637,6 +643,13 @@ can attribute). Each claim call is an ordinary hub call
   backstop. The hub's grant narrows that window and never replaces the
   forge claim or the tracker claim: two hosts can still each hold a grant
   after a hub outage, and the stage's refusal stays the backstop.
+- **Owner transfer.** The hub grants the next owner only after lease expiry
+  and the drain margin. Its release command revokes the lease and waits
+  for the drain. A generation in the disable file beside the settings
+  protects the disable during a database restore. Undo seals only after
+  each enrolled host answers a fresh challenge with both its configured
+  claim and its running ticks clear. The disable file keeps the resulting
+  higher generation. [Repository owners](hub/README.md#repository-owners).
 - **If it fails.** A hub that does not answer costs a tick one 2-second
   deadline, and the tick claims on the forge and the tracker alone; a grant
   it can no longer renew lapses in the hub after its 5-minute lease and the
@@ -1153,8 +1166,13 @@ stops a model. A team that runs passes unattended should know which:
   endpoints, and non-object JSON hook payloads for Claude Code and for
   Codex when its registered hook is trusted (a script-file operand such as
   `bash <script file>` is outside the hook's static check). Second, on
-  POSIX hosts the driver prepends a per-pass `PATH` shim directory for
-  `git`, `gh`, `glab` and `hub` (`shared/drive-pass-shim.ts`) around every
+  POSIX hosts the driver prepends a
+  [pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
+  on `PATH` for those of
+  `git`, `gh`, `glab` and `hub` (`shared/drive-pass-shim.ts`) found on
+  `PATH` at installation — a tool missing then has no wrapper, so one
+  installed later into an already searched directory is unguarded where the
+  hook does not cover the pass — around every
   spawned pass — covering OpenCode passes, custom pass commands, Codex
   passes whose hook is not loaded, and commands executed from script files
   inside a pass — reusing the same Git and forge refusal rules while

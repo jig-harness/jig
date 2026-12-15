@@ -1,0 +1,15 @@
+.art .sc-drawing {width:min(100%,575px)}
+.sc-drawing .sc-label {font-size:15px}
+.sc-drawing .sc-fine {font:13px var(--mono)}
+.sc-drawing .sc-stroke {stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.sc-drawing .sc-dashes {stroke-dasharray:3 6;opacity:.65}
+.sc-drawing .sc-pin {filter:drop-shadow(0 0 4px color-mix(in srgb,currentColor 60%,transparent))}
+.sc-drawing .sc-progress {animation:sc-progress .8s cubic-bezier(.18,.58,.41,1) both;transform-box:fill-box;transform-origin:left center}
+@keyframes sc-progress {from {transform:scaleX(0)}to {transform:scaleX(1)}}
+.subject .sc-controls a{min-height:44px}
+@media (max-width:520px) {
+  .sc-drawing .sc-label {font-size:18px}
+  .sc-drawing .sc-fine {font-size:16px}
+  .subject .sc-controls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:5px}
+  .subject .sc-controls a {justify-content:center;text-align:center;border:1px solid var(--line);padding:6px 3px}
+}

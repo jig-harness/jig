@@ -9,6 +9,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
+import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -147,7 +148,7 @@ describe("drive.ts hands unpushed commits to the next round", () => {
     const reviewed = git(tree, "rev-parse", "HEAD");
     // The pass pushes via the host git binary to simulate a guarded push whose
     // remote-tracking ref moved while the fake API fixture still lags behind.
-    const realGit = Bun.which("git") ?? "git";
+    const realGit = requireUnshimmedGit();
     const pass = [
       "sh",
       "-c",

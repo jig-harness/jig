@@ -2489,7 +2489,7 @@ read, and that pass stays in the session.
 jig worker check --role <role> [--dir <path>] [--json]
 jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
                  [--dir <path>] [--tools <list>] [--keep] [--tag <label>] \
-                 --brief <file> [--brief <file>...]
+                 [--parent-session <id>] --brief <file> [--brief <file>...]
 ```
 
 - **`jig worker check`** is a lightweight, read-only preflight probe. It
@@ -2600,7 +2600,13 @@ Telemetry rows in `~/.local/state/jig/workers/telemetry.jsonl` record counters
 and metadata only (never prompt text, code or credentials), including
 `run_wall_ms`, `parent_cache_ttl_exceeded`, `parent_session`, `rework_tag`
 (from `--tag`), `cited_paths` parsed from each answer, and token/cost fields
-using `null` whenever unavailable (never a false zero).
+using `null` whenever unavailable (never a false zero). `parent_session` is
+the session or launch that started the worker: `--parent-session` when a
+caller or skill supplies it, else the session its harness names in its own
+variable, else the session the dispatcher minted for the stage, else the
+launch the process runs under, and `null` in a shell that names none. No
+parent-session marker reaches the worker's child environment: the parent
+session stays on the worker's manifest and in that file.
 `jig dispatch capacity` reads them into its report's `workers` section, by
 role and by account, provider and model
 ([capacity README](skills/capacity/README.md#the-report)).
@@ -3520,10 +3526,13 @@ and the practice is [M1's rung](https://github.com/jig-harness/jig/blob/main/mod
 The same hook refuses direct push and merge commands (and non-object JSON
 hook payloads) that the harness receives during an unattended drive pass.
 That check uses the pass environment and runs independently of the turn
-budget. On POSIX hosts, the driver also wraps every spawned pass with
-per-pass `PATH` shims for `git`, `gh`, `glab` and `hub` so OpenCode passes,
-custom pass commands, Codex passes without hook trust, and script files run
-inside a pass face the same refusal rules.
+budget. On POSIX hosts, the driver also wraps every spawned pass with a
+[pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
+on `PATH` for those of `git`, `gh`, `glab` and `hub` found at installation
+so OpenCode passes, custom pass commands, Codex passes without hook
+trust, and script files run inside a pass face the same refusal rules; a
+tool missing at installation gets no wrapper, so one a pass installs later
+into an already searched directory faces no shim.
 
 ## Releases
 

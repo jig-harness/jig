@@ -187,6 +187,7 @@ changes are marked **Breaking** and say what a consumer changes.
   program reports to its terminal through OSC 7501.
 - Defined the planned priorities record, progress review and overview terms,
   with a design for reproducible ranking and confirmed browser actions.
+- The glossary explains the proposed [Jig Procedures](GLOSSARY.md#jig-procedure) and [Jig Exchange](GLOSSARY.md#jig-exchange) and how a listing differs from permission to run a check.
 
 ### Changed
 
@@ -403,6 +404,133 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.429.2] - 2026-12-15
+
+### Changed
+
+- Linked the new [pass-guard shim directory](GLOSSARY.md#pass-guard-shim-directory) glossary entry at first use across the plugin documentation ([MECHANISMS.md](plugin/MECHANISMS.md), [CONFIGURATION.md](plugin/CONFIGURATION.md), [plugin/README.md](plugin/README.md), and [drive-pr/README.md](plugin/skills/drive-pr/README.md)), and dropped the retired plan item 40 reference from the [forge-claims](plugin/protocol/forge-claims.md) protocol chapter. **Consumer action:** none.
+
+## [0.429.1] - 2026-12-15
+
+### Fixed
+
+- A shadow delegated merge now records a review summary whose findings read but
+  have no disposition as a verdict that holds the merge back, not as a failed
+  read; only a summary that does not read is a failed read.
+- The dashboard says when the tick recording a shadow merge verdict started,
+  so it does not present the tick start as the verdict's evaluation time.
+- The dashboard also retains a real delegated merge refusal whose evidence
+  read, rather than losing it with successful forge records.
+- The configuration reference now says how a shadow treats an HTTP 401 or a
+  non-rate-limited 403 from the merge App's installation, token or repository
+  listing: a refusal, with GitHub's reason.
+- The `dispatch-probe` record's `spend` and the change probe's glossary entry
+  describe the probe's single search, which also reads served pickup
+  repositories' issue updates.
+
+## [0.429.0] - 2026-12-15
+
+Drive-pass shims limit forwarding cycles, and systemd sessions gain configurable resource limits.
+
+### Added
+
+- `process.tasks_max` and `process.memory_max` in the dispatcher's machine file
+  bound each session that runs as a systemd service. `tasks_max` is `8192`
+  when the file names none ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
+
+### Fixed
+
+- A program ahead of a drive pass's guard shims on `PATH` that called the
+  `git`, `gh`, `glab` or `hub` it had resolved, such as a test's stand-in,
+  was handed its own call back by the shim: the two started processes until
+  the host was out of memory. A shim now forwards only to what follows its own
+  directory on `PATH`, and refuses a chain of shim calls that nests past its
+  limit.
+
+## [0.428.0] - 2026-12-15
+
+### Changed
+
+- The dispatch dashboard's Capacity view leads with a chip an account (its
+  slots held, then the lowest quota its current windows leave, or the state
+  that keeps the quota unknown), a fleet overview (the slots held, the worker
+  briefs, the frontier share of the tokens, the hourly concurrency and each
+  stage's split) and a callout for queued work no eligible account can
+  start. At 1024px and wider the accounts line up as one comparison matrix
+  with aligned Account, Slots, Quota, Spend and Routing columns; on a phone
+  they stay tight single-column cards.
+- Each account's routing state is a set of word pills: the stages it serves
+  and the ones it leaves out, its tiers, its worker roles and its effective
+  weight, plus the state that keeps it out of admission. The harness, the
+  provider, the outside consumers and the weight's detail sit behind the
+  account's one disclosure. The dispatcher and worker slot legend now
+  stands once in the Accounts header, and each card shows its occupancy
+  beside the slot counts.
+- A flat-rate plan with no usage windows says so in words (`∞ Flat rate`)
+  rather than reading as an unmetered one; one whose recorded windows have
+  all reset or expired reads as `quota stale`, not unlimited, and one whose
+  read failed says its windows are unreadable. A pay-per-token account's
+  spend cap stands without a quota block beside it. `GET /capacity` also
+  carries an hourly concurrency series, at most one bucket an hour, which
+  says whether every launch record was read; the shared
+  `capacity-snapshot/v1` report is unchanged.
+
+## [0.427.1] - 2026-12-15
+
+### Fixed
+
+- A drive's base-sync or conflict round inside a guarded pass no longer
+  refuses to merge a freshly fetched base branch while other pull requests
+  have merged into it: `resolve-conflicts`' `start-merge.ts` now checks the
+  fetched `<remote>/<base>` against the base branch's live head on the forge,
+  not the pull request's recorded base commit, which lags that head. It
+  falls back to the recorded commit only when the forge names no base ref,
+  and refuses an answer that leaves the base ref out.
+
+## [0.427.0] - 2026-12-15
+
+Worker telemetry now records which session started each worker, so a
+delegated run can be traced back to the pass that ordered it.
+
+### Added
+
+- `jig worker run --parent-session <id>` records that id as the worker's
+  parent session, for a caller or skill that knows which session the worker
+  belongs to. **Consumer action:** none.
+
+### Fixed
+
+- Worker telemetry recorded `parent_session: null` outside Codex, losing the
+  link between a delegated run and the pass that started it. A dispatched
+  stage now hands on the session its launch record minted, and the worker
+  records the parent from the explicit option, then the harness's own session
+  variable, then the session the dispatcher minted for the stage, then the
+  launch the process runs under.
+- Drive passes on hosts that guard the process boundary (the `gh` shims
+  the driver installs ahead of the real binary for a pass) could not post
+  review-thread replies: the guard cannot read a request document on
+  stdin, so it refused the reply's `gh api graphql --input` call as though
+  it were a forge merge, leaving a round's threads untriaged and its work
+  unpushed. The reply now runs the real `gh` by absolute path, the
+  authorized route the guarded push already uses. **Consumer action:**
+  none.
+
+## [0.426.0] - 2026-12-14
+
+### Added
+
+- The hub assigns a renewable owner lease to one dispatcher per repository.
+  Owner duties pause when the hub cannot confirm permission. Drives and
+  pickups continue. `jig hub release-owner --to HOST-ID` drains the lease
+  and gives one enrolled host a signed proof for offline ownership until
+  its fixed cutoff. An interrupted release can be retried for the same
+  host. Undo revokes the proof and waits for every enrolled host.
+  **Consumer action:** required at machine. Upgrade enrolled dispatchers
+  and let earlier ticks and owner-only passes finish before upgrading the
+  hub. Keep one explicit owner until the other candidates verify lease
+  support.
+  [Repository owners](plugin/hub/README.md#repository-owners).
 
 ## [0.425.0] - 2026-12-14
 
@@ -15297,7 +15425,14 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.425.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.429.2...HEAD
+[0.429.2]: https://github.com/jig-harness/jig/compare/v0.429.1...v0.429.2
+[0.429.1]: https://github.com/jig-harness/jig/compare/v0.429.0...v0.429.1
+[0.429.0]: https://github.com/jig-harness/jig/compare/v0.428.0...v0.429.0
+[0.428.0]: https://github.com/jig-harness/jig/compare/v0.427.1...v0.428.0
+[0.427.1]: https://github.com/jig-harness/jig/compare/v0.427.0...v0.427.1
+[0.427.0]: https://github.com/jig-harness/jig/compare/v0.426.0...v0.427.0
+[0.426.0]: https://github.com/jig-harness/jig/compare/v0.425.0...v0.426.0
 [0.425.0]: https://github.com/jig-harness/jig/compare/v0.424.1...v0.425.0
 [0.424.1]: https://github.com/jig-harness/jig/compare/v0.424.0...v0.424.1
 [0.424.0]: https://github.com/jig-harness/jig/compare/v0.423.1...v0.424.0

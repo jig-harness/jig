@@ -21,7 +21,9 @@ import {
   settleReplay,
 } from "../../hub/host/renew.ts";
 import { heldLeases, keepReplayDue } from "../../hub/host/leases.ts";
+import { isMapping } from "../../shared/config-layers.ts";
 import { log } from "../../shared/log.ts";
+import type { SharedStage } from "../../shared/records/shared.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { TickReceipt } from "../receipts.ts";
 import type { ReadRecord } from "./launches.ts";
@@ -171,6 +173,37 @@ export async function startClaims(
     },
     renewal,
   };
+}
+
+const CLAIM_STAGES: readonly SharedStage[] = ["drive", "followup", "pickup"];
+
+/** What a `hello` answered for each claim it replayed; null where one does not read. */
+export function answeredClaims(value: unknown): AnsweredClaim[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const claims: AnsweredClaim[] = [];
+  for (const entry of value) {
+    if (!isMapping(entry)) return null;
+    const { repository, stage, pr, item, attempt, outcome } = entry;
+    if (
+      typeof repository !== "string" ||
+      !(CLAIM_STAGES as readonly unknown[]).includes(stage) ||
+      typeof attempt !== "number" ||
+      !Number.isSafeInteger(attempt) ||
+      attempt < 1 ||
+      typeof outcome !== "string"
+    )
+      return null;
+    claims.push({
+      repository,
+      stage: stage as SharedStage,
+      attempt,
+      outcome,
+      ...(typeof pr === "number" ? { pr } : {}),
+      ...(typeof item === "string" ? { item } : {}),
+    });
+  }
+  return claims;
 }
 
 /** Put the tick's renewal on its receipt when it did anything. */

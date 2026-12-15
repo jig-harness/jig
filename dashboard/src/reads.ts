@@ -95,14 +95,14 @@ export function useStateRead(token: string): Read<StateRead> {
   };
 }
 
-/** The report is collected when Capacity opens or when the person asks for another read. */
-export function useCapacityRead(
-  token: string,
-  enabled = true,
-): Read<DashboardCapacity> & {
+/** The capacity report, and how to ask for another read; the Capacity view and its consumption panel share one. */
+export type CapacityRead = Read<DashboardCapacity> & {
   fetching: boolean;
   refresh: () => void;
-} {
+};
+
+/** The report is collected when Capacity opens or when the person asks for another read. */
+export function useCapacityRead(token: string, enabled = true): CapacityRead {
   const query = useQuery({
     queryKey: ["capacity", token],
     refetchInterval: false,

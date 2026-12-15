@@ -40,9 +40,12 @@ The forces:
   makes a person's act with that person's credential, never through the
   hub. A click in a chat is authenticated by the chat tool, not by the
   forge, and the forge comment it becomes must be posted by some identity.
-- **Item 40 is not settled.** Nothing yet tells a comment a pass posts
-  under a person's login from the person's own, so a surface that posts
-  under that login proves no more than `jig send` does.
+- **Shared-login comments are an accepted risk.** Under the
+  [pass trust boundary](../../GLOSSARY.md#pass-trust-boundary)
+  ([MECHANISMS.md](../../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
+  nothing separates a comment a pass posts under a person's login from the
+  person's own, so a surface that posts under that login proves no more than
+  `jig send` does.
 - **The hub may run where no pass runs.** A secret held only there is out
   of every pass's reach; the same secret on a host is not.
 
@@ -84,8 +87,10 @@ A team's chat may carry buttons and commands through a **chat bridge**:
 - **On a host, the host's credential posts**, with the same record naming
   the chat user, and the request is trusted as `jig send` from that host
   is. The record describes the request and never changes whose it is.
-- **Attested classes wait for item 40.** A host's bridge never offers them;
-  the hub's offers them once item 40 accepts its identity as proof that a
+- **Attested classes wait on an accepted proof.** A host's bridge never
+  offers them (shared-login comments remain an accepted risk in
+  [MECHANISMS.md](../../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions));
+  the hub's offers them only once its identity is accepted as proof that a
   person answered, and only where the hub runs on a machine that runs no
   pass.
 
@@ -146,8 +151,8 @@ is a bounded request whose failure is a value.
 
 ## When to reopen
 
-- Item 40 settles how a person's answer is told from a pass's, with a proof
-  the bridge's identity does not give.
+- A separate pass identity or attested proof separates a person's answer
+  from a pass's in a way the bridge's identity does not give.
 - A chat tool the team needs delivers interactions only to a public
   address.
 - A person needs to merge from the chat.

@@ -121,6 +121,11 @@ import type {
 } from "../types.ts";
 import { type ApplyState, timeLeftMs } from "./launch.ts";
 import {
+  OWNER_EFFECT_MS,
+  OWNER_WAIT,
+  type OwnerPermit,
+} from "../owner-effects.ts";
+import {
   failureStands,
   isLasting,
   isUrgent,
@@ -128,6 +133,7 @@ import {
   readWholeRepo,
   reportUnreachable,
   tellChannelStart,
+  validDelivery,
 } from "./notify-channel-faults.ts";
 
 /** A notification the plan names, with its cause and message; `repeat` once it is sent again after `renotify_after`. */
@@ -334,6 +340,7 @@ function eventRow(
 
 /** The repository's `dispatch` settings the notifications read. */
 export interface NoticeSettings {
+  ownerPermit?: OwnerPermit;
   /** `notices_linger`. */
   lingerMs: number;
   /** `renotify_after`; `0` sends each cause once. */
@@ -526,7 +533,10 @@ export async function applyNotices(
     causes,
     standing,
     timeLeftMs: () => timeLeftMs(state),
-    deliveryTimeoutMs: deliveryBudgetMs(state.machine),
+    deliveryTimeoutMs: Math.min(
+      deliveryBudgetMs(state.machine),
+      settings.ownerPermit === undefined ? Infinity : OWNER_EFFECT_MS,
+    ),
   };
   const due = channels.map((channel) => ({
     channel,
@@ -849,18 +859,24 @@ const EXPIRED = Symbol("delivery expired");
 async function answersOf(
   channel: NotificationChannel<Cause>,
   batch: readonly Cause[],
-  { report, timeLeftMs, deliveryTimeoutMs }: SendScope,
+  { report, timeLeftMs, deliveryTimeoutMs, settings }: SendScope,
 ): Promise<Delivery[]> {
+  const waiting = (detail: string): Delivery[] =>
+    batch.map((c) => ({
+      key: c.notice.key,
+      outcome: "waits",
+      place: null,
+      detail,
+    }));
   try {
+    if (
+      settings.ownerPermit !== undefined &&
+      !(await settings.ownerPermit("notice"))
+    )
+      return waiting(OWNER_WAIT);
     const left = timeLeftMs();
     if (left !== null && left <= 0)
-      // Nothing was attempted, so the causes wait: no failure is counted.
-      return batch.map((c) => ({
-        key: c.notice.key,
-        outcome: "waits",
-        place: null,
-        detail: "the tick's time budget was already spent",
-      }));
+      return waiting("the tick's time budget was already spent");
     const timeoutMs = Math.max(
       1,
       Math.min(left ?? deliveryTimeoutMs, deliveryTimeoutMs),
@@ -956,20 +972,6 @@ function lostAnswers(
     place: null,
     detail: `the ${channel.name} channel failed: ${why}`,
   }));
-}
-
-function validDelivery(value: unknown): value is Delivery {
-  if (typeof value !== "object" || value === null) return false;
-  const delivery = value as Partial<Delivery>;
-  return (
-    typeof delivery.key === "string" &&
-    (delivery.outcome === "sent" ||
-      delivery.outcome === "already" ||
-      delivery.outcome === "lost" ||
-      delivery.outcome === "waits") &&
-    (typeof delivery.place === "string" || delivery.place === null) &&
-    typeof delivery.detail === "string"
-  );
 }
 
 /** One batch of the tick's notifications on one channel, sent, recorded and counted. */

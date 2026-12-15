@@ -4,6 +4,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
+import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -344,7 +345,7 @@ describe("drive.ts loop control", () => {
     // drive-status.ts makes (`rev-parse HEAD`, etc.) still reaches the real
     // binary, or the probe would time out for an unrelated reason first.
     const dirty = makeScratchRepo("scratch-drive-git-status-hang");
-    const realGit = Bun.which("git");
+    const realGit = unshimmedGit();
     if (!realGit) throw new Error("no git on PATH to wrap for this probe");
     const gitBinDir = mkdtempSync(join(tmpdir(), "drive-pr-drive-git-stub-"));
     const gitStubPath = join(gitBinDir, "git");

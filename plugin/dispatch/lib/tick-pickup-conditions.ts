@@ -30,6 +30,8 @@ import type { ReadRecord } from "./launches.ts";
 import { readFailureOf } from "./read-failures.ts";
 import { failureText } from "./text.ts";
 import type { RepoReport } from "./types.ts";
+import { currentMs } from "../../shared/time.ts";
+import { OWNER_EFFECT_MS, type OwnerPermit } from "./owner-effects.ts";
 
 type ConditionState = "open" | "cleared" | "closed-unmerged";
 type ConditionObservation = Outcome<ConditionState, "unreadable">;
@@ -44,6 +46,10 @@ interface ConditionRead {
   records: readonly ReadRecord[];
   view?: import("./sources/served-reads.ts").ServedView | undefined;
 }
+
+type LinkInput = Pick<ConditionRead, "tracker" | "slug" | "root" | "bound"> & {
+  ownerPermit?: OwnerPermit;
+};
 
 /** Whether the pull request a pickup waits on is open, merged or closed unmerged. */
 async function prState(
@@ -109,12 +115,21 @@ async function conditionState(
 /** Try the tracker relation once it can be read. The local hold also covers a tracker that cannot write the relation. */
 async function linkBlocker(
   hold: PersonPickupHold,
-  input: Pick<ConditionRead, "tracker" | "slug" | "root" | "bound">,
+  input: LinkInput,
 ): Promise<void> {
   const { condition } = hold;
   if (hold.relationSettled === true || condition?.kind !== "item-closed")
     return;
-  const bound = facetBound(input.bound?.deadline);
+  if (input.ownerPermit !== undefined && !(await input.ownerPermit("board")))
+    return;
+  const bound = facetBound(
+    input.ownerPermit === undefined
+      ? input.bound?.deadline
+      : Math.min(
+          input.bound?.deadline ?? Infinity,
+          currentMs() + OWNER_EFFECT_MS,
+        ),
+  );
   if (ended(bound)) return;
   try {
     await within(
@@ -290,7 +305,7 @@ function pickupRecordsFor(hold: PersonPickupHold, input: ConditionRead) {
 /** An owning, applied tick records native blocker links, separate from reading queue facts. */
 export async function linkPickupConditions(
   blockers: readonly PersonPickupHold[],
-  input: Pick<ConditionRead, "tracker" | "slug" | "root" | "bound">,
+  input: LinkInput,
   report: RepoReport,
 ): Promise<void> {
   for (const hold of blockers) {

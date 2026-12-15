@@ -1,4 +1,5 @@
 import { parsePartition, repositoryPartition } from "./partitions.ts";
+import { OWNER_EPOCH } from "./owner-proof.ts";
 
 export const NONCE_HEADER = "x-jig-nonce";
 export const KEY_HEADER = "x-jig-public-key";
@@ -40,6 +41,45 @@ export interface HelloRequest extends HostScope {
   readonly releaseAt: number;
   readonly incarnation: string;
   readonly capabilities: readonly string[];
+  readonly ownerClaims?: OwnerClaims;
+}
+
+export const OWNER_LEASES_CAPABILITY = "owner-leases-v1";
+
+export interface OwnerClaim {
+  readonly repository: string;
+  readonly local: boolean;
+  readonly running: boolean;
+}
+
+export interface OwnerChallenge {
+  readonly repository?: string;
+  readonly token: string;
+  /** The designated host revokes this release before echoing the challenge. */
+  readonly releaseGeneration?: number;
+}
+
+export interface OwnerClaims {
+  readonly repositories: readonly OwnerClaim[];
+  /** Whether absence from the inventory proves the host claims no local owner. */
+  readonly complete: boolean;
+  readonly challenges: readonly OwnerChallenge[];
+  readonly releaseEpoch?: string;
+}
+
+export type OwnerStatus =
+  | "leased"
+  | "none"
+  | "quarantine"
+  | "releasing"
+  | "disabled";
+
+export interface OwnerLeaseAnswer {
+  readonly repository: string;
+  readonly owner: string | null;
+  readonly leaseUntil: number | null;
+  readonly drainMs: number;
+  readonly status: OwnerStatus;
 }
 
 export interface ReportRecord {
@@ -174,6 +214,10 @@ function incarnationId(value: unknown): value is string {
 
 export function readHello(input: Record<string, unknown>): HelloRequest | null {
   const { version, releaseAt, incarnation, capabilities } = input;
+  const ownerClaims =
+    input.ownerClaims === undefined
+      ? undefined
+      : readOwnerClaims(input.ownerClaims);
   const scope = readScope(input);
   if (
     !scope ||
@@ -181,10 +225,93 @@ export function readHello(input: Record<string, unknown>): HelloRequest | null {
     typeof releaseAt !== "number" ||
     !Number.isSafeInteger(releaseAt) ||
     !incarnationId(incarnation) ||
-    !list(capabilities, 100)
+    !list(capabilities, 100) ||
+    ownerClaims === null
   )
     return null;
-  return { ...scope, version, releaseAt, incarnation, capabilities };
+  return {
+    ...scope,
+    version,
+    releaseAt,
+    incarnation,
+    capabilities,
+    ...(ownerClaims === undefined ? {} : { ownerClaims }),
+  };
+}
+
+/** The undo request challenges returned to a host and echoed in its next hello. */
+export function readOwnerChallenges(raw: unknown): OwnerChallenge[] | null {
+  if (!Array.isArray(raw) || raw.length > 500) return null;
+  const result = new Map<string, OwnerChallenge>();
+  for (const value of raw) {
+    const challenge = readOwnerChallenge(value);
+    if (challenge === null) return null;
+    const key = challenge.repository ?? challenge.token;
+    if (result.has(key)) return null;
+    result.set(key, challenge);
+  }
+  return [...result.values()];
+}
+
+function readOwnerChallenge(value: unknown): OwnerChallenge | null {
+  const entry = asObject(value);
+  if (entry === null || !incarnationId(entry.token)) return null;
+  const { repository: name, token, releaseGeneration } = entry;
+  if (name === undefined)
+    return releaseGeneration === undefined ? { token } : null;
+  if (!repository(name)) return null;
+  const slug = name.toLowerCase();
+  if (releaseGeneration === undefined) return { repository: slug, token };
+  if (
+    typeof releaseGeneration !== "number" ||
+    !Number.isSafeInteger(releaseGeneration) ||
+    releaseGeneration < 1
+  )
+    return null;
+  return { repository: slug, token, releaseGeneration };
+}
+
+function readOwnerClaims(raw: unknown): OwnerClaims | null {
+  const value = asObject(raw);
+  if (
+    value === null ||
+    typeof value.complete !== "boolean" ||
+    !Array.isArray(value.repositories) ||
+    value.repositories.length > 500
+  )
+    return null;
+  const challenges = readOwnerChallenges(value.challenges ?? []);
+  if (challenges === null) return null;
+  const epoch = value.releaseEpoch;
+  if (
+    epoch !== undefined &&
+    (typeof epoch !== "string" || !OWNER_EPOCH.test(epoch))
+  )
+    return null;
+  const claims = new Map<string, OwnerClaim>();
+  for (const part of value.repositories) {
+    const entry = asObject(part);
+    if (
+      entry === null ||
+      !repository(entry.repository) ||
+      typeof entry.local !== "boolean" ||
+      typeof entry.running !== "boolean"
+    )
+      return null;
+    const slug = entry.repository.toLowerCase();
+    if (claims.has(slug)) return null;
+    claims.set(slug, {
+      repository: slug,
+      local: entry.local,
+      running: entry.running,
+    });
+  }
+  return {
+    complete: value.complete,
+    repositories: [...claims.values()],
+    challenges,
+    ...(epoch === undefined ? {} : { releaseEpoch: epoch }),
+  };
 }
 
 /**

@@ -4,6 +4,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { BUDGET_COUNTS_CAPABILITY } from "../../hub/core/budget-counts.ts";
 import {
   LINEAR_QUEUES_CAPABILITY,
+  OWNER_LEASES_CAPABILITY,
   linearTeams,
   REPORT_BUSY_CODE,
 } from "../../hub/core/host-wire.ts";
@@ -12,7 +13,6 @@ import {
   readHubCredentials,
   rotateHubCredentials,
 } from "../../hub/host/credentials.ts";
-import { hubScope } from "../../hub/host/enrollment.ts";
 import {
   type HubReadSlot,
   readSlots,
@@ -44,17 +44,25 @@ import {
   useFallbackCounts,
 } from "./hub-budget-counts.ts";
 import {
+  answeredClaims,
   helloClaims,
   noteRenewal,
   startClaims,
   type TickClaims,
 } from "./hub-tick-claims.ts";
-import type { AnsweredClaim, RenewSummary } from "../../hub/host/renew.ts";
-import type { SharedStage } from "../../shared/records/shared.ts";
+import type { AnsweredClaim } from "../../hub/host/renew.ts";
 import type { ReadRecord } from "./launches.ts";
+import {
+  attachOwnerSession,
+  matchingEnrollment,
+  ownerAuthority,
+  ownerTickSetup,
+  sayOwnerHello,
+  type OwnerAuthority,
+  type OwnerTickOptions,
+} from "./hub-owner.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
-import type { MachineHub as ImportedMachineHub } from "./machine-config.ts";
 
 const CALL_MS = 2_000;
 const TICK_MS = 10_000;
@@ -62,6 +70,7 @@ const TICK_MS = 10_000;
 const WORLD_READ_MS = 2 * CALL_MS;
 const CONTINUATION_MS = 2 * CALL_MS;
 const RETRY_MS = 60_000;
+const HUB_NEED_MS = 30 * 60_000;
 const REPORT_RETRIES = 2;
 
 type HubStatus = NonNullable<TickReceipt["hub"]>;
@@ -123,7 +132,7 @@ export type {
 } from "../../hub/host/held.ts";
 export { readSlots } from "../../hub/host/held.ts";
 
-export interface HubTick {
+export interface HubTick extends OwnerAuthority {
   status(): HubStatus | undefined;
   observe<T>(work: () => Promise<T>): Promise<T>;
   /**
@@ -176,7 +185,7 @@ export interface HubTick {
    * machine shares on the forge, the hub did not answer `hello`, or it does
    * not serve claims.
    */
-  claims?: import("./hub-tick-claims.ts").TickClaims;
+  claims?: TickClaims;
 }
 
 /** The targets of a read as its failure's log names them. */
@@ -382,37 +391,6 @@ function capabilitiesOf(value: unknown): string[] {
     : [];
 }
 
-const CLAIM_STAGES: readonly SharedStage[] = ["drive", "followup", "pickup"];
-
-/** What a `hello` answered for each claim it replayed; null where one does not read. */
-function answeredClaims(value: unknown): AnsweredClaim[] | null {
-  if (value === undefined) return [];
-  if (!Array.isArray(value)) return null;
-  const claims: AnsweredClaim[] = [];
-  for (const entry of value) {
-    if (!isMapping(entry)) return null;
-    const { repository, stage, pr, item, attempt, outcome } = entry;
-    if (
-      typeof repository !== "string" ||
-      !(CLAIM_STAGES as readonly unknown[]).includes(stage) ||
-      typeof attempt !== "number" ||
-      !Number.isSafeInteger(attempt) ||
-      attempt < 1 ||
-      typeof outcome !== "string"
-    )
-      return null;
-    claims.push({
-      repository,
-      stage: stage as SharedStage,
-      attempt,
-      outcome,
-      ...(typeof pr === "number" ? { pr } : {}),
-      ...(typeof item === "string" ? { item } : {}),
-    });
-  }
-  return claims;
-}
-
 function readHello(body: unknown): Hello | null {
   if (
     !isMapping(body) ||
@@ -436,24 +414,7 @@ function readHello(body: unknown): Hello | null {
     : null;
   const claims = answeredClaims(body.claims);
   if (claims === null) return null;
-  if (credential === undefined && expiresAt === undefined)
-    return {
-      knownIncarnation,
-      acknowledgement,
-      repositories,
-      queues,
-      capabilities,
-      budgets,
-      ...(claims.length === 0 ? {} : { claims }),
-    };
-  if (
-    typeof credential !== "string" ||
-    credential.length === 0 ||
-    !validRevision(expiresAt) ||
-    expiresAt <= currentMs()
-  )
-    return null;
-  return {
+  const base: Hello = {
     knownIncarnation,
     acknowledgement,
     repositories,
@@ -461,9 +422,16 @@ function readHello(body: unknown): Hello | null {
     capabilities,
     budgets,
     ...(claims.length === 0 ? {} : { claims }),
-    credential,
-    expiresAt,
   };
+  if (credential === undefined && expiresAt === undefined) return base;
+  if (
+    typeof credential !== "string" ||
+    credential.length === 0 ||
+    !validRevision(expiresAt) ||
+    expiresAt <= currentMs()
+  )
+    return null;
+  return { ...base, credential, expiresAt };
 }
 
 function readFailure(path: string): Failure | undefined {
@@ -504,43 +472,44 @@ function keepFailure(path: string, failure: Failure): void {
   }
 }
 
-/** The credential that names this tick's hub, or `null` when it names no serving hub. */
-function usableCredentials(
-  credentials: ReturnType<typeof readHubCredentials>,
-  target: ImportedMachineHub,
-): Exclude<ReturnType<typeof readHubCredentials>, { ok: false }>["value"] {
-  if (!credentials.ok || credentials.value === null) return null;
-  const value = credentials.value;
-  return value.url === target.url && value.fingerprint === target.fingerprint
-    ? value
-    : null;
-}
-
-/** The tick's claims, started only where it applies: a preview claims nothing. */
-async function startSession(
-  applies: boolean,
-  asked: ReturnType<typeof helloClaims>,
-  hello: Hello,
-  session: Parameters<typeof startClaims>[2],
-): Promise<{ claims?: TickClaims; renewal?: RenewSummary }> {
-  return applies ? startClaims(asked, hello, session) : {};
-}
-
 /** What a tick tells its hub session beside the machine file. */
-export interface HubTickOptions {
+export interface HubTickOptions extends OwnerTickOptions {
   /** Whether the tick applies: a preview reads its hub but declares no slots, replays nothing and renews nothing. */
   apply?: boolean;
+  /** The host's launch records as read at tick start, for renewing or ending held hub claims. */
+  launches?: readonly ReadRecord[];
+}
+
+function unreadableEnrollment(reason: string): HubTick {
+  log.warn("the dispatcher could not read its hub enrollment", { reason });
+  const status = {
+    since: isoFromMs(currentMs()),
+    code: "credentials-unavailable",
+  };
+  return {
+    status: () => status,
+    owner: () => false,
+    permitOwner: () => async () => false,
+    observe: (work) => work(),
+    read: async () => null,
+    report: async () => undefined,
+  };
 }
 
 export async function beginHubTick(
   machine: MachineConfig | null,
-  launches: readonly ReadRecord[] = [],
   options: HubTickOptions = {},
-  bound?: TickBound,
 ): Promise<HubTick | undefined> {
-  if (machine === null || machine.hub === undefined) return undefined;
-  const target = machine.hub;
-  const applies = options.apply ?? true;
+  if (machine === null) return undefined;
+  // A file edit alone does not remove a pinned enrollment. Leaving clears both.
+  const credentials = readHubCredentials();
+  const enrollment = machine.hub ?? (credentials.ok ? credentials.value : null);
+  if (!credentials.ok && enrollment === null)
+    return unreadableEnrollment(credentials.failure.reason);
+  if (enrollment === null) return undefined;
+  const target = enrollment;
+  const { bound, launches = [] } = options;
+  const applies = options.apply ?? options.launches !== undefined;
   const root = stateRoot();
   const path = hubRetryPath(root, target.fingerprint);
   let failure = readFailure(path);
@@ -559,7 +528,13 @@ export async function beginHubTick(
   const status = (): HubStatus | undefined =>
     failure === undefined
       ? (firstReadFailure ?? (answeredRead ? undefined : sizeFailure))
-      : { since: isoFromMs(failure.since), code: failure.code };
+      : {
+          since: isoFromMs(failure.since),
+          code: failure.code,
+          ...(currentMs() - failure.since >= HUB_NEED_MS
+            ? { needsAttention: true }
+            : {}),
+        };
 
   function stop(code: string): void {
     const now = currentMs();
@@ -571,7 +546,14 @@ export async function beginHubTick(
     keepFailure(path, failure);
   }
 
-  const scope = hubScope(machine);
+  const machinePath = machine.path;
+  const currentEnrollment = matchingEnrollment(target, credentials);
+  const { inventory, tracked, proofs, scope } = await ownerTickSetup(
+    machine,
+    root,
+    currentEnrollment,
+    options,
+  );
   const observations = hostReportObservations(scope.repositories);
   // A failure staging the tick's observations is a local fault: it reaches
   // the receipt as `hubReportFailure` and neither sets the tick's hub status
@@ -595,6 +577,7 @@ export async function beginHubTick(
   };
   const local: HubTick = {
     status,
+    ...ownerAuthority(undefined, proofs, tracked),
     observe,
     read: () => Promise.resolve(null),
     unheld: () => undefined,
@@ -631,11 +614,17 @@ export async function beginHubTick(
   if (failure !== undefined && currentMs() < failure.retryAt) return fallBack();
   let spent = 0;
   let hello: Hello;
-  const enrolled = usableCredentials(readHubCredentials(), target);
-  if (enrolled === null) {
+  let ownership: Pick<HubTick, "owner" | "permitOwner"> = local;
+  if (currentEnrollment === null) {
+    log.warn("the dispatcher could not use its hub enrollment", {
+      reason: credentials.ok
+        ? "there are no credentials for the pinned hub in the dispatch state"
+        : credentials.failure.reason,
+    });
     stop("credentials-unavailable");
     return fallBack();
   }
+  const enrolled = currentEnrollment;
   let credential = enrolled.credential;
 
   // The tick's report pages share one send window, beside the world reads.
@@ -659,6 +648,63 @@ export async function beginHubTick(
     if (answer.ok) return answer.value.body;
     stop(answer.failure.protocolCode ?? answer.failure.code);
     return null;
+  }
+
+  async function connect(): Promise<Hello | null> {
+    const body = {
+      incarnation: hostIncarnation(root),
+      ...hubVersion(),
+      ...scope,
+      capabilities: ["report-v1", OWNER_LEASES_CAPABILITY],
+      ...asked.fields,
+    };
+    const { answer, began } = await sayOwnerHello(
+      inventory,
+      machinePath,
+      body,
+      sayHello,
+      proofs,
+    );
+    const parsed = readHello(answer);
+    if (parsed === null) {
+      if (failure === undefined) stop("invalid-hello");
+      return null;
+    }
+    if (parsed.credential !== undefined && parsed.expiresAt !== undefined) {
+      const updated = rotateHubCredentials(
+        enrolled,
+        parsed.credential,
+        parsed.expiresAt,
+      );
+      if (!updated.ok) {
+        stop("credentials-unwritable");
+        return null;
+      }
+      credential = updated.value.credential;
+    }
+    const session = attachOwnerSession({
+      root,
+      target,
+      host: enrolled.host,
+      credential,
+      capable: parsed.capabilities.includes(OWNER_LEASES_CAPABILITY),
+      answer,
+      began,
+      connected: () => failure === undefined,
+      canRenew: () => firstReadFailure?.code !== "unreachable",
+      stop,
+    });
+    if (!session.ok) {
+      stop(session.failure.code);
+      return null;
+    }
+    ownership = ownerAuthority(session.value, proofs, tracked);
+    return {
+      ...parsed,
+      repositories: parsed.repositories.filter((repo) =>
+        scope.repositories.includes(repo),
+      ),
+    };
   }
 
   let reportFailure: { code: string; reason: string } | undefined;
@@ -840,36 +886,9 @@ export async function beginHubTick(
   // Allow the one probe after the retry time while keeping the original failure time.
   failure = undefined;
   try {
-    const answer = await sayHello({
-      incarnation: hostIncarnation(root),
-      ...hubVersion(),
-      ...scope,
-      capabilities: ["report-v1"],
-      ...asked.fields,
-    });
-    const parsed = readHello(answer);
-    if (parsed === null) {
-      if (failure === undefined) stop("invalid-hello");
-      return fallBack();
-    }
-    hello = {
-      ...parsed,
-      repositories: parsed.repositories.filter((repo) =>
-        scope.repositories.includes(repo),
-      ),
-    };
-    if (hello.credential !== undefined && hello.expiresAt !== undefined) {
-      const updated = rotateHubCredentials(
-        enrolled,
-        hello.credential,
-        hello.expiresAt,
-      );
-      if (!updated.ok) {
-        stop("credentials-unwritable");
-        return fallBack();
-      }
-      credential = updated.value.credential;
-    }
+    const connected = await connect();
+    if (connected === null) return fallBack();
+    hello = connected;
     try {
       rmSync(path, { force: true });
     } catch (error) {
@@ -892,22 +911,25 @@ export async function beginHubTick(
 
   // A preview claims nothing: declaring slots and restoring, renewing or
   // ending a lease are all writes, and a preview applies none of them.
-  const { renewal, ...started } = await startSession(applies, asked, hello, {
-    target,
-    credential,
-    root,
-    budget: {
-      left: () => TICK_MS - spent,
-      spend: (ms) => {
-        spent += ms;
-      },
-    },
-    stop,
-    signal: bound?.signal,
-  });
+  const { renewal, ...started } = applies
+    ? await startClaims(asked, hello, {
+        target,
+        credential,
+        root,
+        budget: {
+          left: () => TICK_MS - spent,
+          spend: (ms) => {
+            spent += ms;
+          },
+        },
+        stop,
+        signal: bound?.signal,
+      })
+    : {};
 
   return {
     status,
+    ...ownership,
     observe,
     read,
     unheld: unheld.get,

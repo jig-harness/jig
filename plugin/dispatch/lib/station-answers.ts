@@ -325,11 +325,14 @@ export interface StationPorts {
   rerunFollowup(
     pr: number,
     marker: number,
-  ): Promise<Outcome<string, "refused">>;
-  rerunReleaseGates?(tag: string): Promise<Outcome<string, "refused">>;
+  ): Promise<Outcome<string, StepFailure>>;
+  rerunReleaseGates?(tag: string): Promise<Outcome<string, StepFailure>>;
   /** Record that a person took these releases' next step under `decision`; `null` returns them to the line. */
   takeReleases?(tags: readonly string[], decision: string | null): void;
-  doneFollowup(pr: number, marker: number): Promise<Outcome<string, "refused">>;
+  doneFollowup(
+    pr: number,
+    marker: number,
+  ): Promise<Outcome<string, StepFailure>>;
   /** Settle the unreportable terminals of `workspace` for the follow-up of merged `pr`, answered by `by`, so a later tick starts it. */
   startFollowup?(
     pr: number,
@@ -395,7 +398,7 @@ function followupStep(
   action: Action,
   ports: StationPorts,
   done: boolean,
-): Promise<Outcome<string, "refused">> {
+): Promise<Outcome<string, StepFailure>> {
   const pr = prOf(action.target);
   const marker = evidenceNumber(action, "marker");
   if (pr === null || marker === null)
@@ -414,19 +417,25 @@ const notHere = (why: string) => Promise.resolve(refused(why));
 /** Re-run every release's gates, one refusal leaving the others to go on, and say how each went. */
 async function rerunEach(
   tags: readonly string[],
-  rerun: (tag: string) => Promise<Outcome<string, "refused">>,
-): Promise<Outcome<string, "refused">> {
+  rerun: (tag: string) => Promise<Outcome<string, StepFailure>>,
+): Promise<Outcome<string, StepFailure>> {
   const lines: string[] = [];
   let refusals = 0;
+  let waiting = false;
   for (const tag of tags) {
     const outcome = await rerun(tag);
-    if (!outcome.ok) refusals += 1;
+    if (!outcome.ok) {
+      refusals += 1;
+      waiting ||= outcome.failure.code === "waiting";
+    }
     lines.push(
       `${tag}: ${outcome.ok ? outcome.value : outcome.failure.reason}`,
     );
   }
   const detail = lines.join("; ");
-  return refusals === 0 ? ok(detail) : refused(detail);
+  return refusals === 0
+    ? ok(detail)
+    : failed(waiting ? "waiting" : "refused", detail);
 }
 
 /** Each dispatcher option's step on a need, by option id. */
@@ -438,7 +447,7 @@ const DISPATCHER_STEPS: Readonly<
       ports: StationPorts,
       pr: number | null,
       by: string,
-    ) => Promise<Outcome<string, "refused">>
+    ) => Promise<Outcome<string, StepFailure>>
   >
 > = {
   hold: () => Promise.resolve({ ok: true, value: "left to a person" }),
@@ -509,7 +518,7 @@ function dispatcherStep(
   action: Action,
   ports: StationPorts,
   by: string,
-): Promise<Outcome<string, "refused">> {
+): Promise<Outcome<string, StepFailure>> {
   return DISPATCHER_STEPS[id](action, ports, prOf(action.target), by);
 }
 

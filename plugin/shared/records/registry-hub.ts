@@ -10,7 +10,7 @@ import type { RecordKind } from "./registry-kind.ts";
 const SCHEMA = "hub/storage/schema.ts";
 const AT = "the hub's storage, every partition";
 /** The hub's schema version: the number of its migrations (`hub/storage/migrations/meta/_journal.json`). */
-export const HUB_SCHEMA = 14;
+export const HUB_SCHEMA = 15;
 
 /** A table of the hub's storage. */
 function hubTable(name: string, table: string, meaning: string): RecordKind {
@@ -155,5 +155,25 @@ export const HUB: RecordKind[] = [
     "hub-quarantine",
     "quarantine",
     "The hub's claim quarantine: why it began (a new database, or one restored from the enrollment backup, whose claims may predate grants made since), when, and until when the hub grants no new claim. Written once, by the first start that finds none; the backup does not copy it.",
+  ),
+  hubTable(
+    "hub-owner-lease",
+    "owner_leases",
+    "One owner lease in a repository's partition. The next host can take the row over after its expiry and drain margin.",
+  ),
+  hubTable(
+    "hub-owner-disable",
+    "owner_disables",
+    "A repository's generation-versioned owner disable or undo tombstone, mirrored in the file kept outside the backup.",
+  ),
+  hubTable(
+    "hub-owner-undo",
+    "owner_undos",
+    "An owner disable's undo request in the enrollment directory, with its challenge and completion state.",
+  ),
+  hubTable(
+    "hub-owner-undo-ack",
+    "owner_undo_acks",
+    "An enrolled host's first clean hello acknowledging the current undo request, in the enrollment directory.",
   ),
 ];

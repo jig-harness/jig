@@ -18,6 +18,7 @@ import { holdingAgain } from "./holding.ts";
 import { holds, readLaunches } from "./launches.ts";
 import { stateDb } from "./state.ts";
 import { boundAt } from "./sources/bounded.ts";
+import { OWNER_EFFECT_MS, OWNER_WAIT } from "./owner-effects.ts";
 import {
   type KeptStewardRecord,
   replaceStewardEffect,
@@ -427,7 +428,13 @@ async function audit(context: Context): Promise<Checked<void>> {
     if (!exists.ok) return exists;
     if (exists.value) return ok(undefined);
   }
-  const seconds = timeoutSec(context);
+  const permit = context.observation.opened.ownerPermit;
+  if (permit !== undefined && !(await permit("steward")))
+    return failed("unreadable", OWNER_WAIT);
+  const seconds = Math.min(
+    timeoutSec(context),
+    permit === undefined ? Infinity : OWNER_EFFECT_MS / 1_000,
+  );
   return seconds >= 1
     ? read.comment(repo, pr, body, seconds)
     : failed("unreadable", "the tick has no time to post the retry audit");
@@ -452,7 +459,15 @@ function settle(
 /** Record the delete intent immediately before the delete, so only an attempted one reads as uncertain. */
 async function release(context: Context, marker: number): Promise<boolean> {
   const { observation, state, kept, repo, pr } = context;
-  const seconds = timeoutSec(context);
+  const permit = observation.opened.ownerPermit;
+  if (permit !== undefined && !(await permit("steward"))) {
+    report(context, OWNER_WAIT);
+    return false;
+  }
+  const seconds = Math.min(
+    timeoutSec(context),
+    permit === undefined ? Infinity : OWNER_EFFECT_MS / 1_000,
+  );
   if (seconds < 1) {
     report(context, "the pending marker release waits for the next tick");
     return false;

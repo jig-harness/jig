@@ -8,6 +8,7 @@ import {
   dropRecord,
   holdRecord,
   launchHeld,
+  readRoomMs,
   RESERVATION_NOT_KEPT,
   replay,
   startRecord,
@@ -54,6 +55,7 @@ import type { RepoObservation } from "./tick-observe.ts";
 import type { Action } from "./types.ts";
 import { failureText } from "./text.ts";
 import { currentIso, currentMs } from "../../shared/time.ts";
+import { OWNER_EFFECT_MS, OWNER_WAIT } from "./owner-effects.ts";
 
 interface Source {
   record: LaunchRecord & {
@@ -250,6 +252,8 @@ async function markerAvailable(
     return false;
   }
   const first = markers.filter((m) => m.trusted).sort((a, b) => a.id - b.id)[0];
+  if (first === undefined && pending?.marker === null && old.marker !== null)
+    return true;
   if (first?.run.kind !== "tick") return false;
   const expected = pending?.marker == null ? old : pending;
   return (
@@ -413,6 +417,21 @@ async function claimFollowup(
   record: LaunchRecord,
 ): Promise<string | null> {
   if (record.pr === null) return "the follow-up has no pull request";
+  const permit = observation.opened.ownerPermit;
+  if (permit !== undefined && !(await permit("steward"))) return OWNER_WAIT;
+  const timeoutSec = Math.min(
+    OWNER_EFFECT_MS / 1_000,
+    Math.floor((readRoomMs(state) ?? OWNER_EFFECT_MS) / 1_000),
+  );
+  if (permit !== undefined && timeoutSec < 1)
+    return "the tick ran out of time before claiming the follow-up";
+  const shared =
+    permit === undefined
+      ? observation.ctx
+      : {
+          ...observation.ctx,
+          rule: { ...observation.ctx.rule, timeoutSec },
+        };
   return claimFollowupRecord(
     state,
     observation.opened.repo,
@@ -422,7 +441,7 @@ async function claimFollowup(
       merged: observation.forge.merged,
       sessions: () =>
         state.runtime.sessions(observation.opened.repo, observation.join),
-      shared: observation.ctx,
+      shared,
     },
     record as LaunchRecord & { pr: number },
   );
@@ -434,13 +453,21 @@ async function releaseMarker(
   marker: number,
 ): Promise<boolean> {
   if (record.pr === null) return false;
+  const permit = observation.opened.ownerPermit;
+  if (permit !== undefined && !(await permit("steward"))) {
+    unavailable(observation, targetOf(record), OWNER_WAIT);
+    return false;
+  }
   const released = await observation.ctx.records.release(
     { repo: record.repo, pr: record.pr },
     marker,
+    permit === undefined ? undefined : { timeoutSec: OWNER_EFFECT_MS / 1_000 },
   );
-  if (!released.ok)
+  if (!released.ok && released.failure.code !== "not-found") {
     unavailable(observation, targetOf(record), released.failure.reason);
-  return released.ok;
+    return false;
+  }
+  return true;
 }
 
 async function replayResume(
@@ -527,6 +554,7 @@ async function startFollowup(
   record: LaunchRecord,
   slots: import("./accounts.ts").Slots,
 ): Promise<void> {
+  record.marker = null;
   if (!holdRecord(state, record, slots)) {
     unavailable(observation, targetOf(record), RESERVATION_NOT_KEPT);
     return;
@@ -535,10 +563,13 @@ async function startFollowup(
     source.record.marker === null ||
     !(await releaseMarker(observation, record, source.record.marker))
   ) {
-    dropRecord(state, record);
+    if (
+      source.record.marker === null ||
+      observation.opened.ownerPermit === undefined
+    )
+      dropRecord(state, record);
     return;
   }
-  record.marker = null;
   const why = await claimFollowup(state, observation, record);
   if (why !== null) {
     unavailable(observation, targetOf(record), why);

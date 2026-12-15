@@ -69,6 +69,7 @@ const TICK_FACT: Record<ScenarioId, RegExp> = {
   linked: /^Updated 2 min ago$/,
   overload: /^Updated 2 min ago$/,
   capacity: /^Updated 2 min ago$/,
+  "capacity-bottleneck": /^Updated 2 min ago$/,
 };
 
 /** What each scenario's answer must say first. */

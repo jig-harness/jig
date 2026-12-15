@@ -10,6 +10,7 @@
  * request the test sets, and `lsof` a fake reporting no process holding the
  * worktree, so the proof does not depend on what else the machine has mounted.
  */
+import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { ageHeadReflog } from "./age-head-reflog.ts";
 import { expect } from "bun:test";
 import {
@@ -156,7 +157,7 @@ console.log(JSON.stringify(rest ? ${JSON.stringify(rest)} : ${JSON.stringify(lis
    * code and error output to `window-commit`.
    */
   const gitAt = (point: "scan" | "window", stage = false): void => {
-    const real = Bun.which("git");
+    const real = unshimmedGit();
     if (real === null) throw new Error("git is not on PATH");
     writeFakeProgram(
       join(bin, "git"),

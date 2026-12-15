@@ -88,6 +88,7 @@ export interface RepoReflection {
   reflection: Outcome<Reflection, "reflection-unreadable">;
   /** Whether this host owns the repository: only the owner records, so a recurrence is recorded once. */
   owner: boolean;
+  ownerPermit?: import("./owner-effects.ts").OwnerPermit;
 }
 
 /** A finding the route made of a recurring class. */
@@ -467,8 +468,21 @@ async function appendPending(run: RepoRun): Promise<void> {
       noTime(run);
       return;
     }
+    if (
+      repo.ownerPermit !== undefined &&
+      !(await repo.ownerPermit("reflection"))
+    ) {
+      report.pending.push(...listFindings(pendingFindings(db, repo.slug)));
+      return;
+    }
     const appended = await appendEvents(
-      store.within(Math.min(settings.timeoutSec, leftSec)),
+      store.within(
+        Math.min(
+          settings.timeoutSec,
+          leftSec,
+          repo.ownerPermit === undefined ? Infinity : 30,
+        ),
+      ),
       batch.map((p) => parseEvent(p.event)),
     );
     if (!appended.ok) {
@@ -512,6 +526,12 @@ async function appendEvents(
 }
 
 async function routeBody(run: RepoRun): Promise<void> {
+  if (
+    run.options.apply &&
+    run.repo.ownerPermit !== undefined &&
+    !(await run.repo.ownerPermit("reflection"))
+  )
+    return;
   if (findRecurrences(run) === "no-time") return noTime(run);
   await appendPending(run);
 }
