@@ -124,6 +124,25 @@ inspect; tracker reconciliation is the explicit write boundary. The
 
 The model as a copyable narrative is [`templates/TELEMETRY.md`](templates/TELEMETRY.md).
 
+## Measure the work behind a review finding
+
+Follow a claim from its first appearance through investigation and resolution.
+Count it once across rounds, including a later correction or rejection.
+Keep the independent verdict on its validity separate from what the author
+did. An author may defer a real defect or accept an unnecessary edit.
+
+For a comparable set of changes, report the cost of running the reviewer,
+agent work spent checking and repairing findings, and observed human effort
+separately. Include investigations of false alarms. For each measure, divide
+the total only by distinct confirmed defects in the same changes with that
+measure completely observed. Compare reviewers only on changes measured for
+both. If the sets cannot be matched, a measure is incomplete, or no defect was
+confirmed, report only the observed totals. Show unresolved claims, missing
+measurements and the share of changes covered alongside each result. Leave
+unobserved effort unknown.
+Elapsed time between comments measures delay. It cannot tell you how long
+someone spent investigating.
+
 ## Merge conflicts: share and coverage
 
 Parallel work's conflict rate measures pull requests, rather than how many

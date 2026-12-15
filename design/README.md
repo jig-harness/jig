@@ -61,7 +61,7 @@ with the review.
 | [The audit experience](audit-experience.md) | 8 |
 | [The jig-harness.dev website](website.md) and its [Relay prototype](prototypes/relay-website/README.md) | 18; 52 |
 | [Merge conflicts, measured](merge-conflicts.md) | 22 |
-| [Review lenses](review-lenses.md) | 23 |
+| [Review lenses](review-lenses.md) and [technical review research](technical-review-research.md) | 23 |
 | [Resource garbage collection](resource-gc.md) | 24 |
 | [Setting a repository up for Jig](init.md) | 26 |
 | [Work types](work-types.md) | 27 |

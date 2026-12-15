@@ -239,6 +239,32 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    [mappings.md](mappings.md#the-post-merge-stage) says how each class is
    checked per forge and tracker.
 
+## Help the next person take responsibility for the change
+
+During self-review, try removing an abstraction or reusing an existing
+mechanism. Check which guarantees would change, including what happens
+after a failure. A useful simplification request shows a smaller alternative
+and explains why it preserves those guarantees. Where the complexity is
+necessary, [explain how the parts work together](../M4-docs-governance/#explain-how-a-mechanism-works-where-people-change-it).
+
+For a change that is hard to navigate, give reviewers a starting point.
+Separate mechanical edits from behaviour changes, point to the riskiest
+transition and say what has been checked and what remains uncertain.
+If a reviewer is independently reconstructing the behaviour, give them
+this guide after they have recorded their account.
+
+Reviewers owe the author enough evidence to evaluate a request. Describe
+the triggering case, the consequence and how to check it. If the decisive
+fact is missing, ask for that fact. A proposed edit can look ready to apply
+even when the diagnosis is uncertain. Check the diagnosis before acting
+on the edit, regardless of who suggested it.
+
+If successive rounds revisit the same disagreement, trace one concrete
+case together. For a change that would be hard to diagnose or reverse,
+consider this walkthrough before the first round. Record the outcome in
+the usual review trail and improve the artifact where the explanation
+depended on private context. All required reviews and approvals still apply.
+
 ## Maturity levels
 
 - **Lite** — PRs open as drafts (or Ready, where the repository declares
