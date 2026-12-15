@@ -404,6 +404,18 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.427.1] - 2026-12-15
+
+### Fixed
+
+- A drive's base-sync or conflict round inside a guarded pass no longer
+  refuses to merge a freshly fetched base branch while other pull requests
+  have merged into it: `resolve-conflicts`' `start-merge.ts` now checks the
+  fetched `<remote>/<base>` against the base branch's live head on the forge,
+  not the pull request's recorded base commit, which lags that head. It
+  falls back to the recorded commit only when the forge names no base ref,
+  and refuses an answer that leaves the base ref out.
+
 ## [0.427.0] - 2026-12-15
 
 Worker telemetry now records which session started each worker, so a
@@ -15341,7 +15353,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.427.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.427.1...HEAD
+[0.427.1]: https://github.com/jig-harness/jig/compare/v0.427.0...v0.427.1
 [0.427.0]: https://github.com/jig-harness/jig/compare/v0.426.0...v0.427.0
 [0.426.0]: https://github.com/jig-harness/jig/compare/v0.425.0...v0.426.0
 [0.425.0]: https://github.com/jig-harness/jig/compare/v0.424.1...v0.425.0
