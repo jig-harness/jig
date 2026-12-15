@@ -726,6 +726,118 @@ describe("hub source feed (/feed), projections, grants and performance", () => {
       (unchanged.body.value as { records: unknown[] }).records.length,
     ).toBe(0);
 
+    // Incremental changes apply the same grant-aware sanitization as snapshot:
+    // no ungranted repository, reported-line path, title or account leaks.
+    const writer = openHubSqlite(join(dbDir, DATABASE_FILE));
+    expect(writer.ok).toBe(true);
+    if (writer.ok) {
+      openedDbs.push(writer.value);
+      const writeStorage = createStorage(writer.value.db, writer.value);
+      const writePorts = {
+        ...fakePorts(),
+        storage: writeStorage,
+        clock: { now: () => now },
+      };
+      await runUnit(
+        writePorts,
+        { name: "test:changes", timeoutMs: 5_000 },
+        async (ctx) => {
+          return writeStorage.run(ctx, hostPartition(hostA), writeReport, {
+            incarnation: "inc-a",
+            now: now + 2,
+            records: [
+              {
+                repository: "acme/alpha",
+                kind: "line",
+                key: "latest",
+                generation: 0,
+                revision: 20,
+                body: sampleLineBody(
+                  "acme/alpha",
+                  "run-a2",
+                  1,
+                  "Changed alpha",
+                ),
+              },
+              {
+                repository: "acme/secret",
+                kind: "line",
+                key: "latest",
+                generation: 0,
+                revision: 21,
+                body: sampleLineBody(
+                  "acme/secret",
+                  "run-a2",
+                  1,
+                  "Changed secret",
+                ),
+              },
+              {
+                repository: "acme/alpha",
+                kind: "outcome",
+                key: "out-new",
+                generation: 0,
+                revision: 22,
+                body: {
+                  kind: "ended",
+                  key: "out-new",
+                  at: "2026-12-09T10:02:00.000Z",
+                  repo: "acme/alpha",
+                  stage: "drive",
+                  target: "PR #2",
+                  record: "rec-2",
+                  account: "acct-1",
+                  model: "sonnet",
+                  durationMs: 900,
+                  rounds: 1,
+                  class: "converged",
+                  reason: "new",
+                },
+              },
+            ],
+          });
+        },
+      );
+      writer.value.close();
+    }
+    const bobChanged = await callFeed(
+      "changes",
+      { since: aliceVal.cursor },
+      { [VIEWER_HEADER]: "bob@example.com" },
+    );
+    expect(bobChanged.status).toBe(200);
+    const bobChange = bobChanged.body.value as {
+      reset: boolean;
+      records: Array<{
+        repository: string;
+        kind: string;
+        body: {
+          repo?: { slug: string; path: string };
+          account?: string | null;
+        };
+      }>;
+      projections: HostRepoProjection[];
+    };
+    expect(bobChange.reset).toBe(false);
+    expect(bobChange.projections.map((p) => p.repository)).toEqual([
+      "acme/alpha",
+    ]);
+    expect(bobChange.projections[0]?.line?.repo.path).toBe("");
+    expect(bobChange.records.map((r) => r.repository)).toEqual([
+      "acme/alpha",
+      "acme/alpha",
+    ]);
+    const changedText = JSON.stringify(bobChange);
+    expect(changedText).not.toContain("acme/secret");
+    expect(changedText).not.toContain("Changed secret");
+    expect(changedText).not.toContain("/repos/acme/alpha");
+    expect(
+      bobChange.records.find((r) => r.kind === "line")?.body.repo?.path,
+    ).toBe("");
+    expect(
+      bobChange.records.find((r) => r.kind === "outcome")?.body.account,
+    ).toBeNull();
+
     const badCursor = await callFeed(
       "changes",
       { since: "not-a-cursor" },

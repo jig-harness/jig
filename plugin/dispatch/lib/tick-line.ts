@@ -99,6 +99,9 @@ import { receiptJson, type TickReceipt } from "../receipts.ts";
 import type { ClaimedItem, DrivenPr, RepoReport, WantedItem } from "./types.ts";
 import { type PrLinkText, workLinks } from "./work-links.ts";
 import type { IssueKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
+import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+
+type VisibilityTracker = Pick<Tracker, "sharesVisibility">;
 import { parseMs } from "../../shared/time.ts";
 
 /** Copy the outcome log's new rows into its month files; false, with the reason on the receipt, when the copy failed. */
@@ -135,23 +138,44 @@ function blockingRelations(
   return (relations ?? []).filter((relation) => relation.type === "blocks");
 }
 
+const QUALIFIED_ISSUE = /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)#/;
+
+/** The repository that owns a related tracker item: a qualified key names it, else the tracker's own repository. */
+function holdRepoOf(
+  slug: string,
+  issueRepository: string | null | undefined,
+  issue: string,
+): string {
+  const qualified = QUALIFIED_ISSUE.exec(issue);
+  return qualified !== null
+    ? (qualified[1] as string)
+    : (issueRepository ?? slug);
+}
+
 function holdRefOf(
   slug: string,
+  issueRepository: string | null | undefined,
+  tracker: VisibilityTracker | null | undefined,
+  sourceKey: string,
   relation: { issue: string },
   byKey: ReadonlyMap<string, WantedItem>,
 ): DependencyHoldRef {
   const target = byKey.get(relation.issue);
+  const shared =
+    tracker?.sharesVisibility?.(sourceKey, relation.issue) === true;
   return {
-    repo: slug,
+    repo: holdRepoOf(slug, issueRepository, relation.issue),
     item: relation.issue,
-    title: target?.title ?? null,
-    url: target?.url ?? null,
+    title: shared ? (target?.title ?? null) : null,
+    url: shared ? (target?.url ?? null) : null,
     source: "tracker-blocks",
   };
 }
 
 function holdsForPr(
   slug: string,
+  issueRepository: string | null | undefined,
+  tracker: VisibilityTracker | null | undefined,
   pr: number,
   links: ReturnType<typeof workLinks>,
   byKey: ReadonlyMap<string, WantedItem>,
@@ -159,7 +183,7 @@ function holdsForPr(
   const keys = links.itemsOf(pr) ?? [];
   return keys.flatMap((key) =>
     blockingRelations(byKey.get(key)).map((relation) =>
-      holdRefOf(slug, relation, byKey),
+      holdRefOf(slug, issueRepository, tracker, key, relation, byKey),
     ),
   );
 }
@@ -168,7 +192,11 @@ function dependencyHoldsOf(
   repo: { slug: string } | null,
   forge: { open: ReadonlyArray<{ number: number }> },
   drives: readonly DrivenPr[],
-  tracked: { pickups: WantedItem[] },
+  tracked: {
+    pickups: WantedItem[];
+    tracker?: VisibilityTracker | null;
+    issueRepository?: string | null;
+  },
   links: ReturnType<typeof workLinks> | null,
 ): Map<number, DependencyHoldRef[]> {
   const holds = new Map<number, DependencyHoldRef[]>();
@@ -179,7 +207,14 @@ function dependencyHoldsOf(
     ...drives.map((d) => d.number),
   ]);
   for (const pr of prs) {
-    const found = holdsForPr(repo.slug, pr, links, byKey);
+    const found = holdsForPr(
+      repo.slug,
+      tracked.issueRepository,
+      tracked.tracker,
+      pr,
+      links,
+      byKey,
+    );
     if (found.length > 0) holds.set(pr, found);
   }
   return holds;
@@ -221,6 +256,7 @@ export function lineInputOf(
     keys?: IssueKeys | null;
     adapter?: string | null;
     issueRepository?: string | null;
+    tracker?: VisibilityTracker | null;
   },
   sessions: SessionsReport,
   repo: { slug: string; branchPattern: string } | null = null,

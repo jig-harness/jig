@@ -8,7 +8,7 @@ import {
   type ViewerScope,
 } from "../../dispatch/lib/dashboard-viewer-scope.ts";
 import type { ViewerGrant } from "./feed-grants.ts";
-import type { HostRepoProjection } from "./feed-fold.ts";
+import { type HostRepoProjection, normalizeReportedLine } from "./feed-fold.ts";
 
 const HIDDEN_FEED_KEYS = new Set([
   "account",
@@ -75,4 +75,30 @@ export function sanitizeProjection(
       ? projection.launches
       : projection.launches.map((launch) => ({ ...launch, account: null })),
   };
+}
+
+/**
+ * Sanitize one incremental report record's body for `kind` before serialization:
+ * a line is normalized and filtered by repository grant, a line part is withheld
+ * because its chunk cannot be scoped, and other kinds lose machine/fleet details
+ * for viewers without an all-repositories grant.
+ */
+export function sanitizeReportBody(
+  kind: string,
+  value: unknown,
+  scope: ViewerScope,
+  fleet: boolean,
+): { readonly kept: false } | { readonly kept: true; readonly body: unknown } {
+  if (kind === "line-part") return { kept: false };
+  if (kind === "line") {
+    const raw =
+      value !== null && typeof value === "object" && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : null;
+    const line = normalizeReportedLine(raw);
+    if (line === null) return { kept: false };
+    const visible = filterReportedLineForViewer(line, scope);
+    return visible === null ? { kept: false } : { kept: true, body: visible };
+  }
+  return { kept: true, body: fleet ? value : redactFeedValue(value) };
 }

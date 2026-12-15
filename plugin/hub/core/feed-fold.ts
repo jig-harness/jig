@@ -241,7 +241,7 @@ function numberOrNull(value: unknown): number | null {
 }
 
 /** Extracts a typed `ReportedRepoLine` from an assembled line report object. */
-function normalizeReportedLine(
+export function normalizeReportedLine(
   raw: Record<string, unknown> | null,
 ): ReportedRepoLine | null {
   if (raw === null) return null;

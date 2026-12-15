@@ -226,6 +226,8 @@ function needMatchesRequest(need: LineNeed, request: ActRequest): boolean {
 }
 
 interface DecisionIdentity {
+  readonly decisionKey: string;
+  readonly station: string;
   readonly questionId: string;
   readonly optionVersion: string;
 }
@@ -235,6 +237,8 @@ function decisionIdentity(
   decision: LineDecision,
 ): DecisionIdentity {
   return {
+    decisionKey: decision.key,
+    station: decision.answer?.station ?? "drive",
     questionId:
       decision.inbox?.questionId ??
       durableQuestionId({
@@ -248,6 +252,41 @@ function decisionIdentity(
       }),
     optionVersion: decision.inbox?.optionVersion ?? optionVersionOf(decision),
   };
+}
+
+/** Flags of `jig send` that take the next word as their value. */
+const ANSWER_VALUE_FLAGS = new Set([
+  "--choose",
+  "--note",
+  "--decision",
+  "--decision-set",
+  "--consumer",
+  "--window",
+  "--reset-at",
+  "--reason",
+  "--until-merged",
+  "--until-closed",
+  "--as",
+]);
+
+/** Flags of `answer` that take no value. */
+const ANSWER_SWITCH_FLAGS = new Set(["--approve", "--all"]);
+
+/** The decision key an `answer`'s arguments name, or `null` when they name none or cannot be read. */
+function answerKeyOf(args: readonly string[]): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg.startsWith("--")) {
+      const equals = arg.indexOf("=");
+      if (equals > 0) continue;
+      if (ANSWER_SWITCH_FLAGS.has(arg)) continue;
+      if (!ANSWER_VALUE_FLAGS.has(arg)) return null;
+      if (equals < 0) i += 1;
+      continue;
+    }
+    return arg;
+  }
+  return null;
 }
 
 function currentDecisionIdentities(
@@ -404,18 +443,31 @@ class ActRoute {
         "no current decision is held on the line for this work; plan the act again",
       );
     const identities = currentDecisionIdentities(line.value, request);
+    const answerKey =
+      request.verb === "answer" ? answerKeyOf(request.args) : null;
+    if (request.verb === "answer" && answerKey === null)
+      return refusal(
+        403,
+        "question-refused",
+        "the answer names no decision key to match the confirmed question; answer the decision by its key, or plan the act again",
+      );
+    const matching = identities.filter(
+      (id) =>
+        id.station === request.station &&
+        (request.verb !== "answer" || id.decisionKey === answerKey),
+    );
     if (
       request.questionId !== undefined &&
-      !identities.some((id) => id.questionId === request.questionId)
+      !matching.some((id) => id.questionId === request.questionId)
     )
       return refusal(
         403,
         "question-refused",
-        "the questionId does not match any current decision for this work; plan the act again",
+        "the questionId does not match the current decision key and station being answered; plan the act again",
       );
     if (
       request.optionVersion !== undefined &&
-      !identities.some(
+      !matching.some(
         (id) =>
           id.optionVersion === request.optionVersion &&
           (request.questionId === undefined ||
@@ -425,7 +477,7 @@ class ActRoute {
       return refusal(
         403,
         "option-version-refused",
-        "the optionVersion does not match the current decision's option set; plan the act again",
+        "the optionVersion does not match the current decision key and station being answered; plan the act again",
       );
     return null;
   }

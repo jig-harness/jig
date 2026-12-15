@@ -328,6 +328,36 @@ export function filterLineSnapshotForViewer(
   options?: { readonly healthScoped?: boolean },
 ): LineSnapshot {
   const fleet = viewerSeesFleetResources(scope);
+  const healthScoped =
+    scope.repositories === "all" || options?.healthScoped === true;
+  // Strip every viewer-scoped field before spreading, so a raw value can never
+  // survive through the base when its filtered value is omitted.
+  const {
+    drivers: _drivers,
+    driversUnread: _driversUnread,
+    load: _load,
+    ticks: _ticks,
+    recentTicksMs: _recentTicksMs,
+    localSources: _localSources,
+    localValues: _localValues,
+    prioritiesEnforceReason: _prioritiesEnforceReason,
+    ingested: _ingested,
+    accounts: _accounts,
+    lastAccount: _lastAccount,
+    sessions: _sessions,
+    needs: _needs,
+    queue: _queue,
+    repos: _repos,
+    ready: _ready,
+    carried: _carried,
+    parks: _parks,
+    settled: _settled,
+    answeredHolds: _answeredHolds,
+    hosts: _hosts,
+    hubHealth: _hubHealth,
+    health: _health,
+    ...publicBase
+  } = line;
   const repos = filterReposForViewer(line.repos, scope, fleet);
   const sessions = filterSessionsForViewer(line.sessions, scope, fleet);
   const needs = filterNeedsForViewer(line.needs, scope, fleet);
@@ -343,25 +373,10 @@ export function filterLineSnapshotForViewer(
   );
   const hosts = filterHostsPart(line.hosts, scope);
   const hubHealth = filterHubHealthPart(line.hubHealth, hosts, scope);
-  const healthScoped =
-    scope.repositories === "all" || options?.healthScoped === true;
   const health = filterHealthPart(line.health, scope, healthScoped);
 
-  const {
-    drivers: _drivers,
-    driversUnread: _driversUnread,
-    load: _load,
-    ticks: _ticks,
-    recentTicksMs: _recentTicksMs,
-    localSources: _localSources,
-    localValues: _localValues,
-    prioritiesEnforceReason: _prioritiesEnforceReason,
-    ingested: _ingested,
-    ...publicBase
-  } = line;
-
   const filtered: LineSnapshot = {
-    ...(fleet ? line : publicBase),
+    ...publicBase,
     accounts: fleet ? line.accounts : [],
     lastAccount: fleet ? line.lastAccount : null,
     repos,

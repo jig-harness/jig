@@ -324,6 +324,69 @@ describe("Relay step 1: durable Inbox metadata & confirmation/send round-trip", 
                 receipt: { state: "awaiting-receipt", at: null },
               },
             },
+            {
+              key: "second-decision",
+              kind: "finding",
+              digest: "b2c3d4e5f6a7",
+              parkedAt: "2026-12-10T10:05:00.000Z",
+              lines: [],
+              question: null,
+              recommendation: null,
+              decisionClass: null,
+              options: [],
+              inbox: {
+                questionId: "q_2222222222222222",
+                optionVersion: "opt_2222222222222222",
+                receiver: { station: "drive", address: ADDRESS },
+                evidence: [],
+                submission: { state: "not-sent", at: null },
+                receipt: { state: "awaiting-receipt", at: null },
+              },
+            },
+          ],
+          notified: null,
+          workspaces: [],
+        },
+        {
+          cause: "followup-failed",
+          stage: "followup",
+          repo: "acme/core",
+          target: "PR #46",
+          pr: 46,
+          item: null,
+          url: null,
+          title: "Follow-up decision",
+          since: "2026-12-10T11:50:00.000Z",
+          reason: "followup failed",
+          decisions: [
+            {
+              key: "auth-clear",
+              kind: "finding",
+              digest: "c3d4e5f6a7b8",
+              parkedAt: "2026-12-10T10:10:00.000Z",
+              lines: [],
+              question: null,
+              recommendation: null,
+              decisionClass: null,
+              options: [],
+              answer: {
+                station: "followup",
+                address: "followup@acme/core#46",
+                on: "pull-request",
+                framedBy: "session",
+              },
+              inbox: {
+                questionId: "q_3333333333333333",
+                optionVersion: "opt_3333333333333333",
+                receiver: {
+                  station: "followup",
+                  address: "followup@acme/core#46",
+                },
+                evidence: [],
+                submission: { state: "not-sent", at: null },
+                receipt: { state: "awaiting-receipt", at: null },
+              },
+            },
           ],
           notified: null,
           workspaces: [],
@@ -370,6 +433,44 @@ describe("Relay step 1: durable Inbox metadata & confirmation/send round-trip", 
       host: "host-elm",
       hostName: "Elm",
     };
+
+    // A confirmation for one decision cannot send arguments for another
+    // decision on the same PR, nor an answer on another station.
+    const crossed = await fetch("http://dashboard/act/plan", {
+      unix: socket,
+      method: "POST",
+      headers: hdrs,
+      body: JSON.stringify({
+        address: ADDRESS,
+        verb: "answer",
+        args: ["second-decision", "--approve"],
+        questionId: "q_0123456789abcdef",
+        optionVersion: "opt_fedcba9876543210",
+        receiver,
+      }),
+    } as RequestInit);
+    expect(crossed.status).toBe(403);
+    expect(
+      ((await crossed.json()) as { failure: { code: string } }).failure.code,
+    ).toBe("question-refused");
+    const wrongStation = await fetch("http://dashboard/act/plan", {
+      unix: socket,
+      method: "POST",
+      headers: hdrs,
+      body: JSON.stringify({
+        address: ADDRESS,
+        verb: "answer",
+        args: ["auth-clear", "--approve"],
+        questionId: "q_3333333333333333",
+        optionVersion: "opt_3333333333333333",
+        receiver,
+      }),
+    } as RequestInit);
+    expect(wrongStation.status).toBe(403);
+    expect(
+      ((await wrongStation.json()) as { failure: { code: string } }).failure
+        .code,
+    ).toBe("question-refused");
 
     const planRes = await fetch("http://dashboard/act/plan", {
       unix: socket,

@@ -344,6 +344,24 @@ function richLine(): LineSnapshot {
         notes: [],
       },
     ],
+    health: {
+      generatedAt: NOW_ISO,
+      windowDays: 7,
+      capacity: {
+        busySlots: 2,
+        totalSlots: 4,
+        occupancy: 0.5,
+        includedHosts: ["host-elm"],
+        excludedStaleHosts: [],
+        partialCoverage: false,
+      },
+      merges: { total: 3, medianCycleMs: 1200, cycleSampleCount: 3 },
+      stalled: 1,
+      occupancyHours: 2,
+      series: [],
+      hosts: [],
+      fleetResourcesVisible: true,
+    },
   };
 }
 
@@ -481,12 +499,15 @@ describe("Relay step 1: server-side viewer-grant enforcement", () => {
     expect(bobRawText).not.toContain("acme/secret");
     expect(bobRawText).not.toContain("acct-secret");
     expect(bobRawText).not.toContain("dispatch-local-settings");
+    // A partial grant never receives the unscoped Health summary.
+    expect(bobRawText).not.toContain("busySlots");
     const bobState = JSON.parse(bobRawText) as Answer<StateAnswer>;
     expect(bobState.ok).toBe(true);
     if (!bobState.ok) return;
     expect(bobState.value.local).toBeNull();
     expect(bobState.value.line?.accounts).toEqual([]);
     expect(bobState.value.line?.drivers).toBeUndefined();
+    expect(bobState.value.line?.health).toBeUndefined();
     expect(bobState.value.line?.load).toBeUndefined();
     expect(bobState.value.line?.repos.map((r) => r.slug)).toEqual(["acme/one"]);
     expect(bobState.value.line?.sessions.map((s) => s.repo)).toEqual([
@@ -573,6 +594,7 @@ describe("Relay step 1: server-side viewer-grant enforcement", () => {
     expect(aliceState.value.line?.accounts).toHaveLength(1);
     expect(aliceState.value.line?.summary?.repos).toBe(2);
     expect(aliceState.value.line?.summary?.needs).toBe(3);
+    expect(aliceState.value.line?.health?.capacity?.totalSlots).toBe(4);
   });
 
   test("hub foldHubSnapshot and filterHealthForGrant strip ungranted repos and fleet internals for scoped viewers", () => {

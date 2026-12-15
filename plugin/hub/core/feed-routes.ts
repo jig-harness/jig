@@ -24,6 +24,7 @@ import { isoFromMs } from "../../shared/time.ts";
 import {
   redactFeedValue,
   sanitizeProjection,
+  sanitizeReportBody,
   viewerScopeOf,
 } from "./feed-redact.ts";
 import {
@@ -391,7 +392,10 @@ function changeEnvelopeForRow(
     readonly reportedAt: number;
     readonly body: string | null;
   },
-  fleet: boolean,
+  viewer: {
+    readonly scope: ReturnType<typeof viewerScopeOf>;
+    readonly fleet: boolean;
+  },
 ): FeedRecordEnvelope | null {
   let body: unknown = null;
   if (row.body !== null) {
@@ -405,7 +409,14 @@ function changeEnvelopeForRow(
       );
       return null;
     }
-    body = fleet ? parsed.value : redactFeedValue(parsed.value);
+    const sanitized = sanitizeReportBody(
+      row.kind,
+      parsed.value,
+      viewer.scope,
+      viewer.fleet,
+    );
+    if (!sanitized.kept) return null;
+    body = sanitized.body;
   }
   return {
     host: host.enrollment.host,
@@ -420,6 +431,19 @@ function changeEnvelopeForRow(
     visibility: "public",
     body,
   };
+}
+
+function visibleChangedProjections(
+  rebuilt: readonly HostRepoProjection[],
+  grant: ViewerGrant,
+  scope: ReturnType<typeof viewerScopeOf>,
+  fleet: boolean,
+): HostRepoProjection[] {
+  return rebuilt.flatMap((proj) => {
+    if (!grantAllows(grant, proj.repository)) return [];
+    const visible = sanitizeProjection(proj, scope, fleet);
+    return visible === null ? [] : [visible];
+  });
 }
 
 async function collectChangesForHost(
@@ -474,11 +498,13 @@ async function collectChangesForHost(
 
   const records: FeedRecordEnvelope[] = [];
   const changedRepos = new Set<string>();
+  const scope = viewerScopeOf(grant);
   const fleet = grant.repositories === "all";
+  const viewer = { scope, fleet };
   for (const row of rows.value) {
     if (!grantAllows(grant, row.repository)) continue;
     if (PROJECTION_KINDS.has(row.kind)) changedRepos.add(row.repository);
-    const envelope = changeEnvelopeForRow(host, row, fleet);
+    const envelope = changeEnvelopeForRow(host, row, viewer);
     if (envelope !== null) records.push(envelope);
   }
 
@@ -498,7 +524,7 @@ async function collectChangesForHost(
   if (!rebuilt.ok) return rebuilt;
   return ok({
     records,
-    projections: [...rebuilt.value],
+    projections: visibleChangedProjections(rebuilt.value, grant, scope, fleet),
     scannedRevision,
     hasMore,
   });
