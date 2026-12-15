@@ -793,7 +793,7 @@ the drive with [`INDETERMINATE`](../../protocol/drive-exits.md) and prints the c
 with [`PASS_DEADLINE`](../../protocol/drive-exits.md), saying the budget is spent. A review pass or
 CI-repair pass that failed solely on a confirmed transient provider
 transport reset (`Transport: ECONNRESET` or the forwarder's
-`502 jig_upstream_error`) restarts the same way, up to
+`502 jig_upstream_error` response carrying `transport: ECONNRESET`) restarts the same way, up to
 `drive.pass_transport_retries` times per drive (default 2; the count is kept
 in the drive state as `transportRetries` across re-arms and takeovers and
 cleared when the drive converges or the PR closes), without charging the

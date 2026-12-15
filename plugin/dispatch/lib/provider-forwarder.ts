@@ -25,7 +25,7 @@ import {
   CODEX_PROFILE_BASE_URL_ENV,
   withCodexProfileBaseUrl,
 } from "../../shared/agent-harness/codex.ts";
-import { errnoCode, failureFields, swallow } from "../../shared/errors.ts";
+import { failureFields, swallow } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { codexProfileRoutingArgProblem } from "../../skills/drive-pr/scripts/lib/codex-pass-args.ts";
@@ -37,6 +37,12 @@ import {
   PROVIDER_PROFILE_HOSTS,
   type ProviderProtocol,
 } from "./provider-environment.ts";
+import {
+  type HopState,
+  sendHop,
+  transientSocketResetCode,
+  type Upstream,
+} from "./provider-forwarder-transport.ts";
 
 /** How a launch directs its harness to the per-launch loopback forwarder. */
 export type RedirectGuardMode = "env" | "codex-config";
@@ -73,12 +79,6 @@ const MAX_BODY_BYTES = 128 * 1024 * 1024;
 const IDLE_TIMEOUT_SEC = 0;
 /** Long enough for a non-streamed completion, which sends headers only when done. */
 const RESPONSE_TIMEOUT_MS = 10 * 60 * 1000;
-/** Retries of a hop whose fetch threw before response headers, on a fresh connection. */
-const MAX_PRE_HEADER_RETRIES = 2;
-/** Backoff before retrying a pre-header transport reset, doubled per retry. */
-const PRE_HEADER_RETRY_DELAY_MS = 50;
-const TRANSIENT_RESET_MESSAGE =
-  /ECONNRESET|connection reset|socket connection was closed unexpectedly/i;
 const STREAM_RESET_ABORT =
   "Jig aborted the provider response stream after an upstream transport reset";
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -305,19 +305,6 @@ function validateRedirectTarget(
     : failed("redirect-refused", refusal);
 }
 
-/** How a hop is sent upstream. */
-interface Upstream {
-  fetchImpl: typeof fetch;
-  responseTimeoutMs: number;
-}
-
-interface HopState {
-  url: URL;
-  method: string;
-  headers: Headers;
-  body: ArrayBuffer | undefined;
-}
-
 async function readIncomingBody(
   req: Request,
   method: string,
@@ -331,156 +318,6 @@ async function readIncomingBody(
       ...failureFields(error),
     });
     return failed("body-read-failed", "Failed to read request body", error);
-  }
-}
-
-const MAX_CAUSE_STEPS = 8;
-
-function errorCode(error: unknown): string | undefined {
-  const code = errnoCode(error);
-  return code !== undefined && /^[A-Z0-9_]+$/i.test(code) ? code : undefined;
-}
-
-function errorMessage(error: unknown): string | undefined {
-  if (error instanceof Error) return error.message;
-  return typeof error === "string" ? error : undefined;
-}
-
-function errorCause(error: unknown): unknown {
-  return typeof error === "object" && error !== null
-    ? (error as { cause?: unknown }).cause
-    : undefined;
-}
-
-function seenCause(seen: Set<unknown>, at: unknown): boolean {
-  if (typeof at !== "object" || at === null) return true;
-  if (seen.has(at)) return false;
-  seen.add(at);
-  return true;
-}
-
-/** The normalized reset code in `error`'s cause chain, when that chain proves one. */
-function transientSocketResetCode(error: unknown): string | undefined {
-  const seen = new Set<unknown>();
-  let at: unknown = error;
-  for (let depth = 0; depth < MAX_CAUSE_STEPS; depth++) {
-    if (!seenCause(seen, at)) break;
-    const code = errorCode(at);
-    if (code === "ECONNRESET") return code;
-    const message = errorMessage(at);
-    // A concrete non-reset errno outranks incidental wording in its message.
-    if (
-      code === undefined &&
-      message !== undefined &&
-      TRANSIENT_RESET_MESSAGE.test(message)
-    )
-      return "ECONNRESET";
-    at = errorCause(at);
-  }
-  return undefined;
-}
-
-/** Wait `ms` between retries, ending as soon as `signal` aborts. */
-function waitBeforeRetry(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = (): void => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", done, { once: true });
-  });
-}
-
-type HopAttempt =
-  | { kind: "response"; response: Response }
-  | { kind: "aborted"; cause: unknown }
-  | { kind: "upstream-timeout"; cause: unknown }
-  | { kind: "reset"; cause: unknown; code: string }
-  | { kind: "upstream-failed"; cause: unknown };
-
-async function sendHopAttempt(
-  state: HopState,
-  signal: AbortSignal,
-  upstream: Upstream,
-): Promise<HopAttempt> {
-  const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), upstream.responseTimeoutMs);
-  try {
-    const response = await upstream.fetchImpl(state.url.href, {
-      method: state.method,
-      headers: state.headers,
-      ...(state.body === undefined ? {} : { body: state.body }),
-      redirect: "manual",
-      signal: AbortSignal.any([signal, deadline.signal]),
-    });
-    return { kind: "response", response };
-  } catch (error) {
-    if (signal.aborted) return { kind: "aborted", cause: error };
-    if (deadline.signal.aborted)
-      return { kind: "upstream-timeout", cause: error };
-    const resetCode = transientSocketResetCode(error);
-    if (resetCode !== undefined)
-      return {
-        kind: "reset",
-        cause: error,
-        code: resetCode,
-      };
-    log.warn("provider forwarder upstream request failed", {
-      host: state.url.hostname,
-      ...failureFields(error),
-    });
-    return { kind: "upstream-failed", cause: error };
-  } finally {
-    // Only the wait for headers is bounded; the body may stream on.
-    clearTimeout(timer);
-  }
-}
-
-async function sendHop(
-  state: HopState,
-  signal: AbortSignal,
-  upstream: Upstream,
-): Promise<
-  Outcome<Response, "aborted" | "upstream-timeout" | "upstream-failed">
-> {
-  for (let attempt = 0; ; attempt++) {
-    const outcome = await sendHopAttempt(state, signal, upstream);
-    if (outcome.kind === "response") return ok(outcome.response);
-    if (outcome.kind === "aborted")
-      return failed("aborted", "request aborted", outcome.cause);
-    if (outcome.kind === "upstream-timeout")
-      return failed(
-        "upstream-timeout",
-        `Jig got no response from provider host ${state.url.hostname} in time`,
-        outcome.cause,
-      );
-    if (outcome.kind === "reset" && attempt < MAX_PRE_HEADER_RETRIES) {
-      log.debug(
-        "provider forwarder retrying a transport reset before headers",
-        {
-          host: state.url.hostname,
-          code: outcome.code,
-          attempt: attempt + 1,
-        },
-      );
-      await waitBeforeRetry(PRE_HEADER_RETRY_DELAY_MS * 2 ** attempt, signal);
-      if (signal.aborted)
-        return failed("aborted", "request aborted", outcome.cause);
-      continue;
-    }
-    if (outcome.kind === "reset")
-      log.warn(
-        "provider forwarder upstream request reset before response headers",
-        { host: state.url.hostname, code: outcome.code },
-      );
-    return failed(
-      "upstream-failed",
-      `Jig could not reach provider host ${state.url.hostname}`,
-      outcome.cause,
-    );
   }
 }
 
@@ -602,6 +439,15 @@ function advanceRedirectState(
 function unsentResponse(failure: { code: string; reason: string }): Response {
   if (failure.code === "aborted") return new Response(null, { status: 499 });
   const status = failure.code === "upstream-timeout" ? 504 : 502;
+  if (failure.code === "upstream-reset")
+    return new Response(
+      JSON.stringify({
+        status,
+        transport: "ECONNRESET",
+        error: { type: "jig_upstream_error", message: failure.reason },
+      }),
+      { status, headers: { "content-type": "application/json" } },
+    );
   return jsonError(status, "jig_upstream_error", failure.reason);
 }
 

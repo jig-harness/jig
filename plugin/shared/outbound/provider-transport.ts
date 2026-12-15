@@ -9,9 +9,8 @@
  *   `[timestamp]` and `API Error:`/`ERROR:` prefix): `Transport: ECONNRESET…`;
  * - an OpenCode error event (a whole JSON line `{"type":"error",…}`) whose
  *   `error.message` names `Transport: ECONNRESET`;
- * - the forwarder's `502 jig_upstream_error` body, either as a JSON line or
- *   inside an OpenCode error event's `response.body`, or a harness error line
- *   naming both `502` and `jig_upstream_error`.
+ * - the forwarder's `502 jig_upstream_error` body carrying
+ *   `transport: ECONNRESET`.
  *
  * An output that also carries an account refusal (`401`, `402`, `429`) is no
  * transport reset: the account wall explains the stop first.
@@ -44,9 +43,6 @@ const RESET_MESSAGE = /\bTransport:[ \t]*ECONNRESET\b/;
 const RESET_LINE =
   /^[ \t]*(?:\[[^\]\n]*\][ \t]*)?(?:API Error:?|ERROR:|Error:)?[ \t]*Transport:[ \t]*ECONNRESET\b/;
 const FORWARDER_TYPE = "jig_upstream_error";
-const FORWARDER_LINE =
-  /^[ \t]*(?:\[[^\]\n]*\][ \t]*)?(?:API Error:?|ERROR:|Error:)[ \t]*(?=[^\n]*\b502\b)(?=[^\n]*\bjig_upstream_error\b)/;
-const MAX_JSON_DEPTH = 5;
 
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -71,24 +67,19 @@ function jsonObject(text: string): Record<string, unknown> | null {
   }
 }
 
-/** Whether `value` (or its JSON text) is the forwarder's `jig_upstream_error` body. */
-function forwarderBody(value: unknown, depth = 0): boolean {
-  if (depth > MAX_JSON_DEPTH) return false;
+/** Whether `value` (or its JSON text) proves the forwarder observed an ECONNRESET. */
+function forwarderBody(value: unknown): boolean {
   const body = typeof value === "string" ? jsonObject(value) : value;
   if (typeof body !== "object" || body === null || Array.isArray(body))
     return false;
   const record = body as Record<string, unknown>;
-  const error = record.error;
-  if (typeof error === "object" && error !== null)
-    if (field(error, "type") === FORWARDER_TYPE && record.status === 502)
-      return true;
-  if (record.type === FORWARDER_TYPE && record.status === 502) return true;
-  return (
-    (error !== undefined && forwarderBody(error, depth + 1)) ||
-    (typeof record.message === "string" &&
-      /\bjig_upstream_error\b/.test(record.message) &&
-      record.status === 502)
-  );
+  if (
+    field(record.error, "type") === FORWARDER_TYPE &&
+    record.status === 502 &&
+    field(record, "transport") === "ECONNRESET"
+  )
+    return true;
+  return false;
 }
 
 function openCodeTransport(line: string): ProviderTransportReset | null {
@@ -133,8 +124,10 @@ function transportResetOnLine(line: string): ProviderTransportReset | null {
     if (found !== null) return found;
     return forwarderBody(line) ? forwarderReset() : null;
   }
+  const bodyStart = line.indexOf("{");
+  if (bodyStart >= 0 && forwarderBody(line.slice(bodyStart)))
+    return forwarderReset();
   if (RESET_LINE.test(line)) return harnessReset();
-  if (FORWARDER_LINE.test(line)) return forwarderReset();
   return null;
 }
 

@@ -187,7 +187,7 @@ describe("a failed re-arm", () => {
     writeFileSync(
       join(w.dir, "drive-stderr"),
       [
-        'API Error: 502 {"error":{"type":"jig_upstream_error","message":"Jig could not reach provider host"}}',
+        'API Error: 502 {"status":502,"transport":"ECONNRESET","error":{"type":"jig_upstream_error","message":"Jig could not reach provider host"}}',
         "  The provider transport retry budget is spent (2, drive.pass_transport_retries; 2 restart(s) already taken by this drive): stopping.",
         "",
       ].join("\n"),

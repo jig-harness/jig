@@ -178,9 +178,11 @@ describe("provider loopback forwarder and transient transport resets", () => {
     });
     expect(res.status).toBe(502);
     const body = (await res.json()) as {
+      transport?: string;
       error?: { type?: string; message?: string };
     };
     expect(body.error?.type).toBe("jig_upstream_error");
+    expect(body.transport).toBe("ECONNRESET");
     expect(calls).toBe(3);
   });
 
@@ -208,25 +210,30 @@ describe("provider loopback forwarder and transient transport resets", () => {
     const started = startProviderForwarder({
       upstreamBaseUrl: "https://api.openscale.so/v1",
       allowedHosts: ["api.openscale.so"],
-      responseTimeoutMs: 100,
+      responseTimeoutMs: 400,
       fetchImpl: ((
         _input: Parameters<typeof fetch>[0],
         init: Parameters<typeof fetch>[1],
       ) => {
         calls++;
         if (calls === 1)
-          return Promise.reject(
-            new TypeError(
+          return Bun.sleep(120).then(() => {
+            throw new TypeError(
               "ECONNRESET: The socket connection was closed unexpectedly",
-            ),
-          );
-        return new Promise<Response>((_resolve, reject) => {
+            );
+          });
+        return new Promise<Response>((resolve, reject) => {
           const signal = init?.signal;
-          signal?.addEventListener(
-            "abort",
-            () => reject(new DOMException("aborted", "AbortError")),
-            { once: true },
+          const timer = setTimeout(
+            () => resolve(new Response("ok", { status: 200 })),
+            300,
           );
+          const abort = (): void => {
+            clearTimeout(timer);
+            reject(new DOMException("aborted", "AbortError"));
+          };
+          if (signal?.aborted) abort();
+          else signal?.addEventListener("abort", abort, { once: true });
         });
       }) as unknown as typeof fetch,
     });
@@ -234,7 +241,7 @@ describe("provider loopback forwarder and transient transport resets", () => {
     activeForwarders.push(started.value);
 
     const res = await fetch(`${started.value.url}/messages`);
-    expect(res.status).toBe(504);
+    expect(res.status).toBe(200);
     expect(calls).toBe(2);
   });
 

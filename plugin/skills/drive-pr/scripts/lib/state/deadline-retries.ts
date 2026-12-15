@@ -20,6 +20,36 @@ export function isOptionalRetryCount(v: unknown): boolean {
   return v === undefined || (Number.isSafeInteger(v) && (v as number) >= 0);
 }
 
+/** The retry counters a drive state and its ledger carry, shared with a takeover. */
+export interface RetryCounts {
+  /** The deadline restarts already spent. */
+  deadlineRetries: number;
+  /** The provider transport restarts already spent; absent on older ledgers. */
+  transportRetries?: number;
+}
+
+/** The ledger's retry counters from state `s`; an absent count reads as zero. */
+export function ledgerRetryCounts(s: {
+  deadlineRetries?: number;
+  transportRetries?: number;
+}): RetryCounts {
+  return {
+    deadlineRetries: s.deadlineRetries ?? 0,
+    transportRetries: s.transportRetries ?? 0,
+  };
+}
+
+/** The state's retry counters from ledger `l`; an absent count reads as zero. */
+export function seedRetryCounts(l: {
+  deadlineRetries: number;
+  transportRetries?: number;
+}): Required<RetryCounts> {
+  return {
+    deadlineRetries: l.deadlineRetries,
+    transportRetries: l.transportRetries ?? 0,
+  };
+}
+
 /** `deadline-retries <PR> --set bump|clear`. */
 export async function deadlineRetries(
   store: StateStore,

@@ -6,7 +6,9 @@ release: patch
 
 - Provider forwarder retries a pre-header socket reset (`ECONNRESET`) a
   bounded number of times on a fresh connection, and terminates a mid-stream
-  reset cleanly downstream with a structured host/code warning.
+  reset cleanly downstream with a structured host/code warning. An exhausted
+  reset answers `502 jig_upstream_error` carrying `transport: ECONNRESET`,
+  which is the forwarder response `drive-pr` restarts on.
   **Consumer action:** none.
 - `drive-pr` restarts a review or CI-repair pass that failed on a confirmed
   transient provider transport reset within `drive.pass_transport_retries`

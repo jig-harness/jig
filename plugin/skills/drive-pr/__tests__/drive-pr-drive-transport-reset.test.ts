@@ -1,7 +1,7 @@
 /**
  * drive-pr suite: a review pass or CI-repair pass that exited non-zero on a
  * confirmed transient provider transport reset (`Transport: ECONNRESET`, or the
- * forwarder's `502 jig_upstream_error`) restarts within
+ * forwarder's explicitly marked `502 jig_upstream_error`) restarts within
  * `drive.pass_transport_retries`, without charging `drive.ci_repair_rounds` or
  * parking the account, and stops once that durable budget is spent.
  */
@@ -24,7 +24,7 @@ useDrivePrSuite();
 const OPENCODE_RESET =
   'printf \'%s\\n\' \'{"type":"error","error":{"type":"unknown","message":"Transport: ECONNRESET: The socket connection was closed unexpectedly"}}\' >&2\nexit 1';
 const FORWARDER_RESET =
-  'printf \'%s\\n\' \'API Error: 502 {"error":{"type":"jig_upstream_error","message":"Jig could not reach provider host api.example"}}\' >&2\nexit 1';
+  'printf \'%s\\n\' \'API Error: 502 {"status":502,"transport":"ECONNRESET","error":{"type":"jig_upstream_error","message":"Jig could not reach provider host api.example"}}\' >&2\nexit 1';
 
 const ENV = {
   JIG__DRIVE__PASS_TRANSPORT_RETRIES: "1",

@@ -42,9 +42,10 @@ describe("a confirmed transient provider transport reset", () => {
     expect(hasProviderTransportReset(`prefix\n${event}\n`, AT)).toBe(true);
   });
 
-  test("reads the forwarder's 502 jig_upstream_error body and harness line", () => {
+  test("reads only a forwarder 502 that explicitly reports ECONNRESET", () => {
     const body = JSON.stringify({
       status: 502,
+      transport: "ECONNRESET",
       error: {
         type: "jig_upstream_error",
         message: "Jig could not reach provider host api.example",
@@ -74,7 +75,16 @@ describe("a confirmed transient provider transport reset", () => {
         "ERROR: unexpected status 502 from provider (jig_upstream_error)",
         AT,
       ),
-    ).toMatchObject({ source: "forwarder" });
+    ).toBeNull();
+    expect(
+      classifyProviderTransportReset(
+        JSON.stringify({
+          status: 502,
+          error: { type: "jig_upstream_error", message: "TLS failed" },
+        }),
+        AT,
+      ),
+    ).toBeNull();
   });
 
   test("is not read from arbitrary tool or test output", () => {

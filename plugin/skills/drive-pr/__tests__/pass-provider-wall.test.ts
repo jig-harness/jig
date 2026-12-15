@@ -156,12 +156,12 @@ describe("OpenCode provider walls read from the pass stream", () => {
     expect(refused.finish(false)).toBeNull();
   });
 
-  test("reads the forwarder's 502 jig_upstream_error from a failed pass", () => {
+  test("reads the forwarder's marked 502 jig_upstream_error from a failed pass", () => {
     const observer = observeProviderTransport("opencode");
     observer.observe(
       "stderr",
       Buffer.from(
-        'API Error: 502 {"error":{"type":"jig_upstream_error","message":"Jig could not reach provider host"}}\n',
+        'API Error: 502 {"status":502,"transport":"ECONNRESET","error":{"type":"jig_upstream_error","message":"Jig could not reach provider host"}}\n',
       ),
     );
     expect(observer.finish(false)).toMatchObject({
