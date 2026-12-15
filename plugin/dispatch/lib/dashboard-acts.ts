@@ -62,6 +62,11 @@ import {
   writesAsLogin,
 } from "./dashboard-act-send.ts";
 import type { Answer } from "./dashboard-contract.ts";
+import type {
+  InboxActorMetadata,
+  InboxReceiptStatus,
+  InboxSubmissionStatus,
+} from "./dashboard-relay-contract.ts";
 
 /** The paths the act route answers. */
 export const ACT_PATHS: ReadonlySet<string> = new Set([
@@ -290,14 +295,49 @@ class ActRoute {
       if (now - held.issuedMs >= NONCE_MS) this.issued.delete(nonce);
     const nonce = randomBytes(32).toString("base64url");
     const digest = planDigest(stdout);
+    const forgeLogin = writesAsLogin(stdout);
+    const actor: InboxActorMetadata = {
+      viewerLogin: asker.login,
+      forgeLogin,
+      device: asker.device,
+    };
+    const submission: InboxSubmissionStatus = {
+      state: "pending",
+      at: isoFromMs(now),
+      optionVersion: act.optionVersion ?? null,
+      actor,
+      reference: null,
+      detail: null,
+    };
+    const receipt: InboxReceiptStatus = {
+      state: "awaiting-receipt",
+      at: null,
+      outcome: null,
+      actor: null,
+      detail: null,
+    };
     this.issued.set(nonce, {
       request: act,
       digest,
       login: String(asker.login).toLowerCase(),
-      forgeLogin: writesAsLogin(stdout),
+      forgeLogin,
       issuedMs: now,
     });
-    return success({ plan: stdout, output: stderr, digest, nonce, exit });
+    return success({
+      plan: stdout,
+      output: stderr,
+      digest,
+      nonce,
+      exit,
+      ...(act.questionId === undefined ? {} : { questionId: act.questionId }),
+      ...(act.optionVersion === undefined
+        ? {}
+        : { optionVersion: act.optionVersion }),
+      ...(act.receiver === undefined ? {} : { receiver: act.receiver }),
+      actor,
+      submission,
+      receipt,
+    });
   }
 
   private async send(request: Request): Promise<ActReply> {
@@ -305,11 +345,18 @@ class ActRoute {
     const line = this.blank("send", asker);
     const body = await this.admit(request, asker);
     if (!body.ok) return this.refuse(line, body.refusal);
-    const { nonce, digest } = body.value;
+    const { nonce, digest, questionId, optionVersion } = body.value;
     const held = typeof nonce === "string" ? this.issued.get(nonce) : undefined;
     const described = sendLine(line, held, digest);
     if (!this.sendAllowed()) return this.refuse(described, tooMany("sends"));
-    const spent = this.spend(nonce, held, asker, digest);
+    const spent = this.spend(
+      nonce,
+      held,
+      asker,
+      digest,
+      questionId,
+      optionVersion,
+    );
     if (!spent.ok) return this.refuse(described, spent.refusal);
     const begun = appendAct(this.logPath, {
       ...described,
@@ -369,6 +416,8 @@ class ActRoute {
     held: Issued | undefined,
     asker: Asker,
     digest: unknown,
+    questionId?: unknown,
+    optionVersion?: unknown,
   ): Admitted<ActRequest> {
     if (held === undefined || this.options.now() - held.issuedMs >= NONCE_MS)
       return refused(
@@ -389,6 +438,21 @@ class ActRoute {
         "digest-refused",
         "the digest is not the plan's this nonce was issued for; read the plan again",
       );
+    if (questionId !== undefined && questionId !== held.request.questionId)
+      return refused(
+        403,
+        "question-refused",
+        "the questionId does not match the confirmed plan; plan the act again",
+      );
+    if (
+      optionVersion !== undefined &&
+      optionVersion !== held.request.optionVersion
+    )
+      return refused(
+        403,
+        "option-version-refused",
+        "the optionVersion does not match the confirmed plan; plan the act again",
+      );
     const target = held.request.target;
     return this.running.has(target)
       ? { ok: false, refusal: busy(target) }
@@ -399,12 +463,18 @@ class ActRoute {
   private sent(line: ActLine, ran: Awaited<ReturnType<ActRunner>>): ActReply {
     const exit = ran.ok ? ran.value.exit : null;
     const undo = ran.ok ? planRow(ran.value.stdout, "undo") : null;
+    const sentRef = ran.ok ? planRow(ran.value.stdout, "sent") : null;
+    const at = isoFromMs(this.options.now());
+    const submissionState = exit === 0 ? "submitted" : "failed";
+    const receiptState = "awaiting-receipt";
     const wrote = appendAct(this.logPath, {
       ...line,
-      at: isoFromMs(this.options.now()),
+      at,
       outcome: exit === 0 ? "sent" : "failed",
       exit,
       undo,
+      submissionState,
+      receiptState,
       ...(ran.ok ? {} : { code: ran.failure.code, reason: ran.failure.reason }),
     });
     if (!wrote.ok) {
@@ -422,7 +492,42 @@ class ActRoute {
     const output = [ran.value.stdout, ran.value.stderr]
       .filter((t) => t !== "")
       .join("\n");
-    return success({ exit, output, undo });
+    const actor: InboxActorMetadata = {
+      viewerLogin: line.tailnetLogin,
+      forgeLogin: line.forgeLogin,
+      device: line.device,
+    };
+    const submission: InboxSubmissionStatus = {
+      state: submissionState,
+      at,
+      optionVersion: line.optionVersion ?? null,
+      actor,
+      reference: sentRef,
+      detail: null,
+    };
+    const receipt: InboxReceiptStatus = {
+      state: receiptState,
+      at: null,
+      outcome: null,
+      actor: null,
+      detail:
+        exit === 0
+          ? "submitted; awaiting station receipt on next tick"
+          : "send exited non-zero; no station receipt expected",
+    };
+    return success({
+      exit,
+      output,
+      undo,
+      ...(line.questionId === undefined ? {} : { questionId: line.questionId }),
+      ...(line.optionVersion === undefined
+        ? {}
+        : { optionVersion: line.optionVersion }),
+      ...(line.receiver === undefined ? {} : { receiver: line.receiver }),
+      actor,
+      submission,
+      receipt,
+    });
   }
 
   private list(request: Request): ActReply {
@@ -446,7 +551,8 @@ function sendLine(
 ): ActLine {
   if (held === undefined)
     return { ...line, digest: typeof digest === "string" ? digest : null };
-  const { verb, address, args } = held.request;
+  const { verb, address, args, questionId, optionVersion, receiver } =
+    held.request;
   return {
     ...line,
     verb,
@@ -454,6 +560,9 @@ function sendLine(
     args,
     forgeLogin: held.forgeLogin,
     digest: held.digest,
+    ...(questionId === undefined ? {} : { questionId }),
+    ...(optionVersion === undefined ? {} : { optionVersion }),
+    ...(receiver === undefined ? {} : { receiver }),
   };
 }
 

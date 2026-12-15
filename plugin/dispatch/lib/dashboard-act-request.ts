@@ -9,6 +9,7 @@ import { parseAddress } from "../../shared/address.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { isVerb } from "../../send/lib/verbs.ts";
+import type { InboxReceiver } from "./dashboard-relay-contract.ts";
 
 /** The largest act request body. */
 const BODY_BYTES = 16 * 1024;
@@ -50,6 +51,12 @@ export interface ActRequest {
   args: string[];
   /** What one act at a time runs on: the station, the repository's name (never its owner, so two spellings of one repository share it) and the key. */
   target: string;
+  /** Durable Inbox question identifier confirmed by this act, when supplied. */
+  questionId?: string;
+  /** Option-set version confirmed by this act, when supplied. */
+  optionVersion?: string;
+  /** Target Inbox receiver metadata confirmed by this act, when supplied. */
+  receiver?: InboxReceiver;
 }
 
 /** A string field of at most `MAX_TEXT` characters. */
@@ -73,6 +80,67 @@ function argsOf(value: unknown): Outcome<string[], "args-refused"> {
   if (value.some((arg) => arg === "--" || arg.startsWith("--dry-run")))
     return failed("args-refused", "args may not hold -- or --dry-run");
   return ok(value as string[]);
+}
+
+const RECEIVER_STATIONS = new Set(["drive", "followup", "pickup", "park"]);
+
+function optionalShortText(
+  value: unknown,
+  field: string,
+): Outcome<string | undefined, "act-malformed"> {
+  if (value === undefined) return ok(undefined);
+  return shortText(value)
+    ? ok(value)
+    : failed(
+        "act-malformed",
+        `${field} must be a non-empty string of at most ${MAX_TEXT} characters`,
+      );
+}
+
+function optionalReceiver(
+  value: unknown,
+): Outcome<InboxReceiver | undefined, "act-malformed"> {
+  if (value === undefined) return ok(undefined);
+  if (!isRecord(value))
+    return failed("act-malformed", "receiver must be an object");
+  if (
+    typeof value.station !== "string" ||
+    !RECEIVER_STATIONS.has(value.station) ||
+    !shortText(value.address)
+  )
+    return failed(
+      "act-malformed",
+      "receiver must name a valid station and address",
+    );
+  const host =
+    value.host === undefined || value.host === null
+      ? value.host
+      : shortText(value.host)
+        ? value.host
+        : null;
+  if (value.host !== undefined && value.host !== null && host === null)
+    return failed("act-malformed", "receiver.host must be a bounded string");
+  const hostName =
+    value.hostName === undefined || value.hostName === null
+      ? value.hostName
+      : shortText(value.hostName)
+        ? value.hostName
+        : null;
+  if (
+    value.hostName !== undefined &&
+    value.hostName !== null &&
+    hostName === null
+  )
+    return failed(
+      "act-malformed",
+      "receiver.hostName must be a bounded string",
+    );
+  return ok({
+    station: value.station as InboxReceiver["station"],
+    address: value.address,
+    ...(host === undefined ? {} : { host }),
+    ...(hostName === undefined ? {} : { hostName }),
+  });
 }
 
 /** The act `body` asks for, checked. */
@@ -110,12 +178,30 @@ export function actRequest(
     );
   const args = argsOf(body.args);
   if (!args.ok) return refused(400, args.failure.code, args.failure.reason);
+  const questionId = optionalShortText(body.questionId, "questionId");
+  if (!questionId.ok)
+    return refused(400, questionId.failure.code, questionId.failure.reason);
+  const optionVersion = optionalShortText(body.optionVersion, "optionVersion");
+  if (!optionVersion.ok)
+    return refused(
+      400,
+      optionVersion.failure.code,
+      optionVersion.failure.reason,
+    );
+  const receiver = optionalReceiver(body.receiver);
+  if (!receiver.ok)
+    return refused(400, receiver.failure.code, receiver.failure.reason);
   const name = repo.slice(repo.lastIndexOf("/") + 1).toLowerCase();
   return ok({
     address,
     verb,
     args: args.value,
     target: `${station}@${name}#${key.replace(/^#/, "").toLowerCase()}`,
+    ...(questionId.value === undefined ? {} : { questionId: questionId.value }),
+    ...(optionVersion.value === undefined
+      ? {}
+      : { optionVersion: optionVersion.value }),
+    ...(receiver.value === undefined ? {} : { receiver: receiver.value }),
   });
 }
 

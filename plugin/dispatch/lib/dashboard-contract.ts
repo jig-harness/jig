@@ -26,6 +26,49 @@ import type {
 import type { NeedAct } from "../../shared/acts.ts";
 import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
 import type { DispatchCost } from "./capacity-state.ts";
+import type { LocalView } from "./dashboard-local-contract.ts";
+import type {
+  DashboardHealthSummary,
+  HostHealthCapacity,
+  HostHealthResources,
+  InboxDecisionMetadata,
+  LineSummaryCounts,
+  MergeRankingEvidence,
+  WorkEvidence,
+} from "./dashboard-relay-contract.ts";
+
+export type {
+  LocalRun,
+  LocalSessions,
+  LocalView,
+  LocalWake,
+} from "./dashboard-local-contract.ts";
+export type {
+  ActivityInterval,
+  ActivityIntervalKind,
+  AnswerSubmissionState,
+  DashboardHealthSummary,
+  DependencyHoldRef,
+  EvidenceGap,
+  EvidenceGapKind,
+  HealthDailyBucket,
+  HostHealthCapacity,
+  HostHealthResources,
+  HostHealthSummary,
+  InboxActorMetadata,
+  InboxDecisionMetadata,
+  InboxReceiver,
+  InboxReceiptStatus,
+  InboxSubmissionStatus,
+  IssuePriority,
+  LineSummaryCounts,
+  MergeRankingEvidence,
+  RoundEvidence,
+  SharedFileRecheckHint,
+  StationReceiptState,
+  WorkChangeArea,
+  WorkEvidence,
+} from "./dashboard-relay-contract.ts";
 
 /** The work a row is linked to: for a pull request, the items it closes or was opened from; for an item, the open pull requests that do. Absent from a line written before it was kept, and when the tick could not tell (`work-links.ts`). */
 export interface LineLinks {
@@ -90,6 +133,8 @@ export interface LineDecision {
     outcome: "done" | "refused" | "held" | null;
     detail: string | null;
   };
+  /** Durable Inbox question/option-version/receiver/actor/submission/receipt metadata; absent in older version-1 snapshots. */
+  inbox?: InboxDecisionMetadata;
 }
 
 /** A park on a ledger the tick read, kept so the next tick can tell how it left (`park-events.ts`). */
@@ -372,6 +417,8 @@ export interface LineSession {
   drifting: string | null;
   /** Set when the session has waited past `blocked_after`: the tick's reason, verbatim. */
   waiting: string | null;
+  /** Governed per-round observations, missing-evidence gaps, change areas, and activity intervals; absent in older version-1 snapshots. */
+  workEvidence?: WorkEvidence;
   host?: string;
   hostName?: string;
 }
@@ -579,6 +626,10 @@ export interface LineReady {
   unblocks: number[];
   /** When it converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
+  /** Governed Merge ranking evidence (priority, confirmed dependency holds, deduplicated high-risk lines, recheck hints); absent in older version-1 snapshots. */
+  mergeEvidence?: MergeRankingEvidence;
+  /** Governed per-round observations, gaps, change areas, and activity intervals; absent in older version-1 snapshots. */
+  workEvidence?: WorkEvidence;
   host?: string;
   hostName?: string;
 }
@@ -684,6 +735,10 @@ export interface LineHost {
   repositories: string[];
   lastReportAt: string | null;
   health: "green" | "stale";
+  /** Current slot capacity (fresh hosts and owner scope only); absent in older snapshots or for non-owner viewers. */
+  capacity?: HostHealthCapacity;
+  /** Machine load resources (owner scope only); absent in older snapshots or for non-owner viewers. */
+  resources?: HostHealthResources;
 }
 
 /** The hub's health summary, shown beside its enrolled hosts on a hub-sourced dashboard. */
@@ -778,6 +833,10 @@ export interface LineSnapshot {
   hosts?: LineHost[];
   /** The hub's own health report (present when sourced from a hub). */
   hubHealth?: HubHealth;
+  /** Viewer-scoped aggregate counts derived strictly from records visible to the viewer; absent in older snapshots. */
+  summary?: LineSummaryCounts;
+  /** Server-aggregated Health summary (stale-excluded capacity, deduplicated merges, pooled cycle-time median); absent in older snapshots. */
+  health?: DashboardHealthSummary;
 }
 
 /** Who settled a need that left the line: a person, the tick (a rule of the line), the steward (a record the tick applied), or no one (its facts changed). */
@@ -849,69 +908,6 @@ export interface StateAnswer {
   local?: LocalView | null;
   /** Why the local loop's view did not read, when it did not: `local` is then `null` though a view was written. */
   localUnread?: string;
-}
-
-/** A recorded run as the local loop read its processes. */
-export interface LocalRun {
-  /** The launch record's id. */
-  id: string;
-  /** `owner/name`. */
-  repo: string;
-  target: string;
-  action: string;
-  /** `alive`: a process of the run runs; `gone`: its processes are gone and no record shows its end; `pending`: no wrapper claimed it yet; `unknown`: a process of it could not be judged from here. */
-  processes: "alive" | "gone" | "pending" | "unknown";
-  /** Why it is gone or unknown; `null` otherwise. */
-  why: string | null;
-  /** When the process table was read. */
-  readAt: string;
-}
-
-/** One repository's sessions as the session runtime listed them for the local loop. */
-export interface LocalSessions {
-  /** The repository's checkout, as the machine file names it. */
-  repo: string;
-  readAt: string;
-  /** Each agent the runtime lists in the repository's workspaces; `null` when the listing did not read. */
-  agents: Array<{ workspace: string; agent: string; state: string }> | null;
-  /** Why the listing did not read; absent when it did. */
-  unread?: string;
-}
-
-/** A tick the local loop asked for, and how the request went. */
-export interface LocalWake {
-  /** The repository's checkout, as the machine file names it. */
-  repo: string;
-  why: string;
-  /** `woken`, `taken by the waiter already holding the wake`, why it did not record, or `would wake` from a run without `--apply`. */
-  outcome: string;
-}
-
-/** The local loop's record of the host (`local-view.ts`): for showing and waking, never an input to admitting a launch. */
-export interface LocalView {
-  version: 1;
-  /** When the run that wrote it started reading. */
-  readAt: string;
-  /** How often the loop runs, as the machine file sets it. */
-  intervalMs: number;
-  /** Each gauge's fill and the gauge that binds, read by the reader the tick's load factor uses; or why the host was not read. */
-  load:
-    | {
-        readAt: string;
-        factor: number | null;
-        binds: LoadGauge | null;
-        gauges: LineLoadGauge[];
-      }
-    | { readAt: string; unread: string };
-  /** Why the newest tick's line did not read, when it did not: no launch held for load is woken then. */
-  lineUnread?: string;
-  /** Each recorded run that holds its stage or whose end no record shows yet. */
-  runs: LocalRun[];
-  sessions: LocalSessions[];
-  /** The ticks this run asked for. */
-  wakes: LocalWake[];
-  /** Each condition a tick was woken for, with when: a condition wakes once while it holds. */
-  woke: Record<string, string>;
 }
 
 /** The windows the page names. `range` is `from` and `to`. */

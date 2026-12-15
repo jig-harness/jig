@@ -47,6 +47,10 @@ interface FeedSnapshotValue {
   at: number;
   foldVersion: number;
   cursor: string;
+  viewer?: {
+    id: string;
+    repositories: "all" | readonly string[];
+  };
   hosts: FeedHostInfo[];
   projections: HostRepoProjection[];
   health: HealthReport;
@@ -303,12 +307,20 @@ export function hubDashboardSource(
         viewer,
       );
       if (!snap.ok) return snap;
+      const viewerScope =
+        snap.value.viewer === undefined
+          ? undefined
+          : {
+              viewer: snap.value.viewer.id,
+              repositories: snap.value.viewer.repositories,
+            };
       const line = foldHubSnapshot({
         hosts: snap.value.hosts,
         projections: snap.value.projections,
         health: snap.value.health,
         nowMs,
         timeZone: tz,
+        ...(viewerScope === undefined ? {} : { viewerScope }),
       });
       return ok<StateAnswer>({
         now: isoFromMs(nowMs),

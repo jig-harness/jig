@@ -30,6 +30,15 @@ import type {
   LineSettled,
   LineSnapshot,
 } from "../../dispatch/lib/dashboard-contract.ts";
+import { aggregateHealthSummary } from "../../dispatch/lib/dashboard-health.ts";
+import { withNeedInboxMetadata } from "../../dispatch/lib/dashboard-inbox.ts";
+import {
+  filterLineSnapshotForViewer,
+  summarizeLine,
+  type ViewerScope,
+  viewerSeesFleetResources,
+} from "../../dispatch/lib/dashboard-viewer-scope.ts";
+import type { LogRow } from "../../dispatch/lib/log.ts";
 import { dropped } from "../../shared/dropped.ts";
 import { isRepoIconDataUrl } from "../../shared/repo-icon-url.ts";
 import { attempt } from "../../shared/outcome.ts";
@@ -534,7 +543,9 @@ function appendProjectionLine(
 
   accum.repos.push({ ...line.repo, ...stamp });
   pushStamped(accum.sessions, line.sessions, stamp);
-  pushStamped(accum.needs, line.needs, stamp);
+  for (const need of line.needs) {
+    accum.needs.push(withNeedInboxMetadata({ ...need, ...stamp }));
+  }
   pushStamped(accum.queue, line.queue, stamp);
   pushStamped(accum.ready, line.ready, stamp);
   pushStamped(accum.carried, line.carried, stamp);
@@ -561,6 +572,8 @@ export function foldHubSnapshot(input: {
   readonly health: HealthReport | null;
   readonly nowMs: number;
   readonly timeZone?: string;
+  readonly viewerScope?: ViewerScope;
+  readonly outcomes?: readonly LogRow[];
 }): LineSnapshot | null {
   const hostNames = new Map(input.hosts.map((h) => [h.host, h.name]));
   const lineHosts: LineHost[] = input.hosts.map((h) => ({
@@ -620,7 +633,26 @@ export function foldHubSnapshot(input: {
   accum.settled.sort((a, b) => b.at.localeCompare(a.at));
 
   const fallbackIso = isoFromMs(input.nowMs);
-  return {
+  const fleetResourcesVisible =
+    input.viewerScope === undefined
+      ? true
+      : viewerSeesFleetResources(input.viewerScope);
+  const healthSummary = aggregateHealthSummary({
+    nowMs: input.nowMs,
+    fleetResourcesVisible,
+    hosts: lineHosts.map((h) => ({
+      host: h.host,
+      name: h.name,
+      health: h.health,
+      lastReportAt: h.lastReportAt,
+      repositories: h.repositories,
+      capacity: h.capacity ?? null,
+      resources: h.resources ?? null,
+    })),
+    ...(input.outcomes === undefined ? {} : { outcomes: input.outcomes }),
+  });
+
+  const assembled: LineSnapshot = {
     version: 1,
     runId: accum.newestRunId,
     startedAt:
@@ -651,7 +683,11 @@ export function foldHubSnapshot(input: {
     parks: accum.parks,
     hosts: lineHosts,
     ...(hubHealth === undefined ? {} : { hubHealth }),
+    health: healthSummary,
   };
+  return input.viewerScope === undefined
+    ? { ...assembled, summary: summarizeLine(assembled) }
+    : filterLineSnapshotForViewer(assembled, input.viewerScope);
 }
 
 /** One raw row with its reporting host, used by `foldThreadEntries`. */

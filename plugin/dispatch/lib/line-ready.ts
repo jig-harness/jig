@@ -6,6 +6,13 @@
  * `MAX_FAILING` failing checks a card.
  */
 import type { LineReady } from "./dashboard-contract.ts";
+import {
+  buildMergeRankingEvidence,
+  type ReadyPeerForRecheck,
+} from "./dashboard-merge-evidence.ts";
+import type { DependencyHoldRef } from "./dashboard-relay-contract.ts";
+import type { AreaRule, FileLineStat } from "./dashboard-work-evidence.ts";
+import type { BoardCard } from "./board.ts";
 import type { RepoReport } from "./types.ts";
 
 /** The most cards one repository's board read puts on the line. */
@@ -62,6 +69,60 @@ export function boardUnread(report: RepoReport): {
       : (board.reason ?? "not read"),
     readyOmitted: Math.max(0, board.cards.length - MAX_READY),
   };
+}
+
+/** Governed per-repository context used to build `LineReady.mergeEvidence` with zero live calls. */
+export interface ReadyEvidenceContext {
+  readonly observedAt: string;
+  readonly areaRules?: readonly AreaRule[] | null;
+  readonly prFiles?: ReadonlyMap<number, readonly FileLineStat[]>;
+  readonly issuePriorities?: ReadonlyMap<string, string | number | null>;
+  readonly dependencyHolds?: ReadonlyMap<number, readonly DependencyHoldRef[]>;
+  readonly boardCards?: ReadonlyMap<number, BoardCard>;
+}
+
+/** Attach governed `mergeEvidence` to each `LineReady` card without issuing live forge/tracker reads. */
+export function withReadyMergeEvidence(
+  cards: readonly LineReady[],
+  contextByRepo: ReadonlyMap<string, ReadyEvidenceContext>,
+): LineReady[] {
+  const peers: ReadyPeerForRecheck[] = cards.map((card) => {
+    const ctx = contextByRepo.get(card.repo);
+    const boardCard = ctx?.boardCards?.get(card.pr);
+    const files = ctx?.prFiles?.get(card.pr);
+    return {
+      repo: card.repo,
+      pr: card.pr,
+      head: card.head,
+      baseBranch: boardCard?.baseBranch ?? null,
+      files: files === undefined ? null : files.map((f) => f.path),
+      conflictConfirmed: boardCard?.mergeable === "CONFLICTING",
+    };
+  });
+
+  return cards.map((card): LineReady => {
+    const ctx = contextByRepo.get(card.repo);
+    if (ctx === undefined) return card;
+    const boardCard = ctx.boardCards?.get(card.pr);
+    const linkedPriorities = (card.links?.items ?? []).map((item) =>
+      ctx.issuePriorities?.get(item.key),
+    );
+    const mergeEvidence = buildMergeRankingEvidence({
+      repo: card.repo,
+      pr: card.pr,
+      head: card.head,
+      readySince: card.since,
+      observedAt: ctx.observedAt,
+      baseBranch: boardCard?.baseBranch ?? null,
+      baseHead: boardCard?.baseHead ?? null,
+      issuePriorities: linkedPriorities,
+      dependencyHoldsReleased: ctx.dependencyHolds?.get(card.pr) ?? [],
+      files: ctx.prFiles?.get(card.pr) ?? null,
+      areaRules: ctx.areaRules ?? null,
+      otherReady: peers,
+    });
+    return { ...card, mergeEvidence };
+  });
 }
 
 /** A version-1 reader's closed list has no `unarmed`: the line stores it as undecided and the reason says it waits to be armed. */

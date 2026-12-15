@@ -350,6 +350,10 @@ async function handleSnapshot(
       at: nowMs,
       foldVersion: FOLD_VERSION,
       cursor: buildCursorForHosts(hosts),
+      viewer: {
+        id: grant.viewer,
+        repositories: grant.repositories,
+      },
       hosts: hosts.map(toFeedHostInfo),
       projections,
       records,
