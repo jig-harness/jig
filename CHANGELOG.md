@@ -405,6 +405,18 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.429.3] - 2026-12-15
+
+### Fixed
+
+- Worker delegation no longer leaves callers retrying a refused `jig worker` brief in a tight loop: `worker-delegation.ts` prints `retry: false` and a `reason` that forbids retrying and asks for the native fallback, and the scout and review worker procedures now require falling back natively immediately after a `capacity-exhausted` or other refusal. **Consumer action:** none.
+
+## [0.429.2] - 2026-12-15
+
+### Changed
+
+- Linked the new [pass-guard shim directory](GLOSSARY.md#pass-guard-shim-directory) glossary entry at first use across the plugin documentation ([MECHANISMS.md](plugin/MECHANISMS.md), [CONFIGURATION.md](plugin/CONFIGURATION.md), [plugin/README.md](plugin/README.md), and [drive-pr/README.md](plugin/skills/drive-pr/README.md)), and dropped the retired plan item 40 reference from the [forge-claims](plugin/protocol/forge-claims.md) protocol chapter. **Consumer action:** none.
+
 ## [0.429.1] - 2026-12-15
 
 ### Fixed
@@ -15419,7 +15431,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.429.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.429.3...HEAD
+[0.429.3]: https://github.com/jig-harness/jig/compare/v0.429.2...v0.429.3
+[0.429.2]: https://github.com/jig-harness/jig/compare/v0.429.1...v0.429.2
 [0.429.1]: https://github.com/jig-harness/jig/compare/v0.429.0...v0.429.1
 [0.429.0]: https://github.com/jig-harness/jig/compare/v0.428.0...v0.429.0
 [0.428.0]: https://github.com/jig-harness/jig/compare/v0.427.1...v0.428.0

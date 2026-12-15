@@ -1737,7 +1737,7 @@ make, use the entry's term instead.
   recommended option). A change to any of these produces a new option version,
   and an answer to an older version is refused rather than applied.
 - **Heavier-first ranking** — the Merge view's order for ready pull requests:
-  priority, released pickup holds, high-risk changed lines, total changed lines
+  priority, pickups waiting for that merge, high-risk changed lines, total changed lines
   and time ready, so larger changes land first and smaller ones absorb the
   conflicts ([design](design/dispatch-dashboard.md)).
 - **Decision class** — one row of the *HITL* registry, named by a short
@@ -1801,21 +1801,21 @@ make, use the entry's term instead.
 - **Attested class** — a *decision class* whose answers count only with
   proof that a person, not a pass posting under their login, gave them
   ([design](design/structured-answers.md#who-may-answer)).
-- **Pass trust boundary** — the mechanisms that hold an unattended drive pass
-  to its limits rather than relying on its instructions alone: refusing direct
-  pushes and merges (the *drive pass guard* and remaining runtimes outside the
-  hook), checking review-thread resolution, verifying launch records and the
-  installed plugin copy, and validating the site's sync record — each with the
-  residual bypass the
+- <a id="pass-trust-boundary"></a>**Pass trust boundary** — the mechanisms
+  that hold an unattended drive pass to its limits rather than relying on its
+  instructions alone: refusing direct pushes and merges (the
+  *drive pass guard* and the POSIX *pass-guard shim directory*), checking
+  review-thread resolution, verifying launch records and the installed plugin
+  copy, and validating the site's sync record — each with the residual
+  bypasses the
   [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-  records, whether as open work or an accepted risk. It distinguishes those
-  mechanism-backed boundaries from the two accepted shared-login risks no
-  mechanism narrows: a pass's shared login does not establish that a trusted
-  comment (such as a park answer, drive ledger entry, takeover claim, or
-  follow-up marker) or a `Ratchet-Loosen` trailer came from a person. Without
-  a separate pass identity, an act from the dashboard's page is trusted as
-  `jig send` from the person's terminal is
-  ([plan item 40](design/plan.md#40-the-pass-trust-boundary-as-mechanisms)).
+  records as accepted risks. It distinguishes those mechanism-backed
+  boundaries from the two accepted shared-login risks no mechanism narrows: a
+  pass's shared login does not establish that a trusted comment (such as a
+  park answer, drive ledger entry, takeover claim, or follow-up marker) or a
+  `Ratchet-Loosen` trailer came from a person. Without a separate pass
+  identity, an act from the dashboard's page is trusted as `jig send` from
+  the person's terminal is.
 - <a id="drive-pass-guard"></a>**Drive pass guard** — the pre-tool
   *agent-runtime hook* check that the driver's pass marker switches on for an
   unattended drive pass to refuse direct Git pushes, Git merges, forge
@@ -1828,6 +1828,25 @@ make, use the entry's term instead.
   on instructions
   ([drive-pr](plugin/skills/drive-pr/README.md#push-hold),
   [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
+- <a id="pass-guard-shim-directory"></a>**Pass-guard shim directory** — the
+  per-pass temporary directory `drive-pr` prepends to `PATH` on POSIX hosts
+  for each spawned pass, holding wrapper scripts for those of `git`, `gh`,
+  `glab` and `hub` found on the installation-time `PATH` that enforce the
+  pass guard's direct push, merge and pull refusal rules outside the pre-tool
+  hook (OpenCode passes, custom pass commands, Codex passes without hook
+  trust, and script files run inside a pass). A tool missing at installation
+  gets no wrapper, so a pass that later installs it into an already searched
+  directory reaches it without a shim where no pre-tool hook covers the pass.
+  The installation exports `JIG_DRIVE_PASS_SHIM_DIR` and writes a
+  configuration file recording the pass's driven pull request, worktree,
+  common git directory, remotes and temporary-directory root (recorded on
+  native Windows as well, without wrapper scripts). `start-merge.ts` binds
+  its exempt merge to that install-time record, while `guarded-push.ts`
+  takes its target from the pass's `DRIVE_PR_TARGET` environment value,
+  which the pass can change or unset; the remaining same-user and platform
+  gaps stay recorded as accepted risks
+  ([mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions),
+  [drive-pr](plugin/skills/drive-pr/README.md#push-hold)).
 - **Autonomy level** — how far an agent may decide without asking a person:
   `attended`, the default, `unattended`, or `wide`, which also takes
   *provisional decisions*. A repository sets it and caps it with its
