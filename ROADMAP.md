@@ -491,6 +491,14 @@ See the [distribution design](design/distribution.md).
 
 ## Later
 
+- **Jig Procedures.** Replay past changes to see when a model helps
+  [maintenance checks](design/procedures.md) catch unnecessary test runs
+  or outdated instructions. Keep findings and follow-up measurements local.
+
+- **Jig Exchange.** See what a [shared extension](design/exchange.md)
+  needs and what evidence supports it before trying it. Start with a
+  local example. A community directory would need separate approval.
+
 - **Command store for tracker facets.** A repository can supply a command for
   a facet its tracker cannot represent in fields or labels, when a repository
   names that need.

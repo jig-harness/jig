@@ -1439,6 +1439,19 @@ conditions for considering a tap without adopting one ahead of that evidence.
 
 ## Later
 
+- **Jig Procedures.** Compare maintenance checks with and without a model
+  on the same historical Jig changes. The [design](procedures.md) covers
+  custom checks, pinned catalogs and local outcome reports. Start with
+  unnecessary full test runs and drift between documented defaults and
+  behavior. Done when a blinded comparison reports the added and lost
+  findings, false alarms, costs and missing evidence for each procedure.
+
+- **Jig Exchange.** Let teams inspect shared extensions before choosing
+  what to run. The [design](exchange.md) starts with a local preview in
+  the Procedures pilot. Done for the pilot when a pinned example shows
+  its requirements without executing code or contacting its author.
+  Public discovery depends on demand, a curator and separate approval.
+
 - **Command store for tracker facets.** Let a repository supply a command
   per facet when the tracker cannot represent that facet in its own fields
   or labels. Build it when a repository names the facet it needs, following
