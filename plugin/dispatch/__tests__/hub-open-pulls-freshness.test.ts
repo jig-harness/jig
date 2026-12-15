@@ -21,6 +21,7 @@ import {
   FRESHNESS_BOUND_MS,
   OPEN_PULLS_FRESHNESS_BOUND_MS,
 } from "../lib/world-view.ts";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import {
@@ -560,7 +561,7 @@ describe("open pull request listing freshness on an enrolled tick", () => {
     }
   }, 120_000);
 
-  it("invalidates seeded repository-query comments for a wake-named pull request so lagging query comments cannot hide a send answer", async () => {
+  const parkedAnswerComments = () => {
     const parked = stoppedLedger(19, DRIVE_EXIT.HITL_PARKED, {
       parked: [
         {
@@ -583,6 +584,35 @@ describe("open pull request listing freshness on an enrolled tick", () => {
       created_at: "2026-10-30T22:00:00Z",
       updated_at: "2026-10-30T22:00:00Z",
     };
+    return { ledger, answer };
+  };
+
+  /** Break the clone's origin remote so `hub-world.ts` `configuration()` falls back to `direct.configuration()`. */
+  const breakCloneOrigin = (w: World) => {
+    const url = Bun.spawnSync(
+      ["git", "-C", w.repo, "remote", "get-url", "origin"],
+      { env: w.env, stdout: "pipe" },
+    )
+      .stdout.toString()
+      .trim();
+    if (url.startsWith("/")) rmSync(url, { recursive: true, force: true });
+    else
+      Bun.spawnSync(
+        [
+          "git",
+          "-C",
+          w.repo,
+          "remote",
+          "set-url",
+          "origin",
+          join(w.dir, "gone.git"),
+        ],
+        { env: w.env },
+      );
+  };
+
+  it("invalidates seeded repository-query comments for a wake-named pull request so lagging query comments cannot hide a send answer", async () => {
+    const { ledger, answer } = parkedAnswerComments();
     const { receipt, calls } = await hubTick(
       staleCopyLacking19,
       (w: World) => {
@@ -677,6 +707,147 @@ describe("open pull request listing freshness on an enrolled tick", () => {
       expect(requestReasons(dir, pendingRequests(dir))).toEqual([
         `send: retry drive@${SLUG}#19`,
       ]);
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 120_000);
+
+  it.each([
+    ["with full hub comments", true, false],
+    ["without full hub comments", false, true],
+  ])(
+    "invalidates stale configuration-fallback query comments for a hub-served wake pull (%s)",
+    async (_, commentsHeld, expectsRestComments) => {
+      const { ledger, answer } = parkedAnswerComments();
+      const { receipt, calls } = await hubTick(
+        (copy: Copy): ReadAnswer => {
+          const repo = copy.get("repo") as CopyTarget;
+          repo.confirmedAt = currentMs() - MINUTE_MS;
+          repo.facts.openPulls = {
+            value: [7, 8, 19],
+            confirmedAt: repo.confirmedAt,
+          };
+          const pull19 = copy.get("pull:19") as CopyTarget;
+          pull19.confirmedAt = currentMs() + MINUTE_MS;
+          if (!commentsHeld)
+            pull19.facts.commentsHeld = {
+              value: false,
+              version: pull19.confirmedAt,
+              copiedAt: pull19.confirmedAt,
+              confirmedAt: pull19.confirmedAt,
+            };
+          return fromCopy(copy);
+        },
+        (w: World) => {
+          withNewDrivePr(w);
+          breakCloneOrigin(w);
+          writeFileSync(
+            join(w.dir, "batch-comments-19.json"),
+            JSON.stringify([ledger]),
+          );
+          w.setComments(19, [ledger, answer]);
+        },
+        {
+          JIG_STARTED_BY: "wake:send",
+          [WAKE_PULLS_ENV]: `${SLUG}#19`,
+        },
+      );
+
+      expect(making(calls, ["DispatchRepository"])).not.toEqual([]);
+      expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual(
+        [],
+      );
+      expect(calls.some((call) => call.includes("issues/19/comments"))).toBe(
+        expectsRestComments,
+      );
+      expect(outcome(receipt).actions).toContainEqual([
+        "rearm",
+        "PR #19",
+        expect.any(String),
+      ]);
+    },
+    120_000,
+  );
+
+  it("retains the wake when a wake-named pull's launch-time fresh read fails during apply, and recovers on the next woken tick", async () => {
+    const w = fixture();
+    withNewDrivePr(w);
+    // Push feature/19 to origin so the recovery tick can open its workspace and launch.
+    const headSha = Bun.spawnSync(["git", "-C", w.repo, "rev-parse", "HEAD"], {
+      env: w.env,
+      stdout: "pipe",
+    })
+      .stdout.toString()
+      .trim();
+    Bun.spawnSync(
+      [
+        "git",
+        "-C",
+        w.repo,
+        "push",
+        "-q",
+        "origin",
+        "HEAD:refs/heads/feature/19",
+      ],
+      { env: w.env },
+    );
+    // Leave PR #7 (already running) as the only open PR in the lagging listing
+    // and clear merges so PR #19 has a free launch slot on the recovery tick.
+    w.setPrs("open", [fullPr(7)]);
+    w.setPrs("merged", []);
+    writeFileSync(
+      join(w.dir, "prs-open-single.json"),
+      JSON.stringify([{ ...sentCopyOf19(), headRefOid: headSha }]),
+    );
+    w.failCall("pr view 19", "gh: HTTP 500");
+    const hub = signedHub(staleCopyLacking19(heldCopy(w)));
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      const firstRun = await w.dispatch(
+        ["--apply", "--followup-since", since, "--json"],
+        undefined,
+        {
+          JIG_STARTED_BY: "wake:send",
+          [WAKE_PULLS_ENV]: `${SLUG}#19`,
+        },
+      );
+      expectSpawnExit(firstRun, 0);
+      const first = JSON.parse(firstRun.stdout) as TickReceipt;
+      expect(first.repos[0]?.launches).toContainEqual(
+        expect.objectContaining({
+          target: "PR #19",
+          outcome: "waits",
+          detail: expect.stringContaining("its ledger cannot be read again"),
+        }),
+      );
+      const dir = wakeDir(join(w.home, ".local/state/jig/dispatch"), w.repo);
+      const kept = requestReasons(dir, pendingRequests(dir));
+      expect(kept).toEqual([`send: retry drive@${SLUG}#19`]);
+
+      // Clear the transient launch-time read failure while the open listing
+      // still omits PR #19: the retained wake lets the next woken tick find
+      // PR #19 again and launch its drive.
+      rmSync(join(w.dir, "forge-fails.json"), { force: true });
+      for (const name of pendingRequests(dir))
+        rmSync(join(dir, "pending", name), { force: true });
+      const again = wakePullsFromReasons(kept);
+      const secondRun = await w.dispatch(
+        ["--apply", "--followup-since", since, "--json"],
+        undefined,
+        {
+          JIG_STARTED_BY: "wake:retry",
+          [WAKE_PULLS_ENV]: formatWakePulls(again),
+        },
+      );
+      expectSpawnExit(secondRun, 0);
+      const second = JSON.parse(secondRun.stdout) as TickReceipt;
+      expect(second.repos[0]?.launches).toContainEqual(
+        expect.objectContaining({
+          target: "PR #19",
+          outcome: "launched",
+        }),
+      );
+      expect(pendingRequests(dir)).toEqual([]);
     } finally {
       await hub.server.stop(true);
     }

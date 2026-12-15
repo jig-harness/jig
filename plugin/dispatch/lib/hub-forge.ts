@@ -790,6 +790,7 @@ function seedListings(
   slug: string,
   listings: ReadonlyMap<number, unknown[] | null>,
   pulls: ReadonlyMap<number, HubHeld>,
+  replace?: ReadonlySet<number>,
 ): void {
   for (const [pull, listing] of listings)
     if (listing !== null)
@@ -798,6 +799,7 @@ function seedListings(
         pull,
         listing,
         pulls.get(pull)?.confirmedAt ?? 0,
+        replace?.has(pull) === true,
       );
 }
 
@@ -887,8 +889,14 @@ export async function hubForgeReads(
   notedOnTheirOwn(slug, pulls.value.oversized, copy.stale, request.report);
   const single = await readOnTheirOwn(slug, own.value, reads);
   if (!single.ok) return single;
-  for (const pull of own.value)
-    if (pulls.value.wakePulls?.has(pull)) reads.comments.forget(slug, pull);
+  // Drop any pre-existing query-seeded listing (e.g. from direct.configuration)
+  // for wake-named pulls the hub did not serve full comments for; hub-served
+  // wake pulls supersede any prior query seed below via `replace`.
+  for (const pull of pulls.value.wakePulls ?? []) {
+    const listing = copy.listings.get(pull);
+    if (listing === undefined || listing === null)
+      reads.comments.forget(slug, pull);
+  }
   // Counted before the pull requests read on their own join the copy's.
   const threadsHeld = servedThreads(nodes);
   const filesHeld = servedFiles(copy.pulls);
@@ -896,7 +904,7 @@ export async function hubForgeReads(
   const merges = servedMerges(copies.merges, request, now);
   if (merges !== null && !merges.ok)
     mergesNotServed(slug, merges.failure, request.report);
-  seedListings(reads, slug, copy.listings, copy.pulls);
+  seedListings(reads, slug, copy.listings, copy.pulls, pulls.value.wakePulls);
   if (merges?.ok === true)
     seedListings(reads, slug, merges.value.listings, merges.value.pulls);
   const read = heldRepositoryRead(copy, open, nodes, request, now, {

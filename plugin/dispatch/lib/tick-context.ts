@@ -116,6 +116,8 @@ export interface TickContext {
   failuresSettled?: boolean;
   /** The exit status the tick's failure row was last settled for. */
   tickSettledExit?: number;
+  /** Pull requests (`owner/name#number`, lowercase repo) whose launch-time fresh read failed in the act phase. */
+  actReadFailed?: Set<string>;
 }
 
 /** The launcher's deadline for a tick `machine` bounds that began at `startedMs` (epoch milliseconds), leaving time for the tick to write its receipt; none without a machine file. */

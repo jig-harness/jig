@@ -958,7 +958,6 @@ async function underLocks(
       heldReceipt(started, act.heldBy);
       return { held: act.heldBy };
     }
-    retainUnobservedWakePulls(options.repos, observe, tick.wakePulls ?? []);
     tick.acting = true;
     const bound = actLocks({
       act,
@@ -970,9 +969,19 @@ async function underLocks(
     });
     try {
       const closed = await actAndClose(started, observe, locks, timer, bound);
+      retainUnobservedWakePulls(options.repos, observe, tick.wakePulls ?? [], {
+        receipt: closed.receipt,
+        actReadFailed: started.context.actReadFailed,
+      });
       acted.started = started;
       acted.observe = observe;
       return closed;
+    } catch (error) {
+      retainUnobservedWakePulls(options.repos, observe, tick.wakePulls ?? [], {
+        actFailed: true,
+        actReadFailed: started.context.actReadFailed,
+      });
+      throw error;
     } finally {
       bound.yielder.release();
     }

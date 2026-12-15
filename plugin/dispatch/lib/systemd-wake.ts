@@ -1,6 +1,8 @@
 /** Run a repository tick in the user manager so systemd applies its file-backed credentials. */
-import { accessSync, constants, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { accessSync, constants, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import type { FileCredential } from "../../runtime/systemd-dropins.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { ChildFailure, run } from "../../shared/proc.ts";
@@ -10,11 +12,18 @@ interface SystemdWake {
   env: Record<string, string>;
   timeoutSec: number;
   credentials: FileCredential[];
+  /** Private wake directory where the credential guard records that the tick started. */
+  markerDir: string;
 }
 
 // Check what the manager supplied before handing control to the wrapper.
-// The script receives credential IDs and never reads their contents.
+// The script receives a private marker path and credential IDs, and never
+// reads credential contents. Writing the marker right before exec lets the
+// waiter distinguish a started tick's own exit code from a systemd-run or
+// credential setup failure.
 const CHECK_CREDENTIALS = `
+started="$1"
+shift
 while [ "$1" != -- ]; do
   [ -n "$CREDENTIALS_DIRECTORY" ] &&
     [ -f "$CREDENTIALS_DIRECTORY/$1" ] &&
@@ -22,6 +31,8 @@ while [ "$1" != -- ]; do
   shift
 done
 shift
+[ -n "$1" ] && command -v -- "$1" >/dev/null 2>&1 || exit 127
+: > "$started" || exit 125
 exec "$@"
 `;
 
@@ -84,7 +95,11 @@ function credentialSources(
   return ok(undefined);
 }
 
-function systemdWakeCommand(program: string, call: SystemdWake): string[] {
+function systemdWakeCommand(
+  program: string,
+  call: SystemdWake,
+  marker: string,
+): string[] {
   return [
     program,
     "--user",
@@ -108,6 +123,7 @@ function systemdWakeCommand(program: string, call: SystemdWake): string[] {
     "-c",
     CHECK_CREDENTIALS,
     "jig-systemd-wake",
+    marker,
     ...call.credentials.map(({ id }) => id),
     "--",
     ...call.argv,
@@ -116,7 +132,6 @@ function systemdWakeCommand(program: string, call: SystemdWake): string[] {
 
 export async function runSystemdWake(
   call: SystemdWake,
-  busyExit: number,
 ): Promise<Outcome<number, "unstarted">> {
   const sources = credentialSources(call.credentials);
   if (!sources.ok)
@@ -130,22 +145,33 @@ export async function runSystemdWake(
       "unstarted",
       "systemd-run is unavailable for the timer's credentials; the request is left for the timer's next tick",
     );
-  const result = await run(systemdWakeCommand(program, call), {
-    env: { ...process.env, ...call.env },
-    cwd: homedir(),
-    timeoutSec: call.timeoutSec,
-  });
-  if (
-    !result.timedOut &&
-    !result.spawnFailed &&
-    !result.bufferExceeded &&
-    (result.code === 0 || result.code === busyExit)
-  )
-    return ok(result.code);
-  // Client errors and service exit codes can overlap. Keep the request on
-  // any failure except the tick's explicit busy exit, and omit raw output.
-  return failed(
-    "unstarted",
-    `systemd did not complete the credential-backed tick: ${new ChildFailure(["systemd-run"], result).message}; the request is left for the timer's next tick`,
+  const marker = join(
+    call.markerDir,
+    `started-${process.pid}-${randomBytes(8).toString("hex")}.tmp`,
   );
+  try {
+    const result = await run(systemdWakeCommand(program, call, marker), {
+      env: { ...process.env, ...call.env },
+      cwd: homedir(),
+      timeoutSec: call.timeoutSec,
+    });
+    const started =
+      statSync(marker, { throwIfNoEntry: false })?.isFile() === true;
+    if (
+      !result.timedOut &&
+      !result.spawnFailed &&
+      !result.bufferExceeded &&
+      started
+    )
+      return ok(result.code);
+    // Keep the request when systemd-run, credential loading, or the wrapper
+    // lookup failed before the tick started, or when the call timed out; omit
+    // raw output.
+    return failed(
+      "unstarted",
+      `systemd did not complete the credential-backed tick: ${new ChildFailure(["systemd-run"], result).message}; the request is left for the timer's next tick`,
+    );
+  } finally {
+    rmSync(marker, { force: true });
+  }
 }

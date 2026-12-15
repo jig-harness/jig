@@ -419,4 +419,36 @@ describe("the tick's listings filled from the query", () => {
       value: [{ id: 3 }],
     });
   });
+
+  it("replaces an existing seeded listing when replace is true while still respecting a later forget", async () => {
+    const { calls, comments } = counting();
+    comments.seed(SLUG.toUpperCase(), 7, [{ id: 2 }], 1000);
+    expect(await comments.read(SLUG, 7)).toEqual({
+      ok: true,
+      value: [{ id: 2 }],
+    });
+    // Without replace, an existing listing stays.
+    comments.seed(SLUG, 7, [{ id: 3 }], 2000);
+    expect(await comments.read(SLUG, 7)).toEqual({
+      ok: true,
+      value: [{ id: 2 }],
+    });
+    // With replace, the fresher listing supersedes both the raw and verified caches.
+    comments.seed(SLUG, 7, [{ id: 4 }], 3000, true);
+    expect(await comments.read(SLUG, 7)).toEqual({
+      ok: true,
+      value: [{ id: 4 }],
+    });
+    expect(comments.startedAt(SLUG, 7)).toBe(3000);
+    expect(calls).toEqual([]);
+    // A write this tick (forget) still refuses an older replacement seed.
+    const beforeWrite = Date.now() - 1000;
+    comments.forget(SLUG, 7);
+    comments.seed(SLUG, 7, [{ id: 5 }], beforeWrite, true);
+    expect(await comments.read(SLUG, 7)).toEqual({
+      ok: true,
+      value: [{ id: 1 }],
+    });
+    expect(calls).toEqual([7]);
+  });
 });

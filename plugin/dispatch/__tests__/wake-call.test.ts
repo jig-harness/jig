@@ -31,6 +31,12 @@ function scenario<T>(
   dropIns: Array<{ path: string; text: string }>,
   mode: "plan" | "doctor" | "wait",
   credential?: string | null | { text: string; mode: number },
+  waitOverrides?: {
+    systemdRun?: string;
+    wrapper?: string | null;
+    reason?: string;
+    requester?: string;
+  },
 ): T {
   const home = mkdtempSync(join(tmpdir(), "wake-call-"));
   try {
@@ -42,8 +48,17 @@ function scenario<T>(
         writeFileSync(join(home, "tracker.cred"), credential.text);
         chmodSync(join(home, "tracker.cred"), credential.mode);
       }
-      writeFileSync(join(home, "systemd-run"), SYSTEMD_RUN, { mode: 0o700 });
-      writeFileSync(join(home, "wrapper"), WRAPPER, { mode: 0o700 });
+      writeFileSync(
+        join(home, "systemd-run"),
+        waitOverrides?.systemdRun ?? SYSTEMD_RUN,
+        { mode: 0o700 },
+      );
+      if (waitOverrides?.wrapper !== null)
+        writeFileSync(
+          join(home, "wrapper"),
+          waitOverrides?.wrapper ?? WRAPPER,
+          { mode: 0o700 },
+        );
     }
     const source = [
       'import { mock } from "bun:test";',
@@ -94,14 +109,17 @@ function scenario<T>(
         : mode === "doctor"
           ? "console.log(JSON.stringify(await wakeDoctorCheck()));"
           : [
-              'const result = await wakeTickHere("/repo", "fixture", "wake");',
+              'const dir = tickWakeDir("/repo");',
+              'writeFileSync(join(process.env.HOME, "wake-dir.txt"), dir);',
+              `const result = await wakeTickHere("/repo", ${JSON.stringify(waitOverrides?.reason ?? "fixture")}, ${JSON.stringify(waitOverrides?.requester ?? "wake")});`,
               "const { pendingRequests } = await import(" +
                 JSON.stringify(
                   resolve(import.meta.dir, "../../shared/wake.ts"),
                 ) +
                 ");",
-              'const dir = tickWakeDir("/repo");',
-              'console.log(JSON.stringify({ result, pending: pendingRequests(dir).length, log: readFileSync(join(dir, "last-run.log"), "utf8") }));',
+              'const turnsPath = join(process.env.HOME, "turns.log");',
+              'const turns = (() => { try { return readFileSync(turnsPath, "utf8").trim().split("\\n"); } catch { return []; } })();',
+              'console.log(JSON.stringify({ result, pending: pendingRequests(dir).length, log: readFileSync(join(dir, "last-run.log"), "utf8"), turns }));',
             ].join("\n"),
     ].join("\n");
     const result = Bun.spawnSync([process.execPath, "-e", source], {
@@ -128,11 +146,14 @@ function scenario<T>(
 const SYSTEMD_RUN = `#!/bin/sh
 set -eu
 started_by=
+wake_pulls=
 while [ "$1" != -- ]; do
   case "$1" in
     --setenv=JIG_STARTED_BY) started_by="$JIG_STARTED_BY" ;;
+    --setenv=JIG_WAKE_PULLS) wake_pulls="$JIG_WAKE_PULLS" ;;
     --property=LoadCredentialEncrypted=tracker:*)
       export CREDENTIALS_DIRECTORY="$HOME/credentials"
+      rm -rf "$CREDENTIALS_DIRECTORY"
       mkdir "$CREDENTIALS_DIRECTORY"
       source=${"$"}{1#--property=LoadCredentialEncrypted=tracker:}
       if [ -f "$source" ]; then
@@ -144,6 +165,11 @@ while [ "$1" != -- ]; do
 done
 shift
 export JIG_STARTED_BY="$started_by"
+if [ -n "$wake_pulls" ]; then
+  export JIG_WAKE_PULLS="$wake_pulls"
+else
+  unset JIG_WAKE_PULLS
+fi
 exec "$@"
 `;
 
@@ -431,3 +457,73 @@ it.skipIf(process.platform === "win32")(
     expect(result.log).toContain("left for the timer's next tick");
   },
 );
+
+it.skipIf(process.platform === "win32")(
+  "retries a retained wake on the next turn through an actual credential-backed waiter after a non-zero tick exit",
+  () => {
+    const retryWrapper = `#!/bin/sh
+set -eu
+[ "$(cat "$CREDENTIALS_DIRECTORY/tracker")" = fixture-only ]
+[ "$JIG_WAKE_PULLS" = "example-org/example-repo#19" ]
+printf '%s %s\\n' "$JIG_STARTED_BY" "$JIG_WAKE_PULLS" >> "$HOME/turns.log"
+dir="$(cat "$HOME/wake-dir.txt")"
+if [ ! -f "$HOME/turn1-done" ]; then
+  : > "$HOME/turn1-done"
+  mkdir -p "$dir/pending"
+  printf 'send: retry drive@example-org/example-repo#19\\nwake:retry' > "$dir/pending/999999999999999-retry"
+  printf '0\\n' > "$dir/started"
+  exit 1
+fi
+exit 0
+`;
+    const out = scenario<{
+      result: { ok: boolean; value?: string };
+      pending: number;
+      turns: string[];
+    }>(
+      { "jig-dispatch.service": UNIT, "jig-dispatch.timer": TIMER },
+      LAUNCHER,
+      [
+        conf(
+          "[Service]\nLoadCredentialEncrypted=tracker:/fixture-home/tracker.cred\nExecStart=\nExecStart=/fixture-home/wrapper dispatch --apply\n",
+        ),
+      ],
+      "wait",
+      "fixture-only",
+      {
+        wrapper: retryWrapper,
+        reason: "send: drive drive@example-org/example-repo#19",
+        requester: "wake:send",
+      },
+    );
+    expect(out.result).toEqual({ ok: true, value: "idle" });
+    expect(out.pending).toBe(0);
+    expect(out.turns).toEqual([
+      "wake:send example-org/example-repo#19",
+      "wake:retry example-org/example-repo#19",
+    ]);
+  },
+);
+
+it.skipIf(process.platform === "win32").each([
+  ["systemd-run fails before starting", { systemdRun: "#!/bin/sh\nexit 1\n" }],
+  ["the wrapper is missing", { wrapper: null }],
+])("keeps the wake pending when %s", (_, waitOverrides) => {
+  const out = scenario<{
+    result: { ok: boolean; value?: string };
+    pending: number;
+  }>(
+    { "jig-dispatch.service": UNIT, "jig-dispatch.timer": TIMER },
+    LAUNCHER,
+    [
+      conf(
+        "[Service]\nLoadCredentialEncrypted=tracker:/fixture-home/tracker.cred\nExecStart=\nExecStart=/fixture-home/wrapper dispatch --apply\n",
+      ),
+    ],
+    "wait",
+    "fixture-only",
+    waitOverrides,
+  );
+  expect(out.result).toEqual({ ok: true, value: "failed" });
+  expect(out.pending).toBe(1);
+});

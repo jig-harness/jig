@@ -125,15 +125,9 @@ async function wokenNodes(
   reads: TickReads,
   slug: string,
   pulls: readonly number[],
-): Promise<
-  Outcome<
-    Array<{ pull: number; node: Record<string, unknown> | null }>,
-    "unreadable"
-  >
-> {
+): Promise<Outcome<Map<number, Record<string, unknown> | null>, "unreadable">> {
   const answers = await readWokenPulls(reads, slug, pulls);
-  const nodes: Array<{ pull: number; node: Record<string, unknown> | null }> =
-    [];
+  const nodes = new Map<number, Record<string, unknown> | null>();
   for (const { pull, answer } of answers) {
     if (!answer.ok) {
       warnUnreadWoken(
@@ -147,9 +141,27 @@ async function wokenNodes(
         `the pull request PR #${pull} named by a wake did not read on the forge: ${answer.failure.reason}`,
       );
     }
-    nodes.push({ pull, node: answer.value.node });
+    nodes.set(pull, answer.value.node);
   }
   return ok(nodes);
+}
+
+/** Read a base forge listing and the fresh single-pull nodes for `pulls` together. */
+async function readBaseAndWoken<T>(
+  readBase: () => Promise<Outcome<T, "unreadable">>,
+  reads: TickReads,
+  slug: string,
+  pulls: readonly number[],
+): Promise<
+  Outcome<
+    { base: T; fresh: Map<number, Record<string, unknown> | null> },
+    "unreadable"
+  >
+> {
+  const base = await readBase();
+  if (!base.ok) return base;
+  const fresh = await wokenNodes(reads, slug, pulls);
+  return fresh.ok ? ok({ base: base.value, fresh: fresh.value }) : fresh;
 }
 
 /**
@@ -165,17 +177,21 @@ async function listWokenPulls(
   pulls: readonly number[],
   read: LabelRead,
 ): Promise<Outcome<ListedPr[], "unreadable">> {
-  const base = await reads.pool.run(() =>
-    heldRead(reads.bound, "the pull requests were listed", () =>
-      openPullRequests(slug, read),
-    ),
+  const both = await readBaseAndWoken(
+    () =>
+      reads.pool.run(() =>
+        heldRead(reads.bound, "the pull requests were listed", () =>
+          openPullRequests(slug, read),
+        ),
+      ),
+    reads,
+    slug,
+    pulls,
   );
-  if (!base.ok) return base;
-  const woken = await wokenNodes(reads, slug, pulls);
-  if (!woken.ok) return woken;
-  const fresh = new Map(woken.value.map(({ pull, node }) => [pull, node]));
-  const open = base.value.filter((listed) => !fresh.has(listed.number));
-  for (const { pull, node } of woken.value) {
+  if (!both.ok) return both;
+  const { base, fresh } = both.value;
+  const open = base.filter((listed) => !fresh.has(listed.number));
+  for (const [pull, node] of fresh) {
     reads.comments.forget(slug, pull);
     if (node === null) continue;
     const parsed = listedOpen([node], read);
@@ -210,18 +226,21 @@ export function withWokenPulls(
   if (pulls.length === 0) return reads;
   let merged: Promise<RepositoryOutcome> | null = null;
   const merge = async (path: string): Promise<RepositoryOutcome> => {
-    const base = await reads.repository(path);
-    if (!base.ok) return base;
-    const woken = await wokenNodes(reads, slug, pulls);
-    if (!woken.ok) return woken;
-    const fresh = new Map(woken.value.map(({ pull, node }) => [pull, node]));
-    const open = base.value.open.filter((node) => {
+    const both = await readBaseAndWoken(
+      () => reads.repository(path),
+      reads,
+      slug,
+      pulls,
+    );
+    if (!both.ok) return both;
+    const { base, fresh } = both.value;
+    const open = base.open.filter((node) => {
       const number = nodeNumber(node);
       return number === null || !fresh.has(number);
     });
-    const comments = new Map(base.value.comments);
-    const overflow = new Set(base.value.overflow);
-    const targetSlug = base.value.target.slug;
+    const comments = new Map(base.comments);
+    const overflow = new Set(base.overflow);
+    const targetSlug = base.target.slug;
     for (const [pull, node] of fresh) {
       reads.comments.forget(slug, pull);
       if (targetSlug !== slug) reads.comments.forget(targetSlug, pull);
@@ -232,7 +251,7 @@ export function withWokenPulls(
       }
     }
     return ok({
-      ...base.value,
+      ...base,
       open,
       comments,
       overflow: [...overflow],

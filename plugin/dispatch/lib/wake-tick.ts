@@ -467,34 +467,140 @@ function retainWakePulls(
   }
 }
 
+type ObservedDrive = {
+  number: number;
+  class: string;
+  readFailed?: true;
+};
+
+type OpenedWakeRepo = {
+  opened: { repo: { path: string; slug: string } };
+  observation: {
+    drives?: readonly ObservedDrive[];
+    forge: {
+      ok: boolean;
+      openReadable: boolean;
+      drives: readonly ObservedDrive[];
+      disputed: ReadonlySet<number>;
+    };
+  };
+};
+
+type ObservedWakeEntry = OpenedWakeRepo | { report: { slug?: string | null } };
+
 /** The observation shape the wake-retention boundary reads after a tick's observe phase. */
 export interface ObservedWakeRepo {
-  readonly observed: ReadonlyMap<
-    string,
-    | {
-        opened: { repo: { path: string; slug: string } };
-        observation: {
-          forge: {
-            ok: boolean;
-            openReadable: boolean;
-            drives: readonly {
-              number: number;
-              class: string;
-              readFailed?: true;
-            }[];
-            disputed: ReadonlySet<number>;
-          };
-        };
-      }
-    | { report: { slug?: string | null } }
-  >;
+  readonly observed: ReadonlyMap<string, ObservedWakeEntry>;
   readonly busy: ReadonlyMap<string, string>;
 }
 
+/** The act-phase outcome `retainUnobservedWakePulls` reads after a tick's act phase. */
+export interface ActedWakeOutcome {
+  /** The act phase threw before closing. */
+  actFailed?: boolean;
+  /** The receipt written by `actAndClose`, used to check tick/repo/stage defects and withheld apply. */
+  receipt?: {
+    completed: boolean;
+    defect?: unknown;
+    applyWithheld?: string;
+    repos: readonly {
+      path: string;
+      defect?: unknown;
+      stageDefects?: readonly { stage?: string }[];
+    }[];
+  };
+  /** Pull requests (`owner/name#number`, lowercase repo) whose act-phase fresh read failed. */
+  actReadFailed?: ReadonlySet<string> | undefined;
+}
+
+function driveReadFailed(
+  drives: readonly ObservedDrive[] | undefined,
+  pull: number,
+): boolean {
+  const drive = drives?.find((d) => d.number === pull);
+  return (
+    drive !== undefined &&
+    drive.class === "unplaced" &&
+    drive.readFailed === true
+  );
+}
+
+function repoActFailed(
+  report: NonNullable<ActedWakeOutcome["receipt"]>["repos"][number] | undefined,
+): boolean {
+  return (
+    report?.defect !== undefined ||
+    (report?.stageDefects !== undefined && report.stageDefects.length > 0)
+  );
+}
+
+function wakePullUnread(
+  one: WakePull,
+  entry: OpenedWakeRepo,
+  actReadFailed: ReadonlySet<string> | undefined,
+): boolean {
+  const { forge, drives } = entry.observation;
+  return (
+    forge.disputed.has(one.pull) ||
+    driveReadFailed(forge.drives, one.pull) ||
+    driveReadFailed(drives, one.pull) ||
+    actReadFailed?.has(`${one.repository}#${one.pull}`) === true
+  );
+}
+
+function retainOpenedWakePulls(
+  entry: OpenedWakeRepo,
+  pulls: readonly WakePull[],
+  failedAct: boolean,
+  actReadFailed: ReadonlySet<string> | undefined,
+): void {
+  const { repo } = entry.opened;
+  const { forge } = entry.observation;
+  const name = repo.slug.toLowerCase();
+  const repoPulls = pulls.filter((one) => one.repository === name);
+  if (repoPulls.length === 0) return;
+  if (failedAct || !forge.openReadable || !forge.ok) {
+    retainWakePulls(repo, repoPulls);
+    return;
+  }
+  const unread = repoPulls.filter((one) =>
+    wakePullUnread(one, entry, actReadFailed),
+  );
+  if (unread.length > 0) retainWakePulls(repo, unread);
+}
+
+function retainUnopenedWakePulls(
+  path: string,
+  entry: ObservedWakeEntry | undefined,
+  pulls: readonly WakePull[],
+  singlePath: boolean,
+): void {
+  const reportSlug =
+    entry !== undefined && "report" in entry ? entry.report.slug : undefined;
+  const slug =
+    reportSlug ?? repoOfName(process.env.GH_REPO) ?? originRepo(path);
+  if (slug !== null) retainWakePulls({ path, slug }, pulls);
+  else if (singlePath)
+    for (const one of pulls)
+      retainWakePulls({ path, slug: one.repository }, [one]);
+}
+
+function tickActFailed(acted: ActedWakeOutcome | undefined): boolean {
+  if (acted === undefined) return false;
+  if (acted.actFailed === true) return true;
+  const { receipt } = acted;
+  if (receipt === undefined) return false;
+  return (
+    !receipt.completed ||
+    receipt.defect !== undefined ||
+    receipt.applyWithheld !== undefined
+  );
+}
+
 /**
- * Keep every wake pull in `pulls` whose repository did not open or whose
- * required forge observation (open listing, pull comments, park answers, or
- * scope) failed this tick, so the waiter running this non-busy tick tries it
+ * Keep every wake pull in `pulls` whose repository did not open, whose
+ * required forge observation failed, or whose act phase or launch-time fresh
+ * read failed this tick, so the waiter running this non-busy tick tries it
  * again as a woken tick instead of consuming the pull-specific wake.
  *
  * Called only on non-busy tick exits (`shared/wake.ts` already keeps the
@@ -504,46 +610,31 @@ export function retainUnobservedWakePulls(
   paths: readonly string[],
   observe: ObservedWakeRepo | null,
   pulls: readonly WakePull[],
+  acted?: ActedWakeOutcome,
 ): void {
   if (pulls.length === 0) return;
   const uniquePaths = [...new Set(paths)];
+  const wholeActFailed = tickActFailed(acted);
+  const reports = new Map(
+    (acted?.receipt?.repos ?? []).map((report) => [report.path, report]),
+  );
   for (const path of uniquePaths) {
     const entry = observe?.observed.get(path);
-    if (
+    const opened =
       observe !== null &&
       !observe.busy.has(path) &&
       entry !== undefined &&
       "opened" in entry
-    ) {
-      const { repo } = entry.opened;
-      const { forge } = entry.observation;
-      const name = repo.slug.toLowerCase();
-      const repoPulls = pulls.filter((one) => one.repository === name);
-      if (repoPulls.length === 0) continue;
-      if (!forge.openReadable || !forge.ok) {
-        retainWakePulls(repo, repoPulls);
-        continue;
-      }
-      const unread = repoPulls.filter((one) => {
-        if (forge.disputed.has(one.pull)) return true;
-        const drive = forge.drives.find((d) => d.number === one.pull);
-        return (
-          drive !== undefined &&
-          drive.class === "unplaced" &&
-          drive.readFailed === true
-        );
-      });
-      if (unread.length > 0) retainWakePulls(repo, unread);
-      continue;
-    }
-    const reportSlug =
-      entry !== undefined && "report" in entry ? entry.report.slug : undefined;
-    const slug =
-      reportSlug ?? repoOfName(process.env.GH_REPO) ?? originRepo(path);
-    if (slug !== null) retainWakePulls({ path, slug }, pulls);
-    else if (uniquePaths.length === 1)
-      for (const one of pulls)
-        retainWakePulls({ path, slug: one.repository }, [one]);
+        ? entry
+        : null;
+    if (opened !== null)
+      retainOpenedWakePulls(
+        opened,
+        pulls,
+        wholeActFailed || repoActFailed(reports.get(path)),
+        acted?.actReadFailed,
+      );
+    else retainUnopenedWakePulls(path, entry, pulls, uniquePaths.length === 1);
   }
 }
 
@@ -619,10 +710,13 @@ async function waiterMain(
         requestReasons(dir, taken),
       );
       if (credentials)
-        return runSystemdWake(
-          { argv, env, timeoutSec, credentials },
-          LOCK_HELD_EXIT,
-        );
+        return runSystemdWake({
+          argv,
+          env,
+          timeoutSec,
+          credentials,
+          markerDir: dir,
+        });
       const result = await run(argv, { env, cwd: homedir(), timeoutSec });
       if (result.spawnFailed)
         return failed(
