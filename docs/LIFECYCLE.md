@@ -30,9 +30,14 @@ at each stage, is
 | draft and drive | `/jig:do-item` opens the pull request, `/jig:drive-pr` drives it | a draft pull request with its review loop armed | [CONTRIBUTING.md](../CONTRIBUTING.md#pull-request-lifecycle) |
 | review rounds | `/jig:resolve-review-comments` and `/jig:resolve-conflicts`, run by the drive; `/jig:fix-ci` when a person repairs a red run by hand | every thread resolved with a declared outcome, and green required checks | [drive-pr](../plugin/skills/drive-pr/README.md) |
 | merge | a person, or the dispatcher for a [delegated merge at a certified head](adr/ADR-0030-delegate-merges-at-the-certified-head.md) | the merged commit | [M7](../modules/M7-pr-lifecycle-review/README.md) |
-| post-merge | `/jig:followup`, by hand or started by the dispatcher, which claims the merge with a marker comment first, so one run settles it; Jig adds its website, status-page, glossary-and-audit and consumer-repository arms as repository arms, declared in `.config/jig.yaml` | a settled tracker item and epic, filed deferred findings and out-of-tree steps, the release tag, settled scaffolding and live verification, Jig's own arms settled, and the next step; routine local leftovers wait for periodic cleanup | [followup](../plugin/skills/followup/README.md), [Jig's arms](../.config/jig.yaml) |
+| post-merge | `/jig:followup`, by hand or started by the dispatcher, which claims the merge with a marker comment first, so one run settles it; Jig adds its website, status-page, glossary-and-audit and consumer-repository arms as repository arms, declared in `.config/jig.yaml` | a settled tracker item and epic, filed deferred findings and out-of-tree steps, the release tag, settled scaffolding, live verification and the delivery goal handed once to its later outcome check, Jig's own arms settled, and the next step; routine local leftovers wait for periodic cleanup | [followup](../plugin/skills/followup/README.md), [Jig's arms](../.config/jig.yaml) |
 | ops drain | `/jig:followup`, whose out-of-tree arm files each step a person takes with its owner, and whose Jig arms file what the website, the status pages and the consumer repositories owe; Jig keeps no separate ledger of out-of-tree work | every out-of-tree action the merge owed, done or filed with its owner | [followup](../plugin/skills/followup/README.md) |
 | epic close | `/jig:do-item` on the epic, once its sub-issues are settled | an epic closed on an accepted verdict, its tails handed off | [M9](../modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict) |
+
+The post-merge stage hands a measurable delivery goal to its later outcome
+check, recorded once in the Procedures outcome record; normal delivery
+closure does not wait for that measurement, which may take weeks
+([the outcome check study](../design/outcome-check-study.md)).
 
 Skills outside the loop: they serve any stage, or keep the scaffolding true
 between loops.

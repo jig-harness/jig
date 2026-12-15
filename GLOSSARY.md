@@ -3756,6 +3756,28 @@ make, use the entry's term instead.
   except for a notification about the stop of a session it started, which
   its row for that session already covers. One dashboard filters
   it; it is never rendered into a report file.
+- <a id="delivery-goal"></a>**Delivery goal** — a measurable
+  product-effect claim a change makes, captured at shaping before the
+  intervention: its intended effect, scope, baseline (value, unit and
+  window), expected direction, tolerance for regressions, comparison
+  window, owner, due date and conditions for reconsidering the decision;
+  a change with no measurable product effect states why no
+  [outcome check](#outcome-check) is owed. Its post-merge handoff links
+  the intervention once to a Procedures outcome record, and the later
+  check records improved, regressed or inconclusive there
+  ([the outcome check study](design/outcome-check-study.md)).
+- <a id="outcome-check"></a>**Outcome check** — the later measurement of
+  a [delivery goal](#delivery-goal) against its baseline over a comparison
+  window comparable through overlap-aware admission: merged-pull-request
+  conflict share, validation waits and the same completed-work
+  denominator. It is pending before its due date, overdue after it
+  without a live observation, improved, regressed or inconclusive; a
+  historical replay never settles a live obligation and a repeat
+  observation reopens a finding without triggering its own fix. It is
+  recorded once in a procedure's outcome record, kept separate from
+  normal delivery closure and from live verification, which says what the
+  deployed environment did at the merge; it is not a delivery metric
+  ([M11](modules/M11-process-observability/README.md)).
 - **Failure ledger** — the *dispatcher*'s count of what failed in a row,
   a table of its state database: one row per action it retries on its own
   (a label write, a notification's delivery, a nudge, a claim end), per
