@@ -2,10 +2,10 @@
 title: "ADR-0016: An optional hub serves hosts that keep authority"
 type: adr
 status: amended
-description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) with a Cloudflare adapter planned after the claims and owner-leases wave, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; its first wave is built after the week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
+description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) with a Cloudflare adapter planned after the claims and owner-leases wave, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; its first wave is built after the week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; optional hub-native human sign-in behind a portable HumanAuthPort (GitHub OAuth first, OIDC second) coexists with private-network fronts and enables IdP-verified host self-enrollment, contributor-only dispatcher mode and host-owner-scoped /feed visibility; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
-version: "1.9"
-last_updated: 2026-12-14
+version: "1.10"
+last_updated: 2026-12-15
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -100,14 +100,15 @@ units off the webhook listener's event loop.
 ### A portable core with adapters
 
 - The hub's logic is a [portable core](../../GLOSSARY.md) that reaches
-  storage, request serving, scheduling, outbound calls and observability
-  only through small [ports](../../GLOSSARY.md). The core runs no
-  subprocess (no `gh`: its forge and tracker calls are `fetch` requests
-  through the shared outbound library,
+  storage, request serving, scheduling, outbound calls, human authentication
+  and observability only through small [ports](../../GLOSSARY.md). The core
+  runs no subprocess (no `gh`: its forge, tracker and identity-provider calls
+  are `fetch` requests through the shared outbound library,
   [ADR-0021](ADR-0021-outbound-calls-are-governed.md)), imports no Bun- or
   Node-only module and touches no local file. A gate reads the core's
   imports, and those of every shared module it imports, and fails on any
-  of these.
+  of these
+  ([2026-12-15](#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)).
 - [Adapters](../../GLOSSARY.md#port-and-adapter) run the core. The first is the process
   adapter: `jig hub serve`, a Bun process with SQLite, also shipped as a
   container image. The second is a Cloudflare adapter: Workers, with one
@@ -184,12 +185,15 @@ units off the webhook listener's event loop.
   and keeps the direct reads named in the amendments of
   [2026-12-07](#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16) and
   [2026-12-08](#2026-12-08--routes-of-the-reads-outside-the-world-view-v17).
-- Only `/webhooks/` is public. On the process adapter a
-  [tunnel](../../GLOSSARY.md) the hub's machine opens outward (Cloudflare
-  Tunnel or Tailscale Funnel, for two) publishes that path and nothing
-  else; the host protocol, the dashboard and the source feed stay on a
-  private network or behind an identity-checking front, and are never
-  published through the tunnel.
+- Only `/webhooks/` is published through the webhook tunnel. On the process
+  adapter a [tunnel](../../GLOSSARY.md) the hub's machine opens outward
+  (Cloudflare Tunnel or Tailscale Funnel, for two) publishes that path and
+  nothing else; the host protocol stays on a private network or dedicated
+  reverse proxy, and the dashboard, `/feed` and optional hub-native human
+  sign-in (`/auth/`) stay on their own listener behind either a
+  [private-network front](../../GLOSSARY.md) or a TLS-terminating reverse
+  proxy, never published through the webhook tunnel
+  ([2026-12-15](#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)).
 - The hub's acceptance is its spend: over 7 days, per repository per day,
   its GitHub spend (REST requests and GraphQL points apart) is at most 1.2
   times what one host spends reading those repositories alone, expected
@@ -413,7 +417,13 @@ the sweep and the alarms, and Effect stays declined.
   forge claim's writes are not worth keeping, or rarely enough that the
   hub could be the only fence.
 - A team outgrows one hub, partitioned per repository and per host.
-- A team needs to sign in to the hub without a private-network front.
+- A team requires SAML 2.0 single sign-on, SCIM directory provisioning, or
+  hub-brokered human writes on the forge beyond
+  [ADR-0022](ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md)
+  (hub-native OAuth and OIDC sign-in was reopened in
+  [v1.10](#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)
+  and designed in
+  [design/hub-enterprise-auth.md](../../design/hub-enterprise-auth.md)).
 - The job helper grows toward a concurrency library of its own, which
   reopens Effect.
 
@@ -433,6 +443,134 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-15 · Hub-native human sign-in, self-enrollment, contributor mode and host-owner feed scope (v1.10)
+
+Reopens `§ When to reopen` (*"A team needs to sign in to the hub without a
+private-network front"*) and touches the Decision's portable core, listener
+isolation, enrollment, owner duties and source-feed visibility rules. Multi-contributor
+teams operating 20 to 50 engineer workstations alongside headless repository
+owner hosts need browser sign-in without requiring a shared private-network
+front, self-service host enrollment without bottlenecking on an administrator
+running `jig hub approve`, contributor dispatchers that never thrash repository
+owner leases, and per-contributor `/feed` visibility that exposes each
+engineer's own enrolled host without leaking teammates' private hosts. The full
+design is
+[design/hub-enterprise-auth.md](../../design/hub-enterprise-auth.md) (plan item
+63):
+
+- **Private-network fronts and hub-native sign-in coexist.** A team using a
+  [private-network front](../../GLOSSARY.md) (`Tailscale Serve`, Cloudflare
+  Access, or a trusted reverse proxy) keeps working unchanged with zero
+  external identity provider required. Hub-native human sign-in is an opt-in
+  mode (`front`, `hub`, or `both`) running on a dedicated `"auth"` listener
+  separate from the front-authenticated `"feed"` socket; both feed the same
+  normalized viewer principal and repository grant model. On the `"auth"`
+  listener, client-supplied front identity headers (`Tailscale-User-Login`,
+  `X-Jig-Viewer`, `Tailscale-App-Capabilities`) are ignored and identity comes
+  exclusively from a verified `__Host-jig_session` cookie. Viewer keys are
+  immutable (`github:<numeric-id>` or `oidc:<sha256(iss + "\0" + sub)>`),
+  never mutable handles.
+- **Hosts keep authority and their own credentials.** This amendment preserves
+  the core boundary intact: the hub still mints no forge or tracker tokens for
+  hosts, stores no OAuth access tokens after sign-in, keeps browser sessions
+  outside enrollment backups, and makes no write on the forge or tracker on a
+  person's behalf beyond the [chat bridge](../../GLOSSARY.md)'s one named
+  exception
+  ([ADR-0022](ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md)).
+  Merging, answering parked decisions, and `jig send` stay with the person's
+  own machine or browser
+  ([ADR-0019](ADR-0019-the-dashboard-page-answers-as-the-person.md),
+  [ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md)).
+- **Portable `HumanAuthPort` in `plugin/hub/core/`.** Human sign-in sits
+  behind a small port (`HumanAuthPort` in `plugin/hub/core/human-auth.ts`,
+  wired into `HubPorts` alongside `ServingPort` and `OutboundPort` extensions
+  for cookies and allowlisted HTTPS IdP requests) with zero `bun:` or `node:`
+  imports and zero runtime globals, held to
+  [`scripts/check-portability.ts`](../../scripts/check-portability.ts) and
+  single-partition Drizzle SQLite discipline so it runs identically on the
+  process adapter and the planned Cloudflare adapter. Every provider outbound
+  call runs through `OutboundPort`
+  ([ADR-0021](ADR-0021-outbound-calls-are-governed.md)) and Web Crypto.
+  - **GitHub OAuth comes first**, serving zero-[IdP](../../GLOSSARY.md#idp)
+    teams: the OAuth token authenticates the immutable GitHub user ID and is
+    discarded immediately, while the hub's existing read-only GitHub App
+    (`Metadata: read`) verifies live repository collaborator permissions
+    against that numeric ID with zero new App permissions.
+  - **[OIDC](../../GLOSSARY.md#oidc) (OpenID Connect) comes second**, serving
+    enterprise identity providers (such as Okta, Microsoft Entra ID and Google
+    Workspace) with portable HTTPS-only discovery, [JWKS](../../GLOSSARY.md#jwks)
+    signature verification, fail-closed claims mapping and forge
+    write-permission verification via a required mapped login claim for
+    self-enrollment (the claim is mandatory whenever self-enrollment is
+    enabled).
+- **[Host self-enrollment](../../GLOSSARY.md#host-self-enrollment) verified by
+  the IdP.** When explicitly enabled by hub settings, a contributor starts
+  `jig hub join` with the independently obtained `--fingerprint` (verified
+  against the pinned hub identity), signs in through `HumanAuthPort`, types the
+  8-character join code, and confirms the displayed host ephemeral public-key
+  fingerprint, pinned hub fingerprint and requested scope. The hub runs a fresh
+  live write-permission check on each requested repository at both approval
+  and redemption, enforces per-viewer and hub host caps atomically at
+  approval and redemption, binds the self-enrolled host ID to `owner_viewer`
+  (refusing conflicting manual or peer hosts with `409 host-conflict`), issues
+  the single-use signed join grant scoped to the verified `HostScope`, records
+  `owner_viewer` and `owner_eligible = 0`, and audits the act in
+  `hub_enrollment_audit`. Pinned hub identity, 90-day credential rotation,
+  `POST /v1/leave` (with a retryable local revocation intent until
+  confirmed) and `jig hub revoke` remain intact.
+- **[Contributor-only dispatcher](../../GLOSSARY.md#contributor-only-dispatcher)
+  mode (`owner: false`, `serve[]`-only).** Contributor workstations enroll as
+  `owner_eligible: false` by default and run with `owner: false` (or top-level
+  `mode: contributor`), serving only the people listed in their local `serve[]`
+  and never acquiring, renewing, or deadlocking repository
+  [owner leases](../../GLOSSARY.md#owner-lease) (excluded from `release-owner
+  --to` and `release-owner --undo` acknowledgements); pickup, rearm, and
+  follow-up candidates are filtered to `serve[]` identities rather than added
+  to factory and pool lanes. Before self-enrollment is enabled, `hello`,
+  `/v1/renew`, `readOwnerRecipient`, and `sealOwnerUndo` refuse
+  `owner_eligible = 0` hosts. Headless owner hosts hold
+  `owner_eligible: true` and run single-writer repository owner duties
+  (notices, labels, board writes, steward, reflection findings, `epic-accept`,
+  and Reactive Remediation in
+  [design/reactive-remediation.md](../../design/reactive-remediation.md)).
+- **[Host-owner-scoped visibility](../../GLOSSARY.md#host-owner-scoped-visibility)
+  on `/feed`.** `hub_viewer_grants` extends beyond repository-only `public`
+  facts and global `fleet: true` with a tri-state `fleetScope` (`none`,
+  `owned`, `all`), a `source` column (`settings`, `github-oauth`, `oidc`), and
+  persisted [grant revisions](../../GLOSSARY.md#grant-revision) carried in
+  stateless feed cursors for [scope invalidation](../../GLOSSARY.md#scope-invalidation).
+  An authenticated contributor receives `fleet` and `machine` facts (capacity,
+  accounts, walls, tick receipts and workspace paths) for their own enrolled
+  hosts beside shared repository `public` work, with field-level scrubbing
+  across every `/feed` operation (`hello`, `snapshot`, `changes`, `log.rows`,
+  `receipt.get`, `thread.get`, `projections`, and `health.feeds`) so no peer's
+  private host leaks — fitting the Relay dashboard's Work and Health views
+  directly.
+- **Listener isolation and operational bounds.** `/webhooks/` remains isolated
+  on its own listener and public webhook tunnel; the `"auth"` listener stays
+  separate from both `/webhooks/` and the front-authenticated `"feed"` socket,
+  and `/v1/` never accepts human session cookies. Compromised-laptop blast
+  radius stays bounded by `HostScope`, collision-proof host IDs,
+  `owner_eligible: false`, per-host read-through quotas, instant host and
+  session revocation, and zero hub-minted forge tokens. Simultaneous
+  multi-laptop connectivity loss is throttled with full-jitter exponential hub
+  reconnect backoff, signed `error.retryMs` load shedding, and tiered fallback
+  budgets (`budget-counts-v2`) that protect owner hosts on shared quotas.
+- **Standing decisions preserved (`ADR-0013` and `ADR-0028`).**
+  [ADR-0013](ADR-0013-records-not-a-daemon.md#when-to-reopen) explicitly names
+  *"a second person acts through a host's dashboard, or needs a scope Jig
+  itself keeps rather than one a private-network front's grant carries"* as a
+  reopening condition answered by *"a small control-plane service with a
+  database, which the hosts write to and a person reads"* decided in ADR-0016.
+  Accordingly, ADR-0013 stays unchanged: host-local dashboards still keep no
+  human accounts or sessions, hub-managed viewer sessions and grants live in
+  the hub's directory partition, and every new hub SQLite table registers in
+  `plugin/shared/records/registry-hub.ts` under ADR-0013's records-registry
+  gate. [ADR-0028](ADR-0028-a-person-profile-stays-on-the-host.md) also stays
+  intact: no `$JIG_HOME/person.yaml`, routine, time zone, quiet hours or
+  `priorities.local.yaml` is synced to the hub; the hub holds only viewer
+  authorization and host-ownership metadata.
 
 ### 2026-12-14 · Reorder claims and owner leases ahead of the Cloudflare adapter (v1.9)
 

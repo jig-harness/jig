@@ -866,11 +866,17 @@ function trackerKeptNote(
   return `Its item cards and the needs about items are as of the ${stamp(read, hostDay(nowMs, timeZone), timeZone)} reading, ${ago(read, nowMs)} ago (${kept.reason}).`;
 }
 
-/** A repository's line in the fold: its stages, then what was refused, failed or noted, what its kept tracker part is from, and what its delegated merge policy in shadow mode would have done. */
+/** A repository's line in the fold: its stages, then what was refused, failed or noted, what its kept tracker part is from, and its delegated merge policy's recorded decisions. */
 export function repoRow(
   r: LineRepo,
   clockNow: Clock,
-): { slug: string; note: string; kept: string | null; shadow: string[] } {
+): {
+  slug: string;
+  note: string;
+  kept: string | null;
+  shadow: string[];
+  mergeRefusals: string[];
+} {
   const details = [
     ...(r.refused === null ? [] : [r.refused]),
     ...r.failedReads.map((f) =>
@@ -882,6 +888,17 @@ export function repoRow(
     slug: r.slug ?? retainedSlug(r) ?? r.path,
     note: [r.stages.join(", "), ...details].filter((x) => x !== "").join(". "),
     kept: trackerKeptNote(r, clockNow),
-    shadow: (r.shadowMerges ?? []).map((v) => v.detail),
+    shadow: (r.shadowMerges ?? []).map(
+      (v) => `${v.detail}${tickStarted(r, clockNow)}`,
+    ),
+    mergeRefusals: (r.mergeRefusals ?? []).map(
+      (v) => `${v.detail}${tickStarted(r, clockNow)}`,
+    ),
   };
+}
+
+/** When the tick that recorded a merge decision started; this is not its later evaluation time. */
+function tickStarted(r: LineRepo, { nowMs }: Clock): string {
+  const at = r.readAt === undefined ? Number.NaN : parseMs(r.readAt);
+  return Number.isFinite(at) ? ` (tick started ${ago(at, nowMs)} ago)` : "";
 }

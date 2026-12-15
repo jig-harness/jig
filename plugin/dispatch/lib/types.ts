@@ -673,6 +673,8 @@ export interface RecordRead {
   facets?: FacetRecord;
   /** A verdict of a delegated merge policy in shadow mode: what it would have done, nothing it did. */
   shadow?: true;
+  /** A real delegated-merge policy refusal whose evidence did read. */
+  mergeRefusal?: true;
   /** A delegated merge stage's record about one pull request: its number. */
   pr?: number;
 }

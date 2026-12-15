@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { admission, settle } from "../../../shared/worker-delegation.ts";
+import { expectCapacityExhaustedRefusal } from "../../../shared/__tests__/refusal-procedure.ts";
 
 const SKILL_DIR = resolve(import.meta.dir, "..");
 const read = (relative: string): string =>
@@ -58,6 +59,10 @@ describe("the scout worker procedure", () => {
       settle(1, JSON.stringify({ tree_clean: false, briefs: [] })).outcome,
     ]);
     expect(new Set(table)).toEqual(returned);
+  });
+
+  test("forbids looping on a capacity-exhausted refusal and requires immediate native fallback", () => {
+    expectCapacityExhaustedRefusal(PROCEDURE);
   });
 
   test("a scout role the host admits takes the scouts whatever model they resolved", () => {
