@@ -850,7 +850,9 @@ Claude Code's `bypassPermissions` still honours explicit ask rules, tools that
 need a person and the checks before removing critical paths; Codex's flag runs
 with no sandbox and no approvals at all. The drive's command hook refuses
 direct pushes and merge commands when the harness runs it, and on POSIX
-hosts per-pass `PATH` shims enforce the same Git and forge rules for
+hosts a
+[pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
+on `PATH` enforces the same Git and forge rules for
 OpenCode, custom pass commands, Codex passes without hook trust, and script
 files run inside a pass. Guarded pushes
 target the pull request's branch. The hook
