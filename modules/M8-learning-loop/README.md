@@ -61,6 +61,20 @@ missed. Then:
    blocking (feeds [M7](../M7-pr-lifecycle-review/)'s precision bar), kept
    advisory, or killed.
 
+## Count the work a review creates
+
+When comparing [review lenses](../../GLOSSARY.md#review-lens), include the
+work of checking their claims. A cheap lens may repeatedly send authors on
+long investigations. A costly one may catch a rare, serious defect that
+every other reviewer missed. Compare both on the same changes, with an
+independent judgment of which claims held up.
+
+Use [M11's measurement guidance](../M11-process-observability/#measure-the-work-behind-a-review-finding)
+to weigh that effort alongside unique catches, severity and missed blockers.
+If a class of false alarms is expensive, try requiring the reviewer to check
+the missing fact before suggesting a fix. Replay the same cases to see which
+valid warnings that would lose before changing the review.
+
 ## The two companion cycles
 
 - **Session reflection** — a `/reflect`-style step accumulates end-of-session
