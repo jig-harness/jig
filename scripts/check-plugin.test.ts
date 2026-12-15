@@ -1,4 +1,4 @@
-import { unshimmedGit } from "../lib/test-helpers/unshimmed-git.ts";
+import { requireUnshimmedGit } from "../lib/test-helpers/unshimmed-git.ts";
 import { expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -205,7 +205,7 @@ function runGate(
         `#!/bin/sh\necho "stub validator: $*"\nexit ${stubExit}\n`,
         { mode: 0o755 },
       );
-    const git = unshimmedGit() ?? "git";
+    const git = requireUnshimmedGit();
     const result = spawnSync(
       process.execPath,
       [join(root, "scripts/check-plugin.ts"), root],

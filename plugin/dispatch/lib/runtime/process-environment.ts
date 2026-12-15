@@ -117,12 +117,24 @@ export function isBlockedVariable(name: string): boolean {
 function isTasksMax(value: unknown): value is number | "infinity" {
   return (
     value === "infinity" ||
-    (typeof value === "number" && Number.isInteger(value) && value > 0)
+    (typeof value === "number" && Number.isSafeInteger(value) && value > 0)
   );
 }
 
+const MEMORY_UNITS: Record<string, bigint> = {
+  "": 1n,
+  K: 1024n,
+  M: 1024n ** 2n,
+  G: 1024n ** 3n,
+  T: 1024n ** 4n,
+};
+
+/** A size systemd accepts: a share of 1% to 100%, or a byte count within 64 bits. */
 function isMemoryMax(value: unknown): value is string {
-  return typeof value === "string" && MEMORY_SIZE.test(value);
+  if (typeof value !== "string" || !MEMORY_SIZE.test(value)) return false;
+  const amount = BigInt(value.replace(/[KMGT%]$/, ""));
+  if (value.endsWith("%")) return amount >= 1n && amount <= 100n;
+  return amount * (MEMORY_UNITS[value.slice(-1)] ?? 1n) < 2n ** 64n;
 }
 
 /** A search path of absolute directories on one line. */

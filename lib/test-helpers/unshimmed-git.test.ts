@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -9,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { unshimmedGit } from "./unshimmed-git.ts";
+import { requireUnshimmedGit, unshimmedGit } from "./unshimmed-git.ts";
 import { skipsOnWindows } from "./windows-skip.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -20,9 +21,21 @@ const ALLOWED = new Set([
   // Native Windows only, where no shim scripts are installed.
   "tools/plugin/git-bash.test.ts",
   "plugin/skills/drive-pr/__tests__/round-plan-cli.test.ts",
+  // Names the command as data its guard classifies.
+  "plugin/hooks/__tests__/drive-pass-guard.test.ts",
 ]);
 
-const DIRECT_LOOKUP = /Bun\.which\("git"|"-c", "command -v git"/;
+/** A live lookup of git: `Bun.which` in any quoting, destructured `which`, or the shell's `command -v git`. */
+export const DIRECT_LOOKUP =
+  /(?:Bun\.which|\bwhich)\s*\(\s*["'`]git["'`]|command -v git/;
+
+/** The lookup outside comments, so a comment spelling it does not count. */
+export function liveLookups(source: string): boolean {
+  const code = source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
+  return DIRECT_LOOKUP.test(code);
+}
 
 const roots: string[] = [];
 afterEach(() => {
@@ -41,6 +54,8 @@ describe("unshimmedGit", () => {
         mkdirSync(dir);
         writeFileSync(join(dir, "git"), "#!/bin/sh\n");
         chmodSync(join(dir, "git"), 0o755);
+        for (const file of ["config.json", "bunfig.toml"])
+          writeFileSync(join(dir, file), "");
         return dir;
       }) as [string, string];
       expect(unshimmedGit([shim, real].join(delimiter))).toBe(
@@ -49,15 +64,55 @@ describe("unshimmedGit", () => {
     },
   );
 
-  it("is how every test file finds git", () => {
-    const offenders: string[] = [];
-    for (const pattern of ["**/*.test.ts", "**/__tests__/**/*.ts"])
-      for (const file of new Bun.Glob(pattern).scanSync({ cwd: ROOT })) {
-        const path = file.replaceAll("\\", "/");
-        if (path.includes("node_modules/") || ALLOWED.has(path)) continue;
-        if (DIRECT_LOOKUP.test(readFileSync(join(ROOT, path), "utf8")))
-          offenders.push(path);
+  it("skips only directories the installer made, whatever their spelling", () => {
+    const root = mkdtempSync(join(tmpdir(), "unshimmed-git-"));
+    roots.push(root);
+    const make = (name: string, files: string[]) => {
+      const dir = join(root, name);
+      mkdirSync(dir);
+      for (const file of files) {
+        writeFileSync(join(dir, file), "#!/bin/sh\n");
+        chmodSync(join(dir, file), 0o755);
       }
-    expect([...new Set(offenders)].sort()).toEqual([]);
+      return dir;
+    };
+    const shim = make("jig-pass-guard-a", [
+      "git",
+      "config.json",
+      "bunfig.toml",
+    ]);
+    const plain = make("jig-pass-guard-plain", ["git"]);
+    expect(unshimmedGit(`${shim}/.${delimiter}${plain}`)).toBe(
+      join(plain, "git"),
+    );
+    expect(() => requireUnshimmedGit(shim)).toThrow();
+  });
+
+  it("detects live lookups and ignores comments", () => {
+    for (const live of [
+      'Bun.which("git")',
+      "Bun.which('git', { PATH })",
+      'const { which } = Bun;\nwhich(\n  "git",\n)',
+      '"-c", "command -v git"',
+    ])
+      expect(liveLookups(live)).toBe(true);
+    expect(liveLookups('// Bun.which("git") is not allowed')).toBe(false);
+    expect(liveLookups("unshimmedGit()")).toBe(false);
+  });
+
+  it("is how every tracked test file finds git", () => {
+    const listed = Bun.spawnSync(
+      ["git", "ls-files", "--", "*.test.ts", "*/__tests__/*.ts"],
+      { cwd: ROOT },
+    );
+    expect(listed.exitCode).toBe(0);
+    const offenders: string[] = [];
+    for (const path of listed.stdout.toString().split("\n")) {
+      if (path === "" || ALLOWED.has(path) || !existsSync(join(ROOT, path)))
+        continue;
+      if (liveLookups(readFileSync(join(ROOT, path), "utf8")))
+        offenders.push(path);
+    }
+    expect(offenders.sort()).toEqual([]);
   });
 });

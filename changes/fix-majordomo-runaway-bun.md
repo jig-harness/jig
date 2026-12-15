@@ -2,7 +2,7 @@
 release: minor
 ---
 
-A runaway in a dispatched pass can no longer take the whole host down.
+Drive-pass shims limit forwarding cycles, and systemd sessions gain configurable resource limits.
 
 ### Added
 

@@ -1,4 +1,4 @@
-import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
+import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
@@ -404,7 +404,7 @@ describe.skipIf(
     const root = scratch("pass-shim-remote-probe-");
     const driven = initRepo(root, "driven");
     const scratchRepo = initRepo(root, "scratch");
-    const realGit = unshimmedGit() ?? "git";
+    const realGit = requireUnshimmedGit();
     const binDir = scratch("pass-shim-failing-remote-");
     writeExecutable(
       join(binDir, "git"),

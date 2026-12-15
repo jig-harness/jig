@@ -229,7 +229,8 @@ function findRealBinary(
   for (const rawEntry of pathValue.split(delimiter)) {
     const dir = rawEntry === "" ? "." : rawEntry;
     if (skipDir !== null && sameDir(dir, skipDir)) continue;
-    const candidate = join(dir, tool);
+    // Absolute, so the spawn never searches PATH again for a bare name.
+    const candidate = resolve(dir, tool);
     if (isExecutableFile(candidate)) return candidate;
   }
   return null;
@@ -418,14 +419,20 @@ function posixShimScript(
     "fi",
     `shim_dir=${qDir}`,
     "# Search only what follows this directory on PATH, when it is listed.",
+    "# Directories are compared by identity (-ef), so a symlinked or",
+    '# differently spelled entry still counts. "$PATH:" keeps a trailing',
+    "# empty entry, which field splitting would otherwise drop.",
     "past=1",
-    `case ":$PATH:" in *":$shim_dir:"*|*":$shim_dir/:"*) past=0 ;; esac`,
     "set -f",
     "old_ifs=$IFS",
     "IFS=:",
-    "for dir in $PATH; do",
+    "for dir in $PATH:; do",
     '  [ -z "$dir" ] && dir="."',
-    `  if [ "\${dir%/}" = "$shim_dir" ]; then past=1; continue; fi`,
+    '  if [ "$dir" -ef "$shim_dir" ]; then past=0; break; fi',
+    "done",
+    "for dir in $PATH:; do",
+    '  [ -z "$dir" ] && dir="."',
+    '  if [ "$dir" -ef "$shim_dir" ]; then past=1; continue; fi',
     '  [ "$past" = 1 ] || continue',
     `  if [ -f "$dir/${tool}" ] && [ -x "$dir/${tool}" ]; then`,
     "    IFS=$old_ifs",

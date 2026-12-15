@@ -5,7 +5,7 @@
  * pull-request listing and the gh-stack probe.
  */
 
-import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
+import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -583,7 +583,7 @@ describe("pr-plan.ts open", () => {
 
     it("fails when it cannot read whether a local branch is named like the stack", () => {
       overlay("pull_requests:\n  stacking: native\n");
-      const realGit = unshimmedGit() ?? "git";
+      const realGit = requireUnshimmedGit();
       writeFakeProgram(
         join(bin, "git"),
         `#!/bin/sh\nfor a in "$@"; do [ "$a" = show-ref ] && exit 124; done\nexec "${realGit}" "$@"\n`,

@@ -27,6 +27,16 @@ describe("a process session's resource limits", () => {
     ]);
   });
 
+  it("accepts the boundaries", () => {
+    expect(processSettings({ memory_max: "100%" }).ok).toBe(true);
+    expect(processSettings({ memory_max: "18446744073709551615" }).ok).toBe(
+      true,
+    );
+    expect(processSettings({ tasks_max: Number.MAX_SAFE_INTEGER }).ok).toBe(
+      true,
+    );
+  });
+
   it.each([
     ["tasks_max", 0],
     ["tasks_max", 1.5],
@@ -34,6 +44,12 @@ describe("a process session's resource limits", () => {
     ["memory_max", 0],
     ["memory_max", "32 GB"],
     ["memory_max", "0G"],
+    ["tasks_max", 1e21],
+    ["tasks_max", Number.MAX_SAFE_INTEGER + 2],
+    ["memory_max", "101%"],
+    ["memory_max", "0%"],
+    ["memory_max", "18446744073709551616"],
+    ["memory_max", "17179869184T"],
   ])("refuses process.%s: %p", (key, value) => {
     const settings = processSettings({ [key]: value });
     expect(settings.ok).toBe(false);
