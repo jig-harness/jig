@@ -12,6 +12,17 @@ pairs. Verify composited contrast over moving backgrounds and check
 external destinations before final acceptance. The sampled results cannot
 certify every frame.
 
+The [builder](relay-website/builder/README.md) review used commit
+`51d911d0851283614325197a18e0ee3f3a82e88e` plus the integration changes.
+In Chrome at 320, 390 and 1440 pixels in both themes, an independent
+reviewer used keyboard search and field links, checked the guide and
+catalog return paths, and exported, imported and compared drafts.
+Leaving a changed draft prompted for confirmation. Going back kept
+the controls and preview in agreement. The offline review checked each
+field and destination pair through site search and the builder link
+handler. A separate pass exercised each editable starter at 320 pixels
+and sampled the layout at 800 and 1024 pixels. The drafts stayed local.
+
 | Block | Result | Evidence |
 |---|---|---|
 | First question | pass | [Home](relay-website/index.html) states what Jig does, when work can pause and who merges above the fold at 320 × 640. |

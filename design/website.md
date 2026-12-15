@@ -173,6 +173,21 @@ destinations, redirects, ownership and affected searches. Its source
 snapshot illustrates the design. Rebuild the inventory from the target
 revision before using it for the site.
 
+The [configuration builder](prototypes/relay-website/builder/README.md)
+proposes `/adopt/configuration/builder/` and a field index under
+`/adopt/configuration/builder/fields/`. Start with a task or open a field
+from Docs or search. Show which file owns each setting, why a value wins
+and how the resulting draft differs from the starting point. For example,
+removing a repository review limit reveals the personal default. Keep
+the source, version and file restrictions next to the control. Share
+only a destination and field name in links. The preview can check a
+draft locally. It cannot verify a running host or apply a change.
+
+Review these routes and the [snapshot](prototypes/relay-website/builder/README.md#regenerate-the-snapshot)
+as part of the design. Delivery and publication still require approval.
+A future site build should derive search, Docs and settings from the same
+revision and verify the examples against the readers that consume them.
+
 ### The later page work's parser contract
 
 The copy and the parsers that consume it change together after the accepted
