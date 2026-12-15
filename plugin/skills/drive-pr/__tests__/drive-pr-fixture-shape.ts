@@ -237,6 +237,12 @@ export interface Fixture {
   /** The PR's base branch tip SHA. Defaults to `BASE`. */
   base?: string;
   /**
+   * The pull request's recorded base commit (`baseRefOid`), when it lags the
+   * base branch's live head (`base`) because GitHub has not refreshed it after
+   * another pull request merged. Defaults to `base`.
+   */
+  baseRecorded?: string;
+  /**
    * Another actor pushes to the BASE branch mid-evaluation, head unchanged.
    * Same mechanism as `headMovesTo` — the stub's read counter is shared,
    * since `still_on_head` reads head and base together.

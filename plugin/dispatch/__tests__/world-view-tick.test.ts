@@ -15,7 +15,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { currentIso } from "../../shared/time.ts";
+import { currentIso, currentMs } from "../../shared/time.ts";
 import {
   KEY_HEADER,
   NONCE_HEADER,
@@ -28,6 +28,8 @@ import type { DrivenPr, LedgerClass } from "../lib/types.ts";
 import { keepStewardRun, submitStewardRecords } from "../lib/steward.ts";
 import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { FRESHNESS_BOUND_MS, forgeFacts } from "../lib/world-view.ts";
+import { hubRetryPath } from "../lib/hub-budget-counts.ts";
+import { readLine } from "../lib/line-store.ts";
 import {
   assignedIssue,
   BASE_SHA,
@@ -424,6 +426,20 @@ describe("each forge fact's freshness class", () => {
 });
 
 describe("an enrolled tick's direct fallback", () => {
+  it("holds owner effects when an unlisted enrollment's credentials cannot be read", async () => {
+    const w = fixture();
+    const credentials = join(dispatchState(w), "hub", "credentials.json");
+    mkdirSync(join(dispatchState(w), "hub"), { recursive: true });
+    writeFileSync(credentials, "invalid private state", { mode: 0o600 });
+    const r = await w.dispatch(["--json"]);
+    expectSpawnExit(r, 0);
+    const receipt = JSON.parse(r.stdout) as TickReceipt;
+    expect(receipt.hub?.code).toBe("credentials-unavailable");
+    expect(
+      receipt.repos[0]?.actions.some((action) => action.target === "#12"),
+    ).toBe(true);
+  });
+
   for (const defect of [
     "unsigned",
     "wrong key",
@@ -491,6 +507,19 @@ describe("an enrolled tick's direct fallback", () => {
           ["pickup"],
         );
         holdHubCredentials(w, url, fingerprint);
+        if (defect === "offline") {
+          const root = dispatchState(w);
+          mkdirSync(root, { recursive: true });
+          const now = currentMs();
+          writeFileSync(
+            hubRetryPath(root, fingerprint),
+            JSON.stringify({
+              since: now - 60 * 60_000,
+              retryAt: now + 60_000,
+              code: "unreachable",
+            }),
+          );
+        }
         const r = await w.dispatch(["--json"]);
         expectSpawnExit(r, 0);
         const receipt = JSON.parse(r.stdout) as TickReceipt;
@@ -498,6 +527,16 @@ describe("an enrolled tick's direct fallback", () => {
         expect(receipt.hub?.since).toBeDefined();
         if (defect === "old version")
           expect(receipt.hub?.code).toBe("incompatible-version");
+        if (defect === "offline") {
+          expect(receipt.hub?.needsAttention).toBe(true);
+          const line = readLine(dispatchState(w));
+          expect(line.ok && line.value?.needs).toContainEqual(
+            expect.objectContaining({
+              target: "hub-unreachable",
+              repo: "host",
+            }),
+          );
+        }
         expect(
           receipt.repos[0]?.actions.some((action) => action.target === "#12"),
         ).toBe(true);

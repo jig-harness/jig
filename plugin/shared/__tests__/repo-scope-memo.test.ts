@@ -1,3 +1,4 @@
+import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -315,7 +316,7 @@ describe("repoScope memoisation and explicit repository scoping", () => {
   it("bounds a fresh origin read by its deadline without blocking the event loop", async () => {
     const binDir = join(root, "slow-git");
     mkdirSync(binDir, { recursive: true });
-    const realGitPath = Bun.which("git") ?? "/usr/bin/git";
+    const realGitPath = unshimmedGit() ?? "/usr/bin/git";
     writeFakeProgram(
       join(binDir, "git"),
       `#!/usr/bin/env bash\nsleep 5\nexec ${JSON.stringify(realGitPath)} "$@"\n`,
@@ -348,7 +349,7 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     const binDir = join(root, "bin");
     mkdirSync(binDir, { recursive: true });
     const gitLog = join(root, "git.log");
-    const realGitPath = Bun.which("git") ?? "/usr/bin/git";
+    const realGitPath = unshimmedGit() ?? "/usr/bin/git";
     const head = "b".repeat(40);
 
     writeFakeProgram(

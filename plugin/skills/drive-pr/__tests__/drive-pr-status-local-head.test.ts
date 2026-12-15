@@ -3,6 +3,7 @@
  * Shared fixtures and probes live in drive-pr-harness.ts.
  */
 
+import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { describe, expect, it } from "bun:test";
 
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
@@ -312,7 +313,7 @@ describe("drive-status.ts measures local HEAD in the tree being driven", () => {
   const BOUND_MS = 45_000;
   const PROBE_TIMEOUT_MS = 60_000;
   function makeHangingGitStub(hangsOn: string[]): string {
-    const realGit = Bun.which("git");
+    const realGit = unshimmedGit();
     if (!realGit) throw new Error("no git on PATH to wrap for this probe");
     const dir = mkdtempSync(join(tmpdir(), "drive-pr-git-hang-stub-"));
     const stubPath = join(dir, "git");

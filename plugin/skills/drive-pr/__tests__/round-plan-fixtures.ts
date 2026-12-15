@@ -1,3 +1,4 @@
+import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { binDir, tmpRoot, gitCleanEnv } from "./drive-pr-harness.ts";
@@ -5,7 +6,7 @@ import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 
 /** The real `git`, for a stub that wraps it from a shell script. */
 export function realGitForShell(): string {
-  const real = Bun.which("git");
+  const real = unshimmedGit();
   if (!real) throw new Error("no git on PATH to wrap for this probe");
   return real.replaceAll("\\", "/");
 }

@@ -2,8 +2,8 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.425.0",
-    "date": "2026-12-14"
+    "version": "0.429.0",
+    "date": "2026-12-15"
   },
   "releases": [
     {
@@ -818,6 +818,20 @@
               "value": "key, title and state"
             }
           ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.426.0",
+      "actions": [
+        {
+          "id": "0.426.0#ad2de22f",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "The hub assigns a renewable owner lease to one dispatcher per repository. Owner duties pause when the hub cannot confirm permission. Drives and pickups continue. `jig hub release-owner --to HOST-ID` drains the lease and gives one enrolled host a signed proof for offline ownership until its fixed cutoff. An interrupted release can be retried for the same host. Undo revokes the proof and waits for every enrolled host.",
+          "instruction": "Upgrade enrolled dispatchers and let earlier ticks and owner-only passes finish before upgrading the hub. Keep one explicit owner until the other candidates verify lease support. [Repository owners](plugin/hub/README.md#repository-owners).",
+          "hints": []
         }
       ],
       "retracts": []

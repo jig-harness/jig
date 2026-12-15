@@ -841,9 +841,7 @@ adapter
 proceeding in parallel with first-wave acceptance: the `records.shared`
 factory and pickup work keys (seams 1 and 3), partitioned hub claims and
 renewable leases with 6-minute startup/restore quarantine, hub-fronted
-`SharedRecords` with batched renewal, repository owner leases and
-`DisableRecordPort` with `jig hub release-owner [--undo]` (gating
-non-repeatable owner duties including `epic-accept`), silent-host detection
+`SharedRecords` with batched renewal, silent-host detection
 and notice, and the 50-host load test. Later waves, each planned when the
 one before is in use: work offers, the chat bridge inside the hub, the
 Cloudflare Workers and Durable Objects adapter (portability held throughout
@@ -1073,11 +1071,13 @@ work-item loop, with a direct path to the audit for a team adopting one
 module at a time. The [epic](https://github.com/jig-harness/jig/issues/1019)
 holds this work.
 
-After the message design merges, file and prepare the design brief, then
-run an external Claude Design round without an outside reference site.
-The person accepts the returned design. Only then change
-README.md, FACTORY.md, FEATURES.md and the site together, including their
-parsers and tests. The design names what moves down a level and the
+Review the [Relay website handoff](prototypes/relay-website/README.md)
+and [scorecard](prototypes/relay-website.scorecard.md). Obtain a person's
+acceptance of the rendered design and the opening, step and capacity copy
+on [#1066](https://github.com/jig-harness/jig/issues/1066). Wait for an
+explicit start for [#1067](https://github.com/jig-harness/jig/issues/1067).
+That work changes README.md, FACTORY.md, FEATURES.md and the site together,
+including their parsers and tests. The design names what moves down a level and the
 Protocol's page routes; its generation and rendering belong to the
 [Protocol design issue](https://github.com/jig-harness/jig/issues/1016).
 The unrelated [website sync-record fix](https://github.com/jig-harness/jig/issues/989)
@@ -1438,6 +1438,19 @@ and the install guide names the validated setup path. The design records the
 conditions for considering a tap without adopting one ahead of that evidence.
 
 ## Later
+
+- **Jig Procedures.** Compare maintenance checks with and without a model
+  on the same historical Jig changes. The [design](procedures.md) covers
+  custom checks, pinned catalogs and local outcome reports. Start with
+  unnecessary full test runs and drift between documented defaults and
+  behavior. Done when a blinded comparison reports the added and lost
+  findings, false alarms, costs and missing evidence for each procedure.
+
+- **Jig Exchange.** Let teams inspect shared extensions before choosing
+  what to run. The [design](exchange.md) starts with a local preview in
+  the Procedures pilot. Done for the pilot when a pinned example shows
+  its requirements without executing code or contacting its author.
+  Public discovery depends on demand, a curator and separate approval.
 
 - **Command store for tracker facets.** Let a repository supply a command
   per facet when the tracker cannot represent that facet in its own fields

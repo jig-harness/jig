@@ -1,3 +1,4 @@
+import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -259,7 +260,7 @@ describe("rearm tree search refusals and stale records", () => {
     pickup(w, w.tree);
     const bin = join(w.root, "git-bin");
     mkdirSync(bin);
-    const realGit = Bun.which("git");
+    const realGit = unshimmedGit();
     writeFakeProgram(
       join(bin, "git"),
       `#!/usr/bin/env bun\nconst args = process.argv.slice(2); if (args.includes("worktree")) { process.stderr.write("unreadable clone"); process.exit(1); } const r = Bun.spawnSync([${JSON.stringify(realGit)}, ...args]); process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.exitCode);\n`,

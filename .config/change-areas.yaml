@@ -1315,6 +1315,21 @@ areas:
           other ADEs) and Jig's own dispatch dashboard auto-detection, kept
           identical to the adaptive brand mark and touch icon under website/.
       - outputs:
+          - "design/prototypes/relay-website/builder/generated/catalog.js"
+          - "design/prototypes/relay-website/builder/index.html"
+        source:
+          - "design/prototypes/relay-website/builder/build-catalog.mjs"
+          - "design/prototypes/relay-website/builder/index.html.in"
+          - "lib/vendor/js-yaml.mjs"
+          - "lib/vendor/js-yaml.LICENSE"
+        command: "bun design/prototypes/relay-website/builder/build-catalog.mjs"
+        check: "bun design/prototypes/relay-website/builder/build-catalog.mjs --check"
+        notes: >-
+          Offline configuration study. The generator reads the manual, the
+          audit schema and examples at the pinned release via git show. It
+          wraps the verified vendored YAML parser for local browser use.
+          The check compares both outputs in memory, including the bundled notice.
+      - outputs:
           - "design/prototypes/dispatch-dashboard/generated/dispatch-dashboard-round-2.html"
           - "design/prototypes/dispatch-dashboard/generated/dispatch-phone-320.html"
           - "design/prototypes/dispatch-dashboard/generated/dispatch-phone-390.html"

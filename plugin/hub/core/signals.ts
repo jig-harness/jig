@@ -31,6 +31,8 @@ export const METRIC = {
   claimGrants: "hub_claim_grants",
   claimRenewals: "hub_claim_renewals",
   claimReplays: "hub_claim_replays",
+  ownerLeases: "hub_owner_leases",
+  ownerControls: "hub_owner_controls",
   defects: "hub_defects",
   jobRuns: "hub_job_runs",
   jobRunMs: "hub_job_run_ms",

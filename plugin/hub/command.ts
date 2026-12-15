@@ -112,6 +112,29 @@ const backup = command(
   { brief: message`Back up the identity, enrollments and their audit trail.` },
 );
 
+const releaseOwner = command(
+  "release-owner",
+  object({
+    action: constant("release-owner"),
+    repository: argument(string({ metavar: "OWNER/REPOSITORY" })),
+    settings: settingsOption(),
+    retry: option("--retry", {
+      description: message`Finish an interrupted release using its original designation.`,
+    }),
+    to: optional(
+      option("--to", string({ metavar: "HOST-ID" }), {
+        description: message`After the drain, issue an offline owner proof for this enrolled host.`,
+      }),
+    ),
+    undo: option("--undo", {
+      description: message`Wait for enrolled hosts to clear their local claims before returning ownership to the hub.`,
+    }),
+  }),
+  {
+    brief: message`Disable the hub's owner lease for a repository and wait for its owner duties to drain.`,
+  },
+);
+
 const rotate = command(
   "rotate",
   command(
@@ -143,9 +166,22 @@ const rotate = command(
 
 export const hubCommand = command(
   "hub",
-  withDefault(or(serve, join, leave, approve, revoke, status, backup, rotate), {
-    action: "help" as const,
-  }),
+  withDefault(
+    or(
+      serve,
+      join,
+      leave,
+      approve,
+      revoke,
+      status,
+      backup,
+      releaseOwner,
+      rotate,
+    ),
+    {
+      action: "help" as const,
+    },
+  ),
   {
     brief: message`The hub, an optional shared control plane for many hosts' dispatchers.`,
     description: message`The hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.`,

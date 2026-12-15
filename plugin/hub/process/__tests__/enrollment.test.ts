@@ -297,6 +297,7 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
     ).toBe(409);
     expect((await call(host, "hello", hello, credential)).body).toMatchObject({
       ...scope,
+      host: id,
       knownIncarnation: false,
       acknowledgement: 0,
       capabilities: [
@@ -304,6 +305,7 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
         "report-drive-polls-v1",
         "report-line-parts-v1",
         "claims-v1",
+        "owner-leases-v1",
         "budget-counts-v1",
         "read-v1",
         "changes-v1",

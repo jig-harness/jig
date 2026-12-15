@@ -31,7 +31,10 @@ export type QueuedFields = Pick<
   "source" | "group" | "target" | "why"
 > &
   Partial<
-    Pick<LineQueued, "stale" | "assignedBy" | "hold" | "pickupHold" | "launch">
+    Pick<
+      LineQueued,
+      "stale" | "assignedBy" | "hold" | "pickupHold" | "launch" | "stage"
+    >
   >;
 
 /**

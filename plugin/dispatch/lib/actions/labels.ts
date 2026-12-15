@@ -35,6 +35,7 @@
 import type { Contention } from "../contention.ts";
 import type { ActionBook } from "../failures.ts";
 import { editLabels } from "../forge.ts";
+import { OWNER_EFFECT_MS, OWNER_WAIT } from "../owner-effects.ts";
 import {
   carriesSet,
   hasCommand,
@@ -294,6 +295,7 @@ function serialState(
 export interface WriteMode {
   /** `--apply`, for a repository the machine file lists. */
   apply: boolean;
+  ownerPermit?: import("../owner-effects.ts").OwnerPermit;
   /** Why the tick's time is spent; `null` while it is not. */
   late: () => string | null;
   /** The failure ledger: a write that keeps failing backs off, and each write's result is counted. */
@@ -321,7 +323,11 @@ async function waitsFor(
   if (late !== null) return late;
   const backing = mode.book?.waits(key) ?? createWaits(change.add, mode.book);
   if (backing !== null) return backing;
-  return (await mode.current?.(change)) ?? null;
+  const stale = (await mode.current?.(change)) ?? null;
+  if (stale !== null) return stale;
+  return mode.ownerPermit !== undefined && !(await mode.ownerPermit("labels"))
+    ? OWNER_WAIT
+    : null;
 }
 
 type Refusal = { why: string; missing: string[] } | null;
@@ -354,7 +360,13 @@ async function retryMissing(
     const uncreated = await creator.ensure(missing);
     if (uncreated !== null) {
       const detail = `${describe(change)} was refused, and a later tick tries again: ${uncreated}`;
-      return { refusal: null, early: { outcome: "failed", detail } };
+      return {
+        refusal: null,
+        early: {
+          outcome: uncreated === OWNER_WAIT ? "waits" : "failed",
+          detail,
+        },
+      };
     }
     const wait = await waitsFor(change, key, mode);
     if (wait !== null)
@@ -375,7 +387,16 @@ export async function writeLabels(
   const creator = labelCreator(slug, mode.create, mode.book);
   const attempt = async (change: LabelChange): Promise<Refusal> => {
     try {
-      const edited = await edit(slug, change.pr, change.add, change.remove);
+      const edited =
+        mode.ownerPermit === undefined
+          ? await edit(slug, change.pr, change.add, change.remove)
+          : await edit(
+              slug,
+              change.pr,
+              change.add,
+              change.remove,
+              OWNER_EFFECT_MS / 1_000,
+            );
       if (edited.ok) return null;
       return { why: edited.failure.reason, missing: missingOf(edited.failure) };
     } catch (error) {

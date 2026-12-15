@@ -1437,6 +1437,24 @@ make, use the entry's term instead.
 
 ## Review & learning
 
+<a id="jig-procedure"></a>
+
+- **Jig procedure** — a proposed way to repeat a maintenance check. It
+  names the evidence to examine, where a model may help and how to verify
+  the result. A team could define one locally or select it by name at a
+  fixed revision of a shared *procedure catalog*.
+- **Procedure catalog** — a proposed collection of named procedures,
+  checks and instructions that a team maintains in its own repository.
+- **Judge** — in the proposed Procedures pilot, a model that examines
+  the same evidence as a check and can propose adding or dismissing a
+  finding. An independent grader assesses the result.
+
+<a id="jig-exchange"></a>
+
+- **Jig Exchange** — a proposed directory for finding extensions, their
+  authors, access requirements and evaluation results. A listing grants
+  no permission to run an extension.
+
 - **Shadow reviewer** — an in-house automated PR reviewer that runs alongside
   commercial review bots in comment-only mode, so its quality can be measured
   against them before it's ever allowed to block anything.
@@ -3298,7 +3316,7 @@ make, use the entry's term instead.
   the lease passed. A host is granted at most the free slots its latest
   `hello` declared. See [plugin/hub/README.md](plugin/hub/README.md#claims-and-leases).
 - <a id="drain-margin"></a>**Drain margin** — the 60 seconds after a *hub
-  claim*'s lease passes during which its target stays the host's, so a host
+  claim* or *owner lease* passes during which its target stays the host's, so a host
   that stopped renewing stops acting before another host starts: the
   target lapses 6 minutes after the last renewal.
 - <a id="claim-quarantine"></a>**Claim quarantine** — the 6 minutes (a lease
@@ -3307,6 +3325,21 @@ make, use the entry's term instead.
   predate grants made since, during which it grants no new *hub claim*;
   hosts replay the claims they hold in that time, and every other call
   keeps working.
+- <a id="owner-lease"></a>**Owner lease** — a renewable 5-minute grant to
+  one enrolled host for a repository's owner duties. The host checks it
+  before each effect and leaves a *drain margin* for effects to finish
+  before a successor can start. See [repository owners](plugin/hub/README.md#repository-owners).
+- **Owner release proof** — a signed, time-limited designation that lets one
+  enrolled host perform a repository's owner duties while the hub is offline.
+  The dispatcher verifies it against its enrollment, credentials and private
+  release state before each effect. See [repository owners](plugin/hub/README.md#repository-owners).
+- **Private release state** — owner-only state stored with a designated host's
+  credentials that binds its *owner release proof* to the local enrollment.
+  Losing it ends the proof's offline permission.
+- **Disable generation** — the monotonically increasing version of a
+  repository's owner-disable record. The hub uses the highest version in its
+  database and disable file after a restore, so releases and undos remain in
+  force.
 - <a id="watch-credential"></a>**Watch credential** — a separate secret a
   drive pass uses to wait for updates on the hub's *change feed* for work
   within the host's approved scope, and to read its own pull request from

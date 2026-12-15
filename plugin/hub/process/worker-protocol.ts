@@ -19,6 +19,7 @@ export interface WorkerData {
   readonly githubOwners?: readonly string[];
   readonly linearTokenFile?: string;
   readonly linearQueues?: readonly string[];
+  readonly disablePath?: string;
 }
 
 /** The process asks for one run. */

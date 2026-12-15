@@ -20,6 +20,11 @@ import type { ActionBook } from "../failures.ts";
 import { createLabel, type LabelEditFailure } from "../forge.ts";
 import type { LabelSpec } from "../labels.ts";
 import { failureText } from "../text.ts";
+import {
+  OWNER_EFFECT_MS,
+  OWNER_WAIT,
+  type OwnerPermit,
+} from "../owner-effects.ts";
 
 /** The failure ledger's key of one label's create, a row for the repository. */
 export const createKey = (name: string): string => `label create ${name}`;
@@ -35,6 +40,7 @@ export interface LabelCreate {
   specs: ReadonlyMap<string, LabelSpec>;
   /** The forge's create; `createLabel` unless a test gives another. */
   write?: typeof createLabel;
+  ownerPermit?: OwnerPermit;
 }
 
 /** Why a write adding one of these labels waits: its create backs off; `null` when none does. */
@@ -83,6 +89,8 @@ export function labelCreator(
   const write = create.write ?? createLabel;
   const tried = new Map<string, Promise<string | null>>();
   const once = async (spec: LabelSpec): Promise<string | null> => {
+    const permit = create.ownerPermit;
+    if (permit !== undefined && !(await permit("labels"))) return OWNER_WAIT;
     const of = {
       key: createKey(spec.name),
       kind: "label" as const,
@@ -90,7 +98,10 @@ export function labelCreator(
     };
     let why: string;
     try {
-      const created = await write(slug, spec);
+      const created =
+        permit === undefined
+          ? await write(slug, spec)
+          : await write(slug, spec, OWNER_EFFECT_MS / 1_000);
       // A label another writer created first (another host, a person running `jig dispatch labels`) is there to write.
       if (created.ok || created.failure.code === "exists") {
         book?.ran(of, null);

@@ -15,6 +15,7 @@ import type { LaunchStage, RuntimeReceipt } from "./port.ts";
 import {
   processEnvironment,
   type ProcessSettings,
+  sessionLimitProperties,
 } from "./process-environment.ts";
 import {
   openProcessStartupLog,
@@ -161,10 +162,11 @@ export function submitProcessRun(
   argv: string[],
   timeoutMs: number,
   omit: readonly string[],
+  settings: ProcessSettings = { envKeep: [] },
 ): Promise<RuntimeReceipt> {
   return process.platform === "win32"
     ? scheduledRun(id, argv, timeoutMs, omit)
-    : submit(id, argv, timeoutMs, omit);
+    : submit(id, argv, timeoutMs, omit, settings);
 }
 
 async function submit(
@@ -172,6 +174,7 @@ async function submit(
   argv: string[],
   timeoutMs: number,
   omit: readonly string[],
+  settings: ProcessSettings,
 ): Promise<RuntimeReceipt> {
   const scheduler = detectScheduler();
   if (scheduler.ok && scheduler.value === "cron")
@@ -191,6 +194,7 @@ async function submit(
             `--unit=${processJobName(id)}`,
             "--collect",
             "--property=Type=exec",
+            ...sessionLimitProperties(settings),
             `--property=StandardError=file:${join(processRunDirectory(id), "output.log")}`,
             "--",
             ...clean.map((arg) => arg.replace(/\$/g, () => "$$")),
@@ -291,7 +295,13 @@ export async function launchProcess(
         record.id,
         stateRoot(),
       ];
-      const submitted = await submitProcessRun(record.id, argv, left, omit);
+      const submitted = await submitProcessRun(
+        record.id,
+        argv,
+        left,
+        omit,
+        settings,
+      );
       if (!submitted.ok) return submitted;
       step = "wrapper startup";
       if (await request.value.accepted) return submitted;

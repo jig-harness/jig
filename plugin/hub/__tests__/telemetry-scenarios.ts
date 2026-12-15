@@ -31,6 +31,12 @@ import { approveJoin, openJoin, redeemJoin } from "../core/host-operations.ts";
 import { beginQuarantine, QUARANTINE_MS } from "../core/claims.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { DRIVE_POLLS_KIND } from "../core/host-wire.ts";
+import { DRAIN_MS } from "../core/claim-operations.ts";
+import {
+  beginOwnerRelease,
+  completeOwnerUndo,
+  requestOwnerUndo,
+} from "../core/owner-control.ts";
 import type { ObservabilityPort } from "../core/observability.ts";
 import type { OutboundRequest } from "../core/outbound.ts";
 import {
@@ -313,9 +319,64 @@ export async function intakeAndFeed(
     );
     await host("hello", {}, "x".repeat(43));
     await claimCalls(ports, host, credential, secret);
+    await ownerCalls(ports, host, credential);
   } finally {
     harness.close();
   }
+}
+
+async function ownerCalls(
+  ports: FakePorts,
+  host: (
+    path: string,
+    body: unknown,
+    bearer: string,
+  ) => Promise<Outcome<HubResponse>>,
+  credential: string,
+): Promise<void> {
+  const at = ports.clock.now;
+  const hello = (local: boolean, token?: string) =>
+    host(
+      "hello",
+      {
+        version: "0.1.0",
+        releaseAt: at(),
+        incarnation: "one",
+        capabilities: [],
+        repositories: [REPOSITORY],
+        queues: [],
+        ownerClaims: {
+          complete: true,
+          repositories: [{ repository: REPOSITORY, local, running: false }],
+          challenges:
+            token === undefined ? [] : [{ repository: REPOSITORY, token }],
+        },
+      },
+      credential,
+    );
+  await hello(true);
+  await host(
+    "renew",
+    { leases: [], ownerRepositories: [REPOSITORY] },
+    credential,
+  );
+  await unit(ports, "hub:release-owner", (context) =>
+    beginOwnerRelease(ports, context, REPOSITORY, at(), DRAIN_MS),
+  );
+  await unit(ports, "hub:undo-owner", (context) =>
+    requestOwnerUndo(ports, context, REPOSITORY, randomToken(), at()),
+  );
+  await hello(true);
+  const undo = await unit(ports, "hub:undo-owner", (context) =>
+    requestOwnerUndo(ports, context, REPOSITORY, randomToken(), at()),
+  );
+  if (!undo.ok) throw new Error(undo.failure.reason);
+  await hello(false);
+  await hello(false, undo.value.token);
+  ports.advance(DRAIN_MS);
+  await unit(ports, "hub:undo-owner", (context) =>
+    completeOwnerUndo(ports, context, undo.value, at()),
+  );
 }
 
 /**

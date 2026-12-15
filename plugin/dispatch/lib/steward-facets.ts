@@ -7,6 +7,11 @@ import type {
   Tracker,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { queueHold } from "./queue-rank.ts";
+import {
+  OWNER_WAIT,
+  ownerEffectSignal,
+  type OwnerPermit,
+} from "./owner-effects.ts";
 
 interface FacetRecord {
   kind: "facet";
@@ -54,6 +59,7 @@ export async function applyStewardFacet(
   record: FacetRecord,
   queue: readonly PoolIssue[],
   policy: { hitl?: string; manualOps?: string } = {},
+  permit?: OwnerPermit,
 ): Promise<Outcome<"applied" | "skipped">> {
   const observed = queue.find((i) => i.identifier === record.target);
   const patch = facetPatch(record);
@@ -65,14 +71,22 @@ export async function applyStewardFacet(
     const current = await tracker.poolIssue(record.target, signal);
     if (!writable(current, observed, record.facet, policy))
       return ok("skipped");
+    if (permit !== undefined && !(await permit("steward")))
+      return failed("owner-unavailable", OWNER_WAIT);
     await tracker.postComment(
       record.target,
       `Steward proposes filling the missing ${record.facet} with ${String(record.value)}. ${record.reason}\n\nThe value is written only if it is still empty when read immediately before the update.`,
-      signal,
+      permit === undefined ? signal : ownerEffectSignal(signal),
     );
     const latest = await tracker.poolIssue(record.target, signal);
     if (!writable(latest, observed, record.facet, policy)) return ok("skipped");
-    await tracker.updateIssue(record.target, patch, signal);
+    if (permit !== undefined && !(await permit("steward")))
+      return failed("owner-unavailable", OWNER_WAIT);
+    await tracker.updateIssue(
+      record.target,
+      patch,
+      permit === undefined ? signal : ownerEffectSignal(signal),
+    );
     return ok("applied");
   } catch (cause) {
     return failed(

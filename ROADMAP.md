@@ -270,8 +270,9 @@ dashboard, phone included. Later it offers work to whichever host has a
 free slot, in an order each team can set. The hub runs where the team
 chooses: as a process or a container on its own machine, with only its
 webhook address public, or on a serverless platform (Cloudflare first).
-Nothing requires it: a host that does not enroll, or whose hub is down,
-dispatches on its own as it does today, with its own credentials.
+A host can dispatch with its own credentials without enrolling. During a
+hub outage, enrolled hosts keep driving, picking up work and reading
+directly. Owner duties wait for verified permission.
 
 ### 54. The line in a team's chat
 
@@ -489,6 +490,14 @@ Other catalogs wait for evidence that Jig's components and updates work there.
 See the [distribution design](design/distribution.md).
 
 ## Later
+
+- **Jig Procedures.** Replay past changes to see when a model helps
+  [maintenance checks](design/procedures.md) catch unnecessary test runs
+  or outdated instructions. Keep findings and follow-up measurements local.
+
+- **Jig Exchange.** See what a [shared extension](design/exchange.md)
+  needs and what evidence supports it before trying it. Start with a
+  local example. A community directory would need separate approval.
 
 - **Command store for tracker facets.** A repository can supply a command for
   a facet its tracker cannot represent in fields or labels, when a repository

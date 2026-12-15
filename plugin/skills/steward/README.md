@@ -149,7 +149,8 @@ it. The host starts at most three steward passes an hour across its
 repositories, under account and host-load admission. It runs on the standard tier's model
 for the admitted account's runtime (the `steward` row of `routing.stages`,
 else `routing.models`, else the runtime's default: `sonnet` on Claude Code,
-`gpt-5.6-terra` on Codex), and has a 15-minute deadline. It starts no
+`gpt-5.6-terra` on Codex), and has a 15-minute deadline on a standalone host
+or a 30-second deadline on a hub-enrolled host. It starts no
 interactive session. Digests and submitted records stay in the owner host's
 state database; other hosts see resulting launches through the usual claims.
 

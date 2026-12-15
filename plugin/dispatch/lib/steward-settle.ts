@@ -30,6 +30,7 @@ import { readPickupTree } from "./pickup-tree.ts";
 import { readFailureOf } from "./read-failures.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { heldTo, type TickBound } from "./sources/bounded.ts";
+import { OWNER_WAIT, ownerEffectSignal } from "./owner-effects.ts";
 import { releaseRecord, startState } from "./station-ports.ts";
 import { matchingSettlement } from "./steward-settle-match.ts";
 import {
@@ -749,10 +750,19 @@ async function sendMove(
       updatedAt: issue.updatedAt ?? null,
       pending,
     });
+  const permit = o.opened.ownerPermit;
+  if (permit !== undefined && !(await permit("steward"))) {
+    report(o, record, OWNER_WAIT);
+    return;
+  }
   if (bound.signal.aborted || !takeStewardRecord(kept.id, moving, state.root))
     return;
   try {
-    await tracker.transition(record.target, move.to, bound.signal);
+    await tracker.transition(
+      record.target,
+      move.to,
+      permit === undefined ? bound.signal : ownerEffectSignal(bound.signal),
+    );
   } catch (error) {
     report(
       o,
@@ -936,8 +946,18 @@ async function finishPending(
           (c) => (c.self === true || c.trusted) && c.body === pending.text,
         )
       : false;
-    if (!already)
-      await tracker.postComment(record.target, pending.text, bound.signal);
+    const permit = o.opened.ownerPermit;
+    if (!already) {
+      if (permit !== undefined && !(await permit("steward"))) {
+        report(o, record, OWNER_WAIT);
+        return;
+      }
+      await tracker.postComment(
+        record.target,
+        pending.text,
+        permit === undefined ? bound.signal : ownerEffectSignal(bound.signal),
+      );
+    }
     for (const id of pending.releases) {
       const fault = releaseRecord(
         {
