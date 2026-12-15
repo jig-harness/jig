@@ -980,7 +980,7 @@ describe("a repository", () => {
     expect(repoRow(REPO, CLOCK).shadow).toEqual([]);
   });
 
-  it("says when a shadow merge verdict was evaluated", () => {
+  it("says when the tick recording a shadow merge verdict started", () => {
     expect(
       repoRow(
         {
@@ -990,7 +990,7 @@ describe("a repository", () => {
         },
         CLOCK,
       ).shadow,
-    ).toEqual(["would merge PR #7 (evaluated 7 min ago)"]);
+    ).toEqual(["would merge PR #7 (tick started 7 min ago)"]);
   });
 
   it("names itself by its path when the forge could not say", () => {

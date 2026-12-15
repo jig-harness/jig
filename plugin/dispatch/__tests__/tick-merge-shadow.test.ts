@@ -215,6 +215,25 @@ describe("a shadow whose review summary holds the merge back", () => {
   });
 });
 
+describe("a real merge policy whose review summary holds the merge back", () => {
+  test("keeps the readable refusal visible separately from a failed read", () => {
+    const merging = stage({
+      mode: "merge",
+      identity: true,
+      change: "summary-undisposed",
+    });
+    expect(merging.records).toEqual([
+      expect.objectContaining({
+        source: SOURCE,
+        ok: true,
+        pr: 7,
+        mergeRefusal: true,
+        detail: expect.stringContaining("without a disposition"),
+      }),
+    ]);
+  });
+});
+
 describe("a shadow stage that stops on a defect", () => {
   test("still marks what it recorded before", () => {
     const shadow = stage({

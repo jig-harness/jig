@@ -36,6 +36,15 @@ it("lists a shadow policy's verdicts apart from its failed reads, which stay fai
               ok: false,
               detail: "the pull requests cannot be read",
             },
+            {
+              record: "forge",
+              source: `delegated merge at ${REPO}`,
+              ok: true,
+              detail:
+                "PR #9 waits for a person because its review summary has a finding without a disposition",
+              mergeRefusal: true,
+              pr: 9,
+            },
           ],
         }),
       ],
@@ -68,6 +77,13 @@ it("lists a shadow policy's verdicts apart from its failed reads, which stay fai
           pr: 8,
         },
       ],
+      mergeRefusals: [
+        {
+          detail:
+            "PR #9 waits for a person because its review summary has a finding without a disposition",
+          pr: 9,
+        },
+      ],
     },
   ]);
 });
@@ -75,4 +91,5 @@ it("lists a shadow policy's verdicts apart from its failed reads, which stay fai
 it("leaves the field out where no shadow ran", () => {
   const line = buildLine(input({ reports: [report()] }));
   expect(line.repos[0]).not.toHaveProperty("shadowMerges");
+  expect(line.repos[0]).not.toHaveProperty("mergeRefusals");
 });

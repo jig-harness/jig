@@ -92,7 +92,11 @@ function fixture(
     missingAnswer?: "mutation" | "reread";
     delayBeforeSend?: number;
     /** An HTTP status the App's installation, token or repository listing answers with. */
-    deny?: { at: "installation" | "token" | "repositories"; status: 401 | 403 };
+    deny?: {
+      at: "installation" | "token" | "repositories";
+      status: 401 | 403;
+      rateLimited?: boolean;
+    };
   } = {},
 ) {
   const events: Array<{
@@ -208,10 +212,7 @@ function fixture(
             repositories: "/installation/repositories",
           }[denied.at]
       )
-        return Response.json(
-          { message: "Bad credentials" },
-          { status: denied.status },
-        );
+        return deniedResponse(denied);
       if (path.endsWith("/installation"))
         return Response.json({
           id: 32,
@@ -305,6 +306,20 @@ function fixture(
       elapsed += ms;
     },
   };
+}
+
+function deniedResponse(denied: { status: 401 | 403; rateLimited?: boolean }) {
+  return Response.json(
+    {
+      message: denied.rateLimited
+        ? "API rate limit exceeded"
+        : "Bad credentials",
+    },
+    {
+      status: denied.status,
+      ...(denied.rateLimited ? { headers: { "Retry-After": "120" } } : {}),
+    },
+  );
 }
 
 describe("delegated merge transport", () => {
@@ -456,6 +471,23 @@ describe("delegated merge transport", () => {
       ).toBe(false);
     },
   );
+
+  test("treats a rate-limited HTTP 403 from the App as an unread answer", async () => {
+    const { deps } = fixture({
+      deny: { at: "installation", status: 403, rateLimited: true },
+    });
+    const checked = await checkMergeAuthority(
+      repo,
+      identity,
+      false,
+      undefined,
+      deps,
+    );
+    expect(checked).toMatchObject({
+      ok: false,
+      failure: { code: "rate-limited" },
+    });
+  });
 
   test.each([
     { noKey: true },
