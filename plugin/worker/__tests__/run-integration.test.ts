@@ -265,7 +265,20 @@ describe("jig worker run end-to-end", () => {
     );
     expect(childEnv).toContain("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1");
     expect(childEnv).toContain("KEEP_BENIGN_VAR=still-here");
-    expect(childEnv).not.toContain("parent-");
+    // No ambient parent value reaches the child, under whatever variable;
+    // named one by one, because the repository's own path may read
+    // `parent-` inside a shared prefix.
+    for (const parentValue of [
+      "parent-sess-42",
+      "parent-anthropic-secret",
+      "parent-oauth-secret",
+      "parent-codex-thread",
+      "parent-linear-secret",
+      "parent-telegram-secret",
+      "/tmp/parent-ssh.sock",
+    ])
+      expect(childEnv).not.toContain(parentValue);
+    expect(childEnv).not.toContain("JIG_SESSION_ID");
     expect(childEnv).not.toContain("VAULT_SESSION_TOKEN=");
     expect(childEnv).not.toMatch(/^CLAUDECODE=/m);
     expect(childEnv).not.toMatch(/^CODEX_/m);
@@ -339,6 +352,57 @@ describe("jig worker run end-to-end", () => {
     expect(usageRow?.release).toBe(pluginVersion());
     expect(usageRow?.release).toMatch(/^\d+\.\d+\.\d+/);
     expect(usageRow?.costMicros).toBe(25_000);
+  });
+
+  test("records the explicit parent session, else the harness's, else the dispatcher's, else null", () => {
+    const fx = createFixture();
+    const brief = writeBrief(fx.dir, "task.md", "Inspect a.ts");
+    /** The `parent_session` the run records, as its manifest holds it. */
+    const recorded = (
+      envOverrides: Record<string, string>,
+      args: string[] = [],
+    ): string | null => {
+      const result = runJig(
+        fx,
+        ["worker", "run", "--role", "scout", "--brief", brief, ...args],
+        envOverrides,
+      );
+      expectSpawnExit(result, 0, "worker parent session");
+      const manifest = JSON.parse(result.stdout.toString()) as WorkerManifest;
+      return manifest.briefs[0]?.parent_session ?? null;
+    };
+
+    // The fixture's Claude Code session wins, as it does over Codex's thread.
+    expect(recorded({})).toBe("parent-sess-42");
+    expect(recorded({ CLAUDE_CODE_SESSION_ID: "" })).toBe(
+      "parent-codex-thread",
+    );
+    // A dispatched stage hands on the session its launch record minted.
+    expect(recorded({ CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "" })).toBe(
+      "session-7f3a",
+    );
+    // A stage whose launch minted no session still hands on its launch.
+    expect(
+      recorded({
+        CLAUDE_CODE_SESSION_ID: "",
+        CODEX_THREAD_ID: "",
+        JIG_SESSION_ID: "",
+        JIG_LAUNCH: "20261106T080000Z-abcdef12",
+      }),
+    ).toBe("20261106T080000Z-abcdef12");
+    // A shell a person runs the command in names no parent.
+    expect(
+      recorded({
+        CLAUDE_CODE_SESSION_ID: "",
+        CODEX_THREAD_ID: "",
+        JIG_SESSION_ID: "",
+      }),
+    ).toBeNull();
+    // The explicit option wins over every variable, and a blank one is unset.
+    expect(recorded({}, ["--parent-session", "parent-explicit-7"])).toBe(
+      "parent-explicit-7",
+    );
+    expect(recorded({}, ["--parent-session", "  "])).toBe("parent-sess-42");
   });
 
   test("accepts day-unit --timeout up to 24d, rejects 25d/0d, and avoids doubling leading 01- brief prefixes", () => {

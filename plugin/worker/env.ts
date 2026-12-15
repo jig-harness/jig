@@ -52,6 +52,7 @@ import {
 } from "../shared/agent-harness/opencode.ts";
 import { redactExact, rememberSecret } from "../shared/credentials.ts";
 import { swallow } from "../shared/errors.ts";
+import { SESSION_VARIABLE } from "../shared/launched-session.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import { openCodePolicyFor } from "./tools.ts";
 import type { RefusalCode, WorkerMode } from "./types.ts";
@@ -77,6 +78,10 @@ export function stripSecretNamedVariables(
     const upper = name.toUpperCase();
     if (SECRET_NAME_RE.test(upper)) continue;
     if (upper.startsWith("CLAUDE_CODE_")) continue;
+    // A child harness must not inherit a stale parent-session marker: the
+    // parent session stays on the worker's manifest and in
+    // `workers/telemetry.jsonl`, never in the environment it hands down.
+    if (upper === SESSION_VARIABLE) continue;
     out[name] = value;
   }
   return out;

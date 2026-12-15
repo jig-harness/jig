@@ -32,11 +32,30 @@ export const DISPATCHED_FROM_VARIABLE = "JIG_DISPATCHED_FROM";
 
 const dispatchLaunchId = new RegExp(LAUNCH_RECORD_ID_PATTERN);
 
+/** The variable naming the session this process runs in. */
+export const SESSION_VARIABLE = "JIG_SESSION_ID";
+
 /** The launch this process runs under, or `null` outside a session the line started. */
 export function launchOf(
   env: Record<string, string | undefined> = process.env,
 ): string | null {
   const value = (env[LAUNCH_VARIABLE] ?? "").trim();
+  return value === "" ? null : value;
+}
+
+/**
+ * The session this process runs in, or `null` outside one: the id the
+ * dispatcher gives a stage it starts, minted by the launch record for a
+ * harness that takes one (`dispatch/lib/stage-env.ts`). It exists because a
+ * harness does not export its own session id into the subprocesses it starts,
+ * so a delegated worker would lose the session that started it; a name Jig
+ * manages keeps the stage harness-neutral
+ * ([ADR-0026](../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
+ */
+export function sessionOf(
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  const value = (env[SESSION_VARIABLE] ?? "").trim();
   return value === "" ? null : value;
 }
 

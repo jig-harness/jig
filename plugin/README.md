@@ -2489,7 +2489,7 @@ read, and that pass stays in the session.
 jig worker check --role <role> [--dir <path>] [--json]
 jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
                  [--dir <path>] [--tools <list>] [--keep] [--tag <label>] \
-                 --brief <file> [--brief <file>...]
+                 [--parent-session <id>] --brief <file> [--brief <file>...]
 ```
 
 - **`jig worker check`** is a lightweight, read-only preflight probe. It
@@ -2600,7 +2600,13 @@ Telemetry rows in `~/.local/state/jig/workers/telemetry.jsonl` record counters
 and metadata only (never prompt text, code or credentials), including
 `run_wall_ms`, `parent_cache_ttl_exceeded`, `parent_session`, `rework_tag`
 (from `--tag`), `cited_paths` parsed from each answer, and token/cost fields
-using `null` whenever unavailable (never a false zero).
+using `null` whenever unavailable (never a false zero). `parent_session` is
+the session that started the worker: `--parent-session` when a caller or
+skill supplies it, else the session its harness names in its own variable,
+else the session the dispatcher minted for the stage or that stage's launch
+record, and `null` in a shell that names none. No session marker reaches the
+worker's child environment: the parent session stays on the worker's manifest
+and in that file.
 `jig dispatch capacity` reads them into its report's `workers` section, by
 role and by account, provider and model
 ([capacity README](skills/capacity/README.md#the-report)).
