@@ -1,4 +1,4 @@
-# Formal Verification Models (Lean 4)
+# Formal Verification Models
 
 Machine-checked [Lean 4](https://lean-lang.org/) specifications for Jig's
 highest-stakes state machines and safety boundaries. The delegated-merge and
@@ -17,7 +17,7 @@ interlocks, and multi-host settlement protocols — carries distributed or
 irreversible safety invariants whose corner cases are hard to exhaust with
 example tests alone.
 
-Each model here uses only Lean 4's standard library (`Init`, zero external
+Each Lean model uses only Lean 4's standard library (`Init`, zero external
 packages), compiles in a few seconds, proves its safety invariants for all
 reachable traces and inputs without bounded-depth limits, and never ships in
 the `jig` plugin ([ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md)).
@@ -76,3 +76,38 @@ To regenerate the committed vectors after changing a Lean model:
 ```sh
 bun tools/formal/check-formal.ts --write
 ```
+
+## Checking the delegated-merge protocol in Quint
+
+[The Quint model](quint/delegatedMerge.qnt) checks one incident on one host
+with two repositories. It assumes the dispatcher holds its act lock during
+the first request. The model starts at the final pull request read and
+ends when the next repository can send or is blocked. It checks every
+execution up to eight transitions, which covers all incident paths.
+Completed paths can repeat their terminal state. The Lean journal model
+above covers the longer-lived journal and acknowledgment rules.
+
+| Checker trace | Bun replay |
+|---|---|
+| A request reaches the forge before the intent is recorded. The process exits and another repository sends. | The transport records durable intent before reaching the simulated forge. A new process recovers the intent, writes the host pause, and refuses the other repository's arm. |
+| A reply is lost. Writing the pause file fails, the unfinished record is dropped, and another repository sends. | The pause path is unavailable. Jig keeps the unfinished record across processes and refuses the other repository's arm. |
+| A hold label arrives after the final read. The model still sends. | The transport refuses a hold visible in the final read. A hold arriving immediately after that read still allows a request with the certified commit as its expected head. This exercises the race described in [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md). |
+
+The first two traces come from deliberately broken variants. The
+third is a counterexample to a stronger hold guarantee on the baseline
+model. Replay uses a simulated GitHub transport, real SQLite journal and
+real filesystem operations in subprocesses. For the restart trace the
+first process exits inside the simulated fetch, before it can record an
+outcome.
+
+With Java 21 available as `java`, run the bounded check and replay the fresh
+[Informal Trace Format](https://apalache-mc.org/docs/adr/015adr-trace.html)
+outputs in one command. The script pins Quint and Apalache and keeps their
+output in a temporary directory.
+
+```sh
+bash tools/formal/check-quint.sh
+```
+
+The [Bun tests](../tools/formal/delegated-merge-traces.test.ts) also replay
+the same scenarios during `bun test ./tools/formal/` without Java or Quint.
