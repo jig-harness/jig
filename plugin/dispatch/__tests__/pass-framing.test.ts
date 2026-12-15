@@ -148,7 +148,7 @@ describe("a pickup's validation retries", () => {
       expect(line).toContain("at most twice");
       expect(line).toContain("only the checks it named");
       expect(line).toContain("never in the background");
-      expect(line).toContain("two thirds of the deadline");
+      expect(line).toContain("two thirds of it have passed");
       expect(line).toContain("cause gates-failed");
       expect(line).toContain("gate_failure");
       // A rule in the static prefix, ahead of the launch footer, so it stays cacheable.

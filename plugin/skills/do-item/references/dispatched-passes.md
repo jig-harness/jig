@@ -125,11 +125,13 @@ the `jig dispatch report` command for its closing report. In such a pass:
 - **Validation retries are bounded.** A full run of the repository's
   gates takes a large share of the deadline, more so on a slower model, so
   a pass runs the full gate command at most twice, each in the foreground
-  (never backgrounded and polled with sleeps). After a full run fails, it
+  (never backgrounded and polled with sleeps); a pre-push hook that runs
+  the full gates counts as a run. After a full run fails, it
   fixes what the run named and reruns only those checks (the failing test
   files or the named gate), and starts the second full run only once they
   pass. When a check still fails after two fixes, or the second full run
-  fails, it stops retrying: it pushes what is committed, records `failed`,
+  fails, it stops retrying: it pushes what is committed (unless the
+  repository requires validation before every push), records `failed`,
   and gives the closing report the cause `gates-failed`, its
   `gate_failure` and a diagnosis of what failed and what it tried. Once
   two thirds of the deadline have passed, it starts no full run that
