@@ -2,7 +2,7 @@
 
 The [prototype](relay-dashboard/README.md) records the approved interface. This source handoff exercises only the Brand, Scenarios, Weight and Neutral data blocks of the [rubric](rubric.md). The outcome applies only to those blocks. The remaining blocks are unscored. In particular, Truth needs verification against the [implementation handoff](relay-dashboard/README.md#implementation-handoff), and Keyboard and Contrast need separate testing.
 
-Reviewed source baseline: `21491df8f82e6ae4763900f82d9c046b7f159501`
+Reviewed source baseline: `21491df8f82e6ae4763900f82d9c046b7f159501`. It predates the revised pickup-wait wording; the reviewed source is the head of this pull request, and a rebuild at the baseline shows the earlier "Holds released" text.
 
 | Block | Result | Evidence |
 |---|---|---|

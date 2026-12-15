@@ -1737,7 +1737,7 @@ make, use the entry's term instead.
   recommended option). A change to any of these produces a new option version,
   and an answer to an older version is refused rather than applied.
 - **Heavier-first ranking** — the Merge view's order for ready pull requests:
-  priority, released pickup holds, high-risk changed lines, total changed lines
+  priority, pickups waiting for that merge, high-risk changed lines, total changed lines
   and time ready, so larger changes land first and smaller ones absorb the
   conflicts ([design](design/dispatch-dashboard.md)).
 - **Decision class** — one row of the *HITL* registry, named by a short

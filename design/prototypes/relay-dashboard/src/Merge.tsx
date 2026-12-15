@@ -19,7 +19,7 @@ import {
   type Candidate,
 } from "./mergeData";
 
-function Impact({
+export function Impact({
   selected,
   all,
   sim,
