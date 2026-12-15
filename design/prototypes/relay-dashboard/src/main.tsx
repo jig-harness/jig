@@ -75,7 +75,7 @@ function RecordView({ page, selected }: { page: string; selected?: number }) {
             </a>
           </p>
           <p>
-            Pickup held until <ID item={dependency} kind="pr" /> merges. Other
+            Pickup waits until <ID item={dependency} kind="pr" /> merges. Other
             eligibility checks still apply.
           </p>
           <a href={`#merge/${dependency.issue}`}>Return to merge impact →</a>

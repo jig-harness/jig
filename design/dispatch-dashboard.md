@@ -139,7 +139,7 @@ into **Work**, **Merge**, **Inbox** and **Health**:
 | View | It answers | Built from |
 | --- | --- | --- |
 | **Work** | What is in flight across dispatchers in priority order: combined work queue by default, state, multiple [change areas](../GLOSSARY.md), per-round review history, freshness and gaps, activity intervals and an opened item's detail and thread | scoped snapshots, item 36's board read and placement, pickup progress, [drive ledgers](../GLOSSARY.md) and on-demand `jig ask --thread` for an opened detail |
-| **Merge** | What is ready to merge and in what order: heavier-first ranking by issue priority, released pickup holds, high-risk lines, total changed lines and time ready; local `Move first` and `Preview first` recheck impact; fresh head and base verification; explicit dependency-hold evidence | item 36's [merge-ready predicate](dispatch-board.md#ready-exactly), scoped readiness snapshots, change-area risk metadata and explicit pickup-hold dependency evidence |
+| **Merge** | What is ready to merge and in what order: heavier-first ranking by issue priority, the number of pickups waiting for that merge, high-risk lines, total changed lines and time ready; local `Move first` and `Preview first` recheck impact; fresh head and base verification; explicit dependency-hold evidence | item 36's [merge-ready predicate](dispatch-board.md#ready-exactly), scoped readiness snapshots, change-area risk metadata and explicit pickup-hold dependency evidence |
 | **Inbox** | What needs a human decision and what became of recent answers: open questions separated from the work queue, durable question identifiers, option versions, authenticated actor, confirmation preview, separate send versus station receipt states and settled outcomes | the line's framed needs (`jig ask --waiting`), [question groups](../GLOSSARY.md), browser Send state and `need_leaves` settled receipts |
 | **Health** | How the line and its hosts are performing: merged pull requests deduplicated by repository and pull request, pooled pickup-to-merge median cycle time, agent slot occupancy hours, new stalls, current capacity excluding stale hosts and per-host report freshness and status | the [outcome log](../GLOSSARY.md), host capacity and load reports and `hello` source status (with machine and fleet resources gated by owner visibility) |
 
@@ -204,7 +204,7 @@ ranking** so larger or higher-risk changes land first and smaller changes
 absorb any resulting conflicts. The ranking compares, in order:
 
 1. issue priority (`Urgent`, `High`, `Medium`, `Low`, `Unset`, `Unknown`);
-2. confirmed pickup holds released;
+2. the number of pickups whose confirmed wait is on this merge (an independent manual hold does not count);
 3. changed lines touching high-risk change areas, counting each file once even
    when several high-risk areas cover it;
 4. total changed lines (`+additions` + `-deletions`);
@@ -214,14 +214,14 @@ with repository name, then issue number (absent last), then pull request number
 settling ties so the order is total even for pull requests with no item, and
 unknown values sorting last in each comparison.
 
-**Explicit dependency-hold evidence.** Released pickup holds must come from
+**Explicit dependency-hold evidence.** Waiting pickups must come from
 explicit dependency evidence rather than `LineReady.unblocks` alone, which
-tracks serialized pull requests. Releasing a hold does not guarantee immediate
+tracks serialized pull requests. A merge ends a dependency wait but does not guarantee immediate
 pickup, because other dispatcher eligibility checks still apply.
 
 **Local merge preview and fresh head/base recheck.** Selecting a ready pull
-request shows its verified checks, change-area risk breakdown, pickup holds it
-would release and pull requests targeting the same repository and base that
+request shows its verified checks, change-area risk breakdown, pickups waiting
+on it and pull requests targeting the same repository and base that
 will need a fresh check after the merge. **Move first** reorders candidates
 locally in the browser (the local order also appears in Work detail until
 reload), **Preview first** shows the hypothetical post-merge state within
