@@ -140,6 +140,7 @@ the drive reads best-effort and replaces with the default when mistyped.
 | `drive.max_total_rounds` | Whole number from 1 to 50: the pull request's round ceiling, the most distinct reviewed heads it may spend across every launch, re-arm and takeover ([§ The round ceiling and the divergence stop](#the-round-ceiling-and-the-divergence-stop)); a malformed value stops the drive with [`INDETERMINATE`](../../protocol/drive-exits.md) | `8` |
 | `drive.max_wall_clock_hours` | Number of hours, at least `0.1`: how long a pull request may be driven from its first launch, never reset by a re-arm or takeover; reaching it parks the drive as the round ceiling does | No cap |
 | `drive.pass_deadline_retries` | Whole number ≥ 0: how many passes one drive restarts, whether killed at their deadline or ended with a background process still running, before a deadline stops it with [`PASS_DEADLINE`](../../protocol/drive-exits.md) ([restarts](#a-stopped-drive-restarts-itself)); a malformed value stops the drive with [`INDETERMINATE`](../../protocol/drive-exits.md) | `2` |
+| `drive.pass_transport_retries` | Whole number ≥ 0: how many passes one drive restarts after a confirmed transient provider transport reset (`ECONNRESET`), whether a review pass or a CI-repair pass, before stopping with a diagnostic naming the budget, without charging the CI-repair budget or parking the account ([restarts](#a-stopped-drive-restarts-itself)); a malformed value stops the drive with [`INDETERMINATE`](../../protocol/drive-exits.md) | `2` |
 | `drive.escape_baseline_doc` | Path, relative to the repository root, to the document recording the human-judged defect-escape baseline (`## Baseline window: <from> → <to>` headings, each followed by an `**Escape rate: <n> of <total> ...**` line). The loop-cost reports print its latest figure next to their speed numbers | `docs/review-loop-baseline.md`; a missing document reads as "unmeasured" |
 | `fleet_health.config` | Path, relative to the repository root or absolute, to the fleet-health settings file that `fleet-health.ts` and the per-round fleet-health warnings read ([format](../../CONFIGURATION.md#the-fleet-health-file)) | `.config/fleet-health.yaml` |
 | `fleet_health.snapshot_dir` | Where the gate reads a `fleet-health.json` snapshot from (`~` is expanded). Jig writes no such snapshot: an external collector publishes it, if the machine runs one, and without one the per-round fleet-health warnings are empty. `DEV_DASHBOARD_DIR` overrides it | `~/.local/state/jig/dashboard` |
@@ -789,7 +790,15 @@ to `drive.pass_deadline_retries` times per drive (default 2; the count is
 kept in the drive state, so a re-arm or a takeover does not reset it, and it
 clears when the drive converges or the PR closes; a clear that fails ends
 the drive with [`INDETERMINATE`](../../protocol/drive-exits.md) and prints the command that clears it) and then stops
-with [`PASS_DEADLINE`](../../protocol/drive-exits.md), saying the budget is spent. A stall gets one more round with
+with [`PASS_DEADLINE`](../../protocol/drive-exits.md), saying the budget is spent. A review pass or
+CI-repair pass that failed solely on a confirmed transient provider
+transport reset (`Transport: ECONNRESET` or the forwarder's
+`502 jig_upstream_error`) restarts the same way, up to
+`drive.pass_transport_retries` times per drive (default 2; the count is kept
+in the drive state as `transportRetries` across re-arms and takeovers and
+cleared when the drive converges or the PR closes), without charging the
+CI-repair budget or parking the account; past that budget it stops with a
+diagnostic naming it. A stall gets one more round with
 the stall's diagnostics and what the tree holds in the pass's notice before
 the drive stops with [`STALLED`](../../protocol/drive-exits.md), and the stop prints what that round's pass
 recorded: the refusal that stops the round now. When every stalled pass's

@@ -32,6 +32,7 @@ import {
   inheritedHeadOf,
   passLeftovers,
 } from "./restart.ts";
+import { restartAfterTransportReset } from "./transport-restart.ts";
 
 async function handlePassDeadline(
   passDeadlineSec: number,
@@ -159,7 +160,11 @@ async function restartAfterDeadline(
 export async function handleFailedReviewPass(
   passRes: Pick<
     RoundPassResult,
-    "code" | "timedOut" | "permissionRequest" | "providerWall"
+    | "code"
+    | "timedOut"
+    | "permissionRequest"
+    | "providerWall"
+    | "providerTransportReset"
   >,
   passDeadlineSec: number,
   round: number,
@@ -230,6 +235,16 @@ export async function handleFailedReviewPass(
       round,
       context.passIdentity ?? resolveAccountIdentity(context.agent),
     );
+  if (passRes.providerTransportReset != null && passRes.code !== 0) {
+    const decision = await restartAfterTransportReset(
+      passRes.providerTransportReset,
+      round,
+      context,
+      "review pass",
+    );
+    if (decision.kind === "continue") return "continue";
+    return disposition.exit;
+  }
   console.error(
     `pass failed on round ${round} (exit ${passRes.code}); not driving further`,
   );

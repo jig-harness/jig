@@ -3013,6 +3013,7 @@ drive:
   max_total_rounds: 8         # round ceiling per pull request across re-arms; at most 50; default 8
   max_wall_clock_hours: 12    # hours a pull request may be driven from its first launch; default: no cap
   pass_deadline_retries: 2    # passes one drive restarts (deadline or background task), across re-arms; default 2
+  pass_transport_retries: 2   # passes one drive restarts after a provider transport reset, across re-arms; default 2
   ci_repair_rounds: 2         # CI-repair passes per head and failing check on red final CI; 0 stops on red; default 2
   pass_model: sonnet          # model each pass runs on: a model id, a Claude Code alias or a routing tier; default sonnet
 ci:

@@ -164,6 +164,60 @@ describe("a failed re-arm", () => {
     ]);
   }, 120_000);
 
+  it("re-arms an isolated transient provider transport reset while its budget is unspent", async () => {
+    const w = fixture(HEAD_SHA);
+    writeFileSync(
+      join(w.dir, "drive-stderr"),
+      '{"type":"error","error":{"type":"unknown","message":"Transport: ECONNRESET: The socket connection was closed unexpectedly"}}\n',
+    );
+    await rearmed(w);
+    const second = await tick(w);
+    expect(
+      second.repos[0]?.actions.filter((action) => action.stage === "notify"),
+    ).toEqual([]);
+    expect(second.repos[0]?.launches).toMatchObject([
+      { action: "rearm", outcome: "launched" },
+    ]);
+    expect(second.repos[0]?.notifications ?? []).toEqual([]);
+    await waitFor("the second re-arm's run", () => driveRuns(w).length === 2);
+  }, 120_000);
+
+  it("holds as needs-person once the transport retry budget was spent", async () => {
+    const w = fixture(HEAD_SHA);
+    writeFileSync(
+      join(w.dir, "drive-stderr"),
+      [
+        'API Error: 502 {"error":{"type":"jig_upstream_error","message":"Jig could not reach provider host"}}',
+        "  The provider transport retry budget is spent (2, drive.pass_transport_retries; 2 restart(s) already taken by this drive): stopping.",
+        "",
+      ].join("\n"),
+    );
+    await rearmed(w);
+    const second = await tick(w);
+    expect(second.repos[0]?.launches).toEqual([]);
+    expect(second.repos[0]?.actions).toMatchObject([
+      { stage: "notify", cause: "needs-person" },
+    ]);
+  }, 120_000);
+
+  it("keeps an account refusal with a transport line as existing needs-person behavior", async () => {
+    const w = fixture(HEAD_SHA);
+    writeFileSync(
+      join(w.dir, "drive-stderr"),
+      [
+        "API Error: 429 Too Many Requests",
+        "Transport: ECONNRESET: The socket connection was closed unexpectedly",
+        "",
+      ].join("\n"),
+    );
+    await rearmed(w);
+    const second = await tick(w);
+    expect(second.repos[0]?.launches).toEqual([]);
+    expect(second.repos[0]?.actions).toMatchObject([
+      { stage: "notify", cause: "needs-person" },
+    ]);
+  }, 120_000);
+
   it("of a pull request behind its branch is held, notified once with both heads and the recovery", async () => {
     const w = fixture(BASE_SHA);
     const probe = {

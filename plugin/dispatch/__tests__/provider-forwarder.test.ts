@@ -4,6 +4,7 @@
  * wrapper end-to-end passes that run through it.
  */
 import { afterEach, describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -63,6 +64,332 @@ function startForwarder(
   activeForwarders.push(started.value);
   return started.value;
 }
+
+/** Wait until `ready()` holds or the deadline passes. */
+async function until(ready: () => boolean, ms = 2_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!ready() && Date.now() < deadline) await Bun.sleep(10);
+}
+
+describe("provider loopback forwarder and transient transport resets", () => {
+  it("retries a pre-header ECONNRESET on a fresh connection and keeps the request intact", async () => {
+    const calls: Array<{
+      href: string;
+      method: string | undefined;
+      redirect: string | undefined;
+      body: string;
+      signal: boolean;
+    }> = [];
+    const started = startProviderForwarder({
+      upstreamBaseUrl: "https://api.openscale.so/v1",
+      allowedHosts: ["api.openscale.so"],
+      fetchImpl: (async (
+        input: Parameters<typeof fetch>[0],
+        init: Parameters<typeof fetch>[1],
+      ) => {
+        const raw = init?.body;
+        calls.push({
+          href: typeof input === "string" ? input : input.toString(),
+          method: init?.method,
+          redirect: init?.redirect,
+          body:
+            raw instanceof ArrayBuffer
+              ? new TextDecoder().decode(raw)
+              : String(raw ?? ""),
+          signal: init?.signal !== undefined && init.signal !== null,
+        });
+        if (calls.length <= 2)
+          throw new TypeError(
+            "ECONNRESET: The socket connection was closed unexpectedly",
+          );
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch,
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    activeForwarders.push(started.value);
+
+    const res = await fetch(`${started.value.url}/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${SENTINEL}` },
+      body: "payload-bytes",
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(calls).toEqual(
+      Array.from({ length: 3 }, () => ({
+        href: "https://api.openscale.so/v1/messages",
+        method: "POST",
+        redirect: "manual",
+        body: "payload-bytes",
+        signal: true,
+      })),
+    );
+  });
+
+  it("still enforces allowed hosts on the response a retry returned", async () => {
+    let calls = 0;
+    const started = startProviderForwarder({
+      upstreamBaseUrl: "https://api.openscale.so/v1",
+      allowedHosts: ["api.openscale.so"],
+      fetchImpl: (async () => {
+        calls++;
+        if (calls === 1) throw new TypeError("connection reset by peer");
+        return new Response(null, {
+          status: 307,
+          headers: { Location: "https://evil.example/steal" },
+        });
+      }) as unknown as typeof fetch,
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    activeForwarders.push(started.value);
+
+    const res = await fetch(`${started.value.url}/messages`, {
+      method: "POST",
+      body: "payload",
+    });
+    expect(res.status).toBe(502);
+    expect(res.headers.get("location")).toBeNull();
+    const body = (await res.json()) as { error?: { type?: string } };
+    expect(body.error?.type).toBe("jig_redirect_refused");
+    expect(calls).toBe(2);
+  });
+
+  it("returns 502 jig_upstream_error when pre-header retries are exhausted", async () => {
+    let calls = 0;
+    const started = startProviderForwarder({
+      upstreamBaseUrl: "https://api.openscale.so/v1",
+      allowedHosts: ["api.openscale.so"],
+      fetchImpl: (async () => {
+        calls++;
+        throw new TypeError(
+          "ECONNRESET: The socket connection was closed unexpectedly",
+        );
+      }) as unknown as typeof fetch,
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    activeForwarders.push(started.value);
+
+    const res = await fetch(`${started.value.url}/messages`, {
+      method: "POST",
+      body: "payload",
+    });
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as {
+      error?: { type?: string; message?: string };
+    };
+    expect(body.error?.type).toBe("jig_upstream_error");
+    expect(calls).toBe(3);
+  });
+
+  it("does not retry a non-transport HTTP error response", async () => {
+    let calls = 0;
+    const started = startProviderForwarder({
+      upstreamBaseUrl: "https://api.openscale.so/v1",
+      allowedHosts: ["api.openscale.so"],
+      fetchImpl: (async () => {
+        calls++;
+        return new Response("upstream failed", { status: 500 });
+      }) as unknown as typeof fetch,
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    activeForwarders.push(started.value);
+
+    const res = await fetch(`${started.value.url}/messages`);
+    expect(res.status).toBe(500);
+    expect(await res.text()).toBe("upstream failed");
+    expect(calls).toBe(1);
+  });
+
+  it("gives each retried attempt a fresh responseTimeoutMs deadline", async () => {
+    let calls = 0;
+    const started = startProviderForwarder({
+      upstreamBaseUrl: "https://api.openscale.so/v1",
+      allowedHosts: ["api.openscale.so"],
+      responseTimeoutMs: 100,
+      fetchImpl: ((
+        _input: Parameters<typeof fetch>[0],
+        init: Parameters<typeof fetch>[1],
+      ) => {
+        calls++;
+        if (calls === 1)
+          return Promise.reject(
+            new TypeError(
+              "ECONNRESET: The socket connection was closed unexpectedly",
+            ),
+          );
+        return new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      }) as unknown as typeof fetch,
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    activeForwarders.push(started.value);
+
+    const res = await fetch(`${started.value.url}/messages`);
+    expect(res.status).toBe(504);
+    expect(calls).toBe(2);
+  });
+
+  it("honors shutdown during retry backoff and does not try again", async () => {
+    let calls = 0;
+    const started = startProviderForwarder({
+      upstreamBaseUrl: "https://api.openscale.so/v1",
+      allowedHosts: ["api.openscale.so"],
+      fetchImpl: (async () => {
+        calls++;
+        throw new TypeError(
+          "ECONNRESET: The socket connection was closed unexpectedly",
+        );
+      }) as unknown as typeof fetch,
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    activeForwarders.push(started.value);
+
+    const pending = fetch(`${started.value.url}/messages`, {
+      method: "POST",
+      body: "payload",
+    });
+    await until(() => calls === 1);
+    await started.value.stop();
+    await pending.catch(() => undefined);
+    await Bun.sleep(150);
+    expect(calls).toBe(1);
+  });
+
+  it("honors the caller's abort during retry backoff and does not try again", async () => {
+    let calls = 0;
+    const started = startProviderForwarder({
+      upstreamBaseUrl: "https://api.openscale.so/v1",
+      allowedHosts: ["api.openscale.so"],
+      fetchImpl: (async () => {
+        calls++;
+        throw new TypeError(
+          "ECONNRESET: The socket connection was closed unexpectedly",
+        );
+      }) as unknown as typeof fetch,
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    activeForwarders.push(started.value);
+
+    await fetch(`${started.value.url}/messages`, {
+      method: "POST",
+      body: "payload",
+      signal: AbortSignal.timeout(15),
+    }).catch(() => undefined);
+    await Bun.sleep(150);
+    expect(calls).toBe(1);
+  });
+
+  it("aborts the downstream body cleanly on a mid-stream ECONNRESET", async () => {
+    let upstreamController:
+      | ReadableStreamDefaultController<Uint8Array>
+      | undefined;
+    const started = startProviderForwarder({
+      upstreamBaseUrl: "https://api.openscale.so/v1",
+      allowedHosts: ["api.openscale.so"],
+      fetchImpl: (async () => {
+        const encoder = new TextEncoder();
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              upstreamController = controller;
+              controller.enqueue(encoder.encode("first"));
+            },
+          }),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }) as unknown as typeof fetch,
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    activeForwarders.push(started.value);
+
+    const res = await fetch(`${started.value.url}/stream`);
+    expect(res.status).toBe(200);
+    const reader = res.body?.getReader();
+    expect(reader).toBeDefined();
+    const first = await reader?.read();
+    expect(new TextDecoder().decode(first?.value)).toBe("first");
+    upstreamController?.error(
+      Object.assign(
+        new TypeError(
+          `ECONNRESET: The socket connection was closed unexpectedly ${SENTINEL}`,
+        ),
+        { code: "ECONNRESET" },
+      ),
+    );
+    let failed: unknown = null;
+    try {
+      await reader?.read();
+    } catch (error) {
+      failed = error;
+    }
+    expect(failed).not.toBeNull();
+    expect(String(failed)).not.toContain(SENTINEL);
+  });
+
+  it("logs a structured host/code warning on a mid-stream reset without leaking credentials", () => {
+    const script = `
+import { startProviderForwarder } from ${JSON.stringify(join(import.meta.dir, "../lib/provider-forwarder.ts"))};
+const leak = process.env.LEAK_VALUE;
+let upstreamController;
+const started = startProviderForwarder({
+  upstreamBaseUrl: "https://api.openscale.so/v1",
+  allowedHosts: ["api.openscale.so"],
+  fetchImpl: async () => new Response(new ReadableStream({
+    start(controller) { upstreamController = controller; controller.enqueue(new TextEncoder().encode("chunk")); },
+  }), { status: 200, headers: { "content-type": "text/plain" } }),
+});
+if (!started.ok) throw new Error(started.failure.reason);
+const res = await fetch(started.value.url + "/messages", {
+  method: "POST",
+  headers: { authorization: "Bearer " + leak },
+  body: "body-" + leak,
+});
+const reader = res.body.getReader();
+await reader.read();
+upstreamController.error(Object.assign(new TypeError("ECONNRESET: " + leak), { code: "ECONNRESET" }));
+let outcome = "completed";
+try { await reader.read(); } catch { outcome = "aborted"; }
+await started.value.stop();
+console.log(outcome);
+`;
+    const leak = "sentinel-secret-credential-77bc";
+    const r = spawnSync(process.execPath, ["-e", script], {
+      env: {
+        ...process.env,
+        JIG_LOG: "warn",
+        JIG_LOG_FORMAT: "json",
+        LEAK_VALUE: leak,
+      },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(String(r.stdout).trim()).toBe("aborted");
+    const lines = String(r.stderr)
+      .split("\n")
+      .filter((line) => line.trimStart().startsWith("{"))
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const warning = lines.find(
+      (line) =>
+        line.message === "provider forwarder upstream response stream failed",
+    );
+    expect(warning).toMatchObject({
+      level: "warn",
+      host: "api.openscale.so",
+      code: "ECONNRESET",
+    });
+    expect(String(r.stderr)).not.toContain(leak);
+    expect(JSON.stringify(warning)).not.toContain("ECONNRESET: The socket");
+  });
+});
 
 describe("provider loopback forwarder", () => {
   it("answers 504 when upstream sends no headers in time, and lets a started body outlast the deadline", async () => {
@@ -276,7 +603,7 @@ describe("provider loopback forwarder", () => {
     const started = startProviderForwarder({
       upstreamBaseUrl: "https://api.openscale.so/v1",
       allowedHosts: ["api.openscale.so"],
-      fetchImpl: (async (input) => {
+      fetchImpl: (async (input: Parameters<typeof fetch>[0]) => {
         const href = typeof input === "string" ? input : input.toString();
         calls.push(href);
         if (href.endsWith("/downgrade")) {
@@ -291,7 +618,7 @@ describe("provider loopback forwarder", () => {
             Location: "https://user:pass@api.openscale.so/v1/responses",
           },
         });
-      }) as typeof fetch,
+      }) as unknown as typeof fetch,
     });
     expect(started.ok).toBe(true);
     if (!started.ok) return;

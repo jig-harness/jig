@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { observeProviderTransport } from "../scripts/lib/driver/pass-provider-transport.ts";
 import { observeProviderWall } from "../scripts/lib/driver/pass-provider-wall.ts";
 
 function event(type: string, fields: Record<string, unknown> = {}): string {
@@ -125,5 +126,47 @@ describe("OpenCode provider walls read from the pass stream", () => {
     ];
     observer.observe("stdout", Buffer.from(`${lines.join("\n")}\n`));
     expect(observer.finish(true)).toBeNull();
+  });
+
+  test("reads a harness transport reset only from a failed pass with no account refusal", () => {
+    const reset = event("error", {
+      error: {
+        type: "unknown",
+        message:
+          "Transport: ECONNRESET: The socket connection was closed unexpectedly",
+      },
+    });
+    const failed = observeProviderTransport("opencode");
+    failed.observe("stderr", Buffer.from(`${reset}\n`));
+    expect(failed.finish(false)).toMatchObject({
+      code: "ECONNRESET",
+      source: "harness",
+    });
+    const recovered = observeProviderTransport("opencode");
+    recovered.observe("stderr", Buffer.from(`${reset}\n`));
+    expect(recovered.finish(true)).toBeNull();
+
+    const refused = observeProviderTransport("opencode");
+    refused.observe(
+      "stdout",
+      Buffer.from(
+        `${event("error", { error: { type: "provider.quota" } })}\n${reset}\n`,
+      ),
+    );
+    expect(refused.finish(false)).toBeNull();
+  });
+
+  test("reads the forwarder's 502 jig_upstream_error from a failed pass", () => {
+    const observer = observeProviderTransport("opencode");
+    observer.observe(
+      "stderr",
+      Buffer.from(
+        'API Error: 502 {"error":{"type":"jig_upstream_error","message":"Jig could not reach provider host"}}\n',
+      ),
+    );
+    expect(observer.finish(false)).toMatchObject({
+      code: "ECONNRESET",
+      source: "forwarder",
+    });
   });
 });

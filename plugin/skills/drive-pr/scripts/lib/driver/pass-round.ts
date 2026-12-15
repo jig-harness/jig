@@ -42,7 +42,9 @@ import type { RunOptions, RunResult } from "../proc.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
 import { observeProviderWall } from "./pass-provider-wall.ts";
+import { observeProviderTransport } from "./pass-provider-transport.ts";
 import { PROVIDER_IDENTITY, PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
+import type { ProviderTransportReset } from "../../../../../shared/outbound/provider-transport.ts";
 import type { QuotaBlock } from "../quota/types.ts";
 
 /** The variable a pass reads its round from. */
@@ -161,6 +163,8 @@ function permissionObserver(make: () => PermissionRequestScanner) {
 
 export interface RoundPassResult extends RunResult {
   providerWall: QuotaBlock | null;
+  /** A confirmed transient provider transport reset the failed pass reported, if any. */
+  providerTransportReset: ProviderTransportReset | null;
   permissionRequest: string | null;
 }
 
@@ -178,31 +182,35 @@ function observePassOutput(
     harness !== null && PROVIDER_IDENTITY.test(identity ?? "")
       ? observeProviderWall(harness.name)
       : null;
+  const transport = observeProviderTransport(harness?.name);
   const permissionScan = harness?.permissionRequestScan;
   const permission =
     permissionScan === undefined
       ? null
       : permissionObserver(() => permissionScan());
-  const onInheritedOutput: RunOptions["onInheritedOutput"] =
-    startup === null && wall === null && permission === null
-      ? options.onInheritedOutput
-      : (stream, bytes) => {
-          startup?.observe(stream, bytes);
-          wall?.observe(stream, bytes);
-          permission?.observe(stream, bytes);
-          options.onInheritedOutput?.(stream, bytes);
-        };
+  const onInheritedOutput: RunOptions["onInheritedOutput"] = (
+    stream,
+    bytes,
+  ) => {
+    startup?.observe(stream, bytes);
+    wall?.observe(stream, bytes);
+    transport.observe(stream, bytes);
+    permission?.observe(stream, bytes);
+    options.onInheritedOutput?.(stream, bytes);
+  };
   return {
-    options: onInheritedOutput === undefined ? {} : { onInheritedOutput },
+    options: { onInheritedOutput },
     finish(result: RunResult): RoundPassResult {
       startup?.finish();
       const request = permission?.finish() ?? null;
       const passEnded = !result.timedOut && !result.spawnFailed;
+      const reset = transport.finish(result.code === 0);
       return {
         ...result,
         providerWall: passEnded
           ? (wall?.finish(result.code === 0) ?? null)
           : null,
+        providerTransportReset: passEnded ? reset : null,
         permissionRequest: passEnded && result.code !== 0 ? request : null,
       };
     },
@@ -243,6 +251,7 @@ function preparePassSpawn(
         spawnFailed: true,
         bufferExceeded: false,
         providerWall: null,
+        providerTransportReset: null,
         permissionRequest: null,
       },
     };
@@ -303,6 +312,7 @@ export function prepareRoundPass(
         spawnFailed: true,
         bufferExceeded: false,
         providerWall: null,
+        providerTransportReset: null,
         permissionRequest: null,
       },
     };

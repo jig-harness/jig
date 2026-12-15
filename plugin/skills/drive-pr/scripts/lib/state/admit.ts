@@ -42,6 +42,7 @@ export const LEASED_COMMANDS: ReadonlySet<string> = new Set([
   "takeover",
   "seed-ledger",
   "deadline-retries",
+  "transport-retries",
   "grant-rounds",
   "reset",
   "claim-ready-mark",

@@ -199,7 +199,16 @@ drive state (`deadlineRetries`), so a re-arm or a takeover does not reset it,
 and cleared when the drive converges or the PR closes (a clear that fails
 ends the drive with [`INDETERMINATE`](../../../protocol/drive-exits.md), printing the command that clears the count);
 past that budget
-it stops with [`PASS_DEADLINE`](../../../protocol/drive-exits.md) and says the budget is spent. A [`STALLED`](../../../protocol/drive-exits.md) drive gets one more
+it stops with [`PASS_DEADLINE`](../../../protocol/drive-exits.md) and says the budget is spent. A review pass or
+CI-repair pass that fails solely on a confirmed transient provider transport
+reset — a harness `Transport: ECONNRESET` event or the forwarder's
+`502 jig_upstream_error`, with no account refusal — restarts the same way
+within `drive.pass_transport_retries` (default 2) per drive, counted in the
+drive state (`transportRetries`) across re-arms and takeovers and cleared
+when the drive converges or the PR closes. It leaves the pass's work in the
+tree and tells the next pass what it inherits, and does not charge
+`drive.ci_repair_rounds` or park the account; past that budget it stops
+with a diagnostic naming the budget and what the pass left. A [`STALLED`](../../../protocol/drive-exits.md) drive gets one more
 round with the stand-down diagnostics in the pass's notice before it stops,
 and the stop prints what the passes recorded deciding at the end of the
 handoff narrative. A short usage wall is slept through as before.
