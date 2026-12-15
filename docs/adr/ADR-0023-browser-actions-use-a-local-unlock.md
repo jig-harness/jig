@@ -67,10 +67,12 @@ obligations cannot be met from the browser as they are on the host.
   HTTP fallback it sends nothing and stays read-only.
 - **The page's defences.** The strict content security policy that runs
   only the page's own script, and text from records rendered as data.
-- **Trust.** An act is trusted exactly as `jig send` from the person's
-  terminal is, until the [pass trust boundary](../../GLOSSARY.md) (plan item 40: the mechanisms
-  that tell a comment a pass posts under the person's login from the
-  person's own) lands. A decision class whose answers need that proof (an
+- **Trust.** Under a shared login, separating a pass's comments from the
+  person's remains an accepted risk of the
+  [pass trust boundary](../../GLOSSARY.md#pass-trust-boundary)
+  ([MECHANISMS.md](../../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
+  so an act is trusted exactly as `jig send` from the person's terminal is.
+  A decision class whose answers need stronger proof (an
   [attested class](../../GLOSSARY.md)) keeps its existing requirements.
 - **An answer sends only from a pick**, and is written by the module
   `jig send` writes it with.
@@ -186,8 +188,9 @@ for no other caller, these obligations are met as far as a browser can:
 The reason is ADR-0019's: a host route that
 took the page's calls would let any process running as the person press it.
 The cost is bounded because each act is a person's click and a handful of
-calls. The exception ends when a write route the person's acts may use
-exists on the host or the [hub](../../GLOSSARY.md), which item 40 decides.
+calls. The exception ends if a separate pass identity or attested proof enables a
+write route the person's acts may use on the host or the
+[hub](../../GLOSSARY.md).
 
 ### What the unlock does not prove
 
@@ -225,7 +228,9 @@ credentials differ, so the unlock needs a probe and a clear message where
 it is unavailable. Losing the credential means a new token and a new
 enrollment. A tampered page and the browser's memory remain risks. The
 host's budget sees a person's acts late and unattributed, within the bound
-above. No stronger proof of the author exists until item 40 lands.
+above. No stronger proof of the author exists while shared-login comments
+remain an accepted risk
+([MECHANISMS.md](../../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
 
 ## Extraction (decisions-become-checks)
 

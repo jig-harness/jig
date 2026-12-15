@@ -600,10 +600,11 @@ state write. Repeated deliveries share the request id. Failed and not-yet
 answers preserve ops-pending and show the next step. This adds a recheck
 entry point to today's once-at-merge follow-up decision.
 
-Until the [pass trust boundary](../GLOSSARY.md) (plan item 40: the
-mechanisms that tell a comment a pass posts under the person's login from
-the person's own) lands, these acts are trusted exactly as `jig send` from a
-person's terminal is. The unlock below does not improve what the forge or
+Under a shared login, separating a pass's comments from the person's remains
+an accepted risk of the
+[pass trust boundary](../GLOSSARY.md#pass-trust-boundary)
+([MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
+so these acts are trusted exactly as `jig send` from a person's terminal is. The unlock below does not improve what the forge or
 line can prove about the author. [Attested classes](../GLOSSARY.md),
 decision classes whose answers count only with proof that a person gave
 them, remain unavailable until their existing trust requirements are met. GitHub ships

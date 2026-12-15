@@ -84,11 +84,11 @@ for the conversation record.
   page's Send posts a parked decision's answer from the person's browser to
   the forge with a token kept in that browser alone
   ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md)),
-  and a laptop's further server writes come from stage 3 once item 40 settles
-  whose write is a person's
+  and a laptop's further server writes come from stage 3 once a separate pass
+  identity or attested proof establishes whose write is a person's
   ([When the dashboard writes](#when-the-dashboard-writes)). Merge ranking and
   local ordering or preview grant no merge authority; delegated auto-merge
-  remains gated on item 40 and item 9. The page's own acts, which the person's
+  remains gated on that proof and item 9. The page's own acts, which the person's
   browser sends straight to the forge or tracker, do not wait for stage 3
   ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
 - **Viewer grants are enforced server-side before data leaves.** Every view
@@ -139,7 +139,7 @@ into **Work**, **Merge**, **Inbox** and **Health**:
 | View | It answers | Built from |
 | --- | --- | --- |
 | **Work** | What is in flight across dispatchers in priority order: combined work queue by default, state, multiple [change areas](../GLOSSARY.md), per-round review history, freshness and gaps, activity intervals and an opened item's detail and thread | scoped snapshots, item 36's board read and placement, pickup progress, [drive ledgers](../GLOSSARY.md) and on-demand `jig ask --thread` for an opened detail |
-| **Merge** | What is ready to merge and in what order: heavier-first ranking by issue priority, released pickup holds, high-risk lines, total changed lines and time ready; local `Move first` and `Preview first` recheck impact; fresh head and base verification; explicit dependency-hold evidence | item 36's [merge-ready predicate](dispatch-board.md#ready-exactly), scoped readiness snapshots, change-area risk metadata and explicit pickup-hold dependency evidence |
+| **Merge** | What is ready to merge and in what order: heavier-first ranking by issue priority, the number of pickups waiting for that merge, high-risk lines, total changed lines and time ready; local `Move first` and `Preview first` recheck impact; fresh head and base verification; explicit dependency-hold evidence | item 36's [merge-ready predicate](dispatch-board.md#ready-exactly), scoped readiness snapshots, change-area risk metadata and explicit pickup-hold dependency evidence |
 | **Inbox** | What needs a human decision and what became of recent answers: open questions separated from the work queue, durable question identifiers, option versions, authenticated actor, confirmation preview, separate send versus station receipt states and settled outcomes | the line's framed needs (`jig ask --waiting`), [question groups](../GLOSSARY.md), browser Send state and `need_leaves` settled receipts |
 | **Health** | How the line and its hosts are performing: merged pull requests deduplicated by repository and pull request, pooled pickup-to-merge median cycle time, agent slot occupancy hours, new stalls, current capacity excluding stale hosts and per-host report freshness and status | the [outcome log](../GLOSSARY.md), host capacity and load reports and `hello` source status (with machine and fleet resources gated by owner visibility) |
 
@@ -204,7 +204,7 @@ ranking** so larger or higher-risk changes land first and smaller changes
 absorb any resulting conflicts. The ranking compares, in order:
 
 1. issue priority (`Urgent`, `High`, `Medium`, `Low`, `Unset`, `Unknown`);
-2. confirmed pickup holds released;
+2. the number of pickups whose confirmed wait is on this merge (an independent manual hold does not count);
 3. changed lines touching high-risk change areas, counting each file once even
    when several high-risk areas cover it;
 4. total changed lines (`+additions` + `-deletions`);
@@ -214,14 +214,14 @@ with repository name, then issue number (absent last), then pull request number
 settling ties so the order is total even for pull requests with no item, and
 unknown values sorting last in each comparison.
 
-**Explicit dependency-hold evidence.** Released pickup holds must come from
+**Explicit dependency-hold evidence.** Waiting pickups must come from
 explicit dependency evidence rather than `LineReady.unblocks` alone, which
-tracks serialized pull requests. Releasing a hold does not guarantee immediate
+tracks serialized pull requests. A merge ends a dependency wait but does not guarantee immediate
 pickup, because other dispatcher eligibility checks still apply.
 
 **Local merge preview and fresh head/base recheck.** Selecting a ready pull
-request shows its verified checks, change-area risk breakdown, pickup holds it
-would release and pull requests targeting the same repository and base that
+request shows its verified checks, change-area risk breakdown, pickups waiting
+on it and pull requests targeting the same repository and base that
 will need a fresh check after the merge. **Move first** reorders candidates
 locally in the browser (the local order also appears in Work detail until
 reload), **Preview first** shows the hypothetical post-merge state within
@@ -230,7 +230,7 @@ pull requests highlight where to recheck, while only fresh forge checks against
 the exact head and updated base can confirm a conflict. Ranking and local
 preview grant no authority to merge: merging remains the person's act through
 the pinned merge command, the forge or the Orca panel, while server commits and
-delegated auto-merge remain gated on item 40 and item 9. Any future GitHub App
+delegated auto-merge remain gated on that proof and item 9. Any future GitHub App
 approval flow requires separate authorization, revision binding, refresh,
 confirmation and auditing.
 
@@ -606,10 +606,11 @@ browser for the target repository's owner
   pasted one.
 - **Trust is `jig send`'s from a terminal.** A comment the page posts is the
   person's login's comment, counted by the drive's rule for an author
-  (`shared/trusted-authors.ts`), until
-  [item 40](plan.md#40-the-pass-trust-boundary-as-mechanisms) settles how a
-  comment a pass posts under the person's login is told from the person's
-  own. A pass that holds the person's login can already post an answer, so
+  (`shared/trusted-authors.ts`); under a shared login, separating a pass's
+  comments from the person's remains an accepted risk in
+  [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
+  until passes run under a separate identity. A pass that holds the person's
+  login can already post an answer, so
   Send opens no hole such a process does not have. The record names the
   person's login and `dashboard (browser)` as its writer, which tells a
   reader where the answer came from and adds no authority.
@@ -687,18 +688,23 @@ that keeps it.
 **Other writes.** Merging and every other act stay with `jig send`, the
 pinned merge command and the Orca panel until stage 3. Merge's heavier-first
 ranking, `Move first` and `Preview first` are local browser operations that
-grant no merge authority; delegated auto-merge stays gated on item 40 and item
-9, and any future GitHub App approval flow requires separate authorization,
+grant no merge authority; delegated auto-merge stays gated on separate proof
+of a person's action and item 9, and any future GitHub App approval flow requires separate authorization,
 revision binding, refresh, confirmation and auditing. On a host, drive
 passes run with the person's forge login, so a commit button the host
 serves could be pressed by any process running as the person, a pass
-included. So the server gains no write route until item 40 settles whose
-write is a person's; stage 3 then settles which proof that a person is
-present each of its commits asks for. The act route
+included (an accepted shared-login risk in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
+So a commit route the server serves gains no place until a separate pass
+identity or attested proof can tell a person's write from a pass's; stage 3
+then settles which proof that a person is present each of its commits asks
+for. The opt-in act route already in place
 ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md#the-act-route))
-writes nothing itself: off by default and on the private socket alone, it
-hands a listed person's confirmed act to `jig send` and never merges. Answers to parked decisions are not
-among them: they go by Send.
+is a different path: off by default and on the private socket alone, it
+accepts a listed login's confirmed act on a granted device and hands it to
+`jig send` to write, never merges, and proves no person to the drive — a
+same-user pass can open the socket too. Answers to parked decisions are
+not among them: they go by Send.
 
 **The Orca panel's writes.** The panel's answer box and merge button run
 `jig send` and the pinned merge command as the person, reached by a click in
@@ -710,25 +716,30 @@ on an event the browser marks as the user's own (`isTrusted`). That stops a
 script sending it made-up events, not input that a process running as the
 person injects through the operating system, which the browser marks as
 the user's own too. If the try finds a way to drive the panel from outside
-Orca's window, the answer box and the merge button are held back until item 40
-settles, and the panel offers the answer line to copy. A pass or any
+Orca's window, the answer box and the merge button are held back until a
+separate pass identity or attested proof separates a person's action from a
+pass's, and the panel offers the answer line to copy. A pass or any
 process that holds the person's login can already post a comment or run a
-merge command under it, so it needs no panel to answer its own park or to
-merge, and until item 40 the panel opens no hole such a process does not
-already have. The panel's answers carry `jig send`'s record, which names
-the writer and its host, with no plan and no proof. Once item 40 tells a
-person's answer from a pass's, the panel's and the page's answers are held
-to the same rule as every other answer.
+merge command under it (an accepted shared-login risk in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
+so it needs no panel to answer its own park or to
+merge, and under that shared login the panel opens no hole such a process
+does not already have. The panel's answers carry `jig send`'s record, which
+names the writer and its host, with no plan and no proof. Once a separate
+identity or attested proof tells a person's answer from a pass's, the
+panel's and the page's answers are held to the same rule as every other
+answer.
 
 **The page's own acts are a different path.** Under [ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md) and
 [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md), the person's browser sends an act straight to the
 forge or tracker with the person's own token, never through the host, and an
-act is trusted as `jig send` from the person's terminal is. Item 40 is no
-prerequisite of them; the overview's physical-device probes must pass before
-any action code beyond Send is built, and item 40 only gives a class that
-needs proof its proof.
+act is trusted as `jig send` from the person's terminal is. Separate pass
+identity is no prerequisite of them; the overview's physical-device probes
+must pass before any action code beyond Send is built, and only a class
+that needs proof waits on a mechanism that supplies that proof.
 
-**If item 40 never settles**, the server never writes. Stage 3 still builds its
+**Without a separate pass identity or attested proof**, the server serves no
+commit route of its own. Stage 3 still builds its
 steps 2 and 3, not step 1: the runner, `plan` and the chat, which explains
 and drafts without writing. Its plan cards offer the command to copy, and a
 person answers with Send, `jig send` or the panel. Stages 1 and 2 stand on their
@@ -783,10 +794,11 @@ person's. These rules keep every write theirs:
   writes once; expired, it is refused and the page plans again. So a crash
   never doubles a write. A verb's audit lives in the forge's own event (who
   set the label or the assignment, who merged) and the plan's file, which
-  `jig gc` removes 90 days after it settles. Until item 40 settles, either
+  `jig gc` removes 90 days after it settles. Under a shared login, either
   is the word of the person's login, which a pass holding that login could
-  also write; item 40's protected mark or separate identity is what makes
-  it evidence.
+  also write (an accepted risk in
+  [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions));
+  a protected mark or separate identity is what would make it evidence.
 - **The runner is one implementation behind an interface, locked down.**
   The dashboard hands a runner the system prompt, the replayed turns and its tool
   server (a Model Context Protocol server started for the turn) and reads
@@ -1676,7 +1688,7 @@ that fixture; 8 needs 3, 6 and 7; 9 needs 8's fixtures; 10 needs 9.
    per-round review history with gaps, heavier-first Merge ranking with local
    `Move first` and `Preview first` recheck impact, separated Inbox decisions
    and receipts, and deduplicated Health activity and capacity views. Stage
-   3's operator chat sits alongside that layout; if item 40 changes what a
+   3's operator chat sits alongside that layout; if a later proof mechanism changes what a
    write asks for, a confirmation card adapts inside it.
 10. **The Relay views (Work, Merge, Inbox and Health)** implementing the
    approved prototype's integration contracts for standalone Dispatch and Hub,
@@ -1732,10 +1744,13 @@ a requirement whatever that result.
 8. The Orca catalog and the host's staged install.
 9. A link from each notice to its Inbox decision card.
 
-**Stage 3: the chat, and writes once item 40 settles whose write is a
-person's.** Steps 2 and 3 need nothing from item 40. Step 1 waits for
-item 40 and commits the plans step 2 renders; until it is built, a plan
-card offers its command to copy.
+**Stage 3: the chat, and host writes once a separate identity or attested
+proof separates a person's write from a pass's.** Steps 2 and 3 need none of
+that. Step 1 waits for that separation (recorded as an accepted shared-login
+risk in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions))
+and commits the plans step 2 renders; until it is built, a plan card offers
+its command to copy.
 
 1. Proof that a person is present, `commit` with the plan's durable states,
    its file's `jig gc` kind and the plan id beside its record,
@@ -1760,7 +1775,8 @@ starts with seams in the dispatcher that these stages do not need.
   authority. The page gives the link and the
   [pinned merge command](dispatch-board.md#the-merge-command); the panel's
   button runs that command as the person, with no route into a host. Server
-  commits and delegated auto-merge stay gated on item 40 and item 9.
+  commits and delegated auto-merge stay gated on separate proof of a person's
+  action and item 9.
 - **A forwarded dashboard per host, or the forge's own views, in place of
   stages 2 and 3.** Forwarding a host's dashboard over SSH (`ssh -L`) is
   how a laptop reads stage 1's page; it shows one host per tab and joins
