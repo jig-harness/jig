@@ -939,8 +939,9 @@ pull request per step:
   Stored observations record consumer-selected expiry. The outcome log and its
   monthly `dispatch-outcome-log` JSONL copies are never removed or redacted;
   they carry no log excerpts or hypothesis ledgers, and their `ended` rows
-  keep the `closing-report/v1` fields beside closed outcome codes, evidence
-  record IDs, links and reason text.
+  keep the `closing-report/v1` fields the closing report store retains
+  beside closed outcome codes, launch record IDs, target links and reason
+  text.
 - **Owner-leased M11 canonical-issue reconciler and expiry jobs** (after
   `#3219`): read `ci.watch_workflows` strictly from the repository's default
   branch, confirm failed runs on the forge at use, run
@@ -994,8 +995,9 @@ text it posted and unknown-identity text is flagged for a person, the
 evidence record ID and CI run link stay when evidence expires, the outcome
 log and its monthly `dispatch-outcome-log` JSONL copies are never removed or
 redacted and carry no log excerpts or hypothesis ledgers; their `ended` rows
-keep the `closing-report/v1` fields beside closed outcome codes, evidence
-record IDs, links and reason text; the reconciler
+keep the `closing-report/v1` fields the closing report store retains beside
+closed outcome codes, launch record IDs, target links and reason text; the
+reconciler
 maintains one canonical issue per cause across recurrences and closes it on a
 complete passing run that covers the failing job, a claimed investigation
 pickup terminates cleanly in each closed exit outcome with draft-only pull

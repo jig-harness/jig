@@ -161,8 +161,9 @@ Evidence handling and identity normalization live in shared plugin modules
   framed card) that passes through the sanitizer. The outcome log (`plugin/RECORDS.md` `log`) and its monthly
   `dispatch-outcome-log` JSONL copies are never removed or redacted. They
   carry no log excerpts or hypothesis ledgers; their `ended` rows keep the
-  `closing-report/v1` fields (conclusion, cause, next step, decision)
-  beside closed outcome codes, evidence record IDs, links and reason text.
+  `closing-report/v1` fields the closing report store retains (conclusion,
+  cause, next step, question, decision, gate failure and writer) beside
+  closed outcome codes, launch record IDs, target links and reason text.
   Evidence in durable state
   carries a consumer-selected expiry. Each host's own scheduled job removes
   or redacts expired evidence in its local durable state (stored
@@ -182,9 +183,9 @@ Evidence handling and identity normalization live in shared plugin modules
   a conflict or a need for a person rather than overwritten. Redaction
   preserves a decision record's schema, option IDs, and answer binding so
   readers still read it as that decision. It leaves the fingerprint,
-  classification, canonical issue binding, CI run link, and durable streak
-  and breaker state in place; sanitizing an excerpt does not licence keeping
-  it.
+  classification, canonical issue binding, evidence record ID, CI run link,
+  and durable streak and breaker state in place; sanitizing an excerpt does
+  not licence keeping it.
 - **Versioned cause fingerprint.** Sanitized diagnostics extracted via
   `plugin/skills/fix-ci/scripts/parse-ci-log.ts` and `plugin/shared/ci-log.ts`
   reduce to a deterministic [cause fingerprint](../GLOSSARY.md) containing:

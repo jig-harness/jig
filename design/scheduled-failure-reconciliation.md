@@ -71,8 +71,9 @@ lifecycle needs. The outcome log
 (`plugin/RECORDS.md` `log`) and its monthly `dispatch-outcome-log` JSONL
 copies are never removed or redacted; they carry no log excerpts or
 hypothesis ledgers, and their `ended` rows keep the `closing-report/v1`
-fields (conclusion, cause, next step, decision) beside closed outcome codes,
-evidence record IDs, links and reason text. The retention period is a
+fields the closing report store retains (conclusion, cause, next step,
+question, decision, gate failure and writer) beside closed outcome codes,
+launch record IDs, target links and reason text. The retention period is a
 consumer value.
 
 ### Durable per-cause state
