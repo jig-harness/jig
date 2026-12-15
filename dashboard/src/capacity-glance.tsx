@@ -5,6 +5,7 @@
  * words carry the slots and the state, so colour is never the only cue.
  */
 import type { LineAccount } from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import { slotSpoken } from "./capacity-account.tsx";
 import { accountId, glanceOf } from "./capacity-glance.ts";
 import type { Clock } from "./view.ts";
 
@@ -29,11 +30,16 @@ export function CapacityGlance({
       <div className="capacityGlance">
         {accounts.map((account, index) => {
           const chip = glanceOf(account, clock.nowMs);
+          const dispatch = account.dispatchHeld ?? account.held;
+          // A bare `2 + 1 / 6` says nothing aloud, so the chip is named the
+          // way its card speaks the same slots.
+          const spoken = `${chip.name}: ${slotSpoken(dispatch, account.workerHeld, account.cap, null)}, ${chip.quota}`;
           return (
             <a
               className="capacityChip"
               key={account.name}
               href={`#${accountId(index)}`}
+              aria-label={spoken}
             >
               <span className="capacityChipName">{chip.name}</span>
               <span className="capacityChipSlots">{chip.slots}</span>

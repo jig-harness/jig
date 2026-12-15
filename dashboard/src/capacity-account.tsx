@@ -49,8 +49,8 @@ function slotFigure(
   return `${dispatch} + ${worker ?? "?"} / ${cap}${occupancy === null ? "" : ` · ${occupancy}`}`;
 }
 
-/** The same figure a screen reader hears: an unread worker is unknown, never zero. */
-function slotSpoken(
+/** The same figure a screen reader hears, for the card and the account's glance chip: an unread worker is unknown, never zero. */
+export function slotSpoken(
   dispatch: number,
   worker: number | undefined,
   cap: number,

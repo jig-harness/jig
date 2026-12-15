@@ -4,6 +4,7 @@ import { ISO_SHAPE, REVIEW_STAGE } from "../../shared/capacity/snapshot.ts";
 import { validateSnapshot } from "../../shared/capacity/validate.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { parseMs } from "../../shared/time.ts";
 import { CONCURRENCY_HOUR_MINUTES } from "./capacity-core.ts";
 import { collectDispatchConsumption } from "./capacity-collect.ts";
 import type { DispatchCost } from "./capacity-state.ts";
@@ -52,28 +53,48 @@ function isMoment(value: unknown): value is string {
   return typeof value === "string" && ISO_SHAPE.test(value);
 }
 
+/** The instant a moment names, or `null` when its shape is right but the calendar has no such instant. */
+function momentMs(value: string): number | null {
+  const ms = parseMs(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /**
  * One bucket an hour at most, each with a time that reads and a count that is
- * a count: a series of finer buckets, of more than `MAX_CONCURRENCY_BUCKETS`,
- * or with a negative or fractional count, is not one the page can draw.
+ * a count: a series with no bucket, of finer buckets, of more than
+ * `MAX_CONCURRENCY_BUCKETS`, of negative or fractional counts, or whose
+ * buckets are not real instants one declared step apart in order, is not one
+ * the page can draw.
  */
 function isConcurrencyHours(
   value: unknown,
 ): value is DashboardConcurrencyHours {
   if (!isRecord(value)) return false;
-  const { stepMinutes, buckets } = value;
+  const { stepMinutes, buckets, complete } = value;
+  if (typeof complete !== "boolean") return false;
   if (
     !count(stepMinutes) ||
     stepMinutes < CONCURRENCY_HOUR_MINUTES ||
     stepMinutes > 1440
   )
     return false;
-  if (!Array.isArray(buckets) || buckets.length > MAX_CONCURRENCY_BUCKETS)
+  if (
+    !Array.isArray(buckets) ||
+    buckets.length === 0 ||
+    buckets.length > MAX_CONCURRENCY_BUCKETS
+  )
     return false;
-  return buckets.every(
-    (bucket) =>
-      isRecord(bucket) && isMoment(bucket.at) && count(bucket.launches),
-  );
+  const step = stepMinutes * 60_000;
+  let previous: number | null = null;
+  for (const bucket of buckets) {
+    if (!isRecord(bucket) || !isMoment(bucket.at) || !count(bucket.launches))
+      return false;
+    const at = momentMs(bucket.at);
+    if (at === null || (previous !== null && at - previous !== step))
+      return false;
+    previous = at;
+  }
+  return true;
 }
 
 /** The answer the page reads, from what the collector printed; exported so a test can give it a series of its own. */

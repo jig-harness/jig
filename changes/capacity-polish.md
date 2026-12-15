@@ -19,8 +19,11 @@ release: minor
   account's one disclosure. The dispatcher and worker slot legend now
   stands once in the Accounts header, and each card shows its occupancy
   beside the slot counts.
-- A flat-rate plan says so in words (`∞ Flat rate`) rather than reading as
-  an unmetered one, and a pay-per-token account's spend cap stands without
-  a quota block beside it. `GET /capacity` also carries an hourly
-  concurrency series, at most one bucket an hour; the shared
+- A flat-rate plan with no usage windows says so in words (`∞ Flat rate`)
+  rather than reading as an unmetered one; one whose recorded windows have
+  all reset or expired reads as `quota stale`, not unlimited, and one whose
+  read failed says its windows are unreadable. A pay-per-token account's
+  spend cap stands without a quota block beside it. `GET /capacity` also
+  carries an hourly concurrency series, at most one bucket an hour, which
+  says whether every launch record was read; the shared
   `capacity-snapshot/v1` report is unchanged.

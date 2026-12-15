@@ -9,7 +9,7 @@
  * never a zero: it has words of its own.
  */
 import type { LineAccount } from "../../plugin/dispatch/lib/dashboard-contract.ts";
-import { wallIsUp } from "./view.ts";
+import { admitted, wallIsUp } from "./view.ts";
 
 /** How a chip states a remaining share, in percent, one decimal at most. */
 const REMAINING = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
@@ -68,10 +68,9 @@ function lowestRemaining(account: LineAccount, nowMs: number): number | null {
 export function glanceQuota(account: LineAccount, nowMs: number): string {
   if (wallIsUp(account, nowMs)) return "walled";
   if (account.wallUnrecorded) return "wall not recorded";
-  // A weight no machine file recorded is unknown, not zero: only a
-  // configured zero keeps the account out of admission.
-  if (account.notAdmitted != null || account.weight?.configured === 0)
-    return "not admitted";
+  // Admission's own derivation, so a chip never shows an account the
+  // overview's callout counts as unable to start queued work.
+  if (!admitted(account, nowMs)) return "not admitted";
   const usage = account.usage;
   if (usage?.unread !== undefined || usage?.failure != null)
     return "quota unreadable";
@@ -82,9 +81,9 @@ export function glanceQuota(account: LineAccount, nowMs: number): string {
   }
   const remaining = lowestRemaining(account, nowMs);
   if (remaining !== null) return `${REMAINING.format(remaining)}% left`;
-  // A plan without a current window has no quota left to spend, whatever
-  // its kind; one that reports windows has them and they were not read.
-  return account.billing === "flat-rate" ? "∞ Flat rate" : "quota stale";
+  // Only a known absence of windows is unlimited; a plan that reports windows
+  // none of which is current has a quota no reading shows, whatever its kind.
+  return "quota stale";
 }
 
 /** What the chip for `account` shows at `nowMs`. */

@@ -512,9 +512,14 @@ describe("the hourly concurrency series a read passes through", () => {
     reviewSources: [],
     unread: { receipts: 0, launchRecords: 0, startupRows: 0, sessionFiles: 0 },
   });
-  const series = (buckets: unknown, stepMinutes = 60) => ({
+  const series = (
+    buckets: unknown,
+    stepMinutes = 60,
+    complete: unknown = true,
+  ) => ({
     stepMinutes,
     buckets,
+    complete,
   });
 
   it("passes a bounded series of whole hours through", () => {
@@ -538,13 +543,40 @@ describe("the hourly concurrency series a read passes through", () => {
       series([], 0),
       series([], -1),
       series([], 1.5),
+      // A series with no bucket draws no observation at all.
+      series([]),
       series([{ at: "yesterday", launches: 1 }]),
       series([{ at: "2026-11-30T12:00:00+01:00", launches: 1 }]),
+      // A date the calendar does not have passes the shape and names no moment.
+      series([{ at: "2026-02-30T00:00:00.000Z", launches: 1 }]),
+      // Buckets out of order, or not one declared step apart, draw a timeline
+      // the read never took.
+      series([
+        { at: isoFromMs(NOW - HOUR), launches: 1 },
+        { at: isoFromMs(NOW - 2 * HOUR), launches: 1 },
+      ]),
+      series(
+        [
+          { at: isoFromMs(NOW - 2 * HOUR), launches: 1 },
+          { at: isoFromMs(NOW - HOUR), launches: 1 },
+        ],
+        120,
+      ),
+      series([
+        { at: isoFromMs(NOW - 2 * HOUR), launches: 1 },
+        { at: isoFromMs(NOW - 2 * HOUR), launches: 1 },
+      ]),
       series([{ at: isoFromMs(NOW - HOUR), launches: -1 }]),
       series([{ at: isoFromMs(NOW - HOUR), launches: 1.5 }]),
       series([{ at: isoFromMs(NOW - HOUR), launches: "1" }]),
       series(tooMany),
       series("none"),
+      // Whether launches were left out is stated, never guessed.
+      {
+        stepMinutes: 60,
+        buckets: [{ at: isoFromMs(NOW - HOUR), launches: 1 }],
+      },
+      series([{ at: isoFromMs(NOW - HOUR), launches: 1 }], 60, "yes"),
     ];
     for (const concurrencyHours of refused)
       expect({

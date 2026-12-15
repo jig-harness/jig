@@ -36,7 +36,7 @@ function account(fields: AccountFields): LineAccount {
 
 function window(
   name: string,
-  percent: number,
+  percent: number | null,
   extra: Partial<LineUsageWindow> = {},
 ): LineUsageWindow {
   return {
@@ -120,10 +120,20 @@ describe("a glance chip's quota", () => {
     ).toBe("quota stale");
   });
 
-  it("says flat rate without a current window, and keeps a window it read", () => {
+  it("says flat rate only for a known absence of windows, and keeps a window it read", () => {
     expect(glanceQuota(account({ name: "a", billing: "flat-rate" }), NOW)).toBe(
       "∞ Flat rate",
     );
+    expect(
+      glanceQuota(
+        account({
+          name: "a",
+          billing: "flat-rate",
+          usage: reading([]),
+        }),
+        NOW,
+      ),
+    ).toBe("∞ Flat rate");
     expect(
       glanceQuota(
         account({
@@ -134,6 +144,37 @@ describe("a glance chip's quota", () => {
         NOW,
       ),
     ).toBe("39% left");
+  });
+
+  it("reports a flat-rate plan whose recorded windows are all stale as stale, not unlimited", () => {
+    expect(
+      glanceQuota(
+        account({
+          name: "a",
+          billing: "flat-rate",
+          usage: reading([
+            window("rolling", 61, {
+              resetsAt: new Date(NOW - HOUR).toISOString(),
+            }),
+            window("rolling", null, { status: "reset" }),
+          ]),
+        }),
+        NOW,
+      ),
+    ).toBe("quota stale");
+    expect(
+      glanceQuota(
+        account({
+          name: "a",
+          billing: "flat-rate",
+          usage: reading(
+            [window("rolling", 61)],
+            new Date(NOW - HOUR).toISOString(),
+          ),
+        }),
+        NOW,
+      ),
+    ).toBe("quota stale");
   });
 
   it("names the state that keeps the quota unknown", () => {
@@ -159,17 +200,22 @@ describe("a glance chip's quota", () => {
         NOW,
       ),
     ).toBe("not admitted");
-    // A weight no machine file recorded is unknown, not zero: it keeps the
-    // account in admission, so the chip does not call it out.
+    // A weight recorded as unreadable closes admission (`accounts.ts`), so the
+    // chip says so rather than showing the account as one that may be picked.
     expect(
       glanceQuota(
         account({
-          name: "unweighted",
+          name: "unrecorded",
           weight: { configured: null, effective: 40, reason: "unrecorded" },
         }),
         NOW,
       ),
-    ).toBe("quota unmetered");
+    ).toBe("not admitted");
+    // A snapshot written before host-local weights takes the default 100: the
+    // account is admitted, and the chip keeps its quota words.
+    expect(glanceQuota(account({ name: "unweighted" }), NOW)).toBe(
+      "quota unmetered",
+    );
   });
 
   it("tells an unmetered subscription, a spend cap and an unreadable reading apart", () => {

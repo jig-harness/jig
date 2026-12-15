@@ -52,6 +52,7 @@ const CONCURRENCY = [
 function concurrencyHours(): DashboardConcurrencyHours {
   return {
     stepMinutes: 60,
+    complete: true,
     buckets: CONCURRENCY.map((launches, at) => ({
       at: isoFromMs(NOW_MS - (CONCURRENCY.length - at - 1) * HOUR_MS),
       launches,

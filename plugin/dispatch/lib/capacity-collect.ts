@@ -352,6 +352,11 @@ function collectReport(
         at: isoFromMs(hour.atMs),
         launches: hour.launches,
       })),
+      // A launch record that did not read, and one still open that started
+      // before the read's look-back, both leave launches out: the series then
+      // holds at least what it counts, and says so.
+      complete:
+        unread.counts.launchRecords === 0 && !state.value.openBeforeLookback,
     },
   );
 }

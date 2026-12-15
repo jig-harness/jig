@@ -393,8 +393,8 @@ browserIt(
         "4 + ? / 25",
         "Worker briefs",
         "3 briefs",
-        "Frontier spend",
-        "At least 100% frontier",
+        "Frontier share",
+        "100% frontier of read tokens",
         "1 of 7 accounts flat-rate",
       ])
         expect(tiles).toContain(entry);
@@ -406,9 +406,9 @@ browserIt(
         await spark.getByRole("img").getAttribute("preserveAspectRatio"),
       ).toBe("none");
       expect(await spark.getByRole("img").getAttribute("aria-label")).toContain(
-        "at most 4 launches at once",
+        "peak 4 launches at once",
       );
-      expect(await spark.textContent()).toContain("peak 4 at once");
+      expect(await spark.textContent()).toContain("peak 4 launches at once");
       expect(
         await spark.locator("polyline").getAttribute("vector-effect"),
       ).toBe("non-scaling-stroke");
@@ -418,7 +418,7 @@ browserIt(
       const stage = await page.locator(".capacityStage").first().textContent();
       for (const entry of [
         "pickup",
-        "100% frontier",
+        "100% frontier of read tokens",
         "0% other models",
         "150,000 tokens",
       ])

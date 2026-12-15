@@ -11,7 +11,7 @@ import type { LineAccount } from "../../plugin/dispatch/lib/dashboard-contract.t
 import { excludedStages, weightRecorded } from "./capacity-overview.ts";
 import { capacityTime } from "./capacity-quota.tsx";
 import { GutterFold } from "./gutter.tsx";
-import { type Clock, wallIsUp } from "./view.ts";
+import { admitted, type Clock, wallIsUp } from "./view.ts";
 
 /** A word no list recorded is unknown, never empty: only an empty list says none. */
 function listed(values: readonly string[]): string {
@@ -35,10 +35,10 @@ function heldOut(
       reason:
         "A launch ended behind it, so no launch is admitted until it is cleared.",
     };
-  if (notAdmitted != null || weight?.configured === 0)
+  if (!admitted(account, clock.nowMs))
     return {
       state: "not admitted",
-      reason: notAdmitted ?? weight?.reason ?? "",
+      reason: notAdmitted ?? weight?.reason ?? "no routing weight recorded",
     };
   return null;
 }

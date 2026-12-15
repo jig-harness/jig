@@ -158,21 +158,21 @@ describe("the frontier token share", () => {
         ],
         cleanUnread,
       ),
-    ).toEqual({ percent: 55, tokens: 200, floor: false });
+    ).toEqual({ percent: 55, tokens: 200, partial: false });
   });
 
   it("leaves the share unknown when no token was read, keeping zero distinct from unknown", () => {
     expect(frontierShare([], cleanUnread)).toEqual({
       percent: null,
       tokens: null,
-      floor: false,
+      partial: false,
     });
     expect(
       frontierShare(
         [stage({ stage: "pickup", tokens: tokens(0, 0, 0, 0) })],
         cleanUnread,
       ),
-    ).toEqual({ percent: null, tokens: null, floor: false });
+    ).toEqual({ percent: null, tokens: null, partial: false });
     expect(
       frontierShare(
         [
@@ -203,20 +203,20 @@ describe("the frontier token share", () => {
         ],
         cleanUnread,
       ),
-    ).toEqual({ percent: 100, tokens: 10, floor: false });
+    ).toEqual({ percent: 100, tokens: 10, partial: false });
   });
 
-  it("marks the share a floor when launch usage was left unread", () => {
+  it("says the share is of the tokens read when usage was left unread", () => {
     expect(
       frontierShare(
         [stage({ stage: "pickup", launchesWithoutUsage: 2 })],
         cleanUnread,
-      ).floor,
+      ).partial,
     ).toBe(true);
-    expect(frontierShare([], { ...cleanUnread, launchRecords: 1 }).floor).toBe(
-      true,
-    );
-    expect(frontierShare([], { ...cleanUnread, sessionFiles: 1 }).floor).toBe(
+    expect(
+      frontierShare([], { ...cleanUnread, launchRecords: 1 }).partial,
+    ).toBe(true);
+    expect(frontierShare([], { ...cleanUnread, sessionFiles: 1 }).partial).toBe(
       true,
     );
   });
@@ -249,7 +249,7 @@ describe("a stage's bar", () => {
       frontierPct: 30,
       otherPct: 70,
       tokens: 100,
-      floor: false,
+      partial: false,
       empty: false,
     });
   });
@@ -259,12 +259,12 @@ describe("a stage's bar", () => {
       frontierPct: 0,
       otherPct: 0,
       tokens: 0,
-      floor: false,
+      partial: false,
       empty: true,
     });
     expect(
       stageShare(stage({ stage: "rearm", launchesWithoutUsage: 1 })),
-    ).toMatchObject({ floor: true });
+    ).toMatchObject({ partial: true });
   });
 });
 
@@ -324,8 +324,16 @@ describe("the flat-rate accounts", () => {
 });
 
 describe("a queued target's stage", () => {
-  it("reads a re-armable source as rearm, a merged or follow-up-held one as followup, and the rest as pickup", () => {
+  it("reads the stage its record names, else its source's own stage, and nothing for a hold that names none", () => {
+    // A stage a hold's record repeats wins over what its source alone says.
+    expect(
+      queuedStage(queued({ source: "held", group: "held", stage: "rearm" })),
+    ).toBe("rearm");
     expect(queuedStage(queued({ source: "re-armable", group: "starts" }))).toBe(
+      "rearm",
+    );
+    // A person's drive label asks for a re-arm, not a pickup.
+    expect(queuedStage(queued({ source: "label drive", group: "held" }))).toBe(
       "rearm",
     );
     expect(queuedStage(queued({ source: "merged", group: "starts" }))).toBe(
@@ -334,9 +342,12 @@ describe("a queued target's stage", () => {
     expect(
       queuedStage(queued({ source: "held", group: "followup-held" })),
     ).toBe("followup");
-    expect(queuedStage(queued({ source: "label drive", group: "held" }))).toBe(
+    expect(queuedStage(queued({ source: "assigned", group: "never" }))).toBe(
       "pickup",
     );
+    // A hold that does not repeat the stage it kept off names none: it is
+    // unknown, never guessed to be a pickup.
+    expect(queuedStage(queued({ source: "held", group: "held" }))).toBeNull();
   });
 });
 
@@ -368,6 +379,7 @@ describe("the zero-account-stage bottleneck", () => {
             queued({ pr: 13 }),
             queued({ pr: 14, repo: "example-org/web" }),
             queued({ source: "held", group: "held", pr: 15 }),
+            queued({ source: "held", group: "held", pr: 17, stage: "rearm" }),
             queued({ source: "re-armable", group: "starts", pr: 16 }),
           ],
         ),
@@ -375,29 +387,29 @@ describe("the zero-account-stage bottleneck", () => {
       ),
     ).toEqual([
       { stage: "followup", repo: "example-org/api", count: 2 },
+      { stage: "rearm", repo: "example-org/api", count: 2 },
       { stage: "followup", repo: "example-org/web", count: 1 },
-      { stage: "rearm", repo: "example-org/api", count: 1 },
     ]);
   });
 
-  it("keeps quiet when an account serves the stage, and with no account at all", () => {
+  it("keeps quiet when an account serves the stage, and calls out every named stage with no account at all", () => {
     expect(
       bottlenecks(
         lineOf([account({ name: "a", stages: ["followup"] })], [queued({})]),
         NOW,
       ),
     ).toEqual([]);
-    expect(bottlenecks(lineOf([], [queued({})]), NOW)).toEqual([]);
+    expect(bottlenecks(lineOf([], [queued({})]), NOW)).toEqual([
+      { stage: "followup", repo: "example-org/api", count: 1 },
+    ]);
   });
 
-  it("counts out an account behind a wall, unrecorded, unweighted or not admitted", () => {
+  it("counts out an account behind a wall, unrecorded or not admitted, and one whose weight no snapshot carries as admitted", () => {
     for (const excluded of [
       { wall: { resetAt: new Date(NOW + HOUR).toISOString(), source: "x" } },
       { wallUnrecorded: true },
       { notAdmitted: "The routing weight is zero." },
       { weight: { configured: 0, effective: 0, reason: "paused" } },
-      { weight: { configured: null, effective: 40, reason: "unrecorded" } },
-      { weight: undefined },
     ])
       expect({
         excluded,
@@ -425,5 +437,28 @@ describe("the zero-account-stage bottleneck", () => {
         NOW,
       ),
     ).toEqual([]);
+    // A snapshot written before host-local weights takes the default 100, so
+    // its account still starts the queued work.
+    expect(
+      bottlenecks(
+        lineOf([account({ name: "a", weight: undefined })], [queued({})]),
+        NOW,
+      ),
+    ).toEqual([]);
+    // A weight recorded as unreadable leaves admission closed.
+    expect(
+      bottlenecks(
+        lineOf(
+          [
+            account({
+              name: "a",
+              weight: { configured: null, effective: 40, reason: "unrecorded" },
+            }),
+          ],
+          [queued({})],
+        ),
+        NOW,
+      ),
+    ).toEqual([{ stage: "followup", repo: "example-org/api", count: 1 }]);
   });
 });

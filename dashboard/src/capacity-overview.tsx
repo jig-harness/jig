@@ -32,12 +32,12 @@ function fleetFigure(line: LineSnapshot): string {
   return `${slots.dispatch} + ${slots.worker ?? "?"} / ${slots.cap}`;
 }
 
-/** The frontier share of every stage's tokens, as the spend-mix tile reads it. */
+/** The frontier share of the tokens read, as the frontier tile reads it. */
 function frontierFigure(capacity: DashboardCapacity | null): string {
   if (capacity === null) return "Not read";
   const share = frontierShare(capacity.stages, capacity.unread);
   if (share.percent === null) return "Unknown";
-  return `${share.floor ? "At least " : ""}${percentText(share.percent)} frontier`;
+  return `${percentText(share.percent)} frontier${share.partial ? " of read tokens" : ""}`;
 }
 
 function Tile({
@@ -84,7 +84,7 @@ function Tiles({
         note="What the workers were briefed to do over this window."
       />
       <Tile
-        label="Frontier spend"
+        label="Frontier share"
         figure={frontierFigure(capacity)}
         note={
           line === null
@@ -131,7 +131,12 @@ function Sparkline({
     return <p className="capacityNote">Hourly concurrency unavailable.</p>;
   const peak = peakOf(series.buckets);
   const from = series.buckets[0]?.at;
-  const label = `Hourly concurrency from ${from === undefined ? "unknown" : capacityTime(from, clock)} to ${capacityTime(capacity.window.until, clock)}: at most ${plural(peak, "launch", "launches")} at once`;
+  // A series that left launches out holds at least what it counts: its peak is
+  // a floor, never an upper bound.
+  const peakWords = series.complete
+    ? `peak ${plural(peak, "launch", "launches")} at once`
+    : `at least ${plural(peak, "launch", "launches")} at once, as far as the records read`;
+  const label = `Hourly concurrency from ${from === undefined ? "unknown" : capacityTime(from, clock)} to ${capacityTime(capacity.window.until, clock)}: ${peakWords}`;
   return (
     <figure className="capacitySpark">
       <svg
@@ -151,7 +156,7 @@ function Sparkline({
       </svg>
       <figcaption className="capacityNote">
         {plural(capacity.window.days, "day")} through{" "}
-        {capacityTime(capacity.window.until, clock)} · peak {peak} at once
+        {capacityTime(capacity.window.until, clock)} · {peakWords}
       </figcaption>
     </figure>
   );
@@ -186,8 +191,7 @@ function StageBar({ stage }: { stage: StageAnatomy }) {
           </div>
           <div className="capacityGaugeNotes">
             <span>
-              {percentText(share.frontierPct)} frontier
-              {share.floor ? " (at least)" : ""}
+              {`${percentText(share.frontierPct)} frontier${share.partial ? " of read tokens" : ""}`}
             </span>
             <span>{percentText(share.otherPct)} other models</span>
             <span>{COUNT.format(share.tokens)} tokens</span>
