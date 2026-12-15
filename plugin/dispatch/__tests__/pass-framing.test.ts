@@ -150,7 +150,29 @@ describe("a pickup's validation retries", () => {
       expect(line).toContain("never in the background");
       expect(line).toContain("two thirds of it have passed");
       expect(line).toContain("cause gates-failed");
-      expect(line).toContain("gate_failure");
+      expect(line).toContain(
+        "its gate_failure only when the base commit and the failing check are both known",
+      );
+      // A pre-push hook that runs the full gates counts as a run, so a stop
+      // path that would push through it again is ruled out.
+      expect(line).toContain(
+        "a pre-push hook that runs the full gates counts as a run",
+      );
+      expect(line).toContain(
+        "where the pre-push hook runs the full gates and both runs are spent",
+      );
+      // Where a repository requires validation before every push, that wins.
+      expect(line).toContain(
+        "where the repository requires validation before every push, push nothing",
+      );
+      // Validation commands carry a timeout before the deadline, and targeted
+      // reruns stop at the cutoff with them.
+      expect(line).toContain(
+        "run every full run and targeted check under a timeout that ends before the deadline",
+      );
+      expect(line).toContain(
+        "start no full run or targeted rerun that cannot finish before it",
+      );
       // A rule in the static prefix, ahead of the launch footer, so it stays cacheable.
       const footer = prompt.indexOf("\n---\n");
       expect(footer).toBeGreaterThan(0);

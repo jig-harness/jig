@@ -131,15 +131,21 @@ the `jig dispatch report` command for its closing report. In such a pass:
   files or the named gate), and starts the second full run only once they
   pass. When a check still fails after two fixes, or the second full run
   fails, it stops retrying: it pushes what is committed (unless the
-  repository requires validation before every push), records `failed`,
+  repository requires validation before every push, or the pre-push hook
+  runs the full gates and both runs are spent, when a push would run them
+  again and be refused), records `failed`,
   and gives the closing report the cause `gates-failed`, its
-  `gate_failure` and a diagnosis of what failed and what it tried. Once
-  two thirds of the deadline have passed, it starts no full run that
-  cannot finish before the deadline, and when the pull request cannot be
-  opened in the time left it pushes, records `failed` and says what
-  remains. A pass the wrapper stops at its deadline is recorded as
-  `timed-out` in the dispatcher's per-pass usage, apart from one the host
-  interrupted.
+  `gate_failure` only when the base commit and failing check are both
+  known, and a diagnosis of what failed and what it tried. It runs every
+  full run and targeted check under a timeout that ends before the
+  deadline with time left to push and record the result, so a hung check
+  cannot hold the pass until the wrapper stops it. Once
+  two thirds of the deadline have passed, it starts no full run or
+  targeted rerun that cannot finish before the deadline, and when the pull
+  request cannot be opened in the time left it pushes under the same
+  rule, records `failed` and says what remains. A pass the wrapper stops
+  at its deadline is recorded as `timed-out` in the dispatcher's per-pass
+  usage, apart from one the host interrupted.
 - **The host's test lock running out is a wait, not a question.** A push
   the pre-push hook refused only because its wait for the host's test lock
   ran out (the lock-wait timeout of the

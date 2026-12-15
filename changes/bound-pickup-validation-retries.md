@@ -12,6 +12,8 @@ release: patch
   gates after each small fix and end with no result. Its prompt now bounds
   validation: at most two full gate runs in the foreground, the failing
   checks alone rerun between them, and a clean `failed` with a
-  `gates-failed` diagnosis once the retries make no progress or two thirds
-  of the deadline have passed without the pull request in reach.
-  `/jig:do-item`'s dispatched-pass rules state the same bound.
+  `gates-failed` diagnosis once the retries make no progress. Each run and
+  targeted check has a timeout that ends before the deadline, and once two
+  thirds of the deadline have passed it starts none that cannot finish and
+  records `failed` with what remains. `/jig:do-item`'s dispatched-pass
+  rules state the same bound.
