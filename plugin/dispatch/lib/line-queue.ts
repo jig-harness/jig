@@ -8,18 +8,29 @@
  * The evidence and target helpers it exports (`text`, `prNumber`) are the
  * ones the queue and the line's needs share.
  */
-import type { LineQueued, QueueGroup } from "./dashboard-contract.ts";
+import type {
+  LineQueued,
+  QueueGroup,
+  QueuedStage,
+} from "./dashboard-contract.ts";
 import { SERIAL_UNDECIDED } from "./contention.ts";
 import type { RepoView } from "./line.ts";
 import {
   type QueuedFields,
   unplacedQueueFields,
 } from "./person-pickup-holds.ts";
-import type { Action, Evidence, LaunchOutcome } from "./types.ts";
+import type { Action, Evidence, LaunchOutcome, Stage } from "./types.ts";
 
 export function text(evidence: Evidence, field: string): string | null {
   const value = evidence[field];
   return typeof value === "string" && value !== "" ? value : null;
+}
+
+/** The queue's stage for a stage the tick's plan names; `undefined` for a stage no account starts. */
+function queueStageOf(stage: Stage): QueuedStage | undefined {
+  return stage === "pickup" || stage === "rearm" || stage === "followup"
+    ? stage
+    : undefined;
 }
 
 export function prNumber(target: string): number | null {
@@ -94,6 +105,7 @@ function plannedStage(view: RepoView, action: Action): LineQueued | null {
       {
         source: labelled === true ? "label drive" : "re-armable",
         group: groupOf(launch, "starts"),
+        stage: "rearm",
         target: action.target,
         why: action.reason,
         stale: action.redrive !== undefined,
@@ -112,6 +124,7 @@ function plannedStage(view: RepoView, action: Action): LineQueued | null {
         {
           source: "assigned",
           group: groupOf(launch, "reported"),
+          stage: "pickup",
           target: action.target,
           why: action.reason,
           assignedBy: text(action.evidence, "assignedBy"),
@@ -131,6 +144,7 @@ function plannedStage(view: RepoView, action: Action): LineQueued | null {
       {
         source: "merged",
         group: groupOf(launch, "reported"),
+        stage: "followup",
         target: action.target,
         why: action.reason,
         ...launchFields,
@@ -163,6 +177,7 @@ export function queueOf(view: RepoView): LineQueued[] {
       queued(view, {
         source: "merged",
         group: groupOf(launch, "starts"),
+        stage: "followup",
         target: launch.target,
         why: launch.detail,
         launch: {
@@ -178,7 +193,16 @@ export function queueOf(view: RepoView): LineQueued[] {
     target: string,
     why: string,
     hold: LineQueued["hold"] = null,
-  ) => queued(view, { source, group, target, why, hold });
+    stage: QueuedStage | undefined = undefined,
+  ) =>
+    queued(view, {
+      source,
+      group,
+      target,
+      why,
+      hold,
+      ...(stage === undefined ? {} : { stage }),
+    });
   const serial = (view.report.serialized?.held ?? []).map((h) =>
     entry(
       "held",
@@ -186,22 +210,23 @@ export function queueOf(view: RepoView): LineQueued[] {
       h.target,
       h.reason,
       view.stored.holds.find((s) => s.pr === prNumber(h.target)) ?? null,
+      queueStageOf(h.stage),
     ),
   );
   // A merged pull request's hold stands down its follow-up: a follow-up held, not an open pull request kept off.
   const labelled = (view.report.labels?.held ?? []).map((h) =>
     h.stage === "followup"
-      ? entry("merged", "followup-held", h.target, h.reason)
-      : entry("held", "held", h.target, h.reason),
+      ? entry("merged", "followup-held", h.target, h.reason, null, "followup")
+      : entry("held", "held", h.target, h.reason, null, queueStageOf(h.stage)),
   );
   const unplaced = view.report.unplaced.filter((u) => isItemTarget(u.target));
   // A pickup serialization could not place this tick waits on the next tick's reads.
   const undecided = unplaced
     .filter((u) => u.reason.startsWith(SERIAL_UNDECIDED))
-    .map((u) => entry("held", "held", u.target, u.reason));
+    .map((u) => entry("held", "held", u.target, u.reason, null, "pickup"));
   const refused = unplaced
     .filter((u) => u.record === "tracker" && u.cause !== "epic-plan")
-    .map((u) => queued(view, unplacedQueueFields(u)));
+    .map((u) => queued(view, { ...unplacedQueueFields(u), stage: "pickup" }));
   const redBase = view.report.quiet
     .filter((row) => row.class === "red-base")
     .map((row) => entry("held", "held", row.target, row.why));

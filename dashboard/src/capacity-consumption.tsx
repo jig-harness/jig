@@ -9,7 +9,7 @@ import { capacityTime } from "./capacity-quota.tsx";
 import { dollars, plural } from "./format.ts";
 import { GutterFold } from "./gutter.tsx";
 import { StageChip } from "./icon-word.tsx";
-import { useCapacityRead } from "./reads.ts";
+import type { CapacityRead } from "./reads.ts";
 import type { Clock } from "./view.ts";
 
 const COUNT = new Intl.NumberFormat("en-US");
@@ -249,13 +249,14 @@ function WorkerConsumption({
 }
 
 export function CapacityConsumption({
-  token,
   clock,
+  read,
 }: {
-  token: string;
   clock: Clock;
+  /** The capacity read the view above carries, so the page asks the host once. */
+  read: CapacityRead;
 }) {
-  const { data, failure, fetching, refresh } = useCapacityRead(token);
+  const { data, failure, fetching, refresh } = read;
   return (
     <section
       className="panel capacityConsumption"
