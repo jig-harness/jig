@@ -12,6 +12,7 @@ import {
   build,
   ids,
   parsed,
+  quietUndoWeek,
   run,
   runRaw,
   touchWeek,
@@ -286,4 +287,34 @@ describe("a path that returns", () => {
     });
     expect(r.analysis.findings[0]?.returns).toBe(1);
   });
+});
+
+describe("a stated revert or a self-correction is an edit, not opposition", () => {
+  for (const kind of ["self", "revert"] as const) {
+    it(`lets a warning recover through windows holding only a ${kind}`, () => {
+      const line = new Line(8);
+      for (let w = 0; w < 8; w++) {
+        if (w === 2) undoneWeek(line, w, ["x1"], ["a1"]);
+        else if (w === 3) undoneWeek(line, w, ["y1"], ["b1"]);
+        else if (w === 4) quietUndoWeek(line, w, ["z1"], ["c1"], kind);
+        else if (w === 5) quietUndoWeek(line, w, ["u1"], ["d1"], kind);
+        else line.fill(w, 10);
+      }
+      const r = run(line);
+      expect(r.analysis.paths[0]?.undos.map((u) => u.kind)).toContain(kind);
+      expect(r.analysis.paths[0]?.status).toBe("recovered");
+    });
+
+    it(`counts windows holding only a ${kind} toward forgetting early undos`, () => {
+      const line = new Line(10);
+      for (let w = 0; w < 10; w++) {
+        if (w === 2) undoneWeek(line, w, ["x1"], ["a1"]);
+        else if (w === 4) quietUndoWeek(line, w, ["z1"], ["c1"], kind);
+        else if (w === 5) quietUndoWeek(line, w, ["u1"], ["d1"], kind);
+        else if (w === 8) undoneWeek(line, w, ["y1"], ["b1"]);
+        else line.fill(w, 10);
+      }
+      expect(ids(run(line))).toEqual([]);
+    });
+  }
 });

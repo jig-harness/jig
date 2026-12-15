@@ -52,7 +52,7 @@ SHA-256 digest of them, so a threshold edited after a result shows.
 | window length, baseline windows | 7 days, 2 (pooled) | Whole windows end at the cut and start at the first whole window at or after the earliest observed instant; the first two are the baseline. A change that started before that is left out of the measures, and the report counts it |
 | minimum sample, per workload | 8, 3 | Fewer changes make a window `sparse`, or a workload too thin to compare |
 | coverage floor | 80% | Share of a window's changes whose measure was collected |
-| comparable share of the baseline mix | 50% | Less than this makes a window `incomparable` |
+| comparable share | 50% | The smaller of the baseline's share of changes, and the window's, that lie in workloads both have enough of. Less than this makes a window `incomparable`, so work the baseline never saw cannot let a warning read as clear |
 | worse margin, recovery margin | 20, 10 points | Where the change from the baseline counts as worse, or as clear |
 | windows to warn, to recover | 2, 2 | Consecutive windows |
 | limits | over 3 rounds, 1 or more interventions, 24 h to a first answer | What makes a change count toward a measure |
@@ -61,7 +61,11 @@ SHA-256 digest of them, so a threshold edited after a result shows.
 Five measures, each the share of changes that crossed a limit: conflict
 while being worked, late review rounds and unplanned interventions
 (rework), conflict while waiting for a person and a slow first answer
-(backlog). Open and unknown work has a place in each: the share is a pair of
+(backlog). A scope that warns on both kinds gives two findings, a rework
+finding and a backlog finding, each with its own origin. A path that changes
+keep undoing is the origin of a rework finding only when its warned span
+overlaps the span in which the rework measures were worse. Open and unknown
+work has a place in each: the share is a pair of
 bounds, counting it as not over, then as over. Each window is compared
 like for like, with each workload's share weighted by the baseline's mix, so
 a shift in the work is reported as mix, never as deterioration.
@@ -75,7 +79,10 @@ most one undo per path: the change it names in `reverts` if it undoes that
 one, else the latest one it undoes. Undos kept apart by what they are (a
 stated revert, a person correcting their own change, and an undo between
 different owners) warn only when between owners; undos far apart do not add
-up, since clear windows in a row forget them.
+up, since clear windows in a row forget them. Only an undo between owners ends
+a path's recovery count; a window holding only a stated revert or a
+self-correction counts as an edited window, and is clear when its edits were
+collected and it was observed.
 
 A **missing** field was not collected and is unknown; `null`, `[]` or `0`
 was collected and has not happened. Missing data never warns and never
@@ -103,7 +110,7 @@ each field can come from today, and what is missing.
 | `rounds` | `drive-state.ts rounds <PR>` of the [`drive-pr` skill](../../plugin/skills/drive-pr/README.md) |
 | `interventions` | Re-arms and takeovers in the drive's ledger and the dispatcher's outcome log. An unplanned human act is not marked as such anywhere, so a collector decides which acts count |
 | `review_requested_at`, `first_answer_at` | The forge's pull request timeline: the review request, and the first review or comment by someone other than the author |
-| `edits` | The pull request's commits, with each changed line hashed. No Jig tool does this |
+| `edits` | The pull request's commits, with each changed line hashed. No Jig tool does this. A collector leaves out blank and trivial lines (a lone bracket, for example): an identical line elsewhere in the file would otherwise look reversed |
 | `reverts` | A revert's own commit message (`This reverts commit`); the live conflict record also logs reverts. The reason is a person's |
 | `repairs` | Nothing: a person writes the finding id this change repairs, in the pull request, for a collector to read |
 | `decisions` | `jig send` records and drive mailbox directives; each names a finding id the replay itself derives, so a person writes it down |

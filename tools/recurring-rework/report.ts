@@ -34,7 +34,7 @@ function protocolLine(p: Protocol): string[] {
   return [
     `Protocol ${digest(p)}, declared before scoring (the digest changes if any value does):`,
     `  decision owner: ${p.decisionOwner}; windows of ${p.windowDays} days, baseline ${plural(p.baselineWindows, "window")} pooled`,
-    `  minimum sample ${p.minSample}, per workload ${p.minPerStratum}; coverage floor ${pct(p.coverageFloor)}; comparable share of the baseline mix at least ${pct(p.minComparable)}`,
+    `  minimum sample ${p.minSample}, per workload ${p.minPerStratum}; coverage floor ${pct(p.coverageFloor)}; at least ${pct(p.minComparable)} of the baseline's changes and of the window's in workloads both have enough of`,
     `  worse at ${points(p.worseMargin)} points, clear within ${points(p.recoveryMargin)} points; warn after ${p.warnWindows} worse windows in a row, recover after ${p.recoverWindows} clear`,
     `  limits: more than ${p.limits.lateRounds} review rounds, ${p.limits.interventions} or more unplanned interventions, first answer over ${p.limits.answerHours} h`,
     `  opposing edits: an undo reverses at least ${pct(p.opposing.minReversedShare)} of a change's lines; a path warns at ${p.opposing.minUndos} undos between owners`,

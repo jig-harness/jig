@@ -347,10 +347,12 @@ when the change persists:
    conflicts, late rounds and interventions mean work is redone after a
    pickup; a conflict while the change waits for a person's first answer, or a
    slow first answer, mean work waits for a person, and more pickups would
-   add to it. Judge each area alone, then the rest of the line without the
+   add to it. An area that shows both gets two findings, each with its own
+   origin. Judge each area alone, then the rest of the line without the
    areas that warned, and report a line-wide problem only if that still
    warns. Group repeated evidence by its origin: a path that changes keep
-   undoing, then one recorded conflict cause behind at least half of the
+   undoing (for rework, only while it was warning when the measures were
+   worse), then one recorded conflict cause behind at least half of the
    conflicts, else the area itself. Areas with the same origin are one
    finding, which goes to the area's owner, or to the decision owner when it
    spans areas. The origin is a lead to check, not a proven cause. A finding
@@ -361,7 +363,7 @@ when the change persists:
    fix never reads as fresh rework. It is listed on the finding and the same
    comparison rechecks it, concluding only from windows after its merge that
    could be judged. A claim that matches no finding is ordinary work.
-9. **Opposing edits are lines, not files.** Two changes touching one file is
+9. **[Opposing edits](../../GLOSSARY.md#opposing-edits) are lines, not files.** Two changes touching one file is
    overlap. Change B undoes change A only when, at the same path and later,
    it removes the lines A added and puts back the lines A removed, each by at
    least a declared share. Replacing A's lines with other lines is no undo,

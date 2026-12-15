@@ -45,17 +45,52 @@ export function track(r: Replay, scope: string, measure: string): Track {
 
 export const states = (t: Track): string[] => t.windows.map((w) => w.state);
 
+type Tweak = Parameters<typeof both>[number];
+
 /** A week where change 0 (alice) swaps `old` lines for `now` at PATH and change 3 (bob) swaps them back: one undo between owners. */
 export function undoneWeek(
   line: Line,
   week: number,
   old: string[],
   now: string[],
+  extra?: Tweak,
 ): void {
   line.fill(
     week,
     10,
-    both(only(0, edit(PATH, old, now)), only(3, edit(PATH, now, old))),
+    both(
+      only(0, edit(PATH, old, now)),
+      only(3, edit(PATH, now, old)),
+      ...(extra ? [extra] : []),
+    ),
+  );
+}
+
+/**
+ * A week where change 0 (alice) swaps lines at PATH and another change swaps them
+ * back, with no opposition in it: by alice again (a self-correction), or by bob
+ * with a stated revert.
+ */
+export function quietUndoWeek(
+  line: Line,
+  week: number,
+  old: string[],
+  now: string[],
+  kind: "self" | "revert",
+): void {
+  const id = `api-w${week}-0`;
+  line.fill(
+    week,
+    10,
+    both(
+      only(0, edit(PATH, old, now)),
+      only(
+        kind === "self" ? 2 : 3,
+        both(edit(PATH, now, old), (c) => {
+          if (kind === "revert") c.reverts = { change: id, reason: "wrong" };
+        }),
+      ),
+    ),
   );
 }
 

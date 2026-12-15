@@ -79,6 +79,29 @@ describe("workload mix", () => {
   });
 });
 
+describe("work the baseline never saw", () => {
+  it("does not let a warning recover on a sliver of familiar work", () => {
+    const line = new Line(6);
+    line.fill(0, 10, hot(1, "x"));
+    line.fill(1, 10, hot(1, "x"));
+    line.fill(2, 10, hot(5));
+    line.fill(3, 10, hot(5));
+    for (const w of [4, 5]) {
+      line.fill(w, 3);
+      line.fill(w, 7, hot(7), "api", "infra");
+    }
+    const t = track(run(line), "api", "conflict");
+    expect(states(t)).toEqual([
+      "worse",
+      "worse",
+      "incomparable",
+      "incomparable",
+    ]);
+    expect(t.windows[2]?.comparable).toBe(0.3);
+    expect(t.status).toBe("warning");
+  });
+});
+
 describe("streaks", () => {
   it("warns after two worse windows, and not for a spike", () => {
     expect(conflict([5, 5]).status).toBe("warning");

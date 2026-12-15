@@ -1,8 +1,10 @@
 /**
  * From tracks to findings. Each scope is judged alone; then the line is
  * judged without the scopes that warned, and only a warning that survives
- * there is a line-wide finding. One finding stands for one origin, however
- * many scopes share it, and has one owner. Changes that claim to repair a
+ * there is a line-wide finding. A scope that warns on both kinds of measure
+ * gives a rework finding and a backlog finding, each with its own origin. One
+ * finding stands for one origin, however many scopes share it, and has one
+ * owner. Changes that claim to repair a
  * finding the replay had already raised are left out, so a repair never
  * reads as fresh rework. Nothing here changes a policy or starts a run.
  */
@@ -71,7 +73,6 @@ export interface Analysis {
   findings: Finding[];
 }
 
-const rework = (t: Track) => t.kind === "rework";
 const warned = (t: Track) => t.status !== "none";
 /** The states of a window that could be judged; the others say nothing yet. */
 const JUDGED = new Set(["worse", "clear", "steady", "undecided"]);
@@ -140,6 +141,39 @@ interface Group {
   }[];
 }
 
+/** A recorded path, else a conflict cause, else the scope (null: the line). */
+function originOf(
+  path: string | undefined,
+  cause: string | null,
+  scope: string | null,
+): string {
+  if (path) return `path:${path}`;
+  if (cause) return `cause:${cause}`;
+  return scope === null ? "line" : `scope:${scope}`;
+}
+
+function partOf(p: Protocol, name: string, t: Track): Group["parts"][number] {
+  const status = t.status === "warning" ? "warning" : "recovered";
+  return {
+    status,
+    first: t.first as number,
+    last: t.lastWorse as number,
+    raisedAt: t.raisedAt as number,
+    component: {
+      scope: name,
+      label: t.label,
+      status,
+      latest: t.latest,
+      clears: clearsTrack(p),
+      returns: t.returns,
+      windows: t.windows.map((w) => ({
+        from: w.from,
+        judged: JUDGED.has(w.state),
+      })),
+    },
+  };
+}
+
 function groupsOf(
   p: Protocol,
   ctx: Ctx,
@@ -172,6 +206,23 @@ function groupsOf(
     g.parts.push(part);
     groups.set(id, g);
   };
+  /** The path that explains a rework warning: warned, and over the same stretch of windows. */
+  const opposedIn = (names: string[], live: Track[]) =>
+    paths
+      .filter(
+        (x) =>
+          x.status !== "none" &&
+          x.scopes.some((s) => names.includes(s)) &&
+          live.some(
+            (t) =>
+              (x.first as number) <= (t.lastWorse as number) &&
+              (t.first as number) <= (x.lastSeen as number),
+          ),
+      )
+      .sort(
+        (a, b) =>
+          b.undos.length - a.undos.length || a.path.localeCompare(b.path),
+      )[0];
   const fromTracks = (
     name: string,
     tracks: Track[],
@@ -179,46 +230,15 @@ function groupsOf(
     cs: Change[],
     isLine: boolean,
   ) => {
-    const live = tracks.filter(warned);
-    if (live.length === 0) return;
-    const opposed = paths
-      .filter(
-        (x) =>
-          live.some(rework) &&
-          x.status !== "none" &&
-          x.scopes.some((s) => names.includes(s)),
-      )
-      .sort(
-        (a, b) =>
-          b.undos.length - a.undos.length || a.path.localeCompare(b.path),
-      )[0];
-    const cause = causeOf(cs, tracks, ctx);
-    const origin = opposed
-      ? `path:${opposed.path}`
-      : cause
-        ? `cause:${cause}`
-        : isLine
-          ? "line"
-          : `scope:${name}`;
-    for (const t of live)
-      add(live.some(rework) ? "rework" : "backlog", origin, names, isLine, {
-        status: t.status === "warning" ? "warning" : "recovered",
-        first: t.first as number,
-        last: t.lastWorse as number,
-        raisedAt: t.raisedAt as number,
-        component: {
-          scope: name,
-          label: t.label,
-          status: t.status === "warning" ? "warning" : "recovered",
-          latest: t.latest,
-          clears: clearsTrack(p),
-          returns: t.returns,
-          windows: t.windows.map((w) => ({
-            from: w.from,
-            judged: JUDGED.has(w.state),
-          })),
-        },
-      });
+    for (const kind of ["rework", "backlog"] as const) {
+      const live = tracks.filter((t) => warned(t) && t.kind === kind);
+      if (live.length === 0) continue;
+      const opposed = kind === "rework" ? opposedIn(names, live) : undefined;
+      const cause = causeOf(cs, live, ctx);
+      const origin = originOf(opposed?.path, cause, isLine ? null : name);
+      for (const t of live)
+        add(kind, origin, names, isLine, partOf(p, name, t));
+    }
   };
   for (const [name, tracks] of Object.entries(scopes))
     fromTracks(

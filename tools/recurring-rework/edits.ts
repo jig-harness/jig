@@ -25,7 +25,11 @@ export interface Undo {
   at: number;
   kind: UndoKind;
 }
-/** What a window shows of a path; only `clear` moves it toward recovery. */
+/**
+ * What a window shows of a path; only `clear` moves it toward recovery. `undo`
+ * is an undo between different owners: a stated revert or a person correcting
+ * their own change is an edit, so a window holding only those is `clear`.
+ */
 export type Signal = "undo" | "clear" | "silent" | "unknown";
 export interface PathResult {
   path: string;
@@ -134,7 +138,7 @@ interface Streaks {
   warning: boolean;
 }
 
-/** Not warning: count opposed undos until enough warn the path; clear windows in a row forget them. */
+/** Not warning: count the opposed undos until enough warn the path; clear windows in a row forget them. */
 function arm(
   path: PathResult,
   s: Streaks,
@@ -147,7 +151,7 @@ function arm(
     s.count = 0;
     s.clear = 0;
   }
-  s.count += undos.filter((u) => u.kind === "opposed").length;
+  s.count += undos.length;
   if (s.count < p.opposing.minUndos) return;
   s.warning = true;
   if (path.first !== undefined) path.returns += 1;
@@ -189,13 +193,14 @@ function walk(
     const within = (t: number) =>
       Math.min(t, cut - 1) >= w.from && Math.min(t, cut - 1) < w.to;
     const undos = path.undos.filter((u) => within(u.at));
+    const opposed = undos.filter((u) => u.kind === "opposed");
     const collected = startedIn(scoped, w, cut).every(
       (c) => c.edits !== undefined,
     );
-    path.latest = signalIn(undos, w, collected, edited.some(within));
+    path.latest = signalIn(opposed, w, collected, edited.some(within));
     path.signals.push({ from: w.from, signal: path.latest });
     if (s.warning) hold(path, s, w, path.latest, p);
-    else arm(path, s, w, undos, p);
+    else arm(path, s, w, opposed, p);
   }
   path.status =
     path.first === undefined ? "none" : s.warning ? "warning" : "recovered";

@@ -57,7 +57,7 @@ export interface WinResult {
   /** The change from the baseline as measured, and like for like. */
   raw?: Interval;
   like?: Interval;
-  /** The share of the baseline's mix the window can be compared on. */
+  /** The smaller of the baseline's and the window's share of changes in workloads both have enough of. */
   comparable?: number;
   summary: Summary;
 }
@@ -86,10 +86,18 @@ export interface Track {
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
+/**
+ * The window's change against the baseline, workload by workload, weighted by
+ * the baseline's mix. A workload counts only where both have enough changes.
+ * `comparable` is the smaller of two shares: the baseline's changes in the
+ * workloads used, and the window's. Work the baseline never saw lowers the
+ * second, so a window cannot read as clear on a sliver of familiar work.
+ */
 function likeForLike(
   win: Change[],
   base: Change[],
   baseTally: Tally,
+  winTally: Tally,
   m: Measure,
   ctx: Ctx,
 ) {
@@ -98,30 +106,37 @@ function likeForLike(
     low: a.low + w * b.low,
     high: a.high + w * b.high,
   });
-  const strata = [...new Set(base.map((c) => c.workload))].map((s) => ({
-    w: tally(
-      win.filter((c) => c.workload === s),
-      m,
-      p,
-      cut,
-    ),
-    b: tally(
-      base.filter((c) => c.workload === s),
-      m,
-      p,
-      cut,
-    ),
-  }));
+  const strata = [...new Set([...base, ...win].map((c) => c.workload))].map(
+    (s) => ({
+      w: tally(
+        win.filter((c) => c.workload === s),
+        m,
+        p,
+        cut,
+      ),
+      b: tally(
+        base.filter((c) => c.workload === s),
+        m,
+        p,
+        cut,
+      ),
+    }),
+  );
   const used = strata.filter(
     (s) => s.w.den >= p.minPerStratum && s.b.den >= p.minPerStratum,
   );
-  const usedDen = used.reduce((n, s) => n + s.b.den, 0);
-  const comparable = baseTally.den === 0 ? 0 : usedDen / baseTally.den;
+  const baseUsed = used.reduce((n, s) => n + s.b.den, 0);
+  const winUsed = used.reduce((n, s) => n + s.w.den, 0);
+  const share = (n: number, of: number) => (of === 0 ? 0 : n / of);
+  const comparable = Math.min(
+    share(baseUsed, baseTally.den),
+    share(winUsed, winTally.den),
+  );
   let w: Interval = { low: 0, high: 0 };
   let b: Interval = { low: 0, high: 0 };
   for (const s of used) {
-    w = sum(w, bounds(s.w), s.b.den / usedDen);
-    b = sum(b, bounds(s.b), s.b.den / usedDen);
+    w = sum(w, bounds(s.w), s.b.den / baseUsed);
+    b = sum(b, bounds(s.b), s.b.den / baseUsed);
   }
   return { comparable, like: diff(w, b) };
 }
@@ -170,7 +185,7 @@ function judgeWindow(
   if (why !== null) return { ...result, why };
   if (t.den < p.minSample) return { ...result, state: "sparse" };
   result.raw = diff(result.bounds, bounds(bt));
-  const { comparable, like } = likeForLike(win, base, bt, m, ctx);
+  const { comparable, like } = likeForLike(win, base, bt, t, m, ctx);
   result.comparable = comparable;
   if (comparable < p.minComparable) return { ...result, state: "incomparable" };
   return { ...result, like, state: stateOf(like, p) };

@@ -8,7 +8,15 @@ import { isoFromMs } from "../../plugin/shared/time.ts";
 import { HOUR } from "./measures.ts";
 import { report } from "./report.ts";
 import { conflictAt, edit, hot, Line, PATH, STOP } from "./scenarios.ts";
-import { build, ids, parsed, run, track } from "./test-helpers.ts";
+import {
+  build,
+  ids,
+  parsed,
+  run,
+  touchWeek,
+  track,
+  undoneWeek,
+} from "./test-helpers.ts";
 
 describe("the smallest scope", () => {
   it("names the scope that warned, and finds nothing line-wide beside it", () => {
@@ -373,5 +381,72 @@ describe("what the report says of a finding", () => {
     const out = text(line);
     expect(run(line).analysis.findings[0]?.returns).toBe(1);
     expect(out).toContain("It has returned 1 time after recovering.");
+  });
+});
+
+describe("kinds and origins", () => {
+  it("splits a scope that warns on both kinds into a rework and a backlog finding", () => {
+    const line = new Line(6);
+    line.fill(0, 10);
+    line.fill(1, 10);
+    for (let w = 2; w < 6; w++)
+      line.fill(w, 10, (c, s, j) => {
+        c.first_answer_at = isoFromMs(s + 40 * HOUR);
+        c.ended = isoFromMs(s + 50 * HOUR);
+        c.conflicts =
+          j < 5
+            ? [
+                { at: isoFromMs(s + HOUR), cause: "a" },
+                { at: isoFromMs(s + 20 * HOUR), cause: "b" },
+              ]
+            : [];
+      });
+    const r = run(line);
+    expect(ids(r)).toEqual(["backlog:cause:b", "rework:cause:a"]);
+    expect(
+      r.analysis.findings.map((f) => f.components.map((c) => c.label)),
+    ).toEqual([
+      ["conflict while waiting for a person", "slow first answer"],
+      ["conflict while being worked"],
+    ]);
+  });
+
+  /** Weeks 2 and 3 undo each other at PATH; the path recovers by weeks 4 and 5; conflicts warn in weeks `hotWeeks`. */
+  function lineWith(
+    weeks: number,
+    hotWeeks: number[],
+    undoWith?: (n: number) => ReturnType<typeof hot>,
+  ): Line {
+    const line = new Line(weeks);
+    for (let w = 0; w < weeks; w++) {
+      const conflicts =
+        w < 2 ? hot(1, "rebase") : hotWeeks.includes(w) ? hot(5) : undefined;
+      if (w === 2 || w === 3)
+        undoneWeek(
+          line,
+          w,
+          [`x${w}`],
+          [`a${w}`],
+          undoWith ? undoWith(w) : conflicts,
+        );
+      else if (w === 4 || w === 5) touchWeek(line, w, [`t${w}`]);
+      else line.fill(w, 10, conflicts);
+    }
+    return line;
+  }
+
+  it("takes an opposed path as the origin when it warned over the same windows", () => {
+    expect(ids(run(lineWith(6, [2, 3])))).toEqual([
+      "rework:path:src/router.ts",
+    ]);
+  });
+
+  it("ignores an opposed path that recovered long before the measure warned", () => {
+    const r = run(lineWith(10, [7, 8, 9]));
+    expect(ids(r)).toEqual([
+      "rework:cause:shared-counter",
+      "rework:path:src/router.ts",
+    ]);
+    expect(r.analysis.findings[1]?.state).toBe("recovered");
   });
 });

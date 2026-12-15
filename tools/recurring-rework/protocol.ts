@@ -12,7 +12,7 @@ export interface Protocol {
   minSample: number;
   minPerStratum: number;
   coverageFloor: number;
-  /** The least share of the baseline mix that must be comparable. */
+  /** The least share of the baseline's changes, and of the window's, that lie in workloads both have enough of. */
   minComparable: number;
   /** A window is worse once its low bound is this far (a share) above the baseline's. */
   worseMargin: number;
