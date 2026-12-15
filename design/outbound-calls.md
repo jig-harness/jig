@@ -780,6 +780,11 @@ The remaining work is:
 - **The gates and the lens.** Add the outbound-boundary and query-cost gates,
   then the review integration lens they require.
 
+The change probes' share of the work is built and tracked in the dispatcher
+design's [build order](dark-factory-dispatch.md#build-order): the probe caller
+in the budget (step 15), the Linear probe (step 16), the Jira probe (step 17)
+and the forge's issue search (step 18).
+
 ## Left out
 
 - **A practice module** for the repositories Jig audits. Jig runs under the

@@ -122,6 +122,12 @@ export function RepoRows({
                   <span className="sm">{verdict}</span>
                 </div>
               ))}
+              {row.mergeRefusals.map((refusal) => (
+                <div key={refusal} className="shadowMerge">
+                  <span className="chip">merge refusal</span>{" "}
+                  <span className="sm">{refusal}</span>
+                </div>
+              ))}
             </dd>
           </div>
         );

@@ -426,7 +426,16 @@ merge queue was found, or why they would refuse it. That is not proof the
 branch would permit the merge: classic push restrictions, for example, are
 not evaluated. A check that gets no answer, or an answer that does not read, is
 recorded as a failed read (`… but the merge App and branch protection
-checks did not read (<class>): <reason>`), not as a refusal. A shadow sends
+checks did not read (<class>): <reason>`), not as a refusal. An HTTP 401, or
+a 403 that is not rate-limited, from GitHub while the shadow reads the App's
+installation, mints its token or lists its repositories is an answer: the
+App's credential or installation is refused, a merge sent through it would
+be refused the same way, and the line says the merge App or branch protection
+would refuse it, with GitHub's reason. A 403 that reports an exhausted quota,
+`Retry-After`, or a rate-limit message is a failed read that waits for the
+limit instead. A review summary whose findings read but have no
+disposition is a verdict that read and holds the merge back; only a summary
+that does not read is a failed read. A shadow sends
 no merge, adds no `jig:auto-merged` label, writes no merge journal entry
 and never writes `$JIG_HOME/merge.pause` or raises a need.
 
