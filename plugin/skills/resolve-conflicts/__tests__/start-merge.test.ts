@@ -506,6 +506,16 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     tip: string | null;
   }
 
+  /** The fake forge's base fields for `guardedRun`'s `forgeBase`. */
+  function forgeBaseFields(forgeBase: string | ForgeBase | undefined): {
+    baseOid?: string;
+    baseTip?: string | null;
+  } {
+    if (forgeBase === undefined) return {};
+    if (typeof forgeBase === "string") return { baseOid: forgeBase };
+    return { baseOid: forgeBase.oid, baseTip: forgeBase.tip };
+  }
+
   /**
    * Run start-merge as the driven pass runs it: the guard env the driver
    * stamped (`--pr` defaults to the driven pull request there) and the
@@ -553,11 +563,7 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     forge({
       retargets: [],
       landings: [],
-      ...(forgeBase === undefined
-        ? {}
-        : typeof forgeBase === "string"
-          ? { baseOid: forgeBase }
-          : { baseOid: forgeBase.oid, baseTip: forgeBase.tip }),
+      ...forgeBaseFields(forgeBase),
     });
     const argv = [
       "--base",
