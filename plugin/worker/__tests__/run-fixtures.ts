@@ -282,6 +282,7 @@ workers:
     FAKE_MODE: "ok",
     RRC_DEADLINE_GRACE_MS: "100",
     CLAUDE_CODE_SESSION_ID: "parent-sess-42",
+    JIG_SESSION_ID: "session-7f3a",
     // Ambient parent secrets that must be stripped before spawning.
     ANTHROPIC_API_KEY: "parent-anthropic-secret",
     CLAUDE_CODE_OAUTH_TOKEN: "parent-oauth-secret",

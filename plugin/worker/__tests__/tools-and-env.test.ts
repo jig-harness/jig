@@ -632,6 +632,8 @@ describe("environment stripping, redaction, and TTL reaper", () => {
       SSH_AUTH_SOCK: "/tmp/sock",
       CUSTOM_CREDENTIAL: "secret-5",
       SOME_PRIVATE_KEY: "secret-6",
+      CLAUDE_CODE_SESSION_ID: "claude-parent",
+      JIG_SESSION_ID: "session-7f3a",
     });
     expect(stripped.PATH).toBe("/usr/bin");
     expect(stripped.KEEP_ME).toBe("ok");
@@ -643,6 +645,8 @@ describe("environment stripping, redaction, and TTL reaper", () => {
       "SSH_AUTH_SOCK",
       "CUSTOM_CREDENTIAL",
       "SOME_PRIVATE_KEY",
+      "CLAUDE_CODE_SESSION_ID",
+      "JIG_SESSION_ID",
     ]) {
       expect(stripped[removed]).toBeUndefined();
     }

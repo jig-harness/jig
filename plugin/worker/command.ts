@@ -69,6 +69,11 @@ const runSubcommand = command(
         description: message`Optional telemetry tag recorded as rework_tag.`,
       }),
     ),
+    parentSession: optional(
+      option("--parent-session", string({ metavar: "ID" }), {
+        description: message`Explicit parent session id recorded in worker telemetry, taking precedence over environment values.`,
+      }),
+    ),
     briefs: multiple(
       option("--brief", string({ metavar: "FILE" }), {
         description: message`Path to a Markdown brief file (repeatable for parallel fan-out).`,
