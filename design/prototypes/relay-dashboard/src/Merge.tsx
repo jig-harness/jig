@@ -19,7 +19,7 @@ import {
   type Candidate,
 } from "./mergeData";
 
-function Impact({
+export function Impact({
   selected,
   all,
   sim,
@@ -57,8 +57,7 @@ function Impact({
         </svg>
         <GitMerge className="mg-mergeicon" size={29} />
         <div>
-          <b>{blocked.length}</b>{" "}
-          {sim ? "Holds released" : "Pickup holds to release"}
+          <b>{blocked.length}</b> {sim ? "Waits ended" : "Pickups waiting"}
         </div>
         <div>
           <b>{recheck.length}</b> {sim ? "Awaiting recheck" : "PRs to recheck"}
@@ -88,7 +87,7 @@ function Impact({
             )}
           </>
         )}
-        <h3>{sim ? "Released pickup holds" : "Waiting for this merge"}</h3>
+        <h3>{sim ? "Dependency cleared" : "Waiting for this merge"}</h3>
         {blocked.map((h) => (
           <div key={h.issue}>
             <a className="record-id" href={`#issue/${h.issue}`}>
@@ -100,7 +99,7 @@ function Impact({
         <p>
           {blocked.length
             ? "These pickups still need to pass other checks."
-            : "No linked pickup holds in this sample."}
+            : "No pickups depend on this merge in this sample."}
         </p>
         <h3>Possible overlap</h3>
         {overlaps.length ? (
@@ -161,9 +160,10 @@ function Reason({
             </>
           ) : first.blocked.length !== compare.blocked.length ? (
             <>
-              on linked holds. Both changes are {first.priority.toLowerCase()},
-              but it releases {first.blocked.length} holds vs{" "}
-              {compare.blocked.length} for <ID item={compare} kind="pr" />.
+              on waiting pickups. Both changes are{" "}
+              {first.priority.toLowerCase()}, but {first.blocked.length} pickups
+              depend on it vs {compare.blocked.length} for{" "}
+              <ID item={compare} kind="pr" />.
             </>
           ) : (
             <>on change size and waiting time.</>
@@ -191,10 +191,10 @@ function Reason({
       <details>
         <summary>How the order works</summary>
         <p>
-          Compare issue priority first, then the number of linked pickup holds.
-          Break ties by changed lines in high-risk areas, then total additions
-          and deletions, then longest ready. Unknown values sort last in each
-          comparison.
+          Compare issue priority first, then the number of pickups waiting for
+          each merge. Break ties by changed lines in high-risk areas, then total
+          additions and deletions, then longest ready. Unknown values sort last
+          in each comparison.
         </p>
         <p>
           A file in several high-risk areas counts once. Risk helps order
@@ -305,7 +305,7 @@ export default function Merge({
             <span>Pick</span>
             <span>Change</span>
             <span>Priority</span>
-            <span>Holds</span>
+            <span>Waits</span>
             <span>{sim ? "After preview" : "High-risk / total lines"}</span>
             <span />
           </div>
@@ -338,7 +338,7 @@ export default function Merge({
                 <span className={`mg-pri mg-${r.priority}`}>{r.priority}</span>
                 <span className="mg-holds">
                   {r.blocked.length}
-                  <small> holds</small>
+                  <small> waiting</small>
                 </span>
                 <div className="mg-lines">
                   {sim ? (

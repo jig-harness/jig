@@ -91,6 +91,12 @@ function fixture(
     observed?: unknown;
     missingAnswer?: "mutation" | "reread";
     delayBeforeSend?: number;
+    /** An HTTP status the App's installation, token or repository listing answers with. */
+    deny?: {
+      at: "installation" | "token" | "repositories";
+      status: 401 | 403;
+      rateLimited?: boolean;
+    };
   } = {},
 ) {
   const events: Array<{
@@ -196,6 +202,17 @@ function fixture(
       const auth = new Headers(init.headers).get("authorization");
       const body = JSON.parse(typeof init.body === "string" ? init.body : "{}");
       events.push({ path, auth, body });
+      const denied = options.deny;
+      if (
+        denied !== undefined &&
+        path ===
+          {
+            installation: "/repos/example/project/installation",
+            token: "/app/installations/32/access_tokens",
+            repositories: "/installation/repositories",
+          }[denied.at]
+      )
+        return deniedResponse(denied);
       if (path.endsWith("/installation"))
         return Response.json({
           id: 32,
@@ -289,6 +306,20 @@ function fixture(
       elapsed += ms;
     },
   };
+}
+
+function deniedResponse(denied: { status: 401 | 403; rateLimited?: boolean }) {
+  return Response.json(
+    {
+      message: denied.rateLimited
+        ? "API rate limit exceeded"
+        : "Bad credentials",
+    },
+    {
+      status: denied.status,
+      ...(denied.rateLimited ? { headers: { "Retry-After": "120" } } : {}),
+    },
+  );
 }
 
 describe("delegated merge transport", () => {
@@ -440,6 +471,23 @@ describe("delegated merge transport", () => {
       ).toBe(false);
     },
   );
+
+  test("treats a rate-limited HTTP 403 from the App as an unread answer", async () => {
+    const { deps } = fixture({
+      deny: { at: "installation", status: 403, rateLimited: true },
+    });
+    const checked = await checkMergeAuthority(
+      repo,
+      identity,
+      false,
+      undefined,
+      deps,
+    );
+    expect(checked).toMatchObject({
+      ok: false,
+      failure: { code: "rate-limited" },
+    });
+  });
 
   test.each([
     { noKey: true },
@@ -852,6 +900,32 @@ describe("the read-only merge authority check", () => {
     for (const checked of [unlisted, refusedRead])
       expect(!checked.ok && answerUnread(checked.failure)).toBe(true);
   });
+
+  test.each([
+    ["installation", 401],
+    ["installation", 403],
+    ["token", 401],
+    ["token", 403],
+    ["repositories", 401],
+    ["repositories", 403],
+  ] as const)(
+    "an HTTP %s %s from the App is a refusal, not an unread answer",
+    async (at, status) => {
+      const { deps } = fixture({ deny: { at, status } });
+      const checked = await checkMergeAuthority(
+        repo,
+        identity,
+        false,
+        undefined,
+        deps,
+      );
+      expect(checked).toMatchObject({
+        ok: false,
+        failure: { code: "unauthorized" },
+      });
+      expect(!checked.ok && answerUnread(checked.failure)).toBe(false);
+    },
+  );
 
   test("reads the App and the protection a merge reads, and writes nothing", async () => {
     const { events, deps } = fixture();

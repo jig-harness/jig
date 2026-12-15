@@ -19,60 +19,10 @@ here have a design in this folder ([README.md](README.md)).
 
 Now is the line that runs with nobody watching: a team's pull requests
 driven to merge-ready while a person keeps every decision that is theirs.
-First what keeps an unattended pass from getting past a person, then what
-keeps the line from stranding work, then one place to see and steer it
-with the related work and its correspondence together,
+First what keeps the line from stranding work, then one place to see and
+steer it with the related work and its correspondence together,
 then Orca, the dispatcher's first session runtime, then the accounts and agent
 programs a dispatched run may use.
-
-### 40. The pass trust boundary as mechanisms
-
-A drive pass runs with no person at its terminal, usually signed in as the
-person who armed the drive and, on a host that opted in, with its
-permission prompts off. The
-[mechanism map](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-records every boundary held only by instructions, including the risks of a
-shared login. Scripts can trust comments a pass posts under the person's
-login, and the ratchet can accept a trailer from the pass that loosens a
-check. Direct pushes and merges are enforced by the pre-tool hook on Claude
-Code and trusted Codex and, on POSIX hosts, by per-pass `PATH` shims across
-OpenCode, custom pass commands, untrusted Codex hooks and script files;
-same-user `PATH`/credential bypasses, pre-arranged command aliases and
-native Windows passes outside the
-pre-tool hook remain accepted risks until a pass runs under a separate forge
-credential. All of those accepted risks are recorded in the map. For each
-boundary still open in the map, one pull request adds a hook, permission
-rule or separate credential, or records any risk that stays.
-
-- **The machine's state**: the dispatch and drive records under
-  `~/.local/state/jig/` that a script decides from are verified when read,
-  or a direct edit is otherwise detected, and the reader's report names the
-  refusal. Which records need it, and whether detection is enough, is part
-  of the work.
-- **The installed copy**: before a scheduled job runs, the launcher
-  (`plugin/runtime/launcher.ts`) confirms that the plugin copy matches a
-  released version, for example by a digest the release records, and
-  refuses with a named reason in the job's receipt otherwise.
-- **The site's sync record**: in Jig, the gates fail a change to
-  `website/content-sync.yaml` that `scripts/website-sync.ts --advance` did
-  not make.
-How each boundary is held is part of its work. A boundary no mechanism can
-hold stays, and the map records it as an accepted risk: a pass's shared login
-does not establish that a trusted comment or a `Ratchet-Loosen` trailer came
-from a person, an unrestricted session can change the machine's state and its
-integrity metadata under the same operating-system user, and direct
-`resolveReviewThread` mutations outside the pre-tool hook (and push
-verification before thread resolution) remain accepted risks beside
-`resolve-thread.ts` and the drive pass guard. A person's command
-sent from their own session (`jig send`, through the operator) is outside
-this item: no pass runs there. It waits on nothing, and delegated merge
-(item 9) waits on it.
-
-Done when each remaining instruction-only boundary `plugin/MECHANISMS.md`
-lists for an unattended pass is enforced by a mechanism or recorded there as
-an accepted risk, and the map distinguishes those mechanism-backed boundaries
-from the accepted shared-login risks (trusted comments and `Ratchet-Loosen`
-trailers) and any other accepted risks.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 
@@ -213,8 +163,10 @@ approval (plus `jig send ... accept` for explicit re-runs). Wave 2 adds
 bounded read-only `jig ask --epic <KEY>`, extracts `plugin/shared/notebook.ts`,
 widens `/jig:operator`'s standing grant with mutually exclusive epic
 ownership, and ships line-steering `/jig:do-epic` with clean local degradation
-when no dispatcher runs. Opt-in deterministic `epic-close` waits on item 40
-credential isolation.
+when no dispatcher runs. Opt-in deterministic `epic-close` waits for
+separate pass credentials or attested human confirmation (the shared-login
+risk recorded in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
 
 Done when a finished-but-open or tail-only epic on an owner dispatch host
 triggers one `/jig:accept-epic` pass per watermark, a clean `ACCEPT` surfaces
@@ -437,12 +389,26 @@ threads and whether a pull request can merge are on the forge. Nothing
 shows a tracker item, its pull request and its follow-up as one piece of
 work, nothing shows a pickup's progress before its pull request exists,
 and answering a parked question takes a terminal.
-[design/dispatch-dashboard.md](dispatch-dashboard.md) has how it works. What it will build: the
-dispatch dashboard (item 33) grown into one page, `jig dashboard` in
-`plugin/dashboard/`, with the dispatcher's views (Merge, where it opens while anything
-is safe to merge, Needs you, Running, Queue and History), a Work page for
-each piece of work with its thread, and Hosts, each derived from the line's records at every
-read and none of them stored; marks on item 36's status row (the
+[design/dispatch-dashboard.md](dispatch-dashboard.md) has how it works, with the
+approved Relay prototype in
+[`design/prototypes/relay-dashboard/`](prototypes/relay-dashboard/README.md)
+([scorecard](prototypes/relay-dashboard.scorecard.md)) as the visual and
+interaction reference for both standalone Dispatch and Hub. What it will build:
+the dispatch dashboard (item 33) grown into one page, `jig dashboard` in
+`plugin/dashboard/`, with the Relay views (**Work**, combining dispatchers by
+default with priority, multiple change areas, per-round review history,
+freshness and gaps, activity intervals and each piece of work's detail and
+thread; **Merge**, with heavier-first ranking, local `Move first` and
+`Preview first` recheck impact, fresh head and base verification and explicit
+dependency-hold evidence; **Inbox**, separating decisions and receipts from
+work with durable question identifiers, option versions, authenticated actors
+and separate send versus station receipt; and **Health**, with deduplicated
+merges, pooled cycle-time samples, slot occupancy, capacity excluding stale
+hosts and owner-scoped machine and fleet resources), System, Light and Dark
+themes, Jig's mark, desktop and 390 and 320 CSS pixel phone bottom navigation, and a shared
+host display filter, each derived from the line's records at every read with
+viewer grants enforced server-side before sending records or aggregate counts
+and none of them stored; marks on item 36's status row (the
 drive's round and its time, the unresolved threads by bot and not a bot,
 and the CI hold, which reads held and never failing); a `pickup-progress`
 record that `do-item` and `work-batch` write at each phase, so a Picking
@@ -497,22 +463,26 @@ act the page makes goes from the person's browser straight to the forge or
 tracker with the person's own token, after the physical-device probes pass
 ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md),
 [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)),
-needing only the proof its class asks for. A commit the host makes waits
-until item 40 settles how a comment a pass posts
-under the person's login is told from the person's own, and each such
-commit then asks for proof that a person is present. Only the card's Send is built; the rest is built in stages, one pull request per
+needing only the proof its class asks for. Under a shared login, a pass's
+comments cannot be separated from the person's (an accepted risk in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
+so a commit the host makes waits until a separate pass identity or
+attested proof can tell them apart, and each such commit then asks for
+proof that a person is present. Only the card's Send is built; the rest is built in stages, one pull request per
 step: the per-pull-request status on the dashboard that exists (rounds and
 resolved parks in the drive ledger, item 36's board read, the phone
 measurement fixture, Ready to merge and placement with the marks, a line one
-repository's tick refreshes, pickup progress, then one design round for the
-whole dashboard and the Running, Queue and Work views), with phone support part of
+repository's tick refreshes, pickup progress, then the approved Relay design
+prototype and the Work, Merge, Inbox and Health views), with phone support part of
 each view's acceptance and the resident dashboard install, URL sharing and
 private-network front guidance filed as items that do not wait on the later
 stages ([dispatch-dashboard.md § Phone scope and access](dispatch-dashboard.md#phone-scope-and-access)); then each piece of work across machines (the shared thread and the list
 of threads waiting on a person, `jig send --json` with `--expect`, the `jig dashboard` server, its
-Needs you across every source, Hosts and History views and its install,
+multi-host Work, Merge, Inbox and Health views behind the shared host display
+filter and its install,
 the private-network front, the Orca plugin's "Open the dashboard" command and its install from a catalog);
-then the chat, and writes once item 40 settles. Stages 2 and 3 are
+then the chat, and host writes only if a separate pass identity or
+attested proof separates a person's writes from a pass's. Stages 2 and 3 are
 planned in detail once stage 1 has been in use for four weeks, and the
 person who asked for the dashboard decides whether each is built, from the
 waiting loss measured since stage 1 shipped and what they still pieced
@@ -686,9 +656,10 @@ Jig.
 Orca's browser opens
 the same page; and a phone through the front sees only the repositories
 its grant names. For a stage a person decides to build, stage 3 is done
-when the operator chat proposes and never sends and, once item 40 has
-settled, a commit from the dashboard writes only as the person, after proof that
-they are present and a dry run that still matches.
+when the operator chat proposes and never sends and, where a separate pass
+identity or attested proof separates a person's write from a pass's, a
+commit from the dashboard writes only as the person, after proof that they
+are present and a dry run that still matches.
 
 ### 34. Jig in the Orca ecosystem
 
@@ -751,7 +722,7 @@ report states its verdict; and the default-harness ruling is recorded.
 
 ## Next
 
-Next starts with delegated merge, once item 40 holds. Then come what lets a
+Next starts with delegated merge. Then come what lets a
 second team adopt Jig, including a reference reviewer and the hub for a
 team on several hosts. The hub brings the line to a team's chat. Then come
 work that arrives complete, reviews that catch what gates cannot, doctrine,
@@ -759,11 +730,15 @@ measurement and tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
-Enabling delegation on Jig waits on [item 40](#40-the-pass-trust-boundary-as-mechanisms),
-because delegating the merge to a host whose passes' pushes and merges are
-not enforced widens the gap item 40 closes. Bind the delegation and the
-merge method to sources the pull request cannot change, enforce the holds
-and protection rules at the forge, and settle the role of merge labels.
+The [pass trust boundary](../GLOSSARY.md#pass-trust-boundary) enforces
+direct push and merge refusal through the pre-tool hook and POSIX
+[pass-guard shim directories](../GLOSSARY.md#pass-guard-shim-directory),
+with residual same-user, shared-credential and native-Windows gaps
+recorded as accepted risks in
+[MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions).
+Bind the delegation and the merge method to sources the pull request cannot
+change, enforce the holds and protection rules at the forge, and settle the
+role of merge labels.
 
 ### 60. A reference reviewer for pull requests
 
@@ -892,8 +867,9 @@ writers, run as `jig chat serve` on a host that is not enrolled, posting
 under the host's credential, or inside the hub, posting under the bridge's
 own forge app identity that a repository lists and naming the person each
 chat user linked with `/jig link`; buttons under structured answers'
-guarded pick, none for the attested classes until item 40 accepts the
-hub's bridge as proof; and the Slack app's manifest, `jig chat setup` and
+guarded pick, none for the attested classes until the hub's bridge on a
+machine that runs no pass is accepted as proof that a person answered; and
+the Slack app's manifest, `jig chat setup` and
 `jig chat doctor`. Merging from the chat and a drive's mailbox through the
 hub are left out. One pull request per step, in the design's order; the
 hub's placement waits on the hub's first stage and the cross-host commands

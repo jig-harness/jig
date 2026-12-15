@@ -980,6 +980,19 @@ describe("a repository", () => {
     expect(repoRow(REPO, CLOCK).shadow).toEqual([]);
   });
 
+  it("says when the tick recording a shadow merge verdict started", () => {
+    expect(
+      repoRow(
+        {
+          ...REPO,
+          readAt: iso(16, 40),
+          shadowMerges: [{ pr: 7, detail: "would merge PR #7" }],
+        },
+        CLOCK,
+      ).shadow,
+    ).toEqual(["would merge PR #7 (tick started 7 min ago)"]);
+  });
+
   it("names itself by its path when the forge could not say", () => {
     expect(repoRow({ ...REPO, slug: null }, CLOCK).slug).toBe("/srv/work/web");
   });
