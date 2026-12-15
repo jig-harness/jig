@@ -967,6 +967,69 @@ pickup terminates cleanly in each closed exit outcome with draft-only
 pull requests and framed `Do`/`Investigate` cards, and silent-host telemetry
 produces a framed ops card without remote host access.
 
+### 63. Enterprise hub authentication and per-contributor dispatch
+
+Teams of 20 to 50 engineers adopting the hub alongside headless repository
+owner hosts lack browser sign-in without a shared private-network front,
+bottleneck on manual `jig hub approve` enrollment, risk owner-lease churn from
+sleeping contributor laptops, and have no way on `/feed` for contributors to
+inspect their own workstation capacity without seeing peers' private hosts.
+[design/hub-enterprise-auth.md](hub-enterprise-auth.md) has how it works,
+reopening
+[ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)
+at v1.10 while preserving
+[ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md) (host-local dashboards
+untouched; new hub SQLite tables registered in
+`plugin/shared/records/registry-hub.ts`) and
+[ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md) (no
+`$JIG_HOME/person.yaml` or personal routines synced to the hub). What it will
+build, one pull request per wave:
+
+- **Wave 1 — Portable `HumanAuthPort`, session storage, and GitHub OAuth
+  provider:** add `HumanAuthPort` in `plugin/hub/core/human-auth.ts` (zero
+  `bun:`/`node:` imports, held by `scripts/check-portability.ts`), `hub_auth_flows`
+  and `hub_human_sessions` in the directory partition, `__Host-` session cookies
+  with PKCE/state/nonce/CSRF protection, logout and `jig hub revoke-viewer`,
+  GitHub OAuth verifying live repository write permissions via `OutboundPort`
+  and discarding upstream tokens immediately, coexistence with private-network
+  fronts (`auth.mode: front | hub | both`), and listener-isolation checks in
+  `jig doctor hub`.
+- **Wave 2 — Host-owner-scoped `/feed` visibility and grant revisions:** add
+  `owner_viewer`, `owner_eligible`, and `enrollment_mode` on `hub_enrollments`,
+  extend `hub_viewer_grants` with tri-state `fleet_scope` (`none | owned | all`)
+  and persisted `grant_revision`, enforce `public`/`fleet`/`machine` filtering
+  in one place across every `/feed` operation (`hello`, `snapshot`, `changes`,
+  `log.rows`, `receipt.get`, `thread.get`) for Relay's Work and Health views,
+  and emit `scope-invalidation` events on grant narrowing or host revocation.
+- **Wave 3 — IdP-verified host self-enrollment:** add `/auth/enroll` browser
+  confirmation bridging `HumanAuthPort` into `plugin/hub/core/host-enrollment.ts`,
+  live write-permission validation against requested `HostScope`, per-viewer
+  host caps, `owner_eligible: false` default, `hub_enrollment_audit` recording,
+  and `jig hub revoke --owner <viewer>`.
+- **Wave 4 — Contributor-only dispatcher mode and simultaneous fallback
+  throttling:** add `mode: contributor` machine-file shorthand (defaulting
+  `owner: false`, requiring `serve[]`, refusing owner-only stages), enforce
+  `owner_eligible` in `hello` and `owner-routes.ts` so laptops never acquire or
+  thrash repository owner leases held by headless owner hosts, distinguish
+  contributor laptops from fleet hosts in `silent-host`, and add full-jitter
+  exponential hub reconnect backoff plus contributor outage austerity (5-minute
+  jittered probe floor and active-work-only fallback reads under
+  `budget-counts-v1`).
+- **Wave 5 — OIDC provider for enterprise IdPs:** add portable OIDC discovery,
+  JWKS caching, Web Crypto JWT verification in `plugin/hub/core/human-auth-oidc.ts`
+  via `OutboundPort`, fail-closed `auth.oidc.group_grants` mapping, and optional
+  forge write-permission pairing for self-enrollment.
+
+Done when a contributor signs in via GitHub OAuth or OIDC without a
+private-network front (while front-authenticated deployments keep working
+unchanged), self-enrolls a workstation scoped to verified write repositories
+with pinned hub identity and audit records, runs in contributor-only mode
+without acquiring or thrashing owner leases across 50 simulated hosts losing
+and regaining hub connectivity, sees their own host's `fleet`/`machine`
+capacity alongside shared `public` work on `/feed` without seeing any peer's
+private host, and `scripts/check-portability.ts`, `scripts/check-records-registry.ts`,
+listener-isolation checks, and planted-secret telemetry tests all pass.
+
 ### 26. `init`: setting a repository up for Jig
 
 A repository adopts Jig by hand today: read the configuration reference,

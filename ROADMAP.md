@@ -316,6 +316,29 @@ rate cap. An unclear cause stops at the budget and posts its
 silent-host health signals into operations cards for a person, with no remote
 host changes.
 
+### 63. Enterprise hub authentication and per-contributor dispatch
+
+A large team can sign in to the [hub](GLOSSARY.md) in a browser without a
+shared private network. Private-network fronts keep working beside hub sign-in.
+GitHub OAuth comes first for teams without a separate identity directory,
+checking live repository write access directly. OpenID Connect
+([OIDC](GLOSSARY.md#oidc)) follows for enterprise identity providers such as
+Okta, Microsoft Entra ID and Google Workspace. The hub stays portable across
+both its local process and serverless runtimes.
+
+Contributors enroll their own workstations after signing in, without waiting on
+an administrator. The hub verifies repository write access, limits each host's
+scope to those repositories, pins the hub's identity and records every
+enrollment in its audit trail. Each workstation runs in
+[contributor-only dispatcher](GLOSSARY.md#contributor-only-dispatcher) mode for
+that engineer's own work alone. Always-on owner hosts hold repository
+[owner leases](GLOSSARY.md#owner-lease) for shared notices, labels, reviews and
+reactive remediation, so sleeping laptops never interrupt them. On the
+dashboard, each contributor sees shared repository work beside their own
+workstation's capacity and health, never a teammate's private machine. Hosts
+keep their own credentials, webhooks stay isolated on their own listener, and
+simultaneous hub outages back off with divided fallback budgets.
+
 ### 26. `init`: setting a repository up for Jig
 
 One command in a fresh clone that derives the values the repository already

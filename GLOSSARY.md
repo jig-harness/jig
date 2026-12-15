@@ -3345,6 +3345,57 @@ make, use the entry's term instead.
   within the host's approved scope, and to read its own pull request from
   the hub's copy. Waiting for updates and reading pull requests are its only
   permissions.
+- <a id="host-self-enrollment"></a>**Host self-enrollment** — enrolling a
+  dispatcher host with a *hub* by proving the contributor's identity and
+  repository write access through the hub's human sign-in flow instead of
+  waiting for a hub administrator to run `jig hub approve`. The hub verifies
+  the contributor's repository write permissions, scopes the resulting *host
+  credential* to those repositories, records the contributor as the host's
+  owner and logs the enrollment in the audit trail. See
+  [design/hub-enterprise-auth.md](design/hub-enterprise-auth.md).
+- <a id="contributor-only-dispatcher"></a>**Contributor-only dispatcher** — an
+  enrolled *dispatcher* host configured with `owner: false` (or `mode:
+  contributor`) that runs drives, pickups and follow-ups only for the people
+  its local `serve[]` list names, and never holds a repository *owner lease*
+  or runs single-writer repository owner duties. Always-on owner hosts hold
+  those duties while each engineer runs their own workstation dispatcher. See
+  [design/hub-enterprise-auth.md](design/hub-enterprise-auth.md).
+- <a id="host-owner-scoped-visibility"></a>**Host-owner-scoped visibility** —
+  the *hub* source-feed rule that shows an authenticated contributor the
+  *fleet* and *machine* details (capacity, accounts, walls, tick receipts and
+  workspace paths) of their own enrolled hosts beside shared repository
+  *public* work, without exposing any peer's private host. See
+  [design/hub-enterprise-auth.md](design/hub-enterprise-auth.md).
+- <a id="idp"></a>**IdP (identity provider)** — an external service that signs
+  a person in and attests who they are (and optionally which groups they
+  belong to) to another application, such as GitHub OAuth, Okta, Microsoft
+  Entra or Google Workspace.
+- <a id="oidc"></a>**OIDC (OpenID Connect)** — an identity layer built on
+  OAuth 2.0 that lets an application verify a person's sign-in and claims
+  through a signed *JWT* issued by an *IdP*, using standard discovery
+  metadata and a public *JWKS*.
+- <a id="jwt"></a>**JWT (JSON Web Token)** — a compact, signed JSON object an
+  identity provider or front issues to assert claims about a signed-in
+  subject, audience, issuer and expiry time.
+- <a id="jwks"></a>**JWKS (JSON Web Key Set)** — a JSON document of public
+  signing keys published by an *IdP* so a relying service can verify *JWT*
+  signatures without sharing a secret.
+- <a id="pkce"></a>**PKCE (Proof Key for Code Exchange)** — an OAuth 2.0 and
+  *OIDC* extension that binds an authorization code to a per-flow secret
+  verifier, preventing an intercepted callback code from being redeemed by
+  another client.
+- <a id="csrf"></a>**CSRF (cross-site request forgery)** — an attack in which
+  a third-party web page tricks a signed-in person's browser into sending an
+  unintended state-changing request carrying their session cookie.
+- <a id="tls"></a>**TLS (Transport Layer Security)** — the cryptographic
+  protocol that encrypts network connections and authenticates servers for
+  HTTPS.
+- <a id="saml"></a>**SAML (Security Assertion Markup Language)** — an
+  XML-based enterprise single-sign-on protocol for exchanging authentication
+  assertions between an *IdP* and a service provider.
+- <a id="scim"></a>**SCIM (System for Cross-domain Identity Management)** — a
+  standard REST protocol for automating user and group provisioning and
+  deprovisioning from an enterprise directory.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment.
