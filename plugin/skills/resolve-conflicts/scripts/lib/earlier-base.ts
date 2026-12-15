@@ -46,6 +46,7 @@ const RETARGET_QUERY = `query ${RETARGET_QUERY_NAME}($owner: String!, $name: Str
     pullRequest(number: $number) {
       baseRefName
       baseRefOid
+      baseRef { target { oid } }
       timelineItems(last: ${RETARGETS}, itemTypes: [BASE_REF_CHANGED_EVENT]) {
         nodes { ... on BaseRefChangedEvent { previousRefName currentRefName createdAt } }
       }

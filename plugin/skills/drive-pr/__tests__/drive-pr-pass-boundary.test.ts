@@ -311,6 +311,61 @@ exit 1
     );
   }, 120_000);
 
+  it("merges the base branch's live head inside a guarded pass when the recorded base commit lags it", async () => {
+    const repo = repoWithRemote("start-merge-live-head");
+    // Another pull request merged into `develop` after this pull request's
+    // base commit was recorded: the forge reports `side` as the live head,
+    // while the pull request still records the commit it was opened against.
+    const recorded = gitOut(repo.dir, "rev-parse", "HEAD");
+    // The pull request's own commit, so its head is not an ancestor of the
+    // advanced base and the merge cannot fast-forward past a merge commit.
+    writeFileSync(join(repo.dir, "feature-only.txt"), "feature\n");
+    gitOut(repo.dir, "add", "feature-only.txt");
+    gitOut(repo.dir, "commit", "-qm", "the pull request's change");
+    gitOut(repo.dir, "push", "-q", "origin", "side:refs/heads/develop");
+    gitOut(repo.dir, "fetch", "-q", "origin");
+    const developTip = gitOut(repo.dir, "rev-parse", "origin/develop");
+    expect(developTip).not.toBe(recorded);
+    const { dir, stateDir } = writeFixture(
+      {
+        threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+        head: gitOut(repo.dir, "rev-parse", "HEAD"),
+        base: developTip,
+        baseRecorded: recorded,
+      },
+      repo.dir,
+    );
+    const startMergeScript = join(
+      SCRIPTS,
+      "..",
+      "..",
+      "resolve-conflicts",
+      "scripts",
+      "start-merge.ts",
+    );
+    const probeLog = join(tmpRoot, "start-merge-live-head-probe.log");
+    const passBody = `
+: pass for 999
+bun '${startMergeScript}' --base develop --remote origin --pr 999 2>"$PROBE_LOG.start"
+printf 'start_merge=%s\\n' "$?" >> "$PROBE_LOG"
+git rev-parse --verify -q HEAD^2 > "$PROBE_LOG.parent2"
+exit 1
+`;
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--max-rounds", "1", "--", "sh", "-c", passBody],
+      repo.dir,
+      { env: { PROBE_LOG: probeLog } },
+    );
+    expectSpawnExit({ ...r, stdout: null }, 1);
+    // The recorded base commit would have refused the merge; the live head
+    // is what the guarded verification checks, so the merge goes through and
+    // carries that commit.
+    expect(readFileSync(probeLog, "utf8")).toContain("start_merge=0");
+    expect(readFileSync(`${probeLog}.parent2`, "utf8").trim()).toBe(developTip);
+  }, 120_000);
+
   it("refuses to spawn a guarded pass whose process-boundary shims cannot be installed", async () => {
     const marker = join(tmpRoot, "spawn-refused-marker.txt");
     // The install resolves its temp root (and its shim directory) from the

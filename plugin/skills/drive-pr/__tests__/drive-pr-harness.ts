@@ -795,11 +795,11 @@ export function writeFixture(
             : (f.isDraft ?? false),
     headRefOid: oid,
     headRefName: "feature/ENG-9999-probe",
-    // `null`, not omitted: models GitHub answering the field but with no
-    // value, which is what the drive.ts fallback message (not a guessed
-    // "develop") is written to survive.
+    // `null`, not omitted: models GitHub answering the field but with no value,
+    // which the drive.ts fallback message (not a guessed "develop") survives.
     baseRefName: f.baseRefNameMissing ? null : "develop",
-    baseRefOid: baseOid,
+    baseRefOid: f.baseRecorded ?? baseOid,
+    baseRef: { target: { oid: baseOid } },
     mergeable: mergeable ?? f.mergeable ?? "MERGEABLE",
     // `null` models the same partial-response shape as `baseRefName` above:
     // answered, but with no value. Both are REPORTED fields, never branched

@@ -311,15 +311,37 @@ function drivenIdentityRefusal(input: StartMergeInput): string | null {
 }
 
 /**
+ * The base branch's head as the forge names it: the live head of the
+ * branch (`baseRef.target.oid`), which a fetch of the base reaches, or the
+ * pull request's recorded base commit (`baseRefOid`) only when the forge
+ * answers with an explicit null base ref (a base branch it no longer has).
+ * The recorded commit stays behind the branch whenever other pull requests
+ * merge into the base before this one's head moves, so it is never
+ * preferred over the live one. An answer that omits `baseRef` is a partial
+ * answer, not the forge saying it has no base ref: it is refused rather
+ * than read as null, so a truncated response cannot verify a stale recorded
+ * commit. Null when the answer names neither, or names a base ref without a
+ * usable head.
+ */
+function forgeBaseHead(shape: Record<string, unknown>): string | null {
+  if (shape.baseRef === null) {
+    const recorded = shape.baseRefOid;
+    return isString(recorded) && recorded !== "" ? recorded : null;
+  }
+  const live = valueAt(shape, "baseRef", "target", "oid");
+  return isString(live) && live !== "" ? live : null;
+}
+
+/**
  * Why the forge does not confirm the bound merge's base — and the very
  * commit the forge names, so the merge can carry the verified object id
  * through to `git merge` instead of a name git resolves again: it must
- * name the pull request's base branch and the base head commit, and the
- * local remote-tracking ref must carry that very commit, so a fetched base
- * the pull request no longer has cannot be merged through the exempt path.
- * Null refusal when the base is verified; the object id is null whenever
- * the verification did not run (an unguarded session) or could not
- * establish one.
+ * name the pull request's base branch and the base branch's head commit,
+ * and the local remote-tracking ref must carry that very commit, so a
+ * fetched base the pull request no longer has cannot be merged through the
+ * exempt path. Null refusal when the base is verified; the object id is
+ * null whenever the verification did not run (an unguarded session) or
+ * could not establish one.
  */
 async function verifiedBaseRefusal(
   input: StartMergeInput,
@@ -348,8 +370,8 @@ async function verifiedBaseRefusal(
       refusal: `--base ${input.base} is not #${pr}'s base branch (${baseRefName}); this script merges only the pull request's verified base`,
       verified: null,
     };
-  const baseRefOid = shape.baseRefOid;
-  if (!isString(baseRefOid) || baseRefOid === "")
+  const baseHead = forgeBaseHead(shape);
+  if (baseHead === null)
     return {
       refusal: `the forge's answer for #${pr} names no base commit, so the merge is refused rather than run unverified`,
       verified: null,
@@ -361,12 +383,12 @@ async function verifiedBaseRefusal(
       refusal: `${ref} does not name a commit; fetch the verified base first`,
       verified: null,
     };
-  if (localBase !== baseRefOid)
+  if (localBase !== baseHead)
     return {
-      refusal: `${ref} is not #${pr}'s base branch head (${baseRefOid.slice(0, 12)}); fetch the verified base first`,
+      refusal: `${ref} is not #${pr}'s base branch head (${baseHead.slice(0, 12)}); fetch the verified base first`,
       verified: null,
     };
-  return { refusal: null, verified: baseRefOid };
+  return { refusal: null, verified: baseHead };
 }
 
 /**
