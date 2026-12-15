@@ -1437,6 +1437,24 @@ make, use the entry's term instead.
 
 ## Review & learning
 
+<a id="jig-procedure"></a>
+
+- **Jig procedure** — a proposed way to repeat a maintenance check. It
+  names the evidence to examine, where a model may help and how to verify
+  the result. A team could define one locally or select it by name at a
+  fixed revision of a shared *procedure catalog*.
+- **Procedure catalog** — a proposed collection of named procedures,
+  checks and instructions that a team maintains in its own repository.
+- **Judge** — in the proposed Procedures pilot, a model that examines
+  the same evidence as a check and can propose adding or dismissing a
+  finding. An independent grader assesses the result.
+
+<a id="jig-exchange"></a>
+
+- **Jig Exchange** — a proposed directory for finding extensions, their
+  authors, access requirements and evaluation results. A listing grants
+  no permission to run an extension.
+
 - **Shadow reviewer** — an in-house automated PR reviewer that runs alongside
   commercial review bots in comment-only mode, so its quality can be measured
   against them before it's ever allowed to block anything.
