@@ -186,6 +186,13 @@ entry under the reuse rule above. Loop until the verdict is `APPROVED` or
 - **`APPROVED`**:
   `bun "<skill-dir>/../../shared/command.ts" --timeout-seconds 3600 -- git push -u <remote> "<branch>"`.
 
+Whichever verdict pushes, a session whose prompt states a deadline runs it
+with the seconds left before that deadline (at most 3600, keeping time to
+record the result) in place of `3600`, so the push and its pre-push hook end
+before the deadline; once two thirds of the deadline have passed, it starts
+no push whose pre-push hook may run the full gates unless it can finish
+before the deadline.
+
 Before that push, when `pull_requests.commit_prefix` is set, run
 `bun "<skill-dir>/../drive-pr/scripts/commit-prefix.ts"`: it rewords every
 unpushed commit whose message lacks the prefix (exit `0`); exit `3` means the

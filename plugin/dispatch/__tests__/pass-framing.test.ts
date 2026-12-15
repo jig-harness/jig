@@ -119,6 +119,11 @@ describe("a pass's background work", () => {
   it("pickup: pushes committed work before a long validation step", () => {
     const prompt = pickupPassArgv(record, []).at(-1) ?? "";
     expect(prompt).toContain("push the branch before a long validation step");
+    // A push that may run the full gates through the pre-push hook is bounded
+    // like a validation run, the final push included.
+    expect(prompt).toContain(
+      "Each push whose pre-push hook may run the full gates, including the final push, runs under the timeout and cutoff the validation bound below sets",
+    );
   });
 });
 
@@ -175,6 +180,19 @@ describe("a pickup's validation retries", () => {
       expect(line).toContain(
         "start no full run or targeted rerun that cannot finish before it",
       );
+      // A push that may run the full gates through the pre-push hook runs
+      // under the same timeout and cutoff, the stop path's and final push
+      // included.
+      expect(line).toContain(
+        "run every push whose pre-push hook may run the full gates",
+      );
+      expect(line).toContain(
+        "the early push, the stop path's push and the final push",
+      );
+      expect(line).toContain(
+        "under that same timeout ending before the deadline",
+      );
+      expect(line).toContain("start no such push that cannot finish before it");
       // A rule in the static prefix, ahead of the launch footer, so it stays cacheable.
       const footer = prompt.indexOf("\n---\n");
       expect(footer).toBeGreaterThan(0);

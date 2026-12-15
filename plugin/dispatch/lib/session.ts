@@ -151,29 +151,32 @@ const FOREGROUND_LINE =
 /**
  * Why a pickup pushes before it validates: a deadline or an interrupted
  * validation run then strands nothing on the host. The push opens no pull
- * request; that still waits for validation and review.
+ * request; that still waits for validation and review. A push that may run
+ * the full gates through the pre-push hook is bounded like a validation run.
  */
 const PUSH_BEFORE_VALIDATION_LINE =
-  "Once the branch holds committed work, push the branch before a long validation step (the gates, a full test run), and again after each later commit, so a deadline or an interrupted validation strands less on this host. Where the repository's instructions require validation before every push, they win: skip the early push. Push the way the skill's push step does, rewording unpushed commits to the configured commit prefix first, since a pushed commit is never reworded. A push the repository's pre-push hook refuses is no stop: go on with validation, fix what it found and push after it. Pushing opens no pull request: that still waits for validation and the pre-PR review.";
+  "Once the branch holds committed work, push the branch before a long validation step (the gates, a full test run), and again after each later commit, so a deadline or an interrupted validation strands less on this host. Where the repository's instructions require validation before every push, they win: skip the early push. Push the way the skill's push step does, rewording unpushed commits to the configured commit prefix first, since a pushed commit is never reworded. A push the repository's pre-push hook refuses is no stop: go on with validation, fix what it found and push after it. Pushing opens no pull request: that still waits for validation and the pre-PR review. Each push whose pre-push hook may run the full gates, including the final push, runs under the timeout and cutoff the validation bound below sets.";
 
 /**
- * Why a pickup bounds its validation retries: a full gate run takes a large
- * share of a pass's deadline, more so on a slower model, and a pass that
- * reruns it after each small fix (or backgrounds it and polls it with
- * sleeps) reaches the deadline with nothing recorded. The bound counts
- * full runs per required validation, never per pass: the workflow a skill
- * requires may need several (a fix for each member of a batch before its
- * commit, and the whole-batch validation before the pull request), and the
- * bound must not forbid one or force it to be skipped. Two full runs for
- * each required validation, reruns scoped to the failing checks between
- * them, and a clean `failed` with a `gates-failed` diagnosis end the pass
- * with a result a person can act on; a pre-push hook that runs the full
- * gates counts as a run, each validation command runs under a timeout that
- * ends before the deadline, and a third of the deadline kept back leaves
- * time to push and record.
+ * Why a pickup bounds every step that can run the repository's gates: a full
+ * gate run takes a large share of a pass's deadline, more so on a slower
+ * model, and a pass that reruns it after each small fix (or backgrounds it
+ * and polls it with sleeps) reaches the deadline with nothing recorded. The
+ * bound counts full runs per required validation, never per pass: the
+ * workflow a skill requires may need several (a fix for each member of a
+ * batch before its commit, and the whole-batch validation before the pull
+ * request), and the bound must not forbid one or force it to be skipped.
+ * Two full runs for each required validation, reruns scoped to the failing
+ * checks between them, and a clean `failed` with a `gates-failed` diagnosis
+ * end the pass with a result a person can act on; a pre-push hook that runs
+ * the full gates counts as a run, and every full run, targeted check and
+ * push whose pre-push hook may run the full gates (the early push, the stop
+ * path's push and the final push) runs under a timeout ending at the
+ * deadline, with a third of it kept back to record the result. A push past
+ * two thirds of the deadline that cannot finish before it is not started.
  */
 const VALIDATION_BOUND_LINE =
-  "Bound validation retries, since each full run of the repository's gates costs a large share of this pass's deadline: run the full gate command at most twice for each validation the repository's plan and the skill's workflow require, each in the foreground and never in the background polled with sleeps; a pre-push hook that runs the full gates counts as a run. After a full run fails, fix what it named and rerun only the checks it named (the failing test files or the named gate), and start the second full run for that validation only once those pass. When a check still fails after two fixes, or that second full run fails, stop retrying: push what is committed (under the rule above: where the repository requires validation before every push, push nothing; where the pre-push hook runs the full gates and both runs are spent, push nothing, since that push would run them again and the hook would refuse it), record failed, and give the closing report the cause gates-failed, its gate_failure only when the base commit and the failing check are both known, and a diagnosis of what failed and what you tried. The deadline stays a backstop, and this is where the pass wraps up: run every full run and targeted check under a timeout that ends before the deadline with time left to push and record the result, so a hung check cannot hold the pass until the wrapper stops it; once two thirds of it have passed (the launch details give its length and end time), start no full run or targeted rerun that cannot finish before it; when the pull request cannot be opened in the time left, push under the rule above, record failed and say in the closing report what remains.";
+  "Bound validation retries, since each full run of the repository's gates costs a large share of this pass's deadline: run the full gate command at most twice for each validation the repository's plan and the skill's workflow require, each in the foreground and never in the background polled with sleeps; a pre-push hook that runs the full gates counts as a run. After a full run fails, fix what it named and rerun only the checks it named (the failing test files or the named gate), and start the second full run for that validation only once those pass. When a check still fails after two fixes, or that second full run fails, stop retrying: push what is committed (under the rule above: where the repository requires validation before every push, push nothing; where the pre-push hook runs the full gates and both runs are spent, push nothing, since that push would run them again and the hook would refuse it), record failed, and give the closing report the cause gates-failed, its gate_failure only when the base commit and the failing check are both known, and a diagnosis of what failed and what you tried. The deadline stays a backstop, and this is where the pass wraps up: run every full run and targeted check under a timeout that ends before the deadline with time left to push and record the result, so a hung check cannot hold the pass until the wrapper stops it, and run every push whose pre-push hook may run the full gates — the early push, the stop path's push and the final push — under that same timeout ending before the deadline with time left to record the result, so a hung hook cannot hold the pass either; once two thirds of it have passed (the launch details give its length and end time), start no full run or targeted rerun that cannot finish before it, and start no such push that cannot finish before it; when the pull request cannot be opened in the time left, push under the rule above, record failed and say in the closing report what remains.";
 
 /**
  * A fixed batch's own required validations, beside the shared bound: the

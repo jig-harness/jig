@@ -15,10 +15,12 @@ release: patch
   the failing checks alone rerun between them, and a clean `failed` with a
   `gates-failed` diagnosis once the retries make no progress. A fixed
   batch's per-member staged validation and its final whole-batch
-  validation are required runs, never retries. Each run and
-  targeted check has a timeout that ends before the deadline, and once two
+  validation are required runs, never retries. Each run, targeted check
+  and push whose pre-push hook may run the full gates has a timeout that
+  ends before the deadline, and once two
   thirds of the deadline have passed it starts none that cannot finish and
   records `failed` with what remains. A pickup that records `gates-failed`
   is handed off with its diagnosis and never relaunched for a fresh
   allowance, through the immediate retry or the ordinary stall relaunch.
-  `/jig:do-item`'s dispatched-pass rules state the same bound.
+  `/jig:do-item`'s dispatched-pass rules and its push step state the
+  same bound.

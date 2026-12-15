@@ -119,7 +119,8 @@ the `jig dispatch report` command for its closing report. In such a pass:
   before every push, they win and the early push is skipped. Each such push is the push step of
   [review-and-arm.md](review-and-arm.md): `commit-prefix.ts`
   first when `pull_requests.commit_prefix` is set, since a pushed commit is
-  never reworded. A push the repository's pre-push hook refuses is no stop:
+  never reworded, and it runs under the deadline timeout below. A push the
+  repository's pre-push hook refuses is no stop:
   go on with validation, fix what it found, and push after it. The pull
   request still opens only after validation and the pre-PR review.
 - **Validation retries are bounded.** A full run of the repository's
@@ -146,9 +147,14 @@ the `jig dispatch report` command for its closing report. In such a pass:
   It runs every
   full run and targeted check under a timeout that ends before the
   deadline with time left to push and record the result, so a hung check
-  cannot hold the pass until the wrapper stops it. Once
+  cannot hold the pass until the wrapper stops it, and it runs every push
+  whose pre-push hook may run the full gates — the early push, the stop
+  path's push and the final push — under that same timeout ending before
+  the deadline with time left to record the result, so a hung hook cannot
+  hold the pass either. Once
   two thirds of the deadline have passed, it starts no full run or
-  targeted rerun that cannot finish before the deadline, and when the pull
+  targeted rerun that cannot finish before the deadline, and starts no such
+  push that cannot finish before it, and when the pull
   request cannot be opened in the time left it pushes under the same
   rule, records `failed` and says what remains. A pass the wrapper stops
   at its deadline is recorded as `timed-out` in the dispatcher's per-pass

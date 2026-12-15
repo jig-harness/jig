@@ -291,4 +291,24 @@ describe("hook-running commands carry a deadline", () => {
         offenders.push(`${relative(PLUGIN, file)}: ${call}`);
     expect(offenders).toEqual([]);
   });
+
+  test("do-item bounds a push that may run the full gates by the session's deadline", () => {
+    const doc = (path: string) =>
+      readFileSync(join(PLUGIN, path), "utf8").replace(/\s+/g, " ");
+    for (const path of [
+      "skills/do-item/SKILL.md",
+      "skills/do-item/references/review-and-arm.md",
+      "skills/do-item/references/dispatched-passes.md",
+    ])
+      expect(doc(path)).toContain("pre-push hook may run the full gates");
+    for (const path of [
+      "skills/do-item/SKILL.md",
+      "skills/do-item/references/review-and-arm.md",
+    ]) {
+      const text = doc(path);
+      expect(text).toContain("seconds left before");
+      expect(text).toContain("in place of `3600`");
+      expect(text).toContain("two thirds of the deadline have passed");
+    }
+  });
 });
