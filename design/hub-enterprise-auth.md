@@ -274,37 +274,64 @@ point-in-time backup from reverting them.
 - **`hub_verified_identities` (durable verified identity).** Stores `viewer`
   (primary key), `provider`, `forge_user_id`, `forge_login`, `groups_sealed`
   (the verified values from `auth.oidc.group_claim`, encrypted with AES-GCM
-  under an HKDF claims-sealing subkey derived from `auth.secret_file`), and
-  `verified_at`; it holds no user token or session identifier and is exported
-  in `BACKED_UP`. `reverifyGrants` and `reconcileOwnedHosts` read it, never
-  `hub_human_sessions`, so a restore preserves the verified identity inputs a
-  retained owned host needs without a new browser sign-in. A missing row, or a
-  `verified_at` older than its freshness deadline (`auth.reverify_interval` for
-  GitHub OAuth, `auth.oidc.max_assertion_age` for OIDC), fails closed.
-- **`hub_auth_generations` and `hub_auth_ledger` (non-rollbackable
-  authorization state).** `hub_auth_generations` holds the monotonic
+  under an HKDF claims-sealing subkey derived from `auth.secret_file`),
+  `orgs_sealed` (the verified `auth.github.allowed_orgs` memberships, sealed
+  with the same subkey), and `verified_at`; it holds no user token or session
+  identifier and is exported in `BACKED_UP`. `reverifyGrants` and
+  `reconcileOwnedHosts` read it, never `hub_human_sessions`, so a restore
+  preserves the verified identity inputs a retained owned host needs without a
+  new browser sign-in. A missing row fails closed. A row whose `verified_at`
+  is older than its authorization deadline (`auth.reverify_interval` for
+  GitHub OAuth repository permissions, `auth.github.max_org_age` — default 12
+  hours, never longer than `auth.oidc.max_session_age` — for `allowed_orgs`,
+  and `auth.oidc.max_assertion_age` for OIDC claims) never authorizes —
+  owned host and watch credentials are suspended and `hello` refuses
+  rotation — yet remains the input `reverifyGrants` and
+  `reconcileOwnedHosts` use to run a fresh provider check; that check
+  updates `verified_at` and resumes the retained credentials without a new
+  browser sign-in.
+- **`hub_auth_generations` and `hub_auth_ledger` (ordered, externally
+  anchored authorization state).** `hub_auth_generations` holds the monotonic
   `auth_generation`, and `hub_auth_ledger` is append-only (`generation`,
   `kind`: `viewer-revoked`, `host-revoked`, `grant-narrowed`,
-  `identity-changed`; `subject`, `detail`, `recorded_at`). Every revocation,
-  narrowing, and verified identity change appends its ledger row and advances
-  `auth_generation` in the same transaction. The ledger is mirrored outside
-  the point-in-time SQLite backup set — in a `0600` `auth.ledger_file` beside
-  `auth.secret_file` on the process adapter, and in platform durable storage
-  not copied into backups on the Cloudflare adapter — and an operation that
-  cannot append its entry fails closed. After any restore, startup compares
-  the restored `auth_generation` with the mirrored ledger and replays every
-  newer entry into the directory partition (revoking restored sessions, host
-  and watch credentials, and narrower grants) before serving any `/auth/*`,
-  `/feed`, or `/v1/*` request; a missing, unreadable, or older ledger fails
-  closed (`503 hub-auth-restore-pending`) until an operator restores it with
-  `jig hub reconcile-auth`. A backup taken before `revoke-viewer`
-  therefore replays the fence and cannot reinstate the revoked viewer or their
-  host and watch credentials.
+  `identity-changed`; `subject`, `detail`, `recorded_at`). One hub writer
+  serializes generation allocation and authorization changes: it allocates
+  `generation` one past the highest ledger generation, appends the entry to
+  the external ledger and waits for its durable acknowledgement, and only
+  then commits the SQLite transaction that advances `auth_generation` and
+  writes the fences — a write-ahead order, never the reverse. A crash
+  between the ledger acknowledgement and the SQLite commit leaves the ledger
+  ahead, and the startup replay below applies the missing entry; a crash
+  while an append is unacknowledged changes no directory state. An operation
+  whose ledger append fails or is unacknowledged fails closed and changes no
+  credential, grant, or directory row.
+  - **Anchoring outside restores and machine loss.** The ledger lives in
+    `auth.ledger_anchor`: an append-only store administered separately from
+    the hub machine, never copied by `jig hub backup`, never part of the
+    documented disaster-recovery restore set, and never restored with the
+    hub machine. The hub writes each entry as a new immutable generation
+    object with an exclusive conditional create, so an older generation or a
+    restored copy can never overwrite a newer one; on the process adapter
+    the anchor is a `0600` directory on that separately administered
+    storage, and on the Cloudflare adapter it is platform durable storage
+    with versioned, non-restorable objects outside the partitions'
+    point-in-time restore. The anchor's highest generation is the authority:
+    after any restore or machine loss, startup reads it, compares it with
+    the restored `auth_generation`, and replays every newer entry into the
+    directory partition (revoking restored sessions, host and watch
+    credentials, and narrower grants) before serving any `/auth/*`, `/feed`,
+    or `/v1/*` request; a missing, unreadable, or unreachable anchor, or an
+    anchor behind the restored database, fails closed
+    (`503 hub-auth-restore-pending`) until an operator reconciles it with
+    `jig hub reconcile-auth`. A backup taken before `revoke-viewer`
+    therefore replays the fence and cannot reinstate the revoked viewer or
+    their host and watch credentials, even when the database and the hub
+    machine are both restored.
 - **`hub_viewer_revocations` (durable viewer fence).** Stores `viewer`
   (primary key), `revoked_at`, and `grant_revision`; unlike sessions it is
   exported with enrollment backups, and its revocation is appended to the
-  non-rollbackable ledger so a restore taken before it replays the fence and
-  cannot lift it. The fence is checked atomically at `/auth/login`,
+  externally anchored ledger so a restore taken before it replays the fence
+  and cannot lift it. The fence is checked atomically at `/auth/login`,
   `/auth/callback`, `approveJoin`, and `redeemJoin`, and cleared only by the
   audited administrator `jig hub allow-viewer <viewer>`.
 - **Session cookie and response hardening.** Set
@@ -349,10 +376,22 @@ point-in-time backup from reverting them.
   hosts narrowed or revoked when live access is withdrawn. `reverifyGrants`
   and `reconcileOwnedHosts` read durable state (`hub_verified_identities`,
   `hub_viewer_grants`, and the served queue configuration), never
-  `hub_human_sessions`:
+  `hub_human_sessions`. A stale `verified_at` for repository permissions or
+  OIDC claims denies authorization but still starts a fresh provider check
+  (`reverifyGrants` never requires a fresh `verified_at` to refresh); a
+  stale organization membership is bound to a fresh sign-in below:
   - For GitHub OAuth, the hub re-checks each served repository's collaborator
     permission using the hub's own GitHub App installation token (`Metadata:
     read`), never needing a stored user token.
+  - When `auth.github.allowed_orgs` is set, verified organization
+    membership (`orgs_sealed` and its `verified_at`) is a durable identity
+    input bounded by `auth.github.max_org_age` (default 12 hours, never
+    longer than `auth.oidc.max_session_age`): an older verification
+    suspends the viewer's owned host and watch credentials (and `hello`
+    refuses rotation) until the contributor signs in again, when
+    `GET /user/orgs` re-establishes it — so a contributor removed from an
+    allowed organization cannot keep an owned host on a repository
+    collaborator permission after their last sign-in.
   - For OIDC, the hub decrypts `groups_sealed` from
     `hub_verified_identities` and re-evaluates configured `group_grants`
     against those stored, verified group values (passed to
@@ -362,11 +401,15 @@ point-in-time backup from reverting them.
     `hub_verified_identities.verified_at` must stay within
     `auth.oidc.max_assertion_age` (default 12 hours, never longer than
     `auth.oidc.max_session_age`), and an older assertion fails closed —
-    `reconcileOwnedHosts` revokes the viewer's owned host and watch
+    `reconcileOwnedHosts` suspends the viewer's owned host and watch
     credentials (and `hello` refuses rotation) until the contributor signs
-    in again or an IdP-side revocation check confirms the assertion, so a host
-    cannot keep rotating credentials without fresh IdP evidence. Revoking a
-    user at the IdP takes effect at the next forced re-sign-in
+    in again with a fresh assertion or an IdP-side revocation check confirms
+    the assertion, so a host cannot keep rotating credentials without fresh
+    IdP evidence. A fresh sign-in by the same verified viewer, with no
+    `hub_viewer_revocations` fence and no explicit host revocation, updates
+    `verified_at` and resumes the retained host and watch credentials
+    without re-enrollment or new sealed credentials. Revoking a user at the
+    IdP takes effect at the next forced re-sign-in
     (`auth.oidc.max_session_age`, default 12 hours), at
     `auth.oidc.max_assertion_age`, or immediately via
     `jig hub revoke-viewer`.
@@ -403,7 +446,7 @@ point-in-time backup from reverting them.
     `<viewer>`, advances `grant_revision`, revokes every host owned by
     `<viewer>` (its host and watch credentials), persists a viewer fence in
     `hub_viewer_revocations` (`viewer`, `revoked_at`, `grant_revision`) with
-    its non-rollbackable ledger entry, invalidates every approved,
+    its anchored ledger entry, invalidates every approved,
     unconsumed join and in-flight flow for `<viewer>`, and records
     `viewer-revoked` in `hub_enrollment_audit`.
     `/auth/login`, `/auth/callback`, `approveJoin`, and `redeemJoin` check
@@ -435,7 +478,9 @@ IdP:
      read the immutable numeric `id` and current `login` (checking
      [Enterprise Managed User](../GLOSSARY.md#enterprise-managed-user) login
      compatibility) and, when `auth.github.allowed_orgs` is set, calls
-     `GET /user/orgs` to confirm organization membership.
+     `GET /user/orgs` to confirm organization membership and records the
+     confirmed orgs in `hub_verified_identities.orgs_sealed` with
+     `verified_at`.
   2. The hub immediately discards the user access token from memory — it is
      never written to SQLite, cookies, logs, spans, or host replies.
   3. Using the hub's own read-only GitHub App installation token (`Metadata:
@@ -547,7 +592,7 @@ sequenceDiagram
   L->>H: POST /v1/join-status (pollToken)
   H-->>L: Signed JoinGrant
   L->>H: POST /v1/join-redeem (JoinGrant + publicKey)
-  Note over H: Fresh live write-access re-check, atomic cap re-check, conflict guard, audit
+  Note over H: Fresh live write-access and queue-grant re-check, atomic cap re-check, conflict guard, audit
   H-->>L: Sealed host & watch credentials (host ID bound to ownerViewer)
   Note over L: Verify hub Ed25519 signature against pinned fingerprint, save credentials
 ```
@@ -581,15 +626,17 @@ sequenceDiagram
      `publicKey` fingerprint, hub fingerprint (matching the independently
      obtained pinned fingerprint), and requested scope, and submit explicit
      confirmation with a valid CSRF token.
-- **Persistent host signing key.** `startJoin` generates a persistent
-  Ed25519 signing key pair for the joining host in addition to the ephemeral
-  X25519 `publicKey` `sealCredentials` uses to decrypt hub-sealed credentials
-  (whose private key is never retained). The host sends the signing
-  `publicKey` in `POST /v1/join`, stores its private key host-locally
-  (mode `0600`, outside backups, never printed or sent to the hub), and the
-  hub records the [host signing key](../GLOSSARY.md#host-signing-key) on
-  `hub_joins`, in the signed `JoinGrant`, on
-  `hub_enrollments.host_signing_public_key`, and on
+- **Persistent host signing key.** The joining host's `requestEnrollment`
+  (called by `jig hub join`) generates and persists a persistent Ed25519
+  signing key pair before sending `POST /v1/join`, in addition to the
+  ephemeral X25519 `publicKey` `sealCredentials` uses to decrypt
+  hub-sealed credentials (whose private key is never retained). The host
+  stores the signing private key host-locally (mode `0600`, outside backups,
+  never printed or sent to the hub) and sends only the signing `publicKey` in
+  `POST /v1/join`; the hub's `startJoin` never generates or holds that
+  private key, and records the
+  [host signing key](../GLOSSARY.md#host-signing-key) on `hub_joins`, in the
+  signed `JoinGrant`, on `hub_enrollments.host_signing_public_key`, and on
   `host_revocations.host_signing_public_key`. `jig hub leave` signs
   `POST /v1/leave` with that key, and `POST /v1/leave` verifies the
   signature against the recorded signing public key. Existing enrollments
@@ -632,10 +679,13 @@ sequenceDiagram
      eliminating concurrent-approval time-of-check-to-time-of-use races;
   5. at `redeemJoin`, re-runs the fresh live write-permission check for
      `ownerViewer` on every requested repository (never trusting the
-     approval's cached verification or the signed `JoinGrant` alone) and
-     refuses with `403 no-write-permission` when access was withdrawn after
-     approval; this check and the cap re-verification run atomically before
-     any credential is sealed.
+     approval's cached verification or the signed `JoinGrant` alone),
+     re-checks the requested queues (`HostScope.queues`) against served
+     queues and the viewer's current configured queue grants, and refuses
+     with `403 no-write-permission` when repository access was withdrawn
+     and `403 outside-scope` when a queue grant was removed after approval;
+     these checks and the cap re-verification run atomically before any
+     credential is sealed.
 - **Lifecycle, leave, and revocation.** Credentials still expire after 90 days
   (`CREDENTIAL_MS`) with automatic 14-day rotation (`ROTATE_MS`). Add
   `POST /v1/leave` (signed with the host's persistent Ed25519 signing key
@@ -864,12 +914,14 @@ endpoint can bypass `receipt.get` or leak peer host details:
 #### Authorization lifecycle transitions
 
 **Invariant.** Every authorization decision is driven by durable, restore-safe
-hub state on a bounded freshness deadline — revocations replayed from a
-non-rollbackable ledger, verified identity assertions and persistent host
-signing keys held outside browser sessions, and owned-host scope narrowed on
-both verified write repositories and queue grants — never by the presence,
-recency, or activity of a browser session or a point-in-time backup, and
-fails closed when that state is stale, restored behind, or unavailable.
+hub state on a bounded freshness deadline — authorizations ordered through one
+append-only ledger anchored outside every restore and machine-loss boundary,
+verified identity inputs (repository permissions, configured queue grants, and
+organization eligibility) stored outside sessions and rechecked at every
+decision point, and persistent host signing keys generated and held
+host-locally — never by the presence, recency, or activity of a browser
+session or a point-in-time backup, and fails closed when that state is stale,
+restored behind, or unavailable.
 
 - **Flow creation before validation.** `GET /auth/login` creates the
   `hub_auth_flows` row and sets `__Host-jig_flow` with fresh random state, a
@@ -884,8 +936,11 @@ fails closed when that state is stale, restored behind, or unavailable.
   never leaves an owned host on a stale grant. It reads
   `hub_verified_identities` and `hub_viewer_grants`, never
   `hub_human_sessions`; an OIDC assertion older than
-  `auth.oidc.max_assertion_age` revokes the owned host and watch
-  credentials until a fresh sign-in or IdP-side check confirms it.
+  `auth.oidc.max_assertion_age` suspends the owned host and watch
+  credentials until a fresh sign-in or IdP-side check confirms it, and that
+  fresh sign-in resumes the retained credentials without re-enrollment; a
+  stale `orgs_sealed` verification older than `auth.github.max_org_age`
+  suspends them the same way until the contributor signs in again.
 - **Narrowing on verified write permissions and queue grants.** Owned-host
   narrowing is keyed to the repository set where `ownerViewer` still holds
   verified `write` permission **and** to the queues still permitted by
@@ -897,19 +952,21 @@ fails closed when that state is stale, restored behind, or unavailable.
   credentials.
 - **Viewer revocation fence.** `jig hub revoke-viewer <viewer>` persists a
   fence in `hub_viewer_revocations` (`viewer`, `revoked_at`,
-  `grant_revision`) and appends it to the non-rollbackable ledger that
+  `grant_revision`) and appends it to the externally anchored ledger that
   `/auth/login`, `/auth/callback`, `approveJoin`, and `redeemJoin` check
   atomically, invalidating every approved, unconsumed join and in-flight
   flow for that viewer; `jig hub allow-viewer <viewer>` clears the fence and
   records `viewer-reenabled` in `hub_enrollment_audit`.
 - **Restore-safe authorization state.** Every revocation, narrower grant,
-  and verified identity change appends to `hub_auth_ledger` outside the
-  point-in-time SQLite backup set and advances `auth_generation`; after any
-  restore, startup replays every newer entry into the directory partition
-  before serving any `/auth/*`, `/feed`, or `/v1/*` request, and a missing,
-  unreadable, or older ledger fails closed (`503 hub-auth-restore-pending`).
-  A backup taken before a revocation therefore replays the fence and cannot
-  reinstate the revoked viewer, host, or host credentials.
+  and verified identity change appends to the write-ahead `hub_auth_ledger`
+  in `auth.ledger_anchor`, outside every restore and machine-loss boundary,
+  before advancing `auth_generation`; after any restore or machine loss,
+  startup reads the anchor's highest generation and replays every newer entry
+  into the directory partition before serving any `/auth/*`, `/feed`, or
+  `/v1/*` request, and a missing, unreadable, unreachable, or older anchor
+  fails closed (`503 hub-auth-restore-pending`). A backup taken before a
+  revocation therefore replays the fence and cannot reinstate the revoked
+  viewer, host, or host credentials.
 - **Idempotent leave acknowledgement.** `POST /v1/leave` keeps a durable
   revocation tombstone (`host_revocations`: host ID, host signing public key,
   revoked_at) and verifies the request's Ed25519 signature against the
@@ -1145,16 +1202,19 @@ acceptance bar.
    `plugin/hub/storage/schema.ts` (registered in
    `plugin/shared/records/registry-hub.ts`, keeping sessions out of
    `backup.ts`), add `hub_verified_identities`, `hub_auth_generations`,
-   `hub_auth_ledger` (with its non-rollbackable mirror), and
+   `hub_auth_ledger` (with its ordered `auth.ledger_anchor` write-ahead
+   mirror), and
    `hub_viewer_revocations`, implement
    `/auth/{login,callback,logout,logout-all,me}` with HKDF-derived keys,
    `__Host-` cookies, `/auth/login` creating the flow cookie/state/PKCE
    verifier (and OIDC nonce) and `/auth/callback` atomically consuming and
    validating them, session rotation, and CSRF/PKCE checks, keeping only
    `/auth/login` and `/auth/callback` unauthenticated, implement
-   `reverifyGrants` over `principal.groups` and `groups_sealed` plus
-   scheduled `reconcileOwnedHosts` reading `hub_verified_identities`, add
-   the restore ledger replay and fail-closed fence, add `front:` namespace
+   `reverifyGrants` over `principal.groups`, `groups_sealed`, and
+   `orgs_sealed` plus scheduled `reconcileOwnedHosts` reading
+   `hub_verified_identities` (suspending stale assertions and resuming on
+   fresh sign-in), add the write-ahead ledger protocol, anchored restore
+   replay, and fail-closed fence, add `front:` namespace
    normalization and the existing grant migration, narrow owned host scopes
    to the remaining verified-`write` repositories and configured queue
    grants or revoke their credentials when live authorization is withdrawn
@@ -1177,12 +1237,18 @@ acceptance bar.
      mismatched; `front:`, `github:`, and `oidc:` viewer keys cannot
      collide; restoring an enrollment backup taken before
      `jig hub revoke-viewer` replays the ledger and cannot reinstate the
-     revoked viewer or their host credentials, and a restore behind an
-     unreadable or older ledger fails closed until `jig hub reconcile-auth`;
-     without a browser session, reconciliation reads
-     `hub_verified_identities` and an OIDC assertion older than
-     `auth.oidc.max_assertion_age` revokes owned host and watch
-     credentials; a removed contributor's owned hosts narrow or revoke their
+     revoked viewer or their host credentials, even when the database and
+     hub machine are both restored, and a missing, unreachable, or older
+     anchor fails closed until `jig hub reconcile-auth`; a crash between
+     the ledger acknowledgement and the directory transaction replays the
+     missing entry at startup, and an unacknowledged append changes no
+     directory state; without a browser session, reconciliation reads
+     `hub_verified_identities`, suspends owned host and watch credentials
+     when an OIDC assertion is older than `auth.oidc.max_assertion_age` or
+     `orgs_sealed` is older than `auth.github.max_org_age`, and a fresh
+     sign-in resumes the retained credentials without re-enrollment,
+     including when a scheduled run is slightly late; a removed
+     contributor's owned hosts narrow or revoke their
      credentials and cannot rotate, including when their browser session
      expired or logged out, on a `write`-to-`read` downgrade (repository
      narrowing), on a queue-only grant removal (queue narrowing), and when
@@ -1203,13 +1269,14 @@ acceptance bar.
    derive self-enrolled host IDs from `[ownerViewer, machineId, user]` with
    atomic `409 host-conflict` protection in `redeemJoin`, implement
    `/auth/enroll` with typed-code and host `publicKey`-fingerprint
-   confirmation, fresh live write-permission checks at approval and
-   redemption, atomic per-viewer/hub host-cap enforcement in both
-   `approveJoin` and `redeemJoin`, pinned hub fingerprint verification
-   against an independently obtained `--fingerprint`, add
+   confirmation, fresh live write-permission and queue-grant checks at
+   approval and redemption, atomic per-viewer/hub host-cap enforcement in
+   both `approveJoin` and `redeemJoin`, pinned hub fingerprint
+   verification against an independently obtained `--fingerprint`, add
    `host.trusted_proxy_header` for proxied `/v1/join` rate limiting,
-   generate and persist a host Ed25519 signing key at `startJoin` (recorded
-   on `hub_enrollments.host_signing_public_key` and
+   generate and persist a host Ed25519 signing key on the host before
+   `POST /v1/join` (accepted by `startJoin` and recorded on
+   `hub_enrollments.host_signing_public_key` and
    `host_revocations.host_signing_public_key`), add `POST /v1/leave` with
    a retryable local revocation intent, a signature verified against the
    recorded host signing public key, and a durable `host_revocations`
@@ -1225,8 +1292,9 @@ acceptance bar.
      confirmation fail; host-ID collision against a manual or peer host fails
      with `409 host-conflict`; access removed between approval and
      redemption (including a `write`-to-`read` downgrade) fails with
-     `403 no-write-permission`, and a downgraded owned host narrows to the
-     remaining verified-`write` repositories; a viewer revoked by
+     `403 no-write-permission`, a queue grant removed between approval and
+     redemption fails with `403 outside-scope`, and a downgraded owned host
+     narrows to the remaining verified-`write` repositories; a viewer revoked by
      `jig hub revoke-viewer` cannot sign in again and its pending approved
      join fails closed at redemption until `jig hub allow-viewer` clears the
      fence; concurrent joins cannot bypass `max_hosts_per_viewer`; a
