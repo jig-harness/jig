@@ -153,15 +153,17 @@ Evidence handling and identity normalization live in shared plugin modules
   unreadable on the default branch, or fails at runtime, triage fails visibly
   with a coded `Outcome` and raises a host or repository need; output that
   has not passed through the configured sanitizer never enters durable state,
-  model context, or tracker comments. Tracker issues, comments, and framed
-  cards never carry log excerpts, sanitized or not; they carry the
-  classification, fingerprint, evidence record IDs, and the CI run link
-  (the CI run links keep the forge's access control and retention). The
-  outcome log (`plugin/RECORDS.md` `log`) and its monthly
+  model context, or tracker text (issues, comments or framed cards).
+  Tracker issues, comments, and framed cards never carry log excerpts,
+  sanitized or not; they carry the classification, fingerprint, evidence
+  record IDs, the CI run link (which keeps the forge's access control and
+  retention), and evidence-derived text (a summary, hypothesis ledger or
+  framed card) that passes through the sanitizer. The outcome log (`plugin/RECORDS.md` `log`) and its monthly
   `dispatch-outcome-log` JSONL copies are never removed or redacted. They
-  carry no log excerpts or hypothesis ledgers; beside closed outcome codes,
-  evidence record IDs, and links, they keep only the `closing-report/v1`
-  fields (conclusion, cause, next step, decision). Evidence in durable state
+  carry no log excerpts or hypothesis ledgers; their `ended` rows keep the
+  `closing-report/v1` fields (conclusion, cause, next step, decision)
+  beside closed outcome codes, evidence record IDs, links and reason text.
+  Evidence in durable state
   carries a consumer-selected expiry. Each host's own scheduled job removes
   or redacts expired evidence in its local durable state (stored
   observations, launch and decision records); for launch records it
@@ -301,7 +303,7 @@ claim remaining the authoritative fence.
 | Outcome | What the session produces | What the line does next |
 | --- | --- | --- |
 | `code-regression` | Implements the minimal fix and a seen-to-fail regression test ([M14](../modules/M14-testing-strategy/README.md)), verifies the validation plan locally, and opens a **draft pull request** linked to the canonical issue with its `## Evidence` section | Ordinary `/jig:drive-pr` rounds drive review to convergence. A person merges under [ADR-0003](../docs/adr/ADR-0003-a-person-merges.md) (or a separately approved delegated-merge policy under [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)). The canonical issue closes only when a post-merge workflow run passes. |
-| `ops-or-env` | Opens no pull request and executes no operations or infrastructure mutation. Frames a `parked-decision/v1` record (`act: Do`) on `pickup@<owner>/<name>#<KEY>` naming the suspected root cause, CI run evidence links, exact manual operations steps in `steps`, and explicit options (confirming completion for re-check, or holding) | Surfaces on the dispatch dashboard, `jig ask`, and configured notification channels as a `Do` need for a person. No agent executes the manual procedure. |
+| `ops-or-env` | Opens no pull request and executes no operations or infrastructure mutation. Frames a `parked-decision/v1` record (`act: Do`) on `pickup@<owner>/<name>#<KEY>` naming the suspected root cause, the CI run link, exact manual operations steps in `steps`, and explicit options (confirming completion for re-check, or holding) | Surfaces on the dispatch dashboard, `jig ask`, and configured notification channels as a `Do` need for a person. No agent executes the manual procedure. |
 | `flake` | Records attribution evidence (including any fresh-base probe result) on the canonical issue and, when within the repository's per-run cap, requests at most one rerun of the failed workflow | Closes automatically if the rerun or next scheduled run passes. When the rolling flake rate crosses `flake_rate_threshold`, escalates the canonical issue into a tracked stabilization task or framed `Investigate` need instead of masking it with reruns. |
 | `uncertain` | Stops when the hypothesis or time budget runs out without guessing further. Posts the evidence-derived hypothesis ledger (ruled-out causes, evidence record IDs, and suggested next check) as a framed `parked-decision/v1` record (`act: Investigate`) on `pickup@<owner>/<name>#<KEY>`; the posting host's scheduled job removes or redacts the ledger when its evidence expires | Places the item in `Needs you` for a person to inspect or answer (`jig send pickup@<owner>/<name>#<KEY> answer …`), with `cooldown_minutes` preventing immediate re-pickup of the same unchanged failure. |
 
@@ -387,7 +389,7 @@ merged):
    handling when sanitizer configuration is missing, unreadable on the default
    branch, or fails, and planted-secret tests proving the configured
    sanitizer redacts a planted credential before durable state, model prompts,
-   or tracker comments, including evidence-derived tracker text. Each stored
+   or tracker text, including evidence-derived text. Each stored
    observation records its consumer-selected expiry.
 3. **Owner-leased M11 canonical-issue reconciler and expiry jobs.**
    Prerequisite: Hub Wave 2 owner leases

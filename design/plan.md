@@ -935,12 +935,12 @@ pull request per step:
   sanitizer (`plugin/shared/remediation-sanitizer.ts`; redaction patterns or a
   default-branch script) that can miss secrets and fails visibly when missing,
   unreadable on the default branch or failing, so output that has not passed
-  through it never reaches durable state, model prompts or tracker comments.
+  through it never reaches durable state, model prompts or tracker text.
   Stored observations record consumer-selected expiry. The outcome log and its
   monthly `dispatch-outcome-log` JSONL copies are never removed or redacted;
-  they carry no log excerpts or hypothesis ledgers, and beside closed outcome
-  codes, evidence record IDs and links they keep only the
-  `closing-report/v1` fields.
+  they carry no log excerpts or hypothesis ledgers, and their `ended` rows
+  keep the `closing-report/v1` fields beside closed outcome codes, evidence
+  record IDs, links and reason text.
 - **Owner-leased M11 canonical-issue reconciler and expiry jobs** (after
   `#3219`): read `ci.watch_workflows` strictly from the repository's default
   branch, confirm failed runs on the forge at use, run
@@ -993,8 +993,9 @@ host's tracker identity while the owner-leased reconciler does the same for
 text it posted and unknown-identity text is flagged for a person, the
 evidence record ID and CI run link stay when evidence expires, the outcome
 log and its monthly `dispatch-outcome-log` JSONL copies are never removed or
-redacted and carry no log excerpts or hypothesis ledgers (only closed outcome
-codes, closing-report fields, evidence record IDs and links), the reconciler
+redacted and carry no log excerpts or hypothesis ledgers; their `ended` rows
+keep the `closing-report/v1` fields beside closed outcome codes, evidence
+record IDs, links and reason text; the reconciler
 maintains one canonical issue per cause across recurrences and closes it on a
 complete passing run that covers the failing job, a claimed investigation
 pickup terminates cleanly in each closed exit outcome with draft-only pull

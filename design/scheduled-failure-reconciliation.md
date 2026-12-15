@@ -46,8 +46,10 @@ prove output is secret-free: it can miss a secret the consumer's patterns or
 script do not match. Store bounded excerpts and a link to the CI run's own
 logs, which keep that provider's access control and retention, rather than
 copies of whole logs. Excerpts stay in that store: issues and comments carry
-the classification, the fingerprint, evidence record IDs and the CI run link,
-never excerpts. Each stored observation records when it expires. On expiry
+the classification, the fingerprint, evidence record IDs, the CI run link,
+and evidence-derived text that passes through the sanitizer, never excerpts.
+Each stored observation
+records when it expires. On expiry
 the stored excerpt goes while its evidence record ID and the CI run link
 stay. Each host's own scheduled job removes or redacts expired evidence in
 its local durable state (stored observations, launch and decision records);
@@ -68,9 +70,10 @@ leaves the fingerprint, issue ID, CI run link, streak and breaker state the
 lifecycle needs. The outcome log
 (`plugin/RECORDS.md` `log`) and its monthly `dispatch-outcome-log` JSONL
 copies are never removed or redacted; they carry no log excerpts or
-hypothesis ledgers, and beside closed outcome codes, evidence record IDs and
-links they keep only the `closing-report/v1` fields (conclusion, cause, next
-step, decision). The retention period is a consumer value.
+hypothesis ledgers, and their `ended` rows keep the `closing-report/v1`
+fields (conclusion, cause, next step, decision) beside closed outcome codes,
+evidence record IDs, links and reason text. The retention period is a
+consumer value.
 
 ### Durable per-cause state
 
