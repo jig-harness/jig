@@ -237,7 +237,8 @@ has not caught up with is still polled as `HEAD_LAG`: the gate refuses an
 inherited head the head branch's ref on the drive's remote
 (`repository.remote`, else `origin`) already contains, or whose pushed state
 it cannot read. A pass that
-fails (any exit but `0` and `5` that is neither a deadline nor a usage wall)
+fails (any exit but `0` and `5` that is neither a deadline, a usage wall, nor
+an eligible transient provider transport reset)
 stops the drive instead of handing its work to a round (re-arm to hand it
 on), and the stop lists the paths it left uncommitted and the
 commits it left unpushed.

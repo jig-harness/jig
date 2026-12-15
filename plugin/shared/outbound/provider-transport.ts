@@ -45,7 +45,7 @@ const RESET_LINE =
   /^[ \t]*(?:\[[^\]\n]*\][ \t]*)?(?:API Error:?|ERROR:|Error:)?[ \t]*Transport:[ \t]*ECONNRESET\b/;
 const FORWARDER_TYPE = "jig_upstream_error";
 const FORWARDER_LINE =
-  /^[ \t]*(?:\[[^\]\n]*\][ \t]*)?(?:API Error:?|ERROR:|Error:)?[ \t]*(?=[^\n]*\b502\b)(?=[^\n]*\bjig_upstream_error\b)/;
+  /^[ \t]*(?:\[[^\]\n]*\][ \t]*)?(?:API Error:?|ERROR:|Error:)[ \t]*(?=[^\n]*\b502\b)(?=[^\n]*\bjig_upstream_error\b)/;
 const MAX_JSON_DEPTH = 5;
 
 function field(value: unknown, key: string): unknown {
@@ -80,13 +80,14 @@ function forwarderBody(value: unknown, depth = 0): boolean {
   const record = body as Record<string, unknown>;
   const error = record.error;
   if (typeof error === "object" && error !== null)
-    if (field(error, "type") === FORWARDER_TYPE) return true;
-  if (record.type === FORWARDER_TYPE) return true;
+    if (field(error, "type") === FORWARDER_TYPE && record.status === 502)
+      return true;
+  if (record.type === FORWARDER_TYPE && record.status === 502) return true;
   return (
     (error !== undefined && forwarderBody(error, depth + 1)) ||
     (typeof record.message === "string" &&
       /\bjig_upstream_error\b/.test(record.message) &&
-      (record.status === 502 || /\b502\b/.test(record.message)))
+      record.status === 502)
   );
 }
 

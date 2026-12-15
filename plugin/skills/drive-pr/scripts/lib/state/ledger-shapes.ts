@@ -230,6 +230,8 @@ const payloadFields = <const V extends readonly number[]>(
     attemptsHead: text,
     deadlineRetries: count,
     // Added after the stable ledger: absent on older ledgers, validated by the reader.
+    // Published unrestricted, as the stable ledger accepted it before the field
+    // existed; the reader checks it is a whole number (`ledger.ts`).
     transportRetries: s.optional(s.unknown()),
     // Published unrestricted, as the stable ledger accepted it before the field
     // existed; the reader checks it is a whole number (`ledger.ts`).

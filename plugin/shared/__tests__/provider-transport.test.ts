@@ -44,6 +44,7 @@ describe("a confirmed transient provider transport reset", () => {
 
   test("reads the forwarder's 502 jig_upstream_error body and harness line", () => {
     const body = JSON.stringify({
+      status: 502,
       error: {
         type: "jig_upstream_error",
         message: "Jig could not reach provider host api.example",

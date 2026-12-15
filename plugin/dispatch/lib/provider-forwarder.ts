@@ -173,7 +173,7 @@ function jsonError(
   message: string,
   extraHeaders: Record<string, string> = {},
 ): Response {
-  return new Response(JSON.stringify({ error: { type, message } }), {
+  return new Response(JSON.stringify({ status, error: { type, message } }), {
     status,
     headers: { "content-type": "application/json", ...extraHeaders },
   });
@@ -359,19 +359,25 @@ function seenCause(seen: Set<unknown>, at: unknown): boolean {
   return true;
 }
 
-/** Whether `error`, or its cause chain, is a transient socket reset before headers arrived. */
-function isTransientSocketReset(error: unknown): boolean {
+/** The normalized reset code in `error`'s cause chain, when that chain proves one. */
+function transientSocketResetCode(error: unknown): string | undefined {
   const seen = new Set<unknown>();
   let at: unknown = error;
   for (let depth = 0; depth < MAX_CAUSE_STEPS; depth++) {
     if (!seenCause(seen, at)) break;
-    if (errorCode(at) === "ECONNRESET") return true;
+    const code = errorCode(at);
+    if (code === "ECONNRESET") return code;
     const message = errorMessage(at);
-    if (message !== undefined && TRANSIENT_RESET_MESSAGE.test(message))
-      return true;
+    // A concrete non-reset errno outranks incidental wording in its message.
+    if (
+      code === undefined &&
+      message !== undefined &&
+      TRANSIENT_RESET_MESSAGE.test(message)
+    )
+      return "ECONNRESET";
     at = errorCause(at);
   }
-  return false;
+  return undefined;
 }
 
 /** Wait `ms` between retries, ending as soon as `signal` aborts. */
@@ -415,11 +421,12 @@ async function sendHopAttempt(
     if (signal.aborted) return { kind: "aborted", cause: error };
     if (deadline.signal.aborted)
       return { kind: "upstream-timeout", cause: error };
-    if (isTransientSocketReset(error))
+    const resetCode = transientSocketResetCode(error);
+    if (resetCode !== undefined)
       return {
         kind: "reset",
         cause: error,
-        code: errorCode(error) ?? "ECONNRESET",
+        code: resetCode,
       };
     log.warn("provider forwarder upstream request failed", {
       host: state.url.hostname,
@@ -477,12 +484,6 @@ async function sendHop(
   }
 }
 
-function streamResetCode(error: unknown): string {
-  const code = errorCode(error);
-  if (code !== undefined) return code;
-  return isTransientSocketReset(error) ? "ECONNRESET" : "STREAM_ERROR";
-}
-
 /** Forward an upstream body while turning a mid-stream reset into a clean downstream abort. */
 function guardedUpstreamBody(
   body: ReadableStream<Uint8Array>,
@@ -498,13 +499,10 @@ function guardedUpstreamBody(
     finished = true;
     log.warn("provider forwarder upstream response stream failed", {
       host,
-      code: streamResetCode(error),
+      code: transientSocketResetCode(error) ?? "STREAM_ERROR",
     });
-    void reader
-      .cancel()
-      .catch((cancelError) =>
-        swallow(cancelError, "upstream response body could not be canceled"),
-      );
+    // `reader.read()` already rejected: canceling can reject with the same
+    // upstream error, which would leak it through debug diagnostics.
     try {
       controller.error(new Error(STREAM_RESET_ABORT));
     } catch (controllerError) {
