@@ -404,6 +404,34 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.427.0] - 2026-12-15
+
+Worker telemetry now records which session started each worker, so a
+delegated run can be traced back to the pass that ordered it.
+
+### Added
+
+- `jig worker run --parent-session <id>` records that id as the worker's
+  parent session, for a caller or skill that knows which session the worker
+  belongs to. **Consumer action:** none.
+
+### Fixed
+
+- Worker telemetry recorded `parent_session: null` outside Codex, losing the
+  link between a delegated run and the pass that started it. A dispatched
+  stage now hands on the session its launch record minted, and the worker
+  records the parent from the explicit option, then the harness's own session
+  variable, then the session the dispatcher minted for the stage, then the
+  launch the process runs under.
+- Drive passes on hosts that guard the process boundary (the `gh` shims
+  the driver installs ahead of the real binary for a pass) could not post
+  review-thread replies: the guard cannot read a request document on
+  stdin, so it refused the reply's `gh api graphql --input` call as though
+  it were a forge merge, leaving a round's threads untriaged and its work
+  unpushed. The reply now runs the real `gh` by absolute path, the
+  authorized route the guarded push already uses. **Consumer action:**
+  none.
+
 ## [0.426.0] - 2026-12-14
 
 ### Added
@@ -15313,7 +15341,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.426.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.427.0...HEAD
+[0.427.0]: https://github.com/jig-harness/jig/compare/v0.426.0...v0.427.0
 [0.426.0]: https://github.com/jig-harness/jig/compare/v0.425.0...v0.426.0
 [0.425.0]: https://github.com/jig-harness/jig/compare/v0.424.1...v0.425.0
 [0.424.1]: https://github.com/jig-harness/jig/compare/v0.424.0...v0.424.1
