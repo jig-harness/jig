@@ -13,6 +13,9 @@ for (const file of ['generated/catalog.js','index.html','engine.js']) {
   vm.runInContext(source,context,{filename:file});
 }
 const {Engine:E,CATALOG:C}=context;
+assert.equal(JSON.stringify(C.strict), JSON.stringify([
+  'gc','changelog','changelog.release','pull_requests','issue_tracker.states','issue_tracker.labels','issue_tracker.github','issue_tracker.github.priority_labels','issue_tracker.jira','issue_tracker.jira.priorities','issue_tracker.jira.resolutions','issue_tracker.jira.link_types','issue_tracker.jira.blocked_fields','issue_tracker.linear','issue_tracker.linear.app','docs.index','plan_epic','resolve_conflicts','review.lenses','reflection','code_stats','followup','docs','dispatch','dispatch.overlap','priorities.start_policy','specs','file_issue','file_issue.sweep','work_batch','work_batch.ranking','orca.board','routing','routing.raise','verify'
+]));
 const coverage={};
 for(const f of C.fields) {
   for (const scope of f.scopes) {

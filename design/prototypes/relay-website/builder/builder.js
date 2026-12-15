@@ -629,13 +629,16 @@ $('#import').onclick=importFile;$('#export').onclick=exportFiles;
 window.addEventListener('resize',()=>{if(innerWidth>1000)shutNav()});
 function followLink(){
  if(!location.hash)return;
+ let path;
  try{
-  const path=location.hash.slice(1).split('/');
-  const s=path.shift(),k=decodeURIComponent(path.join('/'));
-  if(!validScopes.includes(s))return;
-  const f=at(s,k);if(!f)return;
-  scope=s;tab='yaml';jump(f.id);
+  path=location.hash.slice(1).split('/');
+  path[1]=decodeURIComponent(path.slice(1).join('/'));
  }catch{toast('This setting link is incomplete.')}
+ if(!path)return;
+ const s=path.shift(),k=path[0];
+ if(!validScopes.includes(s))return;
+ const f=at(s,k);if(!f)return;
+ scope=s;tab='yaml';jump(f.id);
 }
 window.addEventListener('hashchange',followLink);
 // A history traversal may restore old form values after rebuilding a page.

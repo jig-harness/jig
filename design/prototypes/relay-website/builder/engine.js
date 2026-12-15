@@ -7,7 +7,7 @@
   const copy = x => structuredClone(x);
   const registry = new Map(), files = {}, bases = {};
   const pair = {local:'repo',repo:'local',machine:'hostLocal',hostLocal:'machine'};
-  const strict = new Set(["gc","changelog","changelog.release","pull_requests","issue_tracker.states","issue_tracker.labels","issue_tracker.github","issue_tracker.github.priority_labels","issue_tracker.jira","issue_tracker.jira.priorities","issue_tracker.jira.resolutions","issue_tracker.jira.link_types","issue_tracker.jira.blocked_fields","issue_tracker.linear","issue_tracker.linear.app","docs.index","plan_epic","resolve_conflicts","review.lenses","reflection","code_stats","followup","docs","dispatch","dispatch.overlap","priorities.start_policy","specs","file_issue","file_issue.sweep","work_batch","work_batch.ranking","orca.board","routing","routing.raise","verify"]);
+  const strict = new Set(C.strict);
   for (const f of C.fields) {
     for (const scope of f.scopes) {
       if (!registry.has(scope)) registry.set(scope,new Map());
@@ -63,7 +63,7 @@
     function visit(v,d=0) {
       if (++count > 10000 || d>40) throw Error('Use a smaller document with fewer nested values.');
       if (inspectScalar(v)) return;
-      if (seen.has(v)) throw Error('Expand YAML aliases before importing.');
+      if (seen.has(v)) throw Error('Expand YAML aliases that repeat a collection before importing.');
       seen.add(v);
       for (const [k,item] of Object.entries(v)) {
         inspectEntry(k,item);
@@ -76,7 +76,7 @@
     if (typeof text!=='string' || text.length>512000) throw Error('Paste a single YAML file under 512,000 characters.');
     let value;
     try {
-      value = Y.load(text,{schema:Y.CORE_SCHEMA, maxAliasCount:0, maxDepth:40});
+      value = Y.load(text,{schema:Y.CORE_SCHEMA, maxDepth:40});
     } catch (e) {
       throw Error('Check YAML'+(e.mark ? ' at line '+(e.mark.line+1)+', column '+(e.mark.column+1):'')+'. Use consistent spacing and unique keys.');
     }
