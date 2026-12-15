@@ -17,7 +17,10 @@ import { type Run, Scratch } from "./scratch.ts";
 
 /**
  * A fake `gh`: answers the retarget and landing queries from the file
- * `FAKE_FORGE` names, `{"fail": true}` refusing every call.
+ * `FAKE_FORGE` names, `{"fail": true}` refusing every call. `baseOid` is the
+ * pull request's recorded base commit (`baseRefOid`); `baseTip` the base
+ * branch's live head (`baseRef.target.oid`), `null` for a base ref the
+ * forge no longer has, and left out of the answer when unset.
  */
 const FAKE_GH = `#!/usr/bin/env bun
 import { readFileSync } from "node:fs";
@@ -27,7 +30,7 @@ if (forge.fail) { console.error("HTTP 401: Bad credentials"); process.exit(1); }
 const query = args.find((a) => a.startsWith("query=")) ?? "";
 const rateLimit = { cost: 1, remaining: 4999, resetAt: new Date().toISOString(), limit: 5000 };
 const repository = query.includes("EarlierBaseRetarget")
-  ? { pullRequest: { baseRefName: "main", baseRefOid: forge.baseOid ?? "f".repeat(40), timelineItems: { nodes: forge.retargets ?? [] } } }
+  ? { pullRequest: { baseRefName: "main", baseRefOid: forge.baseOid ?? "f".repeat(40), ...(forge.baseTip === undefined ? {} : { baseRef: forge.baseTip === null ? null : { target: { oid: forge.baseTip } } }), timelineItems: { nodes: forge.retargets ?? [] } } }
   : { pullRequests: { nodes: forge.landings ?? [] } };
 console.log(JSON.stringify({ data: { rateLimit, repository } }));
 `;
@@ -497,19 +500,27 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     remote?: string;
   }
 
+  /** The forge's base facts: the recorded base commit and the branch's live head. */
+  interface ForgeBase {
+    oid: string;
+    tip: string | null;
+  }
+
   /**
    * Run start-merge as the driven pass runs it: the guard env the driver
    * stamped (`--pr` defaults to the driven pull request there) and the
    * recorded pass-guard configuration a driver's shim installation writes
    * (the driven pull request and worktree, recorded at install time), with
    * the forge answering the base branch and commit the verification binds
-   * to. `identity` replaces parts of the recorded identity, and `env` the
-   * pass's environment (a value of `undefined` unsets it).
+   * to: a bare commit is the recorded base commit alone, a `ForgeBase`
+   * adds the base branch's live head. `identity` replaces parts of the
+   * recorded identity, and `env` the pass's environment (a value of
+   * `undefined` unsets it).
    */
   function guardedRun(
     code: number,
     args: GuardedArgs = {},
-    forgeBase: string | undefined = undefined,
+    forgeBase: string | ForgeBase | undefined = undefined,
     env: Record<string, string | undefined> = {},
     identity: {
       pr?: string | null;
@@ -542,7 +553,11 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     forge({
       retargets: [],
       landings: [],
-      ...(forgeBase === undefined ? {} : { baseOid: forgeBase }),
+      ...(forgeBase === undefined
+        ? {}
+        : typeof forgeBase === "string"
+          ? { baseOid: forgeBase }
+          : { baseOid: forgeBase.oid, baseTip: forgeBase.tip }),
     });
     const argv = [
       "--base",
@@ -613,6 +628,44 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     expect(r.outcome).toBe("refused");
     expect(r.reason).toContain("is not #7's base branch head");
     expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("merges the base branch's live head when the pull request's recorded base commit lags it", () => {
+    guardedFixture();
+    const feature = rev("HEAD");
+    // Another pull request merged into main after this one's head last
+    // moved: the forge's recorded base commit is still main's earlier
+    // commit, while main and the fetched origin/main are at the new head.
+    const r = guardedRun(0, {}, { oid: rev("main~1"), tip: rev("main") });
+    expect(r.outcome).toBe("merged");
+    expect(r.reason).toContain(
+      `merged origin/main at ${rev("main").slice(0, 12)}`,
+    );
+    expect(s.git("log", "-1", "--format=%P").trim()).toBe(
+      `${feature} ${rev("main")}`,
+    );
+  });
+
+  it("refuses a local base ref that carries the recorded base commit but not the live head", () => {
+    guardedFixture();
+    const live = rev("main");
+    s.git("update-ref", "refs/remotes/origin/main", "main~1");
+    const r = guardedRun(3, {}, { oid: rev("main~1"), tip: live });
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain(
+      `is not #7's base branch head (${live.slice(0, 12)})`,
+    );
+    expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("verifies against the recorded base commit when the forge names no live base head", () => {
+    guardedFixture();
+    const feature = rev("HEAD");
+    const r = guardedRun(0, {}, { oid: rev("main"), tip: null });
+    expect(r.outcome).toBe("merged");
+    expect(s.git("log", "-1", "--format=%P").trim()).toBe(
+      `${feature} ${rev("main")}`,
+    );
   });
 
   it("refuses a caller-chosen pull request that is not the driven one", () => {
