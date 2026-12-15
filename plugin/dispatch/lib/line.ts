@@ -44,11 +44,8 @@ import {
 } from "./line-ready.ts";
 import { withNeedInboxMetadata } from "./dashboard-inbox.ts";
 import { summarizeLine } from "./dashboard-viewer-scope.ts";
-import {
-  type AreaRule,
-  buildWorkEvidence,
-  type FileLineStat,
-} from "./dashboard-work-evidence.ts";
+import type { AreaRule, FileLineStat } from "./dashboard-work-evidence.ts";
+import { sessionEvidenceOf } from "./line-session-evidence.ts";
 import type { DependencyHoldRef } from "./dashboard-relay-contract.ts";
 import type { LedgerRoundObservation } from "../../skills/drive-pr/scripts/lib/state/ledger-round-evidence.ts";
 import {
@@ -743,44 +740,6 @@ function ledgerOf(
     round: typeof round === "number" ? round : null,
     heartbeat: text(evidence, "heartbeat"),
   };
-}
-
-function sessionEvidenceOf(
-  read: ReadRecord,
-  view: RepoView | undefined,
-  nowIso: string,
-  parts: {
-    agent: ReturnType<typeof agentOf>;
-    ledger: Pick<LineSession, "round" | "heartbeat">;
-    drifting: string | null;
-    waiting: string | null;
-  },
-): LineSession["workEvidence"] {
-  const { record } = read;
-  const pr = record.pr;
-  const drive = view?.drive(pr);
-  const ledgerRounds =
-    pr === null ? undefined : view?.input?.prRoundEvidence?.get(pr);
-  const files = pr === null ? undefined : view?.input?.prFiles?.get(pr);
-  const areaRules = view?.input?.areaRules;
-  return buildWorkEvidence({
-    currentRound: parts.ledger.round,
-    currentHead: drive?.head ?? null,
-    ...(ledgerRounds === undefined ? {} : { ledgerRounds }),
-    samples: record.samples ?? [],
-    observedAt: parts.ledger.heartbeat ?? nowIso,
-    ...(drive?.readFailed === true ? { ledgerUnread: drive.why } : {}),
-    createdAt: record.createdAt,
-    heartbeat: parts.ledger.heartbeat,
-    nowIso,
-    waiting: parts.waiting,
-    drifting: parts.drifting,
-    agentState: parts.agent?.state ?? null,
-    agentSince: parts.agent?.since ?? null,
-    ...(record.episodes === undefined ? {} : { episodes: record.episodes }),
-    ...(files === undefined ? {} : { files }),
-    ...(areaRules === undefined ? {} : { areaRules }),
-  });
 }
 
 function sessionOf(

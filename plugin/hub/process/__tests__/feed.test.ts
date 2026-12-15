@@ -5,14 +5,7 @@
  * ([issue #1470](https://github.com/jig-harness/jig/issues/1470)).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock } from "../../../shared/clock.ts";
 import {
@@ -26,183 +19,28 @@ import {
   readViewerGrants,
   syncViewerGrants,
 } from "../../core/feed-operations.ts";
-import { evaluateHealth, type HealthReport } from "../../core/health.ts";
-import { loadIdentity } from "../../core/host-enrollment.ts";
-import {
-  approveJoin,
-  openJoin,
-  redeemJoin,
-  writeReport,
-} from "../../core/host-operations.ts";
-import { metricWindows } from "../../core/metric-windows.ts";
+import type { HealthReport } from "../../core/health.ts";
+import { writeReport } from "../../core/host-operations.ts";
 import { DIRECTORY_PARTITION, hostPartition } from "../../core/partitions.ts";
 import { runUnit } from "../../core/unit.ts";
 import { createStorage } from "../../storage/storage.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import { VIEWER_HEADER } from "../listeners.ts";
-import { startHub, type RunningHub } from "../serve.ts";
+import { startHub } from "../serve.ts";
 import { parseHubSettings } from "../settings.ts";
-import { openHubSqlite, type HubSqlite } from "../sqlite.ts";
+import { openHubSqlite } from "../sqlite.ts";
 import { DATABASE_FILE } from "../backup.ts";
+import {
+  cleanupFeedFixtures,
+  enrollHost,
+  makeTempDir,
+  sampleHealth,
+  sampleLineBody,
+  trackDb,
+  trackHub,
+} from "./feed-fixtures.ts";
 
-const tempDirs: string[] = [];
-const openedDbs: HubSqlite[] = [];
-const runningHubs: Array<{ stop: AbortController; hub: RunningHub }> = [];
-
-function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(async () => {
-  for (const entry of runningHubs.splice(0)) {
-    entry.stop.abort("test done");
-    await entry.hub.stopped;
-  }
-  for (const db of openedDbs.splice(0)) db.close();
-  for (const dir of tempDirs.splice(0))
-    rmSync(dir, { recursive: true, force: true });
-});
-
-function sampleLineBody(
-  repo: string,
-  runId: string,
-  targetCount: number,
-  extraTitle = "Fix widget rendering",
-) {
-  const needs = [];
-  const queue: unknown[] = [];
-  const ready: unknown[] = [];
-  const sessions: unknown[] = [];
-  for (let i = 1; i <= targetCount; i++) {
-    const pr = i;
-    needs.push({
-      cause: "parked",
-      stage: "rearm",
-      repo,
-      target: `PR #${pr}`,
-      pr,
-      item: null,
-      url: `https://github.com/${repo}/pull/${pr}`,
-      title: `${extraTitle} #${pr}`,
-      since: "2026-12-09T10:00:00.000Z",
-      reason: `parked on decision ${pr}`,
-      decisions: [],
-      notified: null,
-      workspaces: [],
-    });
-  }
-  return {
-    runId,
-    startedAt: "2026-12-09T10:00:00.000Z",
-    finishedAt: "2026-12-09T10:00:05.000Z",
-    plugin: "0.397.1",
-    exitStatus: 0,
-    repo: {
-      slug: repo,
-      path: `/repos/${repo}`,
-      stages: ["drive", "pickup"],
-      refused: null,
-      failedReads: [],
-      notes: [],
-    },
-    sessions,
-    needs,
-    queue,
-    ready,
-    carried: [],
-    parks: [],
-    settled: [],
-    answeredHolds: [],
-  };
-}
-
-function sampleHealth(nowMs: number, hosts: readonly string[]): HealthReport {
-  return evaluateHealth({
-    now: nowMs,
-    since: nowMs - 60_000,
-    jobs: [],
-    hosts: hosts.map((host) => ({
-      host,
-      lastReportAt: nowMs - 5_000,
-      cadenceMs: 120_000,
-      graceMs: 60_000,
-    })),
-    sources: [{ source: "github", lastAt: nowMs - 2_000 }],
-    sinks: [],
-    windows: metricWindows(() => nowMs),
-    budgets: [],
-    spend: [],
-    walks: [],
-  });
-}
-
-async function enrollHost(
-  storage: ReturnType<typeof createStorage>,
-  host: string,
-  name: string,
-  repositories: string[],
-  now: number,
-) {
-  const ports = { ...fakePorts(), storage, clock: { now: () => now } };
-  const code = `AB${host.slice(0, 6).toUpperCase()}`
-    .replace(/[^A-Z2-9]/g, "A")
-    .slice(0, 8);
-  await runUnit(
-    ports,
-    { name: "test:enroll", timeoutMs: 5_000 },
-    async (ctx) => {
-      const id = await loadIdentity(storage, ctx);
-      if (!id.ok) return id;
-      const req = {
-        name,
-        user: "runner",
-        machineId: `m-${host}`,
-        version: "0.397.1",
-        releaseAt: now,
-        publicKey: `pk-${host}`,
-        repositories,
-        queues: [],
-      };
-      const opened = await storage.run(ctx, DIRECTORY_PARTITION, openJoin, {
-        code,
-        pollHash: `poll-${host}`,
-        address: "127.0.0.1",
-        request: req,
-        expiresAt: now + 600_000,
-      });
-      if (!opened.ok) return opened;
-      const grantToken = `grant-${host}`;
-      const approved = await storage.run(
-        ctx,
-        DIRECTORY_PARTITION,
-        approveJoin,
-        {
-          code,
-          now,
-          actor: "admin",
-          grant: grantToken,
-          refused: false,
-          scope: { repositories, queues: [] },
-          fingerprint: id.value.fingerprint,
-        },
-      );
-      if (!approved.ok) return approved;
-      return storage.run(ctx, DIRECTORY_PARTITION, redeemJoin, {
-        code,
-        now,
-        grant: grantToken,
-        host,
-        request: req,
-        scope: { repositories, queues: [] },
-        credentialHash: `cred-${host}`,
-        watchHash: `watch-${host}`,
-        expiresAt: now + 90 * 86_400_000,
-      });
-    },
-  );
-}
+afterEach(cleanupFeedFixtures);
 
 describe("hub source feed (/feed), projections, grants and performance", () => {
   test("parses feed.grants and rejects invalid grant entries", () => {
@@ -237,7 +75,7 @@ describe("hub source feed (/feed), projections, grants and performance", () => {
     const opened = openHubSqlite(join(dir, DATABASE_FILE));
     expect(opened.ok).toBe(true);
     if (!opened.ok) return;
-    openedDbs.push(opened.value);
+    trackDb(opened.value);
     const storage = createStorage(opened.value.db, opened.value);
     const now = 1_800_000_000_000;
     const ports = { ...fakePorts(), storage, clock: { now: () => now } };
@@ -541,7 +379,7 @@ describe("hub source feed (/feed), projections, grants and performance", () => {
     });
     expect(started.ok).toBe(true);
     if (!started.ok) return;
-    runningHubs.push({ stop, hub: started.value });
+    trackHub(stop, started.value);
 
     const callFeed = async (
       op: string,
@@ -731,7 +569,7 @@ describe("hub source feed (/feed), projections, grants and performance", () => {
     const writer = openHubSqlite(join(dbDir, DATABASE_FILE));
     expect(writer.ok).toBe(true);
     if (writer.ok) {
-      openedDbs.push(writer.value);
+      trackDb(writer.value);
       const writeStorage = createStorage(writer.value.db, writer.value);
       const writePorts = {
         ...fakePorts(),
@@ -852,7 +690,7 @@ describe("hub source feed (/feed), projections, grants and performance", () => {
     const opened = openHubSqlite(join(dir, DATABASE_FILE));
     expect(opened.ok).toBe(true);
     if (!opened.ok) return;
-    openedDbs.push(opened.value);
+    trackDb(opened.value);
     const storage = createStorage(opened.value.db, opened.value);
     const now = 1_800_000_000_000;
     const ports = { ...fakePorts(), storage, clock: { now: () => now } };
@@ -960,7 +798,7 @@ describe("hub source feed (/feed), projections, grants and performance", () => {
     const opened = openHubSqlite(join(dir, DATABASE_FILE));
     expect(opened.ok).toBe(true);
     if (!opened.ok) return;
-    openedDbs.push(opened.value);
+    trackDb(opened.value);
     const storage = createStorage(opened.value.db, opened.value);
     const now = 1_800_000_000_000;
     const ports = { ...fakePorts(), storage, clock: { now: () => now } };
