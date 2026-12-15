@@ -44,6 +44,24 @@ make, use the entry's term instead.
   order and persists that sequence across restart; a changed authority instance
   requires a fresh authorization handshake.
 
+<a id="authorization-ledger"></a>
+
+- **Authorization ledger** — the append-only record of revocations, narrower
+  grants, and verified identity changes in a *hub*'s directory partition,
+  advanced with a monotonic generation and mirrored outside the point-in-time
+  SQLite backup set. After a restore, the hub replays entries newer than the
+  restored generation before serving an authorization decision, so a backup
+  taken before a revocation cannot reinstate access.
+
+<a id="host-signing-key"></a>
+
+- **Host signing key** — a persistent Ed25519 key pair a host generates for
+  itself at enrollment, separate from the ephemeral X25519 key that decrypts
+  hub-sealed credentials. The host keeps the private key locally and the
+  *hub* records the public key on the enrollment and its revocation
+  tombstone, so the host can sign `POST /v1/leave` and the hub can verify
+  it after revocation.
+
 <a id="scope-invalidation"></a>
 
 - **Scope invalidation** — a feed event that tells a consumer to remove a row
