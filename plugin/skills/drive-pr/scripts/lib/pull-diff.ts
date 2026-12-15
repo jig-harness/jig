@@ -3,7 +3,9 @@
  * one query reads them beside the facts of the Ready predicate
  * (`merge-facts.ts`). The predicate reads none of it: a file list longer than
  * one page leaves the pull request's readiness whole and only its files
- * unknown.
+ * unknown. The forge answers a diff it cannot compute with an error that fails
+ * the whole query, so only a caller that shows the diff asks for it, never a
+ * read that certifies or announces a merge.
  */
 import { isRecord } from "../../../../shared/guards.ts";
 

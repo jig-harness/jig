@@ -93,8 +93,10 @@ export interface ReportedRepoLine {
   readonly runId: string;
   readonly startedAt: string;
   readonly finishedAt: string;
+  /** The host's Jig release; `null` when it names none, and for a viewer who may not see the whole fleet. */
   readonly plugin: string | null;
-  readonly exitStatus: number;
+  /** How the host's whole tick ended; `null` when it does not say, and for a viewer who may not see the whole fleet. */
+  readonly exitStatus: number | null;
   readonly repo: LineRepo;
   readonly sessions: readonly LineSession[];
   readonly needs: readonly LineNeed[];
@@ -266,7 +268,7 @@ export function normalizeReportedLine(
     startedAt: raw.startedAt,
     finishedAt: raw.finishedAt,
     plugin: stringOrNull(raw.plugin),
-    exitStatus: typeof raw.exitStatus === "number" ? raw.exitStatus : 0,
+    exitStatus: numberOrNull(raw.exitStatus),
     repo: sanitizedRepo as unknown as LineRepo,
     sessions: arrayOf<LineSession>(raw.sessions),
     needs: arrayOf<LineNeed>(raw.needs),
@@ -519,13 +521,16 @@ interface SnapshotAccum {
   readonly answeredHolds: LineAnsweredHold[];
   readonly repos: LineRepo[];
   readonly work: LineWork[];
+  /** The hosts with a line in view, each with whether every one of its lines carried work evidence. */
+  readonly keepsWork: Map<string, boolean>;
   /** Each host's slots, from the newest of its repositories' lines. */
   readonly capacity: Map<string, { finishedMs: number; slots: HostCapacity }>;
   newestRunId: string;
   newestStartedAtMs: number;
   newestFinishedAtMs: number;
   newestPlugin: string | null;
-  exitStatus: number;
+  /** The first failure among the hosts' ticks, else `0`; `null` while none says how it ended. */
+  exitStatus: number | null;
 }
 
 function pushStamped<T extends { host?: string; hostName?: string }>(
@@ -534,6 +539,27 @@ function pushStamped<T extends { host?: string; hostName?: string }>(
   stamp: { readonly host: string; readonly hostName: string },
 ): void {
   for (const item of items) target.push({ ...item, ...stamp });
+}
+
+/** Adds the facts only some releases report: a line's work, and its host's slots from the newest line that has them. */
+function appendEvidence(
+  accum: SnapshotAccum,
+  line: ReportedRepoLine,
+  stamp: { readonly host: string; readonly hostName: string },
+  finishedMs: number,
+): void {
+  const { host } = stamp;
+  pushStamped(accum.work, line.work ?? [], stamp);
+  accum.keepsWork.set(
+    host,
+    line.work !== undefined && accum.keepsWork.get(host) !== false,
+  );
+  const counted = accum.capacity.get(host);
+  if (
+    line.capacity !== undefined &&
+    (counted === undefined || finishedMs > counted.finishedMs)
+  )
+    accum.capacity.set(host, { finishedMs, slots: line.capacity });
 }
 
 function appendProjectionLine(
@@ -555,7 +581,7 @@ function appendProjectionLine(
     accum.newestRunId = `${proj.host}:${line.runId}`;
     accum.newestPlugin = line.plugin ?? accum.newestPlugin;
   }
-  if (line.exitStatus !== 0 && accum.exitStatus === 0)
+  if (line.exitStatus !== null && !accum.exitStatus)
     accum.exitStatus = line.exitStatus;
 
   accum.repos.push({ ...line.repo, ...stamp });
@@ -566,13 +592,7 @@ function appendProjectionLine(
   pushStamped(accum.carried, line.carried, stamp);
   accum.parks.push(...line.parks);
   pushStamped(accum.settled, line.settled, stamp);
-  pushStamped(accum.work, line.work ?? [], stamp);
-  const counted = accum.capacity.get(proj.host);
-  if (
-    line.capacity !== undefined &&
-    (counted === undefined || finishedMs > counted.finishedMs)
-  )
-    accum.capacity.set(proj.host, { finishedMs, slots: line.capacity });
+  appendEvidence(accum, line, stamp, finishedMs);
   for (const ah of line.answeredHolds) {
     accum.answeredHolds.push({
       ...ah,
@@ -580,6 +600,16 @@ function appendProjectionLine(
       ...stamp,
     });
   }
+}
+
+/** Why a host's work is missing from `LineSnapshot.work` or not whole; nothing for a host whose every line carries it. */
+function workGap(keepsWork: boolean | undefined): Pick<LineHost, "gaps"> {
+  if (keepsWork === true) return {};
+  const reason =
+    keepsWork === undefined
+      ? "this host has reported no line yet"
+      : "this host's Jig release does not report its work's evidence";
+  return { gaps: [{ field: "work", reason }] };
 }
 
 /**
@@ -628,12 +658,13 @@ export function foldHubSnapshot(input: {
     answeredHolds: [],
     repos: [],
     work: [],
+    keepsWork: new Map(),
     capacity: new Map(),
     newestRunId: "hub",
     newestStartedAtMs: 0,
     newestFinishedAtMs: 0,
     newestPlugin: null,
-    exitStatus: 0,
+    exitStatus: null,
   };
 
   const sorted = [...input.projections].sort(
@@ -684,10 +715,17 @@ export function foldHubSnapshot(input: {
     ready: accum.ready,
     repos: accum.repos,
     parks: accum.parks,
-    work: accum.work,
+    // With no host that reports work, the list is not known rather than empty.
+    ...([...accum.keepsWork.values()].includes(true) || accum.work.length > 0
+      ? { work: accum.work }
+      : {}),
     hosts: lineHosts.map((host) => {
       const capacity = accum.capacity.get(host.host)?.slots;
-      return capacity === undefined ? host : { ...host, capacity };
+      return {
+        ...host,
+        ...workGap(accum.keepsWork.get(host.host)),
+        ...(capacity === undefined ? {} : { capacity }),
+      };
     }),
     ...(hubHealth === undefined ? {} : { hubHealth }),
   };
@@ -778,16 +816,15 @@ function outcomeThreadEntry(
   atDefault: string,
 ): FeedThreadEntry | null {
   const target = stringOrNull(obj.target);
-  const matchesPr = prTarget !== null && target === prTarget;
-  const matchesItem = filter.item != null && target === filter.item;
-  if (!matchesPr && !matchesItem) return null;
+  if (target === null || ![prTarget, filter.item].includes(target)) return null;
   const cls = stringOrNull(obj.class) ?? stringOrNull(obj.event) ?? "outcome";
   return {
     at: stringOrNull(obj.at) ?? atDefault,
     kind: "outcome",
     host: row.host,
     hostName: row.hostName,
-    author: stringOrNull(obj.account),
+    // A run's row whose account this viewer may not read holds an empty one.
+    author: stringOrNull(obj.account) || null,
     summary: `${stringOrNull(obj.stage) ?? "dispatch"}: ${cls}`,
     body: stringOrNull(obj.reason),
     url: stringOrNull(obj.url),

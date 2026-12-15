@@ -8,7 +8,7 @@ import { describe, expect, it } from "bun:test";
 import type { RoundRecord } from "../../skills/drive-pr/scripts/lib/state/round-records.ts";
 import type { WorkInterval } from "../lib/line-evidence-contract.ts";
 import { foldIntervals, MAX_INTERVALS } from "../lib/work-intervals.ts";
-import { lineRounds, MAX_ROUNDS } from "../lib/work-rounds.ts";
+import { driveRounds, lineRounds, MAX_ROUNDS } from "../lib/work-rounds.ts";
 
 const at = (minute: number) =>
   `2026-11-03T${String(10 + Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}:00.000Z`;
@@ -35,6 +35,7 @@ describe("a drive's rounds on the line", () => {
       drive: {
         round: 1,
         records: [gate(1, { buildFailed: true, conflict: true })],
+        lostThrough: 0,
       },
       samples: [],
       before: [],
@@ -56,6 +57,7 @@ describe("a drive's rounds on the line", () => {
             gaps: { newComments: "no-earlier-round", buildFailed: "unsettled" },
           }),
         ],
+        lostThrough: 0,
       },
       samples: [{ round: 3, threads: 5, at: at(3) }],
       before: [],
@@ -95,20 +97,41 @@ describe("a drive's rounds on the line", () => {
     ]);
   });
 
+  it("tells a round whose record was lost from one that kept none", () => {
+    const { rounds } = lineRounds({
+      drive: driveRounds({
+        round: 4,
+        roundRecords: [gate(3)],
+        roundRecordsLost: 1,
+        cut: ["the older round records"],
+      }),
+      samples: [],
+      before: [],
+    });
+    const lost =
+      "the drive's record of this round did not read, or was cut for size";
+    expect(rounds.map((r) => r.gaps[0]?.reason)).toEqual([
+      lost,
+      lost,
+      undefined,
+      "no record of this round was kept",
+    ]);
+  });
+
   it("keeps rounds the ledger dropped, and no round of another history", () => {
     const { rounds } = lineRounds({
-      drive: { round: 2, records: [gate(1), gate(2)] },
+      drive: { round: 2, records: [gate(1), gate(2)], lostThrough: 0 },
       samples: [],
       before: [],
     });
     const next = lineRounds({
-      drive: { round: 3, records: [gate(3)] },
+      drive: { round: 3, records: [gate(3)], lostThrough: 0 },
       samples: [],
       before: rounds,
     });
     expect(next.rounds.map((r) => r.unresolved)).toEqual([2, 2, 2]);
     const reset = lineRounds({
-      drive: { round: 1, records: [] },
+      drive: { round: 1, records: [], lostThrough: 0 },
       samples: [],
       before: next.rounds,
     });
@@ -117,7 +140,7 @@ describe("a drive's rounds on the line", () => {
 
   it("lists a bounded number of rounds and says how many it left out", () => {
     const { rounds, roundsOmitted } = lineRounds({
-      drive: { round: MAX_ROUNDS + 3, records: [] },
+      drive: { round: MAX_ROUNDS + 3, records: [], lostThrough: 0 },
       samples: [],
       before: [],
     });

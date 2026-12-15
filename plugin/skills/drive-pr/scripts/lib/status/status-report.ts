@@ -5,6 +5,7 @@
  */
 import type { RoundGap } from "../state/round-records.ts";
 import type { CiReport } from "./evidence.ts";
+import type { OpenComments } from "./round-observation.ts";
 import type { ProbeFailure } from "./probe-stop.ts";
 
 export interface StatusReport extends CiReport {
@@ -69,8 +70,8 @@ export interface StatusReport extends CiReport {
   openThreadKeys: string[] | null;
   /** Latest comment per open thread; null when a version could not be read. */
   openThreadVersions: [string, string][] | null;
-  /** The ids of every comment on the open threads, or why they are not known (`round-observation.ts`). */
-  openThreadComments: number[] | RoundGap;
+  /** The comments on the open threads, or why they are not known. */
+  openThreadComments: OpenComments | RoundGap;
   summaryUnaddressedKeys: string[] | null;
   /** Live backlog entries the reviewer re-detected at the current PR head. */
   summaryRedetectedKeys: string[] | null;

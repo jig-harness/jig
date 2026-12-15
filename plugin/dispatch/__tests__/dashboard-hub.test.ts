@@ -403,7 +403,8 @@ describe("dashboard.hub config and hub-sourced dashboard server", () => {
           unix: dashSock,
           headers: { "tailscale-user-login": "bob@example.com" },
         } as RequestInit).then(async (res) => {
-          expect(res.status).toBe(200);
+          // The scoreboard is by the releases the hosts ran, which are theirs.
+          expect(res.status).toBe(path === "/scoreboard" ? 403 : 200);
           return res.text();
         }),
       ),
@@ -567,6 +568,29 @@ describe("hub dashboard source requests", () => {
     } finally {
       stub.stop();
     }
+  });
+
+  test("refuses the scoreboard to a viewer whose rows name no release, instead of showing one with no answers", async () => {
+    const read = async (repositories: "all" | string[]) => {
+      const stub = stubFeed({
+        viewer: { id: "a@x.com", repositories },
+        rows: [endedRow("PR #1", 1)],
+        total: 1,
+        truncated: false,
+      });
+      try {
+        return await hubDashboardSource({ url: stub.origin }).scoreboard(
+          new URLSearchParams(),
+          NOW,
+          "a@x.com",
+        );
+      } finally {
+        stub.stop();
+      }
+    };
+    expect((await read("all")).ok).toBe(true);
+    const refused = await read(["acme/one"]);
+    expect(refused.ok ? null : refused.failure.code).toBe("scoreboard-refused");
   });
 
   test.skipIf(process.platform === "win32")(

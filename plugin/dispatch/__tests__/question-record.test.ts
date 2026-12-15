@@ -13,13 +13,21 @@ import type { LineDecision, LineNeed } from "../lib/dashboard-contract.ts";
 import type { QuestionRecord } from "../lib/line-evidence-contract.ts";
 import { stateAnswer, writeLine } from "../lib/line-store.ts";
 import { buildLine } from "../lib/line.ts";
-import { leaveOf } from "../lib/need-leaves.ts";
+import {
+  insertLeaves,
+  leaveOf,
+  leftQuestions,
+  readSettled,
+  settleReceipts,
+} from "../lib/need-leaves.ts";
+import type { ParkLeft } from "../lib/park-events.ts";
 import { questionRecords } from "../lib/question-record.ts";
-import { closeStateDb } from "../lib/state.ts";
+import { closeStateDb, stateDb } from "../lib/state.ts";
 import { input, NOW, REPO } from "./line-fixtures.ts";
 
 const PARKED_AT = "2026-11-03T09:00:00.000Z";
 const URL = "https://forge.example/acme/app/pull/7#issuecomment-1";
+const SETTLED_AT = "2026-11-03T17:00:00.000Z";
 const digest = (letter: string) => letter.repeat(12);
 
 const decision = (fields: Partial<LineDecision> = {}): LineDecision => ({
@@ -114,6 +122,36 @@ describe("a question's identity", () => {
     expect(recordOf(untimed(NOW), [before]).id).toBe(recordOf(before).id);
     expect(recordOf(untimed(NOW)).id).not.toBe(recordOf(before).id);
   });
+
+  const release = (target: string, covers: string[]) => {
+    const { parkedAt: _none, ...timeless } = decision({ key: "release" });
+    return need(timeless, {
+      cause: "release-owed",
+      target,
+      covers,
+      pr: null,
+    });
+  };
+
+  it("goes on with a group of releases whose target moved", () => {
+    const before = recorded(release("v1", ["v1", "v2"]));
+    expect(recordOf(release("v2", ["v2"]), [before]).id).toBe(
+      recordOf(before).id,
+    );
+    expect(recordOf(release("v3", ["v3"]), [before]).id).not.toBe(
+      recordOf(before).id,
+    );
+  });
+
+  it("stays with the part that keeps the target when a group splits", () => {
+    const before = recorded(release("v1", ["v1", "v2"]));
+    const ids = questionRecords(
+      [release("v2", ["v2"]), release("v1", ["v1"])],
+      [before],
+    ).map((n) => n.decisions[0]?.questionRecord?.id);
+    expect(ids[1]).toBe(recordOf(before).id);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
 });
 
 describe("the stages of an answer", () => {
@@ -178,8 +216,62 @@ describe("the record after its need left the line", () => {
   const evidence = {
     answers: () => [],
     parks: [],
+    answered: [],
     actions: [],
     open: new Map([[REPO, [7]]]),
+  };
+  const shown = (author: string, option: string, at = NOW) => ({
+    author,
+    at,
+    url: `${URL}-${author}`,
+    choice: { option, recommended: false, form: "choose" as const },
+  });
+  const park = (
+    key: string,
+    answers: ParkLeft["answers"],
+    fields: Partial<ParkLeft> = {},
+  ): ParkLeft => ({
+    repo: REPO,
+    target: "PR #7",
+    key,
+    kind: "thread",
+    digest: digest("a"),
+    parkedAt: PARKED_AT,
+    outcome: "answered",
+    at: SETTLED_AT,
+    answers,
+    people: answers.map((a) => a.author),
+    option: answers[0]?.choice?.option ?? null,
+    recommended: null,
+    words: answers.map((a) => `chose ${a.choice?.option}`),
+    url: answers[0]?.url ?? null,
+    ...fields,
+  });
+  const read = (key: string, answers: ParkLeft["answers"]) => ({
+    repo: REPO,
+    target: "PR #7",
+    key,
+    digest: digest("a"),
+    parkedAt: PARKED_AT,
+    answers,
+  });
+  /** A need that asks two questions, `k1` and `k2`. */
+  const two = (...over: Array<Partial<LineDecision>>): LineNeed =>
+    recorded(
+      need(decision(), {
+        decisions: ["k1", "k2"].map((key, i) => decision({ key, ...over[i] })),
+      }),
+    );
+  const stages = (entry: { questions?: QuestionRecord[] } | undefined) =>
+    entry?.questions?.map(({ sent, receipt }) => [
+      sent && [sent.actor, sent.option, sent.at],
+      receipt?.outcome ?? null,
+    ]);
+  const rearm = {
+    repo: REPO,
+    target: "PR #7",
+    stage: "rearm",
+    reason: "every parked item answered (2): re-arm on any account",
   };
 
   it("says the answer was acted on, by whom and how", () => {
@@ -194,10 +286,12 @@ describe("the record after its need left the line", () => {
             repo: REPO,
             target: "PR #7",
             key: "PRRT_1",
+            kind: "thread",
             digest: digest("a"),
             parkedAt: PARKED_AT,
             outcome: "answered",
-            at: "2026-11-03T17:00:00.000Z",
+            at: SETTLED_AT,
+            answers: [answer(NOW)],
             people: ["maintainer"],
             option: "keep",
             recommended: true,
@@ -220,7 +314,7 @@ describe("the record after its need left the line", () => {
         },
         receipt: {
           outcome: "acted",
-          at: "2026-11-03T17:00:00.000Z",
+          at: SETTLED_AT,
           detail: "keep",
         },
       },
@@ -242,6 +336,161 @@ describe("the record after its need left the line", () => {
       sent: null,
       receipt: null,
     });
+  });
+
+  it("settles each question of a need from its own evidence", () => {
+    const settled = (...parks: ParkLeft[]) =>
+      stages(leaveOf(two(), [], { ...evidence, parks }, NOW));
+    expect(
+      settled(
+        park("k1", [shown("alice", "keep")]),
+        park("k2", [shown("bob", "drop", PARKED_AT)]),
+      ),
+    ).toEqual([
+      [["alice", "keep", NOW], "acted"],
+      [["bob", "drop", PARKED_AT], "acted"],
+    ]);
+    // Nobody answered `k2`: it claims no answer, no person and no receipt.
+    const withdrawn = park("k2", [], { outcome: "removed" });
+    for (const parks of [
+      [park("k1", [shown("alice", "keep")]), withdrawn],
+      [withdrawn, park("k1", [shown("alice", "keep")])],
+      [park("k1", [shown("alice", "keep")])],
+    ])
+      expect(settled(...parks)).toEqual([
+        [["alice", "keep", NOW], "acted"],
+        [null, null],
+      ]);
+    // The same key, parked another time or framed in other words.
+    for (const other of [{ parkedAt: NOW }, { digest: digest("b") }])
+      expect(settled(park("k1", [shown("alice", "keep")], other))).toEqual([
+        [null, null],
+        [null, null],
+      ]);
+  });
+
+  it("names one person for an answer several gave", () => {
+    const both = [shown("alice", "keep"), shown("bob", "keep")];
+    const [first] =
+      leaveOf(two(), [], { ...evidence, parks: [park("k1", both)] }, NOW)
+        .questions ?? [];
+    expect(first?.sent?.actor).toBe("alice");
+  });
+
+  it("shows an answer the tick read as sent until its receipt is ingested", () => {
+    // Alice and Bob disagreed on `k2`; Alice's newest answer agrees with Bob's.
+    const disputed = two(
+      {},
+      { answers: [shown("alice", "drop"), shown("bob", "keep")] },
+    );
+    const left = leaveOf(
+      disputed,
+      [],
+      {
+        ...evidence,
+        actions: [rearm],
+        answered: [
+          read("k1", [shown("alice", "keep")]),
+          read("k2", [shown("bob", "keep"), shown("alice", "keep")]),
+        ],
+      },
+      NOW,
+    );
+    expect(left.by).toBe("tick");
+    expect(stages(left)).toEqual([
+      [["alice", "keep", NOW], null],
+      [[expect.any(String), "keep", NOW], null],
+    ]);
+  });
+
+  it("records the question a person answered while its need goes on", () => {
+    const before = two();
+    const rest = { ...before, decisions: before.decisions.slice(1) };
+    const gone = (ev: Partial<Parameters<typeof leftQuestions>[2]>) =>
+      leftQuestions([before], [rest], { ...evidence, ...ev }, NOW);
+    const [entry, ...others] = gone({
+      answered: [read("k1", [shown("alice", "keep")])],
+    });
+    expect(others).toEqual([]);
+    expect(entry).toMatchObject({
+      targets: ["PR #7"],
+      by: "person",
+      who: "alice",
+      option: "keep",
+      how: expect.stringContaining("its card stays open"),
+    });
+    expect(stages(entry)).toEqual([[["alice", "keep", NOW], null]]);
+    // Nobody answered it, or it is still asked.
+    expect(gone({})).toEqual([]);
+    expect(
+      leftQuestions(
+        [before],
+        [before],
+        { ...evidence, answered: [read("k1", [shown("alice", "keep")])] },
+        NOW,
+      ),
+    ).toEqual([]);
+  });
+
+  it("writes a later receipt onto the question it is for, and no other", () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-question-receipt-"));
+    try {
+      const db = stateDb(root);
+      const sent = [shown("alice", "keep")];
+      const answered = [read("k1", sent), read("k2", sent)];
+      insertLeaves(db, [
+        leaveOf(two(), [], { ...evidence, actions: [rearm], answered }, NOW),
+      ]);
+      const now = () => stages(readSettled(db, parseMs(SETTLED_AT), [])[0]);
+      settleReceipts(db, [
+        park("k1", sent),
+        park("k2", sent, { parkedAt: NOW }),
+      ]);
+      expect(now()).toEqual([
+        [["alice", "keep", NOW], "acted"],
+        [["alice", "keep", NOW], null],
+      ]);
+      settleReceipts(db, [park("k2", [], { outcome: "removed" })]);
+      expect(now()?.[1]?.[1]).toBe("expired");
+    } finally {
+      closeStateDb(root);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the answer a station carried out", () => {
+  it("has the time it was given, or none", () => {
+    const left = recorded(need(decision(), { cause: "stalled" }));
+    const at = (given: string) =>
+      leaveOf(
+        left,
+        [],
+        {
+          parks: [],
+          answered: [],
+          actions: [],
+          open: new Map(),
+          answers: () => [
+            {
+              key: "PRRT_1",
+              digest: digest("a"),
+              author: "maintainer",
+              option: "keep",
+              answer: given,
+              claimedAt: SETTLED_AT,
+              outcome: "done",
+              detail: null,
+            },
+          ],
+        },
+        SETTLED_AT,
+      ).questions?.[0];
+    expect(at(`${URL} ${NOW}`)).toMatchObject({
+      sent: { at: NOW, url: URL },
+      receipt: { outcome: "acted", at: null },
+    });
+    expect(at(URL)?.sent?.at).toBeNull();
   });
 });
 

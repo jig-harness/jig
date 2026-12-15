@@ -23,33 +23,35 @@ import { dropped } from "../../shared/dropped.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import {
+  type FeedRouteOptions,
+  loadFeedContext,
+  type ResolvedHost,
+  toFeedHostInfo,
+} from "./feed-context.ts";
+import {
   envelopesFromProjection,
-  type FeedHostInfo,
   type FeedRecordEnvelope,
-  type FeedThreadEntry,
   FOLD_VERSION,
-  foldThreadEntries,
   type HostRepoProjection,
   PROJECTION_KINDS,
-  type StampedThreadRow,
 } from "./feed-fold.ts";
 import {
-  filterGrantRepositories,
   findViewerGrant,
   grantAllows,
-  hostVisibleToGrant,
   type ViewerGrant,
 } from "./feed-grants.ts";
 import {
   type HostChangeRow,
-  readActiveIncarnation,
   readHostChanges,
-  readHostOutcomes,
   readHostProjections,
-  readHostReceipt,
-  readHostThreadRecords,
   rebuildHostProjections,
 } from "./feed-operations.ts";
+import {
+  handleLogRows,
+  handleReceiptGet,
+  handleThreadGet,
+} from "./feed-records.ts";
+import { scopeProjection, scopeRecord } from "./feed-scope.ts";
 import {
   decodeFeedCursor,
   encodeFeedCursor,
@@ -57,136 +59,24 @@ import {
   failFeed,
   filterHealthForGrant,
   okFeed,
-  optionalBoundedLimit,
-  optionalText,
-  optionalWholeNumber,
   parseFeedCall,
-  parseJsonBody,
 } from "./feed-wire.ts";
-import type { HealthReport } from "./health.ts";
-import { type Enrollment, listHosts } from "./host-operations.ts";
-import {
-  scopeHostInfo,
-  scopeOutcome,
-  scopeProjection,
-  scopeRecord,
-  scopeThreadEntry,
-  seesFleet,
-} from "./feed-scope.ts";
-import { repoSlug } from "./host-wire.ts";
-import { DIRECTORY_PARTITION, hostPartition } from "./partitions.ts";
-import type { HubPorts } from "./ports.ts";
+import { hostPartition } from "./partitions.ts";
 import type { HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 
 /** Source-feed protocol version. */
 const FEED_PROTOCOL = { major: 1, minor: 0 } as const;
 
-/** Bounds on `/feed` queries. */
+/** The most changed rows of one host an answer carries. */
 const MAX_CHANGE_ROWS_PER_HOST = 1_000;
-const MAX_LOG_ROWS = 5_000;
-const DEFAULT_LOG_WINDOW_MS = 24 * 60 * 60 * 1000;
-const MAX_THREAD_RECORDS_PER_HOST = 1_000;
-const DEFAULT_THREAD_LIMIT = 200;
-
-export interface FeedRouteOptions {
-  readonly ports: Pick<HubPorts, "storage" | "clock" | "observability">;
-  readonly grants: readonly ViewerGrant[];
-  readonly version: string;
-  readonly health: () => HealthReport;
-}
-
-type FeedPorts = FeedRouteOptions["ports"];
-
-interface ResolvedHost {
-  readonly enrollment: Enrollment;
-  readonly repositories: readonly string[];
-  readonly active: {
-    readonly incarnation: string;
-    readonly acknowledgement: number;
-  } | null;
-  readonly health: "green" | "stale";
-  readonly lastReportAt: number | null;
-}
-
-/** Loads active non-revoked enrolled hosts visible to `grant` with their active incarnations. */
-async function resolveVisibleHosts(
-  ports: FeedPorts,
-  context: UnitContext,
-  grant: ViewerGrant,
-  health: HealthReport,
-): Promise<Outcome<ResolvedHost[]>> {
-  const listed = await ports.storage.run(
-    context,
-    DIRECTORY_PARTITION,
-    listHosts,
-    null,
-  );
-  if (!listed.ok) return listed;
-  const hostHealth = new Map<
-    string,
-    { health: "green" | "stale"; lastReportAt: number | null }
-  >();
-  for (const feed of health.feeds) {
-    if (!feed.feed.startsWith("host:")) continue;
-    const id = feed.feed.slice("host:".length);
-    hostHealth.set(id, {
-      health: feed.class,
-      lastReportAt: feed.ageMs === null ? null : health.at - feed.ageMs,
-    });
-  }
-
-  const visible = listed.value.filter(
-    (e) =>
-      e.revokedAt === null && hostVisibleToGrant(grant, e.scope.repositories),
-  );
-  const resolved: ResolvedHost[] = [];
-  for (const enrollment of visible) {
-    const repositories = filterGrantRepositories(
-      grant,
-      enrollment.scope.repositories,
-    );
-    const active = await ports.storage.run(
-      context,
-      hostPartition(enrollment.host),
-      readActiveIncarnation,
-      {},
-    );
-    if (!active.ok) return active;
-    const h = hostHealth.get(enrollment.host);
-    resolved.push({
-      enrollment,
-      repositories,
-      active: active.value,
-      health: h?.health ?? "stale",
-      lastReportAt: h?.lastReportAt ?? null,
-    });
-  }
-  resolved.sort((a, b) => a.enrollment.host.localeCompare(b.enrollment.host));
-  return ok(resolved);
-}
-
-function toFeedHostInfo(
-  grant: ViewerGrant,
-  resolved: ResolvedHost,
-): FeedHostInfo {
-  return scopeHostInfo(grant, {
-    host: resolved.enrollment.host,
-    name: resolved.enrollment.request.name,
-    incarnation: resolved.active?.incarnation ?? null,
-    version: resolved.enrollment.request.version ?? null,
-    repositories: resolved.repositories,
-    lastReportAt: resolved.lastReportAt,
-    health: resolved.health,
-  });
-}
 
 /**
  * Ensures each visible host's projections exist and match both its active
  * incarnation and `FOLD_VERSION`, rebuilding lazily only where needed.
  */
 async function loadHostProjections(
-  ports: FeedPorts,
+  ports: FeedRouteOptions["ports"],
   context: UnitContext,
   host: ResolvedHost,
   nowMs: number,
@@ -236,35 +126,6 @@ async function loadHostProjections(
       .map((repo) => byRepo.get(repo))
       .filter((p): p is HostRepoProjection => p !== undefined),
   );
-}
-
-interface FeedReadContext {
-  readonly nowMs: number;
-  readonly health: HealthReport;
-  readonly hosts: readonly ResolvedHost[];
-  readonly visibleIds: ReadonlySet<string>;
-}
-
-async function loadFeedContext(
-  options: FeedRouteOptions,
-  context: UnitContext,
-  grant: ViewerGrant,
-): Promise<Outcome<FeedReadContext>> {
-  const nowMs = options.ports.clock.now();
-  const health = options.health();
-  const hosts = await resolveVisibleHosts(
-    options.ports,
-    context,
-    grant,
-    health,
-  );
-  if (!hosts.ok) return hosts;
-  return ok({
-    nowMs,
-    health,
-    hosts: hosts.value,
-    visibleIds: new Set(hosts.value.map((h) => h.enrollment.host)),
-  });
 }
 
 function buildCursorForHosts(hosts: readonly ResolvedHost[]): string {
@@ -588,338 +449,6 @@ async function handleChanges(
       records,
       projections,
       health: filteredHealth,
-    }),
-  );
-}
-
-interface CollectedOutcome {
-  readonly reportedAt: number;
-  readonly row: Record<string, unknown>;
-}
-
-async function collectOutcomesForHost(
-  options: FeedRouteOptions,
-  context: UnitContext,
-  grant: ViewerGrant,
-  host: ResolvedHost,
-  query: {
-    readonly fromMs: number;
-    readonly toMs: number;
-    readonly limit: number;
-    readonly repoFilter: string | null;
-  },
-): Promise<Outcome<CollectedOutcome[]>> {
-  // The read narrows to what the viewer may see before its limit applies, so
-  // other repositories' rows never push these out of the page unreported.
-  const repositories =
-    query.repoFilter !== null
-      ? [query.repoFilter]
-      : grant.repositories === "all"
-        ? null
-        : grant.repositories;
-  const rows = await options.ports.storage.run(
-    context,
-    hostPartition(host.enrollment.host),
-    readHostOutcomes,
-    {
-      fromMs: query.fromMs,
-      toMs: query.toMs,
-      limit: query.limit + 1,
-      ...(repositories === null ? {} : { repositories }),
-    },
-  );
-  if (!rows.ok) return rows;
-  const out: CollectedOutcome[] = [];
-  for (const item of rows.value) {
-    if (!grantAllows(grant, item.repository)) continue;
-    if (query.repoFilter !== null && item.repository !== query.repoFilter)
-      continue;
-    const obj = parseJsonBody(item.body);
-    const row = obj === null ? null : scopeOutcome(grant, item.repository, obj);
-    if (row === null) continue;
-    out.push({
-      reportedAt: item.reportedAt,
-      row: {
-        ...row,
-        host: host.enrollment.host,
-        hostName: host.enrollment.request.name,
-      },
-    });
-  }
-  return ok(out);
-}
-
-async function handleLogRows(
-  options: FeedRouteOptions,
-  context: UnitContext,
-  grant: ViewerGrant,
-  params: Record<string, unknown>,
-): Promise<Outcome<HubResponse>> {
-  const nowMs = options.ports.clock.now();
-  const toMs = optionalWholeNumber(params.toMs, nowMs);
-  const fromMs = optionalWholeNumber(
-    params.fromMs,
-    toMs - DEFAULT_LOG_WINDOW_MS,
-  );
-  const limit = optionalBoundedLimit(params.limit, MAX_LOG_ROWS, MAX_LOG_ROWS);
-  const hostFilter = optionalText(params.host);
-  const rawRepo = optionalText(params.repo);
-  const repoFilter = rawRepo === null ? null : rawRepo.toLowerCase();
-
-  if (repoFilter !== null && !grantAllows(grant, repoFilter))
-    return ok(okFeed({ rows: [], total: 0, truncated: false }));
-
-  const ctx = await loadFeedContext(options, context, grant);
-  if (!ctx.ok) return ctx;
-
-  const collected: CollectedOutcome[] = [];
-  for (const host of ctx.value.hosts) {
-    if (hostFilter !== null && host.enrollment.host !== hostFilter) continue;
-    const rows = await collectOutcomesForHost(options, context, grant, host, {
-      fromMs,
-      toMs,
-      limit,
-      repoFilter,
-    });
-    if (!rows.ok) return rows;
-    collected.push(...rows.value);
-  }
-
-  collected.sort((a, b) => {
-    const aAt = typeof a.row.at === "string" ? a.row.at : "";
-    const bAt = typeof b.row.at === "string" ? b.row.at : "";
-    return bAt.localeCompare(aAt) || b.reportedAt - a.reportedAt;
-  });
-
-  return ok(
-    okFeed({
-      rows: collected.slice(0, limit).map((c) => c.row),
-      total: collected.length,
-      truncated: collected.length > limit,
-    }),
-  );
-}
-
-interface ReceiptAccum {
-  startedAt: string;
-  finishedAt: string;
-  completed: boolean;
-  apply: boolean;
-  exitStatus: number;
-  release: string | undefined;
-  readonly repos: unknown[];
-}
-
-function mergeReceiptPart(
-  accum: ReceiptAccum,
-  obj: Record<string, unknown>,
-): void {
-  if (typeof obj.startedAt === "string" && accum.startedAt === "")
-    accum.startedAt = obj.startedAt;
-  if (typeof obj.finishedAt === "string" && accum.finishedAt === "")
-    accum.finishedAt = obj.finishedAt;
-  if (typeof obj.completed === "boolean")
-    accum.completed = accum.completed && obj.completed;
-  if (typeof obj.apply === "boolean") accum.apply = accum.apply || obj.apply;
-  if (typeof obj.exitStatus === "number" && obj.exitStatus !== 0)
-    accum.exitStatus = obj.exitStatus;
-  if (typeof obj.release === "string" && accum.release === undefined)
-    accum.release = obj.release;
-  if (obj.repo !== undefined) accum.repos.push(obj.repo);
-}
-
-function assembleReceiptAnswer(
-  host: ResolvedHost,
-  runId: string,
-  allowed: readonly { readonly body: string }[],
-): Record<string, unknown> | null {
-  const accum: ReceiptAccum = {
-    startedAt: "",
-    finishedAt: "",
-    completed: true,
-    apply: false,
-    exitStatus: 0,
-    release: undefined,
-    repos: [],
-  };
-  let parsedParts = 0;
-  for (const item of allowed) {
-    const obj = parseJsonBody(item.body);
-    if (obj !== null) {
-      parsedParts += 1;
-      mergeReceiptPart(accum, obj);
-    }
-  }
-  if (parsedParts === 0) return null;
-  return {
-    host: host.enrollment.host,
-    hostName: host.enrollment.request.name,
-    runId,
-    startedAt: accum.startedAt,
-    finishedAt: accum.finishedAt,
-    completed: accum.completed,
-    apply: accum.apply,
-    exitStatus: accum.exitStatus,
-    ...(accum.release === undefined ? {} : { release: accum.release }),
-    repos: accum.repos,
-  };
-}
-
-/** The run a receipt request names, or why it is turned away before any read. */
-function parseReceiptQuery(
-  grant: ViewerGrant,
-  params: Record<string, unknown>,
-): { readonly runId: string } | HubResponse {
-  const runId = optionalText(params.run);
-  if (runId === null)
-    return failFeed(
-      400,
-      "invalid-params",
-      "receipt.get requires a non-empty run",
-    );
-  return seesFleet(grant)
-    ? { runId }
-    : failFeed(
-        403,
-        "receipt-refused",
-        "a receipt says how a host ran, so only a viewer granted `all` reads one",
-      );
-}
-
-async function handleReceiptGet(
-  options: FeedRouteOptions,
-  context: UnitContext,
-  grant: ViewerGrant,
-  params: Record<string, unknown>,
-): Promise<Outcome<HubResponse>> {
-  const query = parseReceiptQuery(grant, params);
-  if ("status" in query) return ok(query);
-  const { runId } = query;
-  const hostFilter = optionalText(params.host);
-  const ctx = await loadFeedContext(options, context, grant);
-  if (!ctx.ok) return ctx;
-
-  for (const host of ctx.value.hosts) {
-    if (hostFilter !== null && host.enrollment.host !== hostFilter) continue;
-    const rows = await options.ports.storage.run(
-      context,
-      hostPartition(host.enrollment.host),
-      readHostReceipt,
-      { runId },
-    );
-    if (!rows.ok) return rows;
-    const allowed = rows.value.filter((r) => grantAllows(grant, r.repository));
-    if (allowed.length === 0) continue;
-    const assembled = assembleReceiptAnswer(host, runId, allowed);
-    if (assembled === null) continue;
-    return ok(okFeed(assembled));
-  }
-
-  return ok(
-    failFeed(404, "no-receipt", `no receipt ${runId} is held for this viewer`),
-  );
-}
-
-interface ParsedThreadQuery {
-  readonly repo: string;
-  readonly pr: number | null;
-  readonly item: string | null;
-  readonly limit: number;
-  readonly hostFilter: string | null;
-}
-
-function parseThreadQuery(
-  grant: ViewerGrant,
-  params: Record<string, unknown>,
-): ParsedThreadQuery | HubResponse {
-  const repo = typeof params.repo === "string" ? repoSlug(params.repo) : null;
-  if (repo === null)
-    return failFeed(
-      400,
-      "invalid-params",
-      "thread.get requires a valid owner/name repo",
-    );
-  if (!grantAllows(grant, repo))
-    return failFeed(
-      403,
-      "repository-refused",
-      `this viewer's grant does not cover ${repo}`,
-    );
-  const pr =
-    typeof params.pr === "number" &&
-    Number.isSafeInteger(params.pr) &&
-    params.pr > 0
-      ? params.pr
-      : null;
-  const item = optionalText(params.item);
-  if (pr === null && item === null)
-    return failFeed(400, "invalid-params", "thread.get requires pr or item");
-  return {
-    repo,
-    pr,
-    item,
-    limit: optionalBoundedLimit(
-      params.limit,
-      DEFAULT_THREAD_LIMIT,
-      MAX_THREAD_RECORDS_PER_HOST,
-    ),
-    hostFilter: optionalText(params.host),
-  };
-}
-
-async function handleThreadGet(
-  options: FeedRouteOptions,
-  context: UnitContext,
-  grant: ViewerGrant,
-  params: Record<string, unknown>,
-): Promise<Outcome<HubResponse>> {
-  const query = parseThreadQuery(grant, params);
-  if ("status" in query) return ok(query);
-
-  const ctx = await loadFeedContext(options, context, grant);
-  if (!ctx.ok) return ctx;
-
-  const rows: StampedThreadRow[] = [];
-  for (const host of ctx.value.hosts) {
-    if (host.active === null) continue;
-    if (query.hostFilter !== null && host.enrollment.host !== query.hostFilter)
-      continue;
-    if (!host.repositories.includes(query.repo)) continue;
-    const read = await options.ports.storage.run(
-      context,
-      hostPartition(host.enrollment.host),
-      readHostThreadRecords,
-      {
-        incarnation: host.active.incarnation,
-        repository: query.repo,
-        limit: MAX_THREAD_RECORDS_PER_HOST,
-      },
-    );
-    if (!read.ok) return read;
-    for (const r of read.value) {
-      rows.push({
-        ...r,
-        host: host.enrollment.host,
-        hostName: host.enrollment.request.name,
-      });
-    }
-  }
-
-  const allEntries: FeedThreadEntry[] = foldThreadEntries(rows, {
-    pr: query.pr,
-    item: query.item,
-  }).map((entry) => scopeThreadEntry(grant, entry));
-  const truncated = allEntries.length > query.limit;
-  const entries = truncated
-    ? allEntries.slice(allEntries.length - query.limit)
-    : allEntries;
-  return ok(
-    okFeed({
-      repo: query.repo,
-      pr: query.pr,
-      item: query.item,
-      entries,
-      truncated,
     }),
   );
 }

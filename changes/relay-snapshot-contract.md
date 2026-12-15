@@ -14,4 +14,4 @@ The dispatcher's line now carries the evidence the dashboard's next views show, 
 
 ### Changed
 
-- **Breaking:** A hub viewer whose `feed.grants` entry lists repositories reads only the public facts of those repositories. Accounts, slots, workspaces, paths, receipts, the reasons a run wrote and the hub's own health go to a viewer granted `all`. **Consumer action:** required at machine. In the hub's settings file, grant `all` to each viewer who runs the hosts, then restart the hub.
+- **Breaking:** A hub viewer whose `feed.grants` entry lists repositories reads only the public facts of those repositories. Accounts, slots, workspaces, paths, receipts, releases, the scoreboard, needs about the host itself, the reasons a run wrote and the hub's own health go to a viewer granted `all`. **Consumer action:** required at machine. In the hub's settings file, grant `all` to each viewer who runs the hosts, then restart the hub.

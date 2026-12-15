@@ -8,9 +8,12 @@ import { isOptionalRetryCount } from "./deadline-retries.ts";
 import { isOptionalLadderVerdicts } from "./ladder-verdict-model.ts";
 import { isOptionalResolvedParks } from "./resolution-receipt.ts";
 import { isOptionalCircuit } from "./circuit-breaker.ts";
-import { isOptionalRoundRecords } from "./round-records.ts";
 
-/** The fields a stored state may lack: absent, or well-formed. */
+/**
+ * The fields a stored state may lack: absent, or well-formed. The round
+ * records are not among them: they are telemetry, which the store leaves out
+ * when it does not read (`round-records.ts`) and which refuses no state.
+ */
 export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
   return [
     isOptionalDrivenBranch(s.drivenBranch),
@@ -22,7 +25,6 @@ export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
     isOptionalEvents(s.events),
     isOptionalCiActions(s.ciActions),
     isOptionalRulings(s.rulings),
-    isOptionalRoundRecords(s.roundRecords, s.rounds),
     isOptionalLadderVerdicts(s.ladderVerdicts),
     isOptionalResolvedParks(s.resolvedParks),
     s.resolvedParksLost === undefined ||

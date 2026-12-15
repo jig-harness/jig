@@ -4,7 +4,7 @@
  * claims, the sender is the login the front vouched for, and a send is never
  * reported as acted on.
  */
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import type { LineNeed } from "../lib/dashboard-contract.ts";
 import { writeLine } from "../lib/line-store.ts";
 import { buildLine } from "../lib/line.ts";
 import { questionRecords } from "../lib/question-record.ts";
-import { closeStateDb } from "../lib/state.ts";
+import { closeStateDb, stateDb } from "../lib/state.ts";
 import { input, NOW, REPO } from "./line-fixtures.ts";
 
 const ORIGIN = "https://host.example.ts.net:8443";
@@ -163,15 +163,58 @@ describe("the question an act answers", () => {
     for (const body of [
       { ...ANSWER, args: ["k3", "--approve"] },
       { ...ANSWER, args: ["--all", "--approve"] },
+      // A key beside `--all` names the shared decision; the answer is to each.
+      { ...ANSWER, args: ["k1", "--all", "--choose", "keep"] },
+      // Framed again since this line: the station checks the framing it names.
+      ...["--decision bbbbbbbbbbbb", "--decision=bbbbbbbbbbbb"].map(
+        (bound) => ({
+          ...ANSWER,
+          args: ["k1", "--choose", "keep", ...bound.split(" ")],
+        }),
+      ),
       { ...ANSWER, address: `drive@${REPO}#8` },
     ])
       expect(await act("/act/plan", body)).not.toHaveProperty("question");
+    expect(
+      await act("/act/plan", {
+        ...ANSWER,
+        args: ["k1", "--choose", "keep", "--decision", DIGEST],
+      }),
+    ).toHaveProperty("question");
     // Two questions under one key and receiver: the answer names neither.
     writeLine(
       { ...buildLine(input()), needs: [...asked, ...asked] },
       "{}",
       root,
     );
-    expect(await act("/act/plan", ANSWER)).not.toHaveProperty("question");
+    const several = await act("/act/plan", ANSWER);
+    expect(several).not.toHaveProperty("question");
+    expect(several).not.toHaveProperty("questionUnread");
+  });
+
+  it("says why, in the plan, the answer, the log and the server's own output, when the line did not read", async () => {
+    stateDb(root).run(
+      "INSERT INTO tick_line (id, run_id, line, receipt) VALUES (1, 'r', 'not JSON', '{}')",
+    );
+    const said = spyOn(console, "error").mockImplementation(() => undefined);
+    const questionUnread = expect.stringContaining("not JSON");
+    try {
+      const act = route();
+      const plan = await act("/act/plan", ANSWER);
+      expect(plan).toMatchObject({ questionUnread });
+      const { nonce, digest } = plan;
+      expect(await act("/act/send", { nonce, digest })).toMatchObject({
+        questionUnread,
+      });
+      expect(said.mock.calls[0]?.[0]).toContain("not JSON");
+    } finally {
+      said.mockRestore();
+    }
+    const log = readActs(actLogPath(root));
+    if (!log.ok) throw new Error(log.failure.reason);
+    expect(log.value.acts).toEqual([
+      expect.objectContaining({ outcome: "started", questionUnread }),
+      expect.objectContaining({ outcome: "sent", questionUnread }),
+    ]);
   });
 });

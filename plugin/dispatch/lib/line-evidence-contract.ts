@@ -9,16 +9,17 @@
  *
  * - **A fact nobody observed is `null`**, and the record's `gaps` name it with
  *   why. It is never written as zero, an empty list or `false`, each of which
- *   says that somebody looked.
+ *   says that somebody looked. A gap beside a value that is not `null` says
+ *   what that value lacks: an earlier tick read it, or the list is not whole.
  * - **Every field the line gained is optional.** A line written before the
  *   field still reads, as one that does not say.
  */
 
-/** One fact a record does not hold, and why: what a reader shows in its place. */
+/** One fact a record does not hold, or holds only from an earlier tick or in part, and why: what a reader shows in its place or beside it. The reason can repeat what a failed read said, so it is for the host's own viewers. */
 export interface EvidenceGap {
   /** The field it explains, as the record names it (`newComments`, `areas`, …); `round` for a whole round nobody observed. */
   field: string;
-  /** Why it is not known, in one sentence for a person. */
+  /** Why it is not known, or not known whole or as of this tick, in one sentence for a person. */
   reason: string;
 }
 
@@ -104,7 +105,7 @@ export interface LineWork {
   repo: string;
   pr: number | null;
   item: string | null;
-  /** When a tick last observed it: every fact is as of then, unless it carries its own time. */
+  /** When a tick last observed it: every fact is as of then, unless it carries its own time or a gap says that an earlier tick read it. */
   observedAt: string;
   /** The item's priority; `null` when it is not known. */
   priority: LinePriority | null;
@@ -150,7 +151,10 @@ export interface LineMergeEvidence {
    * The pickups this merge releases: holds whose recorded condition is this
    * pull request's merge and which nothing has settled. A hold with no
    * condition waits for a person and is never listed, and the pull requests
-   * serialized behind this one are `LineReady.unblocks`.
+   * serialized behind this one are `LineReady.unblocks`. Holds are kept on the
+   * host that placed them, so the list is this host's: an empty one does not
+   * say that another host holds nothing. A hold that waits for an item to
+   * close is not listed either, though this merge may close that item.
    */
   releases: LineMergeRelease[] | null;
   /** Changed lines in files a high-risk area owns, each file counted once; `null` unless every changed file was read. */
@@ -159,12 +163,19 @@ export interface LineMergeEvidence {
   changedLines: number | null;
   changedFiles: number | null;
   areas: LineArea[] | null;
+  /** A gap beside the list names the Ready pull requests that could not be compared. */
   recheck: LineRecheck[] | null;
   /** The branch it merges into, and that branch's commit the forge compared it with. */
   base: { branch: string | null; head: string | null };
   /** The head commit all of this was read at. */
   head: string;
-  /** When a tick first placed it in Ready to merge at this head; `null` while it is placed elsewhere. */
+  /**
+   * When a tick first placed it in Ready to merge at this head; `null` until
+   * one has. A card that leaves Ready and returns at the same head keeps it, so
+   * `LineReady.place`, not this, says whether it is ready now. The line before
+   * carries it: a tick whose board did not place the pull request at all
+   * leaves it nowhere, and the next placement starts it again.
+   */
   readyAt: string | null;
   gaps: EvidenceGap[];
 }
@@ -177,13 +188,14 @@ export interface QuestionEvidence {
   url: string;
 }
 
-/** An answer a person sent, before its station acted on it. */
+/** An answer one person sent, before its station acted on it. Where several people gave the same answer, it is the one the station's record names first. */
 export interface AnswerSent {
   /** The login that answered, as the system named in `authenticatedBy` established it; never a name a request claimed. */
   actor: string;
   /** `forge`: the author of a comment the forge gave the tick. `tracker`: the same on the tracker. `tailnet`: the login the private network's front vouched for. */
   authenticatedBy: "forge" | "tracker" | "tailnet";
-  at: string;
+  /** When the answer was given; `null` where its record keeps no time. Never when it was read or settled. */
+  at: string | null;
   option: string | null;
   url: string | null;
 }
@@ -203,8 +215,10 @@ export interface AnswerReceipt {
 
 /**
  * One question's durable record: its identity and the two separate stages of
- * its answer. `sent` with no `receipt` is an answer nobody has acted on yet;
- * a reader never shows it as done.
+ * its answer. `sent` with no `receipt` is an answer whose station has left no
+ * word on it that this host read; a reader never shows it as done. Both are
+ * this question's own: where a need asks several, an answer to one says
+ * nothing of another.
  */
 export interface QuestionRecord {
   /** The same across ticks and across framings of the one occurrence, and on every host when the question records when it was parked; another occurrence has another (`question-record.ts`). */
@@ -220,6 +234,12 @@ export interface QuestionRecord {
 
 /** The question an act answers, as the server found it on its own line: beside a plan's and a send's answer, and in the act log. */
 export type ActQuestion = Pick<QuestionRecord, "id" | "version" | "receiver">;
+
+/** What an act says of the question it answers: the question; why the line that would name it did not read; or neither, for another act, an answer to several questions at once, and a question the line does not name. */
+export interface ActAsked {
+  question?: ActQuestion;
+  questionUnread?: string;
+}
 
 /** The sessions a host runs and the account slots it has, as its own line counted them. */
 export interface HostCapacity {

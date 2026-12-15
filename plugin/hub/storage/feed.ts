@@ -501,6 +501,7 @@ const readHostOutcomesImpl = implement(
       .select({
         repository: hubReports.repository,
         key: hubReports.key,
+        revision: hubReports.revision,
         reportedAt: hubReports.reportedAt,
         body: hubReports.body,
       })

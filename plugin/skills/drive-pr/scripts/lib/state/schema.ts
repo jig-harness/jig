@@ -393,6 +393,8 @@ export interface DriveState extends CircuitBreakerState {
   churnAckRound?: number;
   /** What each counted round's gate observed (`round-records.ts`). */
   roundRecords?: RoundRecord[];
+  /** The last round whose record was kept and then lost (`ledger-rounds.ts`); absent for none. */
+  roundRecordsLost?: number;
   /** The tree the last attach prepared, `null` before one (`driven-branch.ts`). */
   drivenBranch?: DrivenBranch | null;
   /** Every `drive.ts --take-over` of this drive, oldest first (`takeover.ts`). */

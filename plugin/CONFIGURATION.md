@@ -2907,7 +2907,9 @@ and host checks:
   each of its days (7 days unless the request names another). `partial` and
   `gaps` say what is missing: a host with no current report is named in
   `staleHosts` and left out of the slots, which are `null` when no host is
-  current. `host` narrows the answer when the dashboard reads a hub.
+  current or the newest line could not be read, and runs whose duration was
+  not recorded are counted and left out of the agent hours. `host` narrows the
+  answer when the dashboard reads a hub.
 
 Unless a field specifies otherwise, durations are a whole number with `s`, `m`, `h` or `d`; each field states its supported range. What a run keeps lives
 under `~/.local/state/jig/dispatch/`. The files there are `receipts/` (one
@@ -3756,7 +3758,7 @@ fails, otherwise. An unknown key is refused.
 | `webhooks.linear.token_file` | none | A file owned by the hub user with mode 0600. It holds the Linear application's OAuth access token for issue reads and queue reconciliation. Replace the file when renewing the token |
 | `feed.socket`, `feed.group` | `~/.jig/hub-feed/feed.sock`, none | The feed's Unix socket and the front's group: the socket's directory is mode 0700 and the socket 0600, or with a group the directory is 0710 with that group and the socket 0666 inside it |
 | `feed.listen`, `feed.secret` | none | Instead of the socket: a loopback address, and the secret of at least 32 characters the front sends in `x-jig-front-secret` |
-| `feed.grants` | `{}` (no viewer granted) | Mapping from each viewer identity the private-network front names (matched ignoring case) to `all` or a list of `owner/name` repositories that viewer may read through `/feed`. `all` is the [fleet view](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): every repository, with what each host runs (accounts, slots, workspaces, paths, receipts) and the hub's own health. A list gives the public facts of those repositories only (pull requests, items, needs, rounds, merges and their times): the hub leaves out everything else, the reasons a tick or a run wrote included, before it sends an answer, and refuses `receipt.get`. The hub reads the setting only at startup: an addition, edit or removal (a revocation included) applies, and is recorded in `hub_enrollment_audit`, at its next start |
+| `feed.grants` | `{}` (no viewer granted) | Mapping from each viewer identity the private-network front names (matched ignoring case) to `all` or a list of `owner/name` repositories that viewer may read through `/feed`. `all` is the [fleet view](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): every repository, with what each host runs (accounts, slots, workspaces, paths, receipts) and the hub's own health. A list gives the public facts of those repositories only (pull requests, items, needs, rounds, merges and their times): the hub leaves out everything else before it sends an answer, the reasons a tick or a run wrote, a host's Jig release and anything it does not recognise included, and refuses `receipt.get`, a thread about another repository's item and the scoreboard, which compares releases. The hub reads the setting only at startup: an addition, edit or removal (a revocation included) applies, and is recorded in `hub_enrollment_audit`, at its next start |
 
 [plugin/hub/README.md](hub/README.md) says how to set the hub up.
 

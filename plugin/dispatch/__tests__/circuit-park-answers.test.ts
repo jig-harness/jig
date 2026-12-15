@@ -93,6 +93,33 @@ async function classify(
   return classifyLedger(ledger, NOW, WINDOW, park, forge);
 }
 
+describe("the answers a park's reading hands on", () => {
+  it("names the items that were answered, with who said what, while another waits", async () => {
+    const ledger = stoppedLedger(7, DRIVE_EXIT.HITL_PARKED, {
+      parked: [ordinary, divergence],
+    });
+    const said = answer("answer retry-budget: three attempts");
+    const read = await readPark(7, ledger, SLUG, [said]);
+    if (read === undefined || "unreadable" in read)
+      throw new Error("the park did not read");
+    expect(read.waiting).toEqual([`finding ${DIVERGENCE_PARK}`]);
+    expect(read.answeredParks).toEqual([
+      {
+        key: "retry-budget",
+        parkedAt: PARKED_AT,
+        answers: [
+          {
+            author: "a-maintainer",
+            at: said.created_at,
+            url: said.html_url,
+            free: true,
+          },
+        ],
+      },
+    ]);
+  });
+});
+
 const HEAD = "a".repeat(40);
 const conflicting = (base: string, head = HEAD) => ({
   head,

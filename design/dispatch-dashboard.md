@@ -305,7 +305,9 @@ that settled several targets is one entry listing them. The tick writes one
 `need_leaves` row for every need that the line it writes no longer holds that
 the line before held, whatever its notify stage did, so a need that leaves and
 returns is two entries, and the line's `settled` list is the last day of those
-rows with the unsettled answers. The section adds no forge or tracker call.
+rows with the unsettled answers. A question a person answered while its card
+stays open for others gets a row of its own, which says that the card is still
+open. The section adds no forge or tracker call.
 `jig ask --settled --json` answers the same list for the Orca panel and for an
 agent.
 
@@ -384,7 +386,13 @@ string the page shows says "tracker".
 the version 1 line, so a line written without them still reads and its view
 says that it does not know. A fact nobody observed is `null` with its reason
 beside it (an [evidence gap](../GLOSSARY.md)), never zero, an empty list or
-"no".
+"no". A fact this tick could not read, kept from an earlier tick at the same
+head, has a gap too, which says so and why. A failed read's gap gives that
+read's own reason. A record in a form this release cannot read is left out on
+its own, and the repository's notes count the pieces of work lost that way.
+The evidence never costs the line: a defect in gathering or computing it
+leaves the line written with what the line before held of it, and the tick's
+receipt names the defect.
 
 - **Work** (`work`): one record for each pull request or item in motion, at
   most 200 a repository with the rest counted. It holds the item's priority
@@ -398,22 +406,37 @@ beside it (an [evidence gap](../GLOSSARY.md)), never zero, an empty list or
   thread opened and resolved between two gates is in no round's count. Every
   round up to the current one is listed, one nobody observed as a gap. Time is
   folded from tick to tick: a stretch no tick observed is *unknown*, and
-  only work the line itself calls stalled is *stalled*.
+  only work the line itself calls stalled is *stalled*. The change areas come
+  only from files read at the current head and base.
 - **Merge** (`evidence` on a Ready card): what ranks the card, computed once a
   tick from the board's one read of the forge. The pickups a merge releases are
   the holds whose own recorded condition is that merge; a hold a person placed
   with no condition is never one, and `unblocks` still names the serialized
-  pull requests. The other Ready pull requests into the same branch that change
-  the same files are listed as ones to check again, never as conflicts. One
-  read returns a pull request's first hundred files; past that, the facts that
-  need every file are not known.
+  pull requests. Holds live on the host that placed them, so the list is that
+  host's view, and a hold that waits for an item to close is not in it. The
+  time a card was first ready is kept for its head, also while the card is out
+  of Ready and when it returns; a tick whose board did not place the pull
+  request at all starts it again. The other Ready pull requests into the same
+  branch that change the same files are listed as ones to check again, never
+  as conflicts. One read returns a pull request's first hundred files; past
+  that, the facts that need every file are not known.
 - **Inbox** (`questionRecord` on a decision, `questions` on a settled entry):
   the question's durable identifier, its option version, the station that
   receives the answer, links to its evidence, and two stages kept apart.
   `sent` names the login the forge, the tracker or the private network
-  established; `receipt` is the station's own word. The act route finds the
-  question on its own line and names it in the plan, the send's answer and the
-  act log; an identifier or a version that a request claims is not read.
+  established, and when the answer was given where that is known; `receipt` is
+  the station's own word. Each question of a need is settled from its own
+  evidence: the answer its station took, or its park's answers and receipt,
+  matched by key, framing digest and park time. An answer the tick read for a
+  park is *sent* with no receipt until the re-arm's receipt is ingested, which
+  is then written onto the settled entry. A question nobody answered claims
+  neither, and an answer still waiting when its question goes away is
+  *expired*. The identifier follows a group of releases whose target moves.
+  The act route finds the question on its own line and names it in the plan,
+  the send's answer and the act log. It names none for an answer to several
+  questions at once (`--all`) or to another framing than the line's
+  (`--decision`), and says so where the line itself did not read. An identifier
+  that a request claims is never read.
 - **Health** (`GET /health`, for `yesterday`, `7d` or `14d`): computed on the
   server from the outcome log's rows and the hosts' last reports. A host with
   no current report is named and left out of the slots, and the answer says

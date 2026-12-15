@@ -16,6 +16,7 @@ import {
   type LineHealthHost,
   lineHealth,
 } from "../../shared/line-health.ts";
+import type { Outcome } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
 import type { LineHost, LineSnapshot } from "./dashboard-contract.ts";
 import { dateIn, midnightIn } from "./host-time.ts";
@@ -100,19 +101,24 @@ function thisHost(line: LineSnapshot, nowMs: number): LineHealthHost {
   };
 }
 
-/** `GET /health` of one host, over the log under `root`. */
+/** `GET /health` of one host, over the log under `root`. A line that could not be read leaves the host's slots unknown for that reason, which is not the one of a host no tick has written a line for. */
 export function localHealth(
   params: URLSearchParams,
   nowMs: number,
   timeZone: string,
   root: string,
-  line: LineSnapshot | null,
+  line: Outcome<LineSnapshot | null>,
 ): LineHealth {
   const query = healthQuery(params, nowMs, timeZone);
   return lineHealth({
     ...query,
     ...healthRows(query, root),
-    hosts: line === null ? [] : [thisHost(line, nowMs)],
+    hosts: line.ok && line.value !== null ? [thisHost(line.value, nowMs)] : [],
+    ...(line.ok
+      ? {}
+      : {
+          hostsUnread: `this host's newest line could not be read: ${line.failure.reason}`,
+        }),
   });
 }
 

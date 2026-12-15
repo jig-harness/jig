@@ -1758,7 +1758,8 @@ make, use the entry's term instead.
   hold, named with the reason nobody observed it: the checks had no verdict
   yet, a thread was too long for one read, no tick ran. The record's value is
   `null`, never zero or "no", since those say that somebody looked; a view
-  shows the reason in its place
+  shows the reason in its place. A gap beside a value says that an earlier tick
+  read it, or that a list is not whole
   ([design](design/dispatch-dashboard.md#a-piece-of-work-and-its-views)).
 - **Heavier-first ranking** — the Merge view's order for ready pull requests:
   priority, pickups waiting for that merge, high-risk changed lines, total changed lines

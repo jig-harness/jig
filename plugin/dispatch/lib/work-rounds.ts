@@ -6,6 +6,7 @@
  * kept to the current one is in the list; one nobody observed is a whole gap.
  */
 import type { Ledger } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
+import { roundRecordsLostThrough } from "../../skills/drive-pr/scripts/lib/state/ledger-rounds.ts";
 import type {
   RoundFact,
   RoundGap,
@@ -25,13 +26,19 @@ export const MAX_ROUNDS = 20;
 export interface DriveRounds {
   round: number;
   records: readonly RoundRecord[];
+  /** The last round whose record was kept and then lost; `0` for none. */
+  lostThrough: number;
 }
 
 /** The rounds of a ledger that read. */
 export function driveRounds(
-  ledger: Pick<Ledger, "round" | "roundRecords">,
+  ledger: Pick<Ledger, "round" | "roundRecords" | "roundRecordsLost" | "cut">,
 ): DriveRounds {
-  return { round: ledger.round, records: ledger.roundRecords ?? [] };
+  return {
+    round: ledger.round,
+    records: ledger.roundRecords ?? [],
+    lostThrough: roundRecordsLostThrough(ledger),
+  };
 }
 
 const NOT_READ = "the drive's gate did not read it";
@@ -67,8 +74,8 @@ function recorded(record: RoundRecord): LineRound {
   };
 }
 
-/** A round nobody observed. */
-const unseen = (round: number): LineRound => ({
+/** A round the line has no record of, told apart from one whose record was lost. */
+const unseen = (round: number, lostThrough: number): LineRound => ({
   round,
   head: null,
   at: null,
@@ -76,7 +83,15 @@ const unseen = (round: number): LineRound => ({
   unresolved: null,
   buildFailed: null,
   conflict: null,
-  gaps: [{ field: "round", reason: "no record of this round was kept" }],
+  gaps: [
+    {
+      field: "round",
+      reason:
+        round <= lostThrough
+          ? "the drive's record of this round did not read, or was cut for size"
+          : "no record of this round was kept",
+    },
+  ],
 });
 
 const isWholeGap = (round: LineRound): boolean =>
@@ -123,11 +138,15 @@ export function lineRounds(known: {
     ...earlier.filter((r) => !isWholeGap(r)).map((r) => [r.round, r] as const),
     ...(known.drive?.records ?? []).map((r) => [r.round, recorded(r)] as const),
   ]);
+  const lost = known.drive?.lostThrough ?? 0;
   const samples = new Map(known.samples.map((s) => [s.round, s]));
   return {
     rounds: Array.from({ length: Math.max(0, current - first + 1) }, (_, i) => {
       const round = first + i;
-      return withSample(held.get(round) ?? unseen(round), samples.get(round));
+      return withSample(
+        held.get(round) ?? unseen(round, lost),
+        samples.get(round),
+      );
     }),
     roundsOmitted: first - 1,
   };

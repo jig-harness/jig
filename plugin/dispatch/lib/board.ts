@@ -251,7 +251,7 @@ export interface BoardIo {
 const READY_CACHE_PREFIX = "ready-card:";
 
 const realIo: BoardIo = {
-  read: readMergeFacts,
+  read: (slug, numbers, sec) => readMergeFacts(slug, numbers, sec, false, true),
   kept: {
     get: (slug, number) =>
       pickupReads.get<KeptCard>(`${READY_CACHE_PREFIX}${slug}:${number}`),

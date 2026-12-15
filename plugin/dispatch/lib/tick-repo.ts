@@ -17,6 +17,9 @@
  * in one stops that stage only, and the turn's other stages still run.
  */
 import { repoEvidence } from "./repo-evidence.ts";
+import { attempt } from "../../shared/outcome.ts";
+import type { RepoLineInput } from "./line.ts";
+import { failureText } from "./text.ts";
 import { linkPickupConditions } from "./tick-pickup-conditions.ts";
 import { stateRoot } from "../receipts.ts";
 import { defectOf, logDefect, logStageDefect } from "./defect.ts";
@@ -235,6 +238,36 @@ async function observePickupBase(
   });
 }
 
+/** What the line's evidence reads of this repository. A defect there costs the line its evidence, never the repository's turn. */
+function observedEvidence(
+  { repo, report }: OpenedRepo,
+  { forge, tracked, prFiles, overlap }: RepoObservation,
+): { evidence?: RepoLineInput["evidence"] & {} } {
+  const made = attempt("defect", "the line's evidence", () =>
+    repoEvidence({
+      slug: repo.slug,
+      open: forge.open,
+      openUnread: forge.openReadable
+        ? undefined
+        : (report.records.find((r) => r.record === "forge" && !r.ok)?.detail ??
+          "the open pull requests were not listed"),
+      prFiles,
+      overlap,
+      pickups: tracked.pickups,
+      claimed: tracked.claimed,
+    }),
+  );
+  if (made.ok) return { evidence: made.value };
+  const { cause } = made.failure;
+  const defect = {
+    ...defectOf("observe", cause),
+    reason: `what the line's evidence reads of this repository was not gathered, so the line keeps what the tick before held of its work: ${failureText(cause)}`,
+  };
+  report.stageDefects = [...(report.stageDefects ?? []), defect];
+  logDefect(`${repo.slug}'s evidence for the line`, defect, cause);
+  return {};
+}
+
 /** Derive one repository's work after the tick has gathered its tracker scopes. */
 export async function observeOpenedTurn(
   prepared: { turn: RepoTurn; opened: OpenedRepo },
@@ -321,14 +354,7 @@ export async function observeOpenedTurn(
     }),
     ...(icon === undefined ? {} : { icon }),
     finalParks,
-    evidence: repoEvidence({
-      slug: opened.repo.slug,
-      open: forge.open,
-      prFiles: observation.prFiles,
-      overlap: observation.overlap,
-      pickups: tracked.pickups,
-      claimed: tracked.claimed,
-    }),
+    ...observedEvidence(opened, observation),
   });
   return { turn, opened, observation };
 }

@@ -9,8 +9,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCatalog } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
+import {
+  type HeadCheck,
+  type MergeFacts,
+  readiness,
+  type ReadyRules,
+} from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import type {
   LineNeed,
+  LineReady,
   LineSession,
   LineSnapshot,
 } from "../lib/dashboard-contract.ts";
@@ -75,6 +82,42 @@ const need = (fields: Partial<LineNeed> = {}): LineNeed => ({
   ...fields,
 });
 
+const check = (state: HeadCheck["state"]): HeadCheck => ({
+  name: "build",
+  app: "ci",
+  required: true,
+  state,
+  startedAt: NOW,
+});
+/** A converged pull request that only its checks keep from Ready to merge. */
+const facts = (checks: HeadCheck[]): MergeFacts => ({
+  number: 7,
+  slug: REPO,
+  head: HEAD,
+  verifiedSha: HEAD,
+  converged: true,
+  held: false,
+  draft: false,
+  mergeable: "MERGEABLE",
+  mergeState: "CLEAN",
+  mergeQueue: false,
+  reviewDecision: "APPROVED",
+  authorAssociation: "MEMBER",
+  labels: [],
+  unresolvedThreads: 0,
+  checks,
+  reviews: [],
+  requested: [],
+  methods: { squash: true, merge: false, rebase: false },
+  partial: null,
+});
+const rules = (requiredChecks: string[] | null): ReadyRules => ({
+  reviewerApp: null,
+  reviewerCheck: /review/i,
+  ciHoldLabel: null,
+  requiredChecks,
+});
+
 describe("reading a line", () => {
   it("reads a version-1 line written before the evidence unchanged", () => {
     const before = buildLine(input());
@@ -127,6 +170,10 @@ describe("reading a line", () => {
     expect(read.work?.map((w) => w.pr)).toEqual([7, 9]);
     expect(read.needs[0]?.decisions[0]).toMatchObject({ key: "k" });
     expect(read.needs[0]?.decisions[0]).not.toHaveProperty("questionRecord");
+    // A shorter list says that it is one, on the repository it is short of.
+    expect(read.repos[0]?.notes.at(-1)).toContain(
+      "1 of its work records did not read",
+    );
     expect(stored({ ...buildLine(input()), work: 4 })).not.toHaveProperty(
       "work",
     );
@@ -150,12 +197,15 @@ describe("gathering a repository's work", () => {
         },
       ],
     ]),
+    openMissing: "the listing lacks it",
     files: new Map([[7, ["src/api/list.ts"]]]),
+    filesMissing: new Map(),
     catalog: parseCatalog({
       areas: { api: { paths: ["src/api/**"], reviewRisk: "high" } },
     }),
     catalogMissing: "no catalog",
     holds: [],
+    holdsMissing: "",
     priorities: new Map([["ENG-4", "urgent"]]),
     ...fields,
   });
@@ -245,6 +295,7 @@ describe("gathering a repository's work", () => {
           evidence: evidence({
             open: new Map([[7, { ...unsized, headRefOid: head }]]),
             files: new Map(),
+            filesMissing: new Map([[7, "the tick reached its read limit"]]),
             priorities: new Map(),
           }),
         },
@@ -255,11 +306,95 @@ describe("gathering a repository's work", () => {
       priority: { value: "urgent", readAt: NOW },
       areas: [{ key: "api", highRisk: true }],
       diff: { files: 2, additions: 30, deletions: 4 },
-      gaps: [],
+      gaps: [
+        {
+          field: "areas",
+          reason:
+            "as an earlier tick read it: its changed files did not read: the tick reached its read limit",
+        },
+        {
+          field: "diff",
+          reason:
+            "as an earlier tick read it: the forge's listing did not say how large it is",
+        },
+      ],
     });
     const moved = short("b".repeat(40));
     expect([moved?.areas, moved?.diff]).toEqual([null, null]);
     expect(moved?.gaps.map((g) => g.field)).toEqual(["areas", "diff"]);
+  });
+
+  it("says that a head kept through a failed listing is an earlier tick's", () => {
+    const first = gathered({ needs: [need()] });
+    const openMissing = "the pull requests cannot be read: the forge is down";
+    const [kept] =
+      gathered(
+        { needs: [need()] },
+        {
+          evidence: evidence({
+            open: new Map(),
+            files: new Map(),
+            openMissing,
+          }),
+        },
+        first,
+        "2026-11-03T16:50:00.000Z",
+      ).work ?? [];
+    expect([kept?.head, kept?.diff?.files]).toEqual([HEAD, 2]);
+    expect(kept?.gaps).toEqual(
+      ["head", "areas", "diff"].map((field) => ({
+        field,
+        reason: `as an earlier tick read it: ${openMissing}`,
+      })),
+    );
+  });
+
+  it("tells waiting on checks from waiting on an approval or a person", () => {
+    const waits = (card: Partial<LineReady>) =>
+      gathered({
+        ready: [
+          {
+            repo: REPO,
+            pr: 7,
+            head: HEAD,
+            place: "stay",
+            waitingFor: null,
+            act: null,
+            conditions: [],
+            ...card,
+          } as unknown as LineReady,
+        ],
+      }).work?.[0]?.intervals[0]?.kind;
+    // The predicate's own words for a check that is running or not yet posted.
+    for (const [checks, requiredChecks] of [
+      [[check("pending")], null],
+      [[], ["build"]],
+    ] as const) {
+      const { waitsOn } = readiness(
+        facts([...checks]),
+        rules(requiredChecks === null ? null : [...requiredChecks]),
+      );
+      if (waitsOn.kind !== "waiting") throw new Error("it waits on a person");
+      expect(waits({ waitingFor: waitsOn.for })).toBe("ci");
+    }
+    expect(waits({ waitingFor: "the forge" })).toBe("waiting");
+    expect(waits({ place: "ready", act: "approve" })).toBe("review");
+    expect(waits({ place: "ready", act: "merge" })).toBe("waiting");
+  });
+
+  it("keeps a repository's work where this tick gathered no evidence of it", () => {
+    const first = gathered({ needs: [need()] });
+    const { evidence: _none, ...unread } = inputs().get(PATH) as RepoLineInput;
+    const line = withEvidence(
+      { ...buildLine(input()), needs: [need()] },
+      first,
+      {
+        reports: [report()],
+        inputs: new Map([[PATH, unread]]),
+        at: "2026-11-03T16:50:00.000Z",
+      },
+    );
+    expect(line.work).toEqual(first.work);
   });
 
   it("keeps another repository's work when a tick read only some", () => {

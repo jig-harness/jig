@@ -3,8 +3,8 @@
  * request or item that a session, a need, a Ready card, a drive or the queue
  * names, with its priority, head, change areas, diff size, rounds and what it
  * was doing over time. Each fact comes from a read the tick made anyway; one
- * that no read gave keeps what the line before said of the same head, and
- * else is `null` with a gap.
+ * that no read gave keeps what the line before said of the same head, with a
+ * gap that says so, and else is `null` with a gap.
  */
 import { lineRounds } from "./work-rounds.ts";
 import { areasTouched } from "./area-risk.ts";
@@ -113,15 +113,14 @@ const stalled = ({ needs, drive }: Piece): boolean =>
   needs.some((n) => n.cause === "stalled") ||
   drive?.stale?.mechanicalStop === "stall";
 
-/** What a Ready card waits on, by the conditions its board read left unmet; a card that waits on a person is `waiting`. */
+/** What the board says a card waits for when it waits on its checks alone (`merge-ready.ts`). */
+const CHECKS_WAITED = new Set(["the checks running", "the required checks"]);
+
+/** What a placed card waits on, as the board read says it: its checks, an approval that was asked for, or anything else. */
 function cardWait(ready: LineReady | undefined): WorkActivity | null {
   if (ready === undefined) return null;
-  const unmet = ready.conditions.filter((c) => c.met !== true);
-  return ready.place === "coming" &&
-    unmet.length > 0 &&
-    unmet.every((c) => c.name.startsWith("review"))
-    ? "review"
-    : "waiting";
+  if (CHECKS_WAITED.has(ready.waitingFor ?? "")) return "ci";
+  return ready.act === "approve" ? "review" : "waiting";
 }
 
 /** What the line's own run on it is doing: `ci` once its drive only waits for checks, `waiting` while it is not started; `null` when the line runs none. */
@@ -155,23 +154,49 @@ const NO_PR = "no pull request is open for it yet";
 
 type PullFacts = Pick<LineWork, "head" | "areas" | "diff">;
 
-/** Why each of the pull request's facts is missing, for the ones that are. */
+/** Why this tick read no files of the pull request, or no areas for them; `null` when it read both. */
+function areasMissing(
+  pr: number,
+  listed: ListedPr | undefined,
+  evidence: RepoEvidence,
+): string | null {
+  if (evidence.files.has(pr))
+    return evidence.catalog === null ? evidence.catalogMissing : null;
+  const unread = evidence.filesMissing.get(pr);
+  if (unread !== undefined) return `its changed files did not read: ${unread}`;
+  return listed === undefined
+    ? evidence.openMissing
+    : "its changed files were not read";
+}
+
+/** Why this tick's reads did not give each of the pull request's facts, for the ones they did not: a fact still held is an earlier tick's. */
 function pullGaps(
-  piece: Piece,
+  pr: number | null,
   values: PullFacts,
-  areasUnread: string,
+  listed: ListedPr | undefined,
+  evidence: RepoEvidence,
 ): EvidenceGap[] {
-  const reasons = {
-    head: "this tick's listing of open pull requests lacks it",
-    areas: areasUnread,
-    diff: "the forge's listing did not say how large it is",
+  if (pr === null)
+    return ["head", "areas", "diff"].map((field) => ({ field, reason: NO_PR }));
+  const unlisted = listed === undefined ? evidence.openMissing : null;
+  const missing = {
+    head:
+      listed !== undefined && listed.headRefOid === undefined
+        ? "the forge's listing did not name its head"
+        : unlisted,
+    areas: areasMissing(pr, listed, evidence),
+    diff:
+      diffOf(listed) === null
+        ? (unlisted ?? "the forge's listing did not say how large it is")
+        : null,
   };
-  return (["head", "areas", "diff"] as const)
-    .filter((field) => values[field] === null)
-    .map((field) => ({
-      field,
-      reason: piece.pr === null ? NO_PR : reasons[field],
-    }));
+  return (["head", "areas", "diff"] as const).flatMap((field) => {
+    const why = missing[field];
+    if (why === null) return [];
+    const reason =
+      values[field] === null ? why : `as an earlier tick read it: ${why}`;
+    return [{ field, reason }];
+  });
 }
 
 /** What the reads of this tick and the line before say of one pull request; nothing for work that has none. */
@@ -207,16 +232,7 @@ function pullFacts(
         : areasTouched(files, evidence.catalog),
     diff: diffOf(listed) ?? kept.diff,
   };
-  return {
-    values,
-    gaps: pullGaps(
-      piece,
-      values,
-      files === undefined
-        ? "its changed files were not read"
-        : evidence.catalogMissing,
-    ),
-  };
+  return { values, gaps: pullGaps(piece.pr, values, listed, evidence) };
 }
 
 /** The item's priority as this tick's tracker read gave it, else as an earlier one did. */

@@ -221,6 +221,14 @@ export interface WaitingPark {
   lines: string[];
 }
 
+/** A parked item a person's answers settled, as a tick read them, before a re-arm carries them out and leaves its receipt. */
+export interface AnsweredPark {
+  key: string;
+  digest?: string;
+  parkedAt?: string;
+  answers: import("../../shared/decision-card.ts").ShownAnswer[];
+}
+
 /**
  * Why a drive's stop no longer settles its pull request: `cause` in words, for
  * the report and the outcome log; `change` names the state that made it so, for
@@ -305,6 +313,8 @@ export interface DrivenPr {
   evidence: Evidence;
   /** For a `parked` ledger: the decisions still unanswered. */
   waiting?: WaitingPark[];
+  /** For a parked drive whose answers read: the items they settled, whether or not another still waits; absent when none was. */
+  answeredParks?: AnsweredPark[];
   /** For a ledger that read: every park it holds and the receipts of those re-arms unparked (`park-events.ts`). */
   parks?: import("./park-events.ts").LedgerParks;
   /** For a ledger that read: its counted rounds and what their gates observed. */

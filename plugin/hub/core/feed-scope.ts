@@ -7,658 +7,166 @@
  * the forge or the tracker, and the line's own standing words (a stage, a
  * class, a time). Everything that says how a machine runs stays behind: an
  * account and its walls, a workspace, a terminal, a path, a process, a host's
- * slots, a receipt, and every sentence a tick or a run wrote for its owner,
- * since those name any of the above.
+ * slots, its release, how its tick ended, a receipt, and every sentence a
+ * tick or a run wrote for its owner, since those name any of the above.
  *
- * Each record is rebuilt from a list of its public fields, so a field the
- * contract gains later is private until it is listed here. A required string
- * the viewer may not read becomes `WITHHELD`, so a reader of the contract
- * still reads the record. A reference to a repository outside the grant, in a
- * granted repository's record, is dropped with what it names.
+ * Each record is rebuilt from a table of its public fields and the shape each
+ * must have (`feed-shapes.ts`), so a field, a cause, an event or a framer that
+ * the contract gains later is private until it is listed here. A required
+ * string the viewer may not read becomes `WITHHELD`, so a reader of the
+ * contract still reads the record. A row about anything but a pull request or
+ * an item of a granted repository is dropped, and so is a reference to one in
+ * a row that stays.
  */
-import type {
-  LineAnsweredHold,
-  LineCarried,
-  LineDecision,
-  LineLinks,
-  LineMergeEvidence,
-  LineNeed,
-  LinePark,
-  LineQueued,
-  LineReady,
-  LineRepo,
-  LineSession,
-  LineSettled,
-  LineWork,
-  NeedCause,
-  OverlapReason,
-  QuestionRecord,
-} from "../../dispatch/lib/dashboard-contract.ts";
 import {
   type FeedHostInfo,
   type FeedRecordEnvelope,
-  type FeedThreadEntry,
   type HostRepoProjection,
   normalizeReportedLine,
-  type ReportedRepoLine,
+  type ProjectedLaunch,
+  type ProjectedPickup,
+  type StampedThreadRow,
 } from "./feed-fold.ts";
-import { grantAllows, type ViewerGrant } from "./feed-grants.ts";
+import type { ViewerGrant } from "./feed-grants.ts";
+import {
+  ANSWERS,
+  isPublicCause,
+  PUBLIC_NEEDS,
+  scopeLine,
+} from "./feed-scope-line.ts";
+import {
+  actWord,
+  address,
+  always,
+  count,
+  flag,
+  item,
+  link,
+  listOf,
+  orWithheld,
+  plain,
+  posted,
+  readsItem,
+  readsRow,
+  record,
+  type Shape,
+  type Shapes,
+  shaped,
+  target,
+  time,
+  WITHHELD,
+} from "./feed-shapes.ts";
+import { parseJsonBody } from "./feed-wire.ts";
 import { asObject } from "./host-wire.ts";
-
-/** What stands in a required text field the viewer may not read. */
-const WITHHELD = "not shown to this viewer";
 
 /** Whether `grant` is the fleet view, which reads every fact of every host. */
 export function seesFleet(grant: ViewerGrant): boolean {
   return grant.repositories === "all";
 }
 
-/** Copies the named fields `value` holds. */
-function pick<T extends object, const K extends readonly (keyof T)[]>(
-  value: T,
-  keys: K,
-): Pick<T, K[number]> {
-  const out: Partial<T> = {};
-  for (const key of keys) if (value[key] !== undefined) out[key] = value[key];
-  return out as Pick<T, K[number]>;
-}
-
-/** The objects of a reported list; a list that is none, or an entry that is not an object, brings nothing. */
-function entries<T>(value: readonly T[] | undefined): T[] {
-  return Array.isArray(value)
-    ? value.filter((entry) => asObject(entry) !== null)
-    : [];
-}
-
-/** A text kept only as whether there was one. */
-const hidden = (text: string | null | undefined): string | null =>
-  text == null ? null : WITHHELD;
-
-const NAMED = "([\\w.-]+/[\\w.-]+)";
-const REFERENCES: readonly RegExp[] = [
-  // A station's address: `drive@owner/name#7`, `pickup@owner/name`.
-  new RegExp(`^[a-z-]+@${NAMED}(?:#|$)`),
-  // An item's or a pull request's key: `owner/name#7`.
-  new RegExp(`^${NAMED}#\\d+$`),
-  // A forge link.
-  new RegExp(
-    `^https?://[^/]+/${NAMED}/(?:pull|pulls|issues|commit|commits|blob|tree|compare|discussions|actions)(?:/|$)`,
+/** A drive's ledger, which the drive keeps in a comment on its pull request: where the work stands, without the driver, its passes or its account. */
+const LEDGER: Shapes<Record<string, unknown>> = {
+  ledgerVersion: count,
+  generation: count,
+  pr: count,
+  round: count,
+  phase: plain,
+  status: plain,
+  updatedAt: time,
+  lastCountedHead: plain,
+  verifiedSha: plain,
+  reviewCarriedFrom: plain,
+  readyMarkedRound: count,
+  parked: listOf(
+    record<Record<string, unknown>>({
+      key: posted,
+      kind: plain,
+      reason: posted,
+      round: count,
+      person: posted,
+      at: time,
+      class: plain,
+      record: posted,
+      digest: plain,
+    }),
   ),
-];
+  resolvedParks: listOf(
+    record<Record<string, unknown>>({
+      key: posted,
+      kind: plain,
+      reason: posted,
+      class: plain,
+      digest: plain,
+      parkedAt: time,
+      outcome: plain,
+      answers: ANSWERS,
+      answeredAt: time,
+      resolvedAt: time,
+    }),
+  ),
+  roundPaths: listOf(
+    record({ round: count, paths: listOf(posted), severe: flag }),
+  ),
+  roundRecordsLost: count,
+  roundRecords: listOf(
+    record<Record<string, unknown>>({
+      round: count,
+      head: plain,
+      at: time,
+      newComments: count,
+      unresolved: count,
+      buildFailed: flag,
+      conflict: flag,
+      gaps: record({
+        newComments: plain,
+        unresolved: plain,
+        buildFailed: plain,
+        conflict: plain,
+      }),
+      seenComment: count,
+    }),
+  ),
+};
 
-/** The repository a link, an address or a key names; `null` when it names none. */
-function repositoryNamed(reference: string): string | null {
-  for (const shape of REFERENCES) {
-    const found = shape.exec(reference)?.[1];
-    if (found !== undefined) return found;
-  }
-  return null;
-}
+const PICKUP: Shapes<Omit<ProjectedPickup, "revision" | "reportedAt">> = {
+  id: plain,
+  item: orWithheld(item),
+  claimedAt: time,
+  endedAt: time,
+  result: plain,
+  openedAt: time,
+};
 
-/** Whether the viewer may read what `references` name; one that names no repository is the record's own. */
-function mayRead(
+const LAUNCH: Shapes<Omit<ProjectedLaunch, "revision" | "reportedAt">> = {
+  id: plain,
+  action: plain,
+  pr: count,
+  item,
+  createdAt: time,
+  claimedAt: time,
+  endedAt: time,
+  result: plain,
+  resultAt: time,
+  openedAt: time,
+  account: always(null),
+};
+
+/** A comment as the forge shows it. */
+const CORRESPONDENCE = {
+  pr: count,
+  id: count,
+  body: posted,
+  author: posted,
+  association: plain,
+  createdAt: time,
+  updatedAt: time,
+  url: link,
+};
+
+const readsLaunch = (
   grant: ViewerGrant,
-  ...references: readonly (string | null | undefined)[]
-): boolean {
-  return references.every((reference) => {
-    if (typeof reference !== "string") return true;
-    const repository = repositoryNamed(reference);
-    return repository === null || grantAllows(grant, repository);
-  });
-}
-
-function scopeLinks(grant: ViewerGrant, links: LineLinks): LineLinks {
-  return {
-    items: entries(links.items)
-      .filter((item) => mayRead(grant, item.key, item.url))
-      .map((item) => pick(item, ["key", "url"])),
-    prs: entries(links.prs)
-      .filter((pr) => mayRead(grant, pr.url))
-      .map((pr) => pick(pr, ["number", "url"])),
-  };
-}
-
-const linksOf = (
-  grant: ViewerGrant,
-  row: { links?: LineLinks },
-): { links?: LineLinks } =>
-  row.links === undefined || asObject(row.links) === null
-    ? {}
-    : { links: scopeLinks(grant, row.links) };
-
-/** The item a row names, unless it lives in a repository outside the grant. */
-const itemOf = (
-  grant: ViewerGrant,
-  item: string | null | undefined,
-): string | null => (item != null && mayRead(grant, item) ? item : null);
-
-/**
- * Whether a row about one target may go out at all: a row about an item that
- * lives in a repository outside the grant carries that repository's title and
- * link, while a pull request's row is the granted repository's own.
- */
-function rowVisible(
-  grant: ViewerGrant,
-  row: { pr?: number | null; target?: string | null; url?: string | null },
-): boolean {
-  return typeof row.pr === "number" || mayRead(grant, row.target, row.url);
-}
-
-function scopeQuestion(
-  grant: ViewerGrant,
-  record: QuestionRecord,
-): QuestionRecord {
-  const { sent, receipt } = record;
-  return {
-    ...pick(record, ["id", "version"]),
-    receiver: mayRead(grant, record.receiver) ? record.receiver : null,
-    evidence: entries(record.evidence)
-      .filter((entry) => mayRead(grant, entry.label, entry.url))
-      .map((entry) => pick(entry, ["kind", "label", "url"])),
-    sent:
-      sent == null
-        ? null
-        : pick(sent, ["actor", "authenticatedBy", "at", "option", "url"]),
-    receipt:
-      receipt == null
-        ? null
-        : {
-            ...pick(receipt, ["outcome", "at"]),
-            detail: hidden(receipt.detail),
-          },
-  };
-}
-
-/** The words of a decision a stage framed, which it also posted where the person answers. */
-const DECISION_WORDS = [
-  "decision",
-  "question",
-  "recommendation",
-  "lines",
-  "options",
-  "steps",
-] as const;
-
-/**
- * A decision as the viewer reads it. The dispatcher's own cards name the
- * workspace, the checkout or the process they are about, so of those only the
- * standing goes out.
- */
-function scopeDecision(
-  grant: ViewerGrant,
-  decision: LineDecision,
-): LineDecision {
-  const { answer, acted, questionRecord } = decision;
-  const words =
-    answer?.framedBy === "dispatcher"
-      ? { lines: [], question: WITHHELD, recommendation: null }
-      : pick(decision, DECISION_WORDS);
-  return {
-    ...pick(decision, [
-      "digest",
-      "parkedAt",
-      "person",
-      "key",
-      "kind",
-      "decisionClass",
-      "answers",
-      "answerState",
-    ]),
-    ...words,
-    ...(answer === undefined || !mayRead(grant, answer.address)
-      ? {}
-      : { answer: pick(answer, ["station", "address", "on", "framedBy"]) }),
-    ...(decision.unread === undefined ? {} : { unread: WITHHELD }),
-    ...(acted == null
-      ? {}
-      : {
-          acted: {
-            ...pick(acted, ["answer", "option", "author", "outcome"]),
-            detail: hidden(acted.detail),
-          },
-        }),
-    ...(questionRecord === undefined || asObject(questionRecord) === null
-      ? {}
-      : { questionRecord: scopeQuestion(grant, questionRecord) }),
-  };
-}
-
-/** What waits on the machine's owner rather than on anyone who reads the repository. */
-const OWNER_CAUSES: ReadonlySet<NeedCause> = new Set([
-  "tracker-unreachable",
-  "account-sign-in",
-  "account-credential-command",
-  "account-startup",
-  "account-credit",
-  "low-quota",
-  "calls-failing",
-  "probe-floor",
-  "state-storage",
-  "dispatch-local-settings",
-]);
-
-/** Whether a need's question is one a drive or a session asked where the person answers, rather than words the dispatcher wrote for the host's owner. */
-const askedInPublic = (need: LineNeed): boolean =>
-  need.cause === "parked" ||
-  entries(need.decisions).some((d) => d.answer?.framedBy === "session");
-
-function scopeNeed(grant: ViewerGrant, need: LineNeed): LineNeed {
-  return {
-    ...pick(need, [
-      "cause",
-      "urgent",
-      "act",
-      "stage",
-      "repo",
-      "target",
-      "pr",
-      "title",
-      "since",
-    ]),
-    ...(need.question === undefined
-      ? {}
-      : {
-          question: askedInPublic(need) ? need.question : hidden(need.question),
-        }),
-    item: itemOf(grant, need.item),
-    url: mayRead(grant, need.url) ? need.url : null,
-    ...linksOf(grant, need),
-    reason: WITHHELD,
-    decisions: entries(need.decisions).map((d) => scopeDecision(grant, d)),
-    notified: null,
-    workspaces: [],
-    ...(need.covers === undefined
-      ? {}
-      : { covers: need.covers.filter((key) => mayRead(grant, key)) }),
-  };
-}
-
-const needVisible = (grant: ViewerGrant, need: LineNeed): boolean =>
-  !OWNER_CAUSES.has(need.cause) && rowVisible(grant, need);
-
-function scopeSession(grant: ViewerGrant, session: LineSession): LineSession {
-  return {
-    ...pick(session, [
-      "record",
-      "repo",
-      "stage",
-      "target",
-      "pr",
-      "title",
-      "createdAt",
-      "launch",
-      "round",
-      "samples",
-      "heartbeat",
-    ]),
-    account: "",
-    vendor: "",
-    item: itemOf(grant, session.item),
-    url: mayRead(grant, session.url) ? session.url : null,
-    ...linksOf(grant, session),
-    launchReason: hidden(session.launchReason),
-    ...(session.stuck === undefined ? {} : { stuck: hidden(session.stuck) }),
-    agent:
-      session.agent == null ? null : pick(session.agent, ["state", "since"]),
-    passTimeoutSec: null,
-    workspace: null,
-    replaces: null,
-    episode: null,
-    nudge: null,
-    drifting: hidden(session.drifting),
-    waiting: hidden(session.waiting),
-  };
-}
-
-function scopeOverlap(
-  grant: ViewerGrant,
-  overlap: OverlapReason,
-): OverlapReason {
-  const on = entries(overlap.on)
-    .filter((ref) => mayRead(grant, ref.ref, ref.url))
-    .map((ref) => pick(ref, ["kind", "ref", "state", "url"]));
-  return {
-    ...pick(overlap, ["relation", "item"]),
-    on,
-    count: on.length,
-    text: WITHHELD,
-  };
-}
-
-function scopeQueued(grant: ViewerGrant, row: LineQueued): LineQueued {
-  return {
-    ...pick(row, [
-      "source",
-      "group",
-      "stage",
-      "repo",
-      "target",
-      "pr",
-      "title",
-      "stale",
-      "assignedBy",
-    ]),
-    item: itemOf(grant, row.item),
-    url: mayRead(grant, row.url) ? row.url : null,
-    ...linksOf(grant, row),
-    why: WITHHELD,
-    hold: row.hold == null ? null : pick(row.hold, ["leader", "area", "since"]),
-    ...(row.pickupHold === undefined
-      ? {}
-      : { pickupHold: pick(row.pickupHold, ["by", "at"]) }),
-    launch:
-      row.launch == null
-        ? null
-        : { outcome: row.launch.outcome, detail: WITHHELD },
-    ...(row.overlap === undefined
-      ? {}
-      : { overlap: scopeOverlap(grant, row.overlap) }),
-  };
-}
-
-function scopeMergeEvidence(
-  grant: ViewerGrant,
-  evidence: LineMergeEvidence,
-): LineMergeEvidence {
-  return {
-    ...pick(evidence, [
-      "priority",
-      "highRiskLines",
-      "changedLines",
-      "changedFiles",
-      "areas",
-      "recheck",
-      "base",
-      "head",
-      "readyAt",
-      "gaps",
-    ]),
-    releases:
-      evidence.releases == null
-        ? null
-        : entries(evidence.releases)
-            .filter((release) => mayRead(grant, release.item, release.url))
-            .map((release) => pick(release, ["item", "title", "url"])),
-  };
-}
-
-function scopeReady(grant: ViewerGrant, card: LineReady): LineReady {
-  return {
-    ...pick(card, [
-      "repo",
-      "pr",
-      "url",
-      "title",
-      "head",
-      "place",
-      "route",
-      "held",
-      "lane",
-      "says",
-      "act",
-      "waitingFor",
-      "command",
-      "withheld",
-      "requested",
-      "failing",
-      "failingOmitted",
-      "conditions",
-      "unblocks",
-      "since",
-    ]),
-    ...linksOf(grant, card),
-    ...(card.evidence === undefined || asObject(card.evidence) === null
-      ? {}
-      : { evidence: scopeMergeEvidence(grant, card.evidence) }),
-  };
-}
-
-function scopeWork(grant: ViewerGrant, work: LineWork): LineWork {
-  return {
-    ...pick(work, [
-      "repo",
-      "pr",
-      "observedAt",
-      "priority",
-      "head",
-      "areas",
-      "diff",
-      "rounds",
-      "roundsOmitted",
-      "intervals",
-      "intervalsOmitted",
-      "gaps",
-    ]),
-    item: itemOf(grant, work.item),
-  };
-}
-
-function scopeCarried(row: LineCarried): LineCarried {
-  return {
-    ...pick(row, ["repo", "target", "pr", "url", "drive"]),
-    why: WITHHELD,
-  };
-}
-
-const scopePark = (park: LinePark): LinePark =>
-  pick(park, [
-    "repo",
-    "pr",
-    "key",
-    "kind",
-    "digest",
-    "parkedAt",
-    "class",
-    "answers",
-  ]);
-
-/** An entry of one answer: the targets it settled that the viewer may read; `null` when none is left. */
-function scopeSettled(
-  grant: ViewerGrant,
-  entry: LineSettled,
-): LineSettled | null {
-  const targets = (entry.targets ?? []).filter((t) => mayRead(grant, t));
-  if (
-    targets.length === 0 ||
-    !mayRead(grant, entry.url) ||
-    (entry.cause !== null && OWNER_CAUSES.has(entry.cause))
-  )
-    return null;
-  return {
-    ...pick(entry, [
-      "repo",
-      "cause",
-      "act",
-      "title",
-      "url",
-      "at",
-      "outcome",
-      "by",
-      "option",
-      "recommended",
-      "answer",
-      "occurrence",
-    ]),
-    targets,
-    // Only a drive's park is sure to have been asked on the pull request; the entry does not say who framed any other.
-    question:
-      entry.cause === "parked" ? entry.question : hidden(entry.question),
-    // A steward's record is the host's own.
-    who: entry.by === "steward" ? null : entry.who,
-    via: mayRead(grant, entry.via) ? entry.via : null,
-    how: WITHHELD,
-    ...(entry.questions === undefined
-      ? {}
-      : {
-          questions: entries(entry.questions).map((q) =>
-            scopeQuestion(grant, q),
-          ),
-        }),
-  };
-}
-
-function scopeAnsweredHold(
-  grant: ViewerGrant,
-  hold: LineAnsweredHold,
-): LineAnsweredHold {
-  return {
-    ...pick(hold, ["repo", "target"]),
-    why: WITHHELD,
-    ...(hold.need === undefined ? {} : { need: scopeNeed(grant, hold.need) }),
-    ...(hold.heldBy === undefined
-      ? {}
-      : { heldBy: pick(hold.heldBy, ["author", "at", "note"]) }),
-  };
-}
-
-/**
- * A repository's entry; its path, which only tells two checkouts apart,
- * becomes its slug. `workOmitted` stays behind: it may count work about an
- * item outside the grant, whose rows are left out.
- */
-function scopeRepo(
-  grant: ViewerGrant,
-  repository: string,
-  repo: LineRepo,
-): LineRepo {
-  const { tracker, trackerKept, boardUnread } = repo;
-  return {
-    ...pick(repo, [
-      "icon",
-      "stages",
-      "readyOmitted",
-      "runId",
-      "readAt",
-      "unobserved",
-      "triedAt",
-    ]),
-    slug: repo.slug,
-    ...(repo.lastSlug !== undefined && grantAllows(grant, repo.lastSlug)
-      ? { lastSlug: repo.lastSlug }
-      : {}),
-    path: repository,
-    refused: hidden(repo.refused),
-    failedReads: entries(repo.failedReads).map((read) => ({
-      record: read.record,
-      source: "",
-      detail: WITHHELD,
-    })),
-    notes: [],
-    ...(tracker == null
-      ? {}
-      : {
-          tracker: {
-            adapter: tracker.adapter,
-            ...(tracker.repository !== undefined &&
-            grantAllows(grant, tracker.repository)
-              ? { repository: tracker.repository }
-              : {}),
-          },
-        }),
-    ...(boardUnread === undefined ? {} : { boardUnread: hidden(boardUnread) }),
-    ...(trackerKept === undefined
-      ? {}
-      : {
-          trackerKept: {
-            ...pick(trackerKept, ["readAt", "runId"]),
-            reason: WITHHELD,
-          },
-        }),
-  };
-}
-
-function scopeLine(
-  grant: ViewerGrant,
-  repository: string,
-  line: ReportedRepoLine,
-): ReportedRepoLine {
-  const holds = entries(line.answeredHolds).filter((hold) =>
-    hold.need === undefined
-      ? mayRead(grant, hold.target)
-      : needVisible(grant, hold.need),
-  );
-  return {
-    ...pick(line, ["runId", "startedAt", "finishedAt", "plugin", "exitStatus"]),
-    repo: scopeRepo(grant, repository, line.repo),
-    sessions: entries(line.sessions)
-      .filter((row) => rowVisible(grant, row))
-      .map((row) => scopeSession(grant, row)),
-    needs: entries(line.needs)
-      .filter((need) => needVisible(grant, need))
-      .map((need) => scopeNeed(grant, need)),
-    queue: entries(line.queue)
-      .filter((row) => rowVisible(grant, row))
-      .map((row) => scopeQueued(grant, row)),
-    ready: entries(line.ready).map((card) => scopeReady(grant, card)),
-    carried: entries(line.carried)
-      .filter((row) => mayRead(grant, row.target))
-      .map(scopeCarried),
-    parks: entries(line.parks).map(scopePark),
-    settled: entries(line.settled).flatMap(
-      (entry) => scopeSettled(grant, entry) ?? [],
-    ),
-    answeredHolds: holds.map((hold) => scopeAnsweredHold(grant, hold)),
-    ...(line.work === undefined
-      ? {}
-      : {
-          work: entries(line.work)
-            .filter((row) => rowVisible(grant, { ...row, target: row.item }))
-            .map((row) => scopeWork(grant, row)),
-        }),
-  };
-}
-
-/** The fields of a drive's ledger that say where its pull request stands, without the driver, its passes or its account. */
-const LEDGER_FIELDS = [
-  "ledgerVersion",
-  "generation",
-  "pr",
-  "round",
-  "phase",
-  "status",
-  "updatedAt",
-  "lastCountedHead",
-  "verifiedSha",
-  "reviewCarriedFrom",
-  "readyMarkedRound",
-  "parked",
-  "resolvedParks",
-  "roundPaths",
-  "roundRecords",
-] as const;
-
-const PICKUP_FIELDS = [
-  "id",
-  "item",
-  "claimedAt",
-  "endedAt",
-  "result",
-  "openedAt",
-] as const;
-
-const LAUNCH_FIELDS = [
-  "id",
-  "action",
-  "pr",
-  "item",
-  "createdAt",
-  "claimedAt",
-  "endedAt",
-  "result",
-  "resultAt",
-  "openedAt",
-] as const;
-
-const CORRESPONDENCE_FIELDS = [
-  "pr",
-  "id",
-  "body",
-  "author",
-  "association",
-  "createdAt",
-  "updatedAt",
-  "url",
-] as const;
+  launch: { pr?: unknown; item?: unknown },
+): boolean => typeof launch.pr === "number" || readsItem(grant, launch.item);
 
 /** The projection of one granted repository as the viewer may read it. */
 export function scopeProjection(
@@ -666,131 +174,231 @@ export function scopeProjection(
   projection: HostRepoProjection,
 ): HostRepoProjection {
   if (seesFleet(grant)) return projection;
+  const { host, incarnation, repository, foldVersion, revision, reportedAt } =
+    projection;
   return {
-    ...pick(projection, [
-      "host",
-      "incarnation",
-      "repository",
-      "foldVersion",
-      "revision",
-      "reportedAt",
-    ]),
+    host,
+    incarnation,
+    repository,
+    foldVersion,
+    revision,
+    reportedAt,
     line:
       projection.line === null
         ? null
-        : scopeLine(grant, projection.repository, projection.line),
+        : scopeLine(grant, repository, projection.line),
     ledgers: projection.ledgers.map((ledger) => ({
-      ...pick(ledger, ["pr", "generation", "revision", "reportedAt"]),
-      body: pick(ledger.body, LEDGER_FIELDS),
+      pr: ledger.pr,
+      generation: ledger.generation,
+      revision: ledger.revision,
+      reportedAt: ledger.reportedAt,
+      body: shaped(LEDGER, ledger.body, grant),
     })),
     pickups: projection.pickups
-      .filter((pickup) => mayRead(grant, pickup.item))
+      .filter((pickup) => readsItem(grant, pickup.item))
       .map((pickup) => ({
-        ...pick(pickup, PICKUP_FIELDS),
-        ...pick(pickup, ["revision", "reportedAt"]),
+        ...shaped(PICKUP, pickup, grant),
+        revision: pickup.revision,
+        reportedAt: pickup.reportedAt,
       })),
     launches: projection.launches
-      .filter((launch) => rowVisible(grant, { ...launch, target: launch.item }))
+      .filter((launch) => readsLaunch(grant, launch))
       .map((launch) => ({
-        ...pick(launch, LAUNCH_FIELDS),
-        ...pick(launch, ["revision", "reportedAt"]),
-        item: itemOf(grant, launch.item),
-        account: null,
+        ...shaped(LAUNCH, launch, grant),
+        revision: launch.revision,
+        reportedAt: launch.reportedAt,
       })),
   };
 }
 
-/** Whom an ended run handed its work to: a station, or a person's act, without the words of either. */
-function scopeNext(grant: ViewerGrant, next: unknown): object | null {
-  const handoff = asObject(next);
-  if (handoff === null) return null;
-  if (typeof handoff.address === "string")
-    return mayRead(grant, handoff.address)
-      ? { address: handoff.address }
-      : null;
-  return pick(handoff, ["person", "act"]);
+/** Whom an ended run handed its work to: a station, a person with the act alone, or nobody, without the words of any. */
+const NEXT: Shape = (value, grant) => {
+  const handoff = asObject(value);
+  if (handoff === null) return value === undefined ? undefined : null;
+  if (handoff.address !== undefined) {
+    const station = address(handoff.address, grant);
+    return station == null ? null : { address: station };
+  }
+  return handoff.person === undefined
+    ? { none: WITHHELD }
+    : {
+        person:
+          handoff.person === "repository maintainer"
+            ? handoff.person
+            : WITHHELD,
+        act: actWord(handoff.act, grant),
+      };
+};
+
+/** The events about a piece of the repository's work. The ones about the machine, its accounts or its failed calls are not here. */
+const PUBLIC_EVENTS: ReadonlySet<string> = new Set([
+  ...Object.keys(PUBLIC_NEEDS).filter(isPublicCause),
+  "waiting",
+  "drifting",
+  "ready",
+  "nudge",
+  "outlived",
+  "held",
+  "hold-ended",
+  "need-opened",
+  "need-closed",
+  "followup-released",
+  "park-answered",
+  "park-provisional",
+  "park-resolved-thread",
+  "park-removed",
+  ...[
+    "intent",
+    "merged",
+    "closed",
+    "audited",
+    "refused",
+    "exhausted",
+    "mismatch",
+  ].map((state) => `delegated merge ${state}`),
+]);
+
+const OUTCOME: Shapes<Record<string, unknown>> = {
+  kind: plain,
+  at: time,
+  stage: plain,
+  target: orWithheld(target),
+  event: plain,
+  class: plain,
+  durationMs: count,
+  rounds: count,
+  cause: plain,
+  by: plain,
+  title: posted,
+  url: (value, grant) => link(value, grant) ?? undefined,
+  next: NEXT,
+  mergeAttempt: record({ pr: count, head: plain }),
+  park: record({
+    key: posted,
+    class: plain,
+    digest: plain,
+    parkedAt: time,
+    outcome: plain,
+    form: plain,
+    recommended: flag,
+    note: flag,
+  }),
+  reason: always(WITHHELD),
+};
+
+/** A launch record's id, as the dispatcher makes one: a time and eight random characters. */
+const RECORD_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
+
+/** Where the hub holds a reported row. */
+export interface RowPlace {
+  readonly host: string;
+  readonly repository: string;
+  readonly revision: number;
 }
 
 /**
  * One row of the outcome log as the viewer may read it; `null` when it is
- * about a repository or an item outside the grant, or names no target at all
- * (a defect of the dispatcher). Its key is made of its public facts, since a
- * stored key can name a host or a path.
+ * about a repository or an item outside the grant, about the host, or about
+ * no target at all (a defect of the dispatcher).
+ *
+ * A stored key can name a host, an account or a path, so the row gets another:
+ * its public facts and what tells it from a row with the same facts. A run's
+ * row is written again when its result comes late, so it is told by its launch
+ * record, whose id is public; an event's is written once, so its revision does.
  */
 export function scopeOutcome(
   grant: ViewerGrant,
-  repository: string,
+  place: RowPlace,
   row: Record<string, unknown>,
 ): Record<string, unknown> | null {
   if (seesFleet(grant)) return row;
-  const text = (value: unknown) => (typeof value === "string" ? value : "");
-  const target = text(row.target);
-  const about = { target, url: text(row.url) };
-  const isPr = /^PR #\d+$/.test(target);
-  if (target === "" || (!isPr && !rowVisible(grant, about))) return null;
-  const merge = asObject(row.mergeAttempt);
+  const ended = row.kind === "ended";
+  if (
+    !readsRow(grant, row) ||
+    (!ended && !PUBLIC_EVENTS.has(String(row.event)))
+  )
+    return null;
+  const facts = shaped(OUTCOME, row, grant);
+  const run =
+    ended && typeof row.record === "string" && RECORD_ID.test(row.record)
+      ? row.record
+      : String(place.revision);
   return {
-    ...pick(row, [
-      "kind",
-      "at",
-      "stage",
-      "target",
-      "event",
-      "class",
-      "durationMs",
-      "rounds",
-      "cause",
-      "by",
-      "read",
-      "title",
-    ]),
-    repo: repository,
-    key: [row.kind, repository, target, row.stage, row.event ?? "", row.at]
-      .map(text)
-      .join(" "),
-    ...(mayRead(grant, about.url) && about.url !== ""
-      ? { url: about.url }
-      : {}),
-    ...(row.next === undefined ? {} : { next: scopeNext(grant, row.next) }),
-    ...(merge === null ? {} : { mergeAttempt: pick(merge, ["pr", "head"]) }),
-    ...(row.kind === "ended" ? { record: "", account: "" } : { account: null }),
-    reason: WITHHELD,
+    ...facts,
+    repo: place.repository,
+    key: [
+      facts.kind,
+      place.repository,
+      facts.target,
+      facts.stage,
+      facts.event ?? "",
+      facts.at,
+      `${place.host}:${run}`,
+    ].join(" "),
+    ...(ended ? { record: "", account: "" } : { account: null }),
   };
+}
+
+/** A record's body and its key as the viewer may read them. */
+interface Scoped {
+  readonly key: string;
+  readonly body: object;
 }
 
 type BodyScope = (
   grant: ViewerGrant,
-  repository: string,
+  place: RowPlace,
   body: Record<string, unknown>,
-) => object | null;
+) => Scoped | null;
 
-/** How each kind of record a viewer reads is cut to what it may read; `null` when this one may not be read at all. */
+/** How each kind of record a viewer reads is cut to what it may read, its key made of the same facts; `null` when this one may not be read at all. */
 const BODY_SCOPES: ReadonlyMap<string, BodyScope> = new Map<string, BodyScope>([
   [
     "line",
-    (grant, repository, body) => {
+    (grant, { repository }, body) => {
       const line = normalizeReportedLine(body);
-      return line === null ? null : scopeLine(grant, repository, line);
+      return line === null
+        ? null
+        : { key: "latest", body: scopeLine(grant, repository, line) };
     },
   ],
-  ["drive-ledger", (_grant, _repository, body) => pick(body, LEDGER_FIELDS)],
   [
-    "pickup-progress",
-    (grant, _repository, body) =>
-      mayRead(grant, String(body.item)) ? pick(body, PICKUP_FIELDS) : null,
-  ],
-  [
-    "launch",
-    (grant, _repository, body) =>
-      typeof body.pr === "number" || mayRead(grant, String(body.item))
-        ? pick(body, LAUNCH_FIELDS)
+    "drive-ledger",
+    (grant, _place, body) =>
+      typeof body.pr === "number"
+        ? { key: String(body.pr), body: shaped(LEDGER, body, grant) }
         : null,
   ],
   [
-    "correspondence",
-    (_grant, _repository, body) => pick(body, CORRESPONDENCE_FIELDS),
+    "pickup-progress",
+    (grant, _place, body) => {
+      if (!readsItem(grant, body.item)) return null;
+      const pickup = shaped(PICKUP, body, grant);
+      return { key: JSON.stringify([pickup.id, pickup.item]), body: pickup };
+    },
   ],
-  ["outcome", scopeOutcome],
+  [
+    "launch",
+    (grant, _place, body) => {
+      if (!readsLaunch(grant, body)) return null;
+      const launch = shaped(LAUNCH, body, grant);
+      return { key: String(launch.id), body: launch };
+    },
+  ],
+  [
+    "correspondence",
+    (grant, _place, body) => {
+      const comment = shaped(CORRESPONDENCE, body, grant);
+      return { key: JSON.stringify([comment.pr, comment.id]), body: comment };
+    },
+  ],
+  [
+    "outcome",
+    (grant, place, body) => {
+      const row = scopeOutcome(grant, place, body);
+      return row === null ? null : { key: String(row.key), body: row };
+    },
+  ],
 ]);
 
 /**
@@ -800,38 +408,41 @@ const BODY_SCOPES: ReadonlyMap<string, BodyScope> = new Map<string, BodyScope>([
  */
 export function scopeRecord(
   grant: ViewerGrant,
-  record: FeedRecordEnvelope,
+  envelope: FeedRecordEnvelope,
 ): FeedRecordEnvelope | null {
-  if (seesFleet(grant)) return record;
-  const raw = asObject(record.body);
-  if (raw === null) return null;
-  const scope = BODY_SCOPES.get(record.kind);
-  const body = scope?.(grant, record.repository, raw) ?? null;
-  if (body === null) return null;
-  return {
-    ...record,
-    key:
-      record.kind === "outcome" && "key" in body
-        ? String(body.key)
-        : record.key,
-    body,
-  };
+  if (seesFleet(grant)) return envelope;
+  const raw = asObject(envelope.body);
+  const scoped =
+    raw === null
+      ? null
+      : (BODY_SCOPES.get(envelope.kind)?.(grant, envelope, raw) ?? null);
+  return scoped === null ? null : { ...envelope, ...scoped };
 }
 
-/** One entry of a thread: a comment is on the forge, while a run's account and reason are the host's. */
-export function scopeThreadEntry(
+/** One stored row of a thread as the viewer may read it, before the thread is folded from it: what `snapshot` and `changes` withhold never becomes an entry. */
+export function scopeThreadRow(
   grant: ViewerGrant,
-  entry: FeedThreadEntry,
-): FeedThreadEntry {
-  if (seesFleet(grant) || entry.kind === "comment") return entry;
-  return {
-    ...entry,
-    author: null,
-    body: null,
-    url: mayRead(grant, entry.url) ? entry.url : null,
-    key: `${entry.host}:${entry.kind}:${entry.at}`,
-  };
+  repository: string,
+  row: StampedThreadRow,
+): StampedThreadRow | null {
+  if (seesFleet(grant)) return row;
+  const raw = parseJsonBody(row.body);
+  const scoped =
+    raw === null
+      ? null
+      : (BODY_SCOPES.get(row.kind)?.(
+          grant,
+          { host: row.host, repository, revision: row.revision },
+          raw,
+        ) ?? null);
+  return scoped === null
+    ? null
+    : { ...row, key: scoped.key, body: JSON.stringify(scoped.body) };
 }
+
+/** Whether the viewer may ask for the thread of `key`: an item of a granted repository, or of a tracker that names none. */
+export const readsThreadItem = (grant: ViewerGrant, key: string): boolean =>
+  seesFleet(grant) || readsItem(grant, key);
 
 /** A host as the viewer may read it: that it reports on a granted repository, and how fresh that is. */
 export function scopeHostInfo(

@@ -106,6 +106,56 @@ it("stops paging once the shared merge-facts deadline is spent", async () => {
   expect(r.calls.trim().split("\n")).toHaveLength(2);
 });
 
+it("asks for a diff's size and files only where the caller shows them", async () => {
+  const r = await run(
+    `
+    import { readMergeFacts } from ${JSON.stringify(join(LIB, "merge-facts.ts"))};
+    const diffs = [];
+    for (const asked of [[], [true], [false, true]]) {
+      const read = await readMergeFacts("example-org/repo", [7], 30, ...asked);
+      diffs.push(read.ok ? (read.value.pulls.get(7)?.diff ?? null) : read);
+    }
+    console.log(JSON.stringify(diffs));
+  `,
+    `#!/usr/bin/env bun
+    import { appendFileSync } from "node:fs";
+    const query = process.argv.find((a) => a.startsWith("query=")) ?? "";
+    appendFileSync(process.env.MERGE_FIXTURE + "/calls", JSON.stringify(query) + "\\n");
+    const diff = query.includes("files(") ? { additions: 3, deletions: 1, baseRefName: "main", changedFiles: 1,
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: "a.ts", additions: 3, deletions: 1 }] } } : {};
+    console.log(JSON.stringify({ data: { repository: { pr7: { number: 7, headRefOid: "${"a".repeat(40)}", ...diff } } } }));
+  `,
+  );
+  expectSpawnExit(r, 0);
+  expect(JSON.parse(r.stdout)).toEqual([
+    null,
+    null,
+    {
+      branch: "main",
+      additions: 3,
+      deletions: 1,
+      changedFiles: 1,
+      files: [{ path: "a.ts", lines: 4 }],
+    },
+  ]);
+  const asks = r.calls
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as string)
+    .filter((query) => query.includes("DispatchBoard"))
+    .map((query) =>
+      ["files(", "additions", "changedFiles", "baseRefName"].filter((field) =>
+        query.includes(field),
+      ),
+    );
+  expect(asks).toEqual([
+    [],
+    // What binds a delegated merge to its pull request.
+    ["changedFiles", "baseRefName"],
+    ["files(", "additions", "changedFiles", "baseRefName"],
+  ]);
+});
+
 it("names the repository it reads in GH_REPO, for a gh that routes by owner", async () => {
   const r = await run(
     `

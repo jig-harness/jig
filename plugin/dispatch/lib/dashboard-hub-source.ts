@@ -57,6 +57,8 @@ interface FeedSnapshotValue {
 }
 
 interface FeedLogRowsValue {
+  /** Whose grant filtered the rows; absent from a hub that does not say, which withholds nothing from them. */
+  viewer?: { id: string; repositories: ViewerRepositories };
   rows: LogRow[];
   total: number;
   truncated: boolean;
@@ -351,6 +353,12 @@ export function hubDashboardSource(
         viewer,
       );
       if (!res.ok) return res;
+      const reader = res.value.viewer;
+      if (reader !== undefined && reader.repositories !== "all")
+        return failed(
+          "scoreboard-refused",
+          "the scoreboard compares the Jig releases the hosts ran, so only a viewer granted `all` reads it",
+        );
       return ok(
         scoreboardOf(
           res.value.rows,

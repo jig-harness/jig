@@ -11,13 +11,21 @@
  * round began with. A failing check and a conflict are separate facts, and a
  * round can have both.
  *
- * `newComments` counts the comments of the threads open at the gate, within
- * the drive's scope, whose comment id is above every id the gates before it
- * saw. The forge numbers review comments upwards, so the highest id seen is
- * all a round hands to the next (`seenComment`). Round 1 counts every comment
- * on its open threads. A round whose predecessor left no mark cannot tell new
- * from old and says so.
+ * `newComments` counts the review comments of the threads open at the gate,
+ * within the drive's scope, whose comment id is above every id the gates
+ * before it saw. The drive's own replies and the follow-ups that say nothing
+ * new are not review comments (`../status/round-observation.ts`), but their
+ * ids still move the mark. The forge numbers comments upwards, so the highest
+ * id seen is all a round hands to the next (`seenComment`). Round 1 counts
+ * every review comment on its open threads. A round whose predecessor left no
+ * mark cannot tell new from old and says so, and an unknown mark stays unknown
+ * until a gate reads a comment to count from.
+ *
+ * A stored history that does not read, because a newer release wrote it or it
+ * was damaged, is left out and its rounds are marked lost (`roundRecordsLost`):
+ * it never makes the state or the ledger around it unusable.
  */
+import { swallow } from "../../../../../shared/errors.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { parseMs } from "../../../../../shared/time.ts";
 
@@ -57,7 +65,7 @@ export interface RoundRecord {
   conflict: boolean | null;
   /** Why each `null` fact is one. */
   gaps: Partial<Record<RoundFact, RoundGap>>;
-  /** The highest review comment id seen up to this round, `0` for none; `null` when it is not known. */
+  /** The highest comment id seen up to this round, `0` for none; `null` when it is not known, which `gaps` does not explain: it is no fact a person reads. */
   seenComment: number | null;
 }
 
@@ -66,6 +74,8 @@ export interface RoundObservation {
   head: string;
   /** The ids of every comment on the open threads; `null` when they were not all read, which `gaps.newComments` explains. */
   comments: number[] | null;
+  /** Those of `comments` that are no review comment: the drive's own replies and the follow-ups that say nothing new. */
+  replies: number[];
   unresolved: number | null;
   buildFailed: boolean | null;
   conflict: boolean | null;
@@ -131,13 +141,42 @@ export function isOptionalRoundRecords(
   );
 }
 
+/**
+ * The round records of a stored state or a published ledger at `round`: as
+ * they stand when they read, else none, with every round so far marked lost
+ * and the drop logged.
+ */
+export function readableRoundFields(
+  stored: { roundRecords?: unknown; roundRecordsLost?: unknown },
+  round: number,
+): { roundRecords?: RoundRecord[]; roundRecordsLost?: number } {
+  const { roundRecords, roundRecordsLost } = stored;
+  const reads = isOptionalRoundRecords(roundRecords, round);
+  if (!reads)
+    swallow(
+      new TypeError("the round records are not in a form this version reads"),
+      `the drive goes on without the records of its rounds up to ${round}`,
+    );
+  const lost = !reads
+    ? round
+    : isCount(roundRecordsLost)
+      ? Math.min(roundRecordsLost, round)
+      : 0;
+  return {
+    ...(reads && roundRecords !== undefined ? { roundRecords } : {}),
+    ...(lost === 0 ? {} : { roundRecordsLost: lost }),
+  };
+}
+
+const areIds = (v: unknown): v is number[] =>
+  Array.isArray(v) && v.every((id) => isCount(id) && id > 0);
+
 /** Why a `--stdin-json` `evidence` is not a gate's reading, or `null`. */
 export function observationProblem(value: unknown): string | null {
   if (value === undefined) return null;
   if (!isRecord(value)) return "evidence must be an object";
   const { comments } = value;
-  const read =
-    Array.isArray(comments) && comments.every((id) => isCount(id) && id > 0);
+  const read = areIds(comments);
   const facts = {
     newComments: read ? comments.length : null,
     unresolved: value.unresolved,
@@ -145,6 +184,7 @@ export function observationProblem(value: unknown): string | null {
     conflict: value.conflict,
   };
   return (read || comments === null) &&
+    areIds(value.replies) &&
     isHead(value.head) &&
     nullOr(isCount)(facts.unresolved) &&
     nullOr(isFlag)(facts.buildFailed) &&
@@ -155,21 +195,28 @@ export function observationProblem(value: unknown): string | null {
     : "evidence must give each of its facts or name why it is null";
 }
 
-/** The ids new since `mark`, and the mark the next round counts from. */
+/** The review comments new since `mark`, and the mark the next round counts from. */
 function newSince(
-  comments: readonly number[] | null,
+  { comments, replies, gaps }: RoundObservation,
   mark: number | null,
-  gap: RoundGap | undefined,
 ): Pick<RoundRecord, "newComments" | "seenComment"> & { gap?: RoundGap } {
   if (comments === null)
-    return { newComments: null, seenComment: null, gap: gap ?? "not-read" };
-  const seenComment = Math.max(mark ?? 0, ...comments);
-  return mark === null
-    ? { newComments: null, seenComment, gap: "no-earlier-round" }
-    : {
-        newComments: comments.filter((id) => id > mark).length,
-        seenComment,
-      };
+    return {
+      newComments: null,
+      seenComment: null,
+      gap: gaps.newComments ?? "not-read",
+    };
+  if (mark === null)
+    return {
+      newComments: null,
+      seenComment: comments.length === 0 ? null : Math.max(...comments),
+      gap: "no-earlier-round",
+    };
+  return {
+    newComments: comments.filter((id) => id > mark && !replies.includes(id))
+      .length,
+    seenComment: Math.max(mark, ...comments),
+  };
 }
 
 /** A state's round records once `round`'s gate reported `observed`; nothing to change when it reported none. */
@@ -203,11 +250,7 @@ export function withRoundRecord(
   const mark =
     round === 1 ? 0 : last?.round === round - 1 ? last.seenComment : null;
   const { newComments: _gap, ...gaps } = observed.gaps;
-  const { gap, ...counted } = newSince(
-    observed.comments,
-    mark,
-    observed.gaps.newComments,
-  );
+  const { gap, ...counted } = newSince(observed, mark);
   return [
     ...records,
     {

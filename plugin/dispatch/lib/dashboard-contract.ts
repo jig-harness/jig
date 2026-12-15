@@ -28,6 +28,7 @@ import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
 import type { DispatchCost } from "./capacity-state.ts";
 import type { HubHealth, LineLoad, LocalView } from "./host-contract.ts";
 import type {
+  EvidenceGap,
   HostCapacity,
   LineMergeEvidence,
   LineWork,
@@ -646,6 +647,8 @@ export interface LineHost {
   repositories: string[];
   lastReportAt: string | null;
   health: "green" | "stale";
+  /** What this host's reports leave out of the snapshot, and why: `work` while its lines carry no work evidence. Absent when they leave nothing out. */
+  gaps?: EvidenceGap[];
   /** What its last report said of its slots; absent for a host that does not report it, and for a viewer who may not see the whole fleet. */
   capacity?: HostCapacity;
 }
@@ -662,7 +665,8 @@ export interface LineSnapshot {
   runId: string;
   startedAt: string;
   finishedAt: string;
-  exitStatus: number;
+  /** How the tick ended; from a hub, the first failure among its hosts' ticks. `null` when no host says, and for a hub viewer granted listed repositories. */
+  exitStatus: number | null;
   /** Whether the tick launched what the machine file enables. */
   apply: boolean;
   /** Why `--apply` was asked for and nothing was started; `null` when not withheld. */
@@ -697,7 +701,7 @@ export interface LineSnapshot {
   queue: LineQueued[];
   /** The converged pull requests the board read placed, Ready to merge first in its order; absent from a line written before the board read. */
   ready?: LineReady[];
-  /** The evidence of each piece of work on the line: its rounds, its time and its size (`line-work.ts`); absent from a line written before it was kept. */
+  /** The evidence of each piece of work on the line: its rounds, its time and its size (`line-work.ts`); absent from a line written before it was kept, and from a hub none of whose hosts reports it (`LineHost.gaps` says why). */
   work?: LineWork[];
   /** The host's load as the tick read it, and what it held or would hold; absent from a line written before the load factor. */
   load?: LineLoad;

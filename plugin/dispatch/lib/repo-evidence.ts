@@ -18,13 +18,19 @@ import type { ClaimedItem, WantedItem } from "./types.ts";
 export interface RepoEvidence {
   /** The open pull requests the forge listed, by number. */
   open: ReadonlyMap<number, ListedPr>;
-  /** The changed files of each pull request whose files were read. */
+  /** Why a pull request is not in `open`. */
+  openMissing: string;
+  /** The changed files of each pull request, read at the head and base the forge lists now. */
   files: ReadonlyMap<number, readonly string[]>;
+  /** Why a pull request's files are not in `files`. */
+  filesMissing: ReadonlyMap<number, string>;
   catalog: ChangeAreaCatalog | null;
   /** Why `catalog` is `null`. */
   catalogMissing: string;
   /** This host's pickup holds; `null` when they did not read. */
   holds: readonly PersonPickupHold[] | null;
+  /** Why `holds` is `null`. */
+  holdsMissing: string;
   /** Each item's priority, by its key, as the tracker read of this tick gave it. */
   priorities: ReadonlyMap<string, LinePriority["value"]>;
 }
@@ -53,23 +59,42 @@ function prioritiesOf(
 export function repoEvidence(observed: {
   slug: string;
   open: readonly ListedPr[];
+  /** Why the listing of open pull requests did not read; absent when it did. */
+  openUnread?: string | undefined;
   prFiles?: Pick<FilesObservation, "evidence"> | undefined;
-  overlap?: Pick<OverlapFacts, "catalog" | "notes"> | undefined;
+  overlap?: Pick<OverlapFacts, "catalog" | "catalogMissing"> | undefined;
   pickups: readonly WantedItem[];
   claimed: readonly ClaimedItem[] | null;
+  /** The state root the holds are under; the host's own unless a check names one. */
+  root?: string;
 }): RepoEvidence {
-  const holds = personPickupHolds(observed.slug);
+  const holds = personPickupHolds(observed.slug, observed.root);
+  const reads = observed.prFiles?.evidence ?? [];
   return {
     open: new Map(observed.open.map((pr) => [pr.number, pr])),
+    openMissing:
+      observed.openUnread ??
+      "this tick's listing of open pull requests lacks it",
+    // An aged read holds an earlier comparison's files, which say nothing of the files now.
     files: new Map(
-      (observed.prFiles?.evidence ?? []).flatMap((read) =>
-        read.status === "unread" ? [] : [[read.pr, read.files] as const],
+      reads.flatMap((read) =>
+        read.status === "fresh" || read.status === "cached"
+          ? [[read.pr, read.files] as const]
+          : [],
+      ),
+    ),
+    filesMissing: new Map(
+      reads.flatMap((read) =>
+        "reason" in read ? [[read.pr, read.reason] as const] : [],
       ),
     ),
     catalog: observed.overlap?.catalog ?? null,
     catalogMissing:
-      observed.overlap?.notes[0] ?? "no change-area catalog was read",
+      observed.overlap?.catalogMissing ?? "no change-area catalog was read",
     holds: holds.ok ? holds.value : null,
+    holdsMissing: holds.ok
+      ? ""
+      : `this host's pickup holds did not read: ${holds.failure.reason}`,
     priorities: prioritiesOf([
       ...(observed.claimed ?? []),
       ...observed.pickups,

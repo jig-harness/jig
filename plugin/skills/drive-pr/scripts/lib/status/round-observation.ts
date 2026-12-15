@@ -11,7 +11,12 @@ import type {
 } from "../state/round-records.ts";
 import type { UnresolvedThread } from "./evidence.ts";
 import type { StatusReport } from "./status-report.ts";
-import { openThreadVersions } from "./thread-evidence.ts";
+import {
+  asCommentRecord,
+  isDriveReply,
+  isTransparentComment,
+  openThreadVersions,
+} from "./thread-evidence.ts";
 
 /** A fact the gate settled, or why it did not. */
 type Reading<T> = { value: T } | { gap: RoundGap };
@@ -19,21 +24,48 @@ type Reading<T> = { value: T } | { gap: RoundGap };
 /** The comment id a review comment's URL ends in. */
 const COMMENT_ID = /#discussion_r(\d+)$/;
 
-function commentId(comment: unknown): number | null {
-  const url = (comment as { url?: unknown } | null)?.url;
+function commentId(comment: Record<string, unknown> | null): number | null {
+  const url = comment?.url;
   const id = typeof url === "string" ? COMMENT_ID.exec(url)?.[1] : undefined;
   return id === undefined ? null : Number(id);
 }
 
-/** The ids of every comment on the open threads, or why they are not known: a thread may hold more comments than one read returns. */
-function openCommentIds(
+/** The comments of the open threads: every id, and which of them are no review comment. */
+export interface OpenComments {
+  ids: number[];
+  replies: number[];
+}
+
+/** One comment's id, and whether it is no review comment. A thread's opening comment always is one. */
+function openComment(
+  raw: unknown,
+  index: number,
+): { id: number | null; reply: boolean } {
+  const comment = asCommentRecord(raw);
+  return {
+    id: commentId(comment),
+    reply:
+      index > 0 &&
+      comment !== null &&
+      (isDriveReply(comment) || isTransparentComment(comment)),
+  };
+}
+
+/** The comments on the open threads, or why they are not known: a thread may hold more comments than one read returns. */
+function openComments(
   threads: readonly UnresolvedThread[],
-): number[] | RoundGap {
+): OpenComments | RoundGap {
   if (threads.some((t) => t.commentsTruncated === true)) return "truncated";
-  const ids = threads.flatMap((t) =>
-    Array.isArray(t.comments) ? t.comments.map(commentId) : [null],
-  );
-  return ids.every((id) => id !== null) ? ids : "not-read";
+  const found: OpenComments = { ids: [], replies: [] };
+  for (const t of threads) {
+    if (!Array.isArray(t.comments)) return "not-read";
+    for (const { id, reply } of t.comments.map(openComment)) {
+      if (id === null) return "not-read";
+      found.ids.push(id);
+      if (reply) found.replies.push(id);
+    }
+  }
+  return found;
 }
 
 /** What the report keeps of the open threads' identities. */
@@ -46,7 +78,7 @@ export function openThreadFacts(
   return {
     openThreadKeys: threads.map((t) => String(t.threadId)).sort(),
     openThreadVersions: openThreadVersions(threads),
-    openThreadComments: openCommentIds(threads),
+    openThreadComments: openComments(threads),
   };
 }
 
@@ -72,18 +104,19 @@ const known = <T>(value: T | null): Reading<T> =>
 export function roundObservation(report: StatusReport): RoundObservation {
   const comments = report.openThreadComments;
   const facts = {
-    newComments: Array.isArray(comments)
-      ? { value: comments }
-      : { gap: comments },
+    newComments:
+      typeof comments === "string" ? { gap: comments } : { value: comments },
     unresolved: known(report.threadsOpen),
     buildFailed: buildFailed(report.ci),
     conflict: conflict(report.mergeable),
   } satisfies Record<RoundFact, Reading<unknown>>;
   const observed = <T>(fact: Reading<T>): T | null =>
     "value" in fact ? fact.value : null;
+  const read = observed<OpenComments>(facts.newComments);
   return {
     head: report.apiHead,
-    comments: observed<number[]>(facts.newComments),
+    comments: read?.ids ?? null,
+    replies: read?.replies ?? [],
     unresolved: observed(facts.unresolved),
     buildFailed: observed(facts.buildFailed),
     conflict: observed(facts.conflict),

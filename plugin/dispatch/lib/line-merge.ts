@@ -176,8 +176,12 @@ export function mergeLine(
       // An entry that read nothing and whose part was kept names the tick that part is from.
       const slug = before === undefined ? undefined : retainedSlug(before);
       if (!(unread(now) && slug !== undefined && kept.has(slug))) return [now];
-      // The retained part keeps its own identity and Ready omission count beside this attempt's entry.
-      const { readyOmitted: _attempted, ...attempt } = now;
+      // The retained part keeps its own identity and omission counts beside this attempt's entry.
+      const {
+        readyOmitted: _attemptedReady,
+        workOmitted: _attemptedWork,
+        ...attempt
+      } = now;
       return [
         {
           ...attempt,
@@ -186,6 +190,9 @@ export function mergeLine(
           ...(before?.readyOmitted === undefined
             ? {}
             : { readyOmitted: before.readyOmitted }),
+          ...(before?.workOmitted === undefined
+            ? {}
+            : { workOmitted: before.workOmitted }),
           ...keptTracker(now, before),
           triedAt: now.triedAt ?? fresh.startedAt,
         },

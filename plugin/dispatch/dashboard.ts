@@ -309,19 +309,21 @@ function answered<T>(
   return jsonResponse(JSON.stringify(wire), request, status);
 }
 
+/** The HTTP status of a refused read, by its code; any other failure is a 503. */
+const REFUSAL_STATUS: ReadonlyMap<string, number> = new Map([
+  ["viewer-required", 401],
+  ["viewer-refused", 403],
+  ["viewer-ambiguous", 403],
+  ["receipt-refused", 403],
+  ["repository-refused", 403],
+  ["scoreboard-refused", 403],
+]);
+
 /** A read's answer: 200 with its value, 401/403 on viewer refusal, or 503 with its code and reason, which the server logs with what was thrown. */
 function readAnswer<T>(outcome: Outcome<T>, request: Request): Response {
   if (outcome.ok) return answered(outcome, request, 200);
   const code = outcome.failure.code;
-  const status =
-    code === "viewer-required"
-      ? 401
-      : code === "viewer-refused" ||
-          code === "receipt-refused" ||
-          code === "viewer-ambiguous" ||
-          code === "repository-refused"
-        ? 403
-        : 503;
+  const status = REFUSAL_STATUS.get(code) ?? 503;
   if (status === 503) {
     console.error(
       `jig dispatch dashboard: ${code}: ${outcome.failure.reason}`,

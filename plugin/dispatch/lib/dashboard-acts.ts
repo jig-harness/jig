@@ -9,7 +9,8 @@
  *   plan's digest (`sha256:<hex>`) and a single-use nonce, good for five
  *   minutes, for the tailnet login that asked. A dry run that exits non-zero
  *   answers its output and exit, and no nonce. An answer's plan also names
- *   the question it answers, as this server's line does (`act-question.ts`).
+ *   the question it answers, as this server's line does (`act-question.ts`),
+ *   or says why that line did not read.
  * - `POST /act/send` with `{nonce, digest}` consumes the nonce and, when
  *   the digest is the plan's, runs the same command without `--dry-run`,
  *   once, and answers its exit, its output and how to take it back. An
@@ -66,7 +67,7 @@ import {
 } from "./dashboard-act-send.ts";
 import { actQuestion, sentAnswer } from "./act-question.ts";
 import type { Answer } from "./dashboard-contract.ts";
-import type { ActQuestion } from "./line-evidence-contract.ts";
+import type { ActAsked } from "./line-evidence-contract.ts";
 
 /** The paths the act route answers. */
 export const ACT_PATHS: ReadonlySet<string> = new Set([
@@ -124,7 +125,7 @@ interface Issued {
   digest: string;
   login: string;
   forgeLogin: string | null;
-  question: { question?: ActQuestion };
+  asked: ActAsked;
   issuedMs: number;
 }
 
@@ -296,14 +297,13 @@ class ActRoute {
       if (now - held.issuedMs >= NONCE_MS) this.issued.delete(nonce);
     const nonce = randomBytes(32).toString("base64url");
     const digest = planDigest(stdout);
-    const found = actQuestion(this.options.root, act);
-    const question = found === null ? {} : { question: found };
+    const question = actQuestion(this.options.root, act);
     this.issued.set(nonce, {
       request: act,
       digest,
       login: String(asker.login).toLowerCase(),
       forgeLogin: writesAsLogin(stdout),
-      question,
+      asked: question,
       issuedMs: now,
     });
     return success({
@@ -442,7 +442,7 @@ class ActRoute {
       exit,
       output,
       undo,
-      ...(line.question === undefined ? {} : { question: line.question }),
+      ...askedOf(line),
       ...sentAnswer(ended, ran.value),
     });
   }
@@ -458,6 +458,16 @@ class ActRoute {
     );
     return failure(503, read.failure.code, read.failure.reason);
   }
+}
+
+/** The question a log line names, or why it names none. */
+function askedOf(line: ActLine): ActAsked {
+  return {
+    ...(line.question === undefined ? {} : { question: line.question }),
+    ...(line.questionUnread === undefined
+      ? {}
+      : { questionUnread: line.questionUnread }),
+  };
 }
 
 /** A send's log line: what the nonce's plan asked, or the digest sent when the nonce names none. */
@@ -476,7 +486,7 @@ function sendLine(
     args,
     forgeLogin: held.forgeLogin,
     digest: held.digest,
-    ...held.question,
+    ...held.asked,
   };
 }
 

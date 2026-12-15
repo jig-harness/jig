@@ -94,14 +94,15 @@ export function localDashboardSource(
     },
     health: (params, nowMs) => {
       const line = readLine(root);
+      // The log's figures still stand without the line, so the answer carries
+      // the failure as a gap, and the log its cause.
+      if (!line.ok)
+        console.error(
+          `jig dispatch dashboard: ${line.failure.code}: ${line.failure.reason}`,
+          line.failure.cause ?? "",
+        );
       return attempt("log-unreadable", "the outcome log cannot be read", () =>
-        localHealth(
-          params,
-          nowMs,
-          shownTimeZone(root),
-          root,
-          line.ok ? line.value : null,
-        ),
+        localHealth(params, nowMs, shownTimeZone(root), root, line),
       );
     },
     receipt: () => readLineReceipt(root),

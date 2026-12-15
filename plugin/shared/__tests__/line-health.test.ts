@@ -261,3 +261,52 @@ describe("a window's other figures", () => {
     expect(figures.gaps.map((gap) => gap.field)).toEqual(["days"]);
   });
 });
+
+describe("a run with no recorded duration", () => {
+  it("adds no agent time, and is counted in a gap", () => {
+    const figures = health([
+      ended(5, "rearm", "PR #7", "converged", { took: 2 }),
+      ended(6, "rearm", "PR #8", "converged", { durationMs: null }),
+    ]);
+    expect(figures).toMatchObject({
+      agentMs: 2 * HOUR,
+      partial: true,
+      gaps: [
+        {
+          field: "agentMs",
+          reason: "runs with no recorded duration, left out: 1",
+        },
+      ],
+    });
+  });
+
+  it("dates no merge, and the merge it alone names is counted in a gap", () => {
+    const followup = (pr: number) =>
+      ended(30, "followup", `PR #${pr}`, "converged", { durationMs: null });
+    const figures = health([merged(4, 7), followup(7), followup(8)]);
+    expect(figures.outcomes.merged).toBe(1);
+    expect(figures.gaps).toContainEqual({
+      field: "outcomes",
+      reason:
+        "merged pull requests left out, as only a follow-up with no recorded duration names them: 1",
+    });
+  });
+});
+
+describe("a host whose report could not be read", () => {
+  it("leaves the slots unknown for that reason, not for want of a report", () => {
+    const figures = lineHealth({
+      window: "7d",
+      days: DAYS,
+      rows: [],
+      hosts: [],
+      truncated: false,
+      hostsUnread: "the line is not JSON",
+    });
+    expect(figures).toMatchObject({
+      slots: null,
+      partial: true,
+      gaps: [{ field: "slots", reason: "the line is not JSON" }],
+    });
+  });
+});

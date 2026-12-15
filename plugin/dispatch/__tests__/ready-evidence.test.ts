@@ -80,6 +80,7 @@ function facts(fields: Partial<MergeFacts> = {}): MergeFacts {
     catalog: CATALOG,
     catalogMissing: "no catalog",
     holds: [],
+    holdsMissing: "",
     priorityOf: () => ({ value: "high", readAt: NOW }),
     before: () => undefined,
     at: NOW,
@@ -143,7 +144,11 @@ describe("a Ready card's lines and areas", () => {
     const { base: _none, ...baseless } = card(7);
     const unread = mergeEvidence(
       baseless,
-      facts({ holds: null, priorityOf: () => null }),
+      facts({
+        holds: null,
+        holdsMissing: "the holds did not read: the database is locked",
+        priorityOf: () => null,
+      }),
     );
     expect(unread).toMatchObject({
       priority: null,
@@ -154,6 +159,10 @@ describe("a Ready card's lines and areas", () => {
       areas: null,
       recheck: null,
       base: { branch: null, head: null },
+    });
+    expect(unread.gaps).toContainEqual({
+      field: "releases",
+      reason: "the holds did not read: the database is locked",
     });
     expect(gapsOf(unread).sort()).toEqual([
       "areas",
@@ -211,6 +220,8 @@ describe("what to look at again after a merge", () => {
           card(11, { pullDiff: diff({ "a.ts": 1 }, { branch: "release" }) }),
           card(12, { pullDiff: diff({ "a.ts": 1 }), place: "coming" }),
           card(13, { pullDiff: diff(null) }),
+          // Its size did not read, so which branch it merges into is not known.
+          card(14),
         ],
       }),
     );
@@ -219,7 +230,7 @@ describe("what to look at again after a merge", () => {
       { pr: 8, sharedFiles: 1 },
     ]);
     expect(evidence.gaps).toEqual([
-      { field: "recheck", reason: expect.stringContaining("#13") },
+      { field: "recheck", reason: expect.stringContaining("#13, #14") },
     ]);
   });
 });
@@ -239,11 +250,22 @@ describe("how long a card has been ready", () => {
   ) =>
     mergeEvidence(card(7, { place }), facts({ before: () => earlier })).readyAt;
 
+  const EARLIER = "2026-11-02T08:00:00.000Z";
+
   it("keeps the first time at the same head and starts again at another", () => {
     expect(at(undefined)).toBe(NOW);
-    expect(at(before({}))).toBe("2026-11-02T08:00:00.000Z");
+    expect(at(before({}))).toBe(EARLIER);
     expect(at(before({ head: BASE }))).toBe(NOW);
-    expect(at(before({ place: "coming" }))).toBe(NOW);
-    expect(at(before({}), "coming")).toBeNull();
+    expect(at(before({ head: BASE }), "coming")).toBeNull();
+    expect(at(undefined, "coming")).toBeNull();
+  });
+
+  it("keeps it while the card is out of Ready and when it returns", () => {
+    const out = at(before({}), "coming");
+    expect(out).toBe(EARLIER);
+    const coming = (readyAt: string | null) =>
+      before({ place: "coming", evidence: { readyAt } as never });
+    expect(at(coming(out))).toBe(EARLIER);
+    expect(at(coming(null))).toBe(NOW);
   });
 });

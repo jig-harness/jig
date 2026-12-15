@@ -263,6 +263,7 @@ const payloadFields = <const V extends readonly number[]>(
     // The per-round telemetry, unrestricted for the same reason; the reader
     // leaves a malformed one out (`ledger-rounds.ts`).
     roundRecords: s.optional(s.unknown()),
+    roundRecordsLost: s.optional(s.unknown()),
     driver: LEDGER_DRIVER_SHAPE,
     narrative: texts,
     cut: texts,

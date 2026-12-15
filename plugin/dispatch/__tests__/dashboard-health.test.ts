@@ -4,7 +4,7 @@
  * hub's rows and hosts, with the slots withheld from a viewer who may read
  * only some repositories.
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,8 @@ import type { LineHealth } from "../lib/dashboard-contract.ts";
 import { healthQuery } from "../lib/dashboard-health.ts";
 import { hubDashboardSource } from "../lib/dashboard-hub-source.ts";
 import { type LogRow, writeRow } from "../lib/log.ts";
-import { closeStateDb } from "../lib/state.ts";
+import { localDashboardSource } from "../lib/dashboard-source.ts";
+import { closeStateDb, stateDb } from "../lib/state.ts";
 
 const NOW = Date.parse("2026-11-27T12:00:00.000Z");
 const HOUR = 3_600_000;
@@ -121,6 +122,31 @@ describe("GET /health on a host", () => {
     expect(value.gaps.map((gap) => gap.reason)).toEqual([
       "no host has reported",
     ]);
+  });
+
+  it("says that the newest line could not be read, not that no host reported", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dashboard-health-"));
+    cleanups.push(() => rmSync(root, { recursive: true }));
+    for (const entry of ROWS) writeRow(entry, root);
+    stateDb(root).run(
+      "INSERT INTO tick_line (id, run_id, line, receipt) VALUES (1, 'r', 'not JSON', '{}')",
+    );
+    const logged = spyOn(console, "error").mockImplementation(() => undefined);
+    cleanups.push(() => logged.mockRestore());
+    const answer = await localDashboardSource(root).health(
+      new URLSearchParams(),
+      NOW,
+      null,
+    );
+    expect(answer.ok && answer.value).toMatchObject({
+      outcomes: { merged: 1 },
+      slots: null,
+      partial: true,
+    });
+    expect(answer.ok && answer.value.gaps[0]?.reason).toStartWith(
+      "this host's newest line could not be read: ",
+    );
+    expect(logged.mock.calls.join()).toContain("line-unreadable");
   });
 });
 

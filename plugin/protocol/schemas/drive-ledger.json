@@ -833,6 +833,7 @@
             "roundPaths": true,
             "churnAckRound": true,
             "roundRecords": true,
+            "roundRecordsLost": true,
             "driver": {
               "type": "object",
               "properties": {
@@ -1755,6 +1756,7 @@
             "roundPaths": true,
             "churnAckRound": true,
             "roundRecords": true,
+            "roundRecordsLost": true,
             "driver": {
               "type": "object",
               "properties": {
@@ -2609,6 +2611,7 @@
         "roundPaths": true,
         "churnAckRound": true,
         "roundRecords": true,
+        "roundRecordsLost": true,
         "driver": {
           "type": "object",
           "properties": {
@@ -3459,6 +3462,7 @@
         "roundPaths": true,
         "churnAckRound": true,
         "roundRecords": true,
+        "roundRecordsLost": true,
         "driver": {
           "type": "object",
           "properties": {

@@ -3,8 +3,12 @@
  * (`line-evidence-contract.ts`). The evidence is an addition: a record that
  * another release or another machine wrote in a form this one does not read
  * is left out on its own, and the needs, the queue and the sessions beside it
- * still read. Portable: the hub's core imports it for a reported line.
+ * still read. Each one left out is reported (`shared/dropped.ts`), and the
+ * repository's notes say how many pieces of its work did not read, so a
+ * shorter list is not taken for a whole one. Portable: the hub's core imports
+ * it for a reported line.
  */
+import { dropped } from "../../shared/dropped.ts";
 import {
   type Fields,
   hasFields,
@@ -122,7 +126,7 @@ const isQuestionRecord = (value: unknown): boolean =>
       hasFields(sent, {
         actor: isString,
         authenticatedBy: oneOf("forge", "tracker", "tailnet"),
-        at: isString,
+        at: nullOr(isString),
         option: nullOr(isString),
         url: nullOr(isString),
       }),
@@ -138,6 +142,13 @@ const isQuestionRecord = (value: unknown): boolean =>
 
 type Entry = Record<string, unknown>;
 
+/** Report a record that is left out of the line. */
+const leftOut = (what: string, repo: unknown): void =>
+  dropped(
+    `a \`${what}\` record${isString(repo) ? ` of ${repo}` : ""} is not in a form this release reads`,
+    "the rest of the line reads without it",
+  );
+
 const isEntry = (value: unknown): value is Entry =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -149,6 +160,7 @@ function without(
 ): Entry {
   if (entry[field] === undefined || check(entry[field])) return entry;
   const { [field]: _unread, ...rest } = entry;
+  leftOut(field, entry.repo);
   return rest;
 }
 
@@ -172,6 +184,40 @@ const questionsIn = (need: Entry): Entry =>
     without(decision, "questionRecord", isQuestionRecord),
   );
 
+/** `repo` with a note of how many pieces of its work did not read. */
+function noted(repo: Entry, unread: ReadonlyMap<unknown, number>): Entry {
+  const count = unread.get(repo.slug);
+  return count === undefined || !Array.isArray(repo.notes)
+    ? repo
+    : {
+        ...repo,
+        notes: [
+          ...repo.notes,
+          `${count} of its work records did not read: another release wrote them in a form this one does not know`,
+        ],
+      };
+}
+
+/** `line` with the pieces of work this release reads, and each repository's count of those it does not. */
+function withReadableWork({ work, ...line }: Entry): Entry {
+  if (!Array.isArray(work)) {
+    leftOut("work", undefined);
+    return line;
+  }
+  const unread = new Map<unknown, number>();
+  const read = work.filter((piece) => {
+    if (isWork(piece)) return true;
+    const repo = isEntry(piece) ? piece.repo : undefined;
+    leftOut("work", repo);
+    unread.set(repo, (unread.get(repo) ?? 0) + 1);
+    return false;
+  });
+  return {
+    ...within(line, "repos", (repo) => noted(repo, unread)),
+    work: read,
+  };
+}
+
 /** `line` with every evidence record this release cannot read left out, and all else as it is. */
 export function withReadableEvidence(line: Entry): Entry {
   const read = [
@@ -187,7 +233,5 @@ export function withReadableEvidence(line: Entry): Entry {
         ),
       ),
   ].reduce((l, step) => step(l), line);
-  if (read.work === undefined) return read;
-  const { work, ...rest } = read;
-  return Array.isArray(work) ? { ...rest, work: work.filter(isWork) } : rest;
+  return read.work === undefined ? read : withReadableWork(read);
 }

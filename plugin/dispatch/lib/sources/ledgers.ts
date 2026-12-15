@@ -857,10 +857,19 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       ...idleForAdoption(pr, r.adoption, r.login),
     },
     ...waitingOf(classified, park, pr.author?.login),
+    ...answeredOf(park),
     parks: ledgerParks(ledger, observedParkReceipts(park)),
     rounds: driveRounds(ledger),
   };
 }
+
+/** The items of a park that this tick read an answer to. */
+const answeredOf = (
+  park: ParkReading | undefined,
+): Pick<DrivenPr, "answeredParks"> =>
+  park === undefined || "unreadable" in park || park.answeredParks === undefined
+    ? {}
+    : { answeredParks: park.answeredParks };
 
 /** The unanswered decisions a parked ledger carries into its notification, its conflict's re-drive included. */
 function waitingOf(

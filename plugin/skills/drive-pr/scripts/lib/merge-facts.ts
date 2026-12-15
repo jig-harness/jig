@@ -2,14 +2,14 @@
  * The forge's facts the Ready predicate (`merge-ready.ts`) needs, for a set
  * of pull requests of one repository in one GraphQL query: each one's head,
  * draft state, mergeability and merge state, review decision, author
- * association, login and fork flag, its base branch, the size of its diff
- * with its changed files (`pull-diff.ts`), labels, review threads'
+ * association, login and fork flag, its base branch, labels, review threads'
  * resolution, the head's check contexts
  * (with whether each is required and which app posted it), the review
  * requests and the reviewers' latest reviews; and the repository's merge
  * methods. The dispatcher's board read, the merge-ready announcement and
  * `jig ask` read through it, so all three place a pull request on the same
- * facts.
+ * facts. The board alone also asks for the size of each diff and its changed
+ * files (`pull-diff.ts`).
  *
  * Each connection that continues is followed by cursor across bounded
  * pages under the same deadline: the head's check contexts on the head
@@ -115,14 +115,13 @@ function connectionFields(
 }
 
 /** One pull request's part of the query, aliased by its number. */
-function pullFields(n: number, delegated: boolean): string {
+function pullFields(n: number, delegated: boolean, diff: boolean): string {
   return `pr${n}: pullRequest(number: ${n}) {
       number headRefOid baseRefOid isDraft mergeable mergeStateStatus reviewDecision authorAssociation isMergeQueueEnabled
-      author { __typename login } isCrossRepository
-      ${DIFF_FIELDS}
+      author { __typename login } isCrossRepository${diff ? `\n      ${DIFF_FIELDS}` : ""}
       ${
         delegated
-          ? `id state headRefName body
+          ? `id state baseRefName headRefName changedFiles body
         closingIssuesReferences(first: 50) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }`
           : ""
       }
@@ -154,13 +153,14 @@ function checkPageQuery(number: number): string {
 export function factsQuery(
   numbers: readonly number[],
   delegated = false,
+  diff = false,
 ): string {
   return `query ${BOARD_QUERY_NAME}($owner: String!, $name: String!) {
   rateLimit { cost remaining limit }
   repository(owner: $owner, name: $name) {
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
     defaultBranchRef { name target { ... on Commit { oid file(path: "${OVERLAY_RELPATH}") { object { ... on Blob { text isTruncated } } } } } }
-    ${numbers.map((n) => pullFields(n, delegated)).join("\n    ")}
+    ${numbers.map((n) => pullFields(n, delegated, diff)).join("\n    ")}
   }
 }`;
 }
@@ -807,13 +807,14 @@ async function readFactsPage(
   numbers: readonly number[],
   deadline: number,
   delegated: boolean,
+  diff: boolean,
 ): Promise<Outcome<FactsPage, "unreadable">> {
   const leftSec = secondsLeft(deadline);
   if (leftSec <= 0)
     return failed("unreadable", "the merge facts deadline expired");
   const answer = await queryGraphql(
     slug,
-    factsQuery(numbers, delegated),
+    factsQuery(numbers, delegated, diff),
     leftSec,
   );
   if (!answer.ok) return answer;
@@ -835,12 +836,15 @@ async function readFactsPage(
  * one shared `timeoutSec` deadline, or why a query did not read (ADR-0012). With `slug`
  * `null` the repository is the one the forge client's own view of the
  * working directory names (its `{owner}` and `{repo}` placeholders).
+ * `delegated` adds what binds a direct merge to its pull request, and `diff`
+ * the size and files of its diff.
  */
 export async function readMergeFacts(
   slug: string | null,
   numbers: readonly number[],
   timeoutSec: number,
   delegated = false,
+  diff = false,
 ): Promise<Outcome<FactsRead, "unreadable">> {
   if (numbers.some((n) => !Number.isSafeInteger(n) || n <= 0))
     throw new Defect("a pull request number is not a whole number");
@@ -854,7 +858,7 @@ export async function readMergeFacts(
   const partialPulls = new Map<number, unknown>();
   for (let i = 0; i < numbers.length; i += FACTS_PAGE) {
     const chunk = numbers.slice(i, i + FACTS_PAGE);
-    const next = await readFactsPage(slug, chunk, deadline, delegated);
+    const next = await readFactsPage(slug, chunk, deadline, delegated, diff);
     if (!next.ok) return next;
     const part = next.value.facts;
     addPart(read, part);

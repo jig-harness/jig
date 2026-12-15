@@ -24,6 +24,8 @@ export interface MergeFacts {
   catalog: ChangeAreaCatalog | null;
   catalogMissing: string;
   holds: readonly PersonPickupHold[] | null;
+  /** Why `holds` is `null`. */
+  holdsMissing: string;
   priorityOf: (pr: number) => LinePriority | null;
   /** The card the line before held for a pull request. */
   before: (pr: number) => LineReady | undefined;
@@ -53,7 +55,7 @@ function releasesOf(
     .map(({ item, title, url }) => ({ item, title, url }));
 }
 
-/** The other Ready cards into the same branch that change some of `card`'s files, the most shared first; those whose files did not all read are named apart. */
+/** The other Ready cards into the same branch that change some of `card`'s files, the most shared first; those whose branch or files did not all read are named apart. */
 function recheckOf(
   card: BoardCard,
   cards: readonly BoardCard[],
@@ -63,7 +65,9 @@ function recheckOf(
     (other) =>
       other.number !== card.number &&
       other.place === "ready" &&
-      other.pullDiff?.branch === card.pullDiff?.branch,
+      // One whose size did not read may well merge into the same branch.
+      (other.pullDiff === undefined ||
+        other.pullDiff.branch === card.pullDiff?.branch),
   );
   return {
     recheck: beside
@@ -81,13 +85,15 @@ function recheckOf(
   };
 }
 
-/** When the card was first placed in Ready to merge at this head. */
+/** When the card was first placed in Ready to merge at this head, as the line before knows it: a card that left Ready since keeps the time on its own card. */
 function readyAt(card: BoardCard, facts: MergeFacts): string | null {
-  if (card.place !== "ready") return null;
   const before = facts.before(card.number);
-  return before?.place === "ready" && before.head === card.head
-    ? (before.evidence?.readyAt ?? before.since)
-    : facts.at;
+  const ready = card.place === "ready" ? facts.at : null;
+  if (before?.head !== card.head) return ready;
+  return (
+    before.evidence?.readyAt ??
+    (before.place === "ready" ? before.since : ready)
+  );
 }
 
 /** What each file-bound fact needs: the whole file list, and the catalog for the ones that name areas. */
@@ -163,7 +169,7 @@ export function mergeEvidence(
     releases: take(
       "releases",
       facts.holds === null
-        ? { missing: "this host's pickup holds did not read" }
+        ? { missing: facts.holdsMissing }
         : { value: releasesOf(card.number, facts.holds) },
     ),
     highRiskLines: take("highRiskLines", files.highRiskLines),

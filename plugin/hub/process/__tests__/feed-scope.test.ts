@@ -7,31 +7,24 @@
  * rule for every field, a new one included.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type {
   LineNeed,
   LineReady,
   LineSession,
   LineWork,
 } from "../../../dispatch/lib/dashboard-contract.ts";
-import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import {
   FOLD_VERSION,
   type FeedRecordEnvelope,
+  foldHubSnapshot,
   type HostRepoProjection,
 } from "../../core/feed-fold.ts";
-import { feedRoute } from "../../core/feed-routes.ts";
-import { evaluateHealth } from "../../core/health.ts";
-import { writeReport } from "../../core/host-operations.ts";
-import { metricWindows } from "../../core/metric-windows.ts";
-import { hostPartition } from "../../core/partitions.ts";
-import { runUnit } from "../../core/unit.ts";
-import { createStorage } from "../../storage/storage.ts";
-import { DATABASE_FILE } from "../backup.ts";
-import { openHubSqlite, type HubSqlite } from "../sqlite.ts";
-import { enrollHost, HOST_VERSION } from "./feed-fixture.ts";
+import {
+  type FeedHub,
+  type FeedReport,
+  feedHub,
+  HOST_VERSION,
+} from "./feed-fixture.ts";
 
 const NOW = 1_800_000_000_000;
 const AT = "2026-12-09T10:00:00.000Z";
@@ -331,7 +324,7 @@ const outcome = (repo: string, key: string, target: string) => ({
 });
 
 /** The records one repository of the host reports. */
-function records(repo: string, from: number) {
+function records(repo: string, from: number): FeedReport[] {
   const bodies: Array<[string, string, object]> = [
     ["line", "latest", line(repo)],
     ["outcome", "ended priv-record", outcome(repo, "ended priv-1", "PR #7")],
@@ -379,84 +372,27 @@ function records(repo: string, from: number) {
   }));
 }
 
-const opened: HubSqlite[] = [];
-const dirs: string[] = [];
+const open: FeedHub[] = [];
 afterEach(() => {
-  for (const db of opened.splice(0)) db.close();
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true });
+  for (const each of open.splice(0)) each.close();
 });
 
 /** A hub with two hosts, and one call of its feed as a viewer. */
-async function hub() {
-  const dir = mkdtempSync(join(tmpdir(), "jig-feed-scope-"));
-  dirs.push(dir);
-  const sqlite = openHubSqlite(join(dir, DATABASE_FILE));
-  if (!sqlite.ok) throw new Error(sqlite.failure.reason);
-  opened.push(sqlite.value);
-  const storage = createStorage(sqlite.value.db, sqlite.value);
-  const ports = { ...fakePorts(), storage, clock: { now: () => NOW } };
-  const report = (host: string, repos: readonly string[]) =>
-    runUnit(ports, { name: "seed", timeoutMs: 5_000 }, (ctx) =>
-      storage.run(ctx, hostPartition(host), writeReport, {
-        incarnation: "inc-1",
-        now: NOW,
-        records: repos.flatMap((repo, i) => records(repo, 1 + i * 100)),
-      }),
-    );
+async function hub(
+  mine: (repo: string, from: number) => FeedReport[] = records,
+) {
   const alpha = ["acme/alpha", "acme/secret"];
-  await enrollHost(storage, HOST, "alpha-host", alpha, NOW);
-  await enrollHost(storage, OTHER_HOST, "priv-host", ["acme/secret"], NOW);
-  expect((await report(HOST, alpha)).ok).toBe(true);
-  expect((await report(OTHER_HOST, ["acme/secret"])).ok).toBe(true);
-  const handler = feedRoute({
-    ports,
-    grants: [
-      { viewer: "owner@example.com", repositories: "all" },
-      { viewer: "guest@example.com", repositories: ["acme/alpha"] },
-    ],
-    version: "0.1.0",
-    health: () =>
-      evaluateHealth({
-        now: NOW,
-        since: NOW - 60_000,
-        jobs: [],
-        hosts: [HOST, OTHER_HOST].map((host) => ({
-          host,
-          lastReportAt: NOW,
-          cadenceMs: 120_000,
-          graceMs: 60_000,
-        })),
-        sources: [{ source: "github", lastAt: NOW }],
-        sinks: [],
-        windows: metricWindows(() => NOW),
-        budgets: [],
-        spend: [],
-        walks: [],
-      }),
-  });
-  return async (viewer: string, op: string, params: object = {}) => {
-    const answer = await runUnit(
-      ports,
-      { name: "feed", timeoutMs: 5_000 },
-      (ctx) =>
-        handler(ctx, {
-          method: "POST",
-          path: "/feed",
-          query: {},
-          credential: null,
-          signatureHeaders: {},
-          viewer: `${viewer}@example.com`,
-          body: new TextEncoder().encode(JSON.stringify({ op, params })),
-          receivedAt: NOW,
-        }),
-    );
-    if (!answer.ok) throw new Error(answer.failure.reason);
-    return {
-      status: answer.value.status,
-      text: answer.value.body,
-      value: (JSON.parse(answer.value.body) as { value: unknown }).value,
-    };
-  };
+  const made = await feedHub(NOW, [
+    { host: HOST, name: "alpha-host", repositories: alpha },
+    { host: OTHER_HOST, name: "priv-host", repositories: ["acme/secret"] },
+  ]);
+  open.push(made);
+  await made.report(
+    HOST,
+    alpha.flatMap((repo, i) => mine(repo, 1 + i * 100)),
+  );
+  await made.report(OTHER_HOST, records("acme/secret", 1));
+  return made.feed;
 }
 
 /** A cursor before any report, so `changes` answers every record. */
@@ -547,7 +483,8 @@ describe("a viewer granted a list of repositories", () => {
       gaps: [{ field: "areas" }],
     });
     expect(scoped?.settled.map((e) => [e.targets, e.question])).toEqual([
-      [["PR #7"], "Keep the old name?"],
+      // The steward's or the tick's words may stand in an entry's question.
+      [["PR #7"], "not shown to this viewer"],
       [["#3"], "not shown to this viewer"],
     ]);
     expect(scoped?.capacity).toBeUndefined();
@@ -587,5 +524,418 @@ describe("a viewer granted a list of repositories", () => {
     expect((owner.value as { health: object }).health).not.toHaveProperty(
       "withheld",
     );
+  });
+});
+
+/** The records of `acme/alpha` alone: the given ones, from the first revision. */
+const only =
+  (...bodies: Array<[kind: string, key: string, body: object]>) =>
+  (repo: string): FeedReport[] =>
+    repo !== "acme/alpha"
+      ? []
+      : bodies.map(([kind, key, body], i) => ({
+          repository: repo,
+          kind,
+          key,
+          generation: 0,
+          revision: i + 1,
+          body,
+        }));
+
+/** `acme/alpha`'s line with `over`, as the guest's snapshot holds it. */
+async function guestLine(over: object) {
+  const feed = await hub(
+    only(["line", "latest", { ...line("acme/alpha"), ...over }]),
+  );
+  const { value } = await feed("guest", "snapshot");
+  const read = (value as { projections: HostRepoProjection[] }).projections[0];
+  if (read?.line == null) throw new Error("the line is missing");
+  return read.line;
+}
+
+const LOG = { fromMs: 0, toMs: NOW + 60_000 };
+
+/** The log's rows and figures as the guest reads them. */
+async function guestLog(bodies: readonly object[], params: object = LOG) {
+  const feed = await hub(
+    only(
+      ...bodies.map((body, i): [string, string, object] => [
+        "outcome",
+        `row ${i}`,
+        body,
+      ]),
+    ),
+  );
+  return (await feed("guest", "log.rows", params)).value as {
+    rows: Array<Record<string, unknown>>;
+    total: number;
+    truncated: boolean;
+  };
+}
+
+const happened = (event: string, over: object = {}) => ({
+  kind: "event",
+  key: `event ${event} priv-key`,
+  at: AT,
+  repo: "acme/alpha",
+  stage: "rearm",
+  target: "PR #7",
+  event,
+  account: null,
+  class: null,
+  reason: "priv-reason",
+  ...over,
+});
+
+describe("a row about something else than the repository's work", () => {
+  const FOREIGN_TARGETS = [
+    "ticks of acme/secret",
+    "ticks of /home/priv-user/tree",
+    "acme/secret",
+    "acme/secret#9",
+    "account priv-account (weekly)",
+    "delegated merge of acme/secret PR #9",
+    "the steward",
+  ];
+
+  test.each(FOREIGN_TARGETS)(
+    "is left out of the log for %p",
+    async (target) => {
+      const log = await guestLog([
+        happened("need-opened", { target }),
+        outcome("acme/alpha", "ended 1", target),
+      ]);
+      expect(log).toMatchObject({ rows: [], total: 0 });
+    },
+  );
+
+  test.each(FOREIGN_TARGETS)(
+    "is left out of the line for %p",
+    async (target) => {
+      const about = { target, item: target, pr: null, url: null, links };
+      const read = await guestLine({
+        needs: [{ ...need, cause: "needs-person", ...about }],
+        sessions: [{ ...session, ...about }],
+        queue: [{ ...line("acme/alpha").queue[0], ...about }],
+        carried: [{ ...about, repo: "acme/alpha", drive: "driving", why: "" }],
+        settled: [{ ...line("acme/alpha").settled[0], targets: [target] }],
+        answeredHolds: [{ repo: "acme/alpha", target, why: "" }],
+        work: [{ ...work, pr: null, item: target }],
+      });
+      expect(read).toMatchObject({
+        needs: [],
+        sessions: [],
+        queue: [],
+        carried: [],
+        settled: [],
+        answeredHolds: [],
+        work: [],
+      });
+    },
+  );
+
+  test.each([
+    "repository-failing",
+    "ticks-failing",
+    "host-failing",
+    "action-failing",
+    "shared-account-quota",
+    "an event of a later release",
+  ])("is left out of the log for the event %p", async (event) => {
+    expect((await guestLog([happened(event)])).rows).toEqual([]);
+  });
+
+  test.each(["shared-account-quota", "a cause of a later release"])(
+    "is left out of the needs for the cause %p",
+    async (cause) => {
+      expect((await guestLine({ needs: [{ ...need, cause }] })).needs).toEqual(
+        [],
+      );
+    },
+  );
+});
+
+describe("a row that stays", () => {
+  test("keeps its link only where it names a granted repository or a tracker's item", async () => {
+    const urlOf = async (url: string) =>
+      (await guestLine({ needs: [{ ...need, url }] })).needs[0]?.url;
+    for (const url of [PULL, "https://linear.app/acme/issue/ENG-4/fix"])
+      expect(await urlOf(url)).toBe(url);
+    for (const url of [
+      "https://github.com/acme/secret",
+      "https://github.com/acme/secret/releases/tag/v1",
+      "https://github.com/acme/secret/milestone/3",
+      "https://github.com/acme/alpha/../secret/pull/9",
+      "https://example.com/priv",
+    ])
+      expect(await urlOf(url)).toBeNull();
+  });
+
+  test("shows no link to another repository in any part of a question or its answer", async () => {
+    const foreign = `${FOREIGN}#issuecomment-1`;
+    const [shown] = need.decisions;
+    const read = await guestLine({
+      needs: [
+        {
+          ...need,
+          decisions: [
+            {
+              ...shown,
+              answers: [
+                { author: "mia", at: AT, url: foreign },
+                { author: "mia", at: AT, url: `${PULL}#issuecomment-1` },
+              ],
+              acted: { ...shown?.acted, answer: `${foreign} ${AT}` },
+              questionRecord: {
+                ...shown?.questionRecord,
+                sent: { ...shown?.questionRecord?.sent, url: foreign },
+              },
+            },
+          ],
+        },
+      ],
+      settled: [
+        {
+          ...line("acme/alpha").settled[0],
+          answer: foreign,
+          occurrence: `${foreign} ${AT}`,
+        },
+      ],
+    });
+    expect(JSON.stringify(read)).not.toContain("acme/secret");
+    expect(read.needs[0]?.decisions[0]).toMatchObject({
+      answers: [{ url: `${PULL}#issuecomment-1` }],
+      acted: { answer: null, author: "mia" },
+      questionRecord: { sent: { url: null, actor: "mia" } },
+    });
+    expect(read.settled[0]).toMatchObject({ answer: null, occurrence: null });
+  });
+
+  test("keeps a settled entry's questions beside the targets they belong to", async () => {
+    const asked = (id: string) => ({
+      id,
+      version: null,
+      receiver: null,
+      evidence: [],
+      sent: null,
+      receipt: null,
+    });
+    const settledBy = async (targets: string[], ids: string[]) => {
+      const entry = {
+        ...line("acme/alpha").settled[0],
+        targets,
+        title: "priv-title",
+        questions: ids.map(asked),
+      };
+      const [read] = (await guestLine({ settled: [entry] })).settled;
+      return { ...read, questions: read?.questions?.map((q) => q.id) };
+    };
+    expect(
+      await settledBy(["acme/secret#9", "PR #7", "#3"], ["q-9", "q-7", "q-3"]),
+    ).toMatchObject({
+      targets: ["PR #7", "#3"],
+      questions: ["q-7", "q-3"],
+      title: null,
+    });
+    // Which of two questions belongs to which of three targets is not known.
+    expect(
+      (await settledBy(["acme/secret#9", "PR #7", "#3"], ["q-9", "q-7"]))
+        .questions,
+    ).toBeUndefined();
+    expect((await settledBy(["PR #7", "#3"], ["q-7"])).questions).toEqual([
+      "q-7",
+    ]);
+  });
+
+  test.each([
+    ["Decide (scope): copy /home/priv-user/x from acme/secret#9?", "Decide"],
+    ["merge the pull request", "Merge"],
+    ["copy priv-x", "not shown to this viewer"],
+  ])("gives the act of the handoff %p alone", async (act, word) => {
+    const next = { person: "repository maintainer", act };
+    const { rows } = await guestLog([
+      { ...outcome("acme/alpha", "ended 1", "PR #7"), next },
+    ]);
+    expect(rows[0]?.next).toEqual({
+      person: "repository maintainer",
+      act: word,
+    });
+  });
+
+  test("shows a decision's words only when a framer that posts them framed it", async () => {
+    const [, framed] = need.decisions;
+    const shown = async (framedBy: string) => {
+      const held = {
+        ...need,
+        cause: "needs-person",
+        question: "steward: priv-question?",
+        decisions: [{ ...framed, answer: { ...framed?.answer, framedBy } }],
+      };
+      const feed = await hub(
+        only(["line", "latest", { ...line("acme/alpha"), needs: [held] }]),
+      );
+      const { value } = await feed("guest", "changes", { since: START });
+      const { body } = (value as { records: FeedRecordEnvelope[] })
+        .records[0] as { body: { needs: LineNeed[] } };
+      // The need's own question may be the steward's, whoever framed the decision.
+      expect(body.needs[0]?.question).toBe("not shown to this viewer");
+      return body.needs[0]?.decisions[0]?.question;
+    };
+    expect(await shown("session")).toBe("Start in spite of priv-workspace?");
+    for (const framer of ["dispatcher", "a framer of a later release"])
+      expect(await shown(framer)).toBe("not shown to this viewer");
+  });
+
+  test("has a key of its own, the same on every read, without the stored one", async () => {
+    const parks = ["a", "b"].map((key) =>
+      happened("park-answered", {
+        park: { key, outcome: "answered", release: "priv-release" },
+      }),
+    );
+    const run = {
+      ...outcome("acme/alpha", "ended 1", "PR #7"),
+      record: "20261209T100000Z-0a1b2c3d",
+    };
+    const feed = await hub(
+      only(
+        ["outcome", "priv-1", parks[0] as object],
+        ["outcome", "priv-2", parks[1] as object],
+        ["outcome", "priv-3", run],
+      ),
+    );
+    const { rows } = (await feed("guest", "log.rows", LOG)).value as {
+      rows: Array<{ key: string; park?: object }>;
+    };
+    const keys = rows.map((row) => row.key).sort();
+    expect(new Set(keys).size).toBe(3);
+    expect(keys.join()).not.toContain("priv-");
+    expect(rows.filter((row) => row.park)).toHaveLength(2);
+    const { records: sent } = (await feed("guest", "changes", { since: START }))
+      .value as { records: FeedRecordEnvelope[] };
+    expect(
+      sent
+        .filter((r) => r.kind === "outcome")
+        .map((r) => r.key)
+        .sort(),
+    ).toEqual(keys);
+  });
+});
+
+describe("what a list viewer is told about the hosts", () => {
+  test("is neither a host's release nor how its whole tick ended", async () => {
+    const read = await guestLine({ plugin: HOST_VERSION, exitStatus: 70_071 });
+    expect(read).toMatchObject({ plugin: null, exitStatus: null });
+    const folded = foldHubSnapshot({
+      hosts: [],
+      projections: [projected(read)],
+      health: null,
+      nowMs: NOW,
+    });
+    expect(folded).toMatchObject({ plugin: null, exitStatus: null });
+  });
+
+  test("is that the log held more rows than were read, however many of them it may see", async () => {
+    const unseen = ["", "", ""].map((target) =>
+      happened("notices_read", { target }),
+    );
+    const rows = [outcome("acme/alpha", "ended 1", "PR #7"), ...unseen];
+    expect(await guestLog(rows, { ...LOG, limit: 2 })).toMatchObject({
+      truncated: true,
+    });
+    expect(await guestLog(rows, { ...LOG, limit: 4 })).toMatchObject({
+      total: 1,
+      truncated: false,
+    });
+  });
+});
+
+describe("thread.get", () => {
+  const ABOUT = { item: "acme/secret#9", pr: null, createdAt: AT };
+  const seeded = () =>
+    hub(
+      only(
+        ["pickup-progress", '["p-1","x"]', { id: "p-1", ...ABOUT }],
+        ["launch", "l-1", { id: "l-1", action: "pickup", ...ABOUT }],
+        ["outcome", "ended 1", outcome("acme/alpha", "1", "acme/secret#9")],
+        ["pickup-progress", '["p-2","x"]', { id: "p-2", item: "#3" }],
+        ["outcome", "e", happened("ticks-failing", { target: "#3" })],
+      ),
+    );
+
+  test("refuses an item the grant does not cover, which the fleet's viewer reads", async () => {
+    const feed = await seeded();
+    const about = { repo: "acme/alpha", item: "acme/secret#9" };
+    const guest = await feed("guest", "thread.get", about);
+    expect(guest.status).toBe(403);
+    expect(guest.text).toContain("repository-refused");
+    const owner = await feed("owner", "thread.get", about);
+    expect((owner.value as { entries: object[] }).entries).toHaveLength(3);
+  });
+
+  test("holds no entry that the other reads withhold", async () => {
+    const feed = await seeded();
+    const { value } = await feed("guest", "thread.get", {
+      repo: "acme/alpha",
+      item: "#3",
+    });
+    expect(
+      (value as { entries: Array<{ kind: string }> }).entries,
+    ).toMatchObject([{ kind: "pickup" }]);
+  });
+});
+
+/** A projection of `acme/alpha` by `host` that holds `held`. */
+function projected(
+  held: NonNullable<HostRepoProjection["line"]>,
+  host = HOST,
+): HostRepoProjection {
+  return {
+    host,
+    incarnation: "inc-1",
+    repository: "acme/alpha",
+    foldVersion: FOLD_VERSION,
+    revision: 1,
+    reportedAt: NOW,
+    line: held,
+    ledgers: [],
+    pickups: [],
+    launches: [],
+  };
+}
+
+describe("the work of several hosts", () => {
+  const hosts = [HOST, OTHER_HOST].map((host, i) => ({
+    host,
+    name: `host-${i}`,
+    incarnation: "inc-1",
+    version: null,
+    repositories: ["acme/alpha"],
+    lastReportAt: NOW,
+    health: "green" as const,
+  }));
+  const folded = async (first: object, second: object) => {
+    const lines = [await guestLine(first), await guestLine(second)];
+    return foldHubSnapshot({
+      hosts,
+      projections: lines.map((held, i) => projected(held, hosts[i]?.host)),
+      health: null,
+      nowMs: NOW,
+    });
+  };
+
+  test("is absent, not empty, when no host reports it, and each host says why", async () => {
+    const silent = await folded({ work: undefined }, { work: undefined });
+    expect(silent).not.toHaveProperty("work");
+    expect(silent?.hosts?.map((h) => h.gaps?.map((g) => g.field))).toEqual([
+      ["work"],
+      ["work"],
+    ]);
+  });
+
+  test("is what the reporting hosts hold, beside the one that reports none", async () => {
+    const mixed = await folded({ work: [] }, { work: undefined });
+    expect(mixed?.work).toEqual([]);
+    expect(mixed?.hosts?.[0]).not.toHaveProperty("gaps");
+    expect(mixed?.hosts?.[1]?.gaps).toMatchObject([{ field: "work" }]);
   });
 });

@@ -135,7 +135,7 @@ export interface ForgeFacts {
   number: number;
   head: string;
   base?: string;
-  /** The size of its diff and its files, which no condition reads; absent when they were not read. */
+  /** The size of its diff and its files, which no condition reads; absent when the caller did not ask for them, or they were not read. */
   diff?: PullDiff;
   draft: boolean;
   /** `MERGEABLE`, `CONFLICTING` or `UNKNOWN`. */

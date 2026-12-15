@@ -3,40 +3,37 @@
  * occurrence of a question, whatever tick or framing shows it, the station
  * that receives its answer, and the answer's two separate stages. An answer
  * that was sent is never read as carried out: only the station's own word on
- * it (`station_answers`, or a park's receipt) is a receipt.
+ * it (`station_answers`, or a park's receipt) is a receipt. How a question
+ * that left the line ended is `question-end.ts`.
  *
  * The identity is a digest of the repository, the target, the decision's kind
  * and key, and when this occurrence began: the park's own time, which the
  * drive ledger records and every host reads alike, else when the need began.
  * The framing's digest is no part of it: it is the record's `version`. A
- * question the line before already held keeps its identity.
+ * question the line before already held keeps its identity, also where the
+ * need is a group of releases whose target moved on (`need-identity.ts`).
  */
 import { createHash } from "node:crypto";
-import type {
-  LineDecision,
-  LineNeed,
-  LineSettled,
-} from "./dashboard-contract.ts";
+import type { LineDecision, LineNeed } from "./dashboard-contract.ts";
 import type {
   AnswerReceipt,
-  AnswerSent,
   QuestionRecord,
 } from "./line-evidence-contract.ts";
+import { continues, sameTarget } from "./need-identity.ts";
+import {
+  answeredOn,
+  sentAs,
+  type Stages,
+  stationReceipt,
+} from "./question-end.ts";
 
-const RECEIPTS = { done: "acted", held: "held", refused: "refused" } as const;
-
-/** The system whose comment an answer to this need is. */
-const answeredOn = (decision: LineDecision): "forge" | "tracker" =>
-  decision.answer?.on === "tracker" ? "tracker" : "forge";
-
-function identity(need: LineNeed, decision: LineDecision): string {
-  const occurrence = [
-    need.repo,
-    need.target,
-    decision.kind,
-    decision.key,
-    decision.parkedAt ?? need.since,
-  ];
+/** The identity of the question `kind` and `key` ask about `target`, in the occurrence that began at `began`. */
+export function questionId(
+  { repo, target }: Pick<LineNeed, "repo" | "target">,
+  { kind, key }: Pick<LineDecision, "kind" | "key">,
+  began: string,
+): string {
+  const occurrence = [repo, target, kind, key, began];
   const digest = createHash("sha256").update(JSON.stringify(occurrence));
   return `question-${digest.digest("hex").slice(0, 24)}`;
 }
@@ -50,9 +47,7 @@ function receiverOf(need: LineNeed, decision: LineDecision): string | null {
 }
 
 /** The answer a station counted, and its word on it. */
-function countedAnswer(
-  decision: LineDecision,
-): Pick<QuestionRecord, "sent" | "receipt"> | null {
+function countedAnswer(decision: LineDecision): Stages | null {
   const { acted } = decision;
   if (acted === undefined) return null;
   // A counted answer is named by its comment's link and the time it counts from.
@@ -66,28 +61,16 @@ function countedAnswer(
       option: acted.option,
       url,
     },
-    receipt:
-      acted.outcome === null
-        ? null
-        : { outcome: RECEIPTS[acted.outcome], at: null, detail: acted.detail },
+    receipt: stationReceipt(acted.outcome, acted.detail),
   };
 }
 
 /** The newest answer a person posted that no station has counted. */
-function postedAnswer(
-  decision: LineDecision,
-): Pick<QuestionRecord, "sent" | "receipt"> {
+function postedAnswer(decision: LineDecision): Stages {
   const newest = [...(decision.answers ?? [])].sort((a, b) =>
     b.at.localeCompare(a.at),
   )[0];
   if (newest === undefined) return { sent: null, receipt: null };
-  const sent: AnswerSent = {
-    actor: newest.author,
-    authenticatedBy: answeredOn(decision),
-    at: newest.at,
-    option: newest.choice?.option ?? null,
-    url: newest.url,
-  };
   const receipt: AnswerReceipt | null =
     newest.stale === undefined
       ? null
@@ -96,7 +79,7 @@ function postedAnswer(
           at: null,
           detail: "the question was framed again after this answer",
         };
-  return { sent, receipt };
+  return { sent: sentAs(newest, answeredOn(decision)), receipt };
 }
 
 /** One decision's record; `known` is the identity the line before gave it. */
@@ -106,7 +89,7 @@ function recordOf(
   known: string | undefined,
 ): QuestionRecord {
   return {
-    id: known ?? identity(need, decision),
+    id: known ?? questionId(need, decision, decision.parkedAt ?? need.since),
     version: decision.digest ?? null,
     receiver: receiverOf(need, decision),
     evidence:
@@ -123,105 +106,55 @@ function recordOf(
   };
 }
 
-/** The identity an earlier line gave the same occurrence: the same need, key and park time. */
-function knownIdentity(
+/**
+ * The needs of the line before that `need` goes on with, its own target's
+ * first. One whose target another need of this line still has is that need's.
+ */
+function earlierOf(
   need: LineNeed,
-  decision: LineDecision,
+  needs: readonly LineNeed[],
   before: readonly LineNeed[],
-): string | undefined {
-  return before
-    .find(
-      (n) =>
-        n.repo === need.repo &&
-        n.target === need.target &&
-        n.cause === need.cause,
-    )
-    ?.decisions.find(
-      (d) =>
-        d.key === decision.key &&
-        d.kind === decision.kind &&
-        d.parkedAt === decision.parkedAt,
-    )?.questionRecord?.id;
+): LineNeed[] {
+  const own = before.filter((b) => sameTarget(b, need));
+  const moved = before.filter(
+    (b) => continues(b, need) && !needs.some((n) => sameTarget(b, n)),
+  );
+  return [...own, ...moved];
 }
 
-/** `needs` with each decision's durable record. */
+/** The identity the line before gave the same occurrence of the question: the same key and park time, on a need this one goes on with. */
+function knownIdentity(
+  decision: LineDecision,
+  earlier: readonly LineNeed[],
+  given: ReadonlySet<string>,
+): string | undefined {
+  return earlier
+    .flatMap((n) => n.decisions)
+    .flatMap((d) =>
+      d.key === decision.key &&
+      d.kind === decision.kind &&
+      d.parkedAt === decision.parkedAt
+        ? (d.questionRecord?.id ?? [])
+        : [],
+    )
+    .find((id) => !given.has(id));
+}
+
+/** `needs` with each decision's durable record. An identity of the line before goes to one question only: where a group of releases split, the other part asks a question of its own. */
 export function questionRecords(
   needs: readonly LineNeed[],
   before: readonly LineNeed[],
 ): LineNeed[] {
-  return needs.map((need) =>
-    need.decisions.length === 0
-      ? need
-      : {
-          ...need,
-          decisions: need.decisions.map((decision) => ({
-            ...decision,
-            questionRecord: recordOf(
-              need,
-              decision,
-              knownIdentity(need, decision, before),
-            ),
-          })),
-        },
-  );
-}
-
-/** What settled a need, as its questions' records need it. */
-type Settlement = Pick<
-  LineSettled,
-  "by" | "who" | "at" | "option" | "answer" | "how" | "outcome"
->;
-
-/** A question whose answer settled the need: the station's word is what became of it. */
-function answered(
-  record: QuestionRecord,
-  decision: LineDecision,
-  settled: Settlement & { who: string },
-): QuestionRecord {
-  const { outcome, at, how: detail } = settled;
-  return {
-    ...record,
-    sent: {
-      actor: settled.who,
-      authenticatedBy: answeredOn(decision),
-      at:
-        record.sent !== null && record.sent.url === settled.answer
-          ? record.sent.at
-          : settled.at,
-      option: settled.option,
-      url: settled.answer,
-    },
-    receipt:
-      outcome === "left"
-        ? { outcome: "acted", at, detail }
-        : { outcome, at: null, detail },
-  };
-}
-
-/** A question whose need left for another reason: an answer still waiting then answers nothing any more. */
-const overtaken = (
-  record: QuestionRecord,
-  { at, how }: Settlement,
-): QuestionRecord =>
-  record.sent === null || record.receipt !== null
-    ? record
-    : { ...record, receipt: { outcome: "expired", at, detail: how } };
-
-/** The records of the questions `need` asked once it was settled: the answer that settled it was acted on, held or refused, and one still waiting when the need left for another reason has expired. */
-export function settledQuestions(
-  need: LineNeed,
-  settled: Settlement,
-): Pick<LineSettled, "questions"> {
-  const { who } = settled;
-  const person = settled.by === "person" && who !== null;
-  const questions = need.decisions.flatMap((decision): QuestionRecord[] => {
-    const record = decision.questionRecord;
-    if (record === undefined) return [];
-    return [
-      person
-        ? answered(record, decision, { ...settled, who })
-        : overtaken(record, settled),
-    ];
+  const given = new Set<string>();
+  return needs.map((need) => {
+    if (need.decisions.length === 0) return need;
+    const earlier = earlierOf(need, needs, before);
+    const decisions = need.decisions.map((decision) => {
+      const known = knownIdentity(decision, earlier, given);
+      const questionRecord = recordOf(need, decision, known);
+      given.add(questionRecord.id);
+      return { ...decision, questionRecord };
+    });
+    return { ...need, decisions };
   });
-  return questions.length === 0 ? {} : { questions };
 }
