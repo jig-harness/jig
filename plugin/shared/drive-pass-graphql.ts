@@ -13,7 +13,7 @@ const UNREADABLE_QUERY_REFUSAL =
   "drive pass guard: refusing a GraphQL query built by an expansion; pass it as literal, single-quoted text";
 
 const UNINSPECTABLE_REQUEST_REFUSAL =
-  "drive pass guard: refusing a GraphQL request the guard could not read; use a literal query or pass JSON on standard input";
+  "drive pass guard: refusing a GraphQL request the guard could not read; use a literal query or pass up to 1 MiB of JSON on standard input";
 
 export const API_OPTIONS_WITH_VALUE = new Set([
   ...["-f", "-F", "--field", "--raw-field", "--input", "--hostname"],

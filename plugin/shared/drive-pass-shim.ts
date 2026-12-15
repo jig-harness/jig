@@ -31,6 +31,7 @@ import {
   chmodSync,
   mkdtempSync,
   readFileSync,
+  readSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -794,6 +795,18 @@ function envDefinedAliasRefusal(
   return `drive pass guard: refusing a git alias the invocation's own environment defines (alias.${subcommand}); run the literal subcommand instead`;
 }
 
+/** Read one byte past the limit so a valid prefix cannot hide a larger body. */
+function readGraphqlInput(): Buffer | undefined {
+  const bytes = Buffer.allocUnsafe(1024 * 1024 + 1);
+  let used = 0;
+  while (used < bytes.length) {
+    const count = readSync(0, bytes, used, bytes.length - used, null);
+    if (count === 0) return bytes.subarray(0, used);
+    used += count;
+  }
+  return undefined;
+}
+
 function runShimMain(argv: string[]): number {
   const [configPath = "", tool = "", ...args] = argv;
   const config = configPath === "" ? null : readConfig(configPath);
@@ -814,8 +827,8 @@ function runShimMain(argv: string[]): number {
     [tool, ...args],
     { [PASS_GUARD_ENV]: "1" },
     () => {
-      input = readFileSync(0);
-      return input.toString("utf8");
+      input = readGraphqlInput();
+      return input?.toString("utf8") ?? null;
     },
   );
   if (refusal !== null) {

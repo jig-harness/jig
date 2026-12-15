@@ -427,6 +427,7 @@ read from a file, or carries a merge mutation or `resolveReviewThread`.
 For `--input -`, the hook can check a single literal here-document or
 here-string. The `PATH` shim inspects the JSON query on standard input
 and forwards the same request, so scripts can send multiline replies.
+The shim refuses requests larger than 1 MiB to bound memory use.
 A `gh api` write is refused when an expansion builds any part of its endpoint path,
 since the value can name another target; its query string and field values
 may be expanded.

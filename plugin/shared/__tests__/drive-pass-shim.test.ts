@@ -394,7 +394,10 @@ describe.skipIf(
     expect(safeViaStdin.stdout).toContain("ok:gh");
     expect(readFileSync(stdinFile, "utf8")).toBe(safeReply);
 
+    const oversized = join(root, "oversized.json");
+    writeFileSync(oversized, safeReply.padEnd(1024 * 1024 + 1));
     for (const script of [
+      `gh api graphql --input - < '${oversized}'`,
       `gh api graphql --input '${safeRequestFile}'`,
       `gh api graphql -F query=@'${mergeQueryFile}'`,
       "printf invalid | gh api graphql --input -",
