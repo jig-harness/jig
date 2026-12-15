@@ -167,7 +167,8 @@ and view headers alongside partial-coverage notices.
 **Work view.** Work lists every piece of work in flight across the selected
 scope in priority order by default (`Urgent`, `High`, `Medium`, `Low`, `Unset`,
 `Unknown`), with search, repository filter and display sort (priority first,
-most rounds or longest stall). Each row shows issue priority, title,
+most rounds, longest stall, or the **dispatch order** the dispatcher would start
+next, with each held target's reason). Each row shows issue priority, title,
 repository, host, real local, forge and tracker links (rendering plain
 identifiers where a link is unavailable), current state and wait duration, diff
 size (`+additions` / `-deletions`) with multiple change areas (flagging
@@ -192,8 +193,12 @@ In stage 1, an opened item shows one pull request or one item from the line and
 the drive ledger; from stage 2, it joins its item, pull request and follow-up
 end to end with their correspondence thread via `jig ask --thread`.
 
-**Merge view.** Merge lists only pull requests whose scoped readiness snapshot
-proves `Ready to merge` against the exact current head and target base.
+**Merge view.** Merge ranks only pull requests in the `merge-now` lane of
+[`Ready to merge`](dispatch-board.md#ready-exactly), whose scoped readiness
+snapshot proves them ready against the exact current head and target base and
+which carry a pinned merge command. The `approve-first` and `update-next` lanes
+stay visible in a separate, unranked group beneath the candidates, each marked
+with what it still needs (an approval or a branch update).
 Readiness is never inferred from ranking. Candidates follow a **heavier-first
 ranking** so larger or higher-risk changes land first and smaller changes
 absorb any resulting conflicts. The ranking compares, in order:
@@ -205,8 +210,9 @@ absorb any resulting conflicts. The ranking compares, in order:
 4. total changed lines (`+additions` + `-deletions`);
 5. longest time ready;
 
-with repository name and issue number settling ties, and unknown values sorting
-last in each comparison.
+with repository name, then issue number (absent last), then pull request number
+settling ties so the order is total even for pull requests with no item, and
+unknown values sorting last in each comparison.
 
 **Explicit dependency-hold evidence.** Released pickup holds must come from
 explicit dependency evidence rather than `LineReady.unblocks` alone, which
@@ -228,7 +234,11 @@ delegated auto-merge remain gated on item 40 and item 9. Any future GitHub App
 approval flow requires separate authorization, revision binding, refresh,
 confirmation and auditing.
 
-**Inbox view.** Inbox separates human decisions and their receipts from the
+**Inbox view.** Inbox carries every need the board's Needs you holds, including
+needs with no choice to pick (stopped drives, double claims, forge-blocked pull
+requests): these show as **Needs your action** cards with their evidence and
+acts (open, copy command) and no Send. Inbox separates human decisions and
+their receipts from the
 Work queue into **Needs your answer** (open requests) and **Recent outcomes**
 (answered, acted on, held, refused or expired). Every request carries a
 **durable question identifier**, decision class, **option version** (framing
@@ -240,9 +250,11 @@ authenticated actor. Under
 Send posts the comment directly from the person's browser with the person's own
 token (and Copy offers the `jig send` command where Send is unavailable).
 **Sending a choice** (`Answered`, recorded when the forge accepts the comment)
-and **station receipt** (`Acted`, `Held`, `Refused` or `Expired`, recorded when
+and **station receipt** (`Acted`, `Held` or `Refused`, recorded when
 the station reads and processes it) are distinct events displayed separately so
-a person always sees whether the station has acted on their reply.
+a person always sees whether the station has acted on their reply. `Expired` is
+separate from both: an unanswered park that reaches its expiry records an
+expired-park receipt with no answer sent or processed.
 
 **One card for an identical question.** Needs whose decisions are identical
 apart from their own target fold into one [question group](../GLOSSARY.md)
@@ -298,14 +310,17 @@ rows with the unsettled answers. The section adds no forge or tracker call.
 agent.
 
 **Health view.** Health reports line activity, outcomes and host capacity
-across selectable time windows (7 days and 14 days) narrowed by the shared host
+across selectable time windows (yesterday, 7 days and 14 days) narrowed by the shared host
 selector:
 
+- **Yesterday's outcomes.** The yesterday window counts the pull requests that
+  became ready, merged, remained waiting or were lost that day.
 - **Deduplicated merges and pooled cycle time.** Daily merged pull-request
   counts deduplicate by repository and pull request number so overlapping host
   reports never count one merge twice. Median cycle time (pickup to merge)
-  pools every observed duration sample across the selected scope before taking
-  the median rather than averaging per-host medians.
+  first deduplicates samples by repository and pull request number (taking the
+  latest observation when reports disagree), then pools the distinct samples
+  across the selected scope before taking the median rather than averaging per-host medians.
 - **Agent slot occupancy and stalls.** Agent hours measure occupied time across
   agent slots, including simultaneous sessions. Stalled work counts each new
   stall once when work becomes blocked, even when several blockers overlap.
@@ -1324,7 +1339,7 @@ its 1.104 command line, not yet with the dashboard.
   `{owners: ["org-a"]}`. Serve with `--accept-app-caps` forwards it as
   `Tailscale-App-Capabilities` (Tailscale 1.92 or later), and it becomes
   the viewer's scope per repository. Without a grant only the host's owner
-  sees anything. Scope ships with the first front because a front exists
+  sees anything (a viewer with a `fleet` grant is the hub's owner view, below). Scope ships with the first front because a front exists
   to let a person other than the owner read, and the grant carries scope
   with no account in Jig. An owner-only front would leave out the filter
   and its tests, `--accept-app-caps`, doctor's listing of the logins grants
@@ -1334,7 +1349,7 @@ its 1.104 command line, not yet with the dashboard.
   aggregate count and notice by the viewer's scope before it leaves:
   `work.list`, `work.get`, `inbox`, `log.rows`, `host.list`, `receipt.get`,
   Health totals and medians, and the keys `changes` names alike. A viewer
-  other than the owner gets the public facts and repository-scoped aggregates
+  other than the owner, and without a covering `fleet` grant, gets the public facts and repository-scoped aggregates
   of the repositories the scope names, never a fleet or machine fact
   (capacity gauges, an account, a wall, a workspace, a terminal, a path) and
   never a receipt, which are the owner's. A test of each call and of the
