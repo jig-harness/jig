@@ -400,6 +400,50 @@ test.each([
   },
 );
 
+test.each([
+  [`gh api graphql --input - <<'EOF'; echo done\n${safeRequest}\nEOF`, null],
+  [`gh api graphql --input - <<'EOF' && echo done\n${safeRequest}\nEOF`, null],
+  [
+    `gh api graphql --input - <<'EOF'; echo done\n${mergeRequest}\nEOF`,
+    "refusing direct forge merge",
+  ],
+  [
+    `gh api graphql --input - <<EOF; echo done\n{"query":"${SAFE_QUERY}","variables":{"a":"$(git push)"}}\nEOF`,
+    "refusing direct git push",
+  ],
+  [
+    "gh api graphql --input - <<'EOF'; echo done",
+    "refusing a GraphQL request the guard could not read",
+  ],
+  [
+    "echo $(gh api graphql --input - <<'EOF')",
+    "refusing a GraphQL request the guard could not read",
+  ],
+] as const)(
+  "a heredoc read after its command's line is inspected (%s)",
+  (command, expected) => {
+    const refusal = refusalFor(command, pass);
+    if (expected === null) expect(refusal).toBeNull();
+    else expect(refusal).toContain(expected);
+  },
+);
+
+test.each([
+  `exec 0< /tmp/r.json; gh api graphql --input - 3<<< '${safeRequest}'`,
+  `gh api graphql --input - 3<<'EOF'\n${safeRequest}\nEOF`,
+  `gh api graphql --input - <<< '${safeRequest}' 0>&3`,
+])("only descriptor 0 supplies a GraphQL request (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain(
+    "refusing a GraphQL request the guard could not read",
+  );
+});
+
+test("an explicit descriptor 0 supplies a GraphQL request", () => {
+  expect(
+    refusalFor(`gh api graphql --input - 0<<< '${safeRequest}'`, pass),
+  ).toBeNull();
+});
+
 test("a GraphQL request document built by an expansion in a heredoc is refused", () => {
   const command = `gh api graphql --input - <<EOF\n{"query":"${SAFE_QUERY} $OWNER"}\nEOF`;
   expect(refusalFor(command, pass)).toContain(

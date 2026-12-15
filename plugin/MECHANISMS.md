@@ -1118,7 +1118,8 @@ stops a model. A team that runs passes unattended should know which:
   Claude Code and Codex (when its registered hook is trusted), so thread
   resolution goes through `resolve-thread.ts`. For `--input -`, the hook
   checks a single literal here-document or here-string. The `PATH` shim
-  checks the JSON query on standard input and forwards the same request.
+  checks the JSON query on standard input and forwards the same request,
+  refusing one over 1 MiB or still open after 10 seconds.
   Both refuse merge mutations and file-backed queries, since a file could
   change before `gh` reads it. These limits remain and are recorded as accepted risks:
   first, a pass running outside the pre-tool hook (OpenCode, custom pass

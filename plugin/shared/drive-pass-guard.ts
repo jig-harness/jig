@@ -654,8 +654,9 @@ function inspectShell(
 
 /** The hook can inspect a single inline source. Redirections can replace it. */
 function inlineStdinText(input: CommandInput): string | null {
-  const { externalStdin, heredocs, hereStrings } = input;
-  if (externalStdin || heredocs.length + hereStrings.length !== 1) return null;
+  const { externalStdin, otherDescriptor, heredocs, hereStrings } = input;
+  if (externalStdin || otherDescriptor) return null;
+  if (heredocs.length + hereStrings.length !== 1) return null;
   const doc = heredocs[0];
   const text = doc ? doc.body : hereStrings[0];
   if (text === undefined || text.includes(EXPANDED)) return null;
@@ -674,7 +675,21 @@ function refusalForCommand(
     const [program = "", ...args] = current;
     const name = programName(program);
     if (name === "git") return refuseGit(args);
-    const direct = forgeRefusal(name, args, () => inlineStdinText(stdin), true);
+    let unread: HereDocRecord | undefined;
+    const direct = forgeRefusal(
+      name,
+      args,
+      () => {
+        unread = stdin.heredocs.find((doc) => doc.body === undefined);
+        return inlineStdinText(stdin);
+      },
+      true,
+    );
+    // `cmd <<EOF; next` reaches here before the body: check again once read.
+    if (direct !== null && unread !== undefined) {
+      unread.whenRead = () => refusalForCommand(current, depth, stdin);
+      return null;
+    }
     if (direct !== null) return direct;
     if (name === "eval" || SHELL_EXECUTABLES.has(name))
       return inspectShell(name, args, depth, stdin);

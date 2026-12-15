@@ -31,7 +31,6 @@ import {
   chmodSync,
   mkdtempSync,
   readFileSync,
-  readSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -39,6 +38,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readRequestDocument, type StdinReader } from "./drive-pass-graphql.ts";
 import { PASS_GUARD_ENV, refusalForArgv } from "./drive-pass-guard.ts";
 import {
   isSameOrNested,
@@ -795,19 +795,7 @@ function envDefinedAliasRefusal(
   return `drive pass guard: refusing a git alias the invocation's own environment defines (alias.${subcommand}); run the literal subcommand instead`;
 }
 
-/** Read one byte past the limit so a valid prefix cannot hide a larger body. */
-function readGraphqlInput(): Buffer | undefined {
-  const bytes = Buffer.allocUnsafe(1024 * 1024 + 1);
-  let used = 0;
-  while (used < bytes.length) {
-    const count = readSync(0, bytes, used, bytes.length - used, null);
-    if (count === 0) return bytes.subarray(0, used);
-    used += count;
-  }
-  return undefined;
-}
-
-function runShimMain(argv: string[]): number {
+async function runShimMain(argv: string[]): Promise<number> {
   const [configPath = "", tool = "", ...args] = argv;
   const config = configPath === "" ? null : readConfig(configPath);
   if (config === null || tool === "") {
@@ -823,14 +811,17 @@ function runShimMain(argv: string[]): number {
   }
   // Only a GraphQL stdin request consumes input. Replay the inspected bytes.
   let input: Buffer | undefined;
-  const refusal = refusalForArgv(
-    [tool, ...args],
-    { [PASS_GUARD_ENV]: "1" },
-    () => {
-      input = readGraphqlInput();
-      return input?.toString("utf8") ?? null;
-    },
-  );
+  let wantsInput = false;
+  const check = (read: StdinReader) =>
+    refusalForArgv([tool, ...args], { [PASS_GUARD_ENV]: "1" }, read);
+  let refusal = check(() => {
+    wantsInput = true;
+    return null;
+  });
+  if (wantsInput) {
+    input = await readRequestDocument(Bun.stdin.stream());
+    refusal = check(() => input?.toString("utf8") ?? null);
+  }
   if (refusal !== null) {
     if (tool === "git" && isIsolatedScratchGitOp(realBinary, args, config)) {
       return forwardToReal(realBinary, args);
@@ -849,5 +840,6 @@ function runShimMain(argv: string[]): number {
 }
 
 if (import.meta.main) {
-  process.exitCode = runShimMain(process.argv.slice(2));
+  // Exit outright: a cancelled read on a stalled pipe can hold the loop open.
+  process.exit(await runShimMain(process.argv.slice(2)));
 }

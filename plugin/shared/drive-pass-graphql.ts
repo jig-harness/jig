@@ -62,6 +62,41 @@ const GRAPHQL_PLACEHOLDER = /\{(?:owner|repo|branch)\}/;
 
 export type StdinReader = () => string | null;
 
+const REQUEST_LIMIT_BYTES = 1024 * 1024;
+const REQUEST_DEADLINE_MS = 10_000;
+
+/**
+ * The whole request document, or undefined when it is larger than the limit or
+ * its writer has not closed the stream by the deadline.
+ */
+export async function readRequestDocument(
+  stream: ReadableStream<Uint8Array>,
+  deadlineMs = REQUEST_DEADLINE_MS,
+): Promise<Buffer | undefined> {
+  const reader = stream.getReader();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), deadlineMs);
+  });
+  const chunks: Uint8Array[] = [];
+  let used = 0;
+  try {
+    for (;;) {
+      const next = await Promise.race([reader.read(), expired]);
+      if (next === null) break;
+      if (next.done) return Buffer.concat(chunks);
+      used += next.value.byteLength;
+      if (used > REQUEST_LIMIT_BYTES) break;
+      chunks.push(next.value);
+    }
+    // Not awaited: cancelling a stalled pipe need not settle.
+    void reader.cancel();
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The shim replays stdin. A named file could change before gh opens it. */
 function stdinQuery(readStdin?: StdinReader): string | null {
   try {
