@@ -502,19 +502,26 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     remote?: string;
   }
 
-  /** The forge's base facts: the recorded base commit and the branch's live head. */
+  /**
+   * The forge's base facts: the recorded base commit and the branch's live
+   * head. An omitted `tip` is a partial answer that leaves `baseRef` out of
+   * the response; `null` is the forge answering with an explicit null.
+   */
   interface ForgeBase {
     oid: string;
-    tip: string | null;
+    tip?: string | null;
   }
 
   /** The fake forge's base fields for `guardedRun`'s `forgeBase`. */
   function forgeBaseFields(forgeBase: string | ForgeBase | undefined): {
     baseOid?: string;
-    baseTip?: string | null;
+    baseTip?: string | null | undefined;
   } {
     if (forgeBase === undefined) return {};
-    if (typeof forgeBase === "string") return { baseOid: forgeBase };
+    // A bare commit names both facts at it: the realistic response for a
+    // base branch that has not advanced past the pull request's record.
+    if (typeof forgeBase === "string")
+      return { baseOid: forgeBase, baseTip: forgeBase };
     return { baseOid: forgeBase.oid, baseTip: forgeBase.tip };
   }
 
@@ -524,10 +531,10 @@ describe("the exempt entry point inside a guarded drive pass", () => {
    * recorded pass-guard configuration a driver's shim installation writes
    * (the driven pull request and worktree, recorded at install time), with
    * the forge answering the base branch and commit the verification binds
-   * to: a bare commit is the recorded base commit alone, a `ForgeBase`
-   * adds the base branch's live head. `identity` replaces parts of the
-   * recorded identity, and `env` the pass's environment (a value of
-   * `undefined` unsets it).
+   * to: a bare commit is both the recorded base commit and the live head, a
+   * `ForgeBase` names them apart. `identity` replaces parts of the recorded
+   * identity, and `env` the pass's environment (a value of `undefined`
+   * unsets it).
    */
   function guardedRun(
     code: number,
@@ -679,6 +686,17 @@ describe("the exempt entry point inside a guarded drive pass", () => {
   it("refuses a base ref the forge names without a head commit", () => {
     guardedFixture();
     const r = guardedRun(3, {}, { oid: rev("main"), tip: "" });
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain("names no base commit");
+    expect(s.git("status", "--porcelain")).toBe("");
+  });
+
+  it("refuses an answer that omits the base ref rather than trust the recorded commit", () => {
+    // The recorded commit matches the fetched ref, so falling back to it
+    // would merge green; a partial answer that leaves `baseRef` out must not
+    // be read as the forge saying it has no base ref.
+    guardedFixture();
+    const r = guardedRun(3, {}, { oid: rev("main") });
     expect(r.outcome).toBe("refused");
     expect(r.reason).toContain("names no base commit");
     expect(s.git("status", "--porcelain")).toBe("");
