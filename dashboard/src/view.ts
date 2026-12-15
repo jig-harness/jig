@@ -882,6 +882,14 @@ export function repoRow(
     slug: r.slug ?? retainedSlug(r) ?? r.path,
     note: [r.stages.join(", "), ...details].filter((x) => x !== "").join(". "),
     kept: trackerKeptNote(r, clockNow),
-    shadow: (r.shadowMerges ?? []).map((v) => v.detail),
+    shadow: (r.shadowMerges ?? []).map(
+      (v) => `${v.detail}${evaluated(r, clockNow)}`,
+    ),
   };
+}
+
+/** When a shadow verdict was evaluated: the newest tick that read the repository, which a later tick that did not replace the entry leaves in place. */
+function evaluated(r: LineRepo, { nowMs }: Clock): string {
+  const at = r.readAt === undefined ? Number.NaN : parseMs(r.readAt);
+  return Number.isFinite(at) ? ` (evaluated ${ago(at, nowMs)} ago)` : "";
 }

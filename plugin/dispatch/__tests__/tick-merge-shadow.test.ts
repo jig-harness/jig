@@ -178,6 +178,43 @@ describe("a shadow whose App check did not read", () => {
   );
 });
 
+describe("a shadow whose review summary holds the merge back", () => {
+  test("records an undisposed finding as a verdict that read", () => {
+    const shadow = stage({
+      mode: "shadow",
+      identity: false,
+      change: "summary-undisposed",
+    });
+    expect(shadow.transport).toBe(0);
+    expect(shadow.records).toEqual([
+      expect.objectContaining({
+        source: SHADOW_SOURCE,
+        shadow: true,
+        ok: true,
+        pr: 7,
+        detail: expect.stringContaining("without a disposition"),
+      }),
+    ]);
+  });
+
+  test("records a summary that did not read as a failed read", () => {
+    const shadow = stage({
+      mode: "shadow",
+      identity: false,
+      change: "summary-unread",
+    });
+    expect(shadow.records).toEqual([
+      expect.objectContaining({
+        source: SHADOW_SOURCE,
+        shadow: true,
+        ok: false,
+        pr: 7,
+        detail: expect.stringContaining("did not read"),
+      }),
+    ]);
+  });
+});
+
 describe("a shadow stage that stops on a defect", () => {
   test("still marks what it recorded before", () => {
     const shadow = stage({

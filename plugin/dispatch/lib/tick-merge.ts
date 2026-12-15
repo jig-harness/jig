@@ -228,7 +228,10 @@ export function reviewDispositionsMatch(
   );
 }
 
-type EvidenceRead<T> = { ok: true; value: T } | { ok: false; reason: string };
+type EvidenceRead<T> =
+  | { ok: true; value: T }
+  /** `read` is true when the evidence read and its content is what holds the merge back. */
+  | { ok: false; reason: string; read?: boolean };
 
 async function readReviewTimeline(
   obs: RepoObservation,
@@ -282,6 +285,7 @@ async function readReviewSummary(
           report === null
             ? "the review summary findings did not read"
             : "the review summary has findings without a disposition; a new convergence round is required",
+        read: report !== null,
       };
     return { ok: true, value: settled };
   } catch (error) {
@@ -488,7 +492,7 @@ async function admit(
     reportMerge(
       obs,
       `PR #${drive.number} waits for a person. ${summary.reason}`,
-      { pr: drive.number },
+      { pr: drive.number, ok: summary.read === true },
     );
     return null;
   }
