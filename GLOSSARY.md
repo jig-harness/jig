@@ -1728,8 +1728,11 @@ make, use the entry's term instead.
   ([design](design/need-classes.md#identical-questions-fold)).
 - **Durable question identifier** — the identifier of a need's question that
   stays the same across ticks and reloads for as long as the question is open,
-  derived from the need's class and target rather than from its wording, so an
-  answer always names the question it replies to.
+  derived from the need's class, target, decision key (a thread park's own key
+  included) and occurrence identity rather than from its wording, so two
+  questions on one pull request, or one question reopened on the same target,
+  never share an identifier and an answer or receipt always names the
+  question it replies to.
 - **Option version** — the digest of a need's framing (question, options and
   recommended option). A change to any of these produces a new option version,
   and an answer to an older version is refused rather than applied.
