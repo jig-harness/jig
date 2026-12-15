@@ -157,6 +157,18 @@ const PUSH_BEFORE_VALIDATION_LINE =
   "Once the branch holds committed work, push the branch before a long validation step (the gates, a full test run), and again after each later commit, so a deadline or an interrupted validation strands less on this host. Where the repository's instructions require validation before every push, they win: skip the early push. Push the way the skill's push step does, rewording unpushed commits to the configured commit prefix first, since a pushed commit is never reworded. A push the repository's pre-push hook refuses is no stop: go on with validation, fix what it found and push after it. Pushing opens no pull request: that still waits for validation and the pre-PR review.";
 
 /**
+ * Why a pickup bounds its validation retries: a full gate run takes a large
+ * share of a pass's deadline, more so on a slower model, and a pass that
+ * reruns it after each small fix (or backgrounds it and polls it with
+ * sleeps) reaches the deadline with nothing recorded. Two full runs, reruns
+ * scoped to the failing checks between them, and a clean `failed` with a
+ * `gates-failed` diagnosis end the pass with a result a person can act on;
+ * a third of the deadline kept back leaves time to push and record.
+ */
+const VALIDATION_BOUND_LINE =
+  "Bound validation retries, since each full run of the repository's gates costs a large share of this pass's deadline: run the full gate command at most twice in this pass, each in the foreground and never in the background polled with sleeps. After a full run fails, fix what it named and rerun only the checks it named (the failing test files or the named gate), and start the second full run only once those pass. When a check still fails after two fixes, or the second full run fails, stop retrying: push what is committed, record failed, and give the closing report the cause gates-failed, its gate_failure, and a diagnosis of what failed and what you tried. Once two thirds of the deadline have passed (the launch details give its length and end time), start no full run that cannot finish before it; when the pull request cannot be opened in the time left, push, record failed and say in the closing report what remains.";
+
+/**
  * Why a pickup pushes and records before it ends, whatever ends it: work
  * left only in its tree, or an end with no result, leaves the item claimed
  * and stalled, and the tick relaunches it at most once to finish that
@@ -412,6 +424,7 @@ function pickupPassPrompt(
     "The skill invocation above carries no argument by design: the launch details at the end name the target item (`Target item:`) and, for a fixed served batch, its member keys, and that launch details section is the argument the skill's workflow reads.",
     FOREGROUND_LINE,
     PUSH_BEFORE_VALIDATION_LINE,
+    VALIDATION_BOUND_LINE,
     PUSH_AND_RECORD_LINE,
     `Where a step needs a person's decision, do not guess: carry out what does not depend on it, then stop, and end your output with one line that starts "${QUESTION_PREFIX}" and states what the person must decide, with no secret or personal data in it. The dispatcher sends that line to a person.`,
     ...staticFramingLines(true),

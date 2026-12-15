@@ -121,3 +121,51 @@ describe("a pass's background work", () => {
     expect(prompt).toContain("push the branch before a long validation step");
   });
 });
+
+describe("a pickup's validation retries", () => {
+  for (const [name, argv] of [
+    ["single item", pickupPassArgv(record, [])],
+    [
+      "fixed batch",
+      pickupPassArgv(
+        {
+          ...record,
+          batchItems: [
+            { key: "#1", person: "factory" },
+            { key: "#2", person: "factory" },
+          ],
+        } as unknown as LaunchRecord,
+        [],
+      ),
+    ],
+  ] as const) {
+    it(`${name}: bounds full-gate runs, scopes reruns to the failing checks and parks before the deadline`, () => {
+      const prompt = argv.at(-1) ?? "";
+      const [line] = prompt
+        .split("\n")
+        .filter((l) => l.startsWith("Bound validation retries"));
+      expect(line).toBeDefined();
+      expect(line).toContain("at most twice");
+      expect(line).toContain("only the checks it named");
+      expect(line).toContain("never in the background");
+      expect(line).toContain("two thirds of the deadline");
+      expect(line).toContain("cause gates-failed");
+      expect(line).toContain("gate_failure");
+      // A rule in the static prefix, ahead of the launch footer, so it stays cacheable.
+      const footer = prompt.indexOf("\n---\n");
+      expect(footer).toBeGreaterThan(0);
+      expect(prompt.indexOf(line ?? "")).toBeLessThan(footer);
+    });
+  }
+
+  it("leaves follow-up and steward passes without the pickup's validation bound", () => {
+    for (const argv of [
+      followupPassArgv({ ...record, action: "followup" }, []),
+      stewardPassArgv(
+        { ...record, action: "steward", item: null, pr: null },
+        [],
+      ),
+    ])
+      expect(argv.at(-1) ?? "").not.toContain("Bound validation retries");
+  });
+});

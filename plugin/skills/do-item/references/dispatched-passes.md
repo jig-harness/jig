@@ -122,6 +122,22 @@ the `jig dispatch report` command for its closing report. In such a pass:
   never reworded. A push the repository's pre-push hook refuses is no stop:
   go on with validation, fix what it found, and push after it. The pull
   request still opens only after validation and the pre-PR review.
+- **Validation retries are bounded.** A full run of the repository's
+  gates takes a large share of the deadline, more so on a slower model, so
+  a pass runs the full gate command at most twice, each in the foreground
+  (never backgrounded and polled with sleeps). After a full run fails, it
+  fixes what the run named and reruns only those checks (the failing test
+  files or the named gate), and starts the second full run only once they
+  pass. When a check still fails after two fixes, or the second full run
+  fails, it stops retrying: it pushes what is committed, records `failed`,
+  and gives the closing report the cause `gates-failed`, its
+  `gate_failure` and a diagnosis of what failed and what it tried. Once
+  two thirds of the deadline have passed, it starts no full run that
+  cannot finish before the deadline, and when the pull request cannot be
+  opened in the time left it pushes, records `failed` and says what
+  remains. A pass the wrapper stops at its deadline is recorded as
+  `timed-out` in the dispatcher's per-pass usage, apart from one the host
+  interrupted.
 - **The host's test lock running out is a wait, not a question.** A push
   the pre-push hook refused only because its wait for the host's test lock
   ran out (the lock-wait timeout of the
