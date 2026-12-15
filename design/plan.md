@@ -1071,11 +1071,13 @@ work-item loop, with a direct path to the audit for a team adopting one
 module at a time. The [epic](https://github.com/jig-harness/jig/issues/1019)
 holds this work.
 
-After the message design merges, file and prepare the design brief, then
-run an external Claude Design round without an outside reference site.
-The person accepts the returned design. Only then change
-README.md, FACTORY.md, FEATURES.md and the site together, including their
-parsers and tests. The design names what moves down a level and the
+Review the [Relay website handoff](prototypes/relay-website/README.md)
+and [scorecard](prototypes/relay-website.scorecard.md). Obtain a person's
+acceptance of the rendered design and the opening, step and capacity copy
+on [#1066](https://github.com/jig-harness/jig/issues/1066). Wait for an
+explicit start for [#1067](https://github.com/jig-harness/jig/issues/1067).
+That work changes README.md, FACTORY.md, FEATURES.md and the site together,
+including their parsers and tests. The design names what moves down a level and the
 Protocol's page routes; its generation and rendering belong to the
 [Protocol design issue](https://github.com/jig-harness/jig/issues/1016).
 The unrelated [website sync-record fix](https://github.com/jig-harness/jig/issues/989)

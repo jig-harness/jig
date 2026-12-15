@@ -1,0 +1,75 @@
+import { test, expect } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ID } from "./shared";
+import { route, items, visible } from "./model";
+import { holds } from "./mergeData";
+import { pickTheme } from "./theme";
+import Work from "./Work";
+test("work across visible hosts follows priority without changing input order", () => {
+  const ids = items.map((i) => i.issue);
+  expect(
+    visible(items, "All")
+      .slice(0, 3)
+      .map((i) => i.priority),
+  ).toEqual(["Urgent", "Urgent", "Urgent"]);
+  expect(visible(items, "Elm", "#176")[0].issue).toBe(48);
+  expect(visible(items, "Cedar", "#176")).toHaveLength(0);
+  expect(
+    visible(items, "All", "schema", "", "rounds")[0].comments,
+  ).toHaveLength(20);
+  expect(visible(items, "All", "", "", "stall")[0].issue).toBe(79);
+  expect(items.map((i) => i.issue)).toEqual(ids);
+});
+test("every synthetic record links to a unique record and holds reference work", () => {
+  const keys = new Set<number>(),
+    prs = new Set<number>();
+  for (const i of items) {
+    keys.add(i.issue);
+    expect(renderToStaticMarkup(<ID item={i} />)).toContain(
+      `href="#issue/${i.issue}"`,
+    );
+    if (i.pr) {
+      prs.add(i.pr);
+      expect(renderToStaticMarkup(<ID kind="pr" item={i} />)).toContain(
+        `href="#pr/${i.pr}"`,
+      );
+    }
+  }
+  for (const h of holds) {
+    expect(keys.has(h.after)).toBe(true);
+    keys.add(h.issue);
+  }
+  expect(keys.size).toBe(items.length + holds.length);
+  expect(prs.size).toBe(items.filter((i) => i.pr).length);
+  expect(
+    renderToStaticMarkup(
+      <ID kind="pr" item={{ ...items[0], prUrl: undefined }} />,
+    ),
+  ).not.toContain("href");
+});
+test("phone route selection, theme fallback and gaps", () => {
+  expect(route("#work/79")).toEqual({ page: "work", selected: 79 });
+  expect(route("#merge/88").selected).toBe(88);
+  expect(route("#inbox/46").selected).toBe(46);
+  expect(route("#work").selected).toBeUndefined();
+  expect(route("#invalid").page).toBe("work");
+  expect(pickTheme("other")).toBe("system");
+  const account = items.find((r) => r.issue === 79);
+  expect(account?.threads[6]).toBeNull();
+  expect(account?.comments.reduce((a, b) => a + b)).toBe(67);
+});
+test("work previews the merge position within the selected host", () => {
+  const markup = renderToStaticMarkup(
+    <Work
+      items={items}
+      scope="Elm"
+      selected={87}
+      order={[83, 87, 88, 42, 89]}
+      setScope={() => undefined}
+      setOrder={() => undefined}
+      open={0}
+      status={() => undefined}
+    />,
+  );
+  expect(markup).toContain("Preview merge order · Pick 1");
+});
