@@ -149,10 +149,21 @@ import {
   observeOpenedTurn,
   startTurn,
 } from "./lib/tick-repo.ts";
-import { noteBudget, routeReflection } from "./lib/tick-close.ts";
+import {
+  abortedReceipt,
+  noteBudget,
+  routeReflection,
+} from "./lib/tick-close.ts";
 import { readRefused } from "./lib/tick-health.ts";
 import { noCredentialExit, settleNoCredential } from "./lib/no-credential.ts";
-import { tickReceiptOrigin, upgradeField } from "./lib/tick-starter.ts";
+import {
+  currentWakePulls,
+  parseWakePulls,
+  tickReceiptOrigin,
+  WAKE_PULLS_ENV,
+  type WakePull,
+} from "./lib/tick-starter.ts";
+import { retainUnobservedWakePulls } from "./lib/wake-tick.ts";
 import { forgetMissingCredentials } from "../shared/outbound/missing-credential.ts";
 import {
   finalizeTickFailure,
@@ -166,8 +177,6 @@ import { rankPriorities } from "./lib/tick-priorities.ts";
 import { reviewAfterAct } from "./lib/progress-review-tick.ts";
 import type { RepoReport } from "./lib/types.ts";
 import type { ScheduledUpgrade } from "../runtime/upgrade-record.ts";
-import { ExitError } from "../shared/cli.ts";
-import { swallow } from "../shared/errors.ts";
 import {
   heldSystems,
   holdUnanswered,
@@ -260,6 +269,7 @@ async function startTick(
     unreadableLaunches: read.unreadable,
     repos: [],
   };
+  lifetime.wakePulls = currentWakePulls();
   const hub = await beginHubTick(machine, {
     bound,
     track: options.apply === true ? ownerTickTracker(lifetime) : undefined,
@@ -788,40 +798,6 @@ async function actAndClose(
   return { receipt, path };
 }
 
-/**
- * The receipt of a tick a throw stopped before its act phase (a state
- * database refused at the start, a lock that could not be taken), so `jig
- * status` and `jig doctor` read the failure rather than the tick before it.
- * Best effort: the throw it records is what the tick reports.
- */
-function abortedReceipt(
-  options: TickOptions,
-  at: Temporal.Instant,
-  phase: TickPhase,
-  error: unknown,
-  upgrade?: ScheduledUpgrade,
-): void {
-  try {
-    writeReceipt({
-      version: 1,
-      runId: newRunId(at),
-      startedAt: isoOf(at),
-      finishedAt: currentIso(),
-      completed: false,
-      apply: options.apply === true,
-      exitStatus: error instanceof ExitError ? error.code : 1,
-      ...(upgrade === undefined ? upgradeField() : { upgrade }),
-      defect: defectOf(phase, error),
-      repos: [],
-    });
-    // A timer that fails every tick would otherwise never prune; the receipt
-    // just written is the newest, so the latest failure survives.
-    pruneReceipts(currentMs(), undefined, options.machine?.receiptsDays);
-  } catch (unwritten) {
-    swallow(unwritten, "the receipt of a tick a throw stopped");
-  }
-}
-
 export function runTick(options: TickOptions): Promise<TickResult> {
   const runId = newRunId(tickInstant(options.now));
   return withCaller(`tick:${runId}`, () => runTickWithCaller(options, runId));
@@ -831,6 +807,7 @@ interface TickLifetime {
   acting: boolean;
   upgrade?: ScheduledUpgrade;
   releaseOwnerTick?: () => void;
+  wakePulls?: readonly WakePull[];
 }
 
 async function runTickWithCaller(
@@ -851,7 +828,12 @@ async function runTickWithCaller(
   try {
     return await lockedTick(options, timer, tick, runId);
   } catch (error) {
-    if (!tick.acting)
+    if (!tick.acting) {
+      retainUnobservedWakePulls(
+        options.repos,
+        null,
+        tick.wakePulls ?? parseWakePulls(process.env[WAKE_PULLS_ENV]),
+      );
       abortedReceipt(
         options,
         at,
@@ -859,6 +841,7 @@ async function runTickWithCaller(
         error,
         tick.upgrade,
       );
+    }
     throw error;
   } finally {
     tick.releaseOwnerTick?.();
@@ -955,11 +938,13 @@ async function underLocks(
       const heldBy = [...observe.busy.values()].join("; ");
       lineOfHeldTick(started, observe, heldBy, timer);
       // A line that could not be written is the tick's own failure: its receipt says why the dashboard stays stale.
-      if (started.receipt.lineFailed !== undefined)
+      if (started.receipt.lineFailed !== undefined) {
+        retainUnobservedWakePulls(options.repos, observe, tick.wakePulls ?? []);
         return {
           receipt: started.receipt,
           path: writeReceipt(started.receipt),
         };
+      }
       heldReceipt(started, heldBy);
       return { held: heldBy };
     }
@@ -973,6 +958,7 @@ async function underLocks(
       heldReceipt(started, act.heldBy);
       return { held: act.heldBy };
     }
+    retainUnobservedWakePulls(options.repos, observe, tick.wakePulls ?? []);
     tick.acting = true;
     const bound = actLocks({
       act,

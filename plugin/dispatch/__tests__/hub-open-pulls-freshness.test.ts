@@ -21,7 +21,15 @@ import {
   FRESHNESS_BOUND_MS,
   OPEN_PULLS_FRESHNESS_BOUND_MS,
 } from "../lib/world-view.ts";
-import { SLUG, TICK_CONFIG, type World } from "./fixtures.ts";
+import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import {
+  ledgerComment,
+  SLUG,
+  stoppedLedger,
+  TICK_CONFIG,
+  type World,
+} from "./fixtures.ts";
 import {
   type Copy,
   type CopyTarget,
@@ -546,6 +554,128 @@ describe("open pull request listing freshness on an enrolled tick", () => {
         "rearm",
         "PR #19",
         expect.any(String),
+      ]);
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 120_000);
+
+  it("invalidates seeded repository-query comments for a wake-named pull request so lagging query comments cannot hide a send answer", async () => {
+    const parked = stoppedLedger(19, DRIVE_EXIT.HITL_PARKED, {
+      parked: [
+        {
+          key: "retry-budget",
+          kind: "finding",
+          reason: "Which retry budget should the client keep?",
+          round: 2,
+          at: "2026-10-30T21:00:00.000Z",
+        },
+      ],
+    });
+    const ledger = ledgerComment(1901, parked);
+    const answer = {
+      ...forgeComment(
+        1902,
+        "answer retry-budget: keep 3 retries",
+        "maintainer",
+        "MEMBER",
+      ),
+      created_at: "2026-10-30T22:00:00Z",
+      updated_at: "2026-10-30T22:00:00Z",
+    };
+    const { receipt, calls } = await hubTick(
+      staleCopyLacking19,
+      (w: World) => {
+        withNewDrivePr(w);
+        // The repository query seeds PR #19's comments from before `jig send`
+        // posted its answer; the individual comment listing carries the answer.
+        writeFileSync(
+          join(w.dir, "batch-comments-19.json"),
+          JSON.stringify([ledger]),
+        );
+        w.setComments(19, [ledger, answer]);
+        writeFileSync(
+          join(w.dir, "prs-open-single.json"),
+          JSON.stringify([sentCopyOf19()]),
+        );
+      },
+      {
+        JIG_STARTED_BY: "wake:send",
+        [WAKE_PULLS_ENV]: `${SLUG}#19`,
+      },
+    );
+
+    expect(making(calls, ["DispatchRepository"])).not.toEqual([]);
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=19"),
+    ]);
+    expect(calls.some((call) => call.includes("issues/19/comments"))).toBe(
+      true,
+    );
+    expect(outcome(receipt).actions).toContainEqual([
+      "rearm",
+      "PR #19",
+      expect.any(String),
+    ]);
+  }, 120_000);
+
+  it("keeps the wake of a pull request when opening the repository fails before observeRepo runs", async () => {
+    const w = fixture();
+    withNewDrivePr(w);
+    // Both the repository query and the fallback lookup fail so openRepo
+    // returns a refused report before observeRepo ever runs.
+    w.failCall("query DispatchRepository", "gh: HTTP 500");
+    w.failCall("repo view", "gh: HTTP 500");
+    const hub = signedHub(staleCopyLacking19(heldCopy(w)));
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      const failed = await tick(
+        w,
+        {
+          JIG_STARTED_BY: "wake:send",
+          [WAKE_PULLS_ENV]: `${SLUG}#19`,
+        },
+        since,
+        1,
+      );
+      expect(failed.repos[0]?.refusedStep).toBe("lookup");
+      const dir = wakeDir(join(w.home, ".local/state/jig/dispatch"), w.repo);
+      expect(requestReasons(dir, pendingRequests(dir))).toEqual([
+        `send: retry drive@${SLUG}#19`,
+      ]);
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 120_000);
+
+  it("keeps the wake of a pull request when the open listing reads but its comment listing fails", async () => {
+    const w = fixture();
+    withNewDrivePr(w);
+    // Open listing succeeds, but reading PR #19's comments fails so its drive
+    // is classified unplaced with readFailed: true.
+    w.failCall("issues/19/comments", "gh: HTTP 422");
+    const hub = signedHub(staleCopyLacking19(heldCopy(w)));
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      const failed = await tick(
+        w,
+        {
+          JIG_STARTED_BY: "wake:send",
+          [WAKE_PULLS_ENV]: `${SLUG}#19`,
+        },
+        since,
+        1,
+      );
+      expect(unreadForge(failed)).toBe("");
+      expect(failed.repos[0]?.unplaced).toContainEqual(
+        expect.objectContaining({
+          target: "PR #19",
+          readFailed: true,
+        }),
+      );
+      const dir = wakeDir(join(w.home, ".local/state/jig/dispatch"), w.repo);
+      expect(requestReasons(dir, pendingRequests(dir))).toEqual([
+        `send: retry drive@${SLUG}#19`,
       ]);
     } finally {
       await hub.server.stop(true);

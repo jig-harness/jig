@@ -72,8 +72,8 @@ import {
   MERGE_READ_CONCURRENCY,
   readHubMerges,
   readHubPulls,
-  withWokenPulls,
 } from "./hub-forge.ts";
+import { withWokenPulls } from "./hub-forge-single.ts";
 import { wrapGitHubTracker } from "./hub-github-tracker.ts";
 import { serveLinearQueues } from "./hub-tracker.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";

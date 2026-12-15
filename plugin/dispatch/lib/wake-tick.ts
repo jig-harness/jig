@@ -40,6 +40,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { log } from "../../shared/log.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { originRepo, repoOfName } from "../../shared/outbound/github-scope.ts";
 import { run } from "../../shared/proc.ts";
 import {
   requestReasons,
@@ -446,7 +447,7 @@ function retainWakePull(
  * again as a woken tick. A request that cannot be recorded is logged: what the
  * wake asked to be read is still on the forge for the next tick to find.
  */
-export function retainWakePulls(
+function retainWakePulls(
   repo: { path: string; slug: string },
   pulls: readonly WakePull[],
 ): void {
@@ -463,6 +464,86 @@ export function retainWakePulls(
           reason: kept.failure.reason,
         },
       );
+  }
+}
+
+/** The observation shape the wake-retention boundary reads after a tick's observe phase. */
+export interface ObservedWakeRepo {
+  readonly observed: ReadonlyMap<
+    string,
+    | {
+        opened: { repo: { path: string; slug: string } };
+        observation: {
+          forge: {
+            ok: boolean;
+            openReadable: boolean;
+            drives: readonly {
+              number: number;
+              class: string;
+              readFailed?: true;
+            }[];
+            disputed: ReadonlySet<number>;
+          };
+        };
+      }
+    | { report: { slug?: string | null } }
+  >;
+  readonly busy: ReadonlyMap<string, string>;
+}
+
+/**
+ * Keep every wake pull in `pulls` whose repository did not open or whose
+ * required forge observation (open listing, pull comments, park answers, or
+ * scope) failed this tick, so the waiter running this non-busy tick tries it
+ * again as a woken tick instead of consuming the pull-specific wake.
+ *
+ * Called only on non-busy tick exits (`shared/wake.ts` already keeps the
+ * taken requests when a tick exits busy).
+ */
+export function retainUnobservedWakePulls(
+  paths: readonly string[],
+  observe: ObservedWakeRepo | null,
+  pulls: readonly WakePull[],
+): void {
+  if (pulls.length === 0) return;
+  const uniquePaths = [...new Set(paths)];
+  for (const path of uniquePaths) {
+    const entry = observe?.observed.get(path);
+    if (
+      observe !== null &&
+      !observe.busy.has(path) &&
+      entry !== undefined &&
+      "opened" in entry
+    ) {
+      const { repo } = entry.opened;
+      const { forge } = entry.observation;
+      const name = repo.slug.toLowerCase();
+      const repoPulls = pulls.filter((one) => one.repository === name);
+      if (repoPulls.length === 0) continue;
+      if (!forge.openReadable || !forge.ok) {
+        retainWakePulls(repo, repoPulls);
+        continue;
+      }
+      const unread = repoPulls.filter((one) => {
+        if (forge.disputed.has(one.pull)) return true;
+        const drive = forge.drives.find((d) => d.number === one.pull);
+        return (
+          drive !== undefined &&
+          drive.class === "unplaced" &&
+          drive.readFailed === true
+        );
+      });
+      if (unread.length > 0) retainWakePulls(repo, unread);
+      continue;
+    }
+    const reportSlug =
+      entry !== undefined && "report" in entry ? entry.report.slug : undefined;
+    const slug =
+      reportSlug ?? repoOfName(process.env.GH_REPO) ?? originRepo(path);
+    if (slug !== null) retainWakePulls({ path, slug }, pulls);
+    else if (uniquePaths.length === 1)
+      for (const one of pulls)
+        retainWakePulls({ path, slug: one.repository }, [one]);
   }
 }
 

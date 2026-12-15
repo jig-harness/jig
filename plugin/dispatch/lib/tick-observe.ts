@@ -139,8 +139,6 @@ import { observeTestLockWaits } from "./test-lock-waits.ts";
 import { redriveAllowanceOf } from "./redrive-config.ts";
 import { rememberJiraRepository } from "./jira-probe-scopes.ts";
 import { stateRoot } from "../receipts.ts";
-import { currentWakePulls } from "./tick-starter.ts";
-import { retainWakePulls } from "./wake-tick.ts";
 
 /** What the observe phase needs: the run's options, the runtime, the tick's clock and this machine's launch records. */
 export interface ObserveContext {
@@ -504,11 +502,6 @@ export async function observeRepo(
     ];
     if (hubNotServed.length > 0) report.hubNotServed = hubNotServed;
   }
-  // A wake stays the tick's own until a listing it could read answers it: a
-  // run that could not read the open listing never saw the write the wake
-  // followed, so its waiter is asked to try again as a woken tick.
-  if (!forge.openReadable) retainWakePulls(repo, currentWakePulls());
-
   // The launch claims of every host, beside the runtime: which of them a session holds.
   const ctx = shared.context(forge.login);
   const join = joinTargets(tracked.keys, values, forge);

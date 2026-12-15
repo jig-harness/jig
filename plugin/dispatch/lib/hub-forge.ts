@@ -84,18 +84,12 @@ import {
   parseLedger,
 } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { outboundOf } from "../../shared/outbound/failure.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { driveMayBeActive } from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
-import { PAGE, readOpenPull, type RepositoryRead } from "./forge-batch.ts";
-import {
-  type LabelRead,
-  listedOpen,
-  type ListedPr,
-  openPullRequests,
-} from "./forge.ts";
-import { heldRead, type TickBound } from "./sources/bounded.ts";
+import { PAGE, type RepositoryRead } from "./forge-batch.ts";
+import type { TickBound } from "./sources/bounded.ts";
+import { readOnTheirOwn } from "./hub-forge-single.ts";
 import {
   type Held,
   heldComments,
@@ -118,7 +112,7 @@ import {
 } from "./followup-window.ts";
 import { type ForgeReads, listOwed, type MergedRead } from "./tick-forge.ts";
 import { type Pool, pool } from "./pool.ts";
-import type { RepositoryOutcome, TickReads } from "./tick-reads.ts";
+import type { TickReads } from "./tick-reads.ts";
 import type { MergedPr } from "./types.ts";
 import {
   FRESHNESS_BOUND_MS,
@@ -893,6 +887,8 @@ export async function hubForgeReads(
   notedOnTheirOwn(slug, pulls.value.oversized, copy.stale, request.report);
   const single = await readOnTheirOwn(slug, own.value, reads);
   if (!single.ok) return single;
+  for (const pull of own.value)
+    if (pulls.value.wakePulls?.has(pull)) reads.comments.forget(slug, pull);
   // Counted before the pull requests read on their own join the copy's.
   const threadsHeld = servedThreads(nodes);
   const filesHeld = servedFiles(copy.pulls);
@@ -952,209 +948,6 @@ function notedOnTheirOwn(
       reasons: staleInOrder.map(([pull, why]) => `#${pull}: ${why}`).join("; "),
     },
   );
-}
-
-/**
- * Each of `pulls` read on its own on the forge (`readOpenPull`, one GraphQL
- * request each, through the tick's pool): its node where it is still open,
- * and in `overflow`, whose comments are listed on their own. One that does
- * not read fails the forge part, which the forge then reads whole.
- */
-async function readOnTheirOwn(
-  slug: string,
-  pulls: readonly number[],
-  reads: TickReads,
-): Promise<
-  Held<{ nodes: Record<string, unknown>[]; overflow: number[]; cost: number }>
-> {
-  const answers = await Promise.all(
-    pulls.map(async (pull) => ({
-      pull,
-      answer: await reads.pool.run(() => readOpenPull(slug, pull, reads.bound)),
-    })),
-  );
-  let cost = 0;
-  const nodes: Record<string, unknown>[] = [];
-  const overflow: number[] = [];
-  for (const { pull, answer } of answers) {
-    if (!answer.ok) {
-      log.warn("a pull request read on its own did not read on the forge", {
-        repository: slug,
-        pull,
-        failure: outboundOf(answer.failure)?.code ?? answer.failure.code,
-        reason: answer.failure.reason,
-      });
-      return failed("not-held", answer.failure.reason, answer.failure);
-    }
-    cost += answer.value.cost;
-    if (answer.value.node !== null) {
-      nodes.push(answer.value.node);
-      overflow.push(pull);
-    }
-  }
-  return ok({ nodes, overflow, cost });
-}
-
-/** The pull request's number a repository query's node names, or null when it does not read as one. */
-function nodeNumber(node: unknown): number | null {
-  if (typeof node !== "object" || node === null) return null;
-  const number = (node as { number?: unknown }).number;
-  return typeof number === "number" &&
-    Number.isSafeInteger(number) &&
-    number > 0
-    ? number
-    : null;
-}
-
-/**
- * Each of `pulls` read on its own on the forge (`readOpenPull`, one GraphQL
- * request each), listed or not: a wake follows the write that woke it, so a
- * listing that names the pull request may still carry the copy from before
- * that write, and its presence is no proof the write was observed.
- */
-function readWokenPulls(
-  reads: Pick<TickReads, "pool" | "bound">,
-  slug: string,
-  pulls: readonly number[],
-): Promise<
-  Array<{ pull: number; answer: Awaited<ReturnType<typeof readOpenPull>> }>
-> {
-  return Promise.all(
-    pulls.map(async (pull) => ({
-      pull,
-      answer: await reads.pool.run(() => readOpenPull(slug, pull, reads.bound)),
-    })),
-  );
-}
-
-/** Note a wake-named pull request the forge did not answer; the listing it was to join is reported unreadable. */
-function warnUnreadWoken(
-  slug: string,
-  pull: number,
-  failure: { code: string; reason: string },
-  outbound?: string,
-): void {
-  log.warn("a pull request named by a wake did not read on the forge", {
-    repository: slug,
-    pull,
-    failure: outbound ?? failure.code,
-    reason: failure.reason,
-  });
-}
-
-/**
- * The nodes of `pulls` as the forge answers each read on its own: its node
- * where it still shows the pull request open, `null` where it does not. A
- * pull request the forge does not answer makes the listing unreadable rather
- * than silently absent: a listing that carries one it was asked to read from
- * a copy that may predate the wake is not a complete one, and no caller may
- * take it as one.
- */
-async function wokenNodes(
-  reads: TickReads,
-  slug: string,
-  pulls: readonly number[],
-): Promise<
-  Outcome<
-    Array<{ pull: number; node: Record<string, unknown> | null }>,
-    "unreadable"
-  >
-> {
-  const answers = await readWokenPulls(reads, slug, pulls);
-  const nodes: Array<{ pull: number; node: Record<string, unknown> | null }> =
-    [];
-  for (const { pull, answer } of answers) {
-    if (!answer.ok) {
-      warnUnreadWoken(
-        slug,
-        pull,
-        answer.failure,
-        outboundOf(answer.failure)?.code,
-      );
-      return failed(
-        "unreadable",
-        `the pull request PR #${pull} named by a wake did not read on the forge: ${answer.failure.reason}`,
-      );
-    }
-    nodes.push({ pull, node: answer.value.node });
-  }
-  return ok(nodes);
-}
-
-/**
- * The open listing read on the forge, with each of `pulls` read on its own
- * and taking the place of any copy the listing carries: a listed version may
- * predate the write the wake follows, and one the forge no longer shows open
- * is left out.
- */
-async function listWokenPulls(
-  reads: TickReads,
-  slug: string,
-  pulls: readonly number[],
-  read: LabelRead,
-): Promise<Outcome<ListedPr[], "unreadable">> {
-  const base = await reads.pool.run(() =>
-    heldRead(reads.bound, "the pull requests were listed", () =>
-      openPullRequests(slug, read),
-    ),
-  );
-  if (!base.ok) return base;
-  const woken = await wokenNodes(reads, slug, pulls);
-  if (!woken.ok) return woken;
-  const fresh = new Map(woken.value.map(({ pull, node }) => [pull, node]));
-  const open = base.value.filter((listed) => !fresh.has(listed.number));
-  for (const { pull, node } of woken.value) {
-    if (node === null) continue;
-    const parsed = listedOpen([node], read);
-    if (!parsed.ok) {
-      warnUnreadWoken(slug, pull, parsed.failure);
-      return failed(
-        "unreadable",
-        `the pull request PR #${pull} named by a wake did not read on the forge: ${parsed.failure.reason}`,
-      );
-    }
-    open.push(...parsed.value);
-  }
-  return ok(open);
-}
-
-/**
- * `reads` with each of `pulls` read on the forge on its own and taking the
- * place of a listed copy in the repository query's listing and in the listing
- * read on its own when that query failed: a wake follows the write that woke
- * it, and a listing that names the pull request may still predate that write.
- * A pull request the forge no longer shows open is left out, and one it does
- * not answer makes that listing unreadable, so no caller acts on a listing
- * that silently lost a wake.
- */
-export function withWokenPulls(
-  reads: TickReads,
-  slug: string,
-  pulls: readonly number[],
-): TickReads & Pick<ForgeReads, "openPulls"> {
-  if (pulls.length === 0) return reads;
-  let merged: Promise<RepositoryOutcome> | null = null;
-  const merge = async (path: string): Promise<RepositoryOutcome> => {
-    const base = await reads.repository(path);
-    if (!base.ok) return base;
-    const woken = await wokenNodes(reads, slug, pulls);
-    if (!woken.ok) return woken;
-    const fresh = new Map(woken.value.map(({ pull, node }) => [pull, node]));
-    const open = base.value.open.filter((node) => {
-      const number = nodeNumber(node);
-      return number === null || !fresh.has(number);
-    });
-    for (const node of fresh.values()) if (node !== null) open.push(node);
-    return ok({ ...base.value, open });
-  };
-  return {
-    ...reads,
-    repository: (path) => {
-      merged ??= merge(path);
-      return merged;
-    },
-    openPulls: (asked, read) => listWokenPulls(reads, asked, pulls, read),
-  };
 }
 
 /** The merges `request` reads, from `copies` when they were requested; null where it reads none. */
