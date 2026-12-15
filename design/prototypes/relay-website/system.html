@@ -1,164 +1,449 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>How the whole factory works · Jig</title>
-<link rel="icon" href="favicon.svg">
-<link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="system.css">
-<script defer src="shared.js"></script><script defer src="system.js"></script>
-</head>
-<body>
-<header id="site-head"><noscript><nav class="wrap"><a href="index.html">Jig · One change</a><a href="atlas.html">Station map</a><a href="system.html">Whole factory</a></nav></noscript></header>
-<main id="main" class="wrap">
-<section id="parallel">
-<div class="eyebrow">The whole factory</div>
-<h1>One line becomes <span>many.</span></h1>
-<p class="intro">While you review the CSV export, other agents work in separate copies of the code. One change can pause for a question while another moves ahead.</p>
-<div class="theatre">
-<div class="topline"><span>Example <small class="js">&nbsp; / &nbsp; <span class="js">Inspect a dot</span><noscript>Pick a change</noscript></small></span><button type="button" class="js replay">↻ &nbsp; Replay</button></div>
-<div class="stage">
-<div class="feed" aria-hidden="true">
-<svg viewBox="0 0 220 306" preserveAspectRatio="none" fill="none">
-<path d="M66 153H95C147 153 126 51 185 51H220" class="route" pathLength="1"/>
-<path d="M66 153H220" class="route second" pathLength="1"/>
-<path d="M66 153H95C147 153 126 255 185 255H220" class="route third" pathLength="1"/>
-</svg>
-<div class="papers">
-<svg viewBox="0 0 76 74" fill="var(--panel)" stroke="currentColor" stroke-width="1.5">
-<rect x="4" y="6" width="46" height="48" rx="8" opacity=".48"/>
-<rect x="12" y="14" width="46" height="48" rx="8" opacity=".8"/>
-<rect x="20" y="22" width="46" height="48" rx="8"/>
-<path d="M30 35H55M30 44H55M30 53H45"/>
-</svg>Queue</div></div>
-<div class="lanes">
-<div class="lane" data-row="export">
-<a class="issue" href="#export"><small>#42</small>Export as CSV</a>
-<div class="track"><svg aria-hidden="true" viewBox="0 0 440 72" fill="none" class="road">
-<path class="faint" d="M0 36H440"/>
-<path class="route" pathLength="1" d="M0 36H145C175 36 165 61 195 61H234C264 61 254 36 284 36H440"/>
-<path class="spur" d="M145 36C175 36 165 61 195 61H234C264 61 254 36 284 36"/>
-<circle cx="50" cy="36" r="6"/><circle cx="145" cy="36" r="6"/>
-<circle class="spur" cx="215" cy="61" r="6"/><circle cx="284" cy="36" r="6"/><circle cx="379" cy="36" r="6"/>
-<path class="endmark" d="M430 29L438 36 430 43"/>
-</svg></div>
-<span class="status"><i aria-hidden="true">✓</i> Ready to merge</span>
-</div>
-<div class="lane second" data-row="question">
-<a class="issue" href="#question"><small>#46</small>Remember last team</a>
-<div class="track"><svg aria-hidden="true" viewBox="0 0 440 72" fill="none" class="road">
-<path class="faint" d="M0 36H440"/>
-<path class="route" pathLength="1" d="M0 36H284"/>
-<circle cx="50" cy="36" r="6"/><circle cx="145" cy="36" r="6"/>
-<rect x="273" y="25" width="22" height="22" rx="4" transform="rotate(45 284 36)"/>
-<path d="M281 31V41M287 31V41"/>
-</svg></div>
-<span class="status"><i aria-hidden="true">?</i> Needs an answer</span>
-</div>
-<div class="lane third" data-row="shortcuts">
-<a class="issue" href="#shortcuts"><small>#48</small>Keyboard shortcuts</a>
-<div class="track"><svg aria-hidden="true" viewBox="0 0 440 72" fill="none" class="road">
-<path class="faint" d="M0 36H440"/>
-<path class="route" pathLength="1" d="M0 36H264C314 36 322 7 284 7H185C156 7 152 36 196 36H260"/>
-<circle cx="50" cy="36" r="6"/><circle cx="145" cy="36" r="6"/>
-<path d="M236 1L228 7 236 13"/><circle cx="284" cy="34" r="6"/>
-</svg></div>
-<span class="status"><i aria-hidden="true">↻</i> In repair</span>
-</div>
-</div>
-</div>
-<div class="evidence" aria-live="polite">
-<article id="export"><div><h3>#42 &nbsp; The name stays in one cell.</h3><p>The check reads “Rivera, Ana” as a single name again. Checks and review cover this revision. By default, you decide whether to merge.</p></div><a href="index.html#repair">See the repair →</a></article>
-<article id="question"><div><h3>#46 &nbsp; What about a shared device?</h3><p>Should a shared computer remember the last team someone used? The agent records this product question on the pull request and waits for a person.</p></div><a href="#dispatcher">Follow the question ↓</a></article>
-<article id="shortcuts"><div><h3>#48 &nbsp; The shortcut opens a new tab.</h3><p>A test catches a collision with the browser’s shortcut. The agent can try a different key, run the checks and return to review. If repair stalls, a person can step in.</p></div><a href="atlas.html#station-b5">See repair station →</a></article>
-</div>
-</div>
-<nav aria-label="On this page" class="jump"><a href="#dispatcher">Dispatcher ↓</a><a href="#foundations">Foundations ↓</a><a href="#learning">Learning ↓</a><a href="explore.html#workspaces">Inside a workspace →</a></nav>
-</section>
-<section id="dispatcher">
-<div class="eyebrow">Dispatcher &nbsp; / &nbsp; One machine</div>
-<h2>What starts next?</h2>
-<p class="intro">You can start each step yourself. If you turn on the dispatcher, a timer wakes it every few minutes. Each wake-up is a <strong>tick</strong>. See what a tick does with the question on #46.</p>
-<div class="tick">
-<div class="inputs">
-<div class="eyebrow">Simulated inputs</div>
-<h3>Remember the last team on a shared device?</h3>
-<label><input id="answered" type="checkbox"><span>Add a sample reply<small>“Only on personal devices.”</small></span></label>
-<label><input id="available" type="checkbox" checked><span>Allow one more session<small>An account has capacity to work.</small></span></label>
-<div class="controls"><button id="run" class="btn">Run a tick →</button><button id="reset">Reset</button></div>
-<noscript><p>With a reply and room to work, the dispatcher can restart the review. With no room, it waits.</p></noscript>
-</div>
-<div class="results" aria-live="polite" aria-atomic="true">
-<div class="eyebrow" id="tick-label">Example result</div>
-<ol>
-<li><strong>Read the records</strong><p id="records">The tracker, pull requests and session log show #46 waiting for an answer. #48 already has an agent.</p></li>
-<li><strong>Check capacity</strong><p id="space">A session is free. The dispatcher skips #48 to avoid starting it twice.</p></li>
-<li><strong id="action">Ask a person</strong><p id="why">The question stays open on #46. A person can answer it on the pull request.</p></li>
-</ol>
-</div>
-</div>
-<details class="more"><summary>What else can a tick do?</summary>
-<div>
-<p><a href="atlas.html#station-b1">Pick up</a> eligible work assigned to the factory. The dispatcher records the launch before starting a session.</p>
-<p><a href="atlas.html#station-b4">Restart review</a> after an answer, a changed revision or a conflict with the base branch. If a pickup stalls or a follow-up fails, it alerts a person.</p>
-<p><a href="atlas.html#station-b7">Start follow-up</a> after a merge. Your repository can separately delegate merging for the exact revision that passed. The dispatcher never answers product questions.</p>
-<a href="https://jig-harness.dev/factory/unattended/">Read about accounts, limits and competing changes ↗</a>
-</div></details>
-</section>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>How the whole factory works · Jig</title>
+    <link rel="icon" href="favicon.svg" />
+    <link rel="stylesheet" href="shared.css" />
+    <link rel="stylesheet" href="system.css" />
+    <script defer src="shared.js"></script>
+    <script defer src="system.js"></script>
+  </head>
+  <body>
+    <header id="site-head">
+      <noscript
+        ><nav class="wrap">
+          <a href="index.html">Jig · One change</a
+          ><a href="atlas.html">Station map</a
+          ><a href="system.html">Whole factory</a>
+        </nav></noscript
+      >
+    </header>
+    <main id="main" class="wrap">
+      <section id="parallel">
+        <div class="eyebrow">The whole factory</div>
+        <h1>One line becomes <span>many.</span></h1>
+        <p class="intro">
+          While you review the CSV export, other agents work in separate copies
+          of the code. One change can pause for a question while another moves
+          ahead.
+        </p>
+        <div class="theatre">
+          <div class="topline">
+            <span
+              >Example
+              <small class="js"
+                >&nbsp; / &nbsp; <span class="js">Inspect a dot</span
+                ><noscript>Pick a change</noscript></small
+              ></span
+            ><button type="button" class="js replay">↻ &nbsp; Replay</button>
+          </div>
+          <div class="stage">
+            <div class="feed" aria-hidden="true">
+              <svg viewBox="0 0 220 306" preserveAspectRatio="none" fill="none">
+                <path
+                  d="M66 153H95C147 153 126 51 185 51H220"
+                  class="route"
+                  pathLength="1"
+                />
+                <path d="M66 153H220" class="route second" pathLength="1" />
+                <path
+                  d="M66 153H95C147 153 126 255 185 255H220"
+                  class="route third"
+                  pathLength="1"
+                />
+              </svg>
+              <div class="papers">
+                <svg
+                  viewBox="0 0 76 74"
+                  fill="var(--panel)"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                >
+                  <rect
+                    x="4"
+                    y="6"
+                    width="46"
+                    height="48"
+                    rx="8"
+                    opacity=".48"
+                  />
+                  <rect
+                    x="12"
+                    y="14"
+                    width="46"
+                    height="48"
+                    rx="8"
+                    opacity=".8"
+                  />
+                  <rect x="20" y="22" width="46" height="48" rx="8" />
+                  <path d="M30 35H55M30 44H55M30 53H45" /></svg
+                >Queue
+              </div>
+            </div>
+            <div class="lanes">
+              <div class="lane" data-row="export">
+                <a class="issue" href="#export"
+                  ><small>#42</small>Export as CSV</a
+                >
+                <div class="track">
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 440 72"
+                    fill="none"
+                    class="road"
+                  >
+                    <path class="faint" d="M0 36H440" />
+                    <path
+                      class="route"
+                      pathLength="1"
+                      d="M0 36H145C175 36 165 61 195 61H234C264 61 254 36 284 36H440"
+                    />
+                    <path
+                      class="spur"
+                      d="M145 36C175 36 165 61 195 61H234C264 61 254 36 284 36"
+                    />
+                    <circle cx="50" cy="36" r="6" />
+                    <circle cx="145" cy="36" r="6" />
+                    <circle class="spur" cx="215" cy="61" r="6" />
+                    <circle cx="284" cy="36" r="6" />
+                    <circle cx="379" cy="36" r="6" />
+                    <path class="endmark" d="M430 29L438 36 430 43" />
+                  </svg>
+                </div>
+                <span class="status"
+                  ><i aria-hidden="true">✓</i> Ready to merge</span
+                >
+              </div>
+              <div class="lane second" data-row="question">
+                <a class="issue" href="#question"
+                  ><small>#46</small>Remember last team</a
+                >
+                <div class="track">
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 440 72"
+                    fill="none"
+                    class="road"
+                  >
+                    <path class="faint" d="M0 36H440" />
+                    <path class="route" pathLength="1" d="M0 36H284" />
+                    <circle cx="50" cy="36" r="6" />
+                    <circle cx="145" cy="36" r="6" />
+                    <rect
+                      x="273"
+                      y="25"
+                      width="22"
+                      height="22"
+                      rx="4"
+                      transform="rotate(45 284 36)"
+                    />
+                    <path d="M281 31V41M287 31V41" />
+                  </svg>
+                </div>
+                <span class="status"
+                  ><i aria-hidden="true">?</i> Needs an answer</span
+                >
+              </div>
+              <div class="lane third" data-row="shortcuts">
+                <a class="issue" href="#shortcuts"
+                  ><small>#48</small>Keyboard shortcuts</a
+                >
+                <div class="track">
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 440 72"
+                    fill="none"
+                    class="road"
+                  >
+                    <path class="faint" d="M0 36H440" />
+                    <path
+                      class="route"
+                      pathLength="1"
+                      d="M0 36H264C314 36 322 7 284 7H185C156 7 152 36 196 36H260"
+                    />
+                    <circle cx="50" cy="36" r="6" />
+                    <circle cx="145" cy="36" r="6" />
+                    <path d="M236 1L228 7 236 13" />
+                    <circle cx="284" cy="34" r="6" />
+                  </svg>
+                </div>
+                <span class="status"
+                  ><i aria-hidden="true">↻</i> In repair</span
+                >
+              </div>
+            </div>
+          </div>
+          <div class="evidence" aria-live="polite">
+            <article id="export">
+              <div>
+                <h3>#42 &nbsp; The name stays in one cell.</h3>
+                <p>
+                  The check reads “Rivera, Ana” as a single name again. Checks
+                  and review cover this revision. By default, you decide whether
+                  to merge.
+                </p>
+              </div>
+              <a href="index.html#repair">See the repair →</a>
+            </article>
+            <article id="question">
+              <div>
+                <h3>#46 &nbsp; What about a shared device?</h3>
+                <p>
+                  Should a shared computer remember the last team someone used?
+                  The agent records this product question on the pull request
+                  and waits for a person.
+                </p>
+              </div>
+              <a href="#dispatcher">Follow the question ↓</a>
+            </article>
+            <article id="shortcuts">
+              <div>
+                <h3>#48 &nbsp; The shortcut opens a new tab.</h3>
+                <p>
+                  A test catches a collision with the browser’s shortcut. The
+                  agent can try a different key, run the checks and return to
+                  review. If repair stalls, a person can step in.
+                </p>
+              </div>
+              <a href="atlas.html#station-b5">See repair station →</a>
+            </article>
+          </div>
+        </div>
+        <nav aria-label="On this page" class="jump">
+          <a href="#dispatcher">Dispatcher ↓</a
+          ><a href="#foundations">Foundations ↓</a
+          ><a href="#learning">Learning ↓</a
+          ><a href="explore.html#workspaces">Inside a workspace →</a>
+        </nav>
+      </section>
+      <section id="dispatcher">
+        <div class="eyebrow">Dispatcher &nbsp; / &nbsp; One machine</div>
+        <h2>What starts next?</h2>
+        <p class="intro">
+          You can start each step yourself. The dispatcher machinery is
+          shipped; its unattended operation remains on the roadmap until
+          live-host checks are recorded. This simulation shows what a future
+          timer <strong>tick</strong> would do with the question on #46.
+        </p>
+        <div class="tick">
+          <div class="inputs">
+            <div class="eyebrow">Simulated inputs</div>
+            <h3>Remember the last team on a shared device?</h3>
+            <label
+              ><input id="answered" type="checkbox" /><span
+                >Add a sample reply<small
+                  >“Only on personal devices.”</small
+                ></span
+              ></label
+            >
+            <label
+              ><input id="available" type="checkbox" checked /><span
+                >Allow one more session<small
+                  >An account has capacity to work.</small
+                ></span
+              ></label
+            >
+            <div class="controls">
+              <button id="run" class="btn">Run a tick →</button
+              ><button id="reset">Reset</button>
+            </div>
+            <noscript
+              ><p>
+                In this planned unattended flow, a reply and room to work let
+                the dispatcher restart the review. With no room, it waits.
+              </p></noscript
+            >
+          </div>
+          <div class="results" aria-live="polite" aria-atomic="true">
+            <div class="eyebrow" id="tick-label">Example result</div>
+            <ol>
+              <li>
+                <strong>Read the records</strong>
+                <p id="records">
+                  The tracker, pull requests and session log show #46 waiting
+                  for an answer. #48 already has an agent.
+                </p>
+              </li>
+              <li>
+                <strong>Check capacity</strong>
+                <p id="space">
+                  A session is free. The dispatcher skips #48 to avoid starting
+                  it twice.
+                </p>
+              </li>
+              <li>
+                <strong id="action">Ask a person</strong>
+                <p id="why">
+                  The question stays open on #46. A person can answer it on the
+                  pull request.
+                </p>
+              </li>
+            </ol>
+          </div>
+        </div>
+        <details class="more">
+          <summary>What else can a tick do?</summary>
+          <div>
+            <p>
+              <a href="atlas.html#station-b1">Pick up</a> eligible work assigned
+              to the factory. The dispatcher records the launch before starting
+              a session.
+            </p>
+            <p>
+              <a href="atlas.html#station-b4">Restart review</a> after an
+              answer, a changed revision or a conflict with the base branch. If
+              a pickup stalls or a follow-up fails, it alerts a person.
+            </p>
+            <p>
+              <a href="atlas.html#station-b7">Start follow-up</a> after a merge.
+              Your repository can separately delegate merging for the exact
+              revision that passed. The dispatcher never answers product
+              questions.
+            </p>
+            <a href="https://jig-harness.dev/factory/unattended/"
+              >Read about accounts, limits and competing changes ↗</a
+            >
+          </div>
+        </details>
+      </section>
 
-<section id="foundations" class="split">
-<div>
-<div class="eyebrow">Foundations</div>
-<h2>What do the agents share?</h2>
-<p class="intro">Each agent starts fresh. Your repository gives them the same vocabulary, rules and checks. Jig supplies reusable practices and skills that help your team put those pieces in place.</p>
-<a class="trail" href="atlas.html#matrix">See who runs each station →</a>
-</div>
-<div class="stack">
-<div class="bridge"><a href="atlas.html#design-level">Design<small>People accept the plan</small></a><span aria-hidden="true">→</span><a href="atlas.html#station-b1">Delivery<small>Agents take an issue</small></a></div>
-<div class="beam" aria-hidden="true"></div>
-<details open><summary>Context <small>What applies here?</small></summary><p>The issue says to export a name and an identifier. A local guide points agents to the CSV writer. The team’s glossary defines “name” the same way for every change.</p></details>
-<details><summary>Verification <small>What could go wrong?</small></summary><p>A template asks for examples during design. Before merge, an automated test reads the exported file back. A reviewer can spot an edge case the test missed.</p></details>
-<details><summary>Knowledge <small>What have we learned?</small></summary><p>A decision record explains why the team chose a CSV writer. Keep the failing example alongside the fix so future agents can reproduce the problem.</p></details>
-<a class="trail" href="https://jig-harness.dev/factory/scaffolding/">Explore the modules behind these jobs ↗</a>
-</div>
-</section>
+      <section id="foundations" class="split">
+        <div>
+          <div class="eyebrow">Foundations</div>
+          <h2>What do the agents share?</h2>
+          <p class="intro">
+            Each agent starts fresh. Your repository gives them the same
+            vocabulary, rules and checks. Jig supplies reusable practices and
+            skills that help your team put those pieces in place.
+          </p>
+          <a class="trail" href="atlas.html#matrix"
+            >See who runs each station →</a
+          >
+        </div>
+        <div class="stack">
+          <div class="bridge">
+            <a href="atlas.html#design-level"
+              >Design<small>People accept the plan</small></a
+            ><span aria-hidden="true">→</span
+            ><a href="atlas.html#station-b1"
+              >Delivery<small>Agents take an issue</small></a
+            >
+          </div>
+          <div class="beam" aria-hidden="true"></div>
+          <details open>
+            <summary>Context <small>What applies here?</small></summary>
+            <p>
+              The issue says to export a name and an identifier. A local guide
+              points agents to the CSV writer. The team’s glossary defines
+              “name” the same way for every change.
+            </p>
+          </details>
+          <details>
+            <summary>Verification <small>What could go wrong?</small></summary>
+            <p>
+              A template asks for examples during design. Before merge, an
+              automated test reads the exported file back. A reviewer can spot
+              an edge case the test missed.
+            </p>
+          </details>
+          <details>
+            <summary>Knowledge <small>What have we learned?</small></summary>
+            <p>
+              A decision record explains why the team chose a CSV writer. Keep
+              the failing example alongside the fix so future agents can
+              reproduce the problem.
+            </p>
+          </details>
+          <a class="trail" href="https://jig-harness.dev/factory/scaffolding/"
+            >Explore the modules behind these jobs ↗</a
+          >
+        </div>
+      </section>
 
-<section id="learning">
-<div class="eyebrow">Learning &nbsp; / &nbsp; After the merge</div>
-<h2>One comma, two paths.</h2>
-<p class="intro">Imagine you merge the export. Another format still needs work. And a reviewer wonders if a different exporter could make the same mistake.</p>
-<div class="fork">
-<div class="owed">
-<h3>Track the work</h3>
-<p>After the merge, an agent files an issue for the other format. The team decides when to put it back in the queue.</p>
-<a href="atlas.html#station-b7" class="trail">Follow-up station →</a>
-</div>
-<div class="lesson">
-<h3>Test the lesson</h3>
-<p>Replay the old mistake against a proposed check. It should catch the split name and accept the fix.</p>
-<div class="example">
-<div class="choices js"><button id="broken" aria-pressed="true">Old export</button><button id="fixed" aria-pressed="false">Repaired export</button></div>
-<div aria-live="polite">
-<code id="csv">Rivera, Ana,12</code>
-<div class="fields" id="cells"><span>Rivera</span><span>Ana</span><span>12</span></div>
-<strong id="verdict">✕ &nbsp; Fails · Expected two fields, got three.</strong>
-</div>
-<noscript><p>The repaired row <code>"Rivera, Ana",12</code> passes with two fields.</p></noscript>
-</div>
-<p>Only make the check required once it catches the miss. Track what it catches, what it flags by mistake and how much it costs to run.</p>
-<a class="trail" href="https://jig-harness.dev/factory/learning-loop/">Explore the learning loop ↗</a>
-</div>
-</div>
-</section>
-<div class="end">
-<h2>What would you like to try?</h2>
-<p>Find out which changes can start together, watch a review restart or see what happens if a shared hub goes offline.</p>
-<a class="btn" href="explore.html">Browse the factory guides →</a><a class="btn outline" href="cases.html#queue">Replay a review queue</a>
-</div><div class="end"><h2>Start with one repository.</h2>
-<p>Audit what’s already in place. Pick one recurring mistake and add a check that catches it.</p>
-<a class="btn" href="https://jig-harness.dev/adopt/existing/">Start with an audit ↗</a>
-<a class="btn outline" href="atlas.html">Explore the station map →</a>
-</div>
-</main>
-<footer id="site-foot"></footer>
-</body>
+      <section id="learning">
+        <div class="eyebrow">Learning &nbsp; / &nbsp; After the merge</div>
+        <h2>One comma, two paths.</h2>
+        <p class="intro">
+          Imagine you merge the export. Another format still needs work. And a
+          reviewer wonders if a different exporter could make the same mistake.
+        </p>
+        <div class="fork">
+          <div class="owed">
+            <h3>Track the work</h3>
+            <p>
+              After the merge, an agent files an issue for the other format. The
+              team decides when to put it back in the queue.
+            </p>
+            <a href="atlas.html#station-b7" class="trail"
+              >Follow-up station →</a
+            >
+          </div>
+          <div class="lesson">
+            <h3>Test the lesson</h3>
+            <p>
+              Replay the old mistake against a proposed check. It should catch
+              the split name and accept the fix.
+            </p>
+            <div class="example">
+              <div class="choices js">
+                <button id="broken" aria-pressed="true">Old export</button
+                ><button id="fixed" aria-pressed="false">
+                  Repaired export
+                </button>
+              </div>
+              <div aria-live="polite">
+                <code id="csv">Rivera, Ana,12</code>
+                <div class="fields" id="cells">
+                  <span>Rivera</span><span>Ana</span><span>12</span>
+                </div>
+                <strong id="verdict"
+                  >✕ &nbsp; Fails · Expected two fields, got three.</strong
+                >
+              </div>
+              <noscript
+                ><p>
+                  The repaired row <code>"Rivera, Ana",12</code> passes with two
+                  fields.
+                </p></noscript
+              >
+            </div>
+            <p>
+              Only make the check required once it catches the miss. Track what
+              it catches, what it flags by mistake and how much it costs to run.
+            </p>
+            <a
+              class="trail"
+              href="https://jig-harness.dev/factory/learning-loop/"
+              >Explore the learning loop ↗</a
+            >
+          </div>
+        </div>
+      </section>
+      <div class="end">
+        <h2>What would you like to try?</h2>
+        <p>
+          Find out which changes can start together, watch a review restart or
+          see what happens if a shared hub goes offline.
+        </p>
+        <a class="btn" href="explore.html">Browse the factory guides →</a
+        ><a class="btn outline" href="cases.html#queue"
+          >Replay a review queue</a
+        >
+      </div>
+      <div class="end">
+        <h2>Start with one repository.</h2>
+        <p>
+          Audit what’s already in place. Pick one recurring mistake and add a
+          check that catches it.
+        </p>
+        <a class="btn" href="https://jig-harness.dev/adopt/existing/"
+          >Start with an audit ↗</a
+        >
+        <a class="btn outline" href="atlas.html">Explore the station map →</a>
+      </div>
+    </main>
+    <footer id="site-foot"></footer>
+  </body>
 </html>

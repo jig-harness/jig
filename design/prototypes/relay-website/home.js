@@ -25,7 +25,7 @@ $('#station').href='atlas.html#station-b'+station
 $('#station').textContent=['','Pick up','Build','Open','Drive','Repair','Merge','Follow up'][station]+' station →'
 $('#counter').textContent='EXAMPLE  /  0'+(i+1)+' OF 06'
 $('#prev').href='#'+(merged||wait?'merge':ids[i-1]||'overview')
-$('#next').textContent=action+' →';$('#next').href=i===5?'system.html#parallel':'#'+ids[i+1]
+ $('#next').textContent=action+' →';$('#next').href=merged?'atlas.html#station-b6':i===5?'system.html#parallel':'#'+ids[i+1]
 }
 function focusStep(changed){
 if(changed&&!document.activeElement.closest('.labels, .controls'))$('#next').focus({preventScroll:true})
@@ -44,7 +44,7 @@ if(i>=0){
 if(changed&&scrollY>84&&(key==='overview'||i>=0))window.scrollTo(0,0)
 }
 draw(false);window.addEventListener('hashchange',()=>draw(true))
-const allowStep=e=>!e.altKey&&!e.ctrlKey&&!e.metaKey&&!$('dialog[open]')&&!e.target.closest('input,textarea,select')&&$('.stage').getBoundingClientRect().bottom>=100
+const allowStep=e=>!e.altKey&&!e.ctrlKey&&!e.metaKey&&!$('dialog[open]')&&!e.target.closest('a,button,input,textarea,select,[contenteditable]')&&$('.stage').getBoundingClientRect().bottom>=100
 document.addEventListener('keydown',e=>{
 if(!allowStep(e))return
 const i=ids.indexOf(location.hash.slice(1))

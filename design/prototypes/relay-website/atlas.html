@@ -1,157 +1,1887 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Station map · Jig</title>
-<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="atlas.css"><script defer src="shared.js"></script><script defer src="atlas.js"></script></head>
-<body><header id="site-head"><noscript><nav class="wrap"><a href="index.html">One change</a><a href="atlas.html">Station map</a><a href="system.html">Whole factory</a><a href="explore.html">Factory guides</a><a href="docs.html">Docs</a></nav></noscript></header>
-<main id="main" class="wrap">
-<div class="intro"><h1>Station map</h1><p>Choose a station to see who acts and what they pass on.</p></div>
-<nav class="switch" aria-label="Map views"><a href="#line-level" data-tab="line-level">Delivery line</a><a data-tab="design-level" href="#design-level">Design<span> stages</span></a><a data-tab="matrix" href="#matrix">Who <span>works where</span><em>acts</em></a></nav>
-<div class="board"><section class="view" data-map="b" id="line-level"><div class="field b"><svg class="rail wide" viewBox="0 0 1200 304" preserveAspectRatio="none" aria-hidden="true"><g class="blue"><path class="halo" d="M100 104V75Q100 48 127 48H1069Q1096 48 1096 75V104M592 48V104"/><path class="wire" d="M100 104V75Q100 48 127 48H1069Q1096 48 1096 75V104M592 48V104"/><path class="spark" pathLength="100" style="--at:0s" d="M100 104V75Q100 48 127 48H1069Q1096 48 1096 75V104M592 48V104"/></g><g class="mint"><path class="halo" d="M100 126H1096"/><path class="wire" d="M100 126H1096"/><path class="spark" pathLength="100" style="--at:-2s" d="M100 126H1096"/></g><g class="red"><path class="halo" d="M622 126H708Q753 126 753 171V207M725 236H554Q512 236 512 194V168Q512 126 554 126H568"/><path class="wire" d="M622 126H708Q753 126 753 171V207M725 236H554Q512 236 512 194V168Q512 126 554 126H568"/><path class="spark" pathLength="100" style="--at:-4s" d="M622 126H708Q753 126 753 171V207M725 236H554Q512 236 512 194V168Q512 126 554 126H568"/></g><g class="mint"><path class="halo" d="M1096 154V210Q1096 236 1070 236H951"/><path class="wire" d="M1096 154V210Q1096 236 1070 236H951"/><path class="spark" pathLength="100" style="--at:-6s" d="M1096 154V210Q1096 236 1070 236H951"/></g></svg><svg class="rail narrow" viewBox="0 0 360 360" preserveAspectRatio="none" aria-hidden="true"><g class="mint"><path class="halo" d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180V292H298"/><path class="wire" d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180V292H298"/><path class="spark" pathLength="100" style="--at:0s" d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180V292H298"/></g><g class="red"><path class="halo" d="M180 174H62M62 174V154Q62 121 95 121H147Q180 121 180 154V174"/><path class="wire" d="M180 174H62M62 174V154Q62 121 95 121H147Q180 121 180 154V174"/><path class="spark" pathLength="100" style="--at:-2s" d="M180 174H62M62 174V154Q62 121 95 121H147Q180 121 180 154V174"/></g><g class="mint"><path class="halo" d="M298 292H320Q349 292 349 265V258Q349 241 328 241H307"/><path class="wire" d="M298 292H320Q349 292 349 265V258Q349 241 328 241H307"/><path class="spark" pathLength="100" style="--at:-4s" d="M298 292H320Q349 292 349 265V258Q349 241 328 241H307"/></g></svg><a class="callout blue wide" style="left:29%;top:15.8%" href="system.html#dispatcher">Dispatcher ↗</a><a href="#station-b1" class="callout wide" style="left:83%;top:77.6%">← New ticket</a><span class="callout red wide" style="left:52%;top:77.6%">← Recheck</span><span class="return-arrow narrow" aria-hidden="true">→</span><a class="callout narrow sidefeed" href="#station-b1">New ticket</a>
-<a class="stop b1 started mint" href="#station-b1" style="--x:8.333333333333334%;--y:41.44736842105263%;--mx:17.22222222222222%;--my:13.88888888888889%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13H8L10 16H14L16 13H20M12 2V11M8 7L12 11L16 7M7 6H5L2 13V20H22V13L19 6H17"/></svg></span><span class="stoplabel"><b>01</b> Pick up</span></a><a class="stop b2  mint" href="#station-b2" style="--x:22%;--y:41.44736842105263%;--mx:50%;--my:13.88888888888889%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 6L2 12L7 18M17 6L22 12L17 18M14 4L10 20"/></svg></span><span class="stoplabel"><b>02</b> Build</span></a><a class="stop b3  mint" href="#station-b3" style="--x:35.666666666666664%;--y:41.44736842105263%;--mx:82.77777777777777%;--my:13.88888888888889%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9v6M9 6A3 3 0 1 1 3 6A3 3 0 0 1 9 6M9 18A3 3 0 1 1 3 18A3 3 0 0 1 9 18M21 18A3 3 0 1 1 15 18A3 3 0 0 1 21 18M18 15V10Q18 6 14 6H12M15 3L12 6L15 9"/></svg></span><span class="stoplabel"><b>03</b> Open</span></a><a class="stop b4 started mint" href="#station-b4" style="--x:49.333333333333336%;--y:41.44736842105263%;--mx:50%;--my:48.33333333333333%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5M4 9a8.3 8.3 0 0 1 16 2M20 15a8.3 8.3 0 0 1-16-2"/></svg></span><span class="stoplabel"><b>04</b> Drive</span></a><a class="stop b5  red" href="#station-b5" style="--x:62.75%;--y:77.63157894736842%;--mx:17.22222222222222%;--my:48.33333333333333%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 9L15 14L10 9L15 4A7 7 0 0 0 6 13L2 17L6 21L11 16A7 7 0 0 0 20 9Z"/></svg></span><span class="stoplabel"><b>05</b> Repair</span></a><a class="stop b6  amber" href="#station-b6" style="--x:76.66666666666667%;--y:41.44736842105263%;--mx:50%;--my:81.11111111111111%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8M4 21C4 12 20 12 20 21"/></svg></span><span class="stoplabel"><b>06</b> Merge</span></a><a class="stop b7 started mint" href="#station-b7" style="--x:91.33333333333333%;--y:41.44736842105263%;--mx:82.77777777777777%;--my:81.11111111111111%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12L9 17L19 7M16 16H22M19 13V19"/></svg></span><span class="stoplabel"><b>07</b> Follow up</span></a>
-</div><div class="legend"><a href="system.html#dispatcher" class="blue">Dispatcher starts 1, 4 and 7 ↗</a><a href="#station-b5" class="red">Repair if needed</a><a href="#station-b6" class="amber">You merge</a><button type="button" class="motion" aria-pressed="false">Ⅱ &nbsp;Pause</button></div></section><section class="view" data-map="a" id="design-level"><div class="field a"><svg class="rail wide" viewBox="0 0 1200 304" preserveAspectRatio="none" aria-hidden="true"><g class="mint"><path class="halo" d="M105 128H1094"/><path class="wire" d="M105 128H1094"/><path class="spark" pathLength="100" style="--at:0s" d="M105 128H1094"/></g><g class="amber"><path class="halo" d="M105 98V86Q105 52 139 52H1060Q1094 52 1094 86V98M350 52V98M600 52V98M844 52V98"/><path class="wire" d="M105 98V86Q105 52 139 52H1060Q1094 52 1094 86V98M350 52V98M600 52V98M844 52V98"/><path class="spark" pathLength="100" style="--at:-2s" d="M105 98V86Q105 52 139 52H1060Q1094 52 1094 86V98M350 52V98M600 52V98M844 52V98"/></g><g class="blue"><path class="halo" d="M844 154V218Q844 244 818 244H376Q350 244 350 218V154M600 244V154"/><path class="wire" d="M844 154V218Q844 244 818 244H376Q350 244 350 218V154M600 244V154"/><path class="spark" pathLength="100" style="--at:-4s" d="M844 154V218Q844 244 818 244H376Q350 244 350 218V154M600 244V154"/></g></svg><svg class="rail narrow" viewBox="0 0 360 252" preserveAspectRatio="none" aria-hidden="true"><g class="mint"><path class="halo" d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180"/><path class="wire" d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180"/><path class="spark" pathLength="100" style="--at:0s" d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180"/></g><g class="blue"><path class="halo" d="M298 174H268Q239 174 239 148V137Q239 115 214 115H150Q119 115 119 89V50"/><path class="wire" d="M298 174H268Q239 174 239 148V137Q239 115 214 115H150Q119 115 119 89V50"/><path class="spark" pathLength="100" style="--at:-2s" d="M298 174H268Q239 174 239 148V137Q239 115 214 115H150Q119 115 119 89V50"/></g></svg><a class="callout amber wide" style="left:39%;top:17.1%" href="#station-band">Review at every stage</a><span class="callout blue wide" style="left:40%;top:80%">← Revisit decisions</span>
-<a class="stop a1  mint" href="#station-a1" style="--x:8.75%;--y:42.10526315789474%;--mx:17.22222222222222%;--my:19.841269841269842%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6"/></svg></span><span class="stoplabel"><b>01</b> Research</span></a><a class="stop a2  amber" href="#station-a2" style="--x:29.166666666666668%;--y:42.10526315789474%;--mx:50%;--my:19.841269841269842%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h1m4 0h10M5 12h1m4 0h10M5 18h1m4 0h10"/></svg></span><span class="stoplabel"><b>02</b> Requirements</span></a><a class="stop a3  mint" href="#station-a3" style="--x:50%;--y:42.10526315789474%;--mx:82.77777777777777%;--my:19.841269841269842%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16h6v5H3zM15 16h6v5h-6zM9 3h6v5H9zm3 5v4m-6 4v-4h12v4"/></svg></span><span class="stoplabel"><b>03</b> Architecture</span></a><a class="stop a4  mint" href="#station-a4" style="--x:70.33333333333333%;--y:42.10526315789474%;--mx:82.77777777777777%;--my:69.04761904761905%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4H21V20H3ZM3 9H21M9 9V20"/></svg></span><span class="stoplabel"><b>04</b> Prototype</span></a><a class="stop a5  amber" href="#station-a5" style="--x:91.16666666666667%;--y:42.10526315789474%;--mx:50%;--my:69.04761904761905%"><span class="lens"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h15v14H6zM3 8v13h14M10 9h7m-7 4h4"/></svg></span><span class="stoplabel"><b>05</b> Plan and file</span></a>
-</div><div class="legend"><a href="#station-band" class="amber">A person accepts each stage</a><a href="#station-a4" class="blue">Prototype for interfaces</a><a href="#station-b1">Ready tickets enter the line →</a><button type="button" class="motion" aria-pressed="false">Ⅱ &nbsp;Pause</button></div></section><section class="view" data-map="matrix" id="matrix"><div class="mxintro"><h2>Who works where?</h2><p>Choose a name to trace its role. Select a station to see what it hands on.</p><div class="mxkey"><span>/ Skill</span><span>@ Agent</span><span>› Tool</span><span>↗ Roadmap</span></div><p></p></div>
-<div class="mxrows"><div class="mxtop"><div>Role</div><a href="#station-a1">Research</a><a href="#station-a2">Requirements</a><a href="#station-a3">Architecture</a><a href="#station-a4">Prototype</a><a href="#station-a5">Plan and file</a><a href="#station-band">Every stage</a><a href="#station-b1">Pick up</a><a href="#station-b2">Build</a><a href="#station-b3">Open</a><a href="#station-b4">Drive</a><a href="#station-b5">Repair</a><a href="#station-b6">Merge</a><a href="#station-b7">Follow up</a></div>
-<div class="mxrow" data-key="a-person"><a class="name" id="actor-a-person" href="#actor-a-person">A person</a><div class="mxinfo"><p>A person sets the requirements, accepts the design, decides when to merge and can start follow-up.</p><a href="https://jig-harness.dev/factory/#person">What stays with a person →</a></div>
-<div class="no"></div><a class="at" aria-label="A person at Requirements" title="A person at Requirements" href="#station-a2"><span>Requirements</span>•</a><div class="no"></div><div class="no"></div><a class="at" aria-label="A person at Plan and file" title="A person at Plan and file" href="#station-a5"><span>Plan and file</span>•</a><a class="at" aria-label="A person at Every stage" title="A person at Every stage" href="#station-band"><span>Every stage</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="A person at Merge" title="A person at Merge" href="#station-b6"><span>Merge</span>•</a><a class="at" aria-label="A person at Follow up" title="A person at Follow up" href="#station-b7"><span>Follow up</span>•</a></div><div class="mxrow" data-key="dispatcher"><a class="name" id="actor-dispatcher" href="#actor-dispatcher">› dispatcher</a><div class="mxinfo"><p>On a timer, the dispatcher checks what is ready to start or resume. It can start pickup, review and follow-up.</p><a href="system.html#dispatcher">With nobody at the keyboard →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="› dispatcher at Pick up" title="› dispatcher at Pick up" href="#station-b1"><span>Pick up</span>•</a><div class="no"></div><div class="no"></div><a class="at" aria-label="› dispatcher at Drive" title="› dispatcher at Drive" href="#station-b4"><span>Drive</span>•</a><div class="no"></div><div class="no"></div><a class="at" aria-label="› dispatcher at Follow up" title="› dispatcher at Follow up" href="#station-b7"><span>Follow up</span>•</a></div><div class="mxrow" data-key="launcher"><a class="name" id="actor-launcher" href="#actor-launcher">› launcher</a><div class="mxinfo"><p>Opens a ticket from a tracker in an agent workspace for the right repository.</p><a href="https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md">Open its README →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="› launcher at Pick up" title="› launcher at Pick up" href="#station-b1"><span>Pick up</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="repository-follow-up"><a class="name" id="actor-repository-follow-up" href="#actor-repository-follow-up">› repository follow-up</a><div class="mxinfo"><p>A person or the dispatcher starts the follow-up command chosen by the repository. The default command runs /followup.</p><a href="https://jig-harness.dev/factory/line/#line">Read how it runs →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="› repository follow-up at Follow up" title="› repository follow-up at Follow up" href="#station-b7"><span>Follow up</span>•</a></div><div class="mxrow" data-key="review-arbiter"><a class="name" id="actor-review-arbiter" href="#actor-review-arbiter">@review-arbiter</a><div class="mxinfo"><p>When a finding is disputed, this agent reads the code and recommends an outcome. It leaves edits to the author.</p><a href="https://jig-harness.dev/skills/review-arbiter/">Open the agent →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="@review-arbiter at Drive" title="@review-arbiter at Drive" href="#station-b4"><span>Drive</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="adr"><a class="name" id="actor-adr" href="#actor-adr">/adr</a><div class="mxinfo"><p>Records an architecture decision and checks any rules the team derives from it.</p><a href="https://jig-harness.dev/skills/adr/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><a class="at" aria-label="/adr at Architecture" title="/adr at Architecture" href="#station-a3"><span>Architecture</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="decide"><a class="name" id="actor-decide" href="#actor-decide">/decide</a><div class="mxinfo"><p>Looks for earlier decisions before ruling on a technical dilemma or bringing it to a person.</p><a href="https://jig-harness.dev/skills/decide/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/decide at Every stage" title="/decide at Every stage" href="#station-band"><span>Every stage</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="design-brief-builder"><a class="name" id="actor-design-brief-builder" href="#actor-design-brief-builder">/design-brief-builder</a><div class="mxinfo"><p>Assembles the design brief and checks the files returned by a design session.</p><a href="https://jig-harness.dev/skills/design-brief-builder/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/design-brief-builder at Prototype" title="/design-brief-builder at Prototype" href="#station-a4"><span>Prototype</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="do-item"><a class="name" id="actor-do-item" href="#actor-do-item">/do-item</a><div class="mxinfo"><p>Takes a ticket, routes it to an agent and carries the change through its first review to an open pull request.</p><a href="https://jig-harness.dev/skills/do-item/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/do-item at Pick up" title="/do-item at Pick up" href="#station-b1"><span>Pick up</span>•</a><a class="at" aria-label="/do-item at Build" title="/do-item at Build" href="#station-b2"><span>Build</span>•</a><a class="at" aria-label="/do-item at Open" title="/do-item at Open" href="#station-b3"><span>Open</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="drive-pr"><a class="name" id="actor-drive-pr" href="#actor-drive-pr">/drive-pr</a><div class="mxinfo"><p>Starts a fresh agent for each review round. It stops with a recorded result, such as a clean review or a question for a person.</p><a href="https://jig-harness.dev/skills/drive-pr/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/drive-pr at Drive" title="/drive-pr at Drive" href="#station-b4"><span>Drive</span>•</a><a class="at" aria-label="/drive-pr at Repair" title="/drive-pr at Repair" href="#station-b5"><span>Repair</span>•</a><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="explain"><a class="name" id="actor-explain" href="#actor-explain">/explain</a><div class="mxinfo"><p>Explains how a system works today, with dated evidence and links to the source.</p><a href="https://jig-harness.dev/skills/explain/">Open the skill →</a></div>
-<a class="at" aria-label="/explain at Research" title="/explain at Research" href="#station-a1"><span>Research</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="fix-ci"><a class="name" id="actor-fix-ci" href="#actor-fix-ci">/fix-ci</a><div class="mxinfo"><p>Reads a failed automated check, groups the errors and verifies the fix locally before pushing it. A person can run this skill separately.</p><a href="https://jig-harness.dev/skills/fix-ci/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/fix-ci at Repair" title="/fix-ci at Repair" href="#station-b5"><span>Repair</span>•</a><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="followup"><a class="name" id="actor-followup" href="#actor-followup">/followup</a><div class="mxinfo"><p>Checks what remains after a merge, including tracker updates, deferred findings and release steps.</p><a href="https://jig-harness.dev/skills/followup/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/followup at Follow up" title="/followup at Follow up" href="#station-b7"><span>Follow up</span>•</a></div><div class="mxrow" data-key="red-team"><a class="name" id="actor-red-team" href="#actor-red-team">/red-team</a><div class="mxinfo"><p>Challenges the requirements or architecture from different perspectives, including security and performance.</p><a href="https://jig-harness.dev/skills/red-team/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/red-team at Every stage" title="/red-team at Every stage" href="#station-band"><span>Every stage</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="resolve-conflicts"><a class="name" id="actor-resolve-conflicts" href="#actor-resolve-conflicts">/resolve-conflicts</a><div class="mxinfo"><p>Traces why each side of a conflict changed, combines the intended changes and regenerates derived files.</p><a href="https://jig-harness.dev/skills/resolve-conflicts/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/resolve-conflicts at Repair" title="/resolve-conflicts at Repair" href="#station-b5"><span>Repair</span>•</a><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="resolve-review-comments"><a class="name" id="actor-resolve-review-comments" href="#actor-resolve-review-comments">/resolve-review-comments</a><div class="mxinfo"><p>Gives every open review thread an outcome, verifies any fixes and repeats until reviewers settle.</p><a href="https://jig-harness.dev/skills/resolve-review-comments/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/resolve-review-comments at Drive" title="/resolve-review-comments at Drive" href="#station-b4"><span>Drive</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="review"><a class="name" id="actor-review" href="#actor-review">/review</a><div class="mxinfo"><p>Checks a change against the repository’s decisions and the rules that apply to the areas it touches.</p><a href="https://jig-harness.dev/skills/review/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/review at Every stage" title="/review at Every stage" href="#station-band"><span>Every stage</span>•</a><div class="no"></div><a class="at" aria-label="/review at Build" title="/review at Build" href="#station-b2"><span>Build</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="work-batch"><a class="name" id="actor-work-batch" href="#actor-work-batch">/work-batch</a><div class="mxinfo"><p>Groups small independent issues from one area into a single pull request with one commit per issue.</p><a href="https://jig-harness.dev/skills/work-batch/">Open the skill →</a></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="/work-batch at Open" title="/work-batch at Open" href="#station-b3"><span>Open</span>•</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div></div><div class="mxrow" data-key="roadmap"><a class="name" id="actor-roadmap" href="#actor-roadmap">Roadmap</a><div class="mxinfo"><p>Planned work stays visible alongside the stations it would change.</p></div>
-<div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="Roadmap at Plan and file" title="Roadmap at Plan and file" href="https://jig-harness.dev/whats-new/#rm-later"><span>Plan and file</span>↗</a><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><div class="no"></div><a class="at" aria-label="Roadmap at Merge" title="Roadmap at Merge" href="https://jig-harness.dev/whats-new/#rm-item-9"><span>Merge</span>↗</a><div class="no"></div></div></div></section>
-<div class="details" aria-live="polite"><article id="station-a1" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Design / 01 · Research</div>
-<div class="pager"><a href="#station-a2" aria-label="View Requirements">→</a></div></div>
-<h2>What do we know already?</h2><p>Investigate one question at a time. Compare options, cite the evidence and date the recommendation. If the answer changes a design decision, capture that decision in the repository.</p>
-
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>An open question</strong></div><div class="pair"><span>Hands on</span><strong>A dated research note</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-explain" title="Find explain in the matrix">/explain</a></div></div>
-<a class="road" href="https://jig-harness.dev/whats-new/#rm-item-3">Roadmap · Starting a new project ↗</a>
-</div><a class="return narrow" href="#design-level">↑ Back to the map</a></article><article id="station-a2" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Design / 02 · Requirements</div>
-<div class="pager"><a href="#station-a1" aria-label="View Research">←</a><a href="#station-a3" aria-label="View Architecture">→</a></div></div>
-<h2>What should change for someone?</h2><p>Describe the result a person needs from the product. Write acceptance criteria the team can check and leave the choice of technology for the next stage.</p>
-
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>Research and a user need</strong></div><div class="pair"><span>Hands on</span><strong>A product requirements document</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-a-person" title="Find A person in the matrix">A person</a></div></div>
-
-</div><a class="return narrow" href="#design-level">↑ Back to the map</a></article><article id="station-a3" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Design / 03 · Architecture</div>
-<div class="pager"><a href="#station-a2" aria-label="View Requirements">←</a><a href="#station-a4" aria-label="View Prototype">→</a></div></div>
-<h2>How will the team build it?</h2><p>Translate the requirements into a design. Record significant choices, alternatives and consequences so the next contributor can understand the tradeoffs.</p>
-
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>Accepted requirements</strong></div><div class="pair"><span>Hands on</span><strong>A design and its decision records</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-adr" title="Find adr in the matrix">/adr</a></div></div>
-
-</div><a class="return narrow" href="#design-level">↑ Back to the map</a></article><article id="station-a4" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Design / 04 · Prototype</div>
-<div class="pager"><a href="#station-a3" aria-label="View Architecture">←</a><a href="#station-a5" aria-label="View Plan and file">→</a></div></div>
-<h2>Try the interface first.</h2><p>For interface work, make a prototype from a brief. Review it critically, then revise it. Trying the interaction can send the team back to its requirements or architecture.</p>
-
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>A brief for an interface</strong></div><div class="pair"><span>Hands on</span><strong>The accepted prototype</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-design-brief-builder" title="Find design-brief-builder in the matrix">/design-brief-builder</a></div></div>
-
-</div><a class="return narrow" href="#design-level">↑ Back to the map</a></article><article id="station-a5" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Design / 05 · Plan and file</div>
-<div class="pager"><a href="#station-a4" aria-label="View Prototype">←</a><a href="#station-band" aria-label="View Every stage">→</a></div></div>
-<h2>Split the work into changes.</h2><p>Give each work item its own plan. Mark changes that need extra checks, such as a data migration. The dispatcher can start independent items together when capacity allows.</p>
-<a href="system.html#dispatcher">See work start in parallel →</a>
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>An accepted design</strong></div><div class="pair"><span>Hands on</span><strong>An epic of planned work items</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-a-person" title="Find A person in the matrix">A person</a></div></div>
-<a class="road" href="https://jig-harness.dev/whats-new/#rm-later">Roadmap · Epic planning on the tracker ↗</a>
-</div><a class="return narrow" href="#design-level">↑ Back to the map</a></article><article id="station-band" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Design / Every stage</div>
-<div class="pager"><a href="#station-a5" aria-label="View Plan and file">←</a><a href="#station-b1" aria-label="View Pick up">→</a></div></div>
-<h2>A person accepts each step.</h2><p>Reviewers challenge each proposal against the repository’s decisions. They test assumptions from different perspectives and flag dilemmas that need a ruling. Revise the work until a person accepts it.</p>
-<a href="#station-b1">Follow one ready ticket →</a>
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>A proposed result</strong></div><div class="pair"><span>Hands on</span><strong>An accepted result for the next stage</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-review" title="Find review in the matrix">/review</a><a href="#actor-decide" title="Find decide in the matrix">/decide</a><a href="#actor-red-team" title="Find red-team in the matrix">/red-team</a><a href="#actor-a-person" title="Find A person in the matrix">A person</a></div></div>
-
-</div><a class="return narrow" href="#design-level">↑ Back to the map</a></article><article id="station-b1" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Delivery / 01 · Pick up</div>
-<div class="pager"><a href="#station-b7" aria-label="View Follow up">←</a><a href="#station-b2" aria-label="View Build">→</a></div></div>
-<h2>Give one change a place to work.</h2><p>An agent takes a ready ticket, finds or creates a branch and opens an isolated workspace. Other ready tickets can start alongside it without sharing files.</p>
-
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>A ready ticket</strong></div><div class="pair"><span>Hands on</span><strong>A branch, a workspace and a plan</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-do-item" title="Find do-item in the matrix">/do-item</a><a href="#actor-launcher" title="Find launcher in the matrix">› launcher</a><a href="#actor-dispatcher" title="Find dispatcher in the matrix">› dispatcher</a></div></div>
-
-</div><a class="return narrow" href="#line-level">↑ Back to the map</a></article><article id="station-b2" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Delivery / 02 · Build</div>
-<div class="pager"><a href="#station-b1" aria-label="View Pick up">←</a><a href="#station-b3" aria-label="View Open">→</a></div></div>
-<h2>Check the change before it leaves.</h2><p>The agent makes the change, then checks it against the plan. A local review covers the areas it touches before the first push, even when the change is small.</p>
-
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>A branch and a plan</strong></div><div class="pair"><span>Hands on</span><strong>The change, reviewed before its first push</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-do-item" title="Find do-item in the matrix">/do-item</a><a href="#actor-review" title="Find review in the matrix">/review</a></div></div>
-
-</div><a class="return narrow" href="#line-level">↑ Back to the map</a></article><article id="station-b3" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Delivery / 03 · Open</div>
-<div class="pager"><a href="#station-b2" aria-label="View Build">←</a><a href="#station-b4" aria-label="View Drive">→</a></div></div>
-<h2>Bring the work to reviewers.</h2><p>The agent opens a pull request against the right branch. The repository decides whether it starts in draft. Related small changes can share a pull request.</p>
-
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>A locally reviewed change</strong></div><div class="pair"><span>Hands on</span><strong>A pull request</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-do-item" title="Find do-item in the matrix">/do-item</a><a href="#actor-work-batch" title="Find work-batch in the matrix">/work-batch</a></div></div>
-
-</div><a class="return narrow" href="#line-level">↑ Back to the map</a></article><article id="station-b4" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Delivery / 04 · Drive</div>
-<div class="pager"><a href="#station-b3" aria-label="View Open">←</a><a href="#station-b5" aria-label="View Repair">→</a></div></div>
-<h2>Give every finding an outcome.</h2><p>The drive waits for reviewers, answers each finding and records the result on the pull request. After a fix, it checks the new code again. A decision only you can make pauses the work.</p>
-<a href="#record">Read a real review history ↓</a>
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>An open pull request</strong></div><div class="pair"><span>Hands on</span><strong>A recorded outcome for every finding</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-drive-pr" title="Find drive-pr in the matrix">/drive-pr</a><a href="#actor-resolve-review-comments" title="Find resolve-review-comments in the matrix">/resolve-review-comments</a><a href="#actor-review-arbiter" title="Find review-arbiter in the matrix">@review-arbiter</a><a href="#actor-dispatcher" title="Find dispatcher in the matrix">› dispatcher</a></div></div>
-
-</div><a class="return narrow" href="#line-level">↑ Back to the map</a></article><article id="station-b5" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Delivery / 05 · Repair</div>
-<div class="pager"><a href="#station-b4" aria-label="View Drive">←</a><a href="#station-b6" aria-label="View Merge">→</a></div></div>
-<h2>Fix the break and check again.</h2><p>If a check fails or the branch conflicts with newer code, the agent has a limited number of tries to repair it. The change goes back to Drive so reviewers see the new version.</p>
-<a href="index.html#repair">Replay the export fix →</a>
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>A failed check or a conflict</strong></div><div class="pair"><span>Hands on</span><strong>Passing checks and no conflicts</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-drive-pr" title="Find drive-pr in the matrix">/drive-pr</a><a href="#actor-resolve-conflicts" title="Find resolve-conflicts in the matrix">/resolve-conflicts</a><a href="#actor-fix-ci" title="Find fix-ci in the matrix">/fix-ci</a></div></div>
-<a class="road" href="https://jig-harness.dev/whats-new/#rm-later">Roadmap · Running /fix-ci from Drive ↗</a>
-</div><a class="return narrow" href="#line-level">↑ Back to the map</a></article><article id="station-b6" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Delivery / 06 · Merge</div>
-<div class="pager"><a href="#station-b5" aria-label="View Repair">←</a><a href="#station-b7" aria-label="View Follow up">→</a></div></div>
-<h2>You decide when to merge.</h2><p>Review the latest version alongside its checks and review history. A clean result means the change is ready for your decision. You can merge it or ask for another change.</p>
-
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>A reviewed change with passing checks</strong></div><div class="pair"><span>Hands on</span><strong>A merged pull request</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-a-person" title="Find A person in the matrix">A person</a></div></div>
-<a class="road" href="https://jig-harness.dev/whats-new/#rm-item-9">Roadmap · Delegated merge ↗</a>
-</div><a class="return narrow" href="#line-level">↑ Back to the map</a></article><article id="station-b7" class="entry" tabindex="-1">
-<div class="story"><div class="row"><div class="eyebrow">Delivery / 07 · Follow up</div>
-<div class="pager"><a href="#station-b6" aria-label="View Merge">←</a><a href="#station-b1" aria-label="View Pick up">→</a></div></div>
-<h2>Carry the loose ends forward.</h2><p>After the merge, the repository’s follow-up updates the tracker and records any work that remains. A deferred finding gets its own ticket and can enter the line at Pick up.</p>
-<a href="#station-b1">Start a new ticket →</a>
-</div><div class="facts">
-<div class="pair"><span>Receives</span><strong>A merged pull request</strong></div><div class="pair"><span>Hands on</span><strong>New tickets for remaining work</strong></div>
-<div class="pair"><span>Who acts</span><div class="tags"><a href="#actor-repository-follow-up" title="Find repository follow-up in the matrix">› repository follow-up</a><a href="#actor-followup" title="Find followup in the matrix">/followup</a><a href="#actor-a-person" title="Find A person in the matrix">A person</a><a href="#actor-dispatcher" title="Find dispatcher in the matrix">› dispatcher</a></div></div>
-
-</div><a class="return narrow" href="#line-level">↑ Back to the map</a></article></div></div>
-<div class="lower"><details id="record"><summary><span class="eyebrow">From the records &nbsp; / &nbsp; 02 Nov 2026</span>One change through the line</summary>
-<p><a href="https://github.com/jig-harness/jig/pull/409">Jig pull request #409 ↗</a> made the workspace card move on the board as the work advanced. Here’s what happened, in UTC.</p>
-<ol><li><time>14:27</time><a href="#station-b3">Open</a><p>An agent opens a draft pull request with the change and its tests.</p></li><li><time>15:05</time><a href="#station-b4">Drive</a><p>Review starts. By 18:42 the checks pass and every thread has an outcome.</p></li><li><time>21:11</time><a href="#station-b4">Drive</a><p>New code on the main branch creates a conflict. The dispatcher restarts the review.</p></li><li><time>21:14</time><a href="#station-b5">Repair</a><p>The drive brings in the new code and resolves the conflict.</p></li><li><time>21:55</time><a href="#station-b4">Drive</a><p>Reviewers find seven more issues. The drive fixes them all and finishes at 22:29.</p></li><li><time>22:46</time><a href="#station-b6">Merge</a><p>A person merges the pull request.</p></li><li><time>22:47</time><a href="#station-b7">Follow up</a><p>Someone starts follow-up. The dispatcher sees it running and avoids starting it twice. A broken link leads to <a href='https://github.com/jig-harness/jig/pull/420'>a separate fix ↗</a> that a person merges at 23:13.</p></li></ol>
-<a href="https://github.com/jig-harness/jig/blob/main/website/src/data/walkthrough.yaml">View the source record ↗</a></details>
-<aside><span class="eyebrow">Whole factory</span><h2>When several changes run at once</h2><a href="system.html" class="btn outline">See the system →</a></aside></div>
-</main><footer id="site-foot"></footer></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Station map · Jig</title>
+    <link rel="icon" href="favicon.svg" />
+    <link rel="stylesheet" href="shared.css" />
+    <link rel="stylesheet" href="atlas.css" />
+    <script defer src="shared.js"></script>
+    <script defer src="atlas.js"></script>
+  </head>
+  <body>
+    <header id="site-head">
+      <noscript
+        ><nav class="wrap">
+          <a href="index.html">One change</a><a href="atlas.html">Station map</a
+          ><a href="system.html">Whole factory</a
+          ><a href="explore.html">Factory guides</a><a href="docs.html">Docs</a>
+        </nav></noscript
+      >
+    </header>
+    <main id="main" class="wrap">
+      <div class="intro">
+        <h1>Station map</h1>
+        <p>Choose a station to see who acts and what they pass on.</p>
+      </div>
+      <nav class="switch" aria-label="Map views">
+        <a href="#line-level" data-tab="line-level">Delivery line</a
+        ><a data-tab="design-level" href="#design-level"
+          >Design<span> stages</span></a
+        ><a data-tab="matrix" href="#matrix"
+          >Who <span>works where</span><em>acts</em></a
+        >
+      </nav>
+      <div class="board">
+        <section class="view" data-map="b" id="line-level">
+          <div class="field b">
+            <svg
+              class="rail wide"
+              viewBox="0 0 1200 304"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <g class="blue">
+                <path
+                  class="halo"
+                  d="M100 104V75Q100 48 127 48H1069Q1096 48 1096 75V104M592 48V104"
+                />
+                <path
+                  class="wire"
+                  d="M100 104V75Q100 48 127 48H1069Q1096 48 1096 75V104M592 48V104"
+                />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: 0s"
+                  d="M100 104V75Q100 48 127 48H1069Q1096 48 1096 75V104M592 48V104"
+                />
+              </g>
+              <g class="mint">
+                <path class="halo" d="M100 126H1096" />
+                <path class="wire" d="M100 126H1096" />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: -2s"
+                  d="M100 126H1096"
+                />
+              </g>
+              <g class="red">
+                <path
+                  class="halo"
+                  d="M622 126H708Q753 126 753 171V207M725 236H554Q512 236 512 194V168Q512 126 554 126H568"
+                />
+                <path
+                  class="wire"
+                  d="M622 126H708Q753 126 753 171V207M725 236H554Q512 236 512 194V168Q512 126 554 126H568"
+                />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: -4s"
+                  d="M622 126H708Q753 126 753 171V207M725 236H554Q512 236 512 194V168Q512 126 554 126H568"
+                />
+              </g>
+              <g class="mint">
+                <path class="halo" d="M1096 154V210Q1096 236 1070 236H951" />
+                <path class="wire" d="M1096 154V210Q1096 236 1070 236H951" />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: -6s"
+                  d="M1096 154V210Q1096 236 1070 236H951"
+                />
+              </g></svg
+            ><svg
+              class="rail narrow"
+              viewBox="0 0 360 360"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <g class="mint">
+                <path
+                  class="halo"
+                  d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180V292H298"
+                />
+                <path
+                  class="wire"
+                  d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180V292H298"
+                />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: 0s"
+                  d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180V292H298"
+                />
+              </g>
+              <g class="red">
+                <path
+                  class="halo"
+                  d="M180 174H62M62 174V154Q62 121 95 121H147Q180 121 180 154V174"
+                />
+                <path
+                  class="wire"
+                  d="M180 174H62M62 174V154Q62 121 95 121H147Q180 121 180 154V174"
+                />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: -2s"
+                  d="M180 174H62M62 174V154Q62 121 95 121H147Q180 121 180 154V174"
+                />
+              </g>
+              <g class="mint">
+                <path
+                  class="halo"
+                  d="M298 292H320Q349 292 349 265V258Q349 241 328 241H307"
+                />
+                <path
+                  class="wire"
+                  d="M298 292H320Q349 292 349 265V258Q349 241 328 241H307"
+                />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: -4s"
+                  d="M298 292H320Q349 292 349 265V258Q349 241 328 241H307"
+                />
+              </g></svg
+            ><a
+              class="callout blue wide"
+              style="left: 29%; top: 15.8%"
+              href="system.html#dispatcher"
+              >Dispatcher ↗</a
+            ><a
+              href="#station-b1"
+              class="callout wide"
+              style="left: 83%; top: 77.6%"
+              >← New ticket</a
+            ><span class="callout red wide" style="left: 52%; top: 77.6%"
+              >← Recheck</span
+            ><span class="return-arrow narrow" aria-hidden="true">→</span
+            ><a class="callout narrow sidefeed" href="#station-b1"
+              >New ticket</a
+            >
+            <a
+              class="stop b1 started mint"
+              href="#station-b1"
+              style="
+                --x: 8.333333333333334%;
+                --y: 41.44736842105263%;
+                --mx: 17.22222222222222%;
+                --my: 13.88888888888889%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4 13H8L10 16H14L16 13H20M12 2V11M8 7L12 11L16 7M7 6H5L2 13V20H22V13L19 6H17"
+                  /></svg></span
+              ><span class="stoplabel"><b>01</b> Pick up</span></a
+            ><a
+              class="stop b2 mint"
+              href="#station-b2"
+              style="
+                --x: 22%;
+                --y: 41.44736842105263%;
+                --mx: 50%;
+                --my: 13.88888888888889%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M7 6L2 12L7 18M17 6L22 12L17 18M14 4L10 20"
+                  /></svg></span
+              ><span class="stoplabel"><b>02</b> Build</span></a
+            ><a
+              class="stop b3 mint"
+              href="#station-b3"
+              style="
+                --x: 35.666666666666664%;
+                --y: 41.44736842105263%;
+                --mx: 82.77777777777777%;
+                --my: 13.88888888888889%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M6 9v6M9 6A3 3 0 1 1 3 6A3 3 0 0 1 9 6M9 18A3 3 0 1 1 3 18A3 3 0 0 1 9 18M21 18A3 3 0 1 1 15 18A3 3 0 0 1 21 18M18 15V10Q18 6 14 6H12M15 3L12 6L15 9"
+                  /></svg></span
+              ><span class="stoplabel"><b>03</b> Open</span></a
+            ><a
+              class="stop b4 started mint"
+              href="#station-b4"
+              style="
+                --x: 49.333333333333336%;
+                --y: 41.44736842105263%;
+                --mx: 50%;
+                --my: 48.33333333333333%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M20 6v5h-5M4 18v-5h5M4 9a8.3 8.3 0 0 1 16 2M20 15a8.3 8.3 0 0 1-16-2"
+                  /></svg></span
+              ><span class="stoplabel"><b>04</b> Drive</span></a
+            ><a
+              class="stop b5 red"
+              href="#station-b5"
+              style="
+                --x: 62.75%;
+                --y: 77.63157894736842%;
+                --mx: 17.22222222222222%;
+                --my: 48.33333333333333%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M20 9L15 14L10 9L15 4A7 7 0 0 0 6 13L2 17L6 21L11 16A7 7 0 0 0 20 9Z"
+                  /></svg></span
+              ><span class="stoplabel"><b>05</b> Repair</span></a
+            ><a
+              class="stop b6 amber"
+              href="#station-b6"
+              style="
+                --x: 76.66666666666667%;
+                --y: 41.44736842105263%;
+                --mx: 50%;
+                --my: 81.11111111111111%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8M4 21C4 12 20 12 20 21"
+                  /></svg></span
+              ><span class="stoplabel"><b>06</b> Merge</span></a
+            ><a
+              class="stop b7 started mint"
+              href="#station-b7"
+              style="
+                --x: 91.33333333333333%;
+                --y: 41.44736842105263%;
+                --mx: 82.77777777777777%;
+                --my: 81.11111111111111%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 12L9 17L19 7M16 16H22M19 13V19" /></svg></span
+              ><span class="stoplabel"><b>07</b> Follow up</span></a
+            >
+          </div>
+          <div class="legend">
+            <a href="system.html#dispatcher" class="blue"
+              >Planned dispatcher path: 1, 4 and 7 ↗</a
+            ><a href="#station-b5" class="red">Repair if needed</a
+            ><a href="#station-b6" class="amber">You merge</a
+            ><button type="button" class="motion" aria-pressed="false">
+              Ⅱ &nbsp;Pause
+            </button>
+          </div>
+        </section>
+        <section class="view" data-map="a" id="design-level">
+          <div class="field a">
+            <svg
+              class="rail wide"
+              viewBox="0 0 1200 304"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <g class="mint">
+                <path class="halo" d="M105 128H1094" />
+                <path class="wire" d="M105 128H1094" />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: 0s"
+                  d="M105 128H1094"
+                />
+              </g>
+              <g class="amber">
+                <path
+                  class="halo"
+                  d="M105 98V86Q105 52 139 52H1060Q1094 52 1094 86V98M350 52V98M600 52V98M844 52V98"
+                />
+                <path
+                  class="wire"
+                  d="M105 98V86Q105 52 139 52H1060Q1094 52 1094 86V98M350 52V98M600 52V98M844 52V98"
+                />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: -2s"
+                  d="M105 98V86Q105 52 139 52H1060Q1094 52 1094 86V98M350 52V98M600 52V98M844 52V98"
+                />
+              </g>
+              <g class="blue">
+                <path
+                  class="halo"
+                  d="M844 154V218Q844 244 818 244H376Q350 244 350 218V154M600 244V154"
+                />
+                <path
+                  class="wire"
+                  d="M844 154V218Q844 244 818 244H376Q350 244 350 218V154M600 244V154"
+                />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: -4s"
+                  d="M844 154V218Q844 244 818 244H376Q350 244 350 218V154M600 244V154"
+                />
+              </g></svg
+            ><svg
+              class="rail narrow"
+              viewBox="0 0 360 252"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <g class="mint">
+                <path
+                  class="halo"
+                  d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180"
+                />
+                <path
+                  class="wire"
+                  d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180"
+                />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: 0s"
+                  d="M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180"
+                />
+              </g>
+              <g class="blue">
+                <path
+                  class="halo"
+                  d="M298 174H268Q239 174 239 148V137Q239 115 214 115H150Q119 115 119 89V50"
+                />
+                <path
+                  class="wire"
+                  d="M298 174H268Q239 174 239 148V137Q239 115 214 115H150Q119 115 119 89V50"
+                />
+                <path
+                  class="spark"
+                  pathLength="100"
+                  style="--at: -2s"
+                  d="M298 174H268Q239 174 239 148V137Q239 115 214 115H150Q119 115 119 89V50"
+                />
+              </g></svg
+            ><a
+              class="callout amber wide"
+              style="left: 39%; top: 17.1%"
+              href="#station-band"
+              >Review at every stage</a
+            ><span class="callout blue wide" style="left: 40%; top: 80%"
+              >← Revisit decisions</span
+            >
+            <a
+              class="stop a1 mint"
+              href="#station-a1"
+              style="
+                --x: 8.75%;
+                --y: 42.10526315789474%;
+                --mx: 17.22222222222222%;
+                --my: 19.841269841269842%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6"
+                  /></svg></span
+              ><span class="stoplabel"><b>01</b> Research</span></a
+            ><a
+              class="stop a2 amber"
+              href="#station-a2"
+              style="
+                --x: 29.166666666666668%;
+                --y: 42.10526315789474%;
+                --mx: 50%;
+                --my: 19.841269841269842%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M5 6h1m4 0h10M5 12h1m4 0h10M5 18h1m4 0h10"
+                  /></svg></span
+              ><span class="stoplabel"><b>02</b> Requirements</span></a
+            ><a
+              class="stop a3 mint"
+              href="#station-a3"
+              style="
+                --x: 50%;
+                --y: 42.10526315789474%;
+                --mx: 82.77777777777777%;
+                --my: 19.841269841269842%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M3 16h6v5H3zM15 16h6v5h-6zM9 3h6v5H9zm3 5v4m-6 4v-4h12v4"
+                  /></svg></span
+              ><span class="stoplabel"><b>03</b> Architecture</span></a
+            ><a
+              class="stop a4 mint"
+              href="#station-a4"
+              style="
+                --x: 70.33333333333333%;
+                --y: 42.10526315789474%;
+                --mx: 82.77777777777777%;
+                --my: 69.04761904761905%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 4H21V20H3ZM3 9H21M9 9V20" /></svg></span
+              ><span class="stoplabel"><b>04</b> Prototype</span></a
+            ><a
+              class="stop a5 amber"
+              href="#station-a5"
+              style="
+                --x: 91.16666666666667%;
+                --y: 42.10526315789474%;
+                --mx: 50%;
+                --my: 69.04761904761905%;
+              "
+              ><span class="lens"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M6 4h15v14H6zM3 8v13h14M10 9h7m-7 4h4" /></svg></span
+              ><span class="stoplabel"><b>05</b> Plan and file</span></a
+            >
+          </div>
+          <div class="legend">
+            <a href="#station-band" class="amber">A person accepts each stage</a
+            ><a href="#station-a4" class="blue">Prototype for interfaces</a
+            ><a href="#station-b1">Ready tickets enter the line →</a
+            ><button type="button" class="motion" aria-pressed="false">
+              Ⅱ &nbsp;Pause
+            </button>
+          </div>
+        </section>
+        <section class="view" data-map="matrix" id="matrix">
+          <div class="mxintro">
+            <h2>Who works where?</h2>
+            <p>
+              Choose a name to trace its role. Select a station to see what it
+              hands on.
+            </p>
+            <div class="mxkey">
+              <span>/ Skill</span><span>@ Agent</span><span>› Tool</span
+              ><span>↗ Roadmap</span>
+            </div>
+            <p></p>
+          </div>
+          <div class="mxrows">
+            <div class="mxtop">
+              <div>Role</div>
+              <a href="#station-a1">Research</a
+              ><a href="#station-a2">Requirements</a
+              ><a href="#station-a3">Architecture</a
+              ><a href="#station-a4">Prototype</a
+              ><a href="#station-a5">Plan and file</a
+              ><a href="#station-band">Every stage</a
+              ><a href="#station-b1">Pick up</a><a href="#station-b2">Build</a
+              ><a href="#station-b3">Open</a><a href="#station-b4">Drive</a
+              ><a href="#station-b5">Repair</a><a href="#station-b6">Merge</a
+              ><a href="#station-b7">Follow up</a>
+            </div>
+            <div class="mxrow" data-key="a-person">
+              <a class="name" id="actor-a-person" href="#actor-a-person"
+                >A person</a
+              >
+              <div class="mxinfo">
+                <p>
+                  A person sets the requirements, accepts the design, decides
+                  when to merge and can start follow-up.
+                </p>
+                <a href="https://jig-harness.dev/factory/#person"
+                  >What stays with a person →</a
+                >
+              </div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="A person at Requirements"
+                title="A person at Requirements"
+                href="#station-a2"
+                ><span>Requirements</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="A person at Plan and file"
+                title="A person at Plan and file"
+                href="#station-a5"
+                ><span>Plan and file</span>•</a
+              ><a
+                class="at"
+                aria-label="A person at Every stage"
+                title="A person at Every stage"
+                href="#station-band"
+                ><span>Every stage</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="A person at Merge"
+                title="A person at Merge"
+                href="#station-b6"
+                ><span>Merge</span>•</a
+              ><a
+                class="at"
+                aria-label="A person at Follow up"
+                title="A person at Follow up"
+                href="#station-b7"
+                ><span>Follow up</span>•</a
+              >
+            </div>
+            <div class="mxrow" data-key="dispatcher">
+              <a class="name" id="actor-dispatcher" href="#actor-dispatcher"
+                >› dispatcher</a
+              >
+              <div class="mxinfo">
+                <p>
+                  The dispatcher machinery checks what is ready to start or
+                  resume. Its unattended pickup, review and follow-up
+                  operation remains on the roadmap until live-host checks are
+                  recorded.
+                </p>
+                <a href="system.html#dispatcher"
+                  >See the planned unattended flow →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="› dispatcher at Pick up"
+                title="› dispatcher at Pick up"
+                href="#station-b1"
+                ><span>Pick up</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="› dispatcher at Drive"
+                title="› dispatcher at Drive"
+                href="#station-b4"
+                ><span>Drive</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="› dispatcher at Follow up"
+                title="› dispatcher at Follow up"
+                href="#station-b7"
+                ><span>Follow up</span>•</a
+              >
+            </div>
+            <div class="mxrow" data-key="launcher">
+              <a class="name" id="actor-launcher" href="#actor-launcher"
+                >› launcher</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Opens a ticket from a tracker in an agent workspace for the
+                  right repository.
+                </p>
+                <a
+                  href="https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md"
+                  >Open its README →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="› launcher at Pick up"
+                title="› launcher at Pick up"
+                href="#station-b1"
+                ><span>Pick up</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="repository-follow-up">
+              <a
+                class="name"
+                id="actor-repository-follow-up"
+                href="#actor-repository-follow-up"
+                >› repository follow-up</a
+              >
+              <div class="mxinfo">
+                <p>
+                  A person starts the follow-up command chosen by the
+                  repository. Its unattended dispatcher start remains planned
+                  until live-host checks are recorded. The default command runs
+                  /followup.
+                </p>
+                <a href="https://jig-harness.dev/factory/line/#line"
+                  >Read how it runs →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="› repository follow-up at Follow up"
+                title="› repository follow-up at Follow up"
+                href="#station-b7"
+                ><span>Follow up</span>•</a
+              >
+            </div>
+            <div class="mxrow" data-key="review-arbiter">
+              <a
+                class="name"
+                id="actor-review-arbiter"
+                href="#actor-review-arbiter"
+                >@review-arbiter</a
+              >
+              <div class="mxinfo">
+                <p>
+                  When a finding is disputed, this agent reads the code and
+                  recommends an outcome. It leaves edits to the author.
+                </p>
+                <a href="https://jig-harness.dev/skills/review-arbiter/"
+                  >Open the agent →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="@review-arbiter at Drive"
+                title="@review-arbiter at Drive"
+                href="#station-b4"
+                ><span>Drive</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="adr">
+              <a class="name" id="actor-adr" href="#actor-adr">/adr</a>
+              <div class="mxinfo">
+                <p>
+                  Records an architecture decision and checks any rules the team
+                  derives from it.
+                </p>
+                <a href="https://jig-harness.dev/skills/adr/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/adr at Architecture"
+                title="/adr at Architecture"
+                href="#station-a3"
+                ><span>Architecture</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="decide">
+              <a class="name" id="actor-decide" href="#actor-decide">/decide</a>
+              <div class="mxinfo">
+                <p>
+                  Looks for earlier decisions before ruling on a technical
+                  dilemma or bringing it to a person.
+                </p>
+                <a href="https://jig-harness.dev/skills/decide/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/decide at Every stage"
+                title="/decide at Every stage"
+                href="#station-band"
+                ><span>Every stage</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="design-brief-builder">
+              <a
+                class="name"
+                id="actor-design-brief-builder"
+                href="#actor-design-brief-builder"
+                >/design-brief-builder</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Assembles the design brief and checks the files returned by a
+                  design session.
+                </p>
+                <a href="https://jig-harness.dev/skills/design-brief-builder/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/design-brief-builder at Prototype"
+                title="/design-brief-builder at Prototype"
+                href="#station-a4"
+                ><span>Prototype</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="do-item">
+              <a class="name" id="actor-do-item" href="#actor-do-item"
+                >/do-item</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Takes a ticket, routes it to an agent and carries the change
+                  through its first review to an open pull request.
+                </p>
+                <a href="https://jig-harness.dev/skills/do-item/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/do-item at Pick up"
+                title="/do-item at Pick up"
+                href="#station-b1"
+                ><span>Pick up</span>•</a
+              ><a
+                class="at"
+                aria-label="/do-item at Build"
+                title="/do-item at Build"
+                href="#station-b2"
+                ><span>Build</span>•</a
+              ><a
+                class="at"
+                aria-label="/do-item at Open"
+                title="/do-item at Open"
+                href="#station-b3"
+                ><span>Open</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="drive-pr">
+              <a class="name" id="actor-drive-pr" href="#actor-drive-pr"
+                >/drive-pr</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Starts a fresh agent for each review round. It stops with a
+                  recorded result, such as a clean review or a question for a
+                  person.
+                </p>
+                <a href="https://jig-harness.dev/skills/drive-pr/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/drive-pr at Drive"
+                title="/drive-pr at Drive"
+                href="#station-b4"
+                ><span>Drive</span>•</a
+              ><a
+                class="at"
+                aria-label="/drive-pr at Repair"
+                title="/drive-pr at Repair"
+                href="#station-b5"
+                ><span>Repair</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="explain">
+              <a class="name" id="actor-explain" href="#actor-explain"
+                >/explain</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Explains how a system works today, with dated evidence and
+                  links to the source.
+                </p>
+                <a href="https://jig-harness.dev/skills/explain/"
+                  >Open the skill →</a
+                >
+              </div>
+              <a
+                class="at"
+                aria-label="/explain at Research"
+                title="/explain at Research"
+                href="#station-a1"
+                ><span>Research</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="fix-ci">
+              <a class="name" id="actor-fix-ci" href="#actor-fix-ci">/fix-ci</a>
+              <div class="mxinfo">
+                <p>
+                  Reads a failed automated check, groups the errors and verifies
+                  the fix locally before pushing it. A person can run this skill
+                  separately.
+                </p>
+                <a href="https://jig-harness.dev/skills/fix-ci/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/fix-ci at Repair"
+                title="/fix-ci at Repair"
+                href="#station-b5"
+                ><span>Repair</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="followup">
+              <a class="name" id="actor-followup" href="#actor-followup"
+                >/followup</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Checks what remains after a merge, including tracker updates,
+                  deferred findings and release steps.
+                </p>
+                <a href="https://jig-harness.dev/skills/followup/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/followup at Follow up"
+                title="/followup at Follow up"
+                href="#station-b7"
+                ><span>Follow up</span>•</a
+              >
+            </div>
+            <div class="mxrow" data-key="red-team">
+              <a class="name" id="actor-red-team" href="#actor-red-team"
+                >/red-team</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Challenges the requirements or architecture from different
+                  perspectives, including security and performance.
+                </p>
+                <a href="https://jig-harness.dev/skills/red-team/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/red-team at Every stage"
+                title="/red-team at Every stage"
+                href="#station-band"
+                ><span>Every stage</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="resolve-conflicts">
+              <a
+                class="name"
+                id="actor-resolve-conflicts"
+                href="#actor-resolve-conflicts"
+                >/resolve-conflicts</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Traces why each side of a conflict changed, combines the
+                  intended changes and regenerates derived files.
+                </p>
+                <a href="https://jig-harness.dev/skills/resolve-conflicts/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/resolve-conflicts at Repair"
+                title="/resolve-conflicts at Repair"
+                href="#station-b5"
+                ><span>Repair</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="resolve-review-comments">
+              <a
+                class="name"
+                id="actor-resolve-review-comments"
+                href="#actor-resolve-review-comments"
+                >/resolve-review-comments</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Gives every open review thread an outcome, verifies any fixes
+                  and repeats until reviewers settle.
+                </p>
+                <a
+                  href="https://jig-harness.dev/skills/resolve-review-comments/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/resolve-review-comments at Drive"
+                title="/resolve-review-comments at Drive"
+                href="#station-b4"
+                ><span>Drive</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="review">
+              <a class="name" id="actor-review" href="#actor-review">/review</a>
+              <div class="mxinfo">
+                <p>
+                  Checks a change against the repository’s decisions and the
+                  rules that apply to the areas it touches.
+                </p>
+                <a href="https://jig-harness.dev/skills/review/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/review at Every stage"
+                title="/review at Every stage"
+                href="#station-band"
+                ><span>Every stage</span>•</a
+              >
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/review at Build"
+                title="/review at Build"
+                href="#station-b2"
+                ><span>Build</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="work-batch">
+              <a class="name" id="actor-work-batch" href="#actor-work-batch"
+                >/work-batch</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Groups small independent issues from one area into a single
+                  pull request with one commit per issue.
+                </p>
+                <a href="https://jig-harness.dev/skills/work-batch/"
+                  >Open the skill →</a
+                >
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="/work-batch at Open"
+                title="/work-batch at Open"
+                href="#station-b3"
+                ><span>Open</span>•</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+            </div>
+            <div class="mxrow" data-key="roadmap">
+              <a class="name" id="actor-roadmap" href="#actor-roadmap"
+                >Roadmap</a
+              >
+              <div class="mxinfo">
+                <p>
+                  Planned work stays visible alongside the stations it would
+                  change.
+                </p>
+              </div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="Roadmap at Plan and file"
+                title="Roadmap at Plan and file"
+                href="https://jig-harness.dev/whats-new/#rm-later"
+                ><span>Plan and file</span>↗</a
+              >
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <div class="no"></div>
+              <a
+                class="at"
+                aria-label="Roadmap at Merge"
+                title="Roadmap at Merge"
+                href="https://jig-harness.dev/whats-new/#rm-item-9"
+                ><span>Merge</span>↗</a
+              >
+              <div class="no"></div>
+            </div>
+          </div>
+        </section>
+        <div class="details" aria-live="polite">
+          <article id="station-a1" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Design / 01 · Research</div>
+                <div class="pager">
+                  <a href="#station-a2" aria-label="View Requirements">→</a>
+                </div>
+              </div>
+              <h2>What do we know already?</h2>
+              <p>
+                Investigate one question at a time. Compare options, cite the
+                evidence and date the recommendation. If the answer changes a
+                design decision, capture that decision in the repository.
+              </p>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>An open question</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span><strong>A dated research note</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-explain" title="Find explain in the matrix"
+                    >/explain</a
+                  >
+                </div>
+              </div>
+              <a
+                class="road"
+                href="https://jig-harness.dev/whats-new/#rm-item-3"
+                >Roadmap · Starting a new project ↗</a
+              >
+            </div>
+            <a class="return narrow" href="#design-level">↑ Back to the map</a>
+          </article>
+          <article id="station-a2" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Design / 02 · Requirements</div>
+                <div class="pager">
+                  <a href="#station-a1" aria-label="View Research">←</a
+                  ><a href="#station-a3" aria-label="View Architecture">→</a>
+                </div>
+              </div>
+              <h2>What should change for someone?</h2>
+              <p>
+                Describe the result a person needs from the product. Write
+                acceptance criteria the team can check and leave the choice of
+                technology for the next stage.
+              </p>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>Research and a user need</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span
+                ><strong>A product requirements document</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-a-person" title="Find A person in the matrix"
+                    >A person</a
+                  >
+                </div>
+              </div>
+            </div>
+            <a class="return narrow" href="#design-level">↑ Back to the map</a>
+          </article>
+          <article id="station-a3" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Design / 03 · Architecture</div>
+                <div class="pager">
+                  <a href="#station-a2" aria-label="View Requirements">←</a
+                  ><a href="#station-a4" aria-label="View Prototype">→</a>
+                </div>
+              </div>
+              <h2>How will the team build it?</h2>
+              <p>
+                Translate the requirements into a design. Record significant
+                choices, alternatives and consequences so the next contributor
+                can understand the tradeoffs.
+              </p>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>Accepted requirements</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span
+                ><strong>A design and its decision records</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-adr" title="Find adr in the matrix">/adr</a>
+                </div>
+              </div>
+            </div>
+            <a class="return narrow" href="#design-level">↑ Back to the map</a>
+          </article>
+          <article id="station-a4" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Design / 04 · Prototype</div>
+                <div class="pager">
+                  <a href="#station-a3" aria-label="View Architecture">←</a
+                  ><a href="#station-a5" aria-label="View Plan and file">→</a>
+                </div>
+              </div>
+              <h2>Try the interface first.</h2>
+              <p>
+                For interface work, make a prototype from a brief. Review it
+                critically, then revise it. Trying the interaction can send the
+                team back to its requirements or architecture.
+              </p>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>A brief for an interface</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span><strong>The accepted prototype</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a
+                    href="#actor-design-brief-builder"
+                    title="Find design-brief-builder in the matrix"
+                    >/design-brief-builder</a
+                  >
+                </div>
+              </div>
+            </div>
+            <a class="return narrow" href="#design-level">↑ Back to the map</a>
+          </article>
+          <article id="station-a5" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Design / 05 · Plan and file</div>
+                <div class="pager">
+                  <a href="#station-a4" aria-label="View Prototype">←</a
+                  ><a href="#station-band" aria-label="View Every stage">→</a>
+                </div>
+              </div>
+              <h2>Split the work into changes.</h2>
+              <p>
+                Give each work item its own plan. Mark changes that need extra
+                checks, such as a data migration. The planned unattended
+                dispatcher can start independent items together when capacity
+                allows.
+              </p>
+              <a href="system.html#dispatcher">See work start in parallel →</a>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>An accepted design</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span
+                ><strong>An epic of planned work items</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-a-person" title="Find A person in the matrix"
+                    >A person</a
+                  >
+                </div>
+              </div>
+              <a class="road" href="https://jig-harness.dev/whats-new/#rm-later"
+                >Roadmap · Epic planning on the tracker ↗</a
+              >
+            </div>
+            <a class="return narrow" href="#design-level">↑ Back to the map</a>
+          </article>
+          <article id="station-band" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Design / Every stage</div>
+                <div class="pager">
+                  <a href="#station-a5" aria-label="View Plan and file">←</a
+                  ><a href="#station-b1" aria-label="View Pick up">→</a>
+                </div>
+              </div>
+              <h2>A person accepts each step.</h2>
+              <p>
+                Reviewers challenge each proposal against the repository’s
+                decisions. They test assumptions from different perspectives and
+                flag dilemmas that need a ruling. Revise the work until a person
+                accepts it.
+              </p>
+              <a href="#station-b1">Follow one ready ticket →</a>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>A proposed result</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span
+                ><strong>An accepted result for the next stage</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-review" title="Find review in the matrix"
+                    >/review</a
+                  ><a href="#actor-decide" title="Find decide in the matrix"
+                    >/decide</a
+                  ><a href="#actor-red-team" title="Find red-team in the matrix"
+                    >/red-team</a
+                  ><a href="#actor-a-person" title="Find A person in the matrix"
+                    >A person</a
+                  >
+                </div>
+              </div>
+            </div>
+            <a class="return narrow" href="#design-level">↑ Back to the map</a>
+          </article>
+          <article id="station-b1" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Delivery / 01 · Pick up</div>
+                <div class="pager">
+                  <a href="#station-b7" aria-label="View Follow up">←</a
+                  ><a href="#station-b2" aria-label="View Build">→</a>
+                </div>
+              </div>
+              <h2>Give one change a place to work.</h2>
+              <p>
+                An agent takes a ready ticket, finds or creates a branch and
+                opens an isolated workspace. Other ready tickets can start
+                alongside it without sharing files.
+              </p>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>A ready ticket</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span
+                ><strong>A branch, a workspace and a plan</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-do-item" title="Find do-item in the matrix"
+                    >/do-item</a
+                  ><a href="#actor-launcher" title="Find launcher in the matrix"
+                    >› launcher</a
+                  ><a
+                    href="#actor-dispatcher"
+                    title="Find dispatcher in the matrix"
+                    >› dispatcher</a
+                  >
+                </div>
+              </div>
+            </div>
+            <a class="return narrow" href="#line-level">↑ Back to the map</a>
+          </article>
+          <article id="station-b2" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Delivery / 02 · Build</div>
+                <div class="pager">
+                  <a href="#station-b1" aria-label="View Pick up">←</a
+                  ><a href="#station-b3" aria-label="View Open">→</a>
+                </div>
+              </div>
+              <h2>Check the change before it leaves.</h2>
+              <p>
+                The agent makes the change, then checks it against the plan. A
+                local review covers the areas it touches before the first push,
+                even when the change is small.
+              </p>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>A branch and a plan</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span
+                ><strong>The change, reviewed before its first push</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-do-item" title="Find do-item in the matrix"
+                    >/do-item</a
+                  ><a href="#actor-review" title="Find review in the matrix"
+                    >/review</a
+                  >
+                </div>
+              </div>
+            </div>
+            <a class="return narrow" href="#line-level">↑ Back to the map</a>
+          </article>
+          <article id="station-b3" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Delivery / 03 · Open</div>
+                <div class="pager">
+                  <a href="#station-b2" aria-label="View Build">←</a
+                  ><a href="#station-b4" aria-label="View Drive">→</a>
+                </div>
+              </div>
+              <h2>Bring the work to reviewers.</h2>
+              <p>
+                The agent opens a pull request against the right branch. The
+                repository decides whether it starts in draft. Related small
+                changes can share a pull request.
+              </p>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>A locally reviewed change</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span><strong>A pull request</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-do-item" title="Find do-item in the matrix"
+                    >/do-item</a
+                  ><a
+                    href="#actor-work-batch"
+                    title="Find work-batch in the matrix"
+                    >/work-batch</a
+                  >
+                </div>
+              </div>
+            </div>
+            <a class="return narrow" href="#line-level">↑ Back to the map</a>
+          </article>
+          <article id="station-b4" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Delivery / 04 · Drive</div>
+                <div class="pager">
+                  <a href="#station-b3" aria-label="View Open">←</a
+                  ><a href="#station-b5" aria-label="View Repair">→</a>
+                </div>
+              </div>
+              <h2>Give every finding an outcome.</h2>
+              <p>
+                The drive waits for reviewers, answers each finding and records
+                the result on the pull request. After a fix, it checks the new
+                code again. A decision only you can make pauses the work.
+              </p>
+              <a href="#record">Read a real review history ↓</a>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>An open pull request</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span
+                ><strong>A recorded outcome for every finding</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-drive-pr" title="Find drive-pr in the matrix"
+                    >/drive-pr</a
+                  ><a
+                    href="#actor-resolve-review-comments"
+                    title="Find resolve-review-comments in the matrix"
+                    >/resolve-review-comments</a
+                  ><a
+                    href="#actor-review-arbiter"
+                    title="Find review-arbiter in the matrix"
+                    >@review-arbiter</a
+                  ><a
+                    href="#actor-dispatcher"
+                    title="Find dispatcher in the matrix"
+                    >› dispatcher</a
+                  >
+                </div>
+              </div>
+            </div>
+            <a class="return narrow" href="#line-level">↑ Back to the map</a>
+          </article>
+          <article id="station-b5" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Delivery / 05 · Repair</div>
+                <div class="pager">
+                  <a href="#station-b4" aria-label="View Drive">←</a
+                  ><a href="#station-b6" aria-label="View Merge">→</a>
+                </div>
+              </div>
+              <h2>Fix the break and check again.</h2>
+              <p>
+                If a check fails or the branch conflicts with newer code, the
+                agent has a limited number of tries to repair it. The change
+                goes back to Drive so reviewers see the new version.
+              </p>
+              <a href="index.html#repair">Replay the export fix →</a>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span
+                ><strong>A failed check or a conflict</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span
+                ><strong>Passing checks and no conflicts</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-drive-pr" title="Find drive-pr in the matrix"
+                    >/drive-pr</a
+                  ><a
+                    href="#actor-resolve-conflicts"
+                    title="Find resolve-conflicts in the matrix"
+                    >/resolve-conflicts</a
+                  ><a href="#actor-fix-ci" title="Find fix-ci in the matrix"
+                    >/fix-ci</a
+                  >
+                </div>
+              </div>
+              <a class="road" href="https://jig-harness.dev/whats-new/#rm-later"
+                >Roadmap · Running /fix-ci from Drive ↗</a
+              >
+            </div>
+            <a class="return narrow" href="#line-level">↑ Back to the map</a>
+          </article>
+          <article id="station-b6" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Delivery / 06 · Merge</div>
+                <div class="pager">
+                  <a href="#station-b5" aria-label="View Repair">←</a
+                  ><a href="#station-b7" aria-label="View Follow up">→</a>
+                </div>
+              </div>
+              <h2>You decide when to merge.</h2>
+              <p>
+                Review the latest version alongside its checks and review
+                history. A clean result means the change is ready for your
+                decision. You can merge it or ask for another change.
+              </p>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span
+                ><strong>A reviewed change with passing checks</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span><strong>A merged pull request</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a href="#actor-a-person" title="Find A person in the matrix"
+                    >A person</a
+                  >
+                </div>
+              </div>
+              <a
+                class="road"
+                href="https://jig-harness.dev/whats-new/#rm-item-9"
+                >Roadmap · Delegated merge ↗</a
+              >
+            </div>
+            <a class="return narrow" href="#line-level">↑ Back to the map</a>
+          </article>
+          <article id="station-b7" class="entry" tabindex="-1">
+            <div class="story">
+              <div class="row">
+                <div class="eyebrow">Delivery / 07 · Follow up</div>
+                <div class="pager">
+                  <a href="#station-b6" aria-label="View Merge">←</a
+                  ><a href="#station-b1" aria-label="View Pick up">→</a>
+                </div>
+              </div>
+              <h2>Carry the loose ends forward.</h2>
+              <p>
+                After the merge, the repository’s follow-up updates the tracker
+                and records any work that remains. A deferred finding gets its
+                own ticket and can enter the line at Pick up.
+              </p>
+              <a href="#station-b1">Start a new ticket →</a>
+            </div>
+            <div class="facts">
+              <div class="pair">
+                <span>Receives</span><strong>A merged pull request</strong>
+              </div>
+              <div class="pair">
+                <span>Hands on</span
+                ><strong>New tickets for remaining work</strong>
+              </div>
+              <div class="pair">
+                <span>Who acts</span>
+                <div class="tags">
+                  <a
+                    href="#actor-repository-follow-up"
+                    title="Find repository follow-up in the matrix"
+                    >› repository follow-up</a
+                  ><a href="#actor-followup" title="Find followup in the matrix"
+                    >/followup</a
+                  ><a href="#actor-a-person" title="Find A person in the matrix"
+                    >A person</a
+                  ><a
+                    href="#actor-dispatcher"
+                    title="Find dispatcher in the matrix"
+                    >› dispatcher</a
+                  >
+                </div>
+              </div>
+            </div>
+            <a class="return narrow" href="#line-level">↑ Back to the map</a>
+          </article>
+        </div>
+      </div>
+      <div class="lower">
+        <details id="record">
+          <summary>
+            <span class="eyebrow"
+              >From the records &nbsp; / &nbsp; 02 Nov 2026</span
+            >One change through the line
+          </summary>
+          <p>
+            <a href="https://github.com/jig-harness/jig/pull/409"
+              >Jig pull request #409 ↗</a
+            >
+            made the workspace card move on the board as the work advanced.
+            Here’s what happened, in UTC.
+          </p>
+          <ol>
+            <li>
+              <time>14:27</time><a href="#station-b3">Open</a>
+              <p>
+                An agent opens a draft pull request with the change and its
+                tests.
+              </p>
+            </li>
+            <li>
+              <time>15:05</time><a href="#station-b4">Drive</a>
+              <p>
+                Review starts. By 18:42 the checks pass and every thread has an
+                outcome.
+              </p>
+            </li>
+            <li>
+              <time>21:11</time><a href="#station-b4">Drive</a>
+              <p>
+                New code on the main branch creates a conflict. The dispatcher
+                restarts the review.
+              </p>
+            </li>
+            <li>
+              <time>21:14</time><a href="#station-b5">Repair</a>
+              <p>The drive brings in the new code and resolves the conflict.</p>
+            </li>
+            <li>
+              <time>21:55</time><a href="#station-b4">Drive</a>
+              <p>
+                Reviewers find seven more issues. The drive fixes them all and
+                finishes at 22:29.
+              </p>
+            </li>
+            <li>
+              <time>22:46</time><a href="#station-b6">Merge</a>
+              <p>A person merges the pull request.</p>
+            </li>
+            <li>
+              <time>22:47</time><a href="#station-b7">Follow up</a>
+              <p>
+                Someone starts follow-up. The dispatcher machinery can see it
+                running and avoid starting it twice; unattended operation
+                remains planned pending live-host checks. A broken link leads to
+                <a href="https://github.com/jig-harness/jig/pull/420"
+                  >a separate fix ↗</a
+                >
+                that a person merges at 23:13.
+              </p>
+            </li>
+          </ol>
+          <a
+            href="https://github.com/jig-harness/jig/blob/main/website/src/data/walkthrough.yaml"
+            >View the source record ↗</a
+          >
+        </details>
+        <aside>
+          <span class="eyebrow">Whole factory</span>
+          <h2>When several changes run at once</h2>
+          <a href="system.html" class="btn outline">See the system →</a>
+        </aside>
+      </div>
+    </main>
+    <footer id="site-foot"></footer>
+  </body>
+</html>

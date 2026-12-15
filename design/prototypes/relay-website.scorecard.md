@@ -17,11 +17,11 @@ certify every frame.
 | First question | pass | [Home](relay-website/index.html) states what Jig does, when work can pause and who merges above the fold at 320 × 640. |
 | Above the fold | pass | At 1440 × 900 the opening, diagram, first action and audit link fit together without horizontal scroll. |
 | Keyboard | pass | Follow the home steps, inspect an event, dismiss its explanation, change guide states and search for `drive.max_rounds`. Focus is outlined in both themes. |
-| Contrast | pass | Solid text pairs meet the size-dependent contrast thresholds in both themes. Status labels, shapes and route patterns distinguish outcomes without color. |
+| Contrast | pending | Solid text pairs meet the size-dependent contrast thresholds in both themes. Status labels, shapes and route patterns distinguish outcomes without color. Composited contrast over moving backgrounds still needs assessment before this block can pass. |
 | Weight | pass | Local HTML, styles, scripts, images and font. The examples require no framework or server. |
 | Truth | pass | The [station map](relay-website/atlas.html) dates its recorded run. The gallery names the prototype. The guides simulate actions and need no server changes. |
 | Brand | pass | Jig's mark and lettering keep the original paths. The [design system](relay-website/language.html) shows both palettes and motion settings. |
 | Decisions argued | pass | [Handoff](relay-website/README.md#what-to-build-from) and [content map](relay-website/sitemap.html) explain the introduction, diagram choices, navigation and reference placement. |
 | Neutral data | pass | Sample names, repositories and changes are fictional. Real Jig evidence is explicitly sourced. |
 
-Bar outcome: pass
+Bar outcome: pending composited contrast assessment
