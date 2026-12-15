@@ -65,8 +65,8 @@ test("work previews the merge position within the selected host", () => {
       scope="Elm"
       selected={87}
       order={[83, 87, 88, 42, 89]}
-      setScope={() => {}}
-      setOrder={() => {}}
+      setScope={() => undefined}
+      setOrder={() => undefined}
       open={0}
       status={() => undefined}
     />,
