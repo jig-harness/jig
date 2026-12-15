@@ -654,7 +654,7 @@ export function wallIsUp(a: LineAccount, nowMs: number): boolean {
  * configured weight was never recorded (`null`) leaves admission closed
  * (`dispatch/lib/accounts.ts`).
  */
-export function routingWeight(a: LineAccount): number | null {
+function routingWeight(a: LineAccount): number | null {
   return a.weight === undefined ? 100 : a.weight.configured;
 }
 
