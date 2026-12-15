@@ -252,6 +252,18 @@ export function snapshotQuotaSessions(): QuotaSnapshot {
 }
 
 /**
+ * A pass's own session names it for a worker it starts: the id minted for this
+ * pass replaces whatever the driver's environment carried.
+ */
+function withPassSession(prepared: PreparedSpawn): PreparedSpawn {
+  const sessionId = prepared.correlation.sessionId ?? "";
+  const env = { ...prepared.env };
+  delete env[SESSION_VARIABLE];
+  if (sessionId !== "") env[SESSION_VARIABLE] = sessionId;
+  return { ...prepared, env };
+}
+
+/**
  * Let the adapters amend an about-to-be-spawned pass so its evidence can be
  * identified exactly, and report what identity it now carries.
  *
@@ -271,18 +283,6 @@ export function snapshotQuotaSessions(): QuotaSnapshot {
  * way to opt out of that would make a detection improvement able to stop a
  * drive outright.
  */
-/**
- * A pass's own session names it for a worker it starts: the id minted for this
- * pass replaces whatever the driver's environment carried.
- */
-function withPassSession(prepared: PreparedSpawn): PreparedSpawn {
-  const sessionId = prepared.correlation.sessionId ?? "";
-  const env = { ...prepared.env };
-  delete env[SESSION_VARIABLE];
-  if (sessionId !== "") env[SESSION_VARIABLE] = sessionId;
-  return { ...prepared, env };
-}
-
 export function prepareQuotaSpawn(
   argv: readonly string[],
   env: NodeJS.ProcessEnv,

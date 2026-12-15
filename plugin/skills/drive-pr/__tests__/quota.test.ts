@@ -2386,9 +2386,14 @@ describe("binding evidence to the spawned pass", () => {
       expect(prepareQuotaSpawn(["codex", "exec", "go"], {})).toBeNull();
     });
 
-    it("passes the env through unchanged — only argv is amended", () => {
-      const env = { FOO: "bar" };
-      expect(prepareQuotaSpawn(["claude", "-p", "go"], env)?.env).toEqual(env);
+    it("passes the env through, only naming the pass's own session for a worker", () => {
+      const prepared = prepareQuotaSpawn(["claude", "-p", "go"], {
+        FOO: "bar",
+      });
+      expect(prepared?.env).toEqual({
+        FOO: "bar",
+        JIG_SESSION_ID: prepared?.correlation.sessionId,
+      });
     });
   });
 
