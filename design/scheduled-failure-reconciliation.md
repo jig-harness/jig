@@ -37,18 +37,39 @@ Define migration of existing identities before changing normalization rules.
 ### Evidence handling
 
 Logs and test output can carry credentials and personal data. Evidence
-passes a sanitizer before it is stored, given to a model or written to a
-tracker, so the reconciler never holds unsanitized output. What the sanitizer
-removes is the consumer's, but a sanitizer is required: without one, triage
-fails visibly rather than storing raw output. Store bounded excerpts and links
-to the CI run's own logs, which keep that provider's access control and
-retention, rather than copies of whole logs. Excerpts stay in that store:
-issues and comments carry the classification, the fingerprint and links to
-the stored evidence and the CI run, never excerpts, because a tracker copy
-outlives the evidence's expiry. Each stored observation records
-when it expires, and a scheduled pass deletes expired evidence from durable
-state while keeping the fingerprint, issue ID, streak and breaker state the
-lifecycle needs. The retention period is a consumer value.
+passes the required consumer-defined sanitizer — redaction patterns or a
+default-branch script — before it is stored, given to a model or written to a
+tracker, so the reconciler never holds output that has not passed through
+it. Missing, unreadable-on-default-branch, or runtime-failing configuration
+fails triage visibly rather than storing raw output. A successful run does not
+prove output is secret-free: it can miss a secret the consumer's patterns or
+script do not match. Store bounded excerpts and a link to the CI run's own
+logs, which keep that provider's access control and retention, rather than
+copies of whole logs. Excerpts stay in that store: issues and comments carry
+the classification, the fingerprint, evidence record IDs and the CI run link,
+never excerpts. Each stored observation records when it expires. A
+stored-evidence link is removed or replaced by its stable evidence record ID
+on expiry while the CI run link stays. Each host's own scheduled job removes
+or redacts expired evidence in its local durable state (stored observations,
+launch and decision records) and re-reports the redacted records through its
+outbox, so the hub's retained host report copy
+([How long it keeps things](control-plane.md#how-long-it-keeps-things)) and
+`hub_feed_projections` fold are recomputed; the dashboard and `jig ask` read
+those records and store no copy. Each host's own scheduled expiry job removes
+or redacts evidence-derived tracker text that its passes or reconciler posted
+under that host's tracker identity through journaled and fenced `Tracker`
+operations, reserving each edit or deletion durably before calling the
+tracker; the owner-leased reconciler does the same for text it posted, and
+evidence-derived text from an identity no host owns is flagged as a conflict
+or a need for a person rather than overwritten. Redaction preserves a
+decision record's schema, option IDs and answer binding so readers still read
+it as that decision, and leaves the fingerprint, issue ID, CI run link,
+streak and breaker state the lifecycle needs. The outcome log
+(`plugin/RECORDS.md` `log`) and its monthly `dispatch-outcome-log` JSONL
+copies are never removed or redacted; they carry no log excerpts or
+hypothesis ledgers, and beside closed outcome codes, evidence record IDs and
+links they keep only the `closing-report/v1` fields (conclusion, cause, next
+step, decision). The retention period is a consumer value.
 
 ### Durable per-cause state
 

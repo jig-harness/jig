@@ -931,10 +931,29 @@ pull request per step:
   `scripts/check-portability.ts` and single-partition Drizzle SQLite.
 - **Shared cause fingerprint and fail-closed sanitizer**: versioned
   normalization (`plugin/shared/remediation-fingerprint.ts`) stripping run IDs,
-  SHAs, timestamps and transient IDs, plus a fail-closed consumer sanitizer
-  (`plugin/shared/remediation-sanitizer.ts`) so raw or unsanitized output never
-  reaches durable state, model prompts or tracker comments, and stored
-  evidence is deleted on its consumer-selected expiry.
+  SHAs, timestamps and transient IDs, plus a required consumer-defined
+  sanitizer (`plugin/shared/remediation-sanitizer.ts`; redaction patterns or a
+  default-branch script) that can miss secrets and fails visibly when missing,
+  unreadable on the default branch or failing, so output that has not passed
+  through it never reaches durable state, model prompts or tracker comments.
+  Stored observations record consumer-selected expiry; each host's own job
+  removes or redacts expired evidence in its local durable state (observations,
+  launch and decision records) and re-reports the redacted records through its
+  outbox so the hub's retained host report copy and `hub_feed_projections`
+  fold are recomputed, while the dashboard and `jig ask` read those records
+  and store no copy. Each host's own expiry job removes or redacts
+  evidence-derived tracker text its passes or reconciler posted under that
+  host's tracker identity (canonical issue summary, hypothesis ledger, framed
+  card) through journaled, fenced `Tracker` operations, reserving each edit or
+  deletion before calling the tracker; the owner-leased reconciler does the
+  same for text it posted, and text from an identity no host owns is flagged
+  as a conflict or need for a person rather than overwritten. Expiry replaces
+  a stored-evidence link with its evidence record ID while the CI run link
+  stays, and redaction preserves a decision record's schema, option IDs and
+  answer binding. The outcome log and its monthly `dispatch-outcome-log` JSONL
+  copies are never removed or redacted; they carry no log excerpts or
+  hypothesis ledgers, and beside closed outcome codes, evidence record IDs and
+  links they keep only the `closing-report/v1` fields.
 - **Owner-leased M11 canonical-issue reconciler** (after `#3219`): read
   `ci.watch_workflows` strictly from the repository's default branch, confirm
   failed runs on the forge at use, run `plugin/shared/ci-infra.ts` with at most
@@ -951,7 +970,8 @@ pull request per step:
   merges), `ops-or-env` (no pull request; `parked-decision/v1` `Do` card on
   `pickup@owner/name#KEY` with manual steps, never mutating operations),
   `flake` (evidence plus capped rerun and flake-rate escalation), or
-  `uncertain` (sanitized hypothesis ledger framed as `Investigate`).
+  `uncertain` (evidence-derived hypothesis ledger framed as `Investigate`,
+  removed or redacted when its evidence expires).
 - **Host-health read-only ops framing** (after `#3220`): turn silent-host and
   host-health hub telemetry into deduplicated framed `Do` or `Investigate` ops
   cards naming affected hosts, unfinished follow-ups and local recovery
@@ -959,13 +979,23 @@ pull request per step:
 
 Done when a watched non-PR workflow failure wakes an enrolled owner host
 through the hub's `changes` feed without adding App permissions or storing raw
-logs on the hub, a missing or failing sanitizer fails visibly without leaking
-output and expired stored evidence is deleted on schedule, the reconciler
-maintains one canonical issue per cause across recurrences and closes it on a
-complete passing run that covers the failing job, a claimed investigation
-pickup terminates cleanly in each closed exit outcome with draft-only
-pull requests and framed `Do`/`Investigate` cards, and silent-host telemetry
-produces a framed ops card without remote host access.
+logs on the hub, a missing, unreadable or failing consumer-defined sanitizer
+fails visibly without leaking output, expiry removes or redacts stored
+observations and launch and decision records on each host and re-reports them
+so the hub's report copy and `hub_feed_projections` fold are recomputed, each
+host's own expiry job removes or redacts evidence-derived tracker text its
+passes or reconciler posted under that host's tracker identity while the
+owner-leased reconciler does the same for text it posted and unknown-identity
+text is flagged for a person, a stored-evidence link is replaced by its
+evidence record ID while the CI run link stays, the outcome log and its
+monthly `dispatch-outcome-log` JSONL copies are never removed or redacted and
+carry no log excerpts or hypothesis ledgers (only closed outcome codes,
+closing-report fields, evidence record IDs and links), the reconciler maintains one canonical issue
+per cause across recurrences and closes it on a complete passing run that
+covers the failing job, a claimed investigation pickup terminates cleanly in
+each closed exit outcome with draft-only pull requests and framed
+`Do`/`Investigate` cards, and silent-host telemetry produces a framed ops
+card without remote host access.
 
 ### 26. `init`: setting a repository up for Jig
 
