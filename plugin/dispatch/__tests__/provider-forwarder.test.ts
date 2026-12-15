@@ -65,6 +65,32 @@ function startForwarder(
   return started.value;
 }
 
+/** A forwarder whose every upstream fetch throws a pre-header ECONNRESET. */
+function startResettingForwarder(): {
+  url: string;
+  calls: () => number;
+  stop: () => Promise<void>;
+} {
+  let calls = 0;
+  const started = startProviderForwarder({
+    upstreamBaseUrl: "https://api.openscale.so/v1",
+    allowedHosts: ["api.openscale.so"],
+    fetchImpl: (async () => {
+      calls++;
+      throw new TypeError(
+        "ECONNRESET: The socket connection was closed unexpectedly",
+      );
+    }) as unknown as typeof fetch,
+  });
+  if (!started.ok) throw new Error(started.failure.reason);
+  activeForwarders.push(started.value);
+  return {
+    url: started.value.url,
+    calls: () => calls,
+    stop: () => started.value.stop(),
+  };
+}
+
 /** Wait until `ready()` holds or the deadline passes. */
 async function until(ready: () => boolean, ms = 2_000): Promise<void> {
   const deadline = Date.now() + ms;
@@ -158,21 +184,8 @@ describe("provider loopback forwarder and transient transport resets", () => {
   });
 
   it("returns 502 jig_upstream_error when pre-header retries are exhausted", async () => {
-    let calls = 0;
-    const started = startProviderForwarder({
-      upstreamBaseUrl: "https://api.openscale.so/v1",
-      allowedHosts: ["api.openscale.so"],
-      fetchImpl: (async () => {
-        calls++;
-        throw new TypeError(
-          "ECONNRESET: The socket connection was closed unexpectedly",
-        );
-      }) as unknown as typeof fetch,
-    });
-    if (!started.ok) throw new Error(started.failure.reason);
-    activeForwarders.push(started.value);
-
-    const res = await fetch(`${started.value.url}/messages`, {
+    const forwarder = startResettingForwarder();
+    const res = await fetch(`${forwarder.url}/messages`, {
       method: "POST",
       body: "payload",
     });
@@ -183,7 +196,7 @@ describe("provider loopback forwarder and transient transport resets", () => {
     };
     expect(body.error?.type).toBe("jig_upstream_error");
     expect(body.transport).toBe("ECONNRESET");
-    expect(calls).toBe(3);
+    expect(forwarder.calls()).toBe(3);
   });
 
   it("does not retry a non-transport HTTP error response", async () => {
@@ -246,53 +259,27 @@ describe("provider loopback forwarder and transient transport resets", () => {
   });
 
   it("honors shutdown during retry backoff and does not try again", async () => {
-    let calls = 0;
-    const started = startProviderForwarder({
-      upstreamBaseUrl: "https://api.openscale.so/v1",
-      allowedHosts: ["api.openscale.so"],
-      fetchImpl: (async () => {
-        calls++;
-        throw new TypeError(
-          "ECONNRESET: The socket connection was closed unexpectedly",
-        );
-      }) as unknown as typeof fetch,
-    });
-    if (!started.ok) throw new Error(started.failure.reason);
-    activeForwarders.push(started.value);
-
-    const pending = fetch(`${started.value.url}/messages`, {
+    const forwarder = startResettingForwarder();
+    const pending = fetch(`${forwarder.url}/messages`, {
       method: "POST",
       body: "payload",
     });
-    await until(() => calls === 1);
-    await started.value.stop();
+    await until(() => forwarder.calls() === 1);
+    await forwarder.stop();
     await pending.catch(() => undefined);
     await Bun.sleep(150);
-    expect(calls).toBe(1);
+    expect(forwarder.calls()).toBe(1);
   });
 
   it("honors the caller's abort during retry backoff and does not try again", async () => {
-    let calls = 0;
-    const started = startProviderForwarder({
-      upstreamBaseUrl: "https://api.openscale.so/v1",
-      allowedHosts: ["api.openscale.so"],
-      fetchImpl: (async () => {
-        calls++;
-        throw new TypeError(
-          "ECONNRESET: The socket connection was closed unexpectedly",
-        );
-      }) as unknown as typeof fetch,
-    });
-    if (!started.ok) throw new Error(started.failure.reason);
-    activeForwarders.push(started.value);
-
-    await fetch(`${started.value.url}/messages`, {
+    const forwarder = startResettingForwarder();
+    await fetch(`${forwarder.url}/messages`, {
       method: "POST",
       body: "payload",
       signal: AbortSignal.timeout(15),
     }).catch(() => undefined);
     await Bun.sleep(150);
-    expect(calls).toBe(1);
+    expect(forwarder.calls()).toBe(1);
   });
 
   it("aborts the downstream body cleanly on a mid-stream ECONNRESET", async () => {

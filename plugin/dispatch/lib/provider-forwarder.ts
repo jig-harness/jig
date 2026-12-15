@@ -382,14 +382,9 @@ function guardedUpstreamBody(
       },
       cancel(reason) {
         finished = true;
-        try {
-          return reader.cancel(reason).catch((error) => {
-            swallow(error, "upstream response body could not be canceled");
-          });
-        } catch (error) {
+        return reader.cancel(reason).catch((error) => {
           swallow(error, "upstream response body could not be canceled");
-          return Promise.resolve();
-        }
+        });
       },
     },
     { highWaterMark: 0 },

@@ -41,7 +41,7 @@ export const TRANSPORT_RETRY_SETTING = "drive.pass_transport_retries";
 
 const RESET_MESSAGE = /\bTransport:[ \t]*ECONNRESET\b/;
 const RESET_LINE =
-  /^[ \t]*(?:\[[^\]\n]*\][ \t]*)?(?:API Error:?|ERROR:|Error:)?[ \t]*Transport:[ \t]*ECONNRESET\b/;
+  /^[ \t]*(?:\[[^\]\n]*\][ \t]*)?(?:API Error:?[ \t]*|ERROR:[ \t]*|Error:[ \t]*)?Transport:[ \t]*ECONNRESET\b/;
 const FORWARDER_TYPE = "jig_upstream_error";
 
 function field(value: unknown, key: string): unknown {
