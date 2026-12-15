@@ -54,7 +54,9 @@ export interface MergeStageScenario {
     | "refused-path"
     | "hold-label"
     | "host-paused"
-    | "summary-throws";
+    | "summary-throws"
+    | "summary-undisposed"
+    | "summary-unread";
 }
 
 export interface MergeStageResult {
@@ -193,6 +195,25 @@ function summary(): SummaryReport {
   };
 }
 
+function undisposedSummary(): SummaryReport {
+  const finding = {
+    fingerprint: "new-finding",
+    source: "body" as const,
+    path: "merge-journal.ts",
+    line: null,
+    severity: "medium" as const,
+    category: "correctness",
+    text: "A summary-only finding with no disposition",
+    addressed: false,
+  };
+  return {
+    ...summary(),
+    total: 1,
+    findings: [finding],
+    unaddressed: [finding],
+  };
+}
+
 function authority(
   answer: MergeStageScenario["authority"],
 ): Awaited<ReturnType<MergeStageIo["checkMergeAuthority"]>> {
@@ -264,7 +285,10 @@ function io(
     summaryReport: async () => {
       if (scenario.change === "summary-throws")
         throw new Error("the summary read broke");
-      return summary();
+      if (scenario.change === "summary-unread") return null;
+      return scenario.change === "summary-undisposed"
+        ? undisposedSummary()
+        : summary();
     },
     mergeAtCertifiedHead: async () => {
       calls.transport++;
