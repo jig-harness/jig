@@ -134,11 +134,12 @@ did. An author may defer a real defect or accept an unnecessary edit.
 For a comparable set of changes, report the cost of running the reviewer,
 agent work spent checking and repairing findings, and observed human effort
 separately. Include investigations of false alarms. For each measure, divide
-the total by the number of distinct confirmed defects in the same measured
-set of changes. Compare reviewers only on changes measured for both.
-If the sets cannot be matched or no defect was confirmed, report only
-the observed totals. Show unresolved claims, missing measurements and the
-share of changes covered alongside each result. Leave unobserved effort unknown.
+the total only by distinct confirmed defects in the same changes with that
+measure completely observed. Compare reviewers only on changes measured for
+both. If the sets cannot be matched, a measure is incomplete, or no defect was
+confirmed, report only the observed totals. Show unresolved claims, missing
+measurements and the share of changes covered alongside each result. Leave
+unobserved effort unknown.
 Elapsed time between comments measures delay. It cannot tell you how long
 someone spent investigating.
 

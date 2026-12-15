@@ -18,18 +18,15 @@ the answer, check it and safely change the mechanism later?
 
 ## What the evidence supports
 
-Bryan Cantrill's [Technical Review at Oxide](https://rfd.shared.oxide.computer/rfd/0801)
-is a discussion of engineering practice. Oxide puts shared responsibility
-ahead of defect detection in its reasons for review. Its discussion of
-[complexity](https://rfd.shared.oxide.computer/rfd/0801#_complexity)
-distinguishes work the problem demands from work the design creates.
-Its warning about [verification](https://rfd.shared.oxide.computer/rfd/0801#_verifiability)
-applies even to a strong test suite when the code and tests share a mistaken
-premise. Neither observation establishes how often this happens in Jig.
+A technical-review discussion frames review as shared responsibility rather
+than only defect detection. It distinguishes work the problem demands from
+work the design creates, and warns that a strong test suite cannot expose a
+mistaken premise it shares with the code. Neither observation establishes how
+often this happens in Jig.
 
-Oxide asks for [human reading before review](https://rfd.shared.oxide.computer/rfd/0801#_self_review)
-and puts [authorship of review correspondence](https://rfd.shared.oxide.computer/rfd/0801#_review_anti_patterns)
-in human hands. Jig supports automated review and replies, with a person
+That discussion also asks people to read their work before review and keeps
+review correspondence in human hands. Jig supports automated review and
+replies, with a person
 merging by default and [limited delegation](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 under repository policy. The transferable test is whether another person can
 understand the change and verify a reviewer's claim from the artifacts alone.
@@ -96,7 +93,7 @@ author would respond to a different presentation needs a separate trial.
 | Practice | Comparison | Evidence to collect |
 | --- | --- | --- |
 | [Explain how a subsystem works](../modules/M4-docs-governance/README.md#explain-how-a-mechanism-works-where-people-change-it) | Give different readers the same mechanism with and without a short explanation of ownership and recovery. | Can they independently trace an interrupted operation and spot an outdated explanation? |
-| [Orient the reviewer](https://rfd.shared.oxide.computer/rfd/0801#_reviewer_orientation) | After any blind reading, offer a guide to the risky change within a large refactor. Compare with an unguided review. | Time to find the risk and valid findings missed outside the suggested reading path. |
+| Orient the reviewer | After any blind reading, offer a guide to the risky change within a large refactor. Compare with an unguided review. | Time to find the risk and valid findings missed outside the suggested reading path. |
 | [Review by consequence](../modules/M6-feature-delivery-pipeline/README.md#challenge-the-design-while-it-is-cheap-to-change) | Compare review by changed area alone with an early question about diagnosis and reversibility. | Recovery gaps caught before implementation and unnecessary escalations on routine changes. |
 | [Walk through a disagreement](../modules/M7-pr-lifecycle-review/README.md#help-the-next-person-take-responsibility-for-the-change) | When the same question recurs, compare another written round with tracing the disputed case together. | Recurrence, total effort including meeting time and whether a fresh reader can explain the result afterwards. |
 
