@@ -1,4 +1,7 @@
-import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
+import {
+  requireUnshimmedGit,
+  unshimmedGit,
+} from "../../../lib/test-helpers/unshimmed-git.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
