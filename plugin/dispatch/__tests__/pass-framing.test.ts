@@ -168,6 +168,21 @@ describe("a pickup's validation retries", () => {
       expect(line).toContain(
         "where the pre-push hook runs the full gates and both runs are spent",
       );
+      // The final push's hook is accounted for in the two-run allowance, and
+      // its successful run satisfies the validation it pushed for, so the
+      // successful recovery path still pushes and opens the pull request.
+      expect(line).toContain(
+        "When the final push's pre-push hook will run the full gates, one of that validation's two runs is its hook's",
+      );
+      expect(line).toContain(
+        "run the full gate command yourself at most once before that push, and not at all once a hook run of the full gates has spent one",
+      );
+      expect(line).toContain(
+        "a successful hook run of the full gates satisfies the validation it pushed for",
+      );
+      expect(line).toContain(
+        "start the second full run for that validation — your own, or the hook run of a push whose hook runs the full gates — only once those pass",
+      );
       // Where a repository requires validation before every push, that wins.
       expect(line).toContain(
         "where the repository requires validation before every push, push nothing",

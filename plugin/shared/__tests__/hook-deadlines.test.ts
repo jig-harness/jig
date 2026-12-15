@@ -310,5 +310,12 @@ describe("hook-running commands carry a deadline", () => {
       expect(text).toContain("in place of `3600`");
       expect(text).toContain("two thirds of the deadline have passed");
     }
+    // The final push's hook counts toward the two full runs, and its
+    // successful run satisfies the validation it pushed for.
+    const bound = doc("skills/do-item/references/dispatched-passes.md");
+    expect(bound).toContain("one of that validation's two runs is its hook's");
+    expect(bound).toContain(
+      "a successful hook run of the full gates satisfies the validation it pushed for",
+    );
   });
 });

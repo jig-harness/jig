@@ -128,10 +128,16 @@ the `jig dispatch report` command for its closing report. In such a pass:
   a pass runs the full gate command at most twice for each validation
   the repository's plan requires, each in the foreground
   (never backgrounded and polled with sleeps); a pre-push hook that runs
-  the full gates counts as a run. After a full run fails, it
+  the full gates counts as a run. When the final push's pre-push hook
+  will run the full gates, one of that validation's two runs is its
+  hook's: it runs the full gate command itself at most once before that
+  push, and not at all once a hook run of the full gates has spent one;
+  a successful hook run of the full gates satisfies the validation it
+  pushed for. After a full run fails, it
   fixes what the run named and reruns only those checks (the failing test
   files or the named gate), and starts the second full run for that
-  validation only once they pass. When a check still fails after two
+  validation — its own, or the hook run of a push whose hook runs the
+  full gates — only once they pass. When a check still fails after two
   fixes, or that second full run fails, it stops retrying: it pushes
   what is committed (unless the
   repository requires validation before every push, or the pre-push hook

@@ -13,7 +13,10 @@ release: patch
   validation: at most two full gate runs for each validation the
   repository's plan and the skill's workflow require, in the foreground,
   the failing checks alone rerun between them, and a clean `failed` with a
-  `gates-failed` diagnosis once the retries make no progress. A fixed
+  `gates-failed` diagnosis once the retries make no progress. A pre-push
+  hook's full run counts toward the two, and the final push keeps one of
+  them: a successful hook run satisfies the validation it pushed for, so a
+  recovered validation can still push and open the pull request. A fixed
   batch's per-member staged validation and its final whole-batch
   validation are required runs, never retries. Each run, targeted check
   and push whose pre-push hook may run the full gates has a timeout that
