@@ -260,7 +260,7 @@ export interface ListedPr {
 }
 
 /** Whether a read carries the pull requests' labels, and their descriptions with them: only where the repository turns dispatch labels on. */
-interface LabelRead {
+export interface LabelRead {
   labels: boolean;
   headRepository?: boolean;
   /** Read the forge's closing references as well as branch and body links. */

@@ -502,7 +502,6 @@ export async function observeRepo(
     ];
     if (hubNotServed.length > 0) report.hubNotServed = hubNotServed;
   }
-
   // The launch claims of every host, beside the runtime: which of them a session holds.
   const ctx = shared.context(forge.login);
   const join = joinTargets(tracked.keys, values, forge);

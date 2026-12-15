@@ -176,13 +176,15 @@ function visible(
 }
 
 /**
- * A copy as an answer packs it: the hub's scheduling state stays inside
- * the hub, which no host reads, and off the answer's byte bound.
+ * A copy as an answer packs it: the hub's scheduling and internal freshness
+ * state stay inside the hub, which no host reads, and off the answer's byte
+ * bound.
  */
 function wireCopy(held: HeldTarget | null): HeldTarget | null {
   if (held === null) return null;
-  const { readDueAt, ...copy } = held;
+  const { readDueAt, openPullsBehind, ...copy } = held;
   void readDueAt;
+  void openPullsBehind;
   return copy;
 }
 
@@ -526,6 +528,65 @@ function countServed(
   });
 }
 
+/** Whether a `repo` target is current (no pending mark and no open pull missing from `openPulls`). */
+const repoCurrent = (target: ReadTarget, held: HeldTarget) =>
+  target.kind !== "repo" ||
+  (held.readDueAt === undefined && held.openPullsBehind !== true);
+
+/** Why a copy-only `repo` copy is stale: a pending mark first, then a lagging listing. */
+const repoStaleStatus = (held: HeldTarget): ReadStatus => ({
+  ...refreshFailed({ code: "unreachable" }),
+  cause: held.readDueAt !== undefined ? "refresh-pending" : "refresh-late",
+});
+
+/**
+ * The answer a read can give without reading upstream, or null when it must
+ * refresh: the copy as held, or — for a copy-only `repo` copy a pending mark
+ * or a lagging listing makes stale — the copy with its stale status.
+ */
+function withoutRefresh(
+  target: ReadTarget,
+  held: HeldTarget | undefined,
+  copyOnly: boolean,
+  copied: (held: HeldTarget | undefined) => { copy: HeldTarget | null },
+  fresh: (held: HeldTarget | undefined) => boolean,
+): ReadResult | null {
+  if (!copyOnly && pullReadHold(held) === null && !fresh(held)) return null;
+  if (copyOnly && target.kind === "repo" && held !== undefined)
+    return {
+      ...copied(held),
+      ...(repoCurrent(target, held) ? {} : repoStaleStatus(held)),
+    };
+  return copied(held);
+}
+
+/** Settle a refreshed copy: answer stale if a `repo` listing is still behind an applied open pull or a delivery marked it again while the read ran. */
+function settledRefresh(
+  target: ReadTarget,
+  reloaded: Outcome<HeldTarget[]>,
+  copied: (held: HeldTarget | undefined) => { copy: HeldTarget | null },
+  trace: ReadTrace,
+): Outcome<ReadResult> {
+  if (!reloaded.ok) return reloaded;
+  const updated = reloaded.value[0];
+  if (target.kind === "repo" && updated !== undefined) {
+    if (updated.readDueAt !== undefined)
+      return ok({
+        ...copied(updated),
+        ...refreshFailed({ code: "unreachable" }),
+        cause: "refresh-pending",
+      });
+    if (updated.openPullsBehind === true)
+      return ok({
+        ...copied(updated),
+        ...refreshFailed({ code: "unreachable" }),
+        cause: "refresh-late",
+      });
+  }
+  trace.through = true;
+  return ok(copied(updated));
+}
+
 const marks = (cause: StaleCause | undefined) =>
   cause === "refresh-late" || cause === "read-through-budget";
 
@@ -605,7 +666,9 @@ export function hostWorldReader(
     };
     const fresh = (held: HeldTarget | undefined) =>
       held?.confirmedAt != null &&
-      held.confirmedAt >= bound(target, held, notOlderThan, activeNotOlderThan);
+      held.confirmedAt >=
+        bound(target, held, notOlderThan, activeNotOlderThan) &&
+      repoCurrent(target, held);
     const observeFailure = (code: string) => {
       ports.observability.event(context, {
         name: "hub.world.target-unreadable",
@@ -619,8 +682,8 @@ export function hostWorldReader(
       return initial;
     }
     const held = initial.value;
-    if (copyOnly || pullReadHold(held) !== null || fresh(held))
-      return ok(copied(held));
+    const early = withoutRefresh(target, held, copyOnly, copied, fresh);
+    if (early !== null) return ok(early);
     // A background read is already scheduled for it (a pending mark, a claim
     // or a deferral), and that read is the one that refreshes it: another
     // inline refresh would spend the forge's calls only to abort before it
@@ -706,7 +769,6 @@ export function hostWorldReader(
         ...(latest === undefined ? {} : { held: latest }),
       });
       if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));
-      trace.through = true;
       const saved = await persistWorldRead(
         ports,
         unit,
@@ -717,7 +779,7 @@ export function hostWorldReader(
       );
       if (!saved.ok) return saved;
       drift(ports, unit, partition, saved.value.changed.length);
-      return currentCopy(unit);
+      return settledRefresh(target, await reload(unit), copied, trace);
     };
 
     const attempt = await withWorldReadLease(

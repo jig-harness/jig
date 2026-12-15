@@ -156,13 +156,14 @@ export async function tick(
   w: World,
   env: Record<string, string> = {},
   from = since,
+  expectedExit = 0,
 ): Promise<TickReceipt & { stderr: string }> {
   const r = await w.dispatch(
     ["--followup-since", from, "--json"],
     undefined,
     env,
   );
-  expectSpawnExit(r, 0);
+  expectSpawnExit(r, expectedExit);
   return { ...(JSON.parse(r.stdout) as TickReceipt), stderr: r.stderr };
 }
 
@@ -218,13 +219,14 @@ export async function hubTick(
   answering: (copy: Copy) => ReadAnswer,
   prepare: (w: World) => void = () => undefined,
   env: Record<string, string> = {},
+  expectedExit = 0,
 ) {
   const w = fixture();
   prepare(w);
   const hub = signedHub(answering(heldCopy(w)));
   try {
     enroll(w, hub.server.url.origin, hub.fingerprint);
-    const receipt = await tick(w, env);
+    const receipt = await tick(w, env, since, expectedExit);
     return { receipt, hub, calls: forgeCalls(w) };
   } finally {
     await hub.server.stop(true);

@@ -1,0 +1,1 @@
+CREATE INDEX `world_targets_open_pulls` ON `world_targets` (`partition`,`kind`,`open_version`) WHERE "world_targets"."open" = 1;

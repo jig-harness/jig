@@ -328,6 +328,10 @@ export async function actObserved(
         }),
       );
     },
+    recordActReadFailure: (pr) => {
+      context.actReadFailed ??= new Set();
+      context.actReadFailed.add(`${repo.slug.toLowerCase()}#${pr}`);
+    },
   };
   context.pending.push({
     repo: report.path,
@@ -412,6 +416,8 @@ interface ApplyInputs {
   answers: () => Promise<void>;
   /** The host notices outside the failure ledger that stand this tick (`standingWeightsKeys`). */
   hostStanding: readonly string[] | null;
+  /** Note a pull request whose launch-time fresh read failed in the act phase. */
+  recordActReadFailure?: (pr: number) => void;
 }
 
 /**
@@ -519,15 +525,25 @@ async function applyStages(
   const labels = section.labels.enabled ? section.labels : null;
   const drive = (): FreshDrive => ({
     read: async (pr, steward) => {
-      const read = await freshDriveReading(inputs, labels, pr, steward);
-      return read.ok && read.value !== null
-        ? ok(
-            withToolFailureRearm(
-              read.value,
-              apply.records.filter((r) => r.record.repo === repo.slug),
-            ),
-          )
-        : read;
+      try {
+        const read = await freshDriveReading(inputs, labels, pr, steward);
+        if (
+          (!read.ok && read.failure.code !== "not-open") ||
+          (read.ok && read.value?.readFailed === true)
+        )
+          inputs.recordActReadFailure?.(pr);
+        return read.ok && read.value !== null
+          ? ok(
+              withToolFailureRearm(
+                read.value,
+                apply.records.filter((r) => r.record.repo === repo.slug),
+              ),
+            )
+          : read;
+      } catch (error) {
+        inputs.recordActReadFailure?.(pr);
+        throw error;
+      }
     },
     held: (pr) => hasCommand(section.labels, pr.labels, "hold"),
     stewardRedrive:

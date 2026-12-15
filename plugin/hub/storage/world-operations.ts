@@ -458,6 +458,70 @@ function heldTarget(
   };
 }
 
+/** Where the next page of open pull rows starts, newest version first. */
+interface OpenPullCursor {
+  readonly openVersion: number;
+  readonly target: string;
+}
+
+/** The pull numbers a `repo` target's `openPulls` listing names; null when it lists none. */
+function listedPulls(repo: HeldTarget): Set<number> | null {
+  const value = repo.facts.openPulls?.value;
+  if (!Array.isArray(value)) return null;
+  const listed = new Set<number>();
+  for (const item of value)
+    if (typeof item === "number" && Number.isSafeInteger(item) && item > 0)
+      listed.add(item);
+  return listed;
+}
+
+/** Whether `row` is an open pull the listing does not name. */
+function unlistedPull(
+  row: { readonly target: string },
+  listed: ReadonlySet<number>,
+): boolean {
+  const number = Number(row.target.slice("pull:".length));
+  return Number.isSafeInteger(number) && number >= 1 && !listed.has(number);
+}
+
+/**
+ * Whether a `repo` target's `openPulls` listing omits an open pull request
+ * the partition holds. A delivery or read that applied the pull's open state
+ * knows it is open, so the listing stays behind until it names the pull or a
+ * later applied close removes the row from the open set: a refresh that still
+ * returns the old listing must not pass for current just because the pull's
+ * confirmation or version predates that refresh. `page` reads the open rows
+ * from `after` on, so a partition with more open pull requests than one page
+ * is checked in full rather than judged from an arbitrary sample; the caller
+ * runs the listing and every page in one transaction, so a delivery landing
+ * between pages cannot move a pull across the cursor and out of the check.
+ */
+function repoOpenPullsBehind(
+  repo: HeldTarget,
+  page: (
+    after: OpenPullCursor,
+  ) => readonly { readonly target: string; readonly openVersion: number }[],
+): boolean {
+  const listed = listedPulls(repo);
+  if (listed === null) return false;
+  let after: OpenPullCursor = {
+    openVersion: Number.MAX_SAFE_INTEGER,
+    target: "",
+  };
+  let rows = page(after);
+  while (
+    rows.length > 0 &&
+    !rows.some((row) => unlistedPull(row, listed)) &&
+    rows.length === MOST
+  ) {
+    const last = rows[rows.length - 1];
+    if (last === undefined) return false;
+    after = { openVersion: last.openVersion, target: last.target };
+    rows = page(after);
+  }
+  return rows.some((row) => unlistedPull(row, listed));
+}
+
 const readWorldTargetsImpl = implement(
   readWorldTargets,
   (db, partition, { targets, activeSince }) => {
@@ -484,6 +548,28 @@ const readWorldTargetsImpl = implement(
         ),
       )
       .prepare();
+    const openPullVersion = sql.placeholder("openVersion");
+    const openPullTarget = sql.placeholder("target");
+    const openPullRows = targets.includes("repo")
+      ? db
+          .select({
+            target: worldTargets.target,
+            openVersion: worldTargets.openVersion,
+          })
+          .from(worldTargets)
+          .where(
+            and(
+              eq(worldTargets.partition, partition),
+              eq(worldTargets.kind, "pull"),
+              eq(worldTargets.open, 1),
+              gt(worldTargets.openVersion, 0),
+              sql`(${worldTargets.openVersion} < ${openPullVersion} or (${worldTargets.openVersion} = ${openPullVersion} and ${worldTargets.target} > ${openPullTarget}))`,
+            ),
+          )
+          .orderBy(sql`${worldTargets.openVersion} desc`, worldTargets.target)
+          .limit(MOST)
+          .prepare()
+      : null;
     const queues = new Set(
       targets.filter((target) => target.startsWith("queue:")),
     );
@@ -512,39 +598,66 @@ const readWorldTargetsImpl = implement(
         ] as const,
     );
     return ok({
-      statements: [rows, facts, ...members.map(([, query]) => query)],
-      run: () => {
-        const issues = new Map(
-          members.map(([queue, query]) => [queue, queueMembers(query.all())]),
-        );
-        const held = new Map<string, HeldTarget>();
-        for (const row of rows.all())
-          held.set(
-            row.target,
-            heldTarget(row, activeSince, issues.get(row.target)),
-          );
-        for (const fact of facts.all()) {
-          const target = held.get(fact.target);
-          if (target === undefined || fact.droppedAt !== null) continue;
-          (target.facts as Record<string, unknown>)[fact.fact] = {
-            value: fact.value === null ? null : JSON.parse(fact.value),
-            version: fact.version,
-            copiedAt: fact.copiedAt,
-            confirmedAt: fact.confirmedAt,
-          };
-        }
-        return targets.flatMap((target) => {
-          const found = held.get(target);
-          if (found === undefined) return [];
-          return [
-            found.open &&
-            found.active === false &&
-            found.facts[DRIVE_ACTIVITY]?.value === true
-              ? { ...found, active: true }
-              : found,
-          ];
-        });
-      },
+      statements: [
+        rows,
+        facts,
+        ...(openPullRows === null ? [] : [openPullRows]),
+        ...members.map(([, query]) => query),
+      ],
+      // The listing, the facts and every page of open pulls must describe one
+      // instant: a delivery that lands between two reads on another connection
+      // could move an unlisted pull's `openVersion` ahead of the cursor the
+      // previous page left, and the next page would skip it. A deferred
+      // transaction takes no write lock, so writers still run beside it.
+      run: () =>
+        db.transaction(
+          () => {
+            const issues = new Map(
+              members.map(([queue, query]) => [
+                queue,
+                queueMembers(query.all()),
+              ]),
+            );
+            const held = new Map<string, HeldTarget>();
+            for (const row of rows.all())
+              held.set(
+                row.target,
+                heldTarget(row, activeSince, issues.get(row.target)),
+              );
+            for (const fact of facts.all()) {
+              const target = held.get(fact.target);
+              if (target === undefined || fact.droppedAt !== null) continue;
+              (target.facts as Record<string, unknown>)[fact.fact] = {
+                value: fact.value === null ? null : JSON.parse(fact.value),
+                version: fact.version,
+                copiedAt: fact.copiedAt,
+                confirmedAt: fact.confirmedAt,
+              };
+            }
+            const openPullsPage = (after: OpenPullCursor) =>
+              openPullRows?.all({
+                openVersion: after.openVersion,
+                target: after.target,
+              }) ?? [];
+            return targets.flatMap((target) => {
+              const found = held.get(target);
+              if (found === undefined) return [];
+              const withRepoFreshness =
+                found.target === "repo" &&
+                repoOpenPullsBehind(found, openPullsPage)
+                  ? { ...found, openPullsBehind: true as const }
+                  : found;
+              return [
+                withRepoFreshness.open &&
+                withRepoFreshness.active === false &&
+                withRepoFreshness.facts[DRIVE_ACTIVITY]?.value === true
+                  ? { ...withRepoFreshness, active: true }
+                  : withRepoFreshness,
+              ];
+            });
+          },
+          { behavior: "deferred" },
+        ),
     });
   },
 );

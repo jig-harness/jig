@@ -265,6 +265,26 @@ function failuresOf(
 }
 
 /**
+ * When the caller asked for one bound (no separate active bound), drop any
+ * target slot whose index appears in `body.failures`: the hub answered its
+ * copy stale (such as a `repo` target marked for re-reading by a delivery),
+ * even when its confirmation time is inside the bound.
+ */
+function dropFailedSlots(
+  slots: HubReadSlot[] | null,
+  body: unknown,
+  activeNotOlderThan: number | undefined,
+): HubReadSlot[] | null {
+  if (slots === null || activeNotOlderThan !== undefined || !isMapping(body))
+    return slots;
+  const failed = failuresOf(body, slots.length);
+  for (const index of failed.keys())
+    if (slots[index] !== null && typeof slots[index] === "object")
+      slots[index] = null;
+  return slots;
+}
+
+/**
  * Why the hub's answer `body` to a read of `targets` leaves each target
  * without a copy confirmed since `notOlderThan`, or answers it stale, by
  * target name: when the copy it holds was confirmed, and the cause of its
@@ -306,7 +326,9 @@ function unheldReason(
   const copy =
     held === null
       ? "the hub holds no copy of it"
-      : `its copy was confirmed at ${isoFromMs(held)}, outside the bound`;
+      : held < notOlderThan
+        ? `its copy was confirmed at ${isoFromMs(held)}, outside the bound`
+        : `its copy was confirmed at ${isoFromMs(held)}, stale`;
   if (failure === undefined) return copy;
   return `${copy}; ${failureText(failure)}`;
 }
@@ -848,7 +870,11 @@ export async function beginHubTick(
       return noteReadFailure(batch.key, targets, began, answer.failure, part);
     unheld.remember(batch.key, targets, answer.value.body, notOlderThan, part);
     return recordSlots(
-      readSlots(answer.value.body, targets.length, notOlderThan),
+      dropFailedSlots(
+        readSlots(answer.value.body, targets.length, notOlderThan),
+        answer.value.body,
+        activeNotOlderThan,
+      ),
       part,
     );
   }

@@ -66,18 +66,21 @@ export interface TickComments {
   forget(repo: string, pr: number): void;
   /**
    * Hold `comments` as the listing of `pr`, read in a query that began at
-   * `startedAtMs`: kept only where no listing is held yet and no write this
-   * tick dropped one since the query began, which the query may predate.
+   * `startedAtMs`: kept only where no write this tick dropped one since the
+   * query began, which the query may predate, and where no listing is held
+   * yet unless `replace` is true (used when a fresher hub copy supersedes an
+   * earlier query's seed).
    */
   seed(
     repo: string,
     pr: number,
     comments: unknown[],
     startedAtMs: number,
+    replace?: boolean,
   ): void;
 }
 
-const keyOf = (repo: string, pr: number) => `${repo}#${pr}`;
+const keyOf = (repo: string, pr: number) => `${repo.toLowerCase()}#${pr}`;
 
 /** Only coordination records need author permission evidence; ordinary discussion stays readable. */
 function isSharedRecordComment(
@@ -131,10 +134,11 @@ export function tickComments(
   const trustByRepo = new Map<string, RepositoryAuthorTrust>();
   const verified = new Map<string, Promise<Listing>>();
   const trust = (repo: string): RepositoryAuthorTrust => {
-    const held = trustByRepo.get(repo);
+    const repoKey = repo.toLowerCase();
+    const held = trustByRepo.get(repoKey);
     if (held !== undefined) return held;
     const created = (options.trust ?? repositoryAuthorTrust)(repo);
-    trustByRepo.set(repo, created);
+    trustByRepo.set(repoKey, created);
     return created;
   };
   const listings = new Map<string, Promise<Listing>>();
@@ -175,16 +179,21 @@ export function tickComments(
       started.delete(keyOf(repo, pr));
       // A permission may have changed since it was kept: ask again, and drop
       // every listing of the repository that was verified with the old answers.
-      trustByRepo.delete(repo);
+      const repoKey = repo.toLowerCase();
+      trustByRepo.delete(repoKey);
       for (const key of verified.keys())
-        if (key.startsWith(`${repo}#`)) verified.delete(key);
+        if (key.startsWith(`${repoKey}#`)) verified.delete(key);
       forgotten.set(keyOf(repo, pr), currentMs());
       options.written?.(repo, pr);
     },
-    seed(repo, pr, comments, startedAtMs) {
+    seed(repo, pr, comments, startedAtMs, replace = false) {
       const key = keyOf(repo, pr);
-      if (listings.has(key) || (forgotten.get(key) ?? -1) >= startedAtMs)
+      if (
+        (!replace && listings.has(key)) ||
+        (forgotten.get(key) ?? -1) >= startedAtMs
+      )
         return;
+      verified.delete(key);
       started.set(key, startedAtMs);
       listings.set(key, Promise.resolve({ ok: true, value: comments }));
     },

@@ -115,8 +115,14 @@ if (args[0] === "pr" && args[1] === "list") {
 }
 if (args[0] === "pr" && args[1] === "view" && args.some((a) => a.includes("headRefOid") || a === "baseRefName,url")) {
   if (args.some((a) => a.includes("labels")) && fs.existsSync(F + "/pr-labels-fail")) { process.stderr.write("gh: labels unavailable\\n"); process.exit(1); }
-  // One open pull request read again, as prs-open.json lists it.
-  const listed = JSON.parse(fs.readFileSync(F + "/prs-open.json", "utf8")).find((p) => p.number === Number(args[2]));
+  // One open pull request read again, as prs-open.json (or prs-open-single.json when a listing lags) lists it.
+  const open = JSON.parse(fs.readFileSync(F + "/prs-open.json", "utf8"));
+  const single = fs.existsSync(F + "/prs-open-single.json")
+    ? JSON.parse(fs.readFileSync(F + "/prs-open-single.json", "utf8"))
+    : [];
+  const listed =
+    single.find((p) => p.number === Number(args[2])) ??
+    open.find((p) => p.number === Number(args[2]));
   if (listed === undefined) { process.stderr.write("gh: no pull requests found\\n"); process.exit(1); }
   if (args.some((a) => a.includes("headRepositoryOwner"))) {
     // pr-head-from-origin: the head as origin has it, as a forge reports it, not the clone's local branch.

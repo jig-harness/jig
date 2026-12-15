@@ -38,16 +38,26 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { log } from "../../shared/log.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { originRepo, repoOfName } from "../../shared/outbound/github-scope.ts";
 import { run } from "../../shared/proc.ts";
 import {
+  requestReasons,
   requestRequesters,
   requestWake,
   type WaitEnd,
   waitAndRun,
   wakeDir,
 } from "../../shared/wake.ts";
-import { joinCauses, WAKE_CAUSE } from "./tick-starter.ts";
+import {
+  formatWakePulls,
+  joinCauses,
+  WAKE_CAUSE,
+  WAKE_PULLS_ENV,
+  type WakePull,
+  wakePullsFromReasons,
+} from "./tick-starter.ts";
 import { stateRoot } from "../receipts.ts";
 import {
   MIN_TICK_DEADLINE_MS,
@@ -72,7 +82,8 @@ const JIG = join(PLUGIN, "jig.ts");
 /** The variables a session holds that the timer's tick does not: the line's, the drive's, the agent tools' and Orca's. */
 const SESSION_VARIABLE = /^(?:JIG_|DRIVE_PR_|CLAUDE|CODEX_|ORCA_)/;
 /** The variables a session holds that no tick reads as its own. */
-export const LINE_VARIABLE = /^(?:JIG_LAUNCH$|JIG_DISPATCHED_FROM$|DRIVE_PR_)/;
+export const LINE_VARIABLE =
+  /^(?:JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_WAKE_PULLS$|DRIVE_PR_)/;
 
 function environment(drop: RegExp): Record<string, string> {
   return Object.fromEntries(
@@ -95,12 +106,17 @@ const WAKE_STARTER = "wake";
 function woken(
   env: Record<string, string>,
   requesters: readonly string[] = [],
+  reasons: readonly string[] = [],
 ): Record<string, string> {
-  return {
+  const pulls = wakePullsFromReasons(reasons);
+  const next: Record<string, string> = {
     ...env,
     JIG_STARTED_BY:
       requesters.length === 0 ? WAKE_CAUSE : joinCauses(requesters),
   };
+  if (pulls.length > 0) next[WAKE_PULLS_ENV] = formatWakePulls(pulls);
+  else delete next[WAKE_PULLS_ENV];
+  return next;
 }
 
 /** The tick the waiter runs: its command, environment and deadline. */
@@ -399,6 +415,229 @@ export function wakeTick(
   });
 }
 
+/** The requester a wake the tick could not reconcile names: the tick asking for its own retry, not a command or a person. */
+const RETRY_REQUESTER = "wake:retry";
+
+/**
+ * Record again the wake for `pull` of the repository at `path`, which a `jig
+ * send` named and this tick could not read, without starting a waiter: the
+ * waiter running this tick takes the request on its next turn, so the pull
+ * request is read by a woken tick instead of waiting for a listing to catch
+ * up. `null` once recorded, or why it was not.
+ */
+function retainWakePull(
+  path: string,
+  slug: string,
+  pull: number,
+): Outcome<null, "failed"> {
+  return attempt("failed", "the wake was not kept", () => {
+    requestWake(
+      tickWakeDir(path),
+      undefined,
+      `send: retry drive@${slug}#${pull}`,
+      RETRY_REQUESTER,
+    );
+    return null;
+  });
+}
+
+/**
+ * Keep the wake of every pull request of the repository `repo` that `pulls`
+ * names and this tick could not read, so the waiter running it tries them
+ * again as a woken tick. A request that cannot be recorded is logged: what the
+ * wake asked to be read is still on the forge for the next tick to find.
+ */
+function retainWakePulls(
+  repo: { path: string; slug: string },
+  pulls: readonly WakePull[],
+): void {
+  const name = repo.slug.toLowerCase();
+  for (const one of pulls) {
+    if (one.repository !== name) continue;
+    const kept = retainWakePull(repo.path, repo.slug, one.pull);
+    if (!kept.ok)
+      log.warn(
+        "the wake for a pull request this tick could not read was not kept",
+        {
+          repository: repo.slug,
+          pull: one.pull,
+          reason: kept.failure.reason,
+        },
+      );
+  }
+}
+
+type ObservedDrive = {
+  number: number;
+  class: string;
+  readFailed?: true;
+};
+
+type OpenedWakeRepo = {
+  opened: { repo: { path: string; slug: string } };
+  observation: {
+    drives?: readonly ObservedDrive[];
+    forge: {
+      ok: boolean;
+      openReadable: boolean;
+      drives: readonly ObservedDrive[];
+      disputed: ReadonlySet<number>;
+    };
+  };
+};
+
+type ObservedWakeEntry = OpenedWakeRepo | { report: { slug?: string | null } };
+
+/** The observation shape the wake-retention boundary reads after a tick's observe phase. */
+export interface ObservedWakeRepo {
+  readonly observed: ReadonlyMap<string, ObservedWakeEntry>;
+  readonly busy: ReadonlyMap<string, string>;
+}
+
+/** The act-phase outcome `retainUnobservedWakePulls` reads after a tick's act phase. */
+export interface ActedWakeOutcome {
+  /** The act phase threw before closing. */
+  actFailed?: boolean;
+  /** The receipt written by `actAndClose`, used to check tick/repo/stage defects and withheld apply. */
+  receipt?: {
+    completed: boolean;
+    defect?: unknown;
+    applyWithheld?: string;
+    repos: readonly {
+      path: string;
+      defect?: unknown;
+      stageDefects?: readonly { stage?: string }[];
+    }[];
+  };
+  /** Pull requests (`owner/name#number`, lowercase repo) whose act-phase fresh read failed. */
+  actReadFailed?: ReadonlySet<string> | undefined;
+}
+
+function driveReadFailed(
+  drives: readonly ObservedDrive[] | undefined,
+  pull: number,
+): boolean {
+  const drive = drives?.find((d) => d.number === pull);
+  return (
+    drive !== undefined &&
+    drive.class === "unplaced" &&
+    drive.readFailed === true
+  );
+}
+
+function repoActFailed(
+  report: NonNullable<ActedWakeOutcome["receipt"]>["repos"][number] | undefined,
+): boolean {
+  return (
+    report?.defect !== undefined ||
+    (report?.stageDefects !== undefined && report.stageDefects.length > 0)
+  );
+}
+
+function wakePullUnread(
+  one: WakePull,
+  entry: OpenedWakeRepo,
+  actReadFailed: ReadonlySet<string> | undefined,
+): boolean {
+  const { forge, drives } = entry.observation;
+  return (
+    forge.disputed.has(one.pull) ||
+    driveReadFailed(forge.drives, one.pull) ||
+    driveReadFailed(drives, one.pull) ||
+    actReadFailed?.has(`${one.repository}#${one.pull}`) === true
+  );
+}
+
+function retainOpenedWakePulls(
+  entry: OpenedWakeRepo,
+  pulls: readonly WakePull[],
+  failedAct: boolean,
+  actReadFailed: ReadonlySet<string> | undefined,
+): void {
+  const { repo } = entry.opened;
+  const { forge } = entry.observation;
+  const name = repo.slug.toLowerCase();
+  const repoPulls = pulls.filter((one) => one.repository === name);
+  if (repoPulls.length === 0) return;
+  if (failedAct || !forge.openReadable || !forge.ok) {
+    retainWakePulls(repo, repoPulls);
+    return;
+  }
+  const unread = repoPulls.filter((one) =>
+    wakePullUnread(one, entry, actReadFailed),
+  );
+  if (unread.length > 0) retainWakePulls(repo, unread);
+}
+
+function retainUnopenedWakePulls(
+  path: string,
+  entry: ObservedWakeEntry | undefined,
+  pulls: readonly WakePull[],
+  singlePath: boolean,
+): void {
+  const reportSlug =
+    entry !== undefined && "report" in entry ? entry.report.slug : undefined;
+  const slug =
+    reportSlug ?? repoOfName(process.env.GH_REPO) ?? originRepo(path);
+  if (slug !== null) retainWakePulls({ path, slug }, pulls);
+  else if (singlePath)
+    for (const one of pulls)
+      retainWakePulls({ path, slug: one.repository }, [one]);
+}
+
+function tickActFailed(acted: ActedWakeOutcome | undefined): boolean {
+  if (acted === undefined) return false;
+  if (acted.actFailed === true) return true;
+  const { receipt } = acted;
+  if (receipt === undefined) return false;
+  return (
+    !receipt.completed ||
+    receipt.defect !== undefined ||
+    receipt.applyWithheld !== undefined
+  );
+}
+
+/**
+ * Keep every wake pull in `pulls` whose repository did not open, whose
+ * required forge observation failed, or whose act phase or launch-time fresh
+ * read failed this tick, so the waiter running this non-busy tick tries it
+ * again as a woken tick instead of consuming the pull-specific wake.
+ *
+ * Called only on non-busy tick exits (`shared/wake.ts` already keeps the
+ * taken requests when a tick exits busy).
+ */
+export function retainUnobservedWakePulls(
+  paths: readonly string[],
+  observe: ObservedWakeRepo | null,
+  pulls: readonly WakePull[],
+  acted?: ActedWakeOutcome,
+): void {
+  if (pulls.length === 0) return;
+  const uniquePaths = [...new Set(paths)];
+  const wholeActFailed = tickActFailed(acted);
+  const reports = new Map(
+    (acted?.receipt?.repos ?? []).map((report) => [report.path, report]),
+  );
+  for (const path of uniquePaths) {
+    const entry = observe?.observed.get(path);
+    const opened =
+      observe !== null &&
+      !observe.busy.has(path) &&
+      entry !== undefined &&
+      "opened" in entry
+        ? entry
+        : null;
+    if (opened !== null)
+      retainOpenedWakePulls(
+        opened,
+        pulls,
+        wholeActFailed || repoActFailed(reports.get(path)),
+        acted?.actReadFailed,
+      );
+    else retainUnopenedWakePulls(path, entry, pulls, uniquePaths.length === 1);
+  }
+}
+
 /**
  * Ask for a tick of the machine-file repository at `path`, as `wakeTick`
  * does, and when no live waiter holds the wake be its waiter in this
@@ -468,12 +707,16 @@ async function waiterMain(
       const env = woken(
         prepared.env,
         requestRequesters(dir, taken, WAKE_CAUSE),
+        requestReasons(dir, taken),
       );
       if (credentials)
-        return runSystemdWake(
-          { argv, env, timeoutSec, credentials },
-          LOCK_HELD_EXIT,
-        );
+        return runSystemdWake({
+          argv,
+          env,
+          timeoutSec,
+          credentials,
+          markerDir: dir,
+        });
       const result = await run(argv, { env, cwd: homedir(), timeoutSec });
       if (result.spawnFailed)
         return failed(
