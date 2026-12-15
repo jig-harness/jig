@@ -19,3 +19,11 @@ delegated run can be traced back to the pass that ordered it.
   records the parent from the explicit option, then the harness's own session
   variable, then the session the dispatcher minted for the stage, then the
   launch the process runs under.
+- Drive passes on hosts that guard the process boundary (the `gh` shims
+  the driver installs ahead of the real binary for a pass) could not post
+  review-thread replies: the guard cannot read a request document on
+  stdin, so it refused the reply's `gh api graphql --input` call as though
+  it were a forge merge, leaving a round's threads untriaged and its work
+  unpushed. The reply now runs the real `gh` by absolute path, the
+  authorized route the guarded push already uses. **Consumer action:**
+  none.

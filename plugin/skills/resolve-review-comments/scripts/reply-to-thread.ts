@@ -30,8 +30,39 @@ import { siblingSkill } from "../../../shared/consumer.ts";
 import { existsSync, lstatSync, statSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fail, readStdinAll, runMain } from "../../../shared/cli.ts";
-import { ghCall, run } from "../../../shared/proc.ts";
+import { realBinaryForAuthorizedCall } from "../../../shared/drive-pass-shim.ts";
+import {
+  ghCallTimeoutSeconds,
+  heldRun,
+  run,
+  type RunOptions,
+  type RunResult,
+} from "../../../shared/proc.ts";
+import { traceGhRunner } from "../../../shared/trace.ts";
 import { assertThreadPrOpen } from "./lib/thread-liveness.ts";
+
+/**
+ * The reply POST's `gh`: the real binary by absolute path
+ * (`realBinaryForAuthorizedCall`), the authorized route `guarded-push.ts`
+ * established for the push. This script's own checks — the liveness read,
+ * the lease fence, the marker rules above — are what authorize the post;
+ * the pass-guard PATH shims a driver installs on a pass cannot read a
+ * request document on stdin, so they would refuse it as though it were the
+ * forge merge they cannot prove it is not, and no round could ever answer
+ * a thread. Outside a pass the shim directory is unset and this resolves
+ * to plain `gh` again, so a standalone install behaves exactly as before.
+ */
+export const replyGh = traceGhRunner<RunResult, RunOptions>(
+  (args, opts) =>
+    run(
+      [realBinaryForAuthorizedCall("gh", process.env) ?? "gh", ...args],
+      opts,
+    ),
+  ghCallTimeoutSeconds,
+  {},
+  heldRun,
+  true,
+);
 
 const OUTCOME_HELP = `reply-to-thread.ts: body must begin with an outcome token.
 
@@ -579,7 +610,7 @@ async function postReply(threadId: string, postBody: string): Promise<number> {
   // applies to standalone and harness callers alike.
   await assertThreadPrOpen("reply-to-thread", threadId);
   await assertPostAllowed();
-  const r = await ghCall(
+  const r = await replyGh(
     [
       "api",
       "graphql",
