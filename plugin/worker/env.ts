@@ -52,7 +52,10 @@ import {
 } from "../shared/agent-harness/opencode.ts";
 import { redactExact, rememberSecret } from "../shared/credentials.ts";
 import { swallow } from "../shared/errors.ts";
-import { SESSION_VARIABLE } from "../shared/launched-session.ts";
+import {
+  SESSION_VARIABLE,
+  WORKER_CHILD_VARIABLE,
+} from "../shared/launched-session.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import { openCodePolicyFor } from "./tools.ts";
 import type { RefusalCode, WorkerMode } from "./types.ts";
@@ -84,6 +87,9 @@ export function stripSecretNamedVariables(
     if (upper === SESSION_VARIABLE) continue;
     out[name] = value;
   }
+  // Marks the child so a nested worker never reads the inherited launch as
+  // its parent.
+  out[WORKER_CHILD_VARIABLE] = "1";
   return out;
 }
 

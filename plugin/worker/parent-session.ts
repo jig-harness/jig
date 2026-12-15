@@ -5,7 +5,11 @@
  * wherever it can: the explicit option first, then the harness's own
  * variable, then the session or launch the dispatcher gave the stage.
  */
-import { launchOf, sessionOf } from "../shared/launched-session.ts";
+import {
+  launchOf,
+  sessionOf,
+  WORKER_CHILD_VARIABLE,
+} from "../shared/launched-session.ts";
 
 /** The session variables a harness sets for the process it starts, in precedence. */
 const HARNESS_SESSION_VARIABLES = [
@@ -39,5 +43,11 @@ export function parentSessionOf(
     const value = (env[name] ?? "").trim();
     if (value !== "") return value;
   }
-  return sessionOf(env) ?? launchOf(env);
+  const session = sessionOf(env);
+  if (session !== null) return session;
+  // A worker's child inherits the stage's launch, which names the stage and
+  // not the worker session that is its immediate parent.
+  return (env[WORKER_CHILD_VARIABLE] ?? "").trim() !== ""
+    ? null
+    : launchOf(env);
 }

@@ -71,7 +71,7 @@ const runSubcommand = command(
     ),
     parentSession: optional(
       option("--parent-session", string({ metavar: "ID" }), {
-        description: message`Explicit parent session id recorded in worker telemetry when the harness does not supply one.`,
+        description: message`Explicit parent session id recorded in worker telemetry, taking precedence over environment values.`,
       }),
     ),
     briefs: multiple(

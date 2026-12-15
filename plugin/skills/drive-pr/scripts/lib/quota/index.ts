@@ -26,6 +26,7 @@ import type {
 import { harnesses } from "../../../../../shared/agent-harness/index.ts";
 import { isoOf } from "../../../../../shared/time.ts";
 import { swallow } from "../../../../../shared/errors.ts";
+import { SESSION_VARIABLE } from "../../../../../shared/launched-session.ts";
 
 export type {
   DetectOpts,
@@ -270,6 +271,18 @@ export function snapshotQuotaSessions(): QuotaSnapshot {
  * way to opt out of that would make a detection improvement able to stop a
  * drive outright.
  */
+/**
+ * A pass's own session names it for a worker it starts: the id minted for this
+ * pass replaces whatever the driver's environment carried.
+ */
+function withPassSession(prepared: PreparedSpawn): PreparedSpawn {
+  const sessionId = prepared.correlation.sessionId ?? "";
+  const env = { ...prepared.env };
+  delete env[SESSION_VARIABLE];
+  if (sessionId !== "") env[SESSION_VARIABLE] = sessionId;
+  return { ...prepared, env };
+}
+
 export function prepareQuotaSpawn(
   argv: readonly string[],
   env: NodeJS.ProcessEnv,
@@ -287,7 +300,7 @@ export function prepareQuotaSpawn(
       );
       continue;
     }
-    if (prepared !== null) return prepared;
+    if (prepared !== null) return withPassSession(prepared);
   }
   return null;
 }

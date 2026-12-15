@@ -58,6 +58,15 @@ describe("parentSessionOf", () => {
     );
   });
 
+  test("does not read the stage's launch as the parent of a worker's own child", () => {
+    expect(
+      parentSessionOf({
+        JIG_LAUNCH: "20261106T080000Z-abcdef12",
+        JIG_WORKER_CHILD: "1",
+      }),
+    ).toBeNull();
+  });
+
   test("reads a blank variable as unset wherever it sits", () => {
     expect(
       parentSessionOf(

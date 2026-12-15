@@ -369,7 +369,14 @@ describe("jig worker run end-to-end", () => {
       );
       expectSpawnExit(result, 0, "worker parent session");
       const manifest = JSON.parse(result.stdout.toString()) as WorkerManifest;
-      return manifest.briefs[0]?.parent_session ?? null;
+      const fromManifest = manifest.briefs[0]?.parent_session ?? null;
+      const rows = readFileSync(join(fx.stateDir, "telemetry.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as WorkerTelemetryRecord);
+      // The telemetry row of this run records the same parent as its manifest.
+      expect(rows.at(-1)?.parent_session ?? null).toBe(fromManifest);
+      return fromManifest;
     };
 
     // The fixture's Claude Code session wins, as it does over Codex's thread.

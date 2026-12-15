@@ -46,6 +46,8 @@ export function buildStageEnv(
   // inherited: a launch started inside another must not hand on the outer
   // session.
   delete inherited[SESSION_VARIABLE];
+  delete inherited.CLAUDE_CODE_SESSION_ID;
+  delete inherited.CODEX_THREAD_ID;
   const sessionId = (record.sessionId ?? "").trim();
   return {
     ...inherited,

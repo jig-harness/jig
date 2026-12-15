@@ -32,6 +32,9 @@ export const DISPATCHED_FROM_VARIABLE = "JIG_DISPATCHED_FROM";
 
 const dispatchLaunchId = new RegExp(LAUNCH_RECORD_ID_PATTERN);
 
+/** Set on a worker's child harness: its launch is the stage's, not its parent's. */
+export const WORKER_CHILD_VARIABLE = "JIG_WORKER_CHILD";
+
 /** The variable naming the session this process runs in. */
 export const SESSION_VARIABLE = "JIG_SESSION_ID";
 
