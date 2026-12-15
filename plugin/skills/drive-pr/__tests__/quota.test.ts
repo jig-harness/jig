@@ -2392,7 +2392,7 @@ describe("binding evidence to the spawned pass", () => {
       });
       expect(prepared?.env).toEqual({
         FOO: "bar",
-        JIG_SESSION_ID: prepared?.correlation.sessionId,
+        JIG_SESSION_ID: prepared?.correlation.sessionId ?? undefined,
       });
     });
   });
