@@ -312,11 +312,13 @@ baseline disposition, unrecognized reference or timeout makes the affected
 arm incomplete. Preserve the baseline. Record the reason independently of
 any usable partial observations. Neither arm can declare its own correctness.
 
-The pilot keeps a private per-repository store outside the checkout under
-`$JIG_HOME/procedures/` (default `~/.jig/procedures/`). The host writes
-versioned records transactionally. A reader can regenerate `report.json`
-and `report.md` from the last committed state. If these become plugin
-records, register their schemas, ownership and retention in the
+The pilot keeps a private per-repository store outside every checkout under
+`$JIG_HOME/procedures/` (default `~/.jig/procedures/`). Before creating it,
+the host resolves the destination, including symlinks, and refuses or relocates
+one that is inside a working tree. The host writes versioned records
+transactionally. A reader can regenerate `report.json` and `report.md` from
+the last committed state. If these become plugin records, register their
+schemas, ownership and retention in the
 [record inventory](../plugin/RECORDS.md) and its registry before shipping.
 
 | Record | Identity and history |
@@ -352,7 +354,7 @@ The pilot examines continuous integration (CI) and documentation separately.
 
 | Procedure | Deterministic check | Controls and later verification |
 | --- | --- | --- |
-| CI efficiency | Reconstruct why [test routing](../scripts/area-validation.ts) selects every test for a pull request. Flag a missing test owner as a possible cause. | Exclude deliberate full runs, [held or mirrored jobs](../.github/workflows/gates.yml), global dependencies and path-list fallbacks. Replay identical changes after an intervention to verify required tests remain covered. |
+| CI efficiency | Reconstruct why [test routing](../scripts/area-validation.ts) selects every test for a pull request. Flag a missing test owner as a possible cause. | Exclude deliberate full runs and [held or mirrored jobs](../.github/workflows/gates.yml). Keep global dependencies and path-list fallbacks as explicit negative controls. Reconstruct the historical selection, then run a separately recorded counterfactual of the same changes with the post-intervention routing inputs and compare required coverage. |
 | Documentation drift | Pair claims in the [configuration reference](../plugin/CONFIGURATION.md) with observed behavior for an omitted, supplied or ignored setting at the same revision. | Use a matching [default](../plugin/dispatch/lib/progress-review-config.ts), an [accepted but ignored option](../plugin/dispatch/lib/steward-config.ts) and a synthetic mismatch. Recheck the same setting after a correction. |
 
 Compute the routing decision using the historical catalog, dependencies
@@ -381,6 +383,12 @@ arms only after grading. A missing later fix does not refute a claim.
 Before grading, retain confirmed and uncertain baseline findings in the
 assisted set, remove explicit dismissals and include additions. Count
 each case and cause once per arm using the first scheduled attempt.
+Grade a factual observation separately from its actionable causal claim or
+recommendation. For example, a missing test owner can be true while a global
+dependency independently requires the full suite. That negative control
+confirms the observation but refutes a recommendation to narrow the selection;
+record both verdicts rather than treating the judge's dismissal as either a
+lost valid finding or an avoided false alarm.
 For example, the check reports A and B. The judge is unsure about A,
 dismisses B and adds C. If grading confirms A and C and refutes B, the
 result is one valid finding retained, one false alarm avoided, one valid

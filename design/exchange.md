@@ -89,7 +89,7 @@ field can change the checks, enable execution or override the policy.
 
 | What the reader sees | Authoritative source |
 | --- | --- |
-| Name and source | Extension kind, canonical source repository, qualified name and full immutable commit from the verified bundle. An alias has meaning only within the consumer. |
+| Name and source | For a pinned bundle: extension kind, canonical source repository, qualified name and full immutable commit. For an inline definition: its trusted study source and content digest. An alias has meaning only within the consumer. |
 | Purpose and examples | Author's discovery block, explicitly labelled as descriptive material. |
 | Compatibility and requirements | Procedure definition including `requires.procedure_api`, declared inputs, check, agent profile, access, budget and output kinds. Display requested capabilities separately from any local decision to grant them. |
 | Evidence and cost | Dated evaluation for that revision and configuration. Missing measurements stay unknown. A sample report alone establishes no result. |
@@ -155,11 +155,15 @@ reviewer controls maintenance status, review dates and attribution.
    controls the named source, for example through a matching declaration
    on the source's trusted branch. Flag misleading names, lookalikes,
    missing support routes and changes of ownership for human review.
-3. **Review.** A curator examines suitability, documented limitations,
-   requested access and evidence. Record what was checked, by whom, on
-   which revision and when. A contract check establishes compatibility
-   with the tested interface. Code safety and effectiveness require their
-   own evidence. The [maintainer](../GOVERNANCE.md) decides inclusion.
+3. **Review.** An independent curator who did not author, submit or operate
+   the extension examines suitability, documented limitations, requested
+   access and evidence. Record what was checked, by whom, on which revision
+   and when, including any disclosed conflict. A contract check establishes
+   compatibility with the tested interface. Code safety and effectiveness
+   require their own evidence. If an independent curator is unavailable,
+   label the listing as curator-authored rather than presenting it as
+   independently curated. The [maintainer](../GOVERNANCE.md) decides
+   inclusion.
 4. **Update.** A new revision goes through the same checks. Keep prior
    results attached to their original revision. A source transfer
    requires renewed ownership verification before accepting updates.
