@@ -47,24 +47,25 @@ script do not match. Store bounded excerpts and a link to the CI run's own
 logs, which keep that provider's access control and retention, rather than
 copies of whole logs. Excerpts stay in that store: issues and comments carry
 the classification, the fingerprint, evidence record IDs and the CI run link,
-never excerpts. Each stored observation records when it expires. A
-stored-evidence link is removed or replaced by its stable evidence record ID
-on expiry while the CI run link stays. Each host's own scheduled job removes
-or redacts expired evidence in its local durable state (stored observations,
-launch and decision records) and re-reports the redacted records through its
-outbox, so the hub's retained host report copy
+never excerpts. Each stored observation records when it expires. On expiry
+the stored excerpt goes while its evidence record ID and the CI run link
+stay. Each host's own scheduled job removes or redacts expired evidence in
+its local durable state (stored observations, launch and decision records);
+for launch records it re-reports the redacted records through its outbox, so
+the hub's retained host report copy
 ([How long it keeps things](control-plane.md#how-long-it-keeps-things)) and
 `hub_feed_projections` fold are recomputed; the dashboard and `jig ask` read
 those records and store no copy. Each host's own scheduled expiry job removes
 or redacts evidence-derived tracker text that its passes or reconciler posted
 under that host's tracker identity through journaled and fenced `Tracker`
-operations, reserving each edit or deletion durably before calling the
-tracker; the owner-leased reconciler does the same for text it posted, and
-evidence-derived text from an identity no host owns is flagged as a conflict
-or a need for a person rather than overwritten. Redaction preserves a
-decision record's schema, option IDs and answer binding so readers still read
-it as that decision, and leaves the fingerprint, issue ID, CI run link,
-streak and breaker state the lifecycle needs. The outcome log
+operations (adding a comment edit to the shared interface), reserving each
+edit or deletion durably before calling the tracker; the owner-leased
+reconciler does the same for text it posted, and evidence-derived text from
+an identity no host owns is flagged as a conflict or a need for a person
+rather than overwritten. Redaction preserves a decision record's schema,
+option IDs and answer binding so readers still read it as that decision, and
+leaves the fingerprint, issue ID, CI run link, streak and breaker state the
+lifecycle needs. The outcome log
 (`plugin/RECORDS.md` `log`) and its monthly `dispatch-outcome-log` JSONL
 copies are never removed or redacted; they carry no log excerpts or
 hypothesis ledgers, and beside closed outcome codes, evidence record IDs and
@@ -160,8 +161,9 @@ other causes progressing when their independent state can be handled safely.
   a replacement took the lock, ambiguous create/comment timeouts, crashes, out-of-order
   recovery, partial evidence, independent causes, N = 1, suppression,
   recovery followed by recurrence, a planted secret that reaches neither the
-  state, the model input nor the tracker, and expired evidence deleted with no
-  excerpt left in the tracker. Prove
+  state, the model input nor the tracker, and expired local evidence deleted
+  or redacted with no excerpt left in the tracker and expired
+  evidence-derived tracker text removed or redacted by its poster. Prove
   the tests fail before trusting them.
 - Wire evidence-only collection and separate triage in a consumer, with its
   labels, ownership and threshold policy. Observe a persistent failure and a
