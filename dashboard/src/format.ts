@@ -21,6 +21,18 @@ const MONTHS = [
 
 const MINUTE_MS = 60_000;
 
+const USD = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 6,
+});
+
+/** Money in millionths of a US dollar, rounded down when it is a lower bound. */
+export function dollars(micros: number, floor = false): string {
+  if (!floor && micros > 0 && micros < 1) return "<$0.000001";
+  return USD.format((floor ? Math.floor(micros) : micros) / 1_000_000);
+}
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatter(timeZone: string): Intl.DateTimeFormat {

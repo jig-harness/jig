@@ -5,6 +5,15 @@ import {
   type BudgetCounts,
   budgetCounts,
 } from "./budget-counts.ts";
+import {
+  checkCall,
+  type ClaimCall,
+  claimCall,
+  endCall,
+  helloClaims,
+  renewCall,
+} from "./claim-routes.ts";
+import { CLAIMS_CAPABILITY } from "./claim-wire.ts";
 import { hashText, type HostIdentity } from "./host-crypto.ts";
 import { PROJECTION_KINDS } from "./feed-fold.ts";
 import { rebuildHostProjections } from "./feed-operations.ts";
@@ -31,6 +40,7 @@ import {
   DRIVE_POLLS_KIND,
   LINE_PART_CAPABILITY,
   LINEAR_QUEUES_CAPABILITY,
+  OWNER_LEASES_CAPABILITY,
   linearTeamOf,
   linearTeams,
   readHello,
@@ -41,6 +51,7 @@ import {
   ROTATE_MS,
   VERSION_SKEW_MS,
 } from "./host-wire.ts";
+import { ownerAnswers, ownerHello } from "./owner-routes.ts";
 import { hostPartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
@@ -49,7 +60,7 @@ import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 
 type HostPorts = Pick<HubPorts, "storage" | "observability"> &
-  Partial<Pick<HubPorts, "clock">>;
+  Partial<Pick<HubPorts, "clock" | "disableRecords">>;
 type Answer = Promise<Outcome<HubResponse>>;
 const AUTH_FAILURE = "a live host credential is required";
 const REPORT_RETRY_MS = 250;
@@ -123,11 +134,14 @@ function capabilitiesOf(
   readWorld: HostCall | undefined,
   linearQueues: boolean | undefined,
   changes: HostCall | undefined,
+  owners: boolean,
 ): string[] {
   return [
     "report-v1",
     DRIVE_POLLS_CAPABILITY,
     LINE_PART_CAPABILITY,
+    CLAIMS_CAPABILITY,
+    ...(owners ? [OWNER_LEASES_CAPABILITY] : []),
     ...(budgets ? [BUDGET_COUNTS_CAPABILITY] : []),
     ...(readWorld ? ["read-v1"] : []),
     ...(readWorld && linearQueues === true ? [LINEAR_QUEUES_CAPABILITY] : []),
@@ -165,6 +179,12 @@ async function hello({
         "the host and hub releases are more than 60 days apart",
       ),
     );
+  const claims = await helloClaims(
+    { ports, context, request, auth, body },
+    value.incarnation,
+  );
+  if (!claims.ok) return claims;
+  if ("refused" in claims.value) return ok(claims.value.refused);
   const checkpoint = await ports.storage.run(
     context,
     hostPartition(auth.host),
@@ -173,13 +193,29 @@ async function hello({
   );
   if (!checkpoint.ok) return checkpoint;
   const budgets = await budgetsFor(ports, context, auth, request.receivedAt);
+  const repositories = value.repositories.filter((repo) =>
+    auth.scope.repositories.includes(repo),
+  );
+  const ownership = await helloOwnership(
+    ports,
+    context,
+    auth,
+    repositories,
+    value.ownerClaims,
+    request.receivedAt,
+  );
+  if (!ownership.ok) return ownership;
   const approvedTeams = new Set(linearTeams(auth.scope));
   const result = {
     host: auth.host,
-    capabilities: capabilitiesOf(budgets, readWorld, linearQueues, changes),
-    repositories: value.repositories.filter((repo) =>
-      auth.scope.repositories.includes(repo),
+    capabilities: capabilitiesOf(
+      budgets,
+      readWorld,
+      linearQueues,
+      changes,
+      ports.disableRecords !== undefined,
     ),
+    repositories,
     queues: value.queues.filter((queue) => {
       if (auth.scope.queues.includes(queue)) return true;
       const team = linearTeamOf(queue);
@@ -188,6 +224,8 @@ async function hello({
     knownIncarnation: checkpoint.value !== null,
     acknowledgement: checkpoint.value ?? 0,
     ...(budgets ? { budgets } : {}),
+    ...claims.value.fields,
+    ...ownership.value,
   };
   if (auth.expiresAt - request.receivedAt > ROTATE_MS)
     return ok(hostJson(result));
@@ -203,6 +241,47 @@ async function hello({
   return expiresAt.value !== null
     ? ok(hostJson({ ...result, credential, expiresAt: expiresAt.value }))
     : ok(codedResponse(401, "invalid-credential", AUTH_FAILURE));
+}
+
+async function helloOwnership(
+  ports: HostPorts,
+  context: UnitContext,
+  auth: Authorized,
+  repositories: readonly string[],
+  ownerClaims: NonNullable<ReturnType<typeof readHello>>["ownerClaims"],
+  now: number,
+): Promise<Outcome<Record<string, unknown>>> {
+  if (ports.disableRecords === undefined) return ok({});
+  const ownerPorts = { ...ports, disableRecords: ports.disableRecords };
+  const challenges = await ownerHello(
+    ownerPorts,
+    context,
+    auth,
+    ownerClaims,
+    now,
+  );
+  if (!challenges.ok) return challenges;
+  const candidates = new Set(
+    ownerClaims?.repositories
+      .filter((row) => row.local)
+      .map((row) => row.repository),
+  );
+  const leases = await ownerAnswers(
+    ownerPorts,
+    context,
+    auth,
+    repositories,
+    candidates,
+    now,
+    "hello",
+    ownerClaims !== undefined,
+  );
+  if (!leases.ok) return leases;
+  return ok({
+    ownerLeases: leases.value,
+    ownerAt: now,
+    ownerChallenges: challenges.value,
+  });
 }
 
 async function report({
@@ -454,6 +533,13 @@ export function hostRoutes(
       },
     ],
   ]);
+  const claimRoute = (
+    handler: (call: ClaimCall) => Promise<Outcome<HubResponse>>,
+  ) => wrapHost(options, handler);
+  routes.set("claim", claimRoute(claimCall));
+  routes.set("check", claimRoute(checkCall));
+  routes.set("renew", claimRoute(renewCall));
+  routes.set("end", claimRoute(endCall));
   const { readWorld, changes, health } = options;
   if (health)
     routes.set(

@@ -34,28 +34,21 @@ permission prompts off. The
 records every boundary held only by instructions, including the risks of a
 shared login. Scripts can trust comments a pass posts under the person's
 login, and the ratchet can accept a trailer from the pass that loosens a
-check. Both risks are accepted. For each boundary the map lists, one pull
-request adds a hook, permission rule or separate credential, or records any
-risk that stays.
+check. Direct pushes and merges are enforced by the pre-tool hook on Claude
+Code and trusted Codex and, on POSIX hosts, by per-pass `PATH` shims across
+OpenCode, custom pass commands, untrusted Codex hooks and script files;
+same-user `PATH`/credential bypasses, pre-arranged command aliases and
+native Windows passes outside the
+pre-tool hook remain accepted risks until a pass runs under a separate forge
+credential. All of those accepted risks are recorded in the map. For each
+boundary still open in the map, one pull request adds a hook, permission
+rule or separate credential, or records any risk that stays.
 
-- **Pass commands outside the hook**: extend push and merge enforcement to
-  OpenCode and other pass commands that lack the Claude Code and Codex
-  pre-tool hook. A runtime that holds the forge credential still needs a
-  boundary at the credential or process when commands run outside its hook.
 - **The machine's state**: the dispatch and drive records under
   `~/.local/state/jig/` that a script decides from are verified when read,
   or a direct edit is otherwise detected, and the reader's report names the
   refusal. Which records need it, and whether detection is enough, is part
   of the work.
-- **Resolving a thread**:
-  `plugin/skills/resolve-review-comments/scripts/resolve-thread.ts` refuses,
-  with a named exit, a thread that carries no reply from the resolving
-  login posted after its last reviewer comment. This binds only a pass that
-  uses the script: a pass holding the person's login can send the
-  `resolveReviewThread` mutation directly. The work either enforces the
-  check where the credential is used or records that bypass as an accepted
-  risk, and the script's check is not called mechanical enforcement until
-  it does.
 - **The installed copy**: before a scheduled job runs, the launcher
   (`plugin/runtime/launcher.ts`) confirms that the plugin copy matches a
   released version, for example by a digest the release records, and
@@ -64,16 +57,22 @@ risk that stays.
   `website/content-sync.yaml` that `scripts/website-sync.ts --advance` did
   not make.
 How each boundary is held is part of its work. A boundary no mechanism can
-hold stays, and the map records it as an accepted risk. One accepted risk is
-that an unrestricted session can change the machine's state and its
-integrity metadata under the same operating-system user. A person's command
+hold stays, and the map records it as an accepted risk: a pass's shared login
+does not establish that a trusted comment or a `Ratchet-Loosen` trailer came
+from a person, an unrestricted session can change the machine's state and its
+integrity metadata under the same operating-system user, and direct
+`resolveReviewThread` mutations outside the pre-tool hook (and push
+verification before thread resolution) remain accepted risks beside
+`resolve-thread.ts` and the drive pass guard. A person's command
 sent from their own session (`jig send`, through the operator) is outside
 this item: no pass runs there. It waits on nothing, and delegated merge
 (item 9) waits on it.
 
-Done when each boundary `plugin/MECHANISMS.md` lists as instruction-only for
-an unattended pass is enforced by a mechanism or recorded there as an
-accepted risk, and the map says which.
+Done when each remaining instruction-only boundary `plugin/MECHANISMS.md`
+lists for an unattended pass is enforced by a mechanism or recorded there as
+an accepted risk, and the map distinguishes those mechanism-backed boundaries
+from the accepted shared-login risks (trusted comments and `Ratchet-Loosen`
+trailers) and any other accepted risks.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 
@@ -842,9 +841,7 @@ adapter
 proceeding in parallel with first-wave acceptance: the `records.shared`
 factory and pickup work keys (seams 1 and 3), partitioned hub claims and
 renewable leases with 6-minute startup/restore quarantine, hub-fronted
-`SharedRecords` with batched renewal, repository owner leases and
-`DisableRecordPort` with `jig hub release-owner [--undo]` (gating
-non-repeatable owner duties including `epic-accept`), silent-host detection
+`SharedRecords` with batched renewal, silent-host detection
 and notice, and the 50-host load test. Later waves, each planned when the
 one before is in use: work offers, the chat bridge inside the hub, the
 Cloudflare Workers and Durable Objects adapter (portability held throughout
@@ -910,6 +907,65 @@ becoming ready posts one reply and moves the thread's top message to ready
 to merge, and `/jig ask` on the pull request answers with `jig ask`'s card;
 and, through a hub, an answer clicked in the chat is read by the host's
 re-arm as the linked person's.
+
+### 62. Event-driven reactive remediation: watched workflow failures to draft fix or framed runbook
+
+Periodic verification workflows, runtime canaries and branch-health CI builds
+fail silently or create duplicate noise on every recurrence, waiting on a
+person to read raw logs, distinguish code regressions from flakes or
+environment faults, and open a fix or write a manual runbook.
+[design/reactive-remediation.md](reactive-remediation.md) has how it works,
+sequenced after Hub Wave 2 ([#3216](https://github.com/jig-harness/jig/issues/3216)
+to [#3220](https://github.com/jig-harness/jig/issues/3220), of which `#3216` is
+merged) and preserving
+[ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md),
+[ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md) and
+[ADR-0003](../docs/adr/ADR-0003-a-person-merges.md). What it will build, one
+pull request per step:
+
+- **Hub `workflow` world-view target**: parse signed non-PR `workflow_run`
+  deliveries using the App's existing read-only `Actions` permission, store
+  references-only run facts (`workflow:<workflowId>:<branch>`, never raw logs)
+  in the repository partition, emit `workflows` on `changes`, and run
+  conditional `GET /actions/workflows/{workflow_id}/runs` sweeps within
+  `scripts/check-portability.ts` and single-partition Drizzle SQLite.
+- **Shared cause fingerprint and fail-closed sanitizer**: versioned
+  normalization (`plugin/shared/remediation-fingerprint.ts`) stripping run IDs,
+  SHAs, timestamps and transient IDs, plus a fail-closed consumer sanitizer
+  (`plugin/shared/remediation-sanitizer.ts`) so raw or unsanitized output never
+  reaches durable state, model prompts or tracker comments, and stored
+  evidence is deleted on its consumer-selected expiry.
+- **Owner-leased M11 canonical-issue reconciler** (after `#3219`): read
+  `ci.watch_workflows` strictly from the repository's default branch, confirm
+  failed runs on the forge at use, run `plugin/shared/ci-infra.ts` with at most
+  one capped rerun on verified infrastructure faults, keep one creator-verified
+  canonical tracker issue per cause with flood-breaker suppression after `N`
+  consecutive failures, close automatically on a complete passing run that
+  covers the failing job, and suspend on hub outage or lapsed owner lease.
+- **Bounded investigation pickup** (after `#3217`, `#3218` and `#240`): claim
+  the canonical issue through hub-fronted `SharedRecords` and the tracker
+  fence, inspect bounded redacted logs via `parse-ci-log.ts` and
+  `probe-base.ts` under hypothesis, time and ADR-0021 outbound budgets, and
+  exit in a closed outcome: `code-regression` (draft pull request with a
+  seen-to-fail test and `## Evidence`; ordinary `drive-pr` loop; a person
+  merges), `ops-or-env` (no pull request; `parked-decision/v1` `Do` card on
+  `pickup@owner/name#KEY` with manual steps, never mutating operations),
+  `flake` (evidence plus capped rerun and flake-rate escalation), or
+  `uncertain` (sanitized hypothesis ledger framed as `Investigate`).
+- **Host-health read-only ops framing** (after `#3220`): turn silent-host and
+  host-health hub telemetry into deduplicated framed `Do` or `Investigate` ops
+  cards naming affected hosts, unfinished follow-ups and local recovery
+  commands, with no cross-host SSH or remote mutation.
+
+Done when a watched non-PR workflow failure wakes an enrolled owner host
+through the hub's `changes` feed without adding App permissions or storing raw
+logs on the hub, a missing or failing sanitizer fails visibly without leaking
+output and expired stored evidence is deleted on schedule, the reconciler
+maintains one canonical issue per cause across recurrences and closes it on a
+complete passing run that covers the failing job, a claimed investigation
+pickup terminates cleanly in each closed exit outcome with draft-only
+pull requests and framed `Do`/`Investigate` cards, and silent-host telemetry
+produces a framed ops card without remote host access.
 
 ### 26. `init`: setting a repository up for Jig
 
@@ -1015,11 +1071,13 @@ work-item loop, with a direct path to the audit for a team adopting one
 module at a time. The [epic](https://github.com/jig-harness/jig/issues/1019)
 holds this work.
 
-After the message design merges, file and prepare the design brief, then
-run an external Claude Design round without an outside reference site.
-The person accepts the returned design. Only then change
-README.md, FACTORY.md, FEATURES.md and the site together, including their
-parsers and tests. The design names what moves down a level and the
+Review the [Relay website handoff](prototypes/relay-website/README.md)
+and [scorecard](prototypes/relay-website.scorecard.md). Obtain a person's
+acceptance of the rendered design and the opening, step and capacity copy
+on [#1066](https://github.com/jig-harness/jig/issues/1066). Wait for an
+explicit start for [#1067](https://github.com/jig-harness/jig/issues/1067).
+That work changes README.md, FACTORY.md, FEATURES.md and the site together,
+including their parsers and tests. The design names what moves down a level and the
 Protocol's page routes; its generation and rendering belong to the
 [Protocol design issue](https://github.com/jig-harness/jig/issues/1016).
 The unrelated [website sync-record fix](https://github.com/jig-harness/jig/issues/989)
@@ -1380,6 +1438,19 @@ and the install guide names the validated setup path. The design records the
 conditions for considering a tap without adopting one ahead of that evidence.
 
 ## Later
+
+- **Jig Procedures.** Compare maintenance checks with and without a model
+  on the same historical Jig changes. The [design](procedures.md) covers
+  custom checks, pinned catalogs and local outcome reports. Start with
+  unnecessary full test runs and drift between documented defaults and
+  behavior. Done when a blinded comparison reports the added and lost
+  findings, false alarms, costs and missing evidence for each procedure.
+
+- **Jig Exchange.** Let teams inspect shared extensions before choosing
+  what to run. The [design](exchange.md) starts with a local preview in
+  the Procedures pilot. Done for the pilot when a pinned example shows
+  its requirements without executing code or contacting its author.
+  Public discovery depends on demand, a curator and separate approval.
 
 - **Command store for tracker facets.** Let a repository supply a command
   per facet when the tracker cannot represent that facet in its own fields

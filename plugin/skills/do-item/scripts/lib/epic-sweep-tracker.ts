@@ -65,6 +65,11 @@ function issueForReply(tracker: CommentTracker, url: URL): string | null {
 function trustedReply(comment: CommentFact): boolean {
   return (
     comment.trusted &&
+    comment.unverifiedAuthority !== true &&
+    comment.authorRepositoryWriter !== false &&
+    // An unreadable write permission is not a verified one, so the reply
+    // carries no authority to authorize the sweep, as a verdict does not.
+    comment.authorRepositoryWriter !== null &&
     comment.author != null &&
     !comment.author.name.toLowerCase().endsWith("[bot]")
   );
@@ -252,10 +257,16 @@ function epicRef(epic: Issue): string {
 
 async function assertAuthorized(tracker: SweepTracker, key: string) {
   const { comments } = await tracker.issueComments(key);
-  if (newestEpicVerdict(comments) === "REJECT")
+  const verdict = newestEpicVerdict(comments, key);
+  if (verdict === "REJECT")
     throw new TrackerRequestError(
       "invalid",
       `${key} has a rejecting acceptance verdict`,
+    );
+  if (verdict === "invalid")
+    throw new TrackerRequestError(
+      "invalid",
+      `${key} has an invalid newest acceptance verdict`,
     );
   return comments;
 }

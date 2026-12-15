@@ -68,6 +68,8 @@ const TICK_FACT: Record<ScenarioId, RegExp> = {
   partial: /^Updated 2 min ago$/,
   linked: /^Updated 2 min ago$/,
   overload: /^Updated 2 min ago$/,
+  capacity: /^Updated 2 min ago$/,
+  "capacity-bottleneck": /^Updated 2 min ago$/,
 };
 
 /** What each scenario's answer must say first. */
@@ -366,7 +368,7 @@ describe("the view a page opens on", () => {
 
 describe("the tabs' counts", () => {
   browserIt(
-    "every tab but Help carries its count",
+    "the work tabs carry their counts",
     async () => {
       const server = await served("merge");
       const { page, context } = await open(
@@ -391,6 +393,7 @@ describe("the tabs' counts", () => {
           "Merge4, 4 ready to merge",
           "Needs you8, 8 need you",
           "Running4, 4 sessions",
+          "Capacity",
           "Queue4, 4 coming",
           "History8, 8 rows in the window",
           "Help",

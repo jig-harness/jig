@@ -82,7 +82,8 @@ import {
   type SessionsReport,
   type Workspace,
 } from "../runtime/port.ts";
-import type { Outcome } from "../../../shared/outcome.ts";
+import { failed, type Outcome } from "../../../shared/outcome.ts";
+import { OWNER_EFFECT_MS, OWNER_WAIT } from "../owner-effects.ts";
 import { failureText } from "../text.ts";
 import type {
   Action,
@@ -287,7 +288,7 @@ export async function claim(
       record: record.id,
       host: ctx.shared.host,
       owner: ctx.shared.owner,
-      writer: localWriter("forge", ctx.login),
+      writer: localWriter(ctx.shared.records.medium, ctx.login),
     },
     ctx.shared.rule,
   );
@@ -332,10 +333,20 @@ async function relinquish(
   posted: number,
   why: string,
 ): Promise<string> {
-  const deleted = await ctx.shared.records.release(
-    targetOf(repo, Number(record.pr)),
-    posted,
-  );
+  const permit =
+    record.stewardResume === undefined
+      ? undefined
+      : state.ownerPermits?.get(repo.slug);
+  const deleted =
+    permit !== undefined && !(await permit("steward"))
+      ? failed("not-released", OWNER_WAIT)
+      : await ctx.shared.records.release(
+          targetOf(repo, Number(record.pr)),
+          posted,
+          permit === undefined
+            ? undefined
+            : { timeoutSec: OWNER_EFFECT_MS / 1_000 },
+        );
   if (deleted.ok) {
     dropRecord(state, record);
     return why;

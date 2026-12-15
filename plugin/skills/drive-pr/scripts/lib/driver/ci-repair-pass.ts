@@ -67,6 +67,8 @@ export function repairCommand(context: DriveRoundContext): string[] | number {
       context.agent,
       ciRepairPolicyOverlay,
       context.routingStage,
+      undefined,
+      context.passCommandNamesModel,
     );
   } catch (error) {
     return stopFinalCi(

@@ -375,6 +375,7 @@ describe("a channel new to the host", () => {
     const h = host();
     const old = fakeChannel("phone");
     await tick(h, [old], causes(1));
+    setSystemTime(new Date("2026-11-22T10:00:00.000Z"));
     await tick(h, [old], [...causes(1), ...causes(1, 2)]);
     expect(old.calls).toHaveLength(1);
 

@@ -68,7 +68,9 @@ Then:
   when set, or [`/jig:fix-ci`](../../fix-ci/SKILL.md) otherwise. Apply its repair
   steps after the log triage and base sync below. The driver resolves the
   `ci_repair` role for the repair pass and keeps the ordinary pass model
-  when the role is unset or the driver was given `--pass-model`. When
+  when the role is unset, the driver was given `--pass-model`, or the pass
+  command already names a model on a provider account whose harness cannot
+  name a model on that provider (Claude Code, Codex). When
   delegating a mechanical CI fix within a pass, resolve the same role
   using the shared helper:
 

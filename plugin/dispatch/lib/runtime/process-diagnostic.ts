@@ -10,6 +10,7 @@ import {
   occurrenceRanges,
   redactRanges,
 } from "../../../shared/credentials.ts";
+import type { Failure } from "../../../shared/outcome.ts";
 
 export type ProcessStep =
   | "workspace check"
@@ -104,6 +105,14 @@ export function causeText(
     return diagnostic(text, omit);
   }
   return diagnostic(String(cause), omit);
+}
+
+/** A bounded reason and cause for a failed read, retaining the cause's error code. */
+export function failureDiagnostic(failure: Failure): string {
+  const reason = diagnostic(failure.reason);
+  if (failure.cause === undefined) return reason;
+  const cause = causeText(failure.cause);
+  return reason.includes(cause) ? reason : `${cause} (${reason})`;
 }
 
 /** `<step>: <what failed>`, with the diagnostic after it when there is one. */

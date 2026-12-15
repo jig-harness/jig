@@ -24,9 +24,7 @@ watching, a [drive pass](plugin/MECHANISMS.md#the-two-kinds-of-part),
 usually uses the login of the person who started the drive. The shared
 login leaves two accepted risks. A script can trust a comment from the
 agent as if the person wrote it, and an agent's commit can loosen a check.
-This work addresses pushes and merges, unanswered review threads, and
-changes to the installed software and site sync record that Jig relies
-on. The
+The open work covers direct pushes and merges outside the pre-tool hook. The
 [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
 records which safeguards enforce those limits and which risks are accepted.
 
@@ -272,8 +270,9 @@ dashboard, phone included. Later it offers work to whichever host has a
 free slot, in an order each team can set. The hub runs where the team
 chooses: as a process or a container on its own machine, with only its
 webhook address public, or on a serverless platform (Cloudflare first).
-Nothing requires it: a host that does not enroll, or whose hub is down,
-dispatches on its own as it does today, with its own credentials.
+A host can dispatch with its own credentials without enrolling. During a
+hub outage, enrolled hosts keep driving, picking up work and reading
+directly. Owner duties wait for verified permission.
 
 ### 54. The line in a team's chat
 
@@ -293,6 +292,29 @@ that runs no pass, an answer from the chat is never mistaken for an
 agent's. On a machine that does run passes, the two look alike. Merging stays a person's act on the
 forge unless the repository opted into
 [delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
+
+### 62. Event-driven reactive remediation
+
+Periodic checks and branch builds can fail without opening a pull request. A
+repository names its watched workflows on its default branch, and the
+[hub](GLOSSARY.md) tracks them through read-only [webhooks](GLOSSARY.md),
+storing run links and never raw logs. The repository's owner host confirms each
+failure on the forge and scrubs every log excerpt before any model or tracker
+reads it, keeping stored evidence only until it expires. It keeps one tracker
+item for each distinct cause, using a
+[cause fingerprint](GLOSSARY.md). A transient runner fault gets at most one
+rerun within a cap, repeated failures mute noisy comments, and a later complete
+pass covering the failing job closes the item.
+
+An enrolled [dispatcher](GLOSSARY.md) host with a free slot claims that item
+and runs a bounded debugging pass. A code regression opens a draft pull request
+with a failing-first test, and a person merges it. An environment or operations
+fault opens no pull request and posts a [framed decision](GLOSSARY.md) with the
+manual steps for a person. A flake records evidence and escalates only past a
+rate cap. An unclear cause stops at the budget and posts its
+[hypothesis ledger](GLOSSARY.md) for a person. Later, the same framing turns
+silent-host health signals into operations cards for a person, with no remote
+host changes.
 
 ### 26. `init`: setting a repository up for Jig
 
@@ -468,6 +490,14 @@ Other catalogs wait for evidence that Jig's components and updates work there.
 See the [distribution design](design/distribution.md).
 
 ## Later
+
+- **Jig Procedures.** Replay past changes to see when a model helps
+  [maintenance checks](design/procedures.md) catch unnecessary test runs
+  or outdated instructions. Keep findings and follow-up measurements local.
+
+- **Jig Exchange.** See what a [shared extension](design/exchange.md)
+  needs and what evidence supports it before trying it. Start with a
+  local example. A community directory would need separate approval.
 
 - **Command store for tracker facets.** A repository can supply a command for
   a facet its tracker cannot represent in fields or labels, when a repository

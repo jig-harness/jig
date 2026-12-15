@@ -40,7 +40,12 @@ describe("Linear adapter: comment authors", () => {
         id: "c1",
         body: "a",
         createdAt: "2026-01-01T00:00:00Z",
-        user: { id: "u1", name: "Dana", guest: false },
+        user: {
+          id: "u1",
+          name: "Dana",
+          guest: false,
+          teams: { nodes: [{ key: "ENG" }] },
+        },
       },
       {
         id: "c2",
@@ -78,7 +83,12 @@ describe("Linear adapter: comment authors", () => {
         body: "answer pickup: approve",
         createdAt: "2026-09-02T00:00:00.000Z",
         editedAt: "not-a-time",
-        user: { id: "u-dana", name: "Dana Lee", guest: false },
+        user: {
+          id: "u-dana",
+          name: "Dana Lee",
+          guest: false,
+          teams: { nodes: [{ key: "ENG" }] },
+        },
       },
     ]);
     const { comments } = await t.issueComments("ENG-1");
@@ -93,7 +103,12 @@ describe("Linear adapter: comment authors", () => {
         body: "answer pickup: approve",
         createdAt: "2026-09-02T00:00:00.000Z",
         editedAt: "2026-09-02T01:00:00.000Z",
-        user: { id: "u-dana", name: "Dana Lee", guest: false },
+        user: {
+          id: "u-dana",
+          name: "Dana Lee",
+          guest: false,
+          teams: { nodes: [{ key: "ENG" }] },
+        },
       },
       {
         id: "c1",
@@ -107,7 +122,7 @@ describe("Linear adapter: comment authors", () => {
     expect(t.commentAuthors).toBe(true);
     const { comments } = await t.issueComments("ENG-1");
     expect(queries).toHaveLength(1);
-    expect(queries[0]).toContain("user { id name guest }");
+    expect(queries[0]).toContain("user { id name guest");
     expect(
       comments.map((c) => ({
         id: c.id,

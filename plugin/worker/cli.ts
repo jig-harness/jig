@@ -57,6 +57,9 @@ async function handleRunCli(
     briefs: args.briefs,
     keep: args.keep,
     ...(args.tag === undefined ? {} : { tag: args.tag }),
+    ...(args.parentSession === undefined
+      ? {}
+      : { parentSession: args.parentSession }),
   });
   if (ran.usageError !== undefined)
     throw new ExitError(USAGE_EXIT, `jig worker run: ${ran.usageError}`);

@@ -61,10 +61,15 @@ import {
   type ClaimAnswer,
   type ClaimCode,
   current,
+  type ForgeSharedStage,
+  isPickupTarget,
+  isPullTarget,
   type LaunchDraft,
   type LaunchEnd,
   nextAttempt,
   open,
+  type PullLaunchDraft,
+  type PullSharedTarget,
   type ReadBackRule,
   type ReadClaim,
   sameRefusedChange,
@@ -74,6 +79,7 @@ import {
   type SharedRecords,
   type SharedStage,
   type SharedTarget,
+  sharedTargetName,
   unreadable,
 } from "./shared.ts";
 import { localWriter } from "./writer.ts";
@@ -86,16 +92,38 @@ export interface ForgeSharedOptions {
   record?: (op: SharedOp) => void;
   /** Each forge call's deadline in seconds, where it is to be shorter than `GH_CALL_TIMEOUT`'s. */
   timeoutSec?: number;
+  /**
+   * Optional cached pull-request comment listing reader, used by callers that
+   * already listed and verified the pull request's comments in the same pass.
+   */
+  readComments?: (
+    target: PullSharedTarget,
+  ) => Promise<Outcome<readonly unknown[], "unreadable">>;
 }
 
-const targetOf = (t: SharedTarget): ClaimTarget => ({
+const targetOf = (t: PullSharedTarget): ClaimTarget => ({
   repo: t.repo,
   number: t.pr,
 });
-const named = (t: SharedTarget) => `PR #${t.pr}`;
+const named = (t: SharedTarget) => sharedTargetName(t);
+
+/** Why a pickup claim cannot be made on `t`, which names a pull request instead. */
+const pickupMismatch = (t: SharedTarget) =>
+  `pickup claims require a pickup target, got ${named(t)}`;
+
+/** Why a pull-request stage's claim cannot be made on `t`, which names a pickup work key instead. */
+const pullMismatch = (stage: ForgeSharedStage, t: SharedTarget) =>
+  `${stage} claims require a pull-request target, got ${named(t)}`;
+
+const PICKUP_CHECK_REASON =
+  "pickup claims use the tracker fence on the forge medium";
 
 /** A listed comment as a shared claim of `stage`. */
-function sharedOf(stage: SharedStage, c: ListedClaim, pr: number): SharedClaim {
+function sharedOf(
+  stage: ForgeSharedStage,
+  c: ListedClaim,
+  pr: number,
+): SharedClaim {
   return {
     id: c.id,
     stage,
@@ -110,12 +138,12 @@ function sharedOf(stage: SharedStage, c: ListedClaim, pr: number): SharedClaim {
 /**
  * The claims of `stage` among a pull request's comments already read, as
  * `list` reads them, for a reader that shares one read of the comments
- * between the ledger, the claims and the answers (`jig ask`).
+ * between the ledger, the claims and the answers (`readComments`).
  */
-export function sharedClaimsFrom(
-  stage: SharedStage,
+function sharedClaimsFrom(
+  stage: ForgeSharedStage,
   comments: readonly unknown[],
-  target: SharedTarget,
+  target: PullSharedTarget,
   self: string | null,
 ): SharedClaim[] {
   return listedFrom(kindOf(stage), comments, targetOf(target), self).map((c) =>
@@ -215,7 +243,7 @@ function readsAsPosted(own: SharedClaim, draft: LaunchDraft): boolean {
  * completion stands.
  */
 export function answerOf(
-  stage: SharedStage,
+  stage: ForgeSharedStage,
   pr: number,
   id: number,
   seen: Outcome<Standing, "unreadable">,
@@ -255,7 +283,7 @@ export function answerOf(
 
 /** A re-check's standing as the interface answers it. */
 function checkAnswer(
-  stage: SharedStage,
+  stage: ForgeSharedStage,
   pr: number,
   seen: Standing,
 ): CheckAnswer {
@@ -337,12 +365,17 @@ function budgetOf(stdout: string): Outcome<SharedBudget, "unreadable"> {
   });
 }
 
-/** A `listRepository` that reads each pull request's claims through `list`, one after another. */
-export function listEach(
+/**
+ * A `listRepository` that reads each pull request's claims through `list`,
+ * one after another. A pickup claim is keyed by its tracker item, never by a
+ * pull request, so the pickup stage has no entry for any of `prs`.
+ */
+function listEach(
   list: SharedRecords["list"],
 ): SharedRecords["listRepository"] {
   return async (repo, prs, stage) => {
     const out = new Map<number, Outcome<SharedClaim[], "unreadable">>();
+    if (stage === "pickup") return out;
     for (const pr of prs) out.set(pr, await list({ repo, pr }, stage));
     return out;
   };
@@ -360,6 +393,19 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     target: SharedTarget,
     stage: SharedStage,
   ): Promise<Outcome<SharedClaim[], "unreadable">> {
+    if (stage === "pickup")
+      return isPickupTarget(target)
+        ? ok([])
+        : failed("unreadable", pickupMismatch(target));
+    if (!isPullTarget(target))
+      return failed("unreadable", pullMismatch(stage, target));
+    if (opts.readComments !== undefined) {
+      const listing = await opts.readComments(target);
+      note("list", named(target), listing.ok);
+      return listing.ok
+        ? ok(sharedClaimsFrom(stage, listing.value, target, self))
+        : listing;
+    }
     const listing = await listClaims(
       targetOf(target),
       kindOf(stage),
@@ -374,8 +420,8 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
 
   /** A drive's claim: read first, then post on the next attempt unless a current claim with no end holds the launch. */
   async function claimDrive(
-    target: SharedTarget,
-    draft: LaunchDraft,
+    target: PullSharedTarget,
+    draft: PullLaunchDraft,
     rule: ReadBackRule,
   ): Promise<Outcome<ClaimAnswer, ClaimCode>> {
     const listing = await list(target, "drive");
@@ -394,9 +440,9 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
    * deduplicate against. A claim that cannot be rewritten holds nothing.
    */
   async function republished(
-    target: SharedTarget,
+    target: PullSharedTarget,
     claims: readonly SharedClaim[],
-    draft: LaunchDraft,
+    draft: PullLaunchDraft,
     held: ClaimAnswer,
   ): Promise<Outcome<ClaimAnswer, ClaimCode>> {
     if (held.kind !== "holds") return ok(held);
@@ -423,16 +469,26 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
   }
 
   async function post(
-    target: SharedTarget,
-    draft: LaunchDraft,
+    target: PullSharedTarget,
+    draft: PullLaunchDraft,
     attempt: number,
     rule: ReadBackRule,
   ): Promise<Outcome<ClaimAnswer, ClaimCode>> {
+    const time =
+      rule.timeoutSec === undefined
+        ? deadline
+        : {
+            ...deadline,
+            timeoutSec: Math.min(
+              deadline.timeoutSec ?? Infinity,
+              rule.timeoutSec,
+            ),
+          };
     const posted = await postClaim(
       targetOf(target),
       kindOf(draft.stage),
       draftClaim(draft, attempt),
-      { self, rule, ...deadline },
+      { self, rule, ...time },
     );
     note("claim", named(target), posted.ok);
     if (!posted.ok)
@@ -449,6 +505,18 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     stage: SharedStage,
     own: number,
   ): Promise<Outcome<CheckAnswer, "unreadable">> {
+    if (stage === "pickup") {
+      if (!isPickupTarget(target))
+        return failed("unreadable", pickupMismatch(target));
+      return ok({
+        verdict: "holds",
+        own: null,
+        winner: null,
+        reason: PICKUP_CHECK_REASON,
+      });
+    }
+    if (!isPullTarget(target))
+      return failed("unreadable", pullMismatch(stage, target));
     const attempt = await ownAttempt(target, stage, own);
     if (!attempt.ok) return attempt;
     const seen = await checkClaim(
@@ -474,8 +542,8 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
 
   /** The attempt the caller's own drive claim names, which its re-check weighs it on; none for a follow-up, which has one claim. */
   async function ownAttempt(
-    target: SharedTarget,
-    stage: SharedStage,
+    target: PullSharedTarget,
+    stage: ForgeSharedStage,
     own: number,
   ): Promise<Outcome<{ attempt?: { generation?: number } }, "unreadable">> {
     if (stage !== "drive") return ok({});
@@ -493,7 +561,14 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     own: number,
     ended: LaunchEnd,
     host?: string,
-  ): Promise<Outcome<void, "unreadable" | "not-own" | "not-written">> {
+    admission?: Parameters<SharedRecords["end"]>[5],
+  ): ReturnType<SharedRecords["end"]> {
+    if (stage === "pickup")
+      return isPickupTarget(target)
+        ? ok(undefined)
+        : failed("not-own", pickupMismatch(target));
+    if (!isPullTarget(target))
+      return failed("not-own", pullMismatch(stage, target));
     const listing = await listClaims(
       targetOf(target),
       kindOf(stage),
@@ -508,6 +583,18 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
         "not-own",
         `comment ${own} is not a trusted ${kindOf(stage).name} claim that reads on ${named(target)}`,
       );
+    const permitted = await admission?.beforeWrite();
+    if (permitted?.ok === false) return permitted;
+    const editDeadline =
+      admission === undefined
+        ? deadline
+        : {
+            ...deadline,
+            timeoutSec: Math.min(
+              deadline.timeoutSec ?? Infinity,
+              admission.timeoutSec,
+            ),
+          };
     const r = await amend(
       targetOf(target),
       kindOf(stage),
@@ -520,7 +607,7 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
         localWriter("forge", self),
         host,
       ),
-      deadline,
+      editDeadline,
     );
     note("end", named(target), r.ok);
     return r.ok ? ok(undefined) : failed("not-written", r.failure.reason);
@@ -531,12 +618,19 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     list,
     listRepository: listEach(list),
     async claim(target, draft, rule = {}) {
+      if (draft.stage === "pickup")
+        return isPickupTarget(target)
+          ? ok({ kind: "holds", id: 0, attempt: 1 })
+          : failed("not-posted", pickupMismatch(target));
+      if (!isPullTarget(target))
+        return failed("not-posted", pullMismatch(draft.stage, target));
       if (draft.stage === "drive") return claimDrive(target, draft, rule);
       return post(target, draft, 1, rule);
     },
     check,
     end,
     async release(target, own, within) {
+      if (!isPullTarget(target)) return ok(undefined);
       const r = await withdraw({ repo: target.repo }, own, within ?? deadline);
       note("release", named(target), r.ok);
       return r.ok

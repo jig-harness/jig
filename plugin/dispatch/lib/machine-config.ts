@@ -35,6 +35,7 @@
  * credential_command: [op, read, --no-newline]  # resolves a provider account's reference
  * credential_timeout: 10s
  * credential_env: [OP_SERVICE_ACCOUNT_TOKEN]    # the host's variables that command needs; no pass carries them
+ * process: {tasks_max: 8192, memory_max: 32G} # one session's limits: process-environment.ts
  * interval: 5m
  * wall_backoff: 1h
  * runtime_timeout: 1m
@@ -89,6 +90,11 @@ import { isMapping, jigHome } from "../../shared/config-layers.ts";
 import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
+import {
+  isSharedMedium,
+  SHARED_MEDIA,
+  type SharedMedium,
+} from "../../shared/records/shared.ts";
 import { load } from "../../shared/yaml.ts";
 import {
   type DashboardActs,
@@ -218,11 +224,9 @@ export interface MachineRepository {
    * none of those.
    */
   owner: boolean;
+  /** The completed hub release chosen for local ownership on this host. */
+  ownerReleaseProof?: string;
 }
-
-/** Where the records another host reads are shared (`records.shared`): the forge, the only medium today. */
-const SHARED_MEDIA = ["forge"] as const;
-export type SharedMedium = (typeof SHARED_MEDIA)[number];
 
 export interface MachineHub {
   url: string;
@@ -375,7 +379,13 @@ const TOP_KEYS = [
   ...HOLDER_KEYS,
 ];
 const RECORDS_KEYS = ["shared"];
-const REPOSITORY_KEYS = ["path", "stages", "followup_since", "owner"];
+const REPOSITORY_KEYS = [
+  "path",
+  "stages",
+  "followup_since",
+  "owner",
+  "owner_release_proof",
+];
 
 /**
  * Why the machine file, or one of its values, is refused: `unreadable` for a
@@ -420,11 +430,23 @@ function repository(value: unknown, i: number): Checked<MachineRepository> {
   if (!followupSince.ok) return followupSince;
   const owner = flag(value.owner, `${where}.owner`, true);
   if (!owner.ok) return owner;
+  const proof = value.owner_release_proof;
+  if (
+    proof !== undefined &&
+    proof !== null &&
+    (typeof proof !== "string" ||
+      proof.length > 2_048 ||
+      !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{59}\.[A-Za-z0-9_-]{86}$/.test(proof))
+  )
+    return invalid(
+      `${where}.owner_release_proof must be the proof printed by jig hub release-owner`,
+    );
   return ok({
     path: repoPath.value,
     stages: enabled.value,
     followupSince: followupSince.value,
     owner: owner.value,
+    ...(typeof proof === "string" ? { ownerReleaseProof: proof } : {}),
   });
 }
 
@@ -844,11 +866,11 @@ function records(value: unknown): Checked<SharedMedium> {
   if (!known.ok) return known;
   const shared = value.shared;
   if (shared === undefined || shared === null) return ok("forge");
-  if (!(SHARED_MEDIA as readonly unknown[]).includes(shared))
+  if (!isSharedMedium(shared))
     return invalid(
       `records.shared must be one of ${SHARED_MEDIA.join(", ")}: ${String(shared)}`,
     );
-  return ok(shared as SharedMedium);
+  return ok(shared);
 }
 
 /** The machine file's `failures` settings, the defaults where it has none. */

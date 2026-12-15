@@ -6,6 +6,7 @@
  * repository a Git on `PATH` reaches at the forge's URL
  * (`fixtures/clone-file/git-shim.ts`), each read in its own process.
  */
+import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -78,7 +79,7 @@ function world(committed: string | null) {
           PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
           JIG_TEST_FORGE_URL: FORGE,
           JIG_TEST_FORGE_DIR: forge,
-          JIG_TEST_REAL_GIT: Bun.which("git") ?? "git",
+          JIG_TEST_REAL_GIT: requireUnshimmedGit(),
         },
         stdout: "pipe",
         stderr: "pipe",

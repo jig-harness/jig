@@ -9,8 +9,8 @@ import {
 import { listCommentsKept } from "../../shared/records/comment-pages.ts";
 import { readClaim } from "../../shared/records/forge-claims.ts";
 import { FOLLOWUP_CLAIM } from "../../shared/records/launch-claims.ts";
-import type { ClaimSays } from "../../shared/records/shared.ts";
-import { sharedClaimsFrom } from "../../shared/records/shared-forge.ts";
+import type { ClaimSays, SharedMedium } from "../../shared/records/shared.ts";
+import { openSharedRecords } from "../../shared/records/shared-factory.ts";
 import { currentMs } from "../../shared/time.ts";
 import { readOutcomes } from "./followup-outcomes.ts";
 import { commentOnPull, ghJson } from "./forge.ts";
@@ -18,6 +18,7 @@ import { holdingAgain } from "./holding.ts";
 import { holds, readLaunches } from "./launches.ts";
 import { stateDb } from "./state.ts";
 import { boundAt } from "./sources/bounded.ts";
+import { OWNER_EFFECT_MS, OWNER_WAIT } from "./owner-effects.ts";
 import {
   type KeptStewardRecord,
   replaceStewardEffect,
@@ -266,6 +267,7 @@ async function readClaims(
   pr: number,
   login: string | null,
   timeoutSec: number,
+  medium: SharedMedium = "forge",
 ) {
   const comments = await listCommentsKept(
     { repo, number: pr },
@@ -291,7 +293,13 @@ async function readClaims(
       "unreadable",
       "a relevant follow-up marker author's repository permission could not be verified",
     );
-  return ok(sharedClaimsFrom("followup", verified, { repo, pr }, login));
+  const opened = openSharedRecords(medium, {
+    login,
+    timeoutSec,
+    readComments: async () => ok(verified),
+  });
+  if (!opened.ok) return failed("unreadable", opened.failure.reason);
+  return opened.value.list({ repo, pr }, "followup");
 }
 
 function soleTrusted<T extends { id: number; trusted: boolean }>(
@@ -316,7 +324,13 @@ async function stillFailed(
       "unreadable",
       "the tick has no time to read the failed marker",
     );
-  const claims = await read.claims(repo, pr, ctx.login, seconds);
+  const claims = await read.claims(
+    repo,
+    pr,
+    ctx.login,
+    seconds,
+    context.state.machine.sharedRecords,
+  );
   if (!claims.ok) return claims;
   if (expectedReleased && !claims.value.some((claim) => claim.id === marker))
     return ok("gone");
@@ -414,7 +428,13 @@ async function audit(context: Context): Promise<Checked<void>> {
     if (!exists.ok) return exists;
     if (exists.value) return ok(undefined);
   }
-  const seconds = timeoutSec(context);
+  const permit = context.observation.opened.ownerPermit;
+  if (permit !== undefined && !(await permit("steward")))
+    return failed("unreadable", OWNER_WAIT);
+  const seconds = Math.min(
+    timeoutSec(context),
+    permit === undefined ? Infinity : OWNER_EFFECT_MS / 1_000,
+  );
   return seconds >= 1
     ? read.comment(repo, pr, body, seconds)
     : failed("unreadable", "the tick has no time to post the retry audit");
@@ -439,7 +459,15 @@ function settle(
 /** Record the delete intent immediately before the delete, so only an attempted one reads as uncertain. */
 async function release(context: Context, marker: number): Promise<boolean> {
   const { observation, state, kept, repo, pr } = context;
-  const seconds = timeoutSec(context);
+  const permit = observation.opened.ownerPermit;
+  if (permit !== undefined && !(await permit("steward"))) {
+    report(context, OWNER_WAIT);
+    return false;
+  }
+  const seconds = Math.min(
+    timeoutSec(context),
+    permit === undefined ? Infinity : OWNER_EFFECT_MS / 1_000,
+  );
   if (seconds < 1) {
     report(context, "the pending marker release waits for the next tick");
     return false;

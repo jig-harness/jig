@@ -1673,8 +1673,8 @@ lookup, occupied listen address or missing configuration is diagnosed by
 `--status` and the log locations it prints. These checks distinguish host
 logout and reboot verification from the automated process and scheduler tests.
 
-The page reads two things, every minute and when it comes back into focus, and
-writes nothing to the host:
+The page refreshes the line and its history every minute and when it comes
+back into focus. These reads write nothing to the host.
 
 - **What the newest tick found**, one question to a view, each tab with its
   count: **Merge**, the converged pull requests in Ready to merge's lanes
@@ -1683,7 +1683,10 @@ writes nothing to the host:
   and stalled pickups waiting on a person, with the question and the
   recommendation in place, what any stale or disputed answer that keeps a
   decision waiting chose, and the whole decision one tap away; **Running**,
-  each account's slots and the sessions in them, with their evidence; and
+  each account's slots and the sessions in them, with their evidence;
+  **Capacity**, the models and worker roles each account serves, its quota
+  and spending limits, and how dispatcher sessions and workers share
+  its slots; and
   **Queue**, what comes next and why. The page opens on Merge while merge now
   holds a pull request, else on Needs you, and while it holds one every other
   view says so at its top until dismissed, which lasts until a pull request
@@ -1702,6 +1705,19 @@ writes nothing to the host:
   read. Every card and log row shows its item's title beside its key and
   links the key: to the link the tracker gave, or, for a row that kept none,
   to one worked out from another item link of the same repository's tracker.
+- **Capacity** shows how much quota remains. Where the window length is
+  known, the clock mark shows what would remain at a steady pace. A bar
+  short of the mark means use is ahead of pace. The reserve marks what
+  the dispatcher leaves for other users. An account without a meter still
+  shows its slots. Daily spending includes outstanding reservations.
+  On the dispatch host, each line refresh reads live worker slots.
+  Opening this view also reads the last seven days of usage by
+  dispatch stage and worker role. When no session usage can be attributed
+  to a launch, its recorded pass totals supply the model and tokens where
+  available. “At least” means only part of the usage or cost is known.
+  Compare the readings separately because
+  session records and worker reports can overlap. A dashboard serving a
+  database snapshot or a hub feed has no access to this local usage report.
 - **How the recent ticks ran**, at the top of the History view: one row per
   tick, the newest first, with its length, its phases as a bar, the slowest
   single phase and its repository, the forge's rate budget it read, and a
@@ -2473,7 +2489,7 @@ read, and that pass stays in the session.
 jig worker check --role <role> [--dir <path>] [--json]
 jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
                  [--dir <path>] [--tools <list>] [--keep] [--tag <label>] \
-                 --brief <file> [--brief <file>...]
+                 [--parent-session <id>] --brief <file> [--brief <file>...]
 ```
 
 - **`jig worker check`** is a lightweight, read-only preflight probe. It
@@ -2584,7 +2600,13 @@ Telemetry rows in `~/.local/state/jig/workers/telemetry.jsonl` record counters
 and metadata only (never prompt text, code or credentials), including
 `run_wall_ms`, `parent_cache_ttl_exceeded`, `parent_session`, `rework_tag`
 (from `--tag`), `cited_paths` parsed from each answer, and token/cost fields
-using `null` whenever unavailable (never a false zero).
+using `null` whenever unavailable (never a false zero). `parent_session` is
+the session or launch that started the worker: `--parent-session` when a
+caller or skill supplies it, else the session its harness names in its own
+variable, else the session the dispatcher minted for the stage, else the
+launch the process runs under, and `null` in a shell that names none. No
+parent-session marker reaches the worker's child environment: the parent
+session stays on the worker's manifest and in that file.
 `jig dispatch capacity` reads them into its report's `workers` section, by
 role and by account, provider and model
 ([capacity README](skills/capacity/README.md#the-report)).
@@ -3501,9 +3523,13 @@ The settings are in
 [CONFIGURATION.md § Environment variables](CONFIGURATION.md#environment-variables)
 and the practice is [M1's rung](https://github.com/jig-harness/jig/blob/main/modules/M1-gates-enforcement-ladder/README.md#core-pieces).
 
-The same hook refuses direct push and merge commands that the harness
-receives during an unattended drive pass. That check uses the pass
-environment and runs independently of the turn budget.
+The same hook refuses direct push and merge commands (and non-object JSON
+hook payloads) that the harness receives during an unattended drive pass.
+That check uses the pass environment and runs independently of the turn
+budget. On POSIX hosts, the driver also wraps every spawned pass with
+per-pass `PATH` shims for `git`, `gh`, `glab` and `hub` so OpenCode passes,
+custom pass commands, Codex passes without hook trust, and script files run
+inside a pass face the same refusal rules.
 
 ## Releases
 

@@ -28,8 +28,11 @@ import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
 import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
 import { DRIVER_REPORT_VARIABLE } from "../../../../../shared/driver-report.ts";
+import { SESSION_VARIABLE } from "../../../../../shared/launched-session.ts";
 import { PASS_GUARD_ENV } from "../../../../../shared/drive-pass-guard.ts";
 import {
+  cleanupPreparedPass,
+  prepareRoundPass,
   repairRound,
   ROUND_VARIABLE,
   type RoundPassResult,
@@ -61,6 +64,11 @@ export function passEnv(
 ): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env.CLAUDECODE;
+  // A pass is a fresh session: it never inherits the session its driver or
+  // the stage that launched it ran in.
+  delete env[SESSION_VARIABLE];
+  delete env.CLAUDE_CODE_SESSION_ID;
+  delete env.CODEX_THREAD_ID;
   // The installed runtime hook uses this marker to distinguish an unattended
   // drive pass from a person's own session in the same worktree. Keep it on
   // both review and repair passes; the driver itself never receives it.
@@ -181,6 +189,22 @@ export interface RepairCi {
  * so the signal handlers can find it, the pass deadline, and a lock touch on
  * the way out.
  */
+/**
+ * The no-dispatch result a mailbox checkpoint at the spawn boundary hands
+ * back — a stop code to exit with, or `resumed` to leave to the caller's
+ * loop — or null when the repair may spawn. Its outcome is tagged
+ * `dispatched: false` so a caller can never mistake it for the pass's OWN
+ * exit code.
+ */
+function repairSpawnRefusal(
+  mailbox: "clear" | "resumed" | number,
+): RepairDispatch | null {
+  if (typeof mailbox === "number")
+    return { dispatched: false, resumed: false, code: mailbox };
+  if (mailbox === "resumed") return { dispatched: false, resumed: true };
+  return null;
+}
+
 export async function runRepairPass(
   // `string[]`, not `readonly string[]`: `run()`'s own argv parameter is
   // mutable, and widening here would only move the variance error to the call.
@@ -244,51 +268,75 @@ export async function runRepairPass(
   // accounting to repairs.
   const prepared = prepareQuotaSpawn(repairAgent, env);
   reportPreparedQuotaSpawn(repairAgent, prepared);
-  // Re-checked HERE, after the identity refresh above, not only by the
-  // caller before this function was invoked: that refresh is itself an await
-  // a mailbox directive can land during, so the caller's own pre-dispatch
-  // checkpoint does not cover the gap between it and this spawn — this call
-  // is what makes THIS spawn's own checkpoint the LAST await before `run()`,
-  // matching the ordinary-pass site's invariant, the ledger's claim check
-  // included: a takeover posted during the status wait or a pause before
-  // this repair must not leave a pass running beside the successor. Its
-  // outcome is tagged `dispatched: false` so a caller can never mistake it
-  // for the pass's OWN exit code below.
-  const mailboxBeforeSpawn = await mailboxCheckpoint({ beforePass: true });
-  if (typeof mailboxBeforeSpawn === "number")
-    return { dispatched: false, resumed: false, code: mailboxBeforeSpawn };
-  if (mailboxBeforeSpawn === "resumed")
-    return { dispatched: false, resumed: true };
-  // Only a refusal awaits its recording. The admitted path spawns without
-  // yielding after the mailbox checkpoint.
-  const stop = stopBeforeSpawn?.();
-  if (stop != null)
-    return { dispatched: false, resumed: false, code: await stop };
-  const resolvedDeadlineSec =
-    typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
-  const session = prepared?.correlation.sessionId ?? null;
-  // The before half of reading a refused sign-in, taken last before the
-  // spawn as a review pass takes its own (`review-dispatch.ts`), and the
-  // account the pass bills, as it is spawned — attributing a wall to the
-  // credentials that started this pass, not a login that may replace them
-  // while it runs.
-  const identity = resolveAccountIdentity(agent);
-  const preexisting = snapshotQuotaSessions();
-  const passStartedAt = Temporal.Now.instant();
-  const res = await span("pass", { kind: "repair" }, () =>
-    runRoundPass(
-      prepared?.argv ?? repairAgent,
-      { pr, round, session },
-      {
-        env: prepared?.env ?? env,
-        ...(resolvedDeadlineSec > 0 ? { timeoutSec: resolvedDeadlineSec } : {}),
-      },
-    ),
-  );
-  // Captured before `activePass` is cleared, same as the ordinary-pass
-  // path's own `passHandle` — see its comment for why this has to happen
-  // here rather than reading `activePass` again below.
-  const handle = driverRuntime.activePass;
+  // The repair pass is prepared — harness argv and the pass-guard shims,
+  // whose installation probes git synchronously — BEFORE the checkpoint
+  // below: while a probe blocks, the event loop can process no heartbeat,
+  // takeover notification or directive, so an install placed after the
+  // checkpoint would let a claim revoked or a directive posted during its
+  // probes still spawn the pass. Prepared first, the checkpoint below
+  // stays the last await before the spawn, exactly as its own comment
+  // promises.
+  const passPrepared = prepareRoundPass(prepared?.argv ?? repairAgent, {
+    env: prepared?.env ?? env,
+  });
+  let res: RoundPassResult;
+  let handle: (typeof driverRuntime)["activePass"] = null;
+  // Assigned inside the try below, immediately before the spawn, and read
+  // only on paths that pass through it; the assertion stands for that order.
+  let identity!: ReturnType<typeof resolveAccountIdentity>;
+  let preexisting!: ReturnType<typeof snapshotQuotaSessions>;
+  let passStartedAt!: ReturnType<typeof Temporal.Now.instant>;
+  try {
+    // Re-checked HERE, after the identity refresh above, not only by the
+    // caller before this function was invoked: that refresh is itself an await
+    // a mailbox directive can land during, so the caller's own pre-dispatch
+    // checkpoint does not cover the gap between it and this spawn — this call
+    // is what makes THIS spawn's own checkpoint the LAST await before `run()`,
+    // matching the ordinary-pass site's invariant, the ledger's claim check
+    // included: a takeover posted during the status wait or a pause before
+    // this repair must not leave a pass running beside the successor.
+    const blocked = repairSpawnRefusal(
+      await mailboxCheckpoint({ beforePass: true }),
+    );
+    if (blocked !== null) return blocked;
+    // Only a refusal awaits its recording. The admitted path spawns without
+    // yielding after the mailbox checkpoint.
+    const stop = stopBeforeSpawn?.();
+    if (stop != null)
+      return { dispatched: false, resumed: false, code: await stop };
+    const resolvedDeadlineSec =
+      typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
+    const session = prepared?.correlation.sessionId ?? null;
+    // The before half of reading a refused sign-in, taken last before the
+    // spawn as a review pass takes its own (`review-dispatch.ts`), and the
+    // account the pass bills, as it is spawned — attributing a wall to the
+    // credentials that started this pass, not a login that may replace them
+    // while it runs.
+    identity = resolveAccountIdentity(agent);
+    preexisting = snapshotQuotaSessions();
+    passStartedAt = Temporal.Now.instant();
+    res = await span("pass", { kind: "repair" }, () =>
+      runRoundPass(
+        passPrepared,
+        { pr, round, session },
+        {
+          env: prepared?.env ?? env,
+          ...(resolvedDeadlineSec > 0
+            ? { timeoutSec: resolvedDeadlineSec }
+            : {}),
+        },
+      ),
+    );
+    // Captured before `activePass` is cleared, same as the ordinary-pass
+    // path's own `passHandle` — see its comment for why this has to happen
+    // here rather than reading `activePass` again below.
+    handle = driverRuntime.activePass;
+  } finally {
+    // The pass is spawned (or the dispatch refused before it); the shims
+    // `prepareRoundPass` installed are this dispatch's to remove. Idempotent
+    // with `runRoundPass`'s own cleanup, which runs when the pass ends.
+    cleanupPreparedPass(passPrepared);
+  }
   const registrationsDone = await finishDriverPassRegistrations(locks);
   driverRuntime.activePass = null;
   if (!registrationsDone)
@@ -300,42 +348,12 @@ export async function runRepairPass(
       unwitnessed: true,
       postPassMailboxExit: null,
     };
-  // Mirror the ordinary-pass path's PASS_DEADLINE handling: `run` resolving
-  // once its own SIGKILL escalation FIRES is proof a signal was SENT, not
-  // that the process group is actually GONE — a descendant in
-  // uninterruptible sleep, or one that escaped the group, can outlive it.
-  // Re-poll the same witnessed-termination check before this driver's own
-  // exit handler releases its locks: a live repair descendant under a
-  // released lock is the exact two-drivers-one-tree state those locks exist
-  // to prevent. The ordinary path does this via `passHandle.stop()`
-  // re-joining the same memoised wait `RunHandle.stop()` performs; this is
-  // that same call.
-  if (res.timedOut && handle !== null && !(await handle.stop())) {
-    console.error(
-      "  the repair pass hit its deadline and its termination could NOT be witnessed — some descendant may still be running.",
-    );
-    console.error(
-      "  NOT releasing this drive's locks: a live pass under a released lock is the",
-    );
-    console.error(
-      "  exact two-drivers-one-tree state they exist to prevent. Confirm the tree is",
-    );
-    console.error(
-      "  actually gone, then re-arm: the next drive recovers a lock whose driver has exited.",
-    );
-    locks.length = 0;
-    // No post-pass checkpoint here: termination could not be witnessed, so
-    // a descendant may still be running — this return must stay quick
-    // rather than risk blocking on a pause wait against a tree in that
-    // state.
-    return {
-      dispatched: true,
-      code: res.code,
-      timedOut: true,
-      unwitnessed: true,
-      postPassMailboxExit: null,
-    };
-  }
+  // Mirror the ordinary-pass path's PASS_DEADLINE handling: re-poll the
+  // witnessed-termination check before this driver's own exit handler
+  // releases its locks (see `unwitnessedRepairTimeout` for the state that
+  // check exists to prevent).
+  const unwitnessed = await unwitnessedRepairTimeout(res, handle, locks);
+  if (unwitnessed !== null) return unwitnessed;
   for (const lock of locks) touchLock(lock);
   await refreshIdentityAfterRepair(locks, agent);
   // A pass refused its account's sign-in did no work: it is reported as not
@@ -371,6 +389,49 @@ export async function runRepairPass(
       mailboxAfterRepairPass,
       identity,
     )),
+  };
+}
+
+/**
+ * The dispatch result for a repair pass whose deadline kill could not be
+ * witnessed, or null when termination was witnessed (or the pass never
+ * timed out). `run` resolving once its own SIGKILL escalation FIRES is
+ * proof a signal was SENT, not that the process group is actually GONE —
+ * a descendant in uninterruptible sleep, or one that escaped the group,
+ * can outlive it. A live repair descendant under a released lock is the
+ * exact two-drivers-one-tree state those locks exist to prevent; the
+ * ordinary path does the same witness via `passHandle.stop()` re-joining
+ * the memoised wait `RunHandle.stop()` performs.
+ */
+async function unwitnessedRepairTimeout(
+  res: RoundPassResult,
+  handle: (typeof driverRuntime)["activePass"],
+  locks: DriveLock[],
+): Promise<RepairDispatch | null> {
+  if (!res.timedOut || handle === null || (await handle.stop())) return null;
+  console.error(
+    "  the repair pass hit its deadline and its termination could NOT be witnessed — some descendant may still be running.",
+  );
+  console.error(
+    "  NOT releasing this drive's locks: a live pass under a released lock is the",
+  );
+  console.error(
+    "  exact two-drivers-one-tree state they exist to prevent. Confirm the tree is",
+  );
+  console.error(
+    "  actually gone, then re-arm: the next drive recovers a lock whose driver has exited.",
+  );
+  locks.length = 0;
+  // No post-pass checkpoint here: termination could not be witnessed, so
+  // a descendant may still be running — this return must stay quick
+  // rather than risk blocking on a pause wait against a tree in that
+  // state.
+  return {
+    dispatched: true,
+    code: res.code,
+    timedOut: true,
+    unwitnessed: true,
+    postPassMailboxExit: null,
   };
 }
 

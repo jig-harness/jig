@@ -866,6 +866,9 @@ areas:
           - "plugin/protocol/schemas/tracker-attachment.json"
           - "plugin/protocol/schemas/tracker-footprint.json"
           - "plugin/protocol/schemas/reflection-record.json"
+          - "plugin/protocol/schemas/epic-acceptance-meta.json"
+          - "plugin/protocol/schemas/epic-accept-claim.json"
+          - "plugin/protocol/schemas/epic-accept-request.json"
           - "plugin/protocol/repo-commands.md"
           - "plugin/protocol/data/repo-commands.json"
           - "plugin/protocol/schemas/validation-plan.json"
@@ -1300,6 +1303,21 @@ areas:
           Root repository icons for multi-repo workspaces (Orca, Conductor and
           other ADEs) and Jig's own dispatch dashboard auto-detection, kept
           identical to the adaptive brand mark and touch icon under website/.
+      - outputs:
+          - "design/prototypes/relay-website/builder/generated/catalog.js"
+          - "design/prototypes/relay-website/builder/index.html"
+        source:
+          - "design/prototypes/relay-website/builder/build-catalog.mjs"
+          - "design/prototypes/relay-website/builder/index.html.in"
+          - "lib/vendor/js-yaml.mjs"
+          - "lib/vendor/js-yaml.LICENSE"
+        command: "bun design/prototypes/relay-website/builder/build-catalog.mjs"
+        check: "bun design/prototypes/relay-website/builder/build-catalog.mjs --check"
+        notes: >-
+          Offline configuration study. The generator reads the manual, the
+          audit schema and examples at the pinned release via git show. It
+          wraps the verified vendored YAML parser for local browser use.
+          The check compares both outputs in memory, including the bundled notice.
       - outputs:
           - "design/prototypes/dispatch-dashboard/generated/dispatch-dashboard-round-2.html"
           - "design/prototypes/dispatch-dashboard/generated/dispatch-phone-320.html"

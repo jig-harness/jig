@@ -24,6 +24,8 @@ import type {
   Placement,
 } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import type { NeedAct } from "../../shared/acts.ts";
+import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
+import type { DispatchCost } from "./capacity-state.ts";
 
 /** The work a row is linked to: for a pull request, the items it closes or was opened from; for an item, the open pull requests that do. Absent from a line written before it was kept, and when the tick could not tell (`work-links.ts`). */
 export interface LineLinks {
@@ -212,9 +214,11 @@ export interface LineUsageWindow {
   name: string;
   /** `ok`, `reserved` (at or above declared reserve), `rate-limited` once the window is spent, or `reset` after the stored window ends. */
   status: string;
-  /** Null when the cached utilization expired. */
+  /** Null after the stored window ends. */
   percent: number | null;
   resetsAt: string;
+  /** Full length of this window in seconds, when supplied by the usage source. */
+  durationSec?: number;
   /** Declared free-percent reserve for this window, when configured. */
   reserve?: number;
 }
@@ -223,11 +227,30 @@ export interface LineUsageWindow {
 export interface LineUsage {
   /** When the windows were read; `null` when no read has succeeded. */
   readAt: string | null;
+  /** When a cached reading stops being current, if the source sets a lifetime. */
+  expiresAt?: string;
   windows: LineUsageWindow[];
   /** The last read, when it failed or could not be read. */
   failure: { at: string; code: string; reason: string } | null;
   /** Set when usage telemetry could not be read for this account. */
   unread?: string;
+}
+
+/** A provider account's daily cap and budget reading, in micro-dollars. */
+export interface LineSpendCap {
+  capMicros: number;
+  /** The configured per-run ceiling, when set. */
+  perRunMicros: number | null;
+  /** Today's known costs, including the reported part of partly known costs. */
+  spentMicros: number | null;
+  /** Running reservations and the reservations kept for passes with unknown cost. */
+  reservedMicros: number | null;
+  /** Sum of costs and reservations, or null when the budget could not be read. */
+  usedMicros: number | null;
+  unavailable: boolean;
+  day: string;
+  zone: string;
+  resetAt: string;
 }
 
 /** One account on this machine. */
@@ -236,10 +259,25 @@ export interface LineAccount {
   weight?: { configured: number | null; effective: number; reason: string };
   name: string;
   vendor: string;
+  /** The provider billed by a provider account. */
+  provider?: string;
+  /** Configured account model, when set. */
+  model?: string;
+  harness?: string;
+  billing?: "subscription" | "flat-rate" | "pay-per-token";
+  spendCap?: LineSpendCap;
+  /** Worker roles that list this account as a candidate. */
+  workerRoles?: string[];
   /** Sessions the dispatcher may hold on it at once. */
   cap: number;
   /** Slots held: launch records holding one (a takeover and the record it replaces on the same account count once), and the live drivers no such record accounts for (`drivers`). */
   held: number;
+  /** Dispatcher slots held, equal to `held` in snapshots with the worker overlay. */
+  dispatchHeld?: number;
+  /** Active worker slot leases. Absent when the leases could not be read. */
+  workerHeld?: number;
+  /** Why worker slot occupancy is unknown. */
+  workerLeasesUnread?: string;
   /** The launching stages it serves, when the machine file narrows them (`accounts[].stages`); absent, every one. */
   stages?: string[];
   /** The pickup complexity tiers it serves, when the machine file narrows them (`accounts[].tiers`); absent, every one. */
@@ -370,6 +408,9 @@ export type QueueSource =
   | "assigned"
   | "merged";
 
+/** The stage a queued target waits for: a pickup's, a re-arm's or a follow-up's. */
+export type QueuedStage = "pickup" | "rearm" | "followup";
+
 /**
  * What will happen to a queued target, which is how the page orders them:
  * `starts` when a tick finds a free slot; `held` behind a serialized leader or
@@ -388,6 +429,8 @@ export type QueueGroup =
 export interface LineQueued {
   source: QueueSource;
   group: QueueGroup;
+  /** The stage its record names it waits for; absent when no record names one, as a hold that does not repeat the stage it kept off. */
+  stage?: QueuedStage;
   repo: string;
   target: string;
   pr: number | null;
@@ -918,3 +961,37 @@ export interface RowsAnswer {
 export type Answer<T> =
   | { ok: true; value: T }
   | { ok: false; failure: { code: string; reason: string } };
+
+/**
+ * The launches running at once over the report window, for the Capacity view's
+ * sparkline: at most one bucket an hour, so a week carries at most a
+ * `MAX_CONCURRENCY_BUCKETS` series. It belongs to this read alone, never to
+ * the shared snapshot.
+ */
+export interface DashboardConcurrencyHours {
+  /** The length of each bucket, in minutes. */
+  stepMinutes: number;
+  /** Each bucket's start and the launches running at once in it, the earliest first. A series is never empty. */
+  buckets: Array<{ at: string; launches: number }>;
+  /**
+   * Whether every launch that could have run in the window was read. `false`
+   * when a launch record did not read, or one still open started before the
+   * read's look-back: each bucket then holds at least the launches it counts,
+   * so its peak is a floor.
+   */
+  complete: boolean;
+}
+
+/** The longest hourly series a read carries: a week of buckets. */
+export const MAX_CONCURRENCY_BUCKETS = 168;
+
+/** Consumption for the dashboard's own dispatcher and workers over the same recent window. */
+export type DashboardCapacity = Pick<
+  CapacitySnapshot,
+  "schema" | "generatedAt" | "window" | "stages" | "workers" | "unread"
+> & {
+  /** Costs read from pass-usage rows for counted dispatch launches. */
+  dispatchCost?: DispatchCost;
+  /** The hourly concurrency beside the snapshot; absent from a collector that did not read it. */
+  concurrencyHours?: DashboardConcurrencyHours;
+};

@@ -41,3 +41,12 @@ test("jig hub serve refuses a settings file it cannot read", () => {
   expectSpawnExit(result, 1);
   expect(result.stderr.toString()).toContain("cannot read the hub's settings");
 });
+
+test("jig hub exposes release-owner and rejects an invalid repository", () => {
+  const help = run("hub", "release-owner", "--help");
+  expectSpawnExit(help, 0);
+  expect(help.stdout.toString()).toContain("--undo");
+  const invalid = run("hub", "release-owner", "--undo", "widgets");
+  expectSpawnExit(invalid, 1);
+  expect(invalid.stderr.toString()).toContain("owner/name repository slug");
+});

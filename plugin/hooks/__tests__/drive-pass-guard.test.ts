@@ -3,6 +3,7 @@ import {
   commandFromPayload,
   PASS_GUARD_ENV,
   refusalFor,
+  refusalForArgv,
   refusalFromPayload,
 } from "../../shared/drive-pass-guard.ts";
 import { PASS_GUARD_ENV as HOOK_PASS_GUARD_ENV } from "../turn-budget-guard.ts";
@@ -317,7 +318,12 @@ test.each([
   "sh <<< 'echo ok'",
   "bash --version",
   "gh api graphql -f query='query { viewer { login } }'",
-  "gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api graphql -f query='mutation { unresolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+  "gh api graphql -f query='mutation($body:String!){ addComment(input:{subjectId:\"x\",body:$body}){ clientMutationId } }' -f body='use resolve-thread.ts instead of resolveReviewThread'",
+  "gh api repos/example/project/issues -f query=resolveReviewThread",
+  'gh api graphql -f query=\'mutation { addComment(input:{subjectId:"x",body:"use resolveReviewThread only after replying"}){ clientMutationId } }\'',
+  "gh api graphql -f query='query { viewer { login } } # resolveReviewThread'",
+  "bun plugin/skills/resolve-review-comments/scripts/resolve-thread.ts PRRT_123",
 ])(
   "literal data, comments, non-command keywords, and read-only queries are allowed (%s)",
   (command) => {
@@ -473,6 +479,192 @@ test.each([
   expect(refusalFor(command, pass)).toBeNull();
 });
 
+const RESOLVE_MUTATION =
+  'mutation { resolveReviewThread(input:{threadId:"t"}){ thread{ isResolved } } }';
+const DIRECT_RESOLVE_REFUSAL =
+  "drive pass guard: refusing direct review-thread resolution; resolve threads only through resolve-thread.ts";
+const ESCAPED_MUTATION = RESOLVE_MUTATION.replaceAll('"', '\\"');
+
+test.each([
+  `gh api graphql -f query='${RESOLVE_MUTATION}'`,
+  "gh api /graphql -F query='mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ isResolved } } }' -f id=PRRT_1",
+  `gh api api/graphql -f query='${RESOLVE_MUTATION}'`,
+  `gh api /api/graphql -f query='${RESOLVE_MUTATION}'`,
+  `gh api https://api.github.com/graphql --field query='${RESOLVE_MUTATION}'`,
+  `gh api https://ghe.example.com/api/graphql --raw-field=query='${RESOLVE_MUTATION}'`,
+  `gh api graphql -fquery='${RESOLVE_MUTATION}'`,
+  `gh api graphql -if query='${RESOLVE_MUTATION}'`,
+  `gh api graphql -iF query='${RESOLVE_MUTATION}'`,
+  `gh api --hostname ghe.example.com graphql -f query='${RESOLVE_MUTATION}'`,
+  `eval 'gh api graphql -f query="${ESCAPED_MUTATION}"'`,
+  `gh api graphql -f query='# """\n${RESOLVE_MUTATION}\n# """'`,
+  `gh api graphql -f $'query=# comment\\r${ESCAPED_MUTATION}'`,
+  "gh api graphql -f 'query=mutation{a:resolveReviewThread(input:{threadId:\"t\"}){thread{isResolved}}}'",
+  `sh -c 'gh api graphql -f query="${ESCAPED_MUTATION}"'`,
+  `env gh api graphql -f query='${RESOLVE_MUTATION}'`,
+  `bun shared/command.ts -- gh api graphql -f query='${RESOLVE_MUTATION}'`,
+  `sh <<'EOF'\ngh api graphql -f query='${RESOLVE_MUTATION}'\nEOF`,
+])(
+  "a drive pass refuses direct GraphQL review-thread resolution (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toBe(DIRECT_RESOLVE_REFUSAL);
+  },
+);
+
+test("a gh placeholder in a GraphQL query is refused as unreadable", () => {
+  const command =
+    "GH_REPO=example/resolveReviewThread gh api graphql -F 'query=mutation { {repo}(input:{threadId:\"t\"}) { thread { isResolved } } }'";
+  expect(refusalFor(command, pass)).toContain("built by an expansion");
+});
+
+test("direct review-thread resolution stays allowed outside a drive pass and is refused through hook payloads inside one", () => {
+  const command = `gh api graphql -f query='${RESOLVE_MUTATION}'`;
+  expect(refusalFor(command, {})).toBeNull();
+  expect(refusalFromPayload({ tool_input: { command } }, pass)).toBe(
+    DIRECT_RESOLVE_REFUSAL,
+  );
+});
+
 test("the flag is the one the turn-budget guard reads", () => {
   expect(PASS_GUARD_ENV).toBe(HOOK_PASS_GUARD_ENV);
+});
+
+test.each([
+  ["null", null],
+  ["array", []],
+  ["string", "git status"],
+  ["number", 42],
+  ["boolean", true],
+])(
+  "a non-object JSON hook payload is refused inside a drive pass (%s)",
+  (_label, payload) => {
+    expect(refusalFromPayload(payload, pass)).toContain(
+      "refusing an unreadable hook payload",
+    );
+    expect(refusalFromPayload(payload, {})).toBeNull();
+  },
+);
+
+test("refusalForArgv enforces the same git and forge rules on direct invocations", () => {
+  expect(refusalForArgv(["git", "push", "origin", "HEAD"], pass)).toContain(
+    "refusing direct git push",
+  );
+  expect(
+    refusalForArgv(["git", "-C", "/tmp/tree", "push", "origin", "HEAD"], pass),
+  ).toContain("refusing direct git push");
+  expect(refusalForArgv(["git", "merge", "main"], pass)).toContain(
+    "refusing direct git merge",
+  );
+  expect(refusalForArgv(["git", "merge", "--abort"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "merge", "--quit"], pass)).toBeNull();
+  expect(refusalForArgv(["gh", "pr", "merge", "42"], pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(refusalForArgv(["glab", "mr", "merge", "42"], pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(refusalForArgv(["hub", "pr", "merge", "42"], pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(
+    refusalForArgv(
+      ["gh", "api", "repos/example/project/pulls/42/merge", "-X", "PUT"],
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(["gh", "api", "repos/example/project/pulls/42/merge"], pass),
+  ).toBeNull();
+  expect(
+    refusalForArgv(
+      [
+        "gh",
+        "api",
+        "graphql",
+        "-f",
+        'query=mutation { mergePullRequest(input:{pullRequestId:"x"}) { pullRequest { merged } } }',
+      ],
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(["gh", "api", "graphql", "--input", "/tmp/q.json"], pass),
+  ).toContain("refusing direct forge merge");
+  expect(
+    refusalForArgv(
+      ["gh", "api", "graphql", "-f", "query=query { viewer { login } }"],
+      pass,
+    ),
+  ).toBeNull();
+  expect(refusalForArgv(["git", "push", "origin", "HEAD"], {})).toBeNull();
+});
+
+test("refusalForArgv refuses git pull, inline git aliases, and hub's git-forwarded subcommands", () => {
+  expect(refusalForArgv(["git", "pull"], pass)).toContain(
+    "refusing direct git pull",
+  );
+  expect(
+    refusalForArgv(["git", "-C", "/tmp/tree", "pull", "origin", "main"], pass),
+  ).toContain("refusing direct git pull");
+  expect(refusalForArgv(["git", "pull", "--rebase"], pass)).toContain(
+    "refusing direct git pull",
+  );
+  expect(refusalForArgv(["git", "-c", "alias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["git", "config", "alias.m", "merge"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(
+    refusalForArgv(["git", "--config-env", "alias.p=ENV", "p"], pass),
+  ).toContain("refusing a git alias.* configuration");
+  // Attached spellings of the same configuration options, as git accepts both:
+  // the alias definition never appears as a standalone `alias.*` argument.
+  expect(refusalForArgv(["git", "-calias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(
+    refusalForArgv(["git", "--config-env=alias.p=ENV", "p"], pass),
+  ).toContain("refusing a git alias.* configuration");
+  expect(refusalForArgv(["hub", "-calias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  // Git folds the case of configuration section and variable names, so
+  // `Alias.P` is the same key as `alias.p`: every casing is refused.
+  expect(refusalForArgv(["git", "-c", "Alias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["git", "-c", "ALIAS.P=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["git", "-cAlias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(
+    refusalForArgv(["git", "--config-env=Alias.p=V", "p"], pass),
+  ).toContain("refusing a git alias.* configuration");
+  expect(refusalForArgv(["git", "config", "Alias.p", "push"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  expect(refusalForArgv(["hub", "-cAlias.p=push", "p"], pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+  // `hub` forwards unknown subcommands to git, so the git rules apply to it.
+  expect(refusalForArgv(["hub", "push", "origin", "HEAD"], pass)).toContain(
+    "refusing direct git push",
+  );
+  expect(refusalForArgv(["hub", "merge", "main"], pass)).toContain(
+    "refusing direct git merge",
+  );
+  expect(refusalForArgv(["hub", "pull", "origin", "main"], pass)).toContain(
+    "refusing direct git pull",
+  );
+  expect(refusalForArgv(["hub", "-C", "/tmp/tree", "push"], pass)).toContain(
+    "refusing direct git push",
+  );
+  // The escape hatch and safe calls are unchanged.
+  expect(refusalForArgv(["git", "merge", "--abort"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "status"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "config", "user.name"], pass)).toBeNull();
+  expect(refusalForArgv(["git", "pull"], {})).toBeNull();
 });

@@ -76,3 +76,34 @@ test("a label that names a secret is dropped", () => {
     source: "github",
   });
 });
+
+test("the claim signals' fields and labels pass unchanged, and a claim's launch metadata or end under a text name is dropped", () => {
+  const quarantine = { database: "restored", until: 1_800_000_360_000 };
+  expect(safeFields(quarantine, "export")).toEqual(quarantine);
+  const grant = { stage: "pickup", outcome: "slots-full" };
+  expect(safeLabels(grant)).toEqual(grant);
+  expect(
+    safeLabels({
+      stage: "drive",
+      outcome: "restored",
+      payload: '{"note":"a comment"}',
+      body: "x",
+    }),
+  ).toEqual({ stage: "drive", outcome: "restored" });
+});
+
+test("owner telemetry keeps outcomes and drops the host claim and challenge payloads", () => {
+  const fields = {
+    outcome: "undo-requested",
+    ownerChallenges: "4492f7d1-6f83-420d-89ec-ab4df5012d62",
+    ownerClaims: "acme/widgets",
+    token: "a-request-token",
+  };
+  expect(safeFields(fields, "export")).toEqual({ outcome: "undo-requested" });
+  expect(safeFields(fields, "local")).toEqual({ outcome: "undo-requested" });
+  expect(safeLabels(fields)).toEqual({ outcome: "undo-requested" });
+  expect(safeLabels({ call: "renew", outcome: "renewed" })).toEqual({
+    call: "renew",
+    outcome: "renewed",
+  });
+});

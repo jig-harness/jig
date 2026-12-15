@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay · Jig design system</title>
+<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="language.css">
+<script defer src="shared.js"></script><script defer src="language.js"></script></head>
+<body>
+<header id="site-head"><noscript><nav class="wrap"><a href="index.html">Jig</a><a href="visuals.html">Visualization map</a><a href="sitemap.html">Content map</a></nav></noscript></header>
+<main id="main" class="wrap">
+<section class="l-intro">
+<div><p class="eyebrow">Jig / Design system · Proposal</p><h1>Relay<span>.</span></h1>
+<p>Show where the change is, who acts next and why. Use the same visual cues from the first example to the smallest handoff.</p></div>
+<div class="l-lab">
+<div class="l-options" role="group" aria-label="Example outcome">
+<button data-lane="pass" aria-pressed="false">Pass</button><button data-lane="fix" aria-pressed="true">Repair</button><button data-lane="wait" aria-pressed="false">Ask</button>
+</div>
+<svg id="route" viewBox="0 0 480 196" role="img" aria-label="An export moves through a check, detours for repair and returns to the line">
+  <g stroke="var(--line)" stroke-width="2" fill="none"><path d="M22 60H458"/><path d="M164 60C214 60 193 143 242 143H277C330 143 309 60 357 60"/></g>
+  <g id="l-paths" fill="none" stroke-width="2.5">
+   <path d="M22 60H164" stroke="var(--mint)"/>
+   <path class="l-through" d="M164 60H458" stroke="var(--mint)"/>
+   <path class="l-fix" d="M164 60C214 60 193 143 242 143H277C330 143 309 60 357 60H458" stroke="var(--amber)"/>
+   <path class="l-wait" d="M164 60C214 60 193 143 242 143H260" stroke="var(--blue)" stroke-dasharray="6 4"/>
+   <g stroke="var(--mint)" fill="var(--panel)"><circle cx="53" cy="60" r="13"/><circle cx="164" cy="60" r="13"/><circle cx="409" cy="60" r="13"/></g>
+   <g class="l-fix" stroke="var(--amber)"><rect x="247" y="130" width="26" height="26" rx="6" fill="var(--panel)"/><path d="M265 146a6 6 0 1 1-3-8l3 2m0-5v5h-5"/></g>
+   <g class="l-wait" stroke="var(--blue)"><rect x="247" y="130" width="26" height="26" rx="6" fill="var(--panel)"/><path d="M257 137v12m6-12v12"/></g>
+   <rect id="l-ticket" x="-6" y="-6" width="12" height="12" rx="3" fill="var(--mint)"/>
+  </g>
+  <g text-anchor="middle" fill="var(--text)" font-weight="650" font-size="19">
+   <text x="53" y="26">Build</text><text x="164" y="26">Check</text><text x="409" y="26">Review</text>
+   <text class="l-fix" x="260" y="188" fill="var(--amber)">Repair</text><text class="l-wait" x="260" y="188" fill="var(--blue)">Ask a person</text>
+  </g>
+</svg>
+<div class="l-result"><p aria-live="polite" id="l-note">A comma splits the name. The agent fixes the export and reruns the test.</p><button id="l-play">Replay ↻</button></div>
+</div></section>
+<div class="l-layout">
+<nav class="l-nav" aria-label="Design system chapters">
+<a href="#identity">01 &nbsp; Identity</a><a href="#color">02 &nbsp; Color</a><a href="#type">03 &nbsp; Typography</a><a href="#layout">04 &nbsp; Layout</a><a href="#components">05 &nbsp; Components</a><a href="#diagrams">06 &nbsp; Diagrams</a><a href="#motion">07 &nbsp; Motion</a><a href="#voice">08 &nbsp; Writing</a>
+</nav>
+<div class="l-chapters">
+<section id="identity"><p class="eyebrow">01 / Identity</p><h2>One mark, two surfaces.</h2>
+<p class="l-lede">The jaws hold a square. Keep the letterforms, spacing and silhouette in a single vector. Only the ink and the accent change with the surface.</p>
+<div class="l-pair">
+<div class="l-logo" data-scheme="dark"><div></div><code>Dark · Ink + mint</code></div>
+<div class="l-logo" data-scheme="light"><div></div><code>Light · Ink + mint</code></div>
+</div>
+<div class="l-pair">
+<div><h3>At the edge of a page</h3><p>Use the full <a href="https://github.com/jig-harness/jig/blob/main/website/src/components/Logo.astro">Jig wordmark ↗</a> at 88 × 44 on desktop and 77 px wide in compact headers. Keep at least one center square clear on every side. The home link has an accessible name.</p></div>
+<div><h3>When space runs out</h3><p>Reserve the existing <a href="favicon.svg">symbol</a> for the browser tab. Keep the lettering in the header. Place it on a quiet background and keep glow on the route diagrams.</p></div>
+</div>
+</section>
+<section id="color"><p class="eyebrow">02 / Color</p><h2>Light marks the route.</h2>
+<p class="l-lede">Use a small family of colors to guide the eye. Always pair status with text and a shape or icon. Switch themes in the header to inspect these choices across the site.</p>
+<div id="l-palette"><noscript><a href="shared.css">Read the theme variables</a></noscript></div>
+<p class="l-fine">Values come from <a href="shared.css">shared.css</a>. Ratios compare foregrounds with the page background and button text with mint. Borders and surfaces divide space. A required boundary or selected control needs a second cue with strong contrast.</p>
+<div class="l-callout"><span class="eyebrow">Contrast targets</span><p>Aim for at least 4.5 to 1 for body text and 3 to 1 for large type, control edges and informative graphics. Check each local background in both themes. Keep glow behind the solid stroke and out of the copy.</p></div>
+</section>
+<section id="type"><p class="eyebrow">03 / Typography</p><h2>One voice at every size.</h2>
+<p class="l-lede">Use Manrope for questions, answers and controls. Set identifiers and exact evidence in the system monospace. Use tabular numerals when quantities line up.</p>
+<div class="l-type"><div><strong>Opening</strong><code>51–96 / 640</code></div><div>From issue<br>to <span>merge.</span></div></div>
+<div class="l-type"><div><strong>Section</strong><code>36–48 / 650</code></div><div>Who acts next?</div></div>
+<div class="l-type"><div><strong>Topic</strong><code>22–25 / 650</code></div><div>A name stays in one cell.</div></div>
+<div class="l-type"><div><strong>Body</strong><code>16 / 500 · 1.6</code></div><div>The test reads the exported file back in. A comma splits one name across two cells.</div></div>
+<div class="l-type"><div><strong>Evidence</strong><code>12–15 / mono</code></div><div><span class="eyebrow">Review / 8bc219e</span><br><code>"Rivera, Ana",12</code></div></div>
+<p class="l-fine">Size in CSS pixels, followed by weight. Use 1.04 line height for display and 1.13 for headings, with tighter tracking at larger sizes. Keep paragraphs near 45–65 characters. <a href="font-LICENSE.txt">Manrope license</a></p>
+</section>
+<section id="layout"><p class="eyebrow">04 / Layout</p><h2>Change the reading order.</h2>
+<p class="l-lede">Let the question lead, then show its evidence. Stack the two when space is tight. On a phone, make the phone screenshot the first view and give desktop its own switch.</p>
+<div class="l-box">
+<div class="l-options" role="group" aria-label="Schematic width"><button data-width="320" aria-pressed="false">320</button><button data-width="390" aria-pressed="false">390</button><button data-width="768" aria-pressed="false">768</button><button data-width="1440" aria-pressed="true">1440</button></div>
+<div class="l-holder"><div id="l-grid"><div>Header</div><div>Question</div><div>Diagram</div><div>Desktop</div><div>Phone</div></div></div>
+<p id="l-grid-note" aria-live="polite">1440 px · 1240 px content. Full navigation, copy and diagram side by side, paired dashboard views.</p>
+</div>
+<h3>Spacing and geometry</h3>
+<div id="l-space" aria-label="Spacing examples in pixels"></div>
+<p>Use 4–8 px for related details, 12–16 px between controls, 24–32 px between groups and 48–84 px around sections. Use 8–9 px radii on controls and 16–18 px on grouped surfaces. Rounded ends mark a path or a compact selector.</p>
+<p>The wrapper uses 90% of the viewport up to 1240 px. The hero stacks at 860 px and caps its reading column at 585 px. Navigation folds into the menu at 800 px. High-density maps get their own layout before text would need to shrink.</p>
+</section>
+<section id="components"><p class="eyebrow">05 / Components</p><h2>Make the next action clear.</h2>
+<p class="l-lede">Use one prominent next step. Keep detail links close to the evidence they explain. These controls open real parts of the prototype.</p>
+<div class="l-box">
+<div class="l-buttons"><a class="btn" href="index.html#issue">Follow one change →</a><a class="btn outline" href="atlas.html">Station map</a><button type="button" id="l-find">Search Jig &nbsp; /</button></div>
+<div class="l-buttons"><button class="btn outline" disabled>Review pending</button><span>Waiting for a fresh check</span></div>
+</div>
+<div class="l-pair">
+<div><h3>Interaction</h3><p>Underline text links on hover. Give buttons a visible edge or fill on hover. Add a 2 px mint focus ring with a 3 px offset for keyboard users. Aim for 44 px tap areas on primary controls.</p></div>
+<div><h3>Selection and overlays</h3><p>Combine the active color with an underline, checked state or pressed label. Keep the current selection in view. Escape closes a dialog and returns focus to its opener.</p></div>
+</div>
+<h3>Evidence and status</h3>
+<div class="l-signals">
+<div><b>✓ &nbsp; Passed</b><p>The name stayed in one cell.</p></div>
+<div><b>↻ &nbsp; Repairing</b><p>The agent is rerunning the test on the new revision.</p></div>
+<div><b>× &nbsp; Failed</b><p>The test expected two fields and found three.</p></div>
+<div><b>Ⅱ &nbsp; Decision</b><p>Should a shared device remember the last team?</p></div>
+<div><b>— &nbsp; Unknown</b><p>The last report is missing. Leave a gap in the chart.</p></div>
+</div>
+<h3>Incomplete views</h3><p>For an empty search, repeat the query and suggest a broader term. During a refresh, preserve the last reading and label its age. If a report fails, name the affected scope and offer a way to retry.</p>
+</section>
+<section id="diagrams"><p class="eyebrow">06 / Diagrams</p><h2>Zoom in without losing the thread.</h2>
+<p class="l-lede">The opening illustration gives a station a physical shape. As the view widens, simplify it to a node. Keep the title, action and destination consistent.</p>
+<div class="l-icons" id="l-icons"></div>
+<p>Draw interface icons on a 24-unit square with a 1.75–2 unit stroke, rounded caps and joins. Render near 18–24 px and pair unfamiliar symbols with labels. Keep decorative SVGs out of the reading order.</p>
+<div class="l-routes">
+<div><svg viewBox="0 0 160 60"><path d="M5 30H155"/><circle cx="80" cy="30" r="9"/></svg><p><strong>Station</strong><br>A labeled stop explains a job.</p></div>
+<div><svg viewBox="0 0 160 60"><path d="M5 17H155"/><path d="M47 17Q35 48 62 48H98Q125 48 113 17" stroke="var(--amber)"/><path d="M91 41l-8 7 8 7" stroke="var(--amber)"/></svg><p><strong>Detour</strong><br>Show where work rejoins.</p></div>
+<div><svg viewBox="0 0 160 60"><path d="M5 30H155"/><path d="M45 30C78 30 55 9 100 9H155M45 30C78 30 55 51 100 51H155" stroke="var(--blue)"/></svg><p><strong>Fork</strong><br>Show independent work.</p></div>
+</div>
+<p>Use a solid stroke for the current route. Explain dashed paths with a nearby label. If a line shows time, preserve missing intervals. Show exact evidence in text and link each example to its full station or guide.</p>
+<a class="l-link" href="visuals.html">Explore the visualization map →</a>
+</section>
+<section id="motion"><p class="eyebrow">07 / Motion</p><h2>Animate a cause and its effect.</h2>
+<p class="l-lede">The traveler shows sequence. A decision stops it. A repair bends the path back toward review. The duration says nothing about how long an agent takes.</p>
+<div class="l-signals">
+<div><b>150–250 ms</b><p>Reflect a hover, selection or change of emphasis. Keyboard focus appears immediately.</p></div>
+<div><b>270 ms</b><p>Bring in the next example step with a 6 px rise and a fade. Keep the controls stable.</p></div>
+<div><b>9 s loop</b><p>Trace the route on the homepage. Provide a visible pause button and keep labels still.</p></div>
+</div>
+<h3>Make every step available at rest</h3>
+<p>Respect reduced motion. Skip the travel and show its outcome. Make a station explanation available on hover, focus and tap. Let a tap hold it open, with Escape and an outside tap to dismiss. Keep a plain text route available without scripts.</p>
+<a class="l-link" href="system.html#parallel">Inspect the parallel paths →</a>
+</section>
+<section id="voice"><p class="eyebrow">08 / Writing</p><h2>Say who decides.</h2>
+<p class="l-lede">Start with a visitor’s question. Show a concrete consequence, then name the mechanism. Link to the exact setting once the visitor knows why they need it.</p>
+<div class="l-signals">
+<div><b>Opening</b><p>“A test finds a comma in the wrong place. The agent fixes the export. You decide when to merge.”</p></div>
+<div><b>Guide</b><p>“A new commit changes what the reviewer saw. Check the latest revision before merging.”</p></div>
+<div><b>Reference</b><p>Use the exact setting name, accepted values, default, effect and the source of truth. Mark any version limit.</p></div>
+</div>
+<h3>Evidence before claims</h3><p>Label sample data where it appears, including inside enlarged screenshots. Name a concept preview as a prototype. Separate measured history from a fictional walkthrough. Date measured examples and name what was counted.</p>
+<p>Use one definition across the story, guides and reference. Pull shared names from their published source. When a behavior changes, revise its explanation and example in the same change.</p>
+<a class="l-link" href="sitemap.html">Review the content map →</a>
+</section>
+</div></div>
+</main><footer id="site-foot"></footer></body></html>

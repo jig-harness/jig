@@ -386,6 +386,210 @@ dispatcher's share and the probe share of each GitHub, Linear or Jira
 budget by the service's count. A hub on an earlier release sends no
 `budgets`, and the host then reads with its whole share.
 
+## Claims and leases
+
+A hub whose `hello` answer names `claims-v1` keeps claims for its hosts: a
+host asks the hub for a launch before it writes the forge's or the
+tracker's own claim, and another host asking for the same launch hears
+"held" at once rather than after a read-back. The forge's and the
+tracker's claims stay the fence behind the hub's grant, and for a pickup
+the grant is best effort: two hosts can still each read themselves the
+holder, for instance after a hub outage. A claim is held on one target of
+a repository for one stage: a pull request's `drive` or `followup`
+(`{repository, stage, pr}`), or a tracker item's `pickup`
+(`{repository, stage: "pickup", item}`, the item's work key). Four calls
+serve it, each with the host credential only (the watch credential is
+answered 401) and each for a repository in the host's approved scope only
+(any other is answered 403 `outside-scope`):
+
+- `POST /v1/claim` grants the claim, with the host's launch metadata in
+  `claim` (a JSON object of at most 4 KiB, which may not be the hub's own
+  replay marker) and, optionally, the `attempt` it wants at the least, as
+  the forge numbers a drive's launches. A grant
+  answers the `attempt` it took (the one after the latest, or the asked
+  one when that is later) and `leaseUntil`. A target another host holds
+  is answered 409 `held`, naming the `holder` (its host id, attempt,
+  lease and state). An attempt is at most 1,000,000; a target whose
+  latest attempt reached it is answered 409 `attempt-limit`.
+- `POST /v1/check` says whether the host still holds its claim at an
+  attempt: `held: true` while its lease runs, else `unclaimed`, `ended`,
+  `lapsed` (its lease passed: renew before acting again) or `superseded`
+  (another grant took the target).
+- `POST /v1/renew` takes every lease the host holds, at most 500, as
+  `leases: [{repository, stage, pr | item, attempt}]`, and answers each:
+  `renewed` with its new `leaseUntil`, `lost`, `outside-scope`, or the
+  store's failure (`busy`, `unavailable`) to retry. The hub renews all of
+  one repository's leases together.
+- `POST /v1/end` writes the stage's end (`end`, a JSON object of at most
+  4 KiB) onto the host's claim at its attempt; a claim the host no longer
+  holds is answered 409 `not-held`.
+
+A lease lasts 5 minutes from its grant or last renewal. A claim whose host
+stopped renewing it stays that host's for a 60-second drain margin after
+its lease passes, so that host stops before another starts: the target is
+granted to another host only 6 minutes after the last renewal. Nothing on
+the hub ends a host's session; a lapse is read from the lease whenever a
+claim is read or granted.
+
+A host declares its free slots in `hello` (`slots`, at most 1,000). From
+that `hello` on, the hub grants it at most that many claims and answers
+the next 409 `slots-full`; ending a claim granted after that `hello` gives
+its slot back, and the host's next `hello` declares its slots again. A
+claim restored from a replay took no slot and gives none back, and a grant
+whose answer was lost keeps its slot, since it may have been made. A host
+that declared none is granted none.
+
+After an outage a host replays the claims it holds in `hello` (`claims`, at
+most 100, each with its attempt). The answer names each one's `outcome`.
+The hub restores a claim (`restored`) only where the forge's own claim, as
+the hub's world view holds it from a vouched author (an owner, member or
+collaborator), names the replaying host at that attempt with no end, and
+no other host was granted the target since (`held` otherwise). A drive's
+launch claim and a merge's follow-up marker name their host by a digest
+of the dispatcher database's instance, which is the incarnation its
+`hello` presents. The hub ties that incarnation to the host: a replay is
+refused (`foreign-incarnation`) under an incarnation another enrolled
+host's reports were acknowledged under, or, once the hub acknowledged any
+of this host's reports, under one it did not. A hub that acknowledged no
+report under an incarnation, as after a new database or a restored
+backup, takes the first `hello`'s incarnation as the host's own; that
+first `hello` after a database loss is the trust the replay rests on.
+
+A replay is restored only once the world view holds the pull request's
+comments: after a new database or a restore, replays are answered
+`unbacked` until the reconciliation sweep or the webhook deliveries fill
+it again. A follow-up marker reads as attempt 1, so a follow-up the hub
+granted again (attempt 2 or later) is never backed. A pickup's tracker
+claim names no host the world view can attribute, so a replayed pickup is
+answered `unbacked`, as is any claim the world view does not back.
+
+When the hub starts on a new database, or on a copy of its enrollment
+backup (whose claims may predate grants made since the copy), it enters a
+6-minute quarantine, the length of a lease and its drain margin: it grants
+no new claim until then and answers 503 `quarantine` with `until` and
+`retryMs`. Every other call keeps working, and so do `check`, `renew`,
+`end` and a replay, so a host can replay its claims in that time once the
+world view holds their pull requests' comments. A restart on the same
+database keeps the quarantine it recorded and starts no other; the first
+start after an upgrade from a release without claims records one too.
+
+## Repository owners
+
+The hub assigns the duties that should run once per repository with an
+[owner lease](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#owner-lease).
+Keep exactly one owner for each repository while deploying leases. Set
+`repositories[].owner: true` on that host and explicitly set `owner: false`
+on every other dispatcher that lists the repository, since the default is
+`true`. Enroll every potential owner on the same hub. Upgrade the
+dispatchers first and let all ticks and owner-only passes from the old
+version finish, including those on former standalone owners. Then upgrade
+the hub. Let each candidate
+complete a tick that verifies the upgraded hub advertises `owner-leases-v1`
+before setting `owner: true` there. A successful signed `hello` advertising
+the capability creates `hub-owner-leases-<hub fingerprint>` in the
+dispatcher's state directory. Keep standalone dispatchers at `owner: false`.
+The first eligible host to report `owner: true` gets the lease.
+The host renews it through `hello` and `/v1/renew`. A new or restored hub
+waits out its 6-minute quarantine before granting a lease. An existing
+owner's lease lasts 5 minutes from its last renewal, and a successor
+can take over 60 seconds after it expires.
+
+The dispatcher checks before starting an owner effect. Notices, the
+dispatch label projection, tracker board writes, steward passes and
+reflection findings require a fresh renewal with at least 60 seconds
+left. A steward pass on a hub-enrolled host has a 30-second deadline.
+The same launch guard covers the `epic-accept` stage when it is
+available. Drives, pickups and repeatable reads continue on an outage.
+Leased owner duties remain paused until the host can verify its permission
+again. An explicitly designated owner can work offline after a release.
+After 30 minutes the tick raises a need on its receipt and dashboard.
+
+### Transfer ownership to a machine file
+
+Run both release and undo on the hub host, outside the serving container.
+Use the same settings file as the serving process.
+
+1. As the hub's user, run `jig hub release-owner --to HOST-ID OWNER/REPOSITORY`.
+   Use the host ID from `jig hub status`. The designated host must already
+   have reported its owner release state in a tick and have current
+   credentials for the repository. Omit `--to` to disable the lease without
+   assigning anyone. Pass `--settings` for a custom settings file.
+2. Wait for the command to report completion. A serving hub revokes the
+   lease and drains for 60 seconds. With the hub stopped, the command
+   records the disable in its store and waits 6 minutes from the command's
+   observation of the stopped hub.
+3. If you named a host, copy the printed `owner_release_proof` setting to
+   that repository's entry in its machine file and set `owner: true`. The
+   dispatcher verifies the hub signature, repository, host, enrollment
+   credentials and local release state before starting an owner effect.
+   This works while the hub is stopped. Other lease candidates stay paused.
+
+Keep the designated host's private release state alongside its credentials
+in the dispatch state directory. Offline permission ends when the
+credentials rotate or expire or the private release state becomes
+unavailable. The signed proof has an absolute cutoff fixed by the
+credential expiry at designation. Keep the hub and dispatcher clocks in
+sync. The dispatcher stops using the proof 60 seconds before its cutoff.
+
+If the command was interrupted before printing the proof, run it again
+with `--retry` and the same `--to` value, or with just `--retry` for a plain
+release. The command drains again and can reissue a proof only for the
+same host and original cutoff. Once undo has started, complete it before
+starting a new release. To change the designated host or get a later
+cutoff, complete the undo and start a new release.
+
+The disable lives in SQLite and in `<settings file>.owner-records/disables.json`
+beside the hub settings. Keep that file in place when restoring a database.
+The hub takes the highest generation per repository from both stores.
+This keeps a release and its reversal effective across older backups.
+
+### Return ownership to the hub
+
+Keep the hub reachable from the enrolled hosts. Set `owner: false` for the
+repository on every host that lists it and remove `owner_release_proof`
+from the machine files. Let any ticks that started with the old claim
+finish, then run `jig hub release-owner --undo OWNER/REPOSITORY` as the hub's
+user.
+The command refuses while the hub user's local dispatch configuration
+still claims ownership.
+
+Every enrolled host then answers a new challenge in `hello` with its local
+claim cleared and no running tick that began with one. The designated
+host also records the revoked proof generation on disk before it answers,
+so reusing the proof later cannot resume offline ownership. A host with
+approved access to the repository cancels the request if it reports an
+owner claim.
+
+If an older hub backup omitted the designated enrollment, restore the
+original enrollment or re-enroll the original machine and user, approve
+the repository in its scope and verify its original host ID with
+`jig hub status`. Before the proof cutoff and a further 60-second drain,
+undo must wait for this host even if its enrollment is missing or revoked.
+An enrolled host still owes an acknowledgement after its credentials expire.
+For a permanently retired host, stop its dispatcher and revoke its
+enrollment. After the required acknowledgements and their 60-second
+drain, the hub writes an undo record at a higher generation. The hub can
+then grant a lease when a host claims the repository again.
+
+### Host protocol
+
+`hello` accepts `ownerClaims`, an object with `repositories` entries of
+`{repository, local, running}` and a `complete` flag for the host's whole
+inventory. It returns `ownerLeases`, an array with one entry per served
+repository containing `repository`, `owner`, `leaseUntil`, `drainMs` and
+`status`. Only a live lease names an owner and expiry. The other statuses
+are `none`, `quarantine`, `releasing` and `disabled`. A host includes its
+local release state's `releaseEpoch` in `ownerClaims`. The client echoes
+`ownerChallenges` from the signed answer in the next `ownerClaims.challenges`.
+Only hosts with approved access receive a repository name. Other hosts
+echo an opaque token with their complete inventory. An undo challenge
+for the designated host includes the released generation, and that host
+echoes it only after recording the revocation.
+`/v1/renew` can carry `ownerRepositories` beside its usual `leases` array
+and responds with the same lease entries for repositories in scope.
+Both calls give `ownerAt` in epoch milliseconds to measure time left
+relative to the signed answer.
+
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining
@@ -413,10 +617,16 @@ not stop the host's dispatcher: stop it first
 (`jig uninstall dispatch --machine --yes` on that host). A revoked host is
 no longer counted among those sharing a budget, so one left running can
 make the hosts together spend more than their share.
-`jig hub leave` removes the dispatcher's local enrollment. If the hub
+`jig hub leave` removes the dispatcher's local enrollment. Before leaving
+an owner-lease hub, explicitly set `owner: false` on every repository in
+the machine file and let any ticks with the old claims finish. Leaving
+also requires clearing these claims if the dispatcher cannot verify that
+its hub is a legacy hub. Keep `owner: false` after leaving while a hub
+still manages ownership for the repository. If the hub
 serves from a custom settings file, pass the same `--settings` path to
-its administrative commands. Dispatchers keep working directly if their hub
-cannot be reached or its identity cannot be verified.
+its administrative commands. Dispatchers keep reading and launching through
+their direct interfaces if they cannot verify the hub. [Repository owner
+duties](#repository-owners) wait for verified permission.
 
 ## Setting it up
 
@@ -855,7 +1065,8 @@ and the re-validation (targets checked, the share unchanged, drift, each
 walk's duration), reads per host from the copy or through, the change
 feed (calls held, wake-ups, wake latency, expired cursors, the polls each
 host's drive passes did not make), change-to-host latency, the host
-protocol's latency and coded failures per call, defects per kind of
+protocol's latency and coded failures per call, repository owner lease
+decisions and release and undo outcomes, defects per kind of
 boundary, each job's runs, quota spent per credential, repository and
 operation from the outbound cost ledger, each budget's remaining share,
 and each enrolled host's report age. Each sample is a log line, and
@@ -930,8 +1141,14 @@ again.
 
 ## Upgrading
 
-Upgrade the hub before its hosts: a host and its hub agree on the protocol
-by plugin version. As the hub's user, `jig upgrade` moves the plugin to the
+When first adopting [repository owner leases](#repository-owners), upgrade
+the dispatchers first and drain their old ticks and owner-only passes
+before upgrading the hub.
+Keep a single explicit owner per repository until each candidate verifies
+support for leases.
+
+For other upgrades, upgrade the hub before its hosts. The host and hub
+agree on the protocol by plugin version. As the hub's user, `jig upgrade` moves the plugin to the
 new release; the resident job notices the new installed copy within a
 minute, stops and starts again on it, building the new release's image
 first when it runs in a container. Run `jig install hub --yes` again after
@@ -939,12 +1156,15 @@ an upgrade when you want the image built before the job restarts.
 
 ## Backups
 
-The hub backs up its identity key, enrollments and their audit trail
-daily. Run `jig hub backup` as the hub's user to write a backup immediately.
+The hub backs up its identity key, enrollments, their audit trail, the
+claims it granted and the repository owner rows daily. Run
+`jig hub backup` as the hub's user to write a backup immediately.
 The command prints the path to `enrollment-backup.sqlite` in the configured
 database directory. Keep a copy off the hub in storage accessible only to
 its operator. The backup holds the private identity key and credential
-hashes. The settings file is backed up separately, encrypted.
+hashes. The settings file is backed up separately, encrypted. Preserve the
+latest owner disable file beside the settings when moving or restoring the
+hub. The enrollment backup leaves that file outside its restore.
 
 Tick receipts expire 7 days after the hub accepted them. Other copied
 report bodies expire 30 days after their last accepted revision, including
@@ -952,7 +1172,8 @@ active copies whose bodies have stayed the same. A host's previous
 incarnation's report rows expire 7 days after its replacement begins
 reporting. The hub keeps each incarnation's acknowledgement and the
 latest revisions of other active records for replay handling. A restored
-hub requests a replay of retained records.
+hub requests a replay of retained records, and grants no new claim for 6
+minutes after it starts ([Claims and leases](#claims-and-leases)).
 
 ## Rotation
 

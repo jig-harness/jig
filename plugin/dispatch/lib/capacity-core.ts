@@ -16,6 +16,9 @@
  *   reviewer's rows are the `ai-review` stage, by tier.
  * - **Coupling**: each downstream stage's launches per pickup, reviews per
  *   pickup, and how many launches ran at once, sampled every few minutes.
+ * - **Hourly concurrency**: the most launches running at once in each hour
+ *   of the window, for the dashboard's sparkline alone: it is not part of the
+ *   snapshot schema.
  * - **Findings**: a frontier model on a mechanical stage, an account held
  *   at its safety ceiling past the outage share, a stage whose input the
  *   cache hardly serves.
@@ -66,6 +69,8 @@ const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 /** How often the concurrency is sampled, in minutes. */
 const CONCURRENCY_STEP_MIN = 5;
+/** The length of an hourly concurrency bucket, in minutes. */
+export const CONCURRENCY_HOUR_MINUTES = 60;
 
 export interface CapacityWindow {
   sinceMs: number;
@@ -81,6 +86,8 @@ export interface LaunchFacts {
   endedMs: number | null;
   /** Its sessions' ids, lower case. */
   sessions: string[];
+  /** The pass wrapper's recorded token total, available for the dashboard when it has no transcript usage. */
+  passUsage?: { model: string; tokens: TokenAnatomy; complete: boolean };
 }
 
 /** One receipt's account weights. */
@@ -141,7 +148,7 @@ function days(window: CapacityWindow): number {
   return (window.untilMs - window.sinceMs) / DAY_MS;
 }
 
-function inWindow(ms: number, window: CapacityWindow): boolean {
+export function inWindow(ms: number, window: CapacityWindow): boolean {
   return ms >= window.sinceMs && ms < window.untilMs;
 }
 
@@ -453,6 +460,31 @@ function stageOf(
   };
 }
 
+function addRecordedUsage(
+  sum: StageSum,
+  launches: readonly LaunchFacts[],
+  read: ReadonlySet<LaunchFacts>,
+  readSessions: ReadonlySet<string>,
+): number {
+  let incomplete = 0;
+  for (const launch of launches) {
+    if (read.has(launch)) continue;
+    const usage = launch.passUsage;
+    // Resumed launches can share a transcript. Its attributed usage and a
+    // pass total with no per-request detail may cover the same tokens.
+    if (
+      usage === undefined ||
+      launch.sessions.some((id) => readSessions.has(id))
+    ) {
+      incomplete++;
+      continue;
+    }
+    addToModel(sum.byModel, usage.model, usage.tokens);
+    if (!usage.complete) incomplete++;
+  }
+  return incomplete;
+}
+
 /** Each dispatch stage's anatomy: a session goes to the launch that names it, else to `interactive`. */
 function dispatchStages(
   facts: CapacityFacts,
@@ -462,8 +494,10 @@ function dispatchStages(
     DISPATCH_STAGES.map((s) => [s, new StageSum()]),
   );
   const read = new Set<LaunchFacts>();
+  const readSessions = new Set<string>();
   for (const s of sessions) {
     if (s.telemetry.requests === 0) continue;
+    readSessions.add(s.session);
     if (s.launch !== undefined) read.add(s.launch);
     sums
       .get(s.launch?.action ?? "interactive")
@@ -473,11 +507,12 @@ function dispatchStages(
     const launches = facts.launches.filter(
       (l) => l.action === stage && inWindow(l.createdMs, facts.window),
     );
+    const sum = sums.get(stage) as StageSum;
     return stageOf(
       { stage },
-      sums.get(stage) as StageSum,
+      sum,
       stage === "interactive" ? null : launches.length,
-      launches.filter((l) => !read.has(l)).length,
+      addRecordedUsage(sum, launches, read, readSessions),
     );
   });
 }
@@ -513,22 +548,50 @@ export function percentile(sorted: readonly number[], p: number): number {
   return sorted[Math.min(sorted.length, Math.max(1, rank)) - 1] as number;
 }
 
+/** A change in how many launches run at a moment: one starts or ends. */
+interface Activation {
+  atMs: number;
+  delta: number;
+}
+
+/**
+ * Every moment the launches running changes, the earliest first, with the
+ * changes at one moment summed. A launch in the window runs from when it
+ * started, or from the window's start while it started before it, to when it
+ * ended, or past the window's end while no end is recorded. So the count
+ * after a moment's changes is the count at that moment: a launch that ends
+ * as another starts is neither running then, and a launch that starts then
+ * is.
+ */
+function activations(
+  launches: readonly LaunchFacts[],
+  window: CapacityWindow,
+): Activation[] {
+  const changes = new Map<number, number>();
+  for (const launch of launches) {
+    changes.set(launch.createdMs, (changes.get(launch.createdMs) ?? 0) + 1);
+    const end = endOf(launch, window);
+    changes.set(end, (changes.get(end) ?? 0) - 1);
+  }
+  return [...changes]
+    .map(([atMs, delta]) => ({ atMs, delta }))
+    .sort((a, b) => a.atMs - b.atMs);
+}
+
 /** How many launches ran at once, sampled every `CONCURRENCY_STEP_MIN` minutes over the window. */
 export function concurrency(
   launches: readonly LaunchFacts[],
   window: CapacityWindow,
 ): ConcurrencyPercentiles {
   const step = CONCURRENCY_STEP_MIN * 60_000;
-  const starts = launches.map((l) => l.createdMs).sort((a, b) => a - b);
-  const ends = launches.map((l) => endOf(l, window)).sort((a, b) => a - b);
+  const changes = activations(launches, window);
   const samples: number[] = [];
-  let started = 0;
-  let ended = 0;
+  let running = 0;
+  let at = 0;
   for (let t = window.sinceMs; t < window.untilMs; t += step) {
-    while (started < starts.length && (starts[started] as number) <= t)
-      started++;
-    while (ended < ends.length && (ends[ended] as number) <= t) ended++;
-    samples.push(Math.max(0, started - ended));
+    while (at < changes.length && (changes[at] as Activation).atMs <= t)
+      running += (changes[at++] as Activation).delta;
+    samples.push(Math.max(0, running));
   }
   samples.sort((a, b) => a - b);
   return {
@@ -541,6 +604,44 @@ export function concurrency(
     samples: samples.length,
     stepMinutes: CONCURRENCY_STEP_MIN,
   };
+}
+
+/** An hour of the report window: when it starts, and its peak concurrency. */
+export interface ConcurrencyHour {
+  atMs: number;
+  launches: number;
+}
+
+/**
+ * The launches running at once in each hour of the window: the hour's peak,
+ * not its mean, so a burst inside an hour is not averaged away. The first
+ * bucket starts where the window does, so the series is at most one bucket an
+ * hour and a week is at most 168.
+ */
+export function concurrencyHours(
+  launches: readonly LaunchFacts[],
+  window: CapacityWindow,
+): ConcurrencyHour[] {
+  const step = CONCURRENCY_HOUR_MINUTES * 60_000;
+  const changes = activations(launches, window);
+  const hours: ConcurrencyHour[] = [];
+  let running = 0;
+  let at = 0;
+  for (let from = window.sinceMs; from < window.untilMs; from += step) {
+    const to = Math.min(from + step, window.untilMs);
+    // Every change at or before the hour's start has happened, so the hour
+    // begins with the launches running then; only a change inside it can
+    // raise its peak.
+    while (at < changes.length && (changes[at] as Activation).atMs <= from)
+      running += (changes[at++] as Activation).delta;
+    let peak = running;
+    while (at < changes.length && (changes[at] as Activation).atMs < to) {
+      running += (changes[at++] as Activation).delta;
+      peak = Math.max(peak, running);
+    }
+    hours.push({ atMs: from, launches: Math.max(0, peak) });
+  }
+  return hours;
 }
 
 function couplingOf(facts: CapacityFacts): Coupling {

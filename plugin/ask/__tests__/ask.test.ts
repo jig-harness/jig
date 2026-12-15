@@ -28,7 +28,7 @@ import {
   launchClaim,
   LAUNCH_CLAIM,
 } from "../../shared/records/launch-claims.ts";
-import type { LaunchDraft } from "../../shared/records/shared.ts";
+import type { PullLaunchDraft } from "../../shared/records/shared.ts";
 import { localWriter } from "../../shared/records/writer.ts";
 import { ledgerBody } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import { stoppedLedger } from "../../dispatch/__tests__/fixtures.ts";
@@ -130,7 +130,7 @@ const running = (pr: number) =>
     },
   });
 
-function draft(pr: number): LaunchDraft {
+function draft(pr: number): PullLaunchDraft {
   return {
     stage: "drive",
     pr,
@@ -409,7 +409,7 @@ describe("jig ask", () => {
     },
     { action: "takeover" },
   ] satisfies Array<
-    Pick<LaunchDraft, "action"> & Pick<LaunchRecord, "redrive">
+    Pick<PullLaunchDraft, "action"> & Pick<LaunchRecord, "redrive">
   >)(
     "hands a drive that reached its round limit to a person",
     async (extra) => {

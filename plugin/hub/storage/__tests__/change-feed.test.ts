@@ -639,9 +639,8 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
   expect(watchRefused.body.error?.code).toBe("too-many-held-calls");
   const refused = await call("changes", { ...subscription, holdMs: 0 });
   expect(refused.body.error?.code).toBe("too-many-held-calls");
-  // The refusal names when the held calls' slots end — each is the call's
-  // deadline, at most the sixty-second ceiling of a changes call — so the
-  // caller rests at least that long instead of guessing.
+  // The refusal names when a held call frees its slot, within the
+  // 60-second ceiling for changes calls.
   for (const answer of [watchRefused, refused]) {
     expect(answer.body.error?.retryMs).toBeGreaterThan(0);
     expect(answer.body.error?.retryMs).toBeLessThanOrEqual(60_000);
@@ -663,7 +662,6 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
   const own = await call("changes", { ...subscription, holdMs: 0 });
   expect(own.status).toBe(200);
   await within(Promise.all(watched), 10_000);
-
   const hello = {
     version: "0.1.0",
     releaseAt: START,
@@ -697,6 +695,8 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
       "report-v1",
       "report-drive-polls-v1",
       "report-line-parts-v1",
+      "claims-v1",
+      "owner-leases-v1",
       "budget-counts-v1",
       "read-v1",
       "changes-v1",

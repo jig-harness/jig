@@ -43,7 +43,7 @@ const RELATED = "identifier state { type }";
  * flag, and `extra` (the estimate, where size is kept in it).
  */
 export const poolFields = (extra: string) => `
-  identifier title url priority ${extra.trim()} createdAt updatedAt
+  identifier title url priority ${extra.trim()} createdAt updatedAt completedAt canceledAt
   state { id name type }
   assignee { id name }
   labels(first: 100) { pageInfo { hasNextPage } nodes { name } }

@@ -3,7 +3,7 @@ import { StandingSource, useCurrentLine } from "./pr.tsx";
 /**
  * The page's views, one per question: Merge, Needs you, Running, Queue and
  * History, each one column of full-width cards and each tab with its count,
- * then Help. The page opens on Merge while merge now holds a pull request,
+ * beside Capacity and Help. The page opens on Merge while merge now holds a pull request,
  * else on Needs you, and while merge now holds one every other view flashes
  * it. Keys and the palette reach every card (`keys.ts`, `palette.tsx`).
  */
@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { RowsAnswer } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { receiptUrl } from "./api.ts";
 import { PanelBoundary } from "./boundary.tsx";
+import { CapacityView } from "./capacity.tsx";
 import { ReadyBadge } from "./badge.ts";
 import { tabCounts } from "./cards.ts";
 import { ClipParts, CopyButton, KeyToast } from "./copy.tsx";
@@ -48,8 +49,10 @@ import {
 } from "./page-view.ts";
 import { QueuePanel } from "./queue.tsx";
 import {
+  type CapacityRead,
   type Read,
   type StateRead,
+  useCapacityRead,
   useRowsRead,
   useStateRead,
 } from "./reads.ts";
@@ -366,6 +369,23 @@ function Page({
     setView: setTabNow,
     view: tab,
   });
+  // The consumption panel reads the capacity report when Capacity opens; its
+  // subscription here is the same query, and it is what carries a refused
+  // token to this page-wide boundary. It stays idle on every other tab.
+  const capacity = useCapacityRead(token, tab === "capacity");
+  if (capacity.failure?.kind === "refused")
+    return (
+      <Refused
+        scheme={schemeOf(theme)}
+        Fold={Fold}
+        copyCommand={<CopyButton text={COMMAND} idle="Copy command" />}
+      >
+        <div className="main">
+          <KeptTokenRecovery />
+        </div>
+        <ClipParts />
+      </Refused>
+    );
   return (
     <div
       className="dd"
@@ -412,6 +432,7 @@ function Page({
               filterActive={filterIsActive(steer.cardFilter, facetsFor(tab))}
               filterKey={JSON.stringify(steer.cardFilter)}
               grouping={grouping}
+              capacity={capacity}
             />
           </main>
           <footer className="foot">
@@ -501,7 +522,7 @@ function ViewTop({
   );
 }
 
-/** The view the tab names: Help, History, or one of the card views. */
+/** The view the tab names. */
 function ViewBody({
   tab,
   view,
@@ -512,6 +533,7 @@ function ViewBody({
   filterActive,
   filterKey,
   grouping,
+  capacity,
 }: {
   tab: ViewId;
   view: PageView;
@@ -522,6 +544,7 @@ function ViewBody({
   filterActive: boolean;
   filterKey: string;
   grouping: QueueGrouping;
+  capacity: CapacityRead;
 }) {
   const { line, clock } = view;
   const today = hostDay(clock.nowMs, clock.timeZone);
@@ -531,6 +554,8 @@ function ViewBody({
   );
   const forges = useMemo(() => forgesOf(line), [line]);
   if (tab === "help") return <HelpView Fold={Fold} />;
+  if (tab === "capacity")
+    return <CapacityView line={line} clock={clock} capacity={capacity} />;
   // The needs view mounts without an answer: the token settings it holds must stay reachable when the first state read fails.
   if (view.answer === null && tab !== "needs") return null;
   if (tab !== "history")

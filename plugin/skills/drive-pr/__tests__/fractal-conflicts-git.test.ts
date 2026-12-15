@@ -1,3 +1,4 @@
+import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { expect, test } from "bun:test";
 import {
   chmodSync,
@@ -110,7 +111,7 @@ test.skipIf(
     mkdirSync(home);
     mkdirSync(bin);
     mkdirSync(repo);
-    const realGit = Bun.which("git") as string;
+    const realGit = unshimmedGit() as string;
     // Reports an older git and runs the real one for everything else.
     writeFileSync(
       join(bin, "git"),

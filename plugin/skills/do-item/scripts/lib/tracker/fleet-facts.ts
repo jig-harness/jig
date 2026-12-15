@@ -18,6 +18,12 @@ export interface IssueFact {
   labels: string[];
   createdAt: string;
   completedAt: string | null;
+  /**
+   * Immutable timestamp of the issue's latest transition into its current
+   * terminal state (`completed`, `canceled`, or `duplicate`), `null` or
+   * absent while open or when the adapter cannot provide one.
+   */
+  terminalAt?: string | null;
   stateType: string;
   description: string;
   /** The tracker's own issue type, as `Issue.nativeType`; `null` or absent = none. */

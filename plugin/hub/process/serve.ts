@@ -25,6 +25,8 @@ import { feedRoute } from "../core/feed-routes.ts";
 import { loadIdentity } from "../core/host-enrollment.ts";
 import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import { observedHostRoutes } from "../core/host-observed.ts";
+import { beginQuarantine } from "../core/claims.ts";
+import { restoreOwnerDisables } from "../core/owner-disables.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { hostWorldReader } from "../core/world-host-read.ts";
 import { worldReader } from "./world-reader.ts";
@@ -69,6 +71,8 @@ import { openHubSqlite } from "./sqlite.ts";
 import { retryBusyStorage } from "./storage-retry.ts";
 import { outboundPort } from "./outbound.ts";
 import { secretsProvider } from "./webhook-secrets.ts";
+import { disableRecordFile, ownerDisablePath } from "./owner-disable-file.ts";
+import { serveOwnerPresence } from "./owner-presence.ts";
 
 /** What a running hub bound, in the database directory. */
 const SERVE_RECORD = "serve.json";
@@ -281,6 +285,47 @@ function buildFeedRoutes(
   ]);
 }
 
+/**
+ * The quarantine, then the hub's identity. The quarantine is read before
+ * the identity is made and before any host is served: a database with no
+ * quarantine row is new, or restored from the enrollment backup.
+ */
+async function startIdentity(
+  ports: Pick<HubPorts, "storage" | "observability" | "disableRecords">,
+  context: UnitContext,
+) {
+  const quarantined = await beginQuarantine(ports, context, systemClock.now());
+  if (!quarantined.ok) return quarantined;
+  const restored = await restoreOwnerDisables(ports, context);
+  return restored.ok ? loadIdentity(ports.storage, context) : restored;
+}
+
+async function prepareHostServing(
+  ports: Pick<
+    HubPorts,
+    "storage" | "clock" | "observability" | "disableRecords"
+  >,
+  settings: HubSettings,
+) {
+  const identity = await runUnit(
+    ports,
+    { name: "hub:identity", timeoutMs: 2_000 },
+    (context) => startIdentity(ports, context),
+  );
+  if (!identity.ok)
+    return failed(
+      "unavailable",
+      identity.failure.reason,
+      identity.failure.cause,
+    );
+  const synced = await syncStartupGrants(ports, settings);
+  if (!synced.ok) return synced;
+  const presence = serveOwnerPresence(settings.database);
+  return presence.ok
+    ? ok({ identity: identity.value, stopPresence: presence.value })
+    : presence;
+}
+
 /** Starts the hub; it runs until `options.stop` aborts. */
 export async function startHub(
   options: HubOptions,
@@ -301,6 +346,7 @@ export async function startHub(
   if (!opened.ok) return opened;
   const sqlite = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
+  const disablePath = ownerDisablePath(settings.path);
   const linearQueues = settings.webhookSources.linear?.queues ?? [];
   const outboundSetup = outboundSettings(settings, options.identity.uid);
   const hubVersionText = version.ok ? version.value.version : "unknown";
@@ -354,6 +400,7 @@ export async function startHub(
     {
       ...outboundSetup,
       linearQueues,
+      disablePath,
     },
     undefined,
     receiveTelemetry(observability),
@@ -366,24 +413,22 @@ export async function startHub(
   workerRef = worker;
   const runner = observer.observeRunner(worker);
   const storage = signalingStorage(createStorage(sqlite.db, sqlite), changes);
-  const hostBase = { storage, clock: systemClock, observability, changes };
+  const hostBase = {
+    storage,
+    clock: systemClock,
+    observability,
+    changes,
+    disableRecords: disableRecordFile(disablePath),
+  };
   // Give webhook admissions and scheduled writes time to take the lock.
   // Host calls use the same connection directly and can still fail fast.
   const base = { ...hostBase, storage: retryBusyStorage(storage, systemClock) };
-  const identity = await runUnit(
-    base,
-    { name: "hub:identity", timeoutMs: 2_000 },
-    (context) => loadIdentity(base.storage, context),
-  );
-  if (!identity.ok) {
+  const prepared = await prepareHostServing(base, settings);
+  if (!prepared.ok) {
     sqlite.close();
-    return failed("unavailable", identity.failure.reason);
+    return prepared;
   }
-  const grantsSynced = await syncStartupGrants(base, settings);
-  if (!grantsSynced.ok) {
-    sqlite.close();
-    return grantsSynced;
-  }
+  const { identity, stopPresence } = prepared.value;
   const restoreReporter = installDropReporter(observability);
   const scheduling = processScheduling({
     ports: base,
@@ -409,10 +454,11 @@ export async function startHub(
       settings,
       base,
       markBound,
-      options.routes ? undefined : identity.value,
+      options.routes ? undefined : identity,
     ),
   };
   const shutdown = async () => {
+    stopPresence();
     observer.stop();
     scheduling.stop();
     await runner.stop();
@@ -436,7 +482,7 @@ export async function startHub(
       hostBase,
       hostRoutes({
         ports: hostBase,
-        identity: identity.value,
+        identity,
         releaseAt: version.ok ? version.value.releaseAt : 0,
         readWorld: hostWorldReader(
           { ...ports, ...hostBase },
@@ -448,7 +494,7 @@ export async function startHub(
           linearQueues,
         ),
         linearQueues: linearQueues.length > 0,
-        changes: hostChanges({ ports: hostBase, identity: identity.value }),
+        changes: hostChanges({ ports: hostBase, identity }),
         health: observer.hostHealth,
       }),
     ),

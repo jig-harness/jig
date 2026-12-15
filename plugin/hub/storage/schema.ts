@@ -141,6 +141,7 @@ export const hubEnrollments = sqliteTable(
     expiresAt: integer("expires_at").notNull(),
     enrolledAt: integer("enrolled_at").notNull(),
     revokedAt: integer("revoked_at"),
+    ownerEpoch: text("owner_epoch"),
   },
   (t) => [
     primaryKey({ columns: [t.partition, t.host] }),
@@ -571,5 +572,157 @@ export const changeHolds = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.partition, table.holder] }),
     index("change_holds_until").on(table.partition, table.untilAt),
+  ],
+);
+
+/**
+ * The claim on one target of a repository for one stage (`drive` or
+ * `followup` on a pull request, `pickup` on a tracker item's work key), in
+ * the repository's partition: its latest attempt, the enrolled host it was
+ * granted to and the launch metadata that host sent, when it was granted,
+ * the lease the host renews, and the end the host wrote onto it. A claim
+ * with no end holds its target until `lease_until` plus the drain margin
+ * passes; another grant then takes the next attempt over the same row.
+ */
+export const claims = sqliteTable(
+  "hub_claims",
+  {
+    partition: text("partition").notNull(),
+    stage: text("stage").notNull(),
+    target: text("target").notNull(),
+    attempt: integer("attempt").notNull(),
+    host: text("host").notNull(),
+    claim: text("claim").notNull(),
+    grantedAt: integer("granted_at").notNull(),
+    leaseUntil: integer("lease_until").notNull(),
+    endedAt: integer("ended_at"),
+    end: text("end"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.stage, table.target] }),
+  ],
+);
+
+/**
+ * The free claim slots a host declared in its latest `hello`, in that
+ * host's partition: how many it declared, how many grants since took one,
+ * and when it declared them. A grant takes a slot first and gives it back
+ * when it was not granted; an end gives back the slot of a claim granted
+ * since that `hello`.
+ */
+export const claimSlots = sqliteTable(
+  "hub_claim_slots",
+  {
+    partition: text("partition").notNull(),
+    declared: integer("declared").notNull(),
+    taken: integer("taken").notNull(),
+    declaredAt: integer("declared_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.partition] })],
+);
+
+/**
+ * The hub's claim quarantine, in the directory: why it began (a new
+ * database, or one restored from the enrollment backup, whose claims may
+ * predate grants made since and which does not copy this table), when, and
+ * until when the hub grants no new claim. Written once, by the first start
+ * that finds no row.
+ */
+export const quarantine = sqliteTable(
+  "quarantine",
+  {
+    partition: text("partition").notNull(),
+    reason: text("reason").notNull(),
+    startedAt: integer("started_at").notNull(),
+    quarantineUntil: integer("quarantine_until").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.partition] })],
+);
+
+/** The current or last repository owner. A lapsed row keeps its drain fence. */
+export const ownerLeases = sqliteTable(
+  "owner_leases",
+  {
+    partition: text("partition").primaryKey(),
+    host: text("host").notNull(),
+    leaseUntil: integer("lease_until").notNull(),
+  },
+  (table) => [
+    index("owner_leases_read").on(
+      table.partition,
+      table.host,
+      table.leaseUntil,
+    ),
+  ],
+);
+
+/** The repository's latest disable or undo, mirrored from outside the backup. */
+export const ownerDisables = sqliteTable(
+  "owner_disables",
+  {
+    partition: text("partition").primaryKey(),
+    generation: integer("generation").notNull(),
+    disabledUntil: integer("disabled_until"),
+    designatedHost: text("designated_host"),
+    proofExpiresAt: integer("proof_expires_at"),
+  },
+  (table) => [
+    index("owner_disables_read").on(
+      table.partition,
+      table.generation,
+      table.disabledUntil,
+      table.designatedHost,
+      table.proofExpiresAt,
+    ),
+  ],
+);
+
+/** Undo requests sit beside enrollments so completion checks their current membership atomically. */
+export const ownerUndos = sqliteTable(
+  "owner_undos",
+  {
+    partition: text("partition").notNull(),
+    repository: text("repository").notNull(),
+    token: text("token").notNull(),
+    generation: integer("generation").notNull(),
+    requestedAt: integer("requested_at").notNull(),
+    designatedHost: text("designated_host"),
+    proofExpiresAt: integer("proof_expires_at"),
+    state: text("state", {
+      enum: ["pending", "cancelled", "sealed"],
+    }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.repository] }),
+    index("owner_undos_pending").on(
+      table.partition,
+      table.state,
+      table.repository,
+      table.token,
+      table.generation,
+      table.requestedAt,
+      table.designatedHost,
+      table.proofExpiresAt,
+    ),
+  ],
+);
+
+/** The first clean hello from each enrolled host during the current undo. */
+export const ownerUndoAcks = sqliteTable(
+  "owner_undo_acks",
+  {
+    partition: text("partition").notNull(),
+    repository: text("repository").notNull(),
+    host: text("host").notNull(),
+    acknowledgedAt: integer("acknowledged_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.repository, table.host] }),
+    index("owner_undo_acks_read").on(
+      table.partition,
+      table.repository,
+      table.host,
+      table.acknowledgedAt,
+    ),
   ],
 );

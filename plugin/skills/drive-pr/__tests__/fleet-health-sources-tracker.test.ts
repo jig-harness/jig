@@ -45,7 +45,7 @@ describe("fetchAcceptedEpics", () => {
     body: `Verdict.\n<!-- epic-acceptance-verdict: ${verdict} -->${tail}`,
     createdAt: at,
     issue: { identifier: epic },
-    user: { id: "u1", guest: false },
+    user: { id: "u1", guest: false, teams: { nodes: [{ key: "ENG" }] } },
   });
   const run = (nodes: unknown[]) =>
     fetchAcceptedEpics(
@@ -172,8 +172,12 @@ describe("tracker reads fail closed", () => {
         comments: {
           pageInfo: { hasNextPage: false, endCursor: null },
           nodes: [
-            node({ id: "u1", guest: false }),
-            node({ id: "u2", guest: true }),
+            node({
+              id: "u1",
+              guest: false,
+              teams: { nodes: [{ key: "ENG" }] },
+            }),
+            node({ id: "u2", guest: true, teams: { nodes: [{ key: "ENG" }] } }),
             node(null),
             { body: "b", createdAt: "2026-09-01T00:00:00Z" },
           ],

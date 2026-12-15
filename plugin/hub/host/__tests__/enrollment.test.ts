@@ -16,6 +16,7 @@ import {
   sealCredentials,
 } from "../../core/host-crypto.ts";
 import { NONCE_HEADER } from "../../core/host-wire.ts";
+import { writeHubCredentials } from "../credentials.ts";
 
 const enrollment = new URL("../enrollment.ts", import.meta.url).href;
 const issued = {
@@ -24,6 +25,109 @@ const issued = {
   watchCredential: "c".repeat(43),
   expiresAt: Date.now() + 86_400_000,
 };
+
+test("leave requires a capable hub's owner claims to be cleared, including the default owner", async () => {
+  const identity = await openIdentity(await generateIdentity());
+  let capable = false;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      expect(new URL(request.url).pathname).toBe("/v1/renew");
+      expect(await request.json()).toEqual({
+        leases: [],
+        ownerRepositories: [],
+      });
+      const signed = await identity.signAnswer(
+        request.headers.get(NONCE_HEADER) ?? "",
+        {
+          status: 200,
+          headers: {},
+          body: JSON.stringify({
+            leases: [],
+            ...(capable ? { ownerLeases: [], ownerAt: Date.now() } : {}),
+          }),
+        },
+      );
+      return new Response(signed.body, {
+        status: signed.status,
+        headers: signed.headers,
+      });
+    },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-leave-"));
+  const machine = join(dir, "dispatch.yaml");
+  const credentials = join(
+    dir,
+    ".local",
+    "state",
+    "jig",
+    "dispatch",
+    "hub",
+    "credentials.json",
+  );
+  const url = server.url.origin;
+  const fingerprint = identity.fingerprint;
+  const before = `repositories:\n  - path: ${dir}\n`;
+  const hub = `hub: ${JSON.stringify({ url, fingerprint })}\n`;
+  const leave = () =>
+    Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        "-e",
+        `import {leaveHub} from ${JSON.stringify(enrollment)}; process.exit(await leaveHub());`,
+      ],
+      {
+        env: { ...process.env, HOME: dir, JIG_HOME: dir },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 10_000,
+      },
+    );
+  const enroll = () => {
+    writeFileSync(machine, before + hub);
+    expect(
+      writeHubCredentials({ ...issued, url, fingerprint }, credentials).ok,
+    ).toBe(true);
+  };
+  try {
+    enroll();
+    await expectSpawnExited(leave(), 0);
+    expect(readFileSync(machine, "utf8")).toBe(before);
+    enroll();
+    capable = true;
+    const first = leave();
+    await expectSpawnExited(first, 1);
+    expect(await new Response(first.stderr).text()).toContain("owner: false");
+    const saved = readFileSync(credentials);
+    expect(readFileSync(machine, "utf8")).toBe(before + hub);
+    expect(
+      statSync(
+        join(
+          dir,
+          ".local",
+          "state",
+          "jig",
+          "dispatch",
+          `hub-owner-leases-${fingerprint}`,
+        ),
+      ).isFile(),
+    ).toBe(true);
+    await server.stop(true);
+    writeFileSync(machine, `${before}    owner: true\n`);
+    await expectSpawnExited(leave(), 1);
+    expect(readFileSync(credentials)).toEqual(saved);
+    const cleared = `${before}    owner: false\n`;
+    writeFileSync(machine, cleared + hub);
+    await expectSpawnExited(leave(), 0);
+    expect(readFileSync(machine, "utf8")).toBe(cleared);
+    expect(() => statSync(credentials)).toThrow();
+  } finally {
+    await server.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("a host redeems a signed grant and keeps its credentials in a private file", async () => {
   const identity = await openIdentity(await generateIdentity());

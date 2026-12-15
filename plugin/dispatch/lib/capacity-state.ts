@@ -8,26 +8,36 @@
  * without a readable start time or whose account weights are not a list of
  * weights with a name and a reason.
  */
-import { join } from "node:path";
+import type { Database } from "bun:sqlite";
+import { realpathSync, statSync } from "node:fs";
+import { modelLabel } from "../../shared/agent-harness/token-anatomy.ts";
 import type { AccountTelemetry } from "../../shared/capacity/snapshot.ts";
 import { isMapping } from "../../shared/config-layers.ts";
-import { attempt, ok } from "../../shared/outcome.ts";
+import { attempt, failed, ok } from "../../shared/outcome.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { receiptOrWhy, receiptPathsSince } from "../receipts.ts";
-import type {
-  CapacityWindow,
-  LaunchFacts,
-  TickWeights,
+import {
+  type CapacityWindow,
+  inWindow,
+  type LaunchFacts,
+  type TickWeights,
 } from "./capacity-core.ts";
 import type { UnreadLog } from "./capacity-unread.ts";
 import type { MachineAccount } from "./machine-config.ts";
-import { readOnlyStateDb } from "./state.ts";
+import { failureDiagnostic } from "./runtime/process-diagnostic.ts";
+import { readOnlyStateDb, statePath } from "./state.ts";
 
 const DAY_MS = 86_400_000;
 /** How far before the window a launch with no recorded end may have started and still count as running into it. */
 const LOOKBACK_MS = 2 * DAY_MS;
 
 const ACTIONS = new Set(["pickup", "rearm", "followup", "steward", "takeover"]);
+
+/** Recorded prices for dispatch launches that started within the report window. */
+export interface DispatchCost {
+  costMicros: number | null;
+  pricedRuns: number;
+}
 
 function storedMs(value: unknown): number | null {
   const ms = typeof value === "string" ? parseMs(value) : Number.NaN;
@@ -47,6 +57,15 @@ interface LaunchRow {
   exit: string | null;
   result_at: string | null;
   sessions: string | null;
+  pass_stage?: unknown;
+  billing?: unknown;
+  cost_micros?: unknown;
+  model?: unknown;
+  usage?: unknown;
+  input_tokens?: unknown;
+  cache_write_tokens?: unknown;
+  cache_read_tokens?: unknown;
+  output_tokens?: unknown;
 }
 
 /** A sessions column's ids, lower case; `null` when the column is not a list of entries that each name a session. */
@@ -122,12 +141,137 @@ function launchOf(
  * before, and any earlier one with an end recorded in it. A column that is
  * not JSON gives no time, never a failed query.
  */
-const LAUNCHES = `SELECT id, record, exit, result_at, sessions FROM launches
-  WHERE created_at < ?2 AND (
-    created_at >= ?1 OR result_at >= ?3
-    OR CASE WHEN json_valid(record) THEN json_extract(record, '$.endedAt') END >= ?3
-    OR CASE WHEN json_valid(exit) THEN json_extract(exit, '$.at') END >= ?3
+const LAUNCH_WINDOW = `WHERE launches.created_at < ?2 AND (
+    launches.created_at >= ?1 OR launches.result_at >= ?3
+    OR CASE WHEN json_valid(launches.record) THEN json_extract(launches.record, '$.endedAt') END >= ?3
+    OR CASE WHEN json_valid(launches.exit) THEN json_extract(launches.exit, '$.at') END >= ?3
   )`;
+const LAUNCH_FIELDS =
+  "launches.id, launches.record, launches.exit, launches.result_at, launches.sessions";
+const LAUNCHES = `SELECT ${LAUNCH_FIELDS} FROM launches ${LAUNCH_WINDOW}`;
+/**
+ * Whether a launch created before the read's look-back is left out of it: one
+ * that records no end the window's read would have found may have been
+ * running into the window, and the look-back deliberately counts none of it.
+ */
+const OPEN_BEFORE_LOOKBACK = `SELECT 1 FROM launches WHERE launches.created_at < ?2 AND NOT (
+    launches.created_at >= ?1 OR launches.result_at >= ?3
+    OR CASE WHEN json_valid(launches.record) THEN json_extract(launches.record, '$.endedAt') END >= ?3
+    OR CASE WHEN json_valid(launches.exit) THEN json_extract(launches.exit, '$.at') END >= ?3
+  ) LIMIT 1`;
+const LAUNCHES_WITH_USAGE = `SELECT ${LAUNCH_FIELDS}, pass_usage.stage AS pass_stage,
+    pass_usage.billing, pass_usage.cost_micros, pass_usage.model, pass_usage.usage,
+    pass_usage.input_tokens, pass_usage.cache_write_tokens, pass_usage.cache_read_tokens, pass_usage.output_tokens
+  FROM launches LEFT JOIN pass_usage ON pass_usage.launch = launches.id
+  ${LAUNCH_WINDOW}`;
+
+/** Pass usage shares the dispatch launch query and its read-only connection. */
+function readLaunchRows(
+  db: Database,
+  window: CapacityWindow,
+  path: string,
+  unread: UnreadLog,
+  includePassUsage: boolean,
+): { rows: LaunchRow[]; dispatchCost?: DispatchCost } {
+  // Times are stored in one ISO form, so a text comparison selects by time.
+  const bounds = [
+    isoFromMs(window.sinceMs - LOOKBACK_MS),
+    isoFromMs(window.untilMs),
+    isoFromMs(window.sinceMs),
+  ] as const;
+  if (includePassUsage) {
+    const usage = attempt("unreadable", "the pass usage did not read", () => {
+      const table = db
+        .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get("pass_usage");
+      return table === null
+        ? null
+        : db
+            .query<LaunchRow, [string, string, string]>(LAUNCHES_WITH_USAGE)
+            .all(...bounds);
+    });
+    if (!usage.ok)
+      unread.add("dispatchCost", path, failureDiagnostic(usage.failure));
+    else if (usage.value !== null)
+      return {
+        rows: usage.value,
+        dispatchCost: { costMicros: null, pricedRuns: 0 },
+      };
+  }
+  return {
+    rows: db
+      .query<LaunchRow, [string, string, string]>(LAUNCHES)
+      .all(...bounds),
+  };
+}
+
+function storedTokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+/** A pass's observed total. The writer can hold combined input or output when it lacks a breakdown. */
+function recordedUsage(
+  row: LaunchRow,
+  action: LaunchFacts["action"],
+): LaunchFacts["passUsage"] {
+  if (
+    row.pass_stage !== action ||
+    (row.usage !== "complete" && row.usage !== "partial")
+  )
+    return undefined;
+  const counts = [
+    row.input_tokens,
+    row.cache_write_tokens,
+    row.cache_read_tokens,
+    row.output_tokens,
+  ].map(storedTokenCount);
+  if (counts.every((count) => count === undefined)) return undefined;
+  const [uncached = 0, cacheWrite = 0, cacheRead = 0, output = 0] = counts;
+  return {
+    model: modelLabel(row.model),
+    tokens: { uncached, cacheWrite, cacheRead, output, reasoning: 0 },
+    complete:
+      row.usage === "complete" && counts.every((count) => count !== undefined),
+  };
+}
+
+/** Count a recorded price even when its token breakdown is partial. */
+function addDispatchPrice(
+  sum: DispatchCost,
+  row: LaunchRow,
+  action: LaunchFacts["action"],
+  path: string,
+  unread: UnreadLog,
+): void {
+  const price = row.cost_micros;
+  if (row.pass_stage !== action || price == null) return;
+  if (
+    typeof price !== "number" ||
+    !Number.isSafeInteger(price) ||
+    price < 0 ||
+    (row.billing !== "pay-per-token" && row.billing !== "flat-rate")
+  ) {
+    unread.add(
+      "dispatchCost",
+      path,
+      `launch ${row.id}: its pass cost did not read`,
+    );
+    return;
+  }
+  const total = (sum.costMicros ?? 0) + price;
+  if (!Number.isSafeInteger(total)) {
+    unread.add(
+      "dispatchCost",
+      path,
+      `launch ${row.id}: its pass cost exceeds the report's numeric range`,
+    );
+    return;
+  }
+  sum.costMicros = total;
+  sum.pricedRuns++;
+}
 
 interface StartupRow {
   problem: string | null;
@@ -156,6 +300,26 @@ function startupOf(row: StartupRow): AccountTelemetry["startup"] | null {
   };
 }
 
+/** Whether the database needs its active WAL or can be read in place with no sidecars. */
+function stateFiles(path: string) {
+  return attempt("unreadable", "the state files did not read", () => {
+    const main = statSync(path, { throwIfNoEntry: false, bigint: true });
+    if (main === undefined) return { mode: "immutable", stamp: null } as const;
+    const actual = realpathSync(path);
+    const wal = statSync(`${actual}-wal`, { throwIfNoEntry: false });
+    if (wal !== undefined && wal.size > 0) {
+      const shm = statSync(`${actual}-shm`, { throwIfNoEntry: false });
+      return { mode: shm === undefined ? "incomplete" : "live" } as const;
+    }
+    if (statSync(`${actual}-journal`, { throwIfNoEntry: false }) !== undefined)
+      return { mode: "incomplete" } as const;
+    return {
+      mode: "immutable",
+      stamp: `${main.dev}:${main.ino}:${main.size}:${main.mtimeNs}:${main.ctimeNs}`,
+    } as const;
+  });
+}
+
 /** The launches and startup rows the state database holds; none when there is no database yet. */
 export function readState(
   root: string,
@@ -163,30 +327,84 @@ export function readState(
   accounts: readonly MachineAccount[],
   names: ReadonlyMap<string, string>,
   unread: UnreadLog,
+  consumptionOnly = false,
 ) {
-  const opened = readOnlyStateDb(root);
+  const where = statePath(root);
+  const before = consumptionOnly
+    ? stateFiles(where)
+    : ok({ mode: "live" } as const);
+  if (!before.ok) return before;
+  if (before.value.mode === "incomplete")
+    return failed(
+      "unreadable",
+      "the state database's journal is still being recovered",
+    );
+  const result = readStateRows(
+    root,
+    window,
+    accounts,
+    names,
+    unread,
+    before.value.mode,
+    consumptionOnly,
+  );
+  if (!result.ok || before.value.mode === "live") return result;
+
+  // An immutable reader ignores WAL. Refuse a read that raced a new writer
+  // or a checkpoint instead of returning contents that may be stale or torn.
+  const after = stateFiles(where);
+  if (!after.ok) return after;
+  if (
+    after.value.mode !== "immutable" ||
+    after.value.stamp !== before.value.stamp
+  )
+    return failed("unreadable", "the state database changed during the read");
+  return result;
+}
+
+function readStateRows(
+  root: string,
+  window: CapacityWindow,
+  accounts: readonly MachineAccount[],
+  names: ReadonlyMap<string, string>,
+  unread: UnreadLog,
+  mode: "live" | "immutable",
+  includePassUsage: boolean,
+) {
+  const opened = readOnlyStateDb(root, mode);
   if (!opened.ok) return opened;
   const startup = new Map<string, AccountTelemetry["startup"]>();
   if (opened.value === null)
-    return ok({ launches: [] as LaunchFacts[], startup });
+    return ok({
+      launches: [] as LaunchFacts[],
+      startup,
+      dispatchCost: undefined,
+      openBeforeLookback: false,
+    });
   const { db } = opened.value;
-  const where = join(root, "state.sqlite");
+  const where = statePath(root);
   try {
     return attempt("unreadable", "the state database did not read", () => {
-      // Times are stored in one ISO form, so a text comparison selects by time.
-      const rows = db
-        .query(LAUNCHES)
-        .all(
-          isoFromMs(window.sinceMs - LOOKBACK_MS),
-          isoFromMs(window.untilMs),
-          isoFromMs(window.sinceMs),
-        ) as LaunchRow[];
+      const { rows, dispatchCost } = readLaunchRows(
+        db,
+        window,
+        where,
+        unread,
+        includePassUsage,
+      );
       const launches: LaunchFacts[] = [];
       for (const row of rows) {
         const launch = launchOf(row, names);
-        if (typeof launch === "string")
+        if (typeof launch === "string") {
           unread.add("launchRecords", where, `launch ${row.id}: ${launch}`);
-        else launches.push(launch);
+          continue;
+        }
+        launches.push(launch);
+        if (dispatchCost !== undefined && inWindow(launch.createdMs, window)) {
+          addDispatchPrice(dispatchCost, row, launch.action, where, unread);
+          const passUsage = recordedUsage(row, launch.action);
+          if (passUsage !== undefined) launch.passUsage = passUsage;
+        }
       }
       const read = db.query(
         "SELECT problem, since, working_at, death_history FROM account_startup WHERE vendor = ? AND config_dir = ?",
@@ -207,7 +425,19 @@ export function readState(
           );
         else startup.set(name, state);
       }
-      return { launches, startup };
+      const omitted = db
+        .query(OPEN_BEFORE_LOOKBACK)
+        .get(
+          isoFromMs(window.sinceMs - LOOKBACK_MS),
+          isoFromMs(window.untilMs),
+          isoFromMs(window.sinceMs),
+        );
+      return {
+        launches,
+        startup,
+        dispatchCost,
+        openBeforeLookback: omitted !== null,
+      };
     });
   } finally {
     db.close();

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "733904af-047e-4d0b-9bf0-3a8e9f07ce29",
+  "id": "afe51b09-ee93-4101-8558-22b5bb014af3",
   "prevId": "1627b357-14ae-42e4-98a2-5739cfda9d88",
   "tables": {
     "admitted_deliveries": {
@@ -215,6 +215,129 @@
         "change_log_partition_seq_pk": {
           "columns": ["partition", "seq"],
           "name": "change_log_partition_seq_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "hub_claim_slots": {
+      "name": "hub_claim_slots",
+      "columns": {
+        "partition": {
+          "name": "partition",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "declared": {
+          "name": "declared",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "taken": {
+          "name": "taken",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "declared_at": {
+          "name": "declared_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "hub_claims": {
+      "name": "hub_claims",
+      "columns": {
+        "partition": {
+          "name": "partition",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target": {
+          "name": "target",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "attempt": {
+          "name": "attempt",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "host": {
+          "name": "host",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "claim": {
+          "name": "claim",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "granted_at": {
+          "name": "granted_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "lease_until": {
+          "name": "lease_until",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "end": {
+          "name": "end",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "hub_claims_partition_stage_target_pk": {
+          "columns": ["partition", "stage", "target"],
+          "name": "hub_claims_partition_stage_target_pk"
         }
       },
       "uniqueConstraints": {},
@@ -1030,6 +1153,44 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "quarantine": {
+      "name": "quarantine",
+      "columns": {
+        "partition": {
+          "name": "partition",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "quarantine_until": {
+          "name": "quarantine_until",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "redrive_marks": {
       "name": "redrive_marks",
       "columns": {
@@ -1607,12 +1768,6 @@
           "name": "world_targets_scope",
           "columns": ["partition", "kind", "scope", "swept_at"],
           "isUnique": false
-        },
-        "world_targets_open_pulls": {
-          "name": "world_targets_open_pulls",
-          "columns": ["partition", "kind", "open_version"],
-          "isUnique": false,
-          "where": "\"world_targets\".\"open\" = 1"
         },
         "world_targets_closed": {
           "name": "world_targets_closed",

@@ -149,7 +149,7 @@ development and shipped as a version.
 | [Dispatcher's tick](#the-dispatchers-tick) | `dispatch/tick.ts`, `dispatch/run.ts` | the sessions it starts | its receipt; the morning report | a person; a Jig change |
 | [Dispatcher's records](#the-dispatchers-records-receipts-outcome-log-dashboard-notifications) | `dispatch/receipts.ts`, `dispatch/lib/log.ts`, `dispatch/dashboard.ts`, `dispatch/lib/notices.ts` | a dispatched session records its result | the dashboard; the morning report | a person, through `/jig:reflect` |
 | [Follow-up marker](#the-follow-up-marker) | `dispatch/marker.ts`, `dispatch/lib/followup-marker.ts`, `shared/records/shared-forge.ts` | the follow-up session | the follow-up session (exit 1, 2 or 3) | a person deletes or marks the marker |
-| [Shared records](#shared-records-several-hosts-on-one-repository) | `shared/records/shared.ts`, `shared/records/shared-forge.ts`, `dispatch/lib/shared-launches.ts`, `dispatch/run.ts` | none | the wrapper's output; the tick's report and receipt | a person (a claim to delete, an `owner` to set); a Jig change |
+| [Shared records](#shared-records-several-hosts-on-one-repository) | `shared/records/shared.ts`, `shared/records/shared-factory.ts`, `shared/records/shared-forge.ts`, `dispatch/lib/shared-launches.ts`, `dispatch/run.ts` | none | the wrapper's output; the tick's report and receipt | a person (a claim to delete, an `owner` to set); a Jig change |
 | [The drive](#the-drive-driver-locks-leases-ledger) | `skills/drive-pr/scripts/drive.ts` and its libraries | drive passes; the session that arms it | its exit state; the dispatcher; the morning report | the dispatcher re-arms mechanical stops; a person the rest |
 | [Steering a drive](#steering-a-running-drive-the-mailbox-and-the-ci-hold) | `skills/drive-pr/scripts/mailbox.ts`, `skills/drive-pr/scripts/ci-hold.ts` | the session that armed the drive; a person | `guarded-push.ts`'s exit 17; the drive's exit 18, 19 or 1 | the sender resumes the directive; a person removes a leftover label |
 | [Review threads](#review-threads-and-the-arbiter) | `skills/resolve-review-comments/scripts/` | drive pass; the arbiter | the pass (non-zero exit), then `drive.ts` | the next pass, or a person on a park |
@@ -541,8 +541,11 @@ development and shipped as a version.
   `jig dispatch marker claim`, `check` before each act outside the pull
   request, and `done` at the end (`dispatch/marker.ts`). A marker counts only
   when the dispatcher's own login or a verified repository writer wrote
-  it. Of two trusted markers the commands stand down for the earlier
-  comment; the dispatcher instead reports a conflict, naming the earlier,
+  it. A GitHub App bot's permission cannot be read by any other credential,
+  so its marker is never the dispatcher's own and never fails the read, but it
+  is weighed like a trusted one. Of the markers the rule weighs, the commands
+  stand down for the earlier comment; the dispatcher instead reports a
+  conflict, naming the earlier,
   and plans no follow-up until a person settles the duplicate
   (`dispatch/lib/plan-followups.ts`). A claim no run will finish (a person's
   not marked done, or another host's with no answer, past
@@ -583,7 +586,8 @@ development and shipped as a version.
 - **Deterministic.** A repository may be dispatched by several hosts, each
   listing it in its own machine file. Before a drive's launch the tick posts
   a launch claim on the pull request beside its launch record, through the
-  `SharedRecords` interface (`shared/records/shared.ts`), whose forge
+  `SharedRecords` interface (`shared/records/shared.ts`, opened via
+  `shared/records/shared-factory.ts`), whose forge
   implementation (`shared/records/shared-forge.ts`) posts it as a
   [forge claim](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) on
   the attempt after the latest and reads it back; the follow-up marker is the
@@ -602,9 +606,16 @@ development and shipped as a version.
   that host), a launch whose claim loses its attempt (withdrawn, the launch
   record given back), and a pull request whose claims do not read
   (unplaced). A takeover of a driver another host started needs its ledger's
-  heartbeat past the lease window, never a claim alone. One host owns each
-  repository (`owner` in the machine file): only it notifies, writes the
-  dispatch labels and writes outcome-log rows for what it did not launch.
+  heartbeat past the lease window, never a claim alone. For an enrolled
+  repository the hub can name one owner with a renewable lease. Dispatch
+  checks the signed permission at the effect boundary for notices,
+  dispatch labels, tracker board writes, steward launches and reflection
+  findings. The shared launch boundary also checks the `epic-accept` stage
+  before a start or replay. At an outage repeatable work continues and
+  leased owner effects wait. A hub-signed release proof authorizes just the
+  designated enrollment to work offline. Undo waits until that host stores
+  the revocation and every enrolled host clears its claim. A repository
+  managed entirely without a hub takes ownership from its machine file.
 - **Reasoned.** None. The claims coordinate launches and never authorize an
   act a person takes.
 - **Boundary.** The forge offers no conditional create for a comment, so two
@@ -612,6 +623,13 @@ development and shipped as a version.
   launch; the stage's own refusal (the drive's lock and ledger claim,
   `do-item`'s claim, a follow-up's re-check before each act) is the
   backstop.
+- **Owner transfer.** The hub grants the next owner only after lease expiry
+  and the drain margin. Its release command revokes the lease and waits
+  for the drain. A generation in the disable file beside the settings
+  protects the disable during a database restore. Undo seals only after
+  each enrolled host answers a fresh challenge with both its configured
+  claim and its running ticks clear. The disable file keeps the resulting
+  higher generation. [Repository owners](hub/README.md#repository-owners).
 - **If it fails.** An end the wrapper could not write is one line on its
   output, and the next tick writes it. A claim whose host never writes its
   end holds its pull request until a person deletes the comment; a forge that
@@ -1087,23 +1105,125 @@ stops a model. A team that runs passes unattended should know which:
   session it cannot tell their yes from the model's: that the operator
   sends only on the person's instruction, after showing the dry run, is a
   rule of its instructions.
-- **Resolving a thread.**
+- **Resolving a thread (direct mutation outside the hook and push verification
+  are accepted risks).**
   `skills/resolve-review-comments/scripts/resolve-thread.ts` refuses resolution
   without a reply from the resolving login after the last substantive reviewer
-  comment. The drive's canonical transparent bot follow-up after that reply
-  requires no further answer; standalone installs without the drive stay strict.
-  A pass holding the forge credential can bypass the script with a direct
-  mutation; the credential does not enforce this check. The skill's
-  instructions still govern that boundary and whether the fix was pushed.
-- **The push and the merge.** The driver's pass marker scopes the
-  pre-tool hook to unattended passes. The hook refuses direct Git pushes
-  and pull-request merge commands. The guarded push owns its own Git
-  subprocess and arms the mailbox's `hold-push` recheck for that push.
-  The hook covers direct shell commands submitted by Claude Code and
-  Codex. Codex loads the hook when its registered entry is trusted.
-  OpenCode and custom commands rely on the pass instructions. A pass that
-  holds the forge credential still has the account's access outside the
-  hook.
+  comment (and when the owning pull request is closed, merged or unreadable).
+  The drive's canonical transparent bot follow-up after that reply requires no
+  further answer; standalone installs without the drive stay strict. In an
+  unattended drive pass, the
+  [drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard)
+  refuses direct `gh api graphql` calls carrying `resolveReviewThread` (and
+  unreadable or file-backed GraphQL queries) on Claude Code and Codex (when
+  its registered hook is trusted), so thread resolution goes through
+  `resolve-thread.ts`. These limits remain and are recorded as accepted risks:
+  first, a pass running outside the pre-tool hook (OpenCode, custom pass
+  commands, an untrusted Codex hook, a script file, an executable name built by an expansion, or a direct HTTP/GraphQL
+  client using the forge credential) can still send `resolveReviewThread`
+  directly because the forge credential does not enforce a prior-reply check;
+  second, `resolve-thread.ts` verifies the posted reply rather than whether a
+  fix commit was pushed before resolution (during a drive, `finish-round.ts`
+  and `drive-state.ts` hold accepted and moot threads until the push lands,
+  while standalone `resolve-thread.ts` relies on the skill's instructions).
+  Revisit the direct-mutation bypass only when a pass runs under a separate
+  forge credential or server-side rule that cannot call `resolveReviewThread`
+  without the reply check.
+- **The push and the merge.** The driver enforces direct push and merge
+  refusal at two layers, both scoped to unattended drive passes so a
+  person's own session is unaffected. First, the driver's pass marker
+  switches on the
+  [drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard),
+  the pre-tool hook check that refuses, in unattended passes, direct Git
+  pushes, direct Git merges (other than `--abort` and `--quit`),
+  direct `git pull` (it fetches and merges), git invocations carrying an
+  `alias.*` configuration, `hub`-forwarded pushes, merges and pulls,
+  pull-request merge commands, shell scripts built by expansion or read
+  from standard input, unreadable `gh api` GraphQL queries and write
+  endpoints, and non-object JSON hook payloads for Claude Code and for
+  Codex when its registered hook is trusted (a script-file operand such as
+  `bash <script file>` is outside the hook's static check). Second, on
+  POSIX hosts the driver prepends a per-pass `PATH` shim directory for
+  `git`, `gh`, `glab` and `hub` (`shared/drive-pass-shim.ts`) around every
+  spawned pass — covering OpenCode passes, custom pass commands, Codex
+  passes whose hook is not loaded, and commands executed from script files
+  inside a pass — reusing the same Git and forge refusal rules while
+  allowing test operations only in positively identified scratch
+  repositories: both the common directory the invocation resolves and the
+  effective work tree git would write into (a `--work-tree` pointing at a
+  real checkout makes a scratch `.git` no longer scratch) must live inside
+  the OS temp directory. A git invocation whose *environment* supplies
+  configuration (`GIT_CONFIG_COUNT` with its key/value pairs, a relocated
+  `GIT_CONFIG_GLOBAL`, git's own `GIT_CONFIG_PARAMETERS`) can define an
+  alias no command-string layer sees, so the shim resolves the
+  subcommand's alias under that very environment and refuses any answer —
+  git never expands an alias over one of its own builtins, so a resolved
+  "no alias" proves the invocation safe. A push destination
+  is validated for the one `git push` writes to — the first positional,
+  also beside `--all` and `--mirror` (they select refs, never remotes),
+  resolved through `url.*.pushInsteadOf` / `insteadOf` rewrites exactly as
+  git applies them, never in its unreadable local spelling — and
+  optional-value options (`--force-with-lease`, `--signed` and their kind)
+  never consume the following argument. Git accepts unambiguous
+  abbreviations of its long options (`--rep=` for `--repo=`), so any
+  option token the destination parser cannot classify leaves the push's
+  destination unreadable and the push is refused rather than validated
+  against remotes the invocation may override. Installing the shims is
+  load-bearing: when they cannot be installed, the driver refuses to spawn
+  the pass rather than run it with the boundary silently disarmed. The
+  guarded push (`skills/drive-pr/scripts/guarded-push.ts`) owns its own Git
+  subprocess — invoking the real binary by absolute path
+  (`realBinaryForAuthorizedCall`), so that one call bypasses the shims
+  while each child it launches keeps the shimmed `PATH` — and arms the
+  mailbox's `hold-push` recheck; `start-merge.ts` merges only the pull
+  request's validated base: inside a guarded pass (or while a pass-guard
+  shim directory is active — unsetting the marker alone leaves the exempt
+  absolute-path merge resolving the real binary, so the shim demands the
+  same verification) the merge is bound to the driven pull request
+  (`--pr` must name `$DRIVE_PR_TARGET`), its worktree, that worktree's
+  common git directory, the repository's configured remote, and the
+  forge-confirmed base branch whose head commit the local remote ref must
+  carry (a caller-chosen pull request, remote or `--base`, a forge that
+  cannot answer, a fetched base ref that is not the pull request's base
+  head, or a worktree of another repository, is refused). Every git call
+  that merge makes runs under an environment that cannot re-point it or
+  substitute its commits: git's location overrides are scrubbed, so a
+  hook's `GIT_DIR` cannot make a `-C <root>` read answer for another
+  repository while `rev-parse --show-toplevel` still reports this one, and
+  replacement objects are off, so a `git replace` ref cannot make the
+  verified commit read as another one's content. The recorded identity
+  itself is installed on every platform, so a native Windows pass binds
+  its exempt merge to the same record rather than refusing every base
+  merge for want of POSIX shims. `base-sync.ts` reaches that same merge
+  through `prepared-merge.ts`.
+  **Accepted risks:** a pass still runs as the same operating-system user
+  with the host's forge and Git credentials, so an unrestricted pass that
+  bypasses `PATH` (invoking an executable by absolute path, rewriting
+  `PATH`, or sending HTTP or Git requests directly with another client)
+  still holds the account's access outside both layers; the pass-guard
+  installation's own recorded identity is a file in the pass's temporary
+  directory that the same operating-system user can rewrite, so it bounds
+  what the pass's environment can substitute rather than enforcing a
+  boundary against the pass itself, and the exempt entries bind to
+  whatever that record says; command aliases
+  pre-arranged in Git or forge configuration (`alias.*` in a gitconfig
+  file, `gh alias set`) and shell functions or wrappers defined outside
+  the pass resolve to commands whose names never appear in the arguments,
+  so both layers refuse the literal subcommands and the inline alias
+  definitions they can read — attached spellings included
+  (`-c<alias.…>=…`, `--config-env=<alias.…>=…`), in every casing git
+  accepts for the section name — and treat pre-arranged
+  aliases like every other same-user escape; git prepends its own
+  exec-path directory ahead of `PATH` for every child it spawns, so a
+  hook that an authorized Git call launches resolves a bare `git` name
+  through that exec path, outside the `PATH` shims — the shims still hold
+  every other name the hook invokes (`gh`, `glab`, `hub`, script files,
+  everything they spawn), and a hook that wants a direct push must be
+  written into the repository, a loud and lasting artifact; on native Windows,
+  passes outside the Claude Code and Codex pre-tool hook rely on pass
+  instructions because batch `.cmd` shims cannot forward multiline
+  arguments safely, and the guard records its identity there all the same. Revisit these boundaries only when a pass runs under a
+  separate forge credential that cannot push directly or merge.
   A pass bypasses permission prompts only on the host's say. The
   configuration reader refuses the setting in a repository's file
   (`shared/config-layers.ts`), and the dispatcher admits a Codex account only
@@ -1122,16 +1242,16 @@ stops a model. A team that runs passes unattended should know which:
   authenticates the trailer nor prevents the pass from supplying one. Revisit
   this boundary only when the ratchet verifies a person's authorization from
   evidence a pass cannot create or alter.
- - **The site's sync record.** Jig's gates check that
-   `website/content-sync.yaml` has exactly a full commit hash and a calendar
-   date. The update script checks that the commit is on the first-parent
-   history of `origin/main` and is an ancestor of the target, and that the date
-   is between the commit date and today. A plausible hand edit passes those
-   checks. The record changes through a pull request a person merges, where
-   the new public commit is visible in the diff. A false advance can skip
-   content updates, which a later update review or a reader of the site can
-   spot. Jig accepts that risk.
- - **The installed copy.** The launcher refuses a plugin copy that does not
+- **The site's sync record.** Jig's gates check that
+  `website/content-sync.yaml` has exactly a full commit hash and a calendar
+  date. The update script checks that the commit is on the first-parent
+  history of `origin/main` and is an ancestor of the target, and that the date
+  is between the commit date and today. A plausible hand edit passes those
+  checks. The record changes through a pull request a person merges, where
+  the new public commit is visible in the diff. A false advance can skip
+  content updates, which a later update review or a reader of the site can
+  spot. Jig accepts that risk.
+- **The installed copy.** The launcher refuses a plugin copy that does not
   match a release (`runtime/launcher.ts`, `runtime/released-copy.ts`), which
   holds against an edit to the copy alone. The marketplace clone it checks
   against, the launcher's own copy, the job's definition and the `git` found
@@ -1146,6 +1266,3 @@ stops a model. A team that runs passes unattended should know which:
   the job runs, since a job reads files from the copy after it starts (modules
   it loads later, the skill scripts a tick starts). Only the next launch
   refuses the copy. The `jig` command a person runs is not checked.
-- **The site's sync record.** In Jig, `website/content-sync.yaml` is written
-  by `scripts/website-sync.ts --advance` by instruction; no check stops a
-  hand edit.

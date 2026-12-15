@@ -66,6 +66,7 @@ import { carries, holdsNotice, workspaceLabel } from "../notices.ts";
 import { failureText } from "../text.ts";
 import { currentMs } from "../../../shared/time.ts";
 import type { NoticeCause, RepoReport, RepoTarget } from "../types.ts";
+import { OWNER_WAIT } from "../owner-effects.ts";
 import { noticeComment } from "./notice-comment.ts";
 import {
   COUNTED_IN_SUMMARY,
@@ -237,6 +238,8 @@ async function noticesWorkspace({
 }: CardContext): Promise<Workspace | string> {
   const found = workspaces.find((w) => w.branch === NOTICES_BRANCH);
   if (found !== undefined) return noticesBlocked(found) ?? found;
+  const owner = state.ownerPermits?.get(repo.slug);
+  if (owner !== undefined && !(await owner("notice"))) return OWNER_WAIT;
   const opened = await openWithinBudget(state, repo, {
     notices: NOTICES_BRANCH,
     dispatched: { name: NOTICES_NAME, mark: NOTICES_NAME },
@@ -305,7 +308,11 @@ async function write(
   signal: AbortSignal,
   policy: Pick<
     NotifyTarget,
-    "dispatcherOnly" | "replaceReadComment" | "settled" | "prepareComment"
+    | "dispatcherOnly"
+    | "replaceReadComment"
+    | "settled"
+    | "prepareComment"
+    | "ownerWrite"
   >,
 ): Promise<RuntimeReceipt> {
   try {
@@ -374,7 +381,12 @@ function delivered(
 ): Delivery {
   const why = notArrived(receipt, cause);
   // A cancelled delivery that wrote nothing was never attempted: wait, no failure.
-  if (why !== null && !receipt.ok && receipt.lost !== true && signal.aborted)
+  if (
+    why !== null &&
+    !receipt.ok &&
+    receipt.lost !== true &&
+    (signal.aborted || why === OWNER_WAIT)
+  )
     return answer(cause, "waits", null, why);
   if (why !== null) return answer(cause, "lost", workspace, why);
   const detail = receipt.ok ? receipt.detail : "";
@@ -497,19 +509,17 @@ async function sendTo(
       answer(c, "waits", null, counted ? COUNTED_IN_SUMMARY : NO_ROOM),
     );
   if (plan.message === "") return [...out, ...held(plan.summary !== null)];
-  const receipt = await write(
-    state,
-    workspace,
-    plan.message,
-    signal,
-    writePolicy(workspace, {
+  const owner = state.ownerPermits?.get(repo.slug);
+  const receipt = await write(state, workspace, plan.message, signal, {
+    ...writePolicy(workspace, {
       root,
       slug: repo.slug,
       dispatcherOnly,
       owned,
       settled: plan.settled,
     }),
-  );
+    ...(owner === undefined ? {} : { ownerWrite: () => owner("notice") }),
+  });
   afterWrite(workspace, receipt, root, repo.slug, mayHaveWritten);
   // A write that failed is the destination's failure, not a want of room: the held causes take its answer.
   if (!receipt.ok)

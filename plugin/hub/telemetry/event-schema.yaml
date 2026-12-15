@@ -85,6 +85,12 @@ event_types:
   # A hello answered without budget counts: the host directory did not read.
   - type: hub.hello.budgets-unread
     required: [host]
+  # The claim quarantine began: the hub started on a new database or one
+  # restored from the enrollment backup, and grants no new claim until it ends.
+  - type: hub.claims.quarantine-started
+    required: [database, until]
+  - type: hub.owner.control
+    required: [outcome]
 
   # Health, the optional sinks, and what the hub drops or fails on.
   - type: hub.health.sources-unreadable

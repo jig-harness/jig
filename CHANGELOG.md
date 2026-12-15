@@ -187,6 +187,7 @@ changes are marked **Breaking** and say what a consumer changes.
   program reports to its terminal through OSC 7501.
 - Defined the planned priorities record, progress review and overview terms,
   with a design for reproducible ranking and confirmed browser actions.
+- The glossary explains the proposed [Jig Procedures](GLOSSARY.md#jig-procedure) and [Jig Exchange](GLOSSARY.md#jig-exchange) and how a listing differs from permission to run a check.
 
 ### Changed
 
@@ -403,6 +404,228 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.429.0] - 2026-12-15
+
+Drive-pass shims limit forwarding cycles, and systemd sessions gain configurable resource limits.
+
+### Added
+
+- `process.tasks_max` and `process.memory_max` in the dispatcher's machine file
+  bound each session that runs as a systemd service. `tasks_max` is `8192`
+  when the file names none ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
+
+### Fixed
+
+- A program ahead of a drive pass's guard shims on `PATH` that called the
+  `git`, `gh`, `glab` or `hub` it had resolved, such as a test's stand-in,
+  was handed its own call back by the shim: the two started processes until
+  the host was out of memory. A shim now forwards only to what follows its own
+  directory on `PATH`, and refuses a chain of shim calls that nests past its
+  limit.
+
+## [0.428.0] - 2026-12-15
+
+### Changed
+
+- The dispatch dashboard's Capacity view leads with a chip an account (its
+  slots held, then the lowest quota its current windows leave, or the state
+  that keeps the quota unknown), a fleet overview (the slots held, the worker
+  briefs, the frontier share of the tokens, the hourly concurrency and each
+  stage's split) and a callout for queued work no eligible account can
+  start. At 1024px and wider the accounts line up as one comparison matrix
+  with aligned Account, Slots, Quota, Spend and Routing columns; on a phone
+  they stay tight single-column cards.
+- Each account's routing state is a set of word pills: the stages it serves
+  and the ones it leaves out, its tiers, its worker roles and its effective
+  weight, plus the state that keeps it out of admission. The harness, the
+  provider, the outside consumers and the weight's detail sit behind the
+  account's one disclosure. The dispatcher and worker slot legend now
+  stands once in the Accounts header, and each card shows its occupancy
+  beside the slot counts.
+- A flat-rate plan with no usage windows says so in words (`∞ Flat rate`)
+  rather than reading as an unmetered one; one whose recorded windows have
+  all reset or expired reads as `quota stale`, not unlimited, and one whose
+  read failed says its windows are unreadable. A pay-per-token account's
+  spend cap stands without a quota block beside it. `GET /capacity` also
+  carries an hourly concurrency series, at most one bucket an hour, which
+  says whether every launch record was read; the shared
+  `capacity-snapshot/v1` report is unchanged.
+
+## [0.427.1] - 2026-12-15
+
+### Fixed
+
+- A drive's base-sync or conflict round inside a guarded pass no longer
+  refuses to merge a freshly fetched base branch while other pull requests
+  have merged into it: `resolve-conflicts`' `start-merge.ts` now checks the
+  fetched `<remote>/<base>` against the base branch's live head on the forge,
+  not the pull request's recorded base commit, which lags that head. It
+  falls back to the recorded commit only when the forge names no base ref,
+  and refuses an answer that leaves the base ref out.
+
+## [0.427.0] - 2026-12-15
+
+Worker telemetry now records which session started each worker, so a
+delegated run can be traced back to the pass that ordered it.
+
+### Added
+
+- `jig worker run --parent-session <id>` records that id as the worker's
+  parent session, for a caller or skill that knows which session the worker
+  belongs to. **Consumer action:** none.
+
+### Fixed
+
+- Worker telemetry recorded `parent_session: null` outside Codex, losing the
+  link between a delegated run and the pass that started it. A dispatched
+  stage now hands on the session its launch record minted, and the worker
+  records the parent from the explicit option, then the harness's own session
+  variable, then the session the dispatcher minted for the stage, then the
+  launch the process runs under.
+- Drive passes on hosts that guard the process boundary (the `gh` shims
+  the driver installs ahead of the real binary for a pass) could not post
+  review-thread replies: the guard cannot read a request document on
+  stdin, so it refused the reply's `gh api graphql --input` call as though
+  it were a forge merge, leaving a round's threads untriaged and its work
+  unpushed. The reply now runs the real `gh` by absolute path, the
+  authorized route the guarded push already uses. **Consumer action:**
+  none.
+
+## [0.426.0] - 2026-12-14
+
+### Added
+
+- The hub assigns a renewable owner lease to one dispatcher per repository.
+  Owner duties pause when the hub cannot confirm permission. Drives and
+  pickups continue. `jig hub release-owner --to HOST-ID` drains the lease
+  and gives one enrolled host a signed proof for offline ownership until
+  its fixed cutoff. An interrupted release can be retried for the same
+  host. Undo revokes the proof and waits for every enrolled host.
+  **Consumer action:** required at machine. Upgrade enrolled dispatchers
+  and let earlier ticks and owner-only passes finish before upgrading the
+  hub. Keep one explicit owner until the other candidates verify lease
+  support.
+  [Repository owners](plugin/hub/README.md#repository-owners).
+
+## [0.425.0] - 2026-12-14
+
+Verify repository and workspace write permissions on tracker comments, harden epic acceptance verdict reading against edited or unverifiable comments, expose immutable terminal transition timestamps for deterministic child watermarks, and register the `epic-acceptance-meta`, `epic-accept-claim`, and `epic-accept-request` tracker records.
+
+### Added
+
+- Add `childWatermark` and `epicDescHash` in `plugin/shared/epic-closure.ts`, backed by immutable terminal transition timestamps (`terminalAt` and `Tracker.terminalTimestamps`) exposed across GitHub, Linear, and Jira batch issue reads without depending on mutable `updatedAt` timestamps.
+- Register `epic-acceptance-meta`, `epic-accept-claim`, and `epic-accept-request` in `plugin/shared/records/registry-forge.ts`, document them in [plugin/RECORDS.md](plugin/RECORDS.md), and publish their generated protocol definitions and schemas in [plugin/protocol/comment-markers.md](plugin/protocol/comment-markers.md).
+
+### Security
+
+- Verify GitHub repository write permission for candidate comment authors through `plugin/shared/trusted-authors.ts` (reusing cached answers from `plugin/shared/permission-cache.ts`) instead of trusting `authorAssociation` alone, and require verified non-guest team/project write membership in the Linear and Jira tracker adapters. The reader's own credential is measured too, since authorship is not permission: a read-only credential's own verdict, waiver or sweep reply carries no authority, while a marker's read-back still counts the reader's own login. A GitHub App bot's repository write permission cannot be read, so it is unreadable rather than a verified non-writer, whichever credential reads the comment; a claim that app posted stays readable to every other credential, untrusted and with its authority unverified, rather than failing that pull request's claim read for good, and it still holds the key and generation its own record names against a claim that credential posts — a current claim with no end holds every host's launch, and a current one-key marker holds the one follow-up — until the lapse window replaces it, a takeover claims past it, or a person settles it; a competing launch takes the attempt after its own. The adapter reads back its own app bot token's writes without a lookup, marked as its own read-back: that authorizes the waiver it posted, whose linked reply the sweep verifies separately, and never a person's verdict. Comments whose author authority cannot be verified fail closed (`trusted: false`, `unverifiedAuthority: true`) and block newer verdict reads as `invalid` rather than falling back to older verdicts; an own comment GitHub names no author for is read back the same way, and an author it names no login for fails closed as unreadable rather than skipping.
+- Harden `newestEpicVerdict` and add `newestEpicAcceptance` in `plugin/shared/epic-closure.ts` to reject unreadable timestamps, `editedAt < createdAt`, any tracker-owned `editedAt` on `epic-acceptance-meta` comments, malformed envelopes, verdict/metadata mismatches, and unverifiable authors without falling back to older verdicts. A verdict comment edited to remove its last-line marker, to append a line after it, or to append a second verdict marker stays in the ordering as `invalid` — recognised by its `epic-acceptance-meta` envelope or its displaced marker — rather than disappearing and letting an older `ACCEPT` close the epic, or leaving the comment to end in the appended marker. An edited comment that loses its `epic-acceptance-meta` envelope and ends in an accepting marker stays `invalid` too: only an unedited comment can accept without an envelope, so removing the envelope cannot demote a recorded verdict to the legacy path. An unreadable write permission carries no authority for a sweep reply either.
+
+## [0.424.1] - 2026-12-14
+
+### Security
+
+- On POSIX hosts, `drive-pr` now wraps every spawned pass with a per-pass `PATH` shim directory for `git`, `gh`, `glab` and `hub`, refusing direct Git pushes, direct Git merges (other than `--abort` and `--quit`), direct `git pull`, git invocations carrying an inline `alias.*` configuration (detached and attached spellings, in every casing git accepts for the section name), git invocations whose *environment* supplies configuration that can define an alias (a `GIT_CONFIG_COUNT` key/value pair, git's internal `GIT_CONFIG_PARAMETERS`, or a relocated `GIT_CONFIG`, `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` file), `hub`-forwarded pushes, merges and pulls, and direct forge merges from OpenCode passes, custom pass commands, Codex passes whose hook is not loaded, and script files run inside a pass. A configuration-carrying invocation is resolved under that very environment: an alias that answers for its subcommand is refused and an invocation with none still runs. A push destination is validated for the one `git push` writes to — the first positional, also beside `--all` and `--mirror` — resolved through `url.*.pushInsteadOf` / `insteadOf` rewrites as git applies them; optional-value options such as `--force-with-lease` and `--signed` no longer consume the following argument; and a destination-affecting option the parser cannot classify, including git's unambiguous long-option abbreviations such as `--rep=`, refuses the push instead of validating remotes the invocation may override. The shim-only test exception is confined to positively identified scratch repositories, those whose common directory and effective working tree git would write into are both rooted in the OS temp directory. A guarded POSIX pass whose shims cannot be installed is not spawned: the driver refuses the round with the reason instead, and installs the shims before its final mailbox/claim checkpoint so their synchronous git probes cannot hide a directive or takeover from the checkpoint. `guarded-push.ts`, and the `base-sync.ts` base merge through `start-merge.ts` — which inside a pass (or while a shim directory is active, even with the guard marker unset) requires the pull request, worktree and common git directory the pass-guard installation recorded at spawn time, the repository's configured remote, and the forge-confirmed base branch, then merges the forge-confirmed base head commit itself rather than re-resolving its name. The base merge's own git calls run under an environment that cannot re-point them or substitute their commits: git's location overrides (a hook's `GIT_DIR` and `GIT_WORK_TREE`) are scrubbed, so its reads answer for the worktree it was given, and replacement objects are off, so a `git replace` ref cannot make the verified commit read as another one's content. These authorized calls invoke the real git binary by absolute path for their one exempt call while the children they launch keep the shimmed `PATH`; a person's own session is unaffected. Native Windows passes install no `PATH` shims, and they now record the pass-guard identity all the same, so their base merge is bound rather than refused. Git prepends its own exec path ahead of `PATH` for its children, so a hook's bare `git` name resolves outside the shims, and a pass can rewrite the recorded identity's own file as the same operating-system user; both residuals are recorded as accepted risks in the plugin's mechanism map.
+- Inside a drive pass, the pre-tool hook now also refuses non-object JSON hook payloads (`null`, arrays, and primitives) instead of letting them through.
+
+## [0.424.0] - 2026-12-14
+
+### Added
+
+- The hub keeps claims and leases that the hosts dispatching one
+  repository can take before they launch a pull request's drive or
+  follow-up, or a tracker item's pickup: another host asking for the same
+  launch hears "held" at once. The forge's and the tracker's own claims
+  stay the fence behind the grant, and for pickups it is best effort. A
+  hub whose `hello` answer names
+  `claims-v1` serves `POST /v1/claim`, `/v1/check`, `/v1/renew` and
+  `/v1/end` with the host credential only (the watch credential is refused)
+  and for the host's approved repositories only. A lease lasts 5 minutes;
+  a target whose host stopped renewing goes to another host 6 minutes after
+  the last renewal, and `renew` takes every lease a host holds in one call.
+  A host declares its free slots in `hello` and is granted no more claims
+  than that, the next answered `slots-full`. After an outage a host replays
+  its claims in `hello`; the hub restores one only where its world view
+  holds the forge's own claim naming that host, under an incarnation tied
+  to that host, and no other host was granted the target since. See
+  [the hub's README](plugin/hub/README.md#claims-and-leases).
+  **Consumer action:** none.
+- A hub that starts on a new database, or on a copy of its enrollment
+  backup, grants no new claim for its first 6 minutes (answered
+  `quarantine`, with the time it ends), while every other call keeps
+  working. `jig hub backup` copies the claims the hub granted beside its
+  enrollments. Hosts on earlier releases, which take no claims, are
+  unaffected.
+  **Consumer action:** none.
+
+## [0.423.1] - 2026-12-14
+
+### Security
+
+- Refused direct `gh api graphql` `resolveReviewThread` mutations in the
+  [drive pass guard](GLOSSARY.md#drive-pass-guard) during unattended drive
+  passes so review-thread resolution goes through `resolve-thread.ts`, and
+  recorded direct mutations outside the pre-tool hook and push verification
+  before resolution as accepted risks in the
+  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions).
+  **Consumer action:** none.
+
+## [0.423.0] - 2026-12-14
+
+### Added
+
+- The dispatch dashboard shows which models and worker roles each account runs, how much quota and daily budget remain, and how dispatcher sessions and workers share slots. Compare their recent token use and costs on the same page.
+
+## [0.422.1] - 2026-12-14
+
+### Fixed
+
+- A dispatched drive on a provider account whose harness cannot name a model on that provider (Claude Code, Codex) keeps the model its pass command names on CI-repair passes, instead of replacing it with the repository's `routing.subagents.ci_repair` alias (such as `sonnet`) or stopping with a routing error when `accounts[].context_window` is declared. The pass command therefore keeps the model the launch requested; `pass_usage.model` records the model the session's transcript reports, which a provider may name differently.
+
+## [0.422.0] - 2026-12-14
+
+### Added
+
+- Enrolled dispatchers wake repositories from the hub’s change feed (`probe:hub`),
+  bounding each held scope request inside the shortest enabled probe interval and
+  sharing same-cycle answers across sibling service probes. When the hub does not
+  answer, each due service probe immediately activates the hub’s shared-budget
+  host counts and falls back within its divided request budget, and a probe that
+  cannot keep its record says on stderr what it saw was not kept. The feed carries
+  forge and Linear changes only, so a Jira probe keeps its own job and reads with
+  the host's divided share of the budget the hosts share, and a Linear queue wakes
+  the checkout its `serve_defaults` namespace names it for. A configured checkout
+  whose repository cannot be read, or that is no longer a repository, is reported
+  unread and the cursor holds for the next run.
+
+## [0.421.0] - 2026-12-14
+
+Route shared-record callers through one `records.shared` factory and widen shared-record targets for multi-host pickup work keys.
+
+### Added
+
+- Shared records (`plugin/shared/records/shared-factory.ts`): added `openSharedRecords` to construct `SharedRecords` from a `records.shared` value, refusing an unknown value with a coded failure (`unknown-medium`), instead of instantiating the forge implementation directly. **Consumer action:** none.
+- Shared records (`plugin/shared/records/shared.ts`): widened `SharedStage` to include `"pickup"` and `SharedTarget` to accept either a pull-request target (`{ repo, pr }`) or a pickup work-key target (`{ repo, item }`), while keeping pickup claims opt-in with zero reads or writes on the forge medium. **Consumer action:** none.
+
+### Changed
+
+- Dispatcher tick, launch settlement (`tick-shared.ts`, `tick-reads.ts`, `tick-comments.ts`, `shared-launch-ends.ts`, `cleared-claims.ts`, `shared-launches.ts`), `steward-retry-followup`, `jig dispatch marker`, and `jig ask` (`drive` and `followup`): took the medium from the machine file in `plugin/dispatch/lib/shared-records-config.ts` and routed every shared-records caller through `openSharedRecords` while preserving the tick's single-read comment cache and existing forge comment formats. **Consumer action:** none.
+
+## [0.420.2] - 2026-12-14
+
+### Changed
+
+- Updated the [glossary](GLOSSARY.md) to define the *drive pass guard* and
+  align *pass trust boundary* with the accepted shared-login risks for trusted
+  comments and `Ratchet-Loosen` trailers, and linked the first mention of the
+  drive pass guard in the [drive-pr README](plugin/skills/drive-pr/README.md)
+  and [mechanism map](plugin/MECHANISMS.md). **Consumer action:** none.
+
+### Fixed
+
+- Removed the duplicate stale entry for the site's sync record in the
+  [mechanism map](plugin/MECHANISMS.md). **Consumer action:** none.
 
 ## [0.420.1] - 2026-12-14
 
@@ -15178,7 +15401,21 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.420.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.429.0...HEAD
+[0.429.0]: https://github.com/jig-harness/jig/compare/v0.428.0...v0.429.0
+[0.428.0]: https://github.com/jig-harness/jig/compare/v0.427.1...v0.428.0
+[0.427.1]: https://github.com/jig-harness/jig/compare/v0.427.0...v0.427.1
+[0.427.0]: https://github.com/jig-harness/jig/compare/v0.426.0...v0.427.0
+[0.426.0]: https://github.com/jig-harness/jig/compare/v0.425.0...v0.426.0
+[0.425.0]: https://github.com/jig-harness/jig/compare/v0.424.1...v0.425.0
+[0.424.1]: https://github.com/jig-harness/jig/compare/v0.424.0...v0.424.1
+[0.424.0]: https://github.com/jig-harness/jig/compare/v0.423.1...v0.424.0
+[0.423.1]: https://github.com/jig-harness/jig/compare/v0.423.0...v0.423.1
+[0.423.0]: https://github.com/jig-harness/jig/compare/v0.422.1...v0.423.0
+[0.422.1]: https://github.com/jig-harness/jig/compare/v0.422.0...v0.422.1
+[0.422.0]: https://github.com/jig-harness/jig/compare/v0.421.0...v0.422.0
+[0.421.0]: https://github.com/jig-harness/jig/compare/v0.420.2...v0.421.0
+[0.420.2]: https://github.com/jig-harness/jig/compare/v0.420.1...v0.420.2
 [0.420.1]: https://github.com/jig-harness/jig/compare/v0.420.0...v0.420.1
 [0.420.0]: https://github.com/jig-harness/jig/compare/v0.419.1...v0.420.0
 [0.419.1]: https://github.com/jig-harness/jig/compare/v0.419.0...v0.419.1

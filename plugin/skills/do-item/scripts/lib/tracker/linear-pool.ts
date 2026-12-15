@@ -30,6 +30,7 @@ import {
   type CanonicalState,
   CLOSED_STATE_TYPES,
   type DispatchSource,
+  type IssueFact,
   type PoolQuery,
   type StateNames,
   TrackerRequestError,
@@ -38,8 +39,10 @@ import { AssignerUnknown } from "./assigner-unknown.ts";
 import type { CorePoolIssue, CoreTracker } from "./facets/tracker.ts";
 import { readEstimate, type WithEstimate } from "./linear-facets.ts";
 import {
+  labelNames,
   labelPage,
   optStr,
+  optTimestamp,
   priorityOf,
   record,
   ShapeError,
@@ -82,6 +85,65 @@ query TrackerPoolIssue($id: String!) { issue(id: $id) { ${fields} } }`,
   };
 }
 
+/** Walk a Linear fact node's parent chain up to `maxDepth`, failing closed on malformed or deeper chains. */
+export function parseFactAncestors(
+  identifier: string,
+  firstParent: unknown,
+  maxDepth: number,
+): IssueFact["ancestors"] {
+  const ancestors: IssueFact["ancestors"] = [];
+  let p: unknown = firstParent;
+  while (p !== null && p !== undefined) {
+    // A parent that is present but unreadable fails the read: ending the walk
+    // here would return a truncated chain as complete and lose the epic.
+    if (!isRecord(p) || typeof p.identifier !== "string")
+      throw new ShapeError(
+        `issue ${identifier}: an ancestor node is malformed (no identifier)`,
+      );
+    ancestors.push({
+      id: p.identifier,
+      labels: labelNames(
+        p.labels,
+        `issue ${identifier} ancestor ${p.identifier}`,
+      ),
+    });
+    p = p.parent;
+  }
+  // One ancestor past maxDepth is read only to detect a chain longer than the
+  // attribution walk can see.
+  if (ancestors.length > maxDepth)
+    throw new ShapeError(
+      `issue ${identifier}: more than ${maxDepth} ancestors, so its epic may lie beyond the read`,
+    );
+  return ancestors;
+}
+
+/**
+ * Derive the immutable terminal transition timestamp for a Linear issue node
+ * (`completedAt` for completed states, `canceledAt` for canceled/duplicate
+ * states, `null` while open or when Linear omitted the field).
+ */
+export function linearTerminalAt(
+  node: Record<string, unknown>,
+  stateType: string,
+  where: string,
+  completedAt?: string | null,
+): string | null {
+  const completed =
+    completedAt !== undefined
+      ? completedAt
+      : node.completedAt === undefined
+        ? null
+        : optTimestamp(node.completedAt, `${where}.completedAt`);
+  const canceled =
+    node.canceledAt === undefined
+      ? null
+      : optTimestamp(node.canceledAt, `${where}.canceledAt`);
+  if (stateType === "completed") return completed;
+  if (stateType === "canceled" || stateType === "duplicate") return canceled;
+  return null;
+}
+
 /** Parse one pool node; a truncated label page is recorded, not fatal. */
 export function parsePoolIssue(raw: unknown): WithEstimate<CorePoolIssue> {
   const n = record(raw, "pool issue");
@@ -101,6 +163,8 @@ export function parsePoolIssue(raw: unknown): WithEstimate<CorePoolIssue> {
   if (!Array.isArray(allChildren))
     throw new ShapeError(`${where}.allChildren: unreadable`);
   const state = record(n.state, `${where}.state`);
+  const stateType = str(state.type, `${where}.state.type`);
+  const terminalAt = linearTerminalAt(n, stateType, where);
   const assignee =
     n.assignee === null ? null : record(n.assignee, `${where}.assignee`);
   return {
@@ -111,10 +175,11 @@ export function parsePoolIssue(raw: unknown): WithEstimate<CorePoolIssue> {
     ...readEstimate(n, where),
     createdAt: timestamp(n.createdAt, `${where}.createdAt`),
     ...(typeof n.updatedAt === "string" ? { updatedAt: n.updatedAt } : {}),
+    ...(terminalAt === null ? {} : { terminalAt }),
     state: {
       id: str(state.id, `${where}.state.id`),
       name: str(state.name, `${where}.state.name`),
-      type: str(state.type, `${where}.state.type`),
+      type: stateType,
     },
     assignee:
       assignee === null

@@ -60,7 +60,7 @@ a.tgt { display: inline-flex; align-items: center; min-height: 44px; }
 .fresh.late { color: var(--ink); font-weight: 600; }
 .fresh.late .dot { background: var(--bad); }
 
-/* the views: Merge, Needs you, Running, Queue, History, then Help */
+/* the view tabs */
 .views { order: 9; flex-basis: 100%; display: flex; gap: 4px; margin: 0 -10px; overflow-x: auto; scrollbar-width: none; }
 .viewTab { position: relative; flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; white-space: nowrap; border-bottom: 2px solid transparent; color: var(--muted); text-decoration: none; font: 400 15px/1 var(--sans); }
 .dd .viewTab { color: var(--muted); text-decoration: none; }
@@ -707,4 +707,136 @@ svg.unread { stroke-dasharray: 2.5 2.5; color: var(--muted); }
 .hubGroup h4 { margin: 0 0 4px; }
 @media (forced-colors: active) {
   .hostStamp, .hubState, .hubHostRow { border-color: CanvasText; color: CanvasText; }
+}
+
+/* Capacity: live account cards above dispatch and worker consumption. */
+.pCapacity { display: grid; gap: 20px; min-width: 0; overflow-wrap: anywhere; }
+.capacityIntro { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; }
+.capacityIntro a { display: inline-flex; align-items: center; min-height: var(--tap); font-size: 13px; }
+.pCapacity h1 { font: 600 clamp(24px, 3cqw, 34px)/1.12 var(--serif); }
+.capacitySectionHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 10px; }
+.capacityGlance { display: flex; flex-wrap: wrap; gap: 8px; }
+.capacityChip { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: var(--tap); min-height: var(--tap); padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-tag); background: var(--card); color: var(--ink); text-decoration: none; font-size: 13px; }
+.capacityChip:hover { border-color: var(--line-strong); }
+.capacityChipName { font-weight: 600; }
+.capacityChipSlots { margin-left: auto; color: var(--accent); font: 600 12px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
+.capacityChipQuota { flex-basis: 100%; color: var(--muted); font: 600 12px/1.3 var(--mono); }
+.capacityTiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 10px; }
+.capacityTile { min-width: 0; display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card); }
+.capacityTile h3 { margin: 0; color: var(--muted); font: 600 12px/1.3 var(--sans); }
+.capacityTileFigure { margin: 0; font: 600 16px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
+.capacityTile .capacityNote { margin: 0; font-size: 12px; }
+.capacityOverviewPanels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 14px; margin-top: 12px; }
+.capacitySparkPanel, .capacityStagePanel { min-width: 0; display: grid; gap: 6px; align-content: start; }
+.capacityOverview h3 { margin: 0; font: 600 14px/1.3 var(--sans); }
+.capacitySpark { min-width: 0; display: grid; gap: 4px; margin: 0; }
+.capacitySparkLine { display: block; width: 100%; height: 72px; color: var(--accent); }
+.capacitySpark .capacityNote { margin: 0; }
+.capacityStageList { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.capacityStage { min-width: 0; display: grid; gap: 4px; }
+.capacityStageHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.capacityTier { color: var(--muted); font: 600 12px/1.3 var(--mono); }
+.capacityStageBar .frontier { --fill: var(--accent); }
+.capacityStageBar .other { --fill: var(--wait); }
+.capacityBottleneck { display: grid; gap: 6px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line-strong); border-left-width: 4px; border-radius: var(--r-card); background: var(--card); }
+.capacityBottleneckLead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; font-size: 13px; }
+.capacityBottleneckList { display: grid; gap: 4px; list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.capacityBottleneckList > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.capacityAccountGrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
+.capacityColumnHead { display: none; }
+.capacityAccount { min-width: 0; display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--card); }
+.capacityCell { min-width: 0; display: grid; gap: 6px; align-content: start; }
+.capacityIdentity { gap: 2px; }
+.capacityIdentity h3 { margin: 0; font: 600 17px/1.2 var(--sans); }
+.capacityBilling { justify-self: start; padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--r-tag); color: var(--muted); font-size: 12px; }
+.capacityIdentity .capacityModel { color: var(--accent); }
+.capacityModel { margin: 0; font: 600 14px/1.4 var(--mono); }
+.capacityNote { color: var(--muted); font-size: 13px; }
+.capacityLegend { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+.capacityLegend .capacitySlotKey { display: inline-flex; align-items: center; }
+.capacityRouting { display: grid; gap: 6px; }
+.capacityPills { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.capacityPill { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px; padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--r-tag); background: var(--sunk); color: var(--ink); font: 600 12px/1.35 var(--mono); overflow-wrap: anywhere; }
+.capacityPillQuiet { border-style: dashed; color: var(--muted); }
+.capacityPillKey { color: var(--muted); }
+.capacityDetails { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; padding: 4px 0 2px; }
+.capacityDetails dt, .capacityTotals dt { color: var(--muted); font-size: 12px; }
+.capacityDetails dd, .capacityTotals dd { margin: 0; font-size: 13px; font-weight: 600; }
+.capacityOutside { grid-column: 1 / -1; }
+.capacityRoutingFold .ghead { min-height: var(--tap); }
+.capacityRoutingFold .gheadBody h4 { margin: 0; color: var(--muted); font: 600 13px/1.3 var(--sans); }
+@media (min-width: 1024px) {
+  .capacityAccountGrid {
+    grid-template-columns: [identity] minmax(0, 1.2fr) [slots] minmax(0, 1fr) [quota] minmax(0, 1.3fr) [spend] minmax(0, 1.2fr) [routing] minmax(0, 1.4fr);
+    column-gap: 18px;
+    row-gap: 6px;
+  }
+  .capacityColumnHead, .capacityAccount { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: start; column-gap: 18px; }
+  .capacityColumnHead { padding: 0 14px; color: var(--muted); font: 600 11px/1.3 var(--sans); text-transform: uppercase; letter-spacing: .04em; }
+  .capacityIdentity { grid-column: identity; }
+  .capacitySlotsCell { grid-column: slots; }
+  .capacityQuotaCell { grid-column: quota; }
+  .capacitySpendCell { grid-column: spend; }
+  .capacityRoutingCell { grid-column: routing; }
+}
+.capacityState { display: inline-block; padding: 2px 6px; border: 1px solid currentColor; border-radius: var(--r-tag); font: 600 12px/1.25 var(--sans); }
+.capacityState.blocked { background: var(--bad); border-color: var(--bad); color: var(--card); }
+.capacityState.reserved { background: var(--hl-line); border-color: var(--hl-line); color: var(--card); }
+.capacityState.quiet { color: var(--muted); border-style: dashed; }
+
+.capacityGauges { display: grid; gap: 10px; }
+.capacityGauge, .capacitySlots { min-width: 0; display: grid; gap: 5px; }
+.capacityGaugeHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+.pCapacity h4 { margin: 0; font: 600 14px/1.3 var(--sans); }
+.capacityValue { font: 600 14px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
+.capacityTrack { position: relative; }
+.capacityBar { display: flex; overflow: hidden; min-height: 12px; background: var(--sunk); border: 1px solid var(--line-strong); border-radius: 4px; }
+.capacityGauge { --fill: var(--accent); }
+.capacityGauge.low { --fill: var(--hl-line); }
+.capacityGauge.critical { --fill: var(--bad); }
+.capacityGauge.stale { --fill: var(--line-strong); }
+.capacityGauge.stale .capacityBar, .capacitySlots.idle .capacityBar, .capacitySlots.unknown .capacityBar { border-style: dashed; }
+.capacityGauge.stale .capacityFill { opacity: .42; }
+.capacitySlots.unknown .capacityBar { background-image: repeating-linear-gradient(130deg, transparent 0 4px, var(--line) 4px 5px); }
+.capacityFill, .capacitySegment { display: block; flex: none; background: var(--fill); }
+.capacitySegment.dispatch, .capacitySlotKey.dispatch { --fill: var(--accent); }
+.capacitySegment.worker, .capacitySlotKey.worker { --fill: var(--wait); }
+.capacityBar .striped, .capacitySlotKey.worker::before { background-image: repeating-linear-gradient(130deg, transparent 0 3px, var(--card) 3px 4px); }
+.capacityGaugeNotes { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: var(--muted); font-size: 12px; }
+.capacitySlotKey::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 4px; border: 1px solid var(--fill); border-radius: 2px; background-color: var(--fill); }
+.capacityPaceMark, .capacityReserveMark { position: absolute; transform: translateX(-50%); }
+.capacityPaceMark, .capacityPaceNote::before { width: 0; height: 0; border-inline: 4px solid transparent; border-top: 7px solid var(--ink); }
+.capacityPaceMark { top: -2px; filter: drop-shadow(0 1px 0 var(--card)); }
+.capacityReserveMark, .capacityReserveNote::before { width: 3px; border-left: 2px solid var(--ink); border-right: 1px solid var(--card); }
+.capacityReserveMark { top: -2px; bottom: -2px; }
+.capacityPaceNote, .capacityReserveNote { flex-basis: 100%; }
+.capacityPaceNote::before, .capacityReserveNote::before { content: ""; display: inline-block; margin-right: 5px; vertical-align: 1px; }
+.capacityReserveNote::before { height: 9px; margin-inline: 3px 7px; }
+.capacityUnmetered { border: 1px dashed var(--line-strong); padding: 4px 7px; border-radius: var(--r); color: var(--muted); font-size: 13px; }
+
+.capacityConsumption { padding: 14px; }
+.capacityAttributionGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr)); gap: 12px; align-items: start; }
+.capacityAttribution { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-card); padding: 10px 12px; background: var(--bg); }
+.capacityAttribution > h3 { font-size: 16px; }
+.capacityTotals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 8px; margin: 8px 0; }
+.capacityTotals dd { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.capacityAttribution > .capacityNote { margin: 7px 0; }
+.capacityBreakdown { border-top: 1px solid var(--line); }
+.capacityBreakdownHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 13px; }
+.capacityUsageList { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0 0 8px; }
+.capacityUsageList > li { min-width: 0; display: grid; gap: 2px; padding-block: 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.capacityUsageList > li:last-child { border-bottom: 0; }
+.capacityUsageList .capacityTotals { margin: 2px 0 0; }
+.capacityRefresh { min-height: var(--tap); padding: 0 9px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--card); color: var(--ink); font: 600 13px var(--sans); cursor: pointer; }
+.capacityRefresh:disabled { color: var(--muted); cursor: progress; }
+.capacityReadFailure { margin-bottom: 10px; border-left: 3px solid var(--hl-line); padding-left: 8px; color: var(--muted); font-size: 14px; }
+@media (forced-colors: active) {
+  .capacityBar, .capacityUnmetered { border-color: CanvasText; }
+  .capacityFill, .capacitySegment, .capacitySlotKey::before { forced-color-adjust: none; background-color: CanvasText; border-color: CanvasText; }
+  .capacityBar .striped, .capacitySlotKey.worker::before { background-image: repeating-linear-gradient(130deg, transparent 0 3px, Canvas 3px 4px); }
+  .capacityPaceMark, .capacityPaceNote::before { forced-color-adjust: none; border-top-color: CanvasText; filter: drop-shadow(0 1px 0 Canvas); }
+  .capacityReserveMark, .capacityReserveNote::before { forced-color-adjust: none; border-left-color: CanvasText; border-right-color: Canvas; }
+  .capacityChip, .capacityPill, .capacityTile, .capacityBottleneck, .capacityState { border-color: CanvasText; color: CanvasText; }
+  .capacityState.blocked, .capacityState.reserved { forced-color-adjust: none; background: CanvasText; border-color: CanvasText; color: Canvas; }
+  .capacitySparkLine { color: CanvasText; }
 }

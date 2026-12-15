@@ -1437,6 +1437,24 @@ make, use the entry's term instead.
 
 ## Review & learning
 
+<a id="jig-procedure"></a>
+
+- **Jig procedure** — a proposed way to repeat a maintenance check. It
+  names the evidence to examine, where a model may help and how to verify
+  the result. A team could define one locally or select it by name at a
+  fixed revision of a shared *procedure catalog*.
+- **Procedure catalog** — a proposed collection of named procedures,
+  checks and instructions that a team maintains in its own repository.
+- **Judge** — in the proposed Procedures pilot, a model that examines
+  the same evidence as a check and can propose adding or dismissing a
+  finding. An independent grader assesses the result.
+
+<a id="jig-exchange"></a>
+
+- **Jig Exchange** — a proposed directory for finding extensions, their
+  authors, access requirements and evaluation results. A listing grants
+  no permission to run an extension.
+
 - **Shadow reviewer** — an in-house automated PR reviewer that runs alongside
   commercial review bots in comment-only mode, so its quality can be measured
   against them before it's ever allowed to block anything.
@@ -1769,12 +1787,33 @@ make, use the entry's term instead.
 - **Attested class** — a *decision class* whose answers count only with
   proof that a person, not a pass posting under their login, gave them
   ([design](design/structured-answers.md#who-may-answer)).
-- **Pass trust boundary** — the planned mechanisms that tell a comment an
-  agent's pass posts under a person's login from the person's own, so an
-  answer or an act can count as the person's on proof rather than on the
-  login alone. Until it lands, an act from the dashboard's page is trusted
-  as `jig send` from the person's terminal is
+- **Pass trust boundary** — the mechanisms that hold an unattended drive pass
+  to its limits rather than relying on its instructions alone: refusing direct
+  pushes and merges (the *drive pass guard* and remaining runtimes outside the
+  hook), checking review-thread resolution, verifying launch records and the
+  installed plugin copy, and validating the site's sync record — each with the
+  residual bypass the
+  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
+  records, whether as open work or an accepted risk. It distinguishes those
+  mechanism-backed boundaries from the two accepted shared-login risks no
+  mechanism narrows: a pass's shared login does not establish that a trusted
+  comment (such as a park answer, drive ledger entry, takeover claim, or
+  follow-up marker) or a `Ratchet-Loosen` trailer came from a person. Without
+  a separate pass identity, an act from the dashboard's page is trusted as
+  `jig send` from the person's terminal is
   ([plan item 40](design/plan.md#40-the-pass-trust-boundary-as-mechanisms)).
+- <a id="drive-pass-guard"></a>**Drive pass guard** — the pre-tool
+  *agent-runtime hook* check that the driver's pass marker switches on for an
+  unattended drive pass to refuse direct Git pushes, Git merges, forge
+  pull-request merges, and direct `gh api graphql` `resolveReviewThread`
+  mutations (plus expanded or piped invocations it cannot inspect), so pushes
+  go through `guarded-push.ts`, thread resolution goes through
+  `resolve-thread.ts`, and merges stay with a person. Commands from a
+  person's own session are outside the guard; it covers Claude Code and Codex
+  (when the registered hook is trusted), while runtimes without the hook rely
+  on instructions
+  ([drive-pr](plugin/skills/drive-pr/README.md#push-hold),
+  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
 - **Autonomy level** — how far an agent may decide without asking a person:
   `attended`, the default, `unattended`, or `wide`, which also takes
   *provisional decisions*. A repository sets it and caps it with its
@@ -3268,6 +3307,39 @@ make, use the entry's term instead.
   cursor that expired, or a subscription the cursor did not cover yet. The
   subscriber treats each target named as moved in every kind once and reads
   it, then carries on from the fresh cursor.
+- <a id="hub-claim"></a>**Hub claim** — what a *hub* grants one enrolled
+  host before it launches a stage (a pull request's drive or follow-up, a
+  tracker item's pickup) of one target, in front of the forge's and the
+  tracker's own claims, which stay the fence: numbered by attempt, held
+  under a *lease* that lasts 5 minutes and that the host renews about once
+  a minute, and given to another host only once a *drain margin* after
+  the lease passed. A host is granted at most the free slots its latest
+  `hello` declared. See [plugin/hub/README.md](plugin/hub/README.md#claims-and-leases).
+- <a id="drain-margin"></a>**Drain margin** — the 60 seconds after a *hub
+  claim* or *owner lease* passes during which its target stays the host's, so a host
+  that stopped renewing stops acting before another host starts: the
+  target lapses 6 minutes after the last renewal.
+- <a id="claim-quarantine"></a>**Claim quarantine** — the 6 minutes (a lease
+  and its *drain margin*) after a *hub* starts on a new database or a
+  restored backup, whose record of the claims it granted is missing or may
+  predate grants made since, during which it grants no new *hub claim*;
+  hosts replay the claims they hold in that time, and every other call
+  keeps working.
+- <a id="owner-lease"></a>**Owner lease** — a renewable 5-minute grant to
+  one enrolled host for a repository's owner duties. The host checks it
+  before each effect and leaves a *drain margin* for effects to finish
+  before a successor can start. See [repository owners](plugin/hub/README.md#repository-owners).
+- **Owner release proof** — a signed, time-limited designation that lets one
+  enrolled host perform a repository's owner duties while the hub is offline.
+  The dispatcher verifies it against its enrollment, credentials and private
+  release state before each effect. See [repository owners](plugin/hub/README.md#repository-owners).
+- **Private release state** — owner-only state stored with a designated host's
+  credentials that binds its *owner release proof* to the local enrollment.
+  Losing it ends the proof's offline permission.
+- **Disable generation** — the monotonically increasing version of a
+  repository's owner-disable record. The hub uses the highest version in its
+  database and disable file after a restore, so releases and undos remain in
+  force.
 - <a id="watch-credential"></a>**Watch credential** — a separate secret a
   drive pass uses to wait for updates on the hub's *change feed* for work
   within the host's approved scope, and to read its own pull request from

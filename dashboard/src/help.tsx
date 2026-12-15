@@ -81,11 +81,13 @@ export function HelpView({ Fold }: { Fold: FoldComponent }) {
             and only its merge now lane is safe to merge; while it holds one,
             every other view says so at its top. <b>Needs you</b> lists what
             only a person can settle. <b>Running</b> shows each account and the
-            sessions holding its slots. <b>Queue</b> is what the next ticks will
-            start, hold or report, in the dispatcher's order, which a computer
-            can regroup by repository or source. <b>History</b> shows how the
-            recent ticks ran, one row per tick with its slowest phase, and the
-            outcome log: one row per ended launch with what its closing report
+            sessions holding its slots. <b>Capacity</b> shows model
+            configuration, quota headroom, dispatcher and worker slots, and
+            recent consumption. <b>Queue</b> is what the next ticks will start,
+            hold or report, in the dispatcher's order, which a computer can
+            regroup by repository or source. <b>History</b> shows how the recent
+            ticks ran, one row per tick with its slowest phase, and the outcome
+            log: one row per ended launch with what its closing report
             concluded, filtered by time, repository, stage, account, class,
             reason, the report's cause and who wrote it. A row opens to all runs
             of its work. The filters are the page's address, so a view is a

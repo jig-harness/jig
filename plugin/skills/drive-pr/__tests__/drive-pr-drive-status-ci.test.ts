@@ -219,4 +219,36 @@ console.log(JSON.stringify([env.DRIVE_PR_ROUND_FAILED_STATUSES ?? null, env.DRIV
     expectSpawnExit(child, 0);
     expect(JSON.parse(child.stdout.toString())).toEqual([null, null]);
   });
+
+  it("removes the session markers the driver's own environment carries, so a pass is a fresh session", () => {
+    // A worker a pass starts reads the first session variable it finds as its
+    // parent; one inherited from the dispatched stage would attribute the
+    // pass's workers to that earlier session.
+    const repair = join(import.meta.dir, "../scripts/lib/driver/repair.ts");
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { passEnv } from ${JSON.stringify(repair)};
+const env = passEnv();
+console.log(JSON.stringify([
+  env.JIG_SESSION_ID ?? null,
+  env.CLAUDE_CODE_SESSION_ID ?? null,
+  env.CODEX_THREAD_ID ?? null,
+]));`,
+      ],
+      {
+        env: {
+          ...process.env,
+          JIG_SESSION_ID: "outer-stage-session",
+          CLAUDE_CODE_SESSION_ID: "outer-claude-session",
+          CODEX_THREAD_ID: "outer-codex-thread",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(child, 0);
+    expect(JSON.parse(child.stdout.toString())).toEqual([null, null, null]);
+  });
 });

@@ -289,34 +289,47 @@ describe("GitHub adapter: reading an issue", () => {
   });
 
   it("marks comments trusted only from people who can write to the repository", async () => {
-    const { t } = gitHub(() => ({
-      repository: {
-        issue: {
-          id: "I_1",
-          comments: conn([
-            {
-              id: "C2",
-              body: "later",
-              createdAt: "2026-02-02T00:00:00Z",
-              authorAssociation: "NONE",
-              author: { login: "passer-by", id: "U_2" },
+    const { t } = gitHub((c) => {
+      if (c.op === "TrackerCollaborator")
+        return {
+          repository: {
+            collaborators: {
+              edges:
+                c.variables.login === "maintainer"
+                  ? [{ permission: "WRITE", node: { login: "maintainer" } }]
+                  : [],
             },
-            {
-              id: "C1",
-              body: "first",
-              createdAt: "2026-02-01T00:00:00Z",
-              authorAssociation: "MEMBER",
-              author: { login: "maintainer", id: "U_1" },
-            },
-            {
-              id: "C3",
-              body: "ghost",
-              createdAt: "2026-02-03T00:00:00Z",
-            },
-          ]),
+          },
+        };
+      return {
+        repository: {
+          issue: {
+            id: "I_1",
+            comments: conn([
+              {
+                id: "C2",
+                body: "later",
+                createdAt: "2026-02-02T00:00:00Z",
+                authorAssociation: "NONE",
+                author: { login: "passer-by", id: "U_2" },
+              },
+              {
+                id: "C1",
+                body: "first",
+                createdAt: "2026-02-01T00:00:00Z",
+                authorAssociation: "MEMBER",
+                author: { login: "maintainer", id: "U_1" },
+              },
+              {
+                id: "C3",
+                body: "ghost",
+                createdAt: "2026-02-03T00:00:00Z",
+              },
+            ]),
+          },
         },
-      },
-    }));
+      };
+    });
     expect(await t.listComments("#1")).toEqual([
       {
         body: "first",
@@ -344,6 +357,14 @@ describe("GitHub adapter: reading an issue", () => {
   it("names each comment's author, its link and its last edit, in the one comments request", async () => {
     let query = "";
     const { t } = gitHub((call) => {
+      if (call.op === "TrackerCollaborator")
+        return {
+          repository: {
+            collaborators: {
+              edges: [{ permission: "WRITE", node: { login: "dana" } }],
+            },
+          },
+        };
       query = call.query;
       return {
         repository: {
@@ -713,6 +734,17 @@ describe("GitHub adapter: relations", () => {
             },
           }),
         );
+      if (c.op === "TrackerCollaborator")
+        return {
+          repository: {
+            collaborators: {
+              edges:
+                c.variables.login === "writer"
+                  ? [{ permission: "WRITE", node: { login: "writer" } }]
+                  : [],
+            },
+          },
+        };
       return {
         repository: {
           issue: {
@@ -723,12 +755,14 @@ describe("GitHub adapter: relations", () => {
                 body: "<!-- jig:related acme/app#8 -->\nRelated to acme/app#8.",
                 createdAt: "2026-01-01T00:00:00Z",
                 authorAssociation: "COLLABORATOR",
+                author: { login: "writer", id: "U_writer" },
               },
               {
                 id: "C2",
                 body: "<!-- jig:related acme/app#99 -->",
                 createdAt: "2026-01-01T00:00:00Z",
                 authorAssociation: "NONE",
+                author: { login: "outsider", id: "U_outsider" },
               },
             ]),
           },
@@ -783,6 +817,14 @@ describe("GitHub adapter: relations", () => {
           }),
         );
       }
+      if (c.op === "TrackerCollaborator")
+        return {
+          repository: {
+            collaborators: {
+              edges: [{ permission: "ADMIN", node: { login: "owner" } }],
+            },
+          },
+        };
       if (c.op === "TrackerComments") {
         const n = c.variables.number as number;
         return {
@@ -795,6 +837,7 @@ describe("GitHub adapter: relations", () => {
                   body,
                   createdAt: "2026-01-01T00:00:00Z",
                   authorAssociation: "OWNER",
+                  author: { login: "owner", id: "U_owner" },
                 })),
               ),
             },

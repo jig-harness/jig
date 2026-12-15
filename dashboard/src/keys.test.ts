@@ -48,6 +48,10 @@ describe("the key map", () => {
       kind: "view",
       view: "running",
     });
+    expect(actionOf(press("c"), true)).toEqual({
+      kind: "view",
+      view: "capacity",
+    });
     expect(actionOf(press("q"), true)).toEqual({ kind: "view", view: "queue" });
     expect(actionOf(press("h"), true)).toEqual({
       kind: "view",

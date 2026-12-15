@@ -32,6 +32,12 @@ import {
   type TickBound,
 } from "./sources/bounded.ts";
 import { currentMs } from "../../shared/time.ts";
+import {
+  OWNER_EFFECT_MS,
+  OWNER_WAIT,
+  ownerEffectSignal,
+  type OwnerPermit,
+} from "./owner-effects.ts";
 import type { RepoTarget } from "./types.ts";
 import { runWord, type WorkflowRun } from "./wait-for.ts";
 import { resolve } from "node:path";
@@ -419,7 +425,8 @@ export async function rerunReleaseGates(
   root?: string,
   bound = boundAt(currentMs() + 120_000),
   tagPrefix = "",
-): Promise<Outcome<string, "refused">> {
+  permit?: OwnerPermit,
+): Promise<Outcome<string, "refused" | "waiting">> {
   const current = await currentUntaggedRelease(
     repo,
     prefixedTag(tag, tagPrefix),
@@ -438,36 +445,71 @@ export async function rerunReleaseGates(
     );
   if (ended(bound))
     return refused("the tick ran out of time before requesting reruns");
-  if (!claimReleaseRerun(repo.slug, tag, root))
+  return requestReruns(repo, runs.value, {
+    bound,
+    permit,
+    claim: () => claimReleaseRerun(repo.slug, tag, root),
+    claimed: false,
+    tag,
+  });
+}
+
+interface RerunAdmission {
+  bound: TickBound | undefined;
+  permit: OwnerPermit | undefined;
+  claim: () => boolean;
+  claimed: boolean;
+  tag: string;
+}
+
+async function requestRerun(
+  repo: RepoTarget,
+  run: number,
+  admission: RerunAdmission,
+): Promise<Outcome<string, "refused" | "waiting">> {
+  const { bound, permit } = admission;
+  if (permit !== undefined && !(await permit("board")))
+    return failed("waiting", OWNER_WAIT);
+  if (ended(bound))
+    return refused("the tick ran out of time before requesting reruns");
+  if (!admission.claimed && !admission.claim())
     return refused(
-      `a rerun for ${tag} was already claimed or the tag was observed`,
+      `a rerun for ${admission.tag} was already claimed or the tag was observed`,
     );
-  return requestReruns(repo, runs.value, bound);
+  admission.claimed = true;
+  const writeBound =
+    permit === undefined
+      ? bound
+      : {
+          deadline: Math.min(
+            bound?.deadline ?? Infinity,
+            currentMs() + OWNER_EFFECT_MS,
+          ),
+          signal: ownerEffectSignal(bound?.signal),
+        };
+  return forge(
+    repo,
+    [
+      "api",
+      "--method",
+      "POST",
+      `repos/${repo.slug}/actions/runs/${run}/rerun-failed-jobs`,
+    ],
+    writeBound,
+  );
 }
 
 async function requestReruns(
   repo: RepoTarget,
   runs: readonly number[],
-  bound: TickBound | undefined,
-): Promise<Outcome<string, "refused">> {
+  admission: RerunAdmission,
+): Promise<Outcome<string, "refused" | "waiting">> {
   const accepted: number[] = [];
   const failures: string[] = [];
   for (const run of runs) {
-    if (ended(bound)) {
-      failures.push(`${run}: the tick ran out of time`);
-      continue;
-    }
-    const reply = await forge(
-      repo,
-      [
-        "api",
-        "--method",
-        "POST",
-        `repos/${repo.slug}/actions/runs/${run}/rerun-failed-jobs`,
-      ],
-      bound,
-    );
+    const reply = await requestRerun(repo, run, admission);
     if (reply.ok) accepted.push(run);
+    else if (!admission.claimed) return reply;
     else failures.push(`${run}: ${reply.failure.reason}`);
   }
   const requested =

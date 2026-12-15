@@ -1,9 +1,12 @@
 /**
  * Synchronous git calls for the conflict scripts. Every call runs against the
  * repository's top level (`git -C <root>`), so paths read from git are always
- * relative to the root, whatever directory the script was started from.
+ * relative to the root, whatever directory the script was started from, and
+ * under an environment that cannot re-point it at another repository or
+ * substitute another commit for the one it names (`boundGitEnv`).
  */
 import { spawnSync } from "node:child_process";
+import { gitIdentityEnv } from "../../../../shared/git-env.ts";
 
 export interface GitResult {
   code: number;
@@ -28,6 +31,35 @@ const STABLE = [
   "color.ui=false",
 ];
 
+/**
+ * The environment a call runs under when its caller names none — every call
+ * that decides what to merge, which base to merge from, or what a merge
+ * left — so the answer is about the repository at `-C <root>` and the
+ * commits it names:
+ *
+ * - git's location overrides are scrubbed (`gitIdentityEnv`). A hook that
+ *   exports `GIT_DIR` and `GIT_WORK_TREE` points `-C <root>` calls at
+ *   another repository, and `GIT_DIR` alone makes `rev-parse --show-toplevel`
+ *   report the current directory while refs come from elsewhere — a path
+ *   comparison that passes while the merge reads another repository.
+ * - replacement objects are off (`GIT_NO_REPLACE_OBJECTS`, git's own
+ *   `--no-replace-objects`), so a `git replace <oid> <other>` ref cannot
+ *   make the commit a caller verified read as another commit's content.
+ *
+ * A caller that passes its own environment — the attributes scratch read,
+ * which deliberately sets `GIT_DIR` at a temporary repository — keeps it
+ * as it is.
+ */
+export function boundGitEnv(
+  extra: Record<string, string | undefined> = {},
+): NodeJS.ProcessEnv {
+  return {
+    ...gitIdentityEnv(process.env),
+    GIT_NO_REPLACE_OBJECTS: "1",
+    ...extra,
+  };
+}
+
 function spawnGit(
   root: string | null,
   args: readonly string[],
@@ -35,13 +67,14 @@ function spawnGit(
   input?: string,
   env?: NodeJS.ProcessEnv,
   timeoutMs?: number,
+  program?: string,
 ) {
   const full = [...STABLE, ...(root === null ? [] : ["-C", root]), ...args];
-  const r = spawnSync("git", full, {
+  const r = spawnSync(program ?? "git", full, {
     encoding,
     maxBuffer: MAX_BUFFER,
     input,
-    env,
+    env: env ?? boundGitEnv(),
     timeout: timeoutMs,
     killSignal: "SIGKILL",
   });
@@ -62,8 +95,9 @@ export function gitRaw(
   input?: string,
   env?: NodeJS.ProcessEnv,
   timeoutMs?: number,
+  program?: string,
 ): GitResult {
-  const r = spawnGit(root, args, "utf8", input, env, timeoutMs);
+  const r = spawnGit(root, args, "utf8", input, env, timeoutMs, program);
   const timedOut = "timedOut" in r;
   return {
     code: r.status ?? -1,

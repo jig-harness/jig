@@ -53,9 +53,20 @@ const ACCOUNT_KEYS = [
 ];
 
 /** The harness each subscription vendor's own program is. */
-const OWN_HARNESS: Record<string, string> = Object.fromEntries(
+const OWN_HARNESS = new Map(
   Object.entries(HARNESS_VENDOR).map(([harness, vendor]) => [vendor, harness]),
 );
+
+/** The machine-file harness name for an account whose harness is known. */
+export function accountHarness(
+  account: Pick<MachineAccount, "provider" | "vendor">,
+): string | undefined {
+  return (
+    account.provider?.harness ??
+    OWN_HARNESS.get(account.vendor) ??
+    harnessNamed(account.vendor)?.name
+  );
+}
 
 /** A subscription's `harness`: absent, or its vendor's own program. */
 function subscriptionHarness(
@@ -64,7 +75,7 @@ function subscriptionHarness(
   where: string,
 ): Checked<true> {
   if (value === undefined || value === null) return ok(true);
-  const own = OWN_HARNESS[vendor];
+  const own = OWN_HARNESS.get(vendor);
   if (value === own) return ok(true);
   return invalid(
     own === undefined

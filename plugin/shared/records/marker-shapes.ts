@@ -63,3 +63,59 @@ export const REARM_REQUEST_PAYLOAD_SHAPE = s.object({
   failureStop: s.optional(s.unknown()),
   failureGeneration: s.optional(s.unknown()),
 });
+
+const SHA256_DIGEST = s.string({ pattern: "^sha256:[0-9a-f]{64}$" });
+const COMMIT_SHA = s.string({ pattern: "^[0-9a-f]{7,64}$" });
+
+export const EPIC_VERDICTS = [
+  "ACCEPT",
+  "ACCEPT-WITH-FOLLOWUPS",
+  "REJECT",
+] as const;
+
+const EPIC_ACCEPT_CLAIM_OUTCOMES = ["ended", "died"] as const;
+
+const EPIC_STATUS_ENTRY_SHAPE = s.object({
+  path: s.string({ minLength: 1 }),
+  heading: s.string({ minLength: 1 }),
+  present: s.boolean(),
+});
+
+/** Structured metadata paired with the last-line verdict marker on an epic acceptance report. */
+export const EPIC_ACCEPTANCE_META_PAYLOAD_SHAPE = s.object({
+  verdict: s.enum(EPIC_VERDICTS),
+  epicDescHash: SHA256_DIGEST,
+  baseHead: COMMIT_SHA,
+  childWatermark: SHA256_DIGEST,
+  children: s.object({
+    completed: s.array(s.string()),
+    abandoned: s.array(s.string()),
+    open: s.array(s.string()),
+    personTails: s.array(s.string()),
+    ordinaryTails: s.array(s.string()),
+  }),
+  statusEntries: s.object({
+    plan: s.optional(s.nullable(EPIC_STATUS_ENTRY_SHAPE)),
+    roadmap: s.optional(s.nullable(EPIC_STATUS_ENTRY_SHAPE)),
+  }),
+  manualOps: s.boolean(),
+});
+
+/** Shared tracker claim posted by the owner host before launching an epic acceptance pass. */
+export const EPIC_ACCEPT_CLAIM_PAYLOAD_SHAPE = s.object({
+  childWatermark: SHA256_DIGEST,
+  epicDescHash: SHA256_DIGEST,
+  host: SHA256_DIGEST,
+  launchId: s.string({ minLength: 1 }),
+  leaseExpiresAt: s.string({ minLength: 1 }),
+  requestUrl: s.optional(s.nullable(s.string({ minLength: 1 }))),
+  outcome: s.optional(s.nullable(s.enum(EPIC_ACCEPT_CLAIM_OUTCOMES))),
+  endedAt: s.optional(s.nullable(s.string({ minLength: 1 }))),
+});
+
+/** Explicit human request for a fresh epic acceptance pass on the current watermark. */
+export const EPIC_ACCEPT_REQUEST_PAYLOAD_SHAPE = s.object({
+  childWatermark: SHA256_DIGEST,
+  epicDescHash: SHA256_DIGEST,
+  reason: s.optional(s.string()),
+});

@@ -36,6 +36,9 @@ import {
   ATTACHMENT_MARKER_SHAPE,
   CLAIM_MARKER_PAYLOAD_SHAPE,
   CLAIM_OUTCOME_PAYLOAD_SHAPE,
+  EPIC_ACCEPTANCE_META_PAYLOAD_SHAPE,
+  EPIC_ACCEPT_CLAIM_PAYLOAD_SHAPE,
+  EPIC_ACCEPT_REQUEST_PAYLOAD_SHAPE,
 } from "../../../plugin/shared/records/marker-shapes.ts";
 import { REFLECTION_EVENT_SHAPE } from "../../../plugin/skills/reflect/scripts/lib/event-shapes.ts";
 import { FOOTPRINT_SHAPE } from "../../../plugin/shared/footprint.ts";
@@ -108,6 +111,30 @@ export const MARKER_SCHEMAS = {
   ],
   "reflection-github-store": [
     { name: "reflection-record", shape: REFLECTION_EVENT_SHAPE },
+  ],
+  "epic-acceptance-meta": [
+    {
+      name: "epic-acceptance-meta",
+      shape: enveloped(
+        "epic-acceptance-meta",
+        EPIC_ACCEPTANCE_META_PAYLOAD_SHAPE,
+      ),
+    },
+  ],
+  "epic-accept-claim": [
+    {
+      name: "epic-accept-claim",
+      shape: enveloped("epic-accept-claim", EPIC_ACCEPT_CLAIM_PAYLOAD_SHAPE),
+    },
+  ],
+  "epic-accept-request": [
+    {
+      name: "epic-accept-request",
+      shape: enveloped(
+        "epic-accept-request",
+        EPIC_ACCEPT_REQUEST_PAYLOAD_SHAPE,
+      ),
+    },
   ],
 } as const;
 

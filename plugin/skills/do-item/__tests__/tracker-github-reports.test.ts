@@ -177,6 +177,14 @@ describe("GitHub adapter: fleet metrics", () => {
     const { t } = gitHub((c) => {
       if (c.op === "TrackerIssues")
         return listed([issueNode({ number: 1, labels: ["epic"] })]);
+      if (c.op === "TrackerCollaborator")
+        return {
+          repository: {
+            collaborators: {
+              edges: [{ permission: "ADMIN", node: { login: "owner" } }],
+            },
+          },
+        };
       return {
         repository: {
           issue: {
@@ -187,18 +195,21 @@ describe("GitHub adapter: fleet metrics", () => {
                 body: "marker: yes",
                 createdAt: at(1),
                 authorAssociation: "OWNER",
+                author: { login: "owner", id: "U_owner" },
               },
               {
                 id: "C2",
                 body: "marker: late",
                 createdAt: at(9),
                 authorAssociation: "OWNER",
+                author: { login: "owner", id: "U_owner" },
               },
               {
                 id: "C3",
                 body: "other",
                 createdAt: at(1),
                 authorAssociation: "OWNER",
+                author: { login: "owner", id: "U_owner" },
               },
             ]),
           },
@@ -220,7 +231,7 @@ describe("GitHub adapter: fleet metrics", () => {
         trusted: true,
         association: "OWNER",
         self: false,
-        author: null,
+        author: { id: "U_owner", name: "owner" },
         editedAt: null,
       },
     ]);

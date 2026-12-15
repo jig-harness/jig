@@ -46,6 +46,9 @@ import {
   takeJobLease,
   trimExpired,
 } from "../core/operations.ts";
+import { CLAIM_IMPLEMENTATIONS } from "./claims.ts";
+import { OWNER_IMPLEMENTATIONS } from "./owners.ts";
+import { OWNER_UNDO_IMPLEMENTATIONS } from "./owner-undos.ts";
 import { enrollmentOperations } from "./enrollment.ts";
 import { FEED_TRIMMABLE, feedOperations } from "./feed.ts";
 import {
@@ -698,6 +701,9 @@ export const IMPLEMENTATIONS: ReadonlyMap<
       ...WEBHOOK_IMPLEMENTATIONS,
       ...WORLD_IMPLEMENTATIONS,
       ...CHANGE_IMPLEMENTATIONS,
+      ...CLAIM_IMPLEMENTATIONS,
+      ...OWNER_IMPLEMENTATIONS,
+      ...OWNER_UNDO_IMPLEMENTATIONS,
     ] as unknown as Implementation<unknown, unknown>[]
   ).map((implementation) => [implementation.op.name, implementation]),
 );

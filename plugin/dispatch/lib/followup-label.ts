@@ -20,7 +20,7 @@ import { outcomeOf } from "./followup-outcomes.ts";
 import { routineEnd } from "./routine-reruns.ts";
 import { waitEnd } from "./followup-waits.ts";
 import { defaultBranchLabels } from "./label-config.ts";
-import { ok } from "../../shared/outcome.ts";
+import { failed, ok } from "../../shared/outcome.ts";
 import type { StateName } from "../../shared/pr-labels/projection.ts";
 import type { TickOutcome } from "../../shared/records/followup-values.ts";
 import {
@@ -30,15 +30,28 @@ import {
   ownWriteLine,
   writeOwnState,
 } from "../../shared/pr-labels/write.ts";
+import { beginHubTick } from "./hub-tick.ts";
+import { machineRepository, readMachineConfig } from "./machine-config.ts";
+import { trackOwnerTick } from "./owner-ticks.ts";
+import {
+  OWNER_EFFECT_MS,
+  OWNER_WAIT,
+  type OwnerPermit,
+} from "./owner-effects.ts";
 
 /** The forge of repository `slug`, through the dispatcher's own reads and writes. */
-function followupForge(slug: string): OwnForge {
+function followupForge(slug: string, permit?: OwnerPermit): OwnForge {
   return {
     labels: async (pr) => {
       const read = await pullRequestLabels(slug, pr);
       return read.ok ? ok({ labels: read.value }) : read;
     },
-    edit: (pr, add, remove) => editLabels(slug, pr, add, remove),
+    edit: async (pr, add, remove) => {
+      if (permit === undefined) return editLabels(slug, pr, add, remove);
+      return (await permit("labels"))
+        ? editLabels(slug, pr, add, remove, OWNER_EFFECT_MS / 1_000)
+        : failed("refused", OWNER_WAIT);
+    },
   };
 }
 
@@ -118,19 +131,48 @@ function followupEndOf(r: ReadRecord): TickOutcome | null {
 export async function labelFollowupRun(id: string): Promise<void> {
   let line: string | null;
   let target = `the follow-up of launch record ${id}`;
+  let release: (() => void) | undefined;
   try {
     const ended = readEnded(id);
     const outcome = ended === null ? null : followupEndOf(ended);
     if (ended === null || outcome === null || ended.record.pr === null) return;
     target = `PR #${ended.record.pr}`;
+    const machine = readMachineConfig();
+    if (!machine.ok) {
+      console.error(`jig dispatch run: ${machine.failure.reason}`);
+      return;
+    }
+    if (machine.value === null) return;
+    const slug = ended.record.repo;
+    const hub = await beginHubTick(machine.value, {
+      track: (inventory) => {
+        const tick = trackOwnerTick(inventory);
+        release = tick.release;
+        return tick.kept;
+      },
+    });
+    const repository = slug.toLowerCase();
+    const local = machineRepository(machine.value, ended.record.repoPath);
+    const permit =
+      hub?.permitOwner(
+        repository,
+        local?.owner === true,
+        local?.ownerReleaseProof,
+      ) ??
+      (local?.owner === false || local?.ownerReleaseProof !== undefined
+        ? async () => false
+        : undefined);
     const label = await labelFollowupEnd({
-      slug: ended.record.repo,
+      slug,
       pr: ended.record.pr,
       outcome,
+      ...(permit === undefined ? {} : { forge: followupForge(slug, permit) }),
     });
     line = label.line;
   } catch (error) {
     line = defectLine(target, error);
+  } finally {
+    release?.();
   }
   if (line !== null) console.error(`jig dispatch run: ${line}`);
 }

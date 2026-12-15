@@ -25,6 +25,7 @@ import { openSecretScope } from "../shared/credentials.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../shared/time.ts";
 import { redactWorkerText } from "./env.ts";
+import { parentSessionOf } from "./parent-session.ts";
 import {
   type AdmittedRolePlan,
   evaluateRoleAdmission,
@@ -78,6 +79,7 @@ export interface WorkerRunOptions {
   briefs: readonly string[];
   keep?: boolean;
   tag?: string;
+  parentSession?: string;
   machineFile?: string;
   stateDir?: string;
   dispatchRoot?: string;
@@ -124,16 +126,6 @@ export function deriveBriefId(index: number, briefPath: string): string {
     : rawSlug;
   const slug = (deduped || rawSlug || "brief").slice(0, 40).replace(/-$/, "");
   return `${String(index + 1).padStart(2, "0")}-${slug || "brief"}`;
-}
-
-function parentSessionId(
-  env: Record<string, string | undefined>,
-): string | null {
-  const claude = env.CLAUDE_CODE_SESSION_ID?.trim();
-  if (claude !== undefined && claude !== "") return claude;
-  const codex = env.CODEX_THREAD_ID?.trim();
-  if (codex !== undefined && codex !== "") return codex;
-  return null;
 }
 
 function validateBriefPaths(
@@ -869,7 +861,7 @@ export async function runWorkerCommand(
       mode,
       targetDir,
       keep: options.keep === true,
-      parentSession: parentSessionId(baseEnv),
+      parentSession: parentSessionOf(baseEnv, options.parentSession),
       reworkTag: options.tag ?? null,
       briefIds: briefPaths.map((path, index) => deriveBriefId(index, path)),
       briefPaths,

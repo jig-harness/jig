@@ -18,6 +18,19 @@ bounded, deadline-protected forge calls. The historical outcome stays unchanged;
 a merged or closed PR no longer presents its drive decision as actionable after
 a successful refresh. Follow-up failures still need a person after merge.
 
+The Capacity view shows account configuration, dispatcher and worker slots,
+quota remaining against the window clock and reserved floor, and daily spend
+against its cap. It leads with one chip an account (its slots and its lowest
+quota left) and an overview of the fleet, the worker briefs, the frontier
+share of the tokens, the hourly concurrency and each stage's split, and it
+calls out queued work no account can start. On a wide screen the accounts
+line up as one comparison matrix; on a phone each is a single-column card
+whose routing state is a set of word pills, with the rest behind its one
+disclosure. Open it with the Capacity tab or `g c`. It reads recent
+dispatch and worker consumption from `GET /capacity` when opened or refreshed.
+To try it with recorded examples, serve the `capacity` fixture and open that
+tab.
+
 Send, the page's one write, posts a card's answers from the browser straight
 to GitHub with a token the person pasted in that browser
 ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md)).

@@ -89,3 +89,36 @@ export function gitConfigEnvOverride(
   }
   return false;
 }
+
+/**
+ * The `GIT_CONFIG_VARS` entries that can *add* configuration content — every
+ * one except `GIT_CONFIG_NOSYSTEM`, which only removes the system file and so
+ * cannot define an alias a `git` invocation would expand.
+ */
+const ALIAS_CAPABLE_CONFIG_VARS = [
+  "GIT_CONFIG",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_SYSTEM",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_PARAMETERS",
+];
+
+/**
+ * Whether `env` carries a git configuration override that can define an
+ * `alias.*` the invocation itself expands: a configuration *source* moved or
+ * replaced (`GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`) or
+ * configuration *content* supplied inline through the environment
+ * (`GIT_CONFIG_COUNT` with its `GIT_CONFIG_KEY_*`/`GIT_CONFIG_VALUE_*`
+ * pairs, or git's internal `GIT_CONFIG_PARAMETERS`). POSIX environment
+ * names are case-sensitive and these are exact git names, so the exact
+ * spelling is the whole match.
+ */
+export function gitAliasCapableConfigEnv(
+  env: Record<string, string | undefined>,
+): boolean {
+  for (const name of ALIAS_CAPABLE_CONFIG_VARS) {
+    const value = env[name];
+    if (value !== undefined && value !== "") return true;
+  }
+  return false;
+}

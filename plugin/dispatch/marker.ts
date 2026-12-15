@@ -37,10 +37,10 @@
  */
 import type {
   CheckAnswer,
+  PullSharedTarget,
   SharedRecords,
-  SharedTarget,
 } from "../shared/records/shared.ts";
-import { forgeShared } from "../shared/records/shared-forge.ts";
+import { openConfiguredSharedRecordsWithLogin } from "./lib/shared-records-config.ts";
 import { localWriter } from "../shared/records/writer.ts";
 import { ok, type Outcome } from "../shared/outcome.ts";
 import { resolveLogin } from "../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
@@ -83,7 +83,7 @@ const earlier = (by: { id: number; login: string }, kept = "") =>
 
 async function claim(
   shared: SharedRecords,
-  target: SharedTarget,
+  target: PullSharedTarget,
   login: string | null,
 ): Promise<number> {
   const { pr } = target;
@@ -95,7 +95,7 @@ async function claim(
     record: null,
     host: null,
     owner: null,
-    writer: localWriter("forge", login),
+    writer: localWriter(shared.medium, login),
   });
   if (!answer.ok)
     return stop(1, `the marker could not be posted: ${answer.failure.reason}`);
@@ -164,7 +164,7 @@ function ownStanding(
 
 async function checkOrDone(
   shared: SharedRecords,
-  target: SharedTarget,
+  target: PullSharedTarget,
   args: MarkerArguments & { comment: number },
 ): Promise<number> {
   const seen = await shared.check(target, "followup", args.comment);
@@ -196,7 +196,7 @@ async function checkOrDone(
 }
 
 /** The follow-up's end as the pull request's state label, best effort: the marker it marked done records the end, and a dispatcher's tick projects it. */
-async function label(target: SharedTarget, outcome: "done"): Promise<void> {
+async function label(target: PullSharedTarget, outcome: "done"): Promise<void> {
   const { line } = await labelFollowupEnd({
     slug: target.repo,
     pr: target.pr,
@@ -211,7 +211,7 @@ async function label(target: SharedTarget, outcome: "done"): Promise<void> {
  * marker holds), so a label that is not written fails the command, and
  * labels that are off are said to record nothing.
  */
-async function labelFailedRun(target: SharedTarget): Promise<number> {
+async function labelFailedRun(target: PullSharedTarget): Promise<number> {
   const label = await labelFollowupEnd({
     slug: target.repo,
     pr: target.pr,
@@ -222,7 +222,7 @@ async function labelFailedRun(target: SharedTarget): Promise<number> {
 
 /** `failed`'s exit for what its label write did, each said on stderr: a defect with its stack, a refusal with what fixes it. */
 export function failedRunExit(
-  target: SharedTarget,
+  target: PullSharedTarget,
   label: FollowupLabel,
 ): number {
   if (label.write.outcome === "off")
@@ -253,9 +253,18 @@ export async function markerMain(args: MarkerArguments): Promise<number> {
   if (!named.ok)
     return stop(1, `the repository cannot be named: ${named.failure.reason}`);
   const slug = named.value;
-  const login = await resolveLogin();
-  const shared = forgeShared({ login });
-  const target = { repo: slug, pr: args.pr };
+  let login: string | null = null;
+  const opened = await openConfiguredSharedRecordsWithLogin(async () => {
+    login = await resolveLogin();
+    return login;
+  });
+  if (!opened.ok)
+    return stop(
+      1,
+      `the shared records could not be opened: ${opened.failure.reason}`,
+    );
+  const shared = opened.value;
+  const target: PullSharedTarget = { repo: slug, pr: args.pr };
   if (args.verb === "claim") return claim(shared, target, login);
   if (args.comment === null)
     return stop(2, `${args.verb} needs --comment <id>, the id claim printed`);

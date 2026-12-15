@@ -39,6 +39,7 @@ import {
 } from "./read.ts";
 import { type IssueRef, type Repo, requireRef, slug } from "./refs.ts";
 import { isRecord } from "../../../../../../shared/guards.ts";
+import type { PermissionStore } from "../../../../../../shared/permission-cache.ts";
 import {
   credentialOf,
   GitHubApiError,
@@ -67,6 +68,8 @@ export interface Client {
   readonly model: GitHubModel;
   readonly ctx: ReadContext;
   readonly transport: GitHubTransport;
+  /** Optional permission cache override for comment-author write checks (`null` disables disk cache). */
+  readonly permissionStore?: PermissionStore | null;
   /** The facets the adapter keeps in GitHub's own fields, and priority. */
   readonly facets: GitHubFacets;
   /** The repository's facets, resolved. */
@@ -199,6 +202,8 @@ export interface ClientOptions {
   credential?: string;
   /** Where detection answers are kept, and the token that fingerprints them; none by default. */
   detection?: Pick<GitHubFacetOptions, "cache" | "token" | "detected">;
+  /** Where verified collaborator permissions are kept (`null` disables disk cache). */
+  permissionStore?: PermissionStore | null;
 }
 
 const DISPATCH_READS = new WeakMap<
@@ -288,6 +293,9 @@ export function gitHubClient(opts: ClientOptions): Client {
     model,
     ctx,
     transport,
+    ...(opts.permissionStore === undefined
+      ? {}
+      : { permissionStore: opts.permissionStore }),
     facets,
     facetSlots,
     fields,
