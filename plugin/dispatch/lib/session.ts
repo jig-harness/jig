@@ -184,6 +184,11 @@ const VALIDATION_BOUND_LINE =
  */
 const BATCH_VALIDATION_BOUND_LINE = `${VALIDATION_BOUND_LINE} For a fixed batch, the repository's validation plan on each member's staged work before its commit and once over the whole batch diff before the pull request are each a required validation of its own, never a retry: run each once and never drop the whole-batch validation to stay within this bound.`;
 
+/** The validation bound line a pickup's prompt carries. */
+function validationBoundLine(isBatch: boolean): string {
+  return isBatch ? BATCH_VALIDATION_BOUND_LINE : VALIDATION_BOUND_LINE;
+}
+
 /**
  * Why a pickup pushes and records before it ends, whatever ends it: work
  * left only in its tree, or an end with no result, leaves the item claimed
@@ -440,7 +445,7 @@ function pickupPassPrompt(
     "The skill invocation above carries no argument by design: the launch details at the end name the target item (`Target item:`) and, for a fixed served batch, its member keys, and that launch details section is the argument the skill's workflow reads.",
     FOREGROUND_LINE,
     PUSH_BEFORE_VALIDATION_LINE,
-    isBatch ? BATCH_VALIDATION_BOUND_LINE : VALIDATION_BOUND_LINE,
+    validationBoundLine(isBatch),
     PUSH_AND_RECORD_LINE,
     `Where a step needs a person's decision, do not guess: carry out what does not depend on it, then stop, and end your output with one line that starts "${QUESTION_PREFIX}" and states what the person must decide, with no secret or personal data in it. The dispatcher sends that line to a person.`,
     ...staticFramingLines(true),

@@ -861,7 +861,7 @@ function redBaseClaim(
   return false;
 }
 
-/** Retry a failed pickup under its own claim before starting the stall timer, unless a gates-failed report stopped it: that failure is handed off with its diagnosis, never given a fresh validation allowance (and the ordinary stall relaunch skips it too, in `pickup-relaunch.ts`). */
+/** Retry a failed pickup under its own claim before starting the stall timer; the shared relaunch rule hands off a pickup whose report stopped on gates-failed instead of relaunching it. */
 function retryFailedPickup(
   item: ClaimedItem,
   input: PickupInput,
@@ -871,7 +871,6 @@ function retryFailedPickup(
   const { held, pr, latest } = seen;
   if (
     latest?.result !== "failed" ||
-    latest.report?.report.cause === "gates-failed" ||
     latest.record.claimedItems?.includes(item.key) !== true ||
     (item.served === true && item.servedAssignee === undefined) ||
     pr.read.kind !== "none" ||
