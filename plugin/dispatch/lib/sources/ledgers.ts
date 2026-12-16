@@ -275,17 +275,19 @@ export function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
 }
 
 /** A card can re-arm a converged drive only after the forge confirms it is stale. */
-export async function stationRearmable(
+export async function stationRearmRefusal(
   ledger: Ledger,
   pull: Pick<OpenPr, "headRefOid" | "mergeable" | "baseRefName">,
   baseHead: Reading["baseHead"],
-): Promise<boolean> {
-  if (ledger.driver.exit !== DRIVE_EXIT.CONVERGED) return rearmableStop(ledger);
+): Promise<string | null> {
+  if (!rearmableStop(ledger, true))
+    return "no eligible stopped drive to re-arm";
+  if (ledger.driver.exit !== DRIVE_EXIT.CONVERGED) return null;
   const convergence = convergedClass(
     ledger,
     await factsOf(pull, ledger, { baseHead }),
   );
-  return rearmableStop(ledger, convergence.class === "stale");
+  return convergence.class === "stale" ? null : convergence.why;
 }
 
 /** A stop on a conflict, re-driven once for the pair of heads it was read at. */

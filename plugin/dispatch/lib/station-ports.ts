@@ -40,7 +40,7 @@ import { stateRoot } from "../receipts.ts";
 import { readMarkers } from "./followup-marker.ts";
 import { recordTerminalWaiver } from "./followup-waivers.ts";
 import { baseHeads } from "./sources/base-heads.ts";
-import { stationRearmable } from "./sources/ledgers.ts";
+import { stationRearmRefusal } from "./sources/ledgers.ts";
 import { editLabels, openPullRequest, pullRequestLabels } from "./forge.ts";
 import {
   OWNER_EFFECT_MS,
@@ -817,15 +817,14 @@ async function rearmDrive(
   );
   if (!verified.ok) return refused(verified.failure.reason);
   const { canonical } = snapshotFromListing(verified.value, inputs.login);
-  if (
-    canonical?.parsed.kind !== "ledger" ||
-    !(await stationRearmable(
-      canonical.parsed.ledger,
-      pull.value,
-      baseHeads(slug, (read) => read(), inputs.bound),
-    ))
-  )
+  if (canonical?.parsed.kind !== "ledger")
     return refused(`PR #${pr} has no eligible stopped drive to re-arm`);
+  const reason = await stationRearmRefusal(
+    canonical.parsed.ledger,
+    pull.value,
+    baseHeads(slug, (read) => read(), inputs.bound),
+  );
+  if (reason !== null) return refused(`PR #${pr}: ${reason}`);
   return publishStationRearm(inputs.ownerPermit, inputs.login, target, label, {
     comment: canonical.comment.id,
     generation: canonical.parsed.ledger.generation,

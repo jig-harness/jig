@@ -21,6 +21,7 @@ import {
   localRunner,
 } from "../../shared/orca-workspace/runner.ts";
 import { replacementSetup } from "../lib/runtime/replacement-setup.ts";
+import { OrcaError } from "../../shared/orca-workspace/envelope.ts";
 import { openWorkspace } from "../../shared/workspace-open.ts";
 import { prepareReplacement } from "../lib/runtime/superseded-head.ts";
 import { cloneKey } from "../../skills/drive-pr/scripts/lib/state/clone-key.ts";
@@ -351,6 +352,76 @@ describe("a workspace's proof against its pull request's head", () => {
     expect(readFileSync(join(r.ws, "notes"), "utf8")).toBe("local");
   });
 
+  for (const fail of ["ownership", "upstream"]) {
+    it(`retries a replacement after ${fail} fails and the published head changes again`, () => {
+      const r = repos();
+      const ctx = context(r.origin);
+      const removed = {
+        actor: "wt-0123456789abcdef",
+        previous: ["b".repeat(40)],
+        clone: cloneKey(join(r.clone, ".git")),
+        request: 12,
+        pr: 7,
+      };
+      git("-C", r.clone, "worktree", "remove", r.ws);
+      const run = ctx.run;
+      ctx.run = (argv, options) =>
+        argv.includes("--set-upstream-to")
+          ? { status: 1, stdout: "", stderr: "upstream failed" }
+          : run(argv, options);
+      expect(() =>
+        openWorkspace(
+          { host: ctx, runHook: () => undefined },
+          r.clone,
+          {
+            branch: BRANCH,
+            expectedHead: r.head,
+            ...replacementSetup(ctx, BRANCH, r.head, removed),
+          },
+          {
+            existing: () => null,
+            create: () => {
+              git("-C", r.clone, "worktree", "add", r.ws, BRANCH);
+              return { path: r.ws, id: "replacement", branch: BRANCH };
+            },
+            prepare: () => {
+              if (fail === "ownership") throw new OrcaError("ownership failed");
+            },
+          },
+        ),
+      ).toThrow(`${fail} failed`);
+      ctx.run = run;
+      const next = git(
+        "-C",
+        r.origin,
+        "commit-tree",
+        `${BRANCH}^{tree}`,
+        "-m",
+        "next",
+      );
+      git("-C", r.origin, "update-ref", `refs/heads/${BRANCH}`, next);
+      const retry = () =>
+        prepareReplacement(
+          ctx,
+          r.clone,
+          BRANCH,
+          next,
+          removed,
+          () => [],
+          () => ({ pids: [] }),
+        );
+      ctx.run = (argv, options) =>
+        argv.includes("checkout")
+          ? { status: 1, stdout: "", stderr: "checkout interrupted" }
+          : run(argv, options);
+      expect(retry()).toContain("checkout interrupted");
+      expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(r.head);
+      ctx.run = run;
+      expect(retry()).toBeNull();
+      expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(next);
+      expect(retry()).toBeNull();
+    });
+  }
   it("advances only an unheld branch in the original clone at its recorded head", () => {
     const r = repos();
     const ctx = context(r.origin);

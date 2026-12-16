@@ -694,6 +694,7 @@ async function admitAndOpen(
     previous,
     original,
   );
+  if (typeof removed === "string") return { outcome: waits(action, removed) };
   if (!removed && original?.missingOriginal && "waits" in original) {
     track?.treeMissing(original.waits);
     return { outcome: waits(action, original.waits) };

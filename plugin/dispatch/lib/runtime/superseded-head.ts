@@ -1,5 +1,6 @@
 /** A stopped drive can leave a published head behind when the branch is rewritten. */
-import { sameReplacement } from "./replacement-setup.ts";
+import { attempt } from "../../../shared/outcome.ts";
+import { sameReplacement, replacementSetup } from "./replacement-setup.ts";
 import { idleAtRecordedHead } from "../../../shared/idle-holder.ts";
 import { treeDrivers } from "../../../skills/drive-pr/scripts/lib/state/tree-drivers.ts";
 import { cwdHolders } from "../../../shared/process-cwd.ts";
@@ -38,8 +39,10 @@ export function recoverCheckout(
   at: string,
   head: string,
   scan = cwdHolders,
+  drivers = treeDrivers,
+  beforeMove?: () => string | null,
 ): string | null {
-  const veto = idleAtRecordedHead(ctx, path, branch, at, treeDrivers, scan);
+  const veto = idleAtRecordedHead(ctx, path, branch, at, drivers, scan);
   if (veto !== null) return veto;
   const check = (expected: string | null, ...args: string[]) => {
     const result = ctx.run([
@@ -59,6 +62,7 @@ export function recoverCheckout(
   return (
     check(`refs/heads/${branch}`, "symbolic-ref", "-q", "HEAD") ??
     check(at, "rev-parse", "HEAD") ??
+    beforeMove?.() ??
     check(
       null,
       "checkout",
@@ -89,7 +93,7 @@ function branchAt(
   git: Git,
   ref: string,
   head: string,
-  removed: RemovedTree,
+  authorized: (at: string) => boolean,
 ): { at: string | null } | { reason: string } {
   const read = git("rev-parse", "--verify", "--quiet", ref);
   if (read.status === 1) return { at: null };
@@ -98,8 +102,8 @@ function branchAt(
       reason: `cannot read the local branch (exit ${read.status}): ${output(read)}`,
     };
   const at = read.stdout.trim();
+  if (!authorized(at)) return { reason: UNRECORDED_BRANCH };
   if (at === head) return { at };
-  if (!removed.previous.includes(at)) return { reason: UNRECORDED_BRANCH };
   const fetch = git("fetch", "--quiet", "--no-tags", "origin", ref);
   if (fetch.status !== 0)
     return {
@@ -151,6 +155,21 @@ export function prepareReplacement(
   drivers = treeDrivers,
   scan = cwdHolders,
 ): string | null {
+  const result = attempt("unreadable", "the replacement checkout", () =>
+    prepareBoundTree(ctx, path, branch, head, removed, drivers, scan),
+  );
+  return result.ok ? result.value : result.failure.reason;
+}
+
+function prepareBoundTree(
+  ctx: Context,
+  path: string,
+  branch: string,
+  head: string,
+  removed: RemovedTree,
+  drivers: typeof treeDrivers,
+  scan: typeof cwdHolders,
+): string | null {
   const git = (...args: string[]) => ctx.run(["git", "-C", path, ...args]);
   const common = git("rev-parse", "--path-format=absolute", "--git-common-dir");
   if (common.status !== 0 || !common.stdout.trim())
@@ -158,14 +177,38 @@ export function prepareReplacement(
   if (peekCloneKey(common.stdout.trim()) !== removed.clone)
     return "the replacement would open in another clone";
   const ref = `refs/heads/${branch}`;
-  const proof = branchAt(git, ref, head, removed);
-  if ("reason" in proof) return proof.reason;
   const tree = checkout(git, branch, removed);
   if ("reason" in tree) return tree.reason;
-  if (tree.path !== null) {
-    if (!sameReplacement(ctx, tree.path, branch, head, removed))
-      return "the branch holder belongs to another request";
-    return idleAtRecordedHead(ctx, tree.path, branch, head, drivers, scan);
+  const held = tree.path;
+  const proof = branchAt(git, ref, head, (at) =>
+    held === null
+      ? at === head || removed.previous.includes(at)
+      : sameReplacement(ctx, held, branch, at, removed),
+  );
+  if ("reason" in proof) return proof.reason;
+  if (held !== null) {
+    if (proof.at === null) return UNRECORDED_BRANCH;
+    if (proof.at === head)
+      return idleAtRecordedHead(ctx, held, branch, head, drivers, scan);
+    // Keep the old binding until Git has moved. Either side of an interrupted
+    // checkout remains provable on the next attempt.
+    return recoverCheckout(
+      ctx,
+      held,
+      branch,
+      proof.at,
+      head,
+      scan,
+      drivers,
+      () => {
+        if (sameReplacement(ctx, held, branch, head, removed)) return null;
+        const write = replacementSetup(ctx, branch, head, removed).onAttached(
+          held,
+          false,
+        );
+        return write.ok ? null : write.failure.reason;
+      },
+    );
   }
   if (proof.at === null || proof.at === head) return null;
   const advanced = git("update-ref", "--no-deref", ref, head, proof.at);

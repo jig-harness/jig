@@ -28,7 +28,7 @@ import { readEnded, recordExit, writeRecord } from "../lib/launches.ts";
 import type { SessionsReport, Workspace } from "../lib/runtime/port.ts";
 import type { SharedContext } from "../lib/shared-launches.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
-import { stationRearmable } from "../lib/sources/ledgers.ts";
+import { stationRearmRefusal } from "../lib/sources/ledgers.ts";
 import { stoppedLedger } from "./fixtures.ts";
 import { type StationInputs, stationPorts } from "../lib/station-ports.ts";
 import { closeStateDb } from "../lib/state.ts";
@@ -42,22 +42,22 @@ it("offers re-arm after convergence only when the forge confirms a stale drive",
   const verifiedSha = "a".repeat(40);
   const ledger = stoppedLedger(7, DRIVE_EXIT.CONVERGED, { verifiedSha });
   const changed = { headRefOid: "b".repeat(40), mergeable: "MERGEABLE" };
-  expect(await stationRearmable(ledger, changed, noBase)).toBe(true);
+  expect(await stationRearmRefusal(ledger, changed, noBase)).toBeNull();
   expect(
-    await stationRearmable(
+    await stationRearmRefusal(
       ledger,
       { ...changed, headRefOid: verifiedSha },
       noBase,
     ),
-  ).toBe(false);
+  ).not.toBeNull();
   expect(
-    await stationRearmable(
+    await stationRearmRefusal(
       ledger,
       { ...changed, mergeable: "UNKNOWN" },
       noBase,
     ),
-  ).toBe(false);
-  expect(await stationRearmable(ledger, {}, noBase)).toBe(false);
+  ).not.toBeNull();
+  expect(await stationRearmRefusal(ledger, {}, noBase)).not.toBeNull();
 });
 
 it("checks the live base before re-arming a conflicting converged drive", async () => {
@@ -70,16 +70,16 @@ it("checks the live base before re-arming a conflicting converged drive", async 
     baseRefName: "main",
   };
   expect(
-    await stationRearmable(ledger, pull, async (branch) => {
+    await stationRearmRefusal(ledger, pull, async (branch) => {
       expect(branch).toBe("main");
       return { oid: "c".repeat(40) };
     }),
-  ).toBe(true);
+  ).toBeNull();
   expect(
-    await stationRearmable(ledger, pull, async () => ({
+    await stationRearmRefusal(ledger, pull, async () => ({
       unreadable: "offline",
     })),
-  ).toBe(false);
+  ).toContain("offline");
 });
 
 const FREE: SessionsReport = { ok: true, source: "test", workspaces: [] };

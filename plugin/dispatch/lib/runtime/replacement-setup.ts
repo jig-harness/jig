@@ -16,7 +16,7 @@ function binding(
   head: string,
   removed: RemovedTree,
 ) {
-  const file = join(gitDirOf({ host: ctx }, path), "jig-rearm-request");
+  const file = join(gitDirOf({ host: ctx }, path), `jig-rearm-request-${head}`);
   const value = JSON.stringify([
     removed.clone,
     removed.actor,
@@ -47,12 +47,15 @@ export function replacementSetup(
   head: string,
   removed: RemovedTree,
 ) {
+  const check = (path: string) =>
+    attempt("unreadable", "the replacement binding", () =>
+      sameReplacement(ctx, path, branch, head, removed),
+    );
   return {
+    recoverUnowned: check,
     onAttached(path: string, reattached: boolean) {
       if (reattached) {
-        const match = attempt("unreadable", "the replacement binding", () =>
-          sameReplacement(ctx, path, branch, head, removed),
-        );
+        const match = check(path);
         if (!match.ok) return match;
         return match.value
           ? ok(undefined)

@@ -23,7 +23,7 @@ export interface WorkspaceOpenOptions {
   base?: string;
   createHook?: boolean;
   expectedHead?: string;
-  /** Persist caller identity after ownership and before setup can fail. */
+  /** Persist caller identity before backend ownership and setup can fail. */
   onAttached?: (path: string, reattached: boolean) => Outcome<void>;
 }
 export interface WorkspaceBackend<T extends WorkspaceCheckout> {
@@ -66,11 +66,10 @@ export function attachWorkspace<T extends WorkspaceCheckout>(
     }
     worktree = backend.create(branch, from, action.kind);
   }
-  // A process-backed checkout must be owned before upstream repair can make
-  // another opener observe and reuse it.  Keep this before every operation
-  // that can fail after the checkout exists, including expected-head checks.
-  backend.prepare?.(worktree);
+  // Bind the checkout before ownership publication can fail. The backend
+  // must still publish ownership even if the caller could not bind it.
   const attached = onAttached?.(worktree.path, found !== null);
+  backend.prepare?.(worktree);
   if (attached && !attached.ok)
     throw new OrcaError(attached.failure.reason, { cause: attached.failure });
   ensureUpstreamTracking(port.host, repository, branch);

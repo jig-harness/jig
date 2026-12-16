@@ -1,5 +1,6 @@
 import {
   localContext,
+  output,
   withLimit,
 } from "../../../shared/orca-workspace/runner.ts";
 import { attempt } from "../../../shared/outcome.ts";
@@ -64,7 +65,7 @@ export function replacementFor(
   action: Action,
   previous: readonly string[] | undefined,
   original: (Opened & { missingOriginal?: true }) | undefined,
-): RemovedTree | undefined {
+): RemovedTree | string | undefined {
   if (
     !original ||
     (!original.missingOriginal && !("workspace" in original)) ||
@@ -93,7 +94,7 @@ function eligibleReplacement(
   previous: readonly string[],
   request: number,
   missing: boolean,
-): RemovedTree | undefined {
+): RemovedTree | string | undefined {
   const candidates = workspaces.filter(
     (w) => w.prs.includes(pr.number) || w.branch === pr.head,
   );
@@ -123,10 +124,17 @@ function eligibleReplacement(
   const proof = attempt("unreadable", "replacement checkout", () => {
     const ctx = withLimit(localContext(), 10000);
     const head = ctx.run(["git", "-C", candidate.path, "rev-parse", "HEAD"]);
-    return (
-      head.status === 0 &&
-      sameReplacement(ctx, candidate.path, pr.head, head.stdout.trim(), removed)
-    );
+    if (head.status !== 0)
+      return `cannot read the replacement head (exit ${head.status}): ${output(head)}`;
+    return sameReplacement(
+      ctx,
+      candidate.path,
+      pr.head,
+      head.stdout.trim(),
+      removed,
+    )
+      ? removed
+      : undefined;
   });
-  return proof.ok && proof.value ? removed : undefined;
+  return proof.ok ? proof.value : proof.failure.reason;
 }
