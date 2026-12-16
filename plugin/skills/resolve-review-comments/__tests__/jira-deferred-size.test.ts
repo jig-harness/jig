@@ -4,6 +4,7 @@ import {
   SITE,
   STORES,
 } from "../../do-item/__tests__/jira-facet-fixtures.ts";
+import { JIG_TAXONOMY } from "../../do-item/__tests__/github-fixtures.ts";
 import {
   type Call,
   type Overlay,
@@ -112,6 +113,31 @@ test("an unavailable screen omits a default absent from the configured size voca
   expect(result.filed).toMatchObject([{ key: "ENG-1" }]);
   expect(fields).not.toHaveProperty("customfield_10050");
   expect(writes(calls)).toEqual(["POST issue"]);
+});
+
+test("a default outside the size taxonomy leaves only that entry to a person", async () => {
+  const stores: Overlay = {
+    issue_tracker: {
+      facets: {
+        type: { store: "native", values: { feature: "Story" } },
+        size: {
+          store: "field",
+          field: "Size",
+          values: { xs: "XS", medium: "M", large: "L", xl: "XL" },
+        },
+      },
+    },
+    taxonomy: {
+      ...JIG_TAXONOMY,
+      sizes: (JIG_TAXONOMY.sizes ?? []).filter((v) => v !== "small"),
+    },
+  };
+  const { result, calls } = await file(true, undefined, stores);
+  expect(result.why).toBeNull();
+  expect(result.forPerson).toMatchObject([
+    { why: expect.stringContaining("its size 'small' is no size") },
+  ]);
+  expect(writes(calls)).toEqual([]);
 });
 
 test("a deferred bug defaults to small where the field is available", async () => {

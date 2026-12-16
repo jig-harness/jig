@@ -262,8 +262,9 @@ records, the highest priority its findings' severities map to (`unknown` as
 medium), their union of categories, and the recorded size. An unsized finding
 defaults to `small` unless the selected issue type's create screen, or an
 existing batch's edit screen, lacks the size field. In that case Jig omits the
-default and still reports a missing field for a recorded size. The issue's description carries every finding's
-severity and category. Where the repository's label taxonomy requires a group
+default and still reports a missing field for a recorded size. Where the field
+is there but the repository's sizes have no `small`, Jig leaves that finding for
+a person. The issue's description carries every finding's severity and category. Where the repository's label taxonomy requires a group
 beyond the size (a `repo` group, say) or a category (an `area`), it adds the
 labels from the change-area catalog (`drive.change_areas_catalog`): the
 tracker labels of the areas whose own globs match the file the review thread

@@ -28,6 +28,8 @@ export interface TrackerDeferral {
   size?: string | undefined;
   /** Only a synthesized size may be omitted when its field is unavailable. */
   defaultedSize?: boolean;
+  /** Why the default cannot be written where a screen holds the size field. */
+  sizeRefusal?: string | undefined;
   labels: string[];
   /** Refuse a combined label set that violates this consumer's taxonomy. */
   labelConflict?: (labels: string[]) => string | undefined;
@@ -236,6 +238,13 @@ function batchDraft(d: TrackerDeferral) {
   };
 }
 
+/** A finding a person files: refused before anything is written. */
+export class DeferralRefused extends JigError {
+  constructor(why: string) {
+    super("deferral", why);
+  }
+}
+
 /** Resolve the default once so repair and verification agree with the write. */
 async function sizedBatch(
   tracker: Tracker,
@@ -253,15 +262,19 @@ async function sizedBatch(
     found === null
       ? (await tracker.filedAs?.(batchDraft(d)))?.nativeType
       : found.nativeType;
-  if (nativeType == null) return d;
-  const unavailable = await tracker.unavailableFacets(
-    nativeType,
-    ["size"],
-    found?.identifier,
-    undefined,
-    { editOnly: true },
-  );
-  return unavailable.includes("size") ? { ...d, size: undefined } : d;
+  const unavailable =
+    nativeType == null
+      ? []
+      : await tracker.unavailableFacets(
+          nativeType,
+          ["size"],
+          found?.identifier,
+          undefined,
+          { editOnly: true },
+        );
+  if (unavailable.includes("size")) return { ...d, size: undefined };
+  if (d.sizeRefusal !== undefined) throw new DeferralRefused(d.sizeRefusal);
+  return d;
 }
 
 async function createBatch(
@@ -363,6 +376,7 @@ export async function deferToTracker(
   const alreadyPresent =
     found !== null && hasFinding(found.description, d.identity);
   if (found !== null) assertBatch(found, d);
+  const batch = await sizedBatch(tracker, d, found);
   if (d.dryRun)
     return {
       identifier: found?.identifier ?? "(new batch)",
@@ -370,7 +384,6 @@ export async function deferToTracker(
       created,
       alreadyPresent,
     };
-  const batch = await sizedBatch(tracker, d, found);
   let issue = found ?? (await createBatch(tracker, batch));
   for (let attempt = 0; attempt < 3; attempt += 1) {
     issue = await persist(tracker, issue, batch, targets);

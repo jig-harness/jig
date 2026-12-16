@@ -56,6 +56,7 @@ import { deferralTrackerConfig } from "./lib/deferral-config.ts";
  * section lacks.
  */
 import {
+  DeferralRefused,
   deferToTracker,
   findingIdentityLines,
 } from "./lib/tracker-defer-batch.ts";
@@ -152,14 +153,18 @@ function facetValue(slot: FacetSlot, recorded: string): string | null {
   return slot.values.includes(named) ? named : null;
 }
 
+type EntryFacets = Pick<NewIssue, "type" | "priority" | "size"> & {
+  sizeRefusal?: string;
+};
+
 /**
  * The facets an entry is filed with, or why a person files it: its type,
  * the priority its severity maps to, and its size (else `small`). A facet the
  * repository has no store for is left out, as the write would refuse it.
  * Where the tracker can tell which fields a screen holds (`screened`), a
- * default size the repository lacks is not refused here: the batch writer
- * omits it where the screen has no size field, and the write refuses it
- * where the screen has one.
+ * default size the repository lacks is not refused here but carried as
+ * `sizeRefusal`: the batch writer omits the size where the screen has no size
+ * field, and refuses the entry where the screen has one.
  * Without the repository's facets (no tracker to file with) only the
  * recorded fields are checked.
  */
@@ -167,7 +172,7 @@ export function entryFacets(
   entry: DeferredEntry,
   facets: Facets | null,
   screened = false,
-): Pick<NewIssue, "type" | "priority" | "size"> | { why: string } {
+): EntryFacets | { why: string } {
   if (entry.type === undefined || entry.severity === undefined)
     return {
       why: "it records no type or severity, as an entry deferred before entries recorded them",
@@ -176,7 +181,7 @@ export function entryFacets(
     return {
       why: `its severity '${entry.severity}' is none of ${Object.keys(SEVERITY_TO_PRIORITY).join(", ")}`,
     };
-  const out: Pick<NewIssue, "type" | "priority" | "size"> = {
+  const out: EntryFacets = {
     priority: severityPriority(entry.severity),
   };
   for (const [facet, recorded] of [
@@ -187,20 +192,15 @@ export function entryFacets(
     const slot = facets[facet];
     if (!usable(slot)) continue;
     const value = facetValue(slot, recorded);
-    if (
-      value === null &&
-      screened &&
-      facet === "size" &&
-      entry.size === undefined
-    ) {
-      out.size = DEFAULT_SIZE;
+    if (value !== null) {
+      out[facet] = value;
       continue;
     }
-    if (value === null)
-      return {
-        why: `its ${facet} '${recorded}' is no ${facet} of this repository (${slot.values.join(", ")})`,
-      };
-    out[facet] = value;
+    const why = `its ${facet} '${recorded}' is no ${facet} of this repository (${slot.values.join(", ")})`;
+    if (!screened || facet !== "size" || entry.size !== undefined)
+      return { why };
+    out.size = DEFAULT_SIZE;
+    out.sizeRefusal = why;
   }
   return out;
 }
@@ -208,6 +208,7 @@ export function entryFacets(
 /** What an entry is filed as: its facets and its labels. */
 interface Plan {
   facets: Pick<NewIssue, "type" | "priority" | "size">;
+  sizeRefusal?: string | undefined;
   labels: string[];
   labelConflict?: (labels: string[]) => string | undefined;
 }
@@ -427,6 +428,7 @@ async function readyHeld(
     priority: severityPriority(entry.severity ?? "unknown"),
     size: context.plan?.facets.size,
     defaultedSize: entry.size === undefined,
+    sizeRefusal: context.plan?.sizeRefusal,
     labels: context.plan?.labels ?? found.issue.labels,
     ...(context.plan?.labelConflict === undefined
       ? {}
@@ -470,6 +472,7 @@ async function issueOf(
           priority: draft.priority ?? 3,
           size: draft.size,
           defaultedSize: entry.size === undefined,
+          sizeRefusal: context.plan?.sizeRefusal,
           labels: draft.labels,
           originating: context.originating,
         }),
@@ -576,11 +579,15 @@ export async function fileDeferred(
       how,
       originating: opts.originating ?? originatingFromBody(body),
     });
+    if (step.refused === true) {
+      result.forPerson.push({ entry, why: step.why });
+      continue;
+    }
     if (step.why === null) {
       result.filed.push(step.filing);
       continue;
     }
-    const held = step.filing === null ? [] : [step.filing];
+    const held = [step.filing].filter((filing) => filing !== null);
     result.unrecorded.push(...held);
     result.remaining = open.slice(i + held.length).map((o) => o.entry);
     result.why = step.why;
@@ -619,8 +626,9 @@ function planner(
   return async (entry) => {
     const recorded = recordedEntryError(entry, opts.reviewVocabulary);
     if (recorded !== null) return { why: recorded };
-    const facets = entryFacets(entry, opts.facets, opts.screened);
-    if ("why" in facets) return facets;
+    const checked = entryFacets(entry, opts.facets, opts.screened);
+    if ("why" in checked) return checked;
+    const { sizeRefusal, ...facets } = checked;
     let file: FindingFile = { none: "it is a summary finding" };
     const entryType = facets.type ?? entry.type;
     if (
@@ -648,6 +656,7 @@ function planner(
     if ("why" in labels) return labels;
     return {
       facets,
+      sizeRefusal,
       labels: labels.labels,
       ...(taxonomy === null
         ? {}
@@ -765,7 +774,9 @@ async function fileOne(
     onFiled?: (f: Filing) => void;
   },
 ): Promise<
-  { filing: Filing; why: null } | { filing: Filing | null; why: string }
+  | { filing: Filing; why: null; refused?: false }
+  | { filing: Filing | null; why: string; refused?: false }
+  | { filing: null; why: string; refused: true }
 > {
   let got: Got;
   try {
@@ -794,6 +805,8 @@ async function fileOne(
             },
           );
   } catch (err) {
+    if (err instanceof DeferralRefused)
+      return { filing: null, why: err.message, refused: true };
     return { filing: null, why: `the tracker refused: ${message(err)}` };
   }
   const { issue, reused, stale } = got;
