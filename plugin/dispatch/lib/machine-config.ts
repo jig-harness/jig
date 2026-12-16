@@ -24,6 +24,7 @@
  *     identity: me@example.com
  *     max_per_account: 2
  *     # stages: [pickup, followup] # the launching stages it serves; every one when left out
+ *     # stage_caps: {rearm: 1}     # the most slots one launching stage may hold; none when left out
  *     # tiers: [simple, standard]  # the pickup complexity tiers it serves; every one when left out
  *     # escalate_repairs: false    # hand conflict and CI-repair re-drives to a non-escalating account (true for a provider account)
  *   - name: router           # a provider account: provider-account.ts has every key
@@ -158,6 +159,7 @@ import {
   type ServedStage,
 } from "./account-stages.ts";
 import type { Tier } from "./account-tiers.ts";
+import type { StageCaps } from "./account-stage-caps.ts";
 import {
   type PrioritiesSettings,
   prioritiesSettings,
@@ -198,6 +200,10 @@ export interface MachineAccount {
   maxPerAccountSource?: string;
   /** The launching stages it serves (`account-stages.ts`); absent, every one. */
   stages?: ServedStage[];
+  /** The most slots each capped launching stage may hold on it (`account-stage-caps.ts`); absent, none. */
+  stageCaps?: StageCaps;
+  /** The local file that supplied the stage caps, when it overrode the base. */
+  stageCapsSource?: string;
   /** The pickup complexity tiers it serves (`account-tiers.ts`); absent, every one. */
   tiers?: Tier[];
   /** The pass deadline in seconds for this account's drive and follow-up passes (`accounts[].pass_timeout`); absent, the global pass deadline. */

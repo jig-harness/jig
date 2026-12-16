@@ -3,6 +3,7 @@ import { ok } from "../../shared/outcome.ts";
 import { ACCOUNT_NAME } from "../../shared/address.ts";
 import { accountStages, type ServedStage } from "./account-stages.ts";
 import { accountEscalation } from "./account-escalation.ts";
+import { accountStageCaps, type StageCaps } from "./account-stage-caps.ts";
 import { accountTiers, type Tier } from "./account-tiers.ts";
 import { duration } from "./duration.ts";
 import { type Checked, invalid, text } from "./machine-values.ts";
@@ -31,7 +32,7 @@ function passTimeout(
     : invalid(parsed.failure.reason);
 }
 
-/** An account's `max_per_account` (default `maxPerAccount`), `stages`, `tiers`, `escalate_repairs` and `pass_timeout`, the account `name` named in reasons. */
+/** An account's `max_per_account` (default `maxPerAccount`), `stages`, `stage_caps`, `tiers`, `escalate_repairs` and `pass_timeout`, the account `name` named in reasons. */
 export function slotsAndStages(
   value: Record<string, unknown>,
   where: string,
@@ -40,6 +41,7 @@ export function slotsAndStages(
 ): Checked<{
   maxPerAccount: number;
   stages?: ServedStage[];
+  stageCaps?: StageCaps;
   tiers?: Tier[];
   escalateRepairs?: boolean;
   passTimeoutSec?: number;
@@ -51,6 +53,12 @@ export function slotsAndStages(
     );
   const served = accountStages(value.stages, `${where}.stages (${name})`);
   if (!served.ok) return served;
+  const caps = accountStageCaps(
+    value.stage_caps,
+    `${where}.stage_caps (${name})`,
+    slots,
+  );
+  if (!caps.ok) return caps;
   const tiers = accountTiers(value.tiers, `${where}.tiers (${name})`);
   if (!tiers.ok) return tiers;
   const escalates = accountEscalation(
@@ -63,6 +71,7 @@ export function slotsAndStages(
   return ok({
     maxPerAccount: slots,
     ...(served.value === undefined ? {} : { stages: served.value }),
+    ...(caps.value === undefined ? {} : { stageCaps: caps.value }),
     ...(tiers.value === undefined ? {} : { tiers: tiers.value }),
     ...(escalates.value === undefined
       ? {}
