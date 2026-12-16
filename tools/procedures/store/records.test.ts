@@ -60,6 +60,13 @@ describe("parseRecord", () => {
       expect(content(text).ok).toBe(true);
   });
 
+  it("refuses a case whose head was committed after the study was sealed", () => {
+    const sealed = (headCommitTime: string) =>
+      parseRecord(study({ cases: [studyCase("D", { headCommitTime })] })).ok;
+    expect(sealed("2026-12-16T00:00:00.000Z")).toBe(true);
+    expect(sealed("2026-12-16T00:00:00.001Z")).toBe(false);
+  });
+
   it("takes an input without content exactly when the input was unavailable", () => {
     const withInput = (extra: Record<string, unknown>) => {
       const [first, ...rest] = studyCase("D").inputs as Record<

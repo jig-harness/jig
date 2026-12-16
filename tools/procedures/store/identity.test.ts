@@ -40,6 +40,8 @@ describe("normalization", () => {
     expect(normalizeScope("  progress_review.enabled ")).toBe(
       "progress_review.enabled",
     );
+    for (const root of [".", "./", "/", ""])
+      expect(normalizeScope(root)).toBe(".");
     expect(normalizeScope("A")).not.toBe(normalizeScope("a"));
   });
 

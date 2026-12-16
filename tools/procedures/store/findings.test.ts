@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { renderMarkdown } from "./markdown.ts";
+import type { Store } from "./store.ts";
 import { parseMs } from "../../../plugin/shared/time.ts";
 import {
   AS_OF,
@@ -209,6 +210,51 @@ describe("finding status", () => {
   });
 });
 
+describe("control cases", () => {
+  const control = (store: Store, sealedAt: string) => {
+    const { id } = put(
+      store,
+      study({
+        sealedAt,
+        cases: [
+          studyCase("D", {
+            cohort: "control",
+            headCommitTime: "2026-12-18T00:00:00.000Z",
+          }),
+        ],
+      }),
+    );
+    runPair(store, id);
+  };
+
+  it("never reopen a finding, since a control may be made up", () => {
+    const { store } = seeded();
+    put(store, intervention(FID));
+    put(store, recheck(KEY, { at: "2026-12-20T00:00:00.000Z" }));
+    control(store, "2026-12-21T00:00:00.000Z");
+    expect(statusOf(store)).toBe("resolved");
+    expect(store.model(AS_OF).findings[0]?.cohorts).toEqual([
+      "control",
+      "ordinary",
+    ]);
+  });
+
+  it("are named wherever only they showed a finding", () => {
+    const store = openExample();
+    control(store, "2026-12-21T00:00:00.000Z");
+    const view = store.model(AS_OF);
+    expect(view.findings[0]?.cohorts).toEqual(["control"]);
+    expect(view.findings[0]?.evidence[0]?.cohort).toBe("control");
+    const markdown = renderMarkdown(view);
+    const section = (title: string) =>
+      markdown.slice(markdown.indexOf(title)).split("\n\n")[1];
+    expect(section("## New or changed findings")).toContain(
+      "control case only",
+    );
+    expect(section("## All findings")).toContain("| control |");
+  });
+});
+
 describe("decisions", () => {
   it("keeps every decision's reason in both reports, revisited ones too", () => {
     const { store, studyId } = seeded();
@@ -242,7 +288,20 @@ describe("decisions", () => {
         revisit: "when the release ships",
       },
     ]);
+    expect(view.findings[0]?.revisits).toEqual([
+      {
+        metAt: "2026-12-19T00:00:00.000Z",
+        evidence: ["the reader changed in c9"],
+      },
+    ]);
     const markdown = renderMarkdown(view);
+    const decisions = markdown.slice(markdown.indexOf("## Decisions"));
+    expect(decisions.indexOf("the reader changed in c9")).toBeGreaterThan(
+      decisions.indexOf("The reader is being replaced."),
+    );
+    expect(decisions.indexOf("the reader changed in c9")).toBeLessThan(
+      decisions.indexOf("Waits for the release."),
+    );
     for (const shown of [
       "The reader is being replaced.",
       "when the release ships",

@@ -25,8 +25,9 @@ bun tools/procedures/store/cli.ts expire --repository example/app --retention-da
 ```
 
 `report` and `expire` read the store as of now, or of `--as-of <instant>`. All
-three print one JSON object: exit 0 means done, 1 means the store refused (the
-stable code is on stderr), 2 is a usage error.
+three print one JSON object when done (exit 0). Exit 1 means the store refused,
+with one JSON object and its stable code on stderr; 2 is a usage error, in
+plain text. **`expire` deletes text for good**: read [Expiry](#expiry) first.
 
 - `record` takes one versioned record (`"version": 1` and a `type`) and prints
   its `type`, its `id` and whether it was `created`; `false` means the fact was
@@ -36,8 +37,8 @@ stable code is on stderr), 2 is a usage error.
   `checkReportDigest`. Only a study that names the repository creates its store.
 - `report` writes `report.json` and `report.md` from one model and prints their
   paths (`json`, `markdown`), the store's `revision` and the `asOf` instant.
-- `expire` deletes one repository's evidence text for good; read
-  [Expiry](#expiry) first. 90 days is only an example.
+- `expire` clears one repository's old evidence text. 90 days is only an
+  example.
 
 Anything else for a repository without a store is refused as `no-store`, so a
 mistyped name cannot look like one with nothing to report.
@@ -82,7 +83,7 @@ address reads as an e-mail address.
 
 | `type` | What it records |
 | --- | --- |
-| `study` | Protocol reference and digest, source revisions, per-instance definition, asset, settings, input and profile digests, the ordered cases (instance, case, cohort, basis, base, head, head commit time, snapshot digest, manifest inputs with coverage and gap, and null content when unavailable) and exclusions with reasons. The id is the digest of the content without `sealedAt`; of two copies, the earliest seal time stands. |
+| `study` | Protocol reference and digest, source revisions, per-instance definition, asset, settings, input and profile digests, the ordered cases (instance, case, cohort, basis, base, head, head commit time (not after the seal), snapshot digest, manifest inputs with coverage and gap, and null content when unavailable) and exclusions with reasons. The id is the digest of the content without `sealedAt`; of two copies, the earliest seal time stands. |
 | `bundle` | Sanitized snapshot or excerpt text, keyed by study and digest. The digest is verified on write and on read. Records with the same text share one copy, kept for the latest of their times. |
 | `reservation` | Written before anything is sent. Study, instance, case, arm (`check` or `judge`), attempt number, start time (not before the study's seal) and the reserved charge in whole millionths of a US dollar (`reservedMicroUsd`). Number 1 is the first scheduled attempt whatever the arrival order. |
 | `settlement` | Once per reserved attempt: `complete` or `incomplete` with a reason, finish time (not before the reservation's start), elapsed milliseconds, charge (null while unresolved) and the arm's report in the protocol's shape. A judge also carries the digest of the check report it was given. |
@@ -131,10 +132,13 @@ hyphens as one `-`. A new rule needs a new version and a mapping.
   finding, whether or not it had been resolved: in a case whose head commit is
   no older than that change, or by a live same-scope recheck of it. After
   resolution a recheck of any earlier intervention reopens it too. Resolving it
-  again takes a new intervention. A rejected finding stays rejected. At equal
-  times presence beats absence.
-- **Decisions** are all listed, so a reason outlives the revisit or recurrence
-  that ended it.
+  again takes a new intervention. At equal times presence beats absence.
+- **Rejected** lasts until the decision's condition is met or another decision
+  is made: no intervention, recheck or recurrence ends it.
+- **Control cases** may be made up, so what they show never reopens a finding,
+  and the report says so where only they showed one.
+- **Decisions** are all listed with every condition met, so a reason outlives
+  the revisit or recurrence that ended it.
 - **Seen again** counts the cases that showed the cause in an attempt that
   ended after the standing decision, however old the case's commits are.
 - **Novelty** is separate: `new`, `changed` or `recurring` by comparing kind,
@@ -157,7 +161,9 @@ hyphens as one `-`. A new rule needs a new version and a mapping.
 **This cannot be undone.** `expire` clears the text of every bundle dated at or
 before the retention's cutoff, `--retention-days` (0 to 36500 whole days)
 before now or the `--as-of` instant: the snapshots, claims, recommendations and
-judge reasons. `--retention-days 0` clears all of it. The report
+judge reasons. `--retention-days 0` clears all of it
+dated up to that instant. A later `--as-of` clears more, and there is no dry
+run. The report
 is no backup: it quotes only each finding's latest claim and recommendation,
 and `expire` replaces it with one without them. To keep the text, copy the
 whole store directory while nothing has it open. Digests, evidence references, decisions, costs and
@@ -171,7 +177,8 @@ so no earlier copy of a moved row survives in free space. Then the write-ahead
 log, where SQLite keeps recent changes, is emptied and the report written
 again. The command prints the store's `directory`, `expiredBundles`, the number
 cleared, and `walTruncated`; when that is `false` the log may still hold the
-text, because another process had the store open, so run it again.
+text, because another process had the store open, so run it again. The report
+it leaves describes the `--as-of` instant; run `report` for the present.
 
 A replayed bundle or settlement never restores expired bytes; only a later
 record of the same text does. Nothing but bundle text expires, so put no

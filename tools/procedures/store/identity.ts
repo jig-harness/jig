@@ -58,14 +58,16 @@ export function normalizeInstance(text: string): string {
   return text.trim().normalize("NFC");
 }
 
+/** A path or setting name; the repository's root is `.` however it is written. */
 export function normalizeScope(text: string): string {
-  return text
+  const scope = text
     .trim()
     .normalize("NFC")
     .replaceAll("\\", "/")
     .replace(/\/{2,}/g, "/")
     .replace(/^(\.\/)+/, "")
     .replace(/\/+$/, "");
+  return scope === "" ? "." : scope;
 }
 
 export function normalizeCause(text: string): string {

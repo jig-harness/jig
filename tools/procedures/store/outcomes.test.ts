@@ -131,6 +131,40 @@ describe("several interventions and decisions", () => {
     expect(statusOf(old)).toBe("resolved");
   });
 
+  it("leaves a rejected finding rejected until its condition is met, whatever else is recorded", () => {
+    const rejected = { date: "2026-12-16T12:00:00.000Z" };
+    const pass = { at: "2026-12-18T00:00:00.000Z" };
+    // Rejected, then changed and rechecked anyway.
+    const before = seeded();
+    put(before.store, disp(before.studyId, FID, "rejected", rejected));
+    put(before.store, intervention(FID));
+    expect(statusOf(before.store)).toBe("rejected");
+    put(before.store, recheck(KEY, pass));
+    expect(statusOf(before.store)).toBe("rejected");
+    expect(before.store.model(AS_OF).sections.rejected).toEqual([FID]);
+    // Changed, then rejected, then rechecked.
+    const after = linked();
+    put(
+      after.store,
+      disp(after.studyId, FID, "rejected", {
+        date: "2026-12-17T12:00:00.000Z",
+      }),
+    );
+    put(after.store, recheck(KEY, pass));
+    expect(statusOf(after.store)).toBe("rejected");
+    put(after.store, revisit(FID));
+    expect(statusOf(after.store)).toBe("awaiting-recheck");
+  });
+
+  it("keeps a resolved finding resolved when it is changed or revisited again", () => {
+    const { store } = linked();
+    put(store, recheck(KEY, { at: "2026-12-18T00:00:00.000Z" }));
+    put(store, revisit(FID));
+    expect(statusOf(store)).toBe("resolved");
+    put(store, second());
+    expect(statusOf(store)).toBe("resolved");
+  });
+
   it("does not let a recheck settle a cause that came back while rejected", () => {
     const { store, studyId } = linked();
     put(
@@ -274,6 +308,7 @@ describe("several interventions and decisions", () => {
         case: "D",
         arm: "check",
         number: 1,
+        cohort: "ordinary",
         inputs: ["R", "S"],
       },
     ]);

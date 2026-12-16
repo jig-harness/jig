@@ -12,7 +12,7 @@ import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
 import type { Facts, InterventionFact, StoredFinding } from "./facts.ts";
 import { findingId, normalizeCause, normalizeScope } from "./identity.ts";
 import { readRecheck } from "./outcomes.ts";
-import type { DispositionRecord } from "./records.ts";
+import type { DispositionRecord, StudyCase } from "./records.ts";
 
 export type Status =
   | "outstanding"
@@ -33,6 +33,7 @@ export interface Observation {
   timeMs: number;
   sealedAtMs: number;
   finishedAt: string;
+  cohort: StudyCase["cohort"];
   scope: string;
   cause: string;
   signature: string;
@@ -53,11 +54,14 @@ export interface FindingRow {
   recommendation: string | null;
   observations: number;
   /** Where each observation was made and the manifest inputs it cites. */
+  /** The kinds of case that showed it. */
+  cohorts: StudyCase["cohort"][];
   evidence: {
     study: string;
     case: string;
     arm: "check" | "judge";
     number: number;
+    cohort: StudyCase["cohort"];
     inputs: string[];
   }[];
   firstSeen: string | null;
@@ -66,6 +70,8 @@ export interface FindingRow {
   decision: Decision | null;
   /** Every decision ever made, oldest first, so no reason is lost. */
   decisions: Decision[];
+  /** When a decision's condition for revisiting was met, oldest first. */
+  revisits: { metAt: string; evidence: string[] }[];
   /** Cases that showed the cause again in an attempt that ended after the decision. */
   recurrencesSinceDecision: number;
   interventions: string[];
@@ -110,22 +116,16 @@ function comeBack(state: State): void {
 }
 
 export function observationsOf(facts: Facts): Observation[] {
-  const headTime = new Map<string, number>();
-  const sealed = new Map<string, number>();
-  for (const study of facts.studies) {
-    sealed.set(study.id, study.sealedAtMs);
-    for (const item of study.record.cases)
-      headTime.set(
-        `${study.id}|${item.instance}|${item.case}`,
-        parseMs(item.headCommitTime),
-      );
-  }
+  const cases = new Map<string, { item: StudyCase; sealedAtMs: number }>();
+  for (const { id, sealedAtMs, record } of facts.studies)
+    for (const item of record.cases)
+      cases.set(`${id}|${item.instance}|${item.case}`, { item, sealedAtMs });
   const out: Observation[] = [];
   for (const settlement of facts.settlements) {
-    const timeMs = headTime.get(
+    const studied = cases.get(
       `${settlement.study}|${settlement.instance}|${settlement.case}`,
     );
-    if (timeMs === undefined || timeMs > facts.asOfMs) continue;
+    if (studied === undefined) continue;
     for (const raw of settlement.findings) {
       out.push({
         finding: findingId(
@@ -140,9 +140,10 @@ export function observationsOf(facts: Facts): Observation[] {
         arm: settlement.arm,
         number: settlement.number,
         local: raw.id,
-        timeMs,
-        sealedAtMs: sealed.get(settlement.study) ?? 0,
+        timeMs: parseMs(studied.item.headCommitTime),
+        sealedAtMs: studied.sealedAtMs,
         finishedAt: settlement.finishedAt,
+        cohort: studied.item.cohort,
         scope: normalizeScope(raw.scope),
         cause: normalizeCause(raw.cause),
         signature: [raw.kind, raw.claimDigest, raw.recommendationDigest].join(
@@ -162,7 +163,10 @@ function eventsFor(
   scope: string | null,
 ): Event[] {
   const events: Event[] = [];
-  for (const item of observations.filter((obs) => obs.finding === id))
+  // A control case may be made up, so it says nothing of the repository now.
+  for (const item of observations.filter(
+    (obs) => obs.finding === id && obs.cohort !== "control",
+  ))
     events.push({
       timeMs: item.timeMs,
       rank: 1,
@@ -204,7 +208,8 @@ function eventsFor(
       id: `intervention:${fact.key}`,
       apply: (state) => {
         state.intervention = fact.key;
-        if (state.status !== "resolved") state.status = "awaiting-recheck";
+        if (state.status !== "resolved" && state.status !== "rejected")
+          state.status = "awaiting-recheck";
       },
     });
     events.push(...recheckEvents(fact, facts, scope));
@@ -231,7 +236,7 @@ function recheckEvents(
       apply: (state) => {
         const latest = state.intervention === fact.key;
         if (effect === "resolves") {
-          if (latest) state.status = "resolved";
+          if (latest && state.status !== "rejected") state.status = "resolved";
         } else if (latest || state.status === "resolved") comeBack(state);
       },
     });
@@ -390,11 +395,13 @@ export function deriveFindings(
       claim: text(latest?.raw.claimDigest),
       recommendation: text(latest?.raw.recommendationDigest),
       observations: seen.length,
+      cohorts: [...new Set(seen.map((obs) => obs.cohort))].sort(),
       evidence: seen.map((obs) => ({
         study: obs.study,
         case: obs.case,
         arm: obs.arm,
         number: obs.number,
+        cohort: obs.cohort,
         inputs: obs.raw.evidence,
       })),
       firstSeen: times.length === 0 ? null : isoFromMs(Math.min(...times)),
@@ -404,6 +411,10 @@ export function deriveFindings(
         .filter((item) => item.finding === id)
         .sort((a, b) => (a.date < b.date ? -1 : 1))
         .map(decisionOf),
+      revisits: facts.revisits
+        .filter((item) => item.finding === id)
+        .map(({ metAt, evidence }) => ({ metAt, evidence }))
+        .sort((a, b) => (a.metAt < b.metAt ? -1 : 1)),
       recurrencesSinceDecision: seenSince(seen, state.decision?.date),
       interventions: facts.interventions
         .filter((item) => item.record.finding === id)

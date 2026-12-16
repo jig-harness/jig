@@ -41,10 +41,14 @@ const NOT_HELD = "text not held (see Missing evidence)";
 const placeOf = (row: FindingRow): string =>
   cell(`${row.instance ?? "?"} / ${row.scope ?? "?"} / ${row.cause ?? "?"}`);
 
+const controlOnly = (row: FindingRow): boolean =>
+  row.cohorts.length > 0 && row.cohorts.every((name) => name === "control");
+
+const claimOf = (row: FindingRow): string =>
+  cell(row.claim ?? (row.claimDigest === null ? "no observation" : NOT_HELD));
+
 function findingLine(row: FindingRow): string {
-  const claim =
-    row.claim ?? (row.claimDigest === null ? "no observation" : NOT_HELD);
-  return `${code(row.id.slice(0, 11))} ${placeOf(row)}: ${row.status}, ${row.novelty ?? "unseen"}; ${cell(claim)}`;
+  return `${code(row.id.slice(0, 11))} ${placeOf(row)}: ${row.status}, ${row.novelty ?? "unseen"}${controlOnly(row) ? ", control case only" : ""}; ${claimOf(row)}`;
 }
 
 function findingSection(
@@ -88,14 +92,24 @@ function rejectedSection(model: ReportModel): string[] {
 /** Every decision, so a reason outlives the revisit or recurrence that ended it. */
 function decisionSection(model: ReportModel): string[] {
   const rows = model.findings.flatMap((row) =>
-    row.decisions.map((item) => [
-      code(row.id.slice(0, 11)),
-      item.date,
-      item.decision,
-      cell(item.reason),
-      cell(item.revisit),
-      item.date === row.decision?.date ? "yes" : "no",
-    ]),
+    [
+      ...row.decisions.map((item) => [
+        code(row.id.slice(0, 11)),
+        item.date,
+        item.decision,
+        cell(item.reason),
+        cell(item.revisit),
+        item.date === row.decision?.date ? "yes" : "no",
+      ]),
+      ...row.revisits.map((item) => [
+        code(row.id.slice(0, 11)),
+        item.metAt,
+        "condition met",
+        cell(item.evidence.join("; ")),
+        "",
+        "",
+      ]),
+    ].sort((a, b) => ((a[1] ?? "") < (b[1] ?? "") ? -1 : 1)),
   );
   return [
     "## Decisions",
@@ -136,7 +150,9 @@ function allFindings(model: ReportModel): string[] {
     placeOf(row),
     row.status,
     row.novelty ?? "unseen",
+    claimOf(row),
     cell(row.recommendation ?? NOT_HELD),
+    row.cohorts.join(", "),
     row.decision?.decision ?? "none",
     `${row.firstSeen ?? "?"} to ${row.lastSeen ?? "?"}`,
     cell(
@@ -157,7 +173,9 @@ function allFindings(model: ReportModel): string[] {
         "Cause",
         "Status",
         "Novelty",
+        "Claim",
         "Recommendation",
+        "Cohorts",
         "Decision",
         "Seen",
         "Evidence",

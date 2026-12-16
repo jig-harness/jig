@@ -20,7 +20,10 @@ import {
 } from "../../../plugin/shared/shapes.ts";
 import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
 import { checkCapture } from "../../outcome-check/handoff.ts";
-import { parseHandoff } from "../../outcome-check/record.ts";
+import {
+  HandoffRecordError,
+  parseHandoff,
+} from "../../outcome-check/record.ts";
 import { sha256Hex } from "./identity.ts";
 
 export type RecordCode =
@@ -372,7 +375,23 @@ function inputProblem(
     return "needs a gap exactly when its coverage is not complete";
   return (input.coverage === "unavailable") === (input.content === null)
     ? null
-    : "has null content exactly when it was unavailable";
+    : "needs null content exactly when it was unavailable";
+}
+
+/** What is wrong with one case of a study sealed at `sealedAt`, or null. */
+function caseProblem(
+  item: StudyRecord["cases"][number],
+  sealedAt: string,
+): string | null {
+  if (item.headCommitTime > sealedAt)
+    return "has a head committed after the study was sealed";
+  if (new Set(item.inputs.map((input) => input.id)).size !== item.inputs.length)
+    return "repeats an input id";
+  for (const input of item.inputs) {
+    const problem = inputProblem(input);
+    if (problem !== null) return `has an input ${input.id} that ${problem}`;
+  }
+  return null;
 }
 
 function studyProblem(record: StudyRecord): string | null {
@@ -384,14 +403,8 @@ function studyProblem(record: StudyRecord): string | null {
       return `case ${key} names an undeclared instance`;
     if (seen.has(key)) return `case ${key} appears twice`;
     seen.add(key);
-    const ids = new Set(item.inputs.map((input) => input.id));
-    if (ids.size !== item.inputs.length)
-      return `case ${key} repeats an input id`;
-    for (const input of item.inputs) {
-      const problem = inputProblem(input);
-      if (problem !== null)
-        return `input ${input.id} of case ${key} ${problem}`;
-    }
+    const problem = caseProblem(item, record.sealedAt);
+    if (problem !== null) return `case ${key} ${problem}`;
   }
   for (const item of record.exclusions)
     if (!instances.has(item.instance))
@@ -444,7 +457,8 @@ function interventionProblem(record: InterventionRecord): string | null {
       goal: record.goal,
     });
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    if (error instanceof HandoffRecordError) return error.message;
+    throw error;
   }
   const capture = checkCapture(handoff);
   return capture.valid ? null : capture.problems.join("; ");
