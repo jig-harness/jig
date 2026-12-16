@@ -1,0 +1,16 @@
+{
+  "kind": "tracker.observed",
+  "v": 1,
+  "id": "m1",
+  "payload": {
+    "trackerInstanceId": "lin-1",
+    "trackerNamespace": "linear:eng",
+    "issueId": "i9",
+    "evidenceRevision": 12,
+    "state": "open",
+    "priority": 1,
+    "assignee": null,
+    "sourceUpdatedAtMs": 1797415190000,
+    "observedAtMs": 1797415200000
+  }
+}

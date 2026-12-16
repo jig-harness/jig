@@ -1,0 +1,17 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "msg-res-1",
+  "payload": {
+    "idempotencyKey": "result-w7-a2-proposed",
+    "workId": "w7",
+    "attempt": 2,
+    "leaseId": "9999aaaabbbbccccddddeeeeffff0000",
+    "evidenceRevision": 42,
+    "outcome": "proposed",
+    "exitCode": 0,
+    "patchDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
+    "startedAtMs": 1797415220000,
+    "endedAtMs": 1797415290000
+  }
+}

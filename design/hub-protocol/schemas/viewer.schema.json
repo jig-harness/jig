@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jig-harness.dev/design/hub-protocol/schemas/viewer.schema.json",
+  "title": "Hosted Hub Protocol Boundary 3: Dashboard, CLI and MCP",
+  "$defs": {
+    "viewerView": {
+      "type": "string",
+      "enum": ["work", "merge", "inbox", "health"]
+    },
+    "viewerBatchReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "viewer.batch" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fromCursor",
+            "cursor",
+            "streamSeq",
+            "grantRevision",
+            "grantExpiresAtMs",
+            "updates",
+            "removals"
+          ],
+          "properties": {
+            "fromCursor": { "$ref": "common.schema.json#/$defs/cursorToken" },
+            "cursor": { "$ref": "common.schema.json#/$defs/cursorToken" },
+            "streamSeq": { "$ref": "common.schema.json#/$defs/nonNegSeq" },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "reset": { "type": "boolean" },
+            "scopeInvalidation": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repositories", "hosts"],
+              "properties": {
+                "repositories": {
+                  "type": "array",
+                  "maxItems": 500,
+                  "items": { "$ref": "common.schema.json#/$defs/repoSlug" }
+                },
+                "hosts": {
+                  "type": "array",
+                  "maxItems": 500,
+                  "items": { "$ref": "common.schema.json#/$defs/hex128" }
+                }
+              }
+            },
+            "updates": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["view", "rowId", "status", "evidenceRevision"],
+                "properties": {
+                  "view": { "$ref": "#/$defs/viewerView" },
+                  "rowId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                  "pullId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                  "issueId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                  "status": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "evidenceRevision": {
+                    "$ref": "common.schema.json#/$defs/posSeq"
+                  },
+                  "readinessExpiresAtMs": {
+                    "oneOf": [
+                      { "$ref": "common.schema.json#/$defs/epochMs" },
+                      { "type": "null" }
+                    ]
+                  }
+                }
+              }
+            },
+            "removals": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["view", "rowId"],
+                "properties": {
+                  "view": { "$ref": "#/$defs/viewerView" },
+                  "rowId": { "$ref": "common.schema.json#/$defs/subjectId" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "workRetryRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "work.retry" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workId", "expectedEvidenceRevision", "idempotencyKey"],
+          "properties": {
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "expectedEvidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 512 }
+          }
+        }
+      }
+    },
+    "workHoldRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "work.hold" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "workId",
+            "expectedEvidenceRevision",
+            "idempotencyKey",
+            "reason"
+          ],
+          "properties": {
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "expectedEvidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 512 }
+          }
+        }
+      }
+    },
+    "workReleaseRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "work.release" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workId", "expectedEvidenceRevision", "idempotencyKey"],
+          "properties": {
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "expectedEvidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 512 }
+          }
+        }
+      }
+    },
+    "workStopRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "work.stop" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "workId",
+            "expectedEvidenceRevision",
+            "idempotencyKey",
+            "scope",
+            "reason"
+          ],
+          "properties": {
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "expectedEvidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "scope": { "enum": ["attempt", "drive", "stage"] },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 512 }
+          }
+        }
+      }
+    },
+    "requestRecordedReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "request.recorded" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requestId",
+            "requestRevision",
+            "workId",
+            "expectedEvidenceRevision",
+            "recordedAtMs",
+            "grantRevision",
+            "grantExpiresAtMs"
+          ],
+          "properties": {
+            "requestId": { "$ref": "common.schema.json#/$defs/idToken" },
+            "requestRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "expectedEvidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "recordedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    }
+  }
+}

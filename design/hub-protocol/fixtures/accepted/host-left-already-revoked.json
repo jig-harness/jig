@@ -1,0 +1,12 @@
+{
+  "kind": "host.left",
+  "v": 1,
+  "id": "msg-leave-1-reply",
+  "replyTo": "msg-leave-1",
+  "payload": {
+    "hostId": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "enrollmentGeneration": 7,
+    "status": "already-revoked",
+    "revokedAtMs": 1797415220000
+  }
+}

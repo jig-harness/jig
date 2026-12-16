@@ -1,0 +1,14 @@
+{
+  "kind": "tracker.observed",
+  "v": 1,
+  "id": "m1-partial",
+  "payload": {
+    "trackerInstanceId": "lin-1",
+    "trackerNamespace": "linear:eng",
+    "issueId": "i9",
+    "evidenceRevision": 13,
+    "state": "open",
+    "sourceUpdatedAtMs": 1797415195000,
+    "observedAtMs": 1797415205000
+  }
+}

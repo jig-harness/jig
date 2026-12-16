@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jig-harness.dev/design/hub-protocol/schemas/identity.schema.json",
+  "title": "Hosted Hub Protocol Boundary 1: Identity and Management",
+  "$defs": {
+    "epochFetchRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "epoch.fetch" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["expectedInstanceId", "challenge"],
+          "properties": {
+            "expectedInstanceId": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "challenge": {
+              "type": "string",
+              "minLength": 22,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        }
+      }
+    },
+    "epochCurrentReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "epoch.current" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "instanceId",
+            "recoveryEpoch",
+            "authorityGeneration",
+            "quarantineUntilAtMs",
+            "serverAtMs"
+          ],
+          "properties": {
+            "instanceId": { "$ref": "common.schema.json#/$defs/idToken" },
+            "recoveryEpoch": { "$ref": "common.schema.json#/$defs/nonNegSeq" },
+            "authorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "quarantineUntilAtMs": {
+              "oneOf": [
+                { "$ref": "common.schema.json#/$defs/epochMs" },
+                { "type": "null" }
+              ]
+            },
+            "serverAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "hostHelloRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "host.hello" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "role",
+            "packageManifestDigest",
+            "protocolVersions",
+            "capabilities",
+            "requestedScope"
+          ],
+          "properties": {
+            "role": { "enum": ["dispatcher", "integration"] },
+            "packageManifestDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "harnessDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "pluginDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "protocolVersions": {
+              "type": "object",
+              "propertyNames": { "pattern": "^[a-z][a-z0-9.-]{1,63}$" },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999
+              }
+            },
+            "capabilities": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z0-9-]+$"
+              }
+            },
+            "requestedScope": { "$ref": "common.schema.json#/$defs/hostScope" }
+          }
+        }
+      }
+    },
+    "hostLeaveRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "host.leave" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enrollmentGeneration"],
+          "properties": {
+            "enrollmentGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 256 }
+          }
+        }
+      }
+    },
+    "hostLeftReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "host.left" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "hostId",
+            "enrollmentGeneration",
+            "status",
+            "revokedAtMs"
+          ],
+          "properties": {
+            "hostId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "enrollmentGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "status": { "enum": ["revoked", "already-revoked"] },
+            "revokedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    }
+  }
+}

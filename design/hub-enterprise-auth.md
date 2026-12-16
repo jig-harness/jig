@@ -40,9 +40,13 @@ beside shared repository `public` work on `/feed` without exposing any peer's
 private host.
 
 This is the design of [plan.md](plan.md) item 63. Nothing in its build order is
-built yet. It reopens
-[ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)
-(amended at v1.10) and builds directly on:
+built yet. Enterprise IdP human sign-in and host self-enrollment are
+post-cutover extensions under the [hosted hub communication protocol](hub-protocol/README.md)
+and align with
+[ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--hosted-application-and-managed-mode-v111)
+(v1.11, superseding v1.10 where the two differ on `RFC 9421` host proofs,
+[recovery epoch](../GLOSSARY.md#recovery-epoch), dual-fingerprint enrollment
+and retirement of offline fallback for managed work). It builds directly on:
 
 - the hub's [portable core](../GLOSSARY.md) (`plugin/hub/core/`), partitioned
   [Drizzle](../GLOSSARY.md) SQLite storage (`plugin/hub/storage/`), host
@@ -599,7 +603,7 @@ Strict header-trust isolation holds in every mode:
   `Tailscale-App-Capabilities`; identity comes strictly from
   `__Host-jig_session`.
 - Both listeners normalize into one `AuthenticatedViewer` object (`viewer`,
-  `repositories`, `fleetScope`, `grantRevision`, `grantExpiresAt`) before
+  `repositories`, `fleetScope`, `grantRevision`, `grantExpiresAtMs`) before
   calling any `/feed` handler.
 - On startup, `syncViewerGrants` (`plugin/hub/storage/feed.ts`) scopes its diff
   and deletion strictly to rows with `source = 'settings'`, so dynamic
@@ -625,20 +629,20 @@ sequenceDiagram
   participant H as Hub (/v1 and /auth)
   participant I as GitHub OAuth / OIDC IdP
 
-  L->>H: POST /v1/join (machineId, user, publicKey, signingPublicKey, requested HostScope)
-  H-->>L: code, pollToken, verificationUrl, expiresAt (signed by pinned hub key)
-  Note over L: Verify signature against pinned fingerprint; print code and host publicKey fingerprint
+  L->>H: POST /v1/join (machineId, user, encryptionPublicKey, signingPublicKey, requested HostScope)
+  H-->>L: code, pollToken, verificationUrl, expiresAtMs (signed by pinned hub key)
+  Note over L: Verify signature against pinned fingerprint; print code and BOTH key fingerprints
   L->>H: GET /auth/enroll (contributor opens verificationUrl)
   H->>I: Redirect (PKCE + state + optional OIDC nonce)
   I-->>H: Callback with verified immutable viewer ID
-  H-->>L: Confirmation screen (enter 8-char code; inspect host, user, address, host publicKey fingerprint, verified scope, pinned hub fingerprint)
-  L->>H: POST /auth/enroll/approve (CSRF token + typed code + confirmed host publicKey fingerprint)
-  Note over H: Fresh live write-access check, atomic cap check, sign JoinGrant with ownerViewer + ownerEligible=false
+  H-->>L: Confirmation screen (enter 8-char code; inspect host, user, address, signing & encryption key fingerprints, verified scope, pinned hub fingerprint)
+  L->>H: POST /auth/enroll/approve (CSRF token + typed code + both confirmed key fingerprints)
+  Note over H: Fresh live write-access check, atomic cap check, sign JoinGrant + single-use redeemChallenge with ownerViewer + ownerEligible=false
   L->>H: POST /v1/join-status (pollToken)
-  H-->>L: Signed JoinGrant
-  L->>H: POST /v1/join-redeem (JoinGrant + publicKey)
-  Note over H: Fresh live write-access and queue-grant re-check, atomic cap re-check, conflict guard, audit
-  H-->>L: Sealed host & watch credentials (host ID bound to ownerViewer)
+  H-->>L: Signed JoinGrant + redeemChallenge
+  L->>H: POST /v1/join-redeem (JoinGrant + host Ed25519 signature over grant & challenge under current recoveryEpoch)
+  Note over H: Verify recoveryEpoch & host signature, re-run live write-access, queue-grant & cap checks, conflict guard, audit
+  H-->>L: Sealed host credential (host ID bound to ownerViewer)
   Note over L: Verify hub Ed25519 signature against pinned fingerprint, save credentials
 ```
 
@@ -660,17 +664,21 @@ sequenceDiagram
   known to every contributor, confirming the hub fingerprint alone would not
   stop an attacker from starting `POST /v1/join` and tricking a victim into
   clicking a pre-filled approval link. Therefore:
-  1. `jig hub join` prints both the 8-character join code (formatted with an
+  1. `jig hub join` prints the 8-character join code (formatted with an
      optional display hyphen, normalized by stripping hyphens and spaces on
-     input against `JOIN_CODE`) and the short fingerprint of the joining host's
-     own ephemeral `publicKey`, and its verification URL and hub fingerprint
+     input against `JOIN_CODE`) together with **both** short fingerprints of
+     the joining host's persistent Ed25519 `signingPublicKey` and ephemeral
+     X25519 `encryptionPublicKey`, and its verification URL and hub fingerprint
      must verify against the independently pinned fingerprint.
   2. `/auth/enroll` never auto-approves or pre-confirms from a query parameter:
      the contributor must type the 8-character join code on the authenticated
-     page, inspect the displayed host `name`, `user`, calling `address`, host
-     `publicKey` fingerprint, hub fingerprint (matching the independently
-     obtained pinned fingerprint), and requested scope, and submit explicit
-     confirmation with a valid CSRF token.
+     page, inspect the displayed host `name`, `user`, calling `address`, both
+     host key fingerprints (`signingPublicKey` and `encryptionPublicKey`), hub
+     fingerprint (matching the independently obtained pinned fingerprint), and
+     requested scope, and submit explicit confirmation with a valid CSRF token.
+     Redemption on `POST /v1/join-redeem` requires the host's Ed25519 signature
+     over the signed `JoinGrant` and single-use challenge under the active
+     [recovery epoch](../GLOSSARY.md#recovery-epoch).
 - **Persistent host signing key.** The joining host's `requestEnrollment`
   (called by `jig hub join`) generates and persists a persistent Ed25519
   signing key pair before sending `POST /v1/join`, in addition to the
@@ -683,13 +691,12 @@ sequenceDiagram
   [host signing key](../GLOSSARY.md#host-signing-key) on `hub_joins`, in the
   signed `JoinGrant`, on `hub_enrollments.host_signing_public_key`, and on
   `host_revocations.host_signing_public_key`. `jig hub leave` signs
-  `POST /v1/leave` with that key, and `POST /v1/leave` verifies the
-  signature against the recorded signing public key. Existing enrollments
-  without a recorded signing key keep a compatible leave path: until the host
-  rotates its credential and records a signing key (or re-enrolls),
-  `POST /v1/leave` authenticates it with the host bearer credential, and a
-  tombstone created that way accepts a retried bearer-authenticated leave
-  with `200 already-revoked`.
+  `POST /v1/leave` with that key under `RFC 9421` and the current
+  [recovery epoch](../GLOSSARY.md#recovery-epoch), and `POST /v1/leave`
+  verifies the signature against the recorded signing public key. At the
+  [hosted hub cutover](hosted-hub.md#changing-mode-and-recovering-authority),
+  all hosts enroll afresh with a signing key and bearer-only `/v1/*` and
+  bearer-only `/v1/leave` paths are retired.
 - **Schema and grant propagation (`hub_joins` and `JoinGrant`).** Extend
   `hub_joins` (`plugin/hub/storage/schema.ts`) and the signed `JoinGrant`
   payload (`plugin/hub/core/host-enrollment.ts`) with `ownerViewer`,
@@ -745,9 +752,9 @@ sequenceDiagram
   signature against the recorded host signing public key even after
   revocation, so a retry after the hub committed the leave but lost its
   response reaches the leave handler and returns `200 already-revoked` rather
-  than `401` before invocation — the one idempotent acknowledgement path.
-  A legacy enrollment or tombstone with no recorded signing key completes
-  through the compatible bearer path above. While the hub is unreachable the
+  than `401` before invocation — the one idempotent acknowledgement path
+  (scoped to that exact enrollment generation so newer enrollments stay
+  untouched). While the hub is unreachable the
   pending intent stays queued and `jig hub leave` and the dispatcher tick keep
   retrying `POST /v1/leave`; until it lands the host stays counted among
   unrevoked hosts and holds its budget slot, and an administrator reconciles
@@ -942,7 +949,7 @@ endpoint can bypass `receipt.get` or leak peer host details:
   `ownedHosts` the cursor was issued for, signed with an HMAC under an HKDF
   cursor subkey derived from `auth.secret_file` (or a persisted directory
   secret generated when human auth is disabled). Every `/feed` response
-  returns the active `grantRevision` and `grantExpiresAt`. When a stateless
+  returns the active `grantRevision` and `grantExpiresAtMs`. When a stateless
   `changes` call presents a cursor from an older `grantRevision` (due to
   permission narrowing, admin revocation, or host ownership change), the hub
   verifies the cursor's HMAC, compares the authenticated prior scope with the
@@ -1033,9 +1040,9 @@ when that state is stale, restored behind, or unavailable.
   revoked_at) and verifies the request's Ed25519 signature against the
   recorded host signing public key persisted at enrollment (not the ephemeral
   X25519 credential-sealing key), so a retry after a committed-but-lost
-  response reaches the leave handler and receives `200 already-revoked` rather
-  than `401` before invocation. A legacy enrollment with no recorded signing
-  key uses the host bearer credential until its next rotation records one.
+  revocation reaches the leave handler and receives `200 already-revoked`
+  rather than `401` before invocation. Bearer-only `/v1/*` and bearer-only
+  `/v1/leave` are retired at the hosted-hub cutover.
 
 #### Explicit listener isolation
 
@@ -1045,7 +1052,7 @@ surface never reaches another:
 | Listener | Paths | Binding and edge front | Authentication | Never serves |
 | --- | --- | --- | --- | --- |
 | **Webhook listener** (`webhooks.listen`) | `/webhooks/<source>` (404 everywhere else) | Loopback or private address behind the public outbound webhook tunnel (Cloudflare Tunnel / Tailscale Funnel) | Source HMAC signature verification before body parse; 25 MiB cap; per-source rate limit | `/auth/`, `/feed`, dashboard pages, `/v1/` |
-| **Host protocol listener** (`host.listen`) | `/v1/*` | Loopback, private network, or a dedicated TLS reverse proxy (separate hostname/ingress from the webhook tunnel) | Host / watch bearer credential (plus rate-limited `/v1/join` for device-grant start); responses signed with hub Ed25519 key | Human session cookies, `/auth/`, `/feed`, `/webhooks/` |
+| **Host protocol listener** (`host.listen`) | `/v1/*` | Loopback, private network, or a dedicated TLS reverse proxy (separate hostname/ingress from the webhook tunnel) | Enrolled `RFC 9421` Ed25519 request signature + credential + active `recoveryEpoch` (plus unauthenticated hub-signed `POST /v1/epoch` and rate-limited `/v1/join*`); bearer-only `/v1/*` retired at cutover; responses signed with hub Ed25519 key | Human session cookies, `/auth/`, `/feed`, `/webhooks/` |
 | **Front feed listener** (`feed`, active in `front` and `both`) | `/feed`, `/health` | Unix socket (`0660`/`0710`) or loopback + `x-jig-front-secret` | Trusted front header (`Tailscale-User-Login`, `X-Jig-Viewer`, or validated Cloudflare Access JWT) | `/webhooks/`, `/v1/`, `/auth/` |
 | **Human-auth listener** (`auth`, active in `hub` and `both`) | `/auth/*`, `/feed`, `/health` (and dashboard upstream) | Loopback behind a TLS 1.2+ reverse proxy (or Cloudflare Workers TLS) with `Strict-Transport-Security` | `__Host-jig_session` cookie on session-protected routes; `GET /auth/login` (creates the `__Host-jig_flow` cookie, state, PKCE, and optional OIDC nonce) and `GET /auth/callback` (validates them) are unauthenticated flow routes; front identity headers ignored | `/webhooks/`, `/v1/` |
 
@@ -1120,7 +1127,16 @@ reach or disrupt across the rest of the organization:
   timeline in `hub_enrollment_audit`. Rotating the contributor's own personal
   forge/tracker tokens stays an organizational incident step outside the hub.
 
-#### Simultaneous fallback throttling (20–50 laptops losing hub connectivity)
+#### Simultaneous reconnect throttling (20–50 laptops losing hub connectivity)
+
+> **Managed-mode cutover alignment ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md) v1.11).**
+> At the hosted-hub cutover, independent offline fallback dispatch is retired
+> for managed repositories: losing hub contact pauses new managed admissions
+> rather than falling back to direct forge/tracker polling or claims. The
+> full-jitter exponential reconnect backoff and signed `503 hub-busy` `retryMs`
+> controls below remain active at cutover to prevent reconnect stampedes; the
+> tiered fallback budget and contributor outage austerity controls apply only
+> to pre-cutover installations that still permit offline fallback.
 
 When a hub restarts, undergoes maintenance, or becomes unreachable during a
 network outage, 20 to 50 enrolled laptops can detect failure within their

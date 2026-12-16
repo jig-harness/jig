@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jig-harness.dev/design/hub-protocol/schemas/common.schema.json",
+  "title": "Hosted Hub Protocol Common Definitions",
+  "$defs": {
+    "idToken": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "subjectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:-]+$"
+    },
+    "hex128": {
+      "type": "string",
+      "minLength": 32,
+      "maxLength": 32,
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "gitSha40": {
+      "type": "string",
+      "minLength": 40,
+      "maxLength": 40,
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "sha256Digest": {
+      "type": "string",
+      "minLength": 71,
+      "maxLength": 71,
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "base64UrlToken": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 512,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "cursorToken": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "repoSlug": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 200,
+      "pattern": "^[a-z0-9._-]+/[a-z0-9._-]+$"
+    },
+    "epochMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "durationMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400000
+    },
+    "posSeq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "nonNegSeq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "errorCode": {
+      "type": "string",
+      "enum": [
+        "invalid-request",
+        "digest-mismatch",
+        "invalid-cursor",
+        "unauthorized",
+        "signature-invalid",
+        "signature-expired",
+        "nonce-reused",
+        "credential-revoked",
+        "credential-suspended",
+        "csrf-failed",
+        "instance-mismatch",
+        "outside-scope",
+        "grant-stale",
+        "owner-ineligible",
+        "authority-unverified",
+        "effect-forbidden",
+        "not-found",
+        "method-not-allowed",
+        "stale-revision",
+        "stale-generation",
+        "stale-recovery-epoch",
+        "key-reused",
+        "offer-expired",
+        "lease-lost",
+        "exclusivity-held",
+        "already-consumed",
+        "reconciliation-proof-invalid",
+        "host-conflict",
+        "work-stopped",
+        "budget-exhausted",
+        "cursor-expired",
+        "payload-too-large",
+        "version-incompatible",
+        "rate-limited",
+        "internal-defect",
+        "quarantine-active",
+        "recovery-paused",
+        "hub-busy",
+        "dependency-unavailable",
+        "deadline-passed"
+      ]
+    },
+    "hostScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repositories", "queues"],
+      "properties": {
+        "repositories": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/repoSlug" }
+        },
+        "queues": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/subjectId" }
+        },
+        "integrationNamespaces": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/subjectId" }
+        }
+      }
+    },
+    "rfc9421HeaderContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instanceId",
+        "credentialId",
+        "incarnation",
+        "authorityGeneration",
+        "recoveryEpoch",
+        "createdSec",
+        "expiresSec",
+        "nonce",
+        "contentDigest"
+      ],
+      "properties": {
+        "instanceId": { "$ref": "#/$defs/idToken" },
+        "credentialId": { "$ref": "#/$defs/idToken" },
+        "incarnation": { "$ref": "#/$defs/idToken" },
+        "authorityGeneration": { "$ref": "#/$defs/posSeq" },
+        "recoveryEpoch": { "$ref": "#/$defs/nonNegSeq" },
+        "createdSec": { "$ref": "#/$defs/nonNegSeq" },
+        "expiresSec": { "$ref": "#/$defs/posSeq" },
+        "nonce": { "$ref": "#/$defs/base64UrlToken" },
+        "contentDigest": {
+          "type": "string",
+          "minLength": 53,
+          "maxLength": 64,
+          "pattern": "^sha-256=:[A-Za-z0-9+/=]{43,44}:$"
+        }
+      }
+    },
+    "errorEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "error" },
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/idToken" },
+        "replyTo": { "$ref": "#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "reason"],
+          "properties": {
+            "code": { "$ref": "#/$defs/errorCode" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "retryMs": { "$ref": "#/$defs/durationMs" },
+            "traceId": { "$ref": "#/$defs/idToken" },
+            "details": {
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[a-z][A-Za-z0-9]{0,63}$"
+              },
+              "additionalProperties": {
+                "oneOf": [
+                  { "type": "string", "maxLength": 256 },
+                  { "type": "integer" },
+                  { "type": "boolean" },
+                  { "type": "null" }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

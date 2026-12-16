@@ -1,0 +1,15 @@
+{
+  "kind": "effect.refused",
+  "v": 1,
+  "id": "m11",
+  "replyTo": "m10",
+  "payload": {
+    "workId": "w7",
+    "attempt": 2,
+    "reservationId": "11112222333344445555666677778888",
+    "expectedEvidenceRevision": 42,
+    "currentEvidenceRevision": 43,
+    "code": "stale-revision",
+    "currentHeadSha": "dddddddddddddddddddddddddddddddddddddddd"
+  }
+}

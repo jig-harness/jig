@@ -1,0 +1,14 @@
+{
+  "kind": "pr.changed",
+  "v": 1,
+  "id": "bad-17",
+  "payload": {
+    "forgeId": "f1",
+    "repoId": "repo3",
+    "pullId": "p7",
+    "evidenceRevision": 0,
+    "fields": [
+      "base"
+    ]
+  }
+}

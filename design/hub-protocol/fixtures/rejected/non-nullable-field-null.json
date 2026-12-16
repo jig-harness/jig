@@ -1,0 +1,14 @@
+{
+  "kind": "tracker.observed",
+  "v": 1,
+  "id": "bad-10",
+  "payload": {
+    "trackerInstanceId": "lin-1",
+    "trackerNamespace": "linear:eng",
+    "issueId": "i9",
+    "evidenceRevision": 12,
+    "state": null,
+    "sourceUpdatedAtMs": 1797415190000,
+    "observedAtMs": 1797415200000
+  }
+}

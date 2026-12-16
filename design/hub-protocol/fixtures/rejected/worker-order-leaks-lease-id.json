@@ -1,0 +1,23 @@
+{
+  "kind": "conflict.resolve",
+  "v": 1,
+  "id": "bad-6",
+  "payload": {
+    "workId": "w7",
+    "attempt": 2,
+    "authorityGeneration": 4,
+    "evidenceRevision": 42,
+    "snapshotId": "s8",
+    "leaseId": "9999aaaabbbbccccddddeeeeffff0000",
+    "forgeId": "f1",
+    "repoId": "repo3",
+    "pullId": "p7",
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+    "allowedOutputs": [
+      "patch",
+      "evidence"
+    ],
+    "deadlineAtMs": 1797415500000
+  }
+}

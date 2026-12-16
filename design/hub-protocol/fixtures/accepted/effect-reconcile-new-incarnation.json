@@ -1,0 +1,21 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "msg-rec-2",
+  "payload": {
+    "idempotencyKey": "reconcile-inv-P1-incarnation",
+    "reservationId": "11112222333344445555666677778888",
+    "invocationId": "0123456789abcdef0123456789abcdef",
+    "resolution": "confirmed-absent",
+    "senderProof": {
+      "kind": "new-incarnation",
+      "previousIncarnation": "boot6",
+      "currentIncarnation": "boot7"
+    },
+    "absenceProof": {
+      "kind": "forge-head-unchanged",
+      "checkedAtMs": 1797415400000,
+      "observedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

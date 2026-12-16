@@ -1,0 +1,15 @@
+{
+  "kind": "viewer.batch",
+  "v": 1,
+  "id": "bad-8",
+  "replyTo": "req-v-1",
+  "payload": {
+    "fromCursor": "vBk",
+    "cursor": "vQm",
+    "streamSeq": 205,
+    "grantRevision": 5,
+    "grantExpiresAt": 1797418800000,
+    "updates": [],
+    "removals": []
+  }
+}

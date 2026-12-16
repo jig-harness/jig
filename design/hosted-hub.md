@@ -460,8 +460,9 @@ There must never be two live writers.
 Limit changes to the old runtime to a small invocation adapter where
 needed. Run it only against isolated test leases. It grants no production
 authority. For example, ask the harness to propose one conflict repair for
-work `w7`, attempt 2, revision 42, head H and base C. Require that exact
-live lease and snapshot at invocation. Return a proposed patch and
+work `w7`, attempt 2, revision 42, head H and base C. Validate that exact
+live lease and snapshot at the dispatcher/harness boundary before invocation
+(never passing `leaseId` to the worker). Return a proposed patch and
 evidence or a typed refusal. A mismatch launches nothing.
 
 Replay the same sanitized histories and clocks through both systems.
@@ -598,9 +599,10 @@ paused.
 
 ## What to review before planning delivery
 
-After the architecture review in stage 1, use stage 2 for a dedicated
-[session to design and review the full protocol](hub-interfaces.md#reviewing-the-complete-protocol).
-Settle both directions of every operation, its payloads, permissions,
+After the architecture review in stage 1, stage 2 specifies the
+[hosted hub communication protocol](hub-protocol/README.md)
+([review criteria](hub-interfaces.md#reviewing-the-complete-protocol)),
+settling both directions of every operation, its payloads, permissions,
 failures and recovery, and how to verify agreement between participants.
 
 Then conduct two focused reviews in parallel.

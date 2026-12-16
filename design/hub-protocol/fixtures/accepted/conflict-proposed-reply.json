@@ -1,0 +1,16 @@
+{
+  "kind": "conflict.proposed",
+  "v": 1,
+  "id": "m9",
+  "replyTo": "m8",
+  "payload": {
+    "workId": "w7",
+    "attempt": 2,
+    "authorityGeneration": 4,
+    "evidenceRevision": 42,
+    "snapshotId": "s8",
+    "patchId": "patch3",
+    "patchDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
+    "evidenceId": "test5"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "error",
+  "v": 1,
+  "id": "bad-19",
+  "replyTo": "m10",
+  "payload": {
+    "code": "STALE_REVISION",
+    "reason": "invalid casing"
+  }
+}

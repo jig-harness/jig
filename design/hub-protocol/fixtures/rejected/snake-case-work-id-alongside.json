@@ -1,0 +1,14 @@
+{
+  "kind": "work.claim",
+  "v": 1,
+  "id": "bad-2",
+  "payload": {
+    "idempotencyKey": "claim-w7-o4",
+    "workId": "w7",
+    "work_id": "w7",
+    "offerId": "11112222333344445555666677778888",
+    "evaluationGeneration": 76,
+    "expectedEvidenceRevision": 42,
+    "grantRevision": 9
+  }
+}

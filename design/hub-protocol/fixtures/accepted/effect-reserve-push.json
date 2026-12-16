@@ -1,0 +1,18 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "msg-eres-1",
+  "payload": {
+    "idempotencyKey": "push-w7-a2-patch3",
+    "workId": "w7",
+    "attempt": 2,
+    "leaseId": "9999aaaabbbbccccddddeeeeffff0000",
+    "grantRevision": 9,
+    "expectedEvidenceRevision": 42,
+    "effectKind": "git.push",
+    "effectDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
+    "patchDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
+    "expectedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "branch": "fix/widgets"
+  }
+}

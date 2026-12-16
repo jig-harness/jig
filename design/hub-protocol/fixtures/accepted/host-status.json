@@ -1,0 +1,11 @@
+{
+  "kind": "host.status",
+  "v": 1,
+  "id": "m5",
+  "payload": {
+    "hostSampleSeq": 18,
+    "freeSlots": 1,
+    "running": [],
+    "observedAtMs": 1797415215000
+  }
+}

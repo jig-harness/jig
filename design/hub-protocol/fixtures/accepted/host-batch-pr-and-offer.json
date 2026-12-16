@@ -1,0 +1,44 @@
+{
+  "kind": "host.batch",
+  "v": 1,
+  "id": "msg-hbatch-1",
+  "replyTo": "req-h-poll-1",
+  "payload": {
+    "fromCursor": "hCur1",
+    "cursor": "hCur2",
+    "streamSeq": 902,
+    "grantRevision": 9,
+    "events": [
+      {
+        "kind": "pr.changed",
+        "v": 1,
+        "id": "m2",
+        "payload": {
+          "forgeId": "f1",
+          "repoId": "repo3",
+          "pullId": "p7",
+          "evidenceRevision": 81,
+          "fields": [
+            "base",
+            "mergeability"
+          ]
+        }
+      },
+      {
+        "kind": "work.offered",
+        "v": 1,
+        "id": "m2-offer",
+        "payload": {
+          "offerId": "11112222333344445555666677778888",
+          "workId": "w7",
+          "workKind": "conflict",
+          "evaluationGeneration": 76,
+          "evidenceRevision": 42,
+          "grantRevision": 9,
+          "offerExpiresAtMs": 1797415276000,
+          "priorityRank": 1
+        }
+      }
+    ]
+  }
+}

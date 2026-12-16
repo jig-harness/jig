@@ -3526,6 +3526,15 @@ make, use the entry's term instead.
   allowance), which corrects what *webhooks* lost or
   misordered. A change it finds that no webhook brought is counted as
   drift, the measure of whether webhooks can stay the main feed.
+- <a id="recovery-epoch"></a>**Recovery epoch** — a monotonically increasing
+  integer maintained by a *hub* outside its database backup and restore set and
+  advanced on every restore before opening any listener. Every enrolled host or
+  *integration runtime* fetches it through the hub-signed `POST /v1/epoch`
+  challenge-response route and signs it into `X-Jig-Recovery-Epoch` on every
+  enrolled `/v1/*` request, so any pre-restore signed proof fails closed even if
+  its one-use nonce was never seen. See
+  [host registration](design/hub-interfaces.md#registering-a-dispatcher) and
+  [restore recovery](design/hub-protocol/ordering-and-recovery.md#restore-recovery-epoch-and-quarantine).
 - **Change feed** — the *hub*'s signal that a target (a pull request, an
   issue) moved: a version per target that only grows, with the kinds of
   fact that changed (a push, checks, reviews, comments, labels, state). A

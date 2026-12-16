@@ -6,10 +6,20 @@ has work. Saving two places for workers on each machine also withholds four
 from dispatch. An operator should be able to set the limit once, let either
 machine use spare capacity and see why a launch waits.
 
-This is a proposal extending [plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
+This is a post-cutover extension proposal extending
+[plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
 after [the hub's second wave](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice).
 It needs the [draft amendment below](#draft-amendment-to-adr-0016).
 No setting here is enabled today.
+
+> **Alignment with [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md) v1.11 and Stage 2 protocol ([hub-protocol/](hub-protocol/README.md)).**
+> Under managed mode after the hosted-hub cutover, `ADR-0016` v1.11 supersedes
+> offline starts (`F[h]`/`G[h]`) for managed work—including workers—so loss of
+> hub contact pauses new managed admissions regardless of pool policy. All new
+> `slot-pools-v1` wire fields use [lower camel case](../GLOSSARY.md#lower-camel-case)
+> and integer epoch milliseconds (`*AtMs`), authenticate over `RFC 9421` +
+> [recovery epoch](../GLOSSARY.md#recovery-epoch), and remain a post-cutover
+> extension (`OP-EXT-05`–`OP-EXT-07`).
 
 **Recommended first release.** Lease spare places online and protect
 smaller limits offline. With a ceiling of 14 and host limits of 10 and 8,

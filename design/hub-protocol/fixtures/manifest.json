@@ -1,0 +1,367 @@
+{
+  "fixtures": [
+    {
+      "path": "accepted/rfc9421-headers.json",
+      "schemaRef": "common.schema.json#/$defs/rfc9421HeaderContext",
+      "expect": "accept",
+      "description": "Valid Layer 1 RFC 9421 transport and auth header context"
+    },
+    {
+      "path": "accepted/error-stale-revision.json",
+      "schemaRef": "common.schema.json#/$defs/errorEnvelope",
+      "expect": "accept",
+      "description": "Valid coded error envelope with hyphenated lowercase code"
+    },
+    {
+      "path": "accepted/epoch-fetch.json",
+      "schemaRef": "identity.schema.json#/$defs/epochFetchRequest",
+      "expect": "accept",
+      "description": "Unauthenticated POST /v1/epoch challenge request"
+    },
+    {
+      "path": "accepted/epoch-current.json",
+      "schemaRef": "identity.schema.json#/$defs/epochCurrentReply",
+      "expect": "accept",
+      "description": "Hub-signed POST /v1/epoch response with active quarantine timestamp"
+    },
+    {
+      "path": "accepted/host-hello-dispatcher.json",
+      "schemaRef": "identity.schema.json#/$defs/hostHelloRequest",
+      "expect": "accept",
+      "description": "Enrolled dispatcher handshake checking tested package set"
+    },
+    {
+      "path": "accepted/host-hello-integration.json",
+      "schemaRef": "identity.schema.json#/$defs/hostHelloRequest",
+      "expect": "accept",
+      "description": "Private integration runtime handshake under integration namespace grant"
+    },
+    {
+      "path": "accepted/host-leave.json",
+      "schemaRef": "identity.schema.json#/$defs/hostLeaveRequest",
+      "expect": "accept",
+      "description": "Signed host self-revocation request"
+    },
+    {
+      "path": "accepted/host-left-already-revoked.json",
+      "schemaRef": "identity.schema.json#/$defs/hostLeftReply",
+      "expect": "accept",
+      "description": "Idempotent signed leave reply from durable revocation tombstone"
+    },
+    {
+      "path": "accepted/tracker-observed-unassigned-null.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "accept",
+      "description": "Tracker observation confirming unassigned via explicit null"
+    },
+    {
+      "path": "accepted/tracker-observed-assignee-omitted.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "accept",
+      "description": "Tracker observation omitting assignee (tri-state unknown)"
+    },
+    {
+      "path": "accepted/forge-observed.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "Forge pull request observation with conflict state"
+    },
+    {
+      "path": "accepted/viewer-batch-conflict.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerBatchReply",
+      "expect": "accept",
+      "description": "Viewer feed batch moving conflict to Work and removing Merge row atomically"
+    },
+    {
+      "path": "accepted/viewer-batch-scope-invalidation.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerBatchReply",
+      "expect": "accept",
+      "description": "Viewer feed reset with scopeInvalidation on grant narrowing"
+    },
+    {
+      "path": "accepted/work-retry.json",
+      "schemaRef": "viewer.schema.json#/$defs/workRetryRequest",
+      "expect": "accept",
+      "description": "Operator retry request from CLI, app or MCP"
+    },
+    {
+      "path": "accepted/work-stop.json",
+      "schemaRef": "viewer.schema.json#/$defs/workStopRequest",
+      "expect": "accept",
+      "description": "Operator durable human stop request"
+    },
+    {
+      "path": "accepted/request-recorded.json",
+      "schemaRef": "viewer.schema.json#/$defs/requestRecordedReply",
+      "expect": "accept",
+      "description": "Durable request receipt r9 returned by hub"
+    },
+    {
+      "path": "accepted/host-batch-pr-and-offer.json",
+      "schemaRef": "host.schema.json#/$defs/hostBatchReply",
+      "expect": "accept",
+      "description": "Host feed batch combining pr.changed hint and work.offered"
+    },
+    {
+      "path": "accepted/host-ack.json",
+      "schemaRef": "host.schema.json#/$defs/hostAckRequest",
+      "expect": "accept",
+      "description": "Explicit host feed cursor acknowledgement after durable persistence"
+    },
+    {
+      "path": "accepted/host-status.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "accept",
+      "description": "Host resource sample using hostSampleSeq without duplicating Layer 1 incarnation"
+    },
+    {
+      "path": "accepted/work-claim.json",
+      "schemaRef": "host.schema.json#/$defs/workClaimRequest",
+      "expect": "accept",
+      "description": "Dispatcher claim for offered conflict repair task"
+    },
+    {
+      "path": "accepted/work-granted.json",
+      "schemaRef": "host.schema.json#/$defs/workGrantedReply",
+      "expect": "accept",
+      "description": "Hub work.granted reply with live leaseId (never forwarded to worker)"
+    },
+    {
+      "path": "accepted/work-result-proposed.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "Dispatcher work.result sent in parallel with effect.reserve bound to patchDigest"
+    },
+    {
+      "path": "accepted/conflict-resolve-order.json",
+      "schemaRef": "worker.schema.json#/$defs/conflictResolveOrder",
+      "expect": "accept",
+      "description": "Local worker conflict.resolve work order with zero leaseId"
+    },
+    {
+      "path": "accepted/conflict-proposed-reply.json",
+      "schemaRef": "worker.schema.json#/$defs/conflictProposedReply",
+      "expect": "accept",
+      "description": "Worker conflict.proposed output referencing local patch digest"
+    },
+    {
+      "path": "accepted/effect-reserve-push.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "accept",
+      "description": "Unified effect.reserve for git.push bound to attempt and patchDigest"
+    },
+    {
+      "path": "accepted/effect-consume-push.json",
+      "schemaRef": "effects.schema.json#/$defs/effectConsumeRequest",
+      "expect": "accept",
+      "description": "Unified effect.consume without duplicated Layer 1 authorityGeneration"
+    },
+    {
+      "path": "accepted/effect-refused-stale.json",
+      "schemaRef": "effects.schema.json#/$defs/effectRefusedReply",
+      "expect": "accept",
+      "description": "Hub effect.refused reply when human push advanced PR head"
+    },
+    {
+      "path": "accepted/effect-reconcile-local-burn.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "accept",
+      "description": "D2 auto-clear via signed local-burn attestation on same incarnation + absence proof"
+    },
+    {
+      "path": "accepted/effect-reconcile-new-incarnation.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "accept",
+      "description": "D2 auto-clear via new host incarnation + forge head unchanged confirmation"
+    },
+    {
+      "path": "accepted/effect-reconcile-confirmed-applied.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "accept",
+      "description": "Reconciliation confirming push landed on forge"
+    },
+    {
+      "path": "rejected/snake-case-work-id-alone.json",
+      "schemaRef": "viewer.schema.json#/$defs/workRetryRequest",
+      "expect": "reject",
+      "description": "Hostile snake_case work_id in place of workId",
+      "expectedKeywords": [
+        "required",
+        "additionalProperties"
+      ]
+    },
+    {
+      "path": "rejected/snake-case-work-id-alongside.json",
+      "schemaRef": "host.schema.json#/$defs/workClaimRequest",
+      "expect": "reject",
+      "description": "Hostile snake_case work_id alongside valid workId",
+      "expectedKeywords": [
+        "additionalProperties"
+      ]
+    },
+    {
+      "path": "rejected/unknown-envelope-field.json",
+      "schemaRef": "host.schema.json#/$defs/prChangedEvent",
+      "expect": "reject",
+      "description": "Bare top-level revision in Layer 2 envelope violates D1 3-layer split",
+      "expectedKeywords": [
+        "additionalProperties"
+      ]
+    },
+    {
+      "path": "rejected/header-duplicated-in-host-status.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Layer 1 incarnation duplicated inside host.status body violates D1",
+      "expectedKeywords": [
+        "additionalProperties"
+      ]
+    },
+    {
+      "path": "rejected/header-duplicated-in-effect-consume.json",
+      "schemaRef": "effects.schema.json#/$defs/effectConsumeRequest",
+      "expect": "reject",
+      "description": "Layer 1 authorityGeneration duplicated inside effect.consume body violates D1",
+      "expectedKeywords": [
+        "additionalProperties"
+      ]
+    },
+    {
+      "path": "rejected/worker-order-leaks-lease-id.json",
+      "schemaRef": "worker.schema.json#/$defs/conflictResolveOrder",
+      "expect": "reject",
+      "description": "Worker conflict.resolve work order must reject leaked leaseId per D3",
+      "expectedKeywords": [
+        "additionalProperties"
+      ]
+    },
+    {
+      "path": "rejected/iso-timestamp-instead-of-epoch-ms.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "reject",
+      "description": "ISO-8601 string timestamp rejected; D6 requires integer epoch *AtMs",
+      "expectedKeywords": [
+        "type"
+      ]
+    },
+    {
+      "path": "rejected/legacy-timestamp-field-name.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerBatchReply",
+      "expect": "reject",
+      "description": "Legacy grantExpiresAt rejected in favor of grantExpiresAtMs per D6",
+      "expectedKeywords": [
+        "required",
+        "additionalProperties"
+      ]
+    },
+    {
+      "path": "rejected/missing-grant-expires-at-ms.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerBatchReply",
+      "expect": "reject",
+      "description": "Viewer batch missing required grantExpiresAtMs",
+      "expectedKeywords": [
+        "required"
+      ]
+    },
+    {
+      "path": "rejected/non-nullable-field-null.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "reject",
+      "description": "Tri-state check: required non-nullable state rejects null",
+      "expectedKeywords": [
+        "enum"
+      ]
+    },
+    {
+      "path": "rejected/invalid-effect-kind.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "Unregistered effectKind rejected by closed enum",
+      "expectedKeywords": [
+        "enum"
+      ]
+    },
+    {
+      "path": "rejected/missing-idempotency-key.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "effect.reserve missing mandatory idempotencyKey",
+      "expectedKeywords": [
+        "required"
+      ]
+    },
+    {
+      "path": "rejected/reconcile-absent-missing-sender-proof.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "reject",
+      "description": "D2 violation: confirmed-absent without local-burn or new-incarnation senderProof",
+      "expectedKeywords": [
+        "oneOf"
+      ]
+    },
+    {
+      "path": "rejected/reconcile-absent-missing-absence-proof.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "reject",
+      "description": "D2 violation: confirmed-absent without runtime/source absenceProof",
+      "expectedKeywords": [
+        "oneOf"
+      ]
+    },
+    {
+      "path": "rejected/reconcile-burn-missing-signature.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "reject",
+      "description": "D2 violation: local-burn-attestation missing Ed25519 signature",
+      "expectedKeywords": [
+        "oneOf"
+      ]
+    },
+    {
+      "path": "rejected/reconcile-nonzero-processes.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "reject",
+      "description": "runtime-absent proof rejects observedProcesses > 0",
+      "expectedKeywords": [
+        "oneOf"
+      ]
+    },
+    {
+      "path": "rejected/zero-evidence-revision.json",
+      "schemaRef": "host.schema.json#/$defs/prChangedEvent",
+      "expect": "reject",
+      "description": "Positive sequence evidenceRevision must be >= 1",
+      "expectedKeywords": [
+        "minimum"
+      ]
+    },
+    {
+      "path": "rejected/invalid-sha-short.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "Truncated git commit SHA rejected",
+      "expectedKeywords": [
+        "minLength",
+        "pattern"
+      ]
+    },
+    {
+      "path": "rejected/invalid-error-code-casing.json",
+      "schemaRef": "common.schema.json#/$defs/errorEnvelope",
+      "expect": "reject",
+      "description": "Uppercase snake_case error code rejected; must be lowercase hyphenated",
+      "expectedKeywords": [
+        "enum"
+      ]
+    },
+    {
+      "path": "rejected/work-stop-missing-scope.json",
+      "schemaRef": "viewer.schema.json#/$defs/workStopRequest",
+      "expect": "reject",
+      "description": "work.stop missing mandatory stop scope",
+      "expectedKeywords": [
+        "required"
+      ]
+    }
+  ]
+}

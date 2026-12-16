@@ -1,0 +1,25 @@
+{
+  "kind": "host.hello",
+  "v": 1,
+  "id": "msg-hello-int-1",
+  "payload": {
+    "role": "integration",
+    "packageManifestDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
+    "protocolVersions": {
+      "tracker.observed": 1,
+      "forge.observed": 1
+    },
+    "capabilities": [
+      "intake-v1"
+    ],
+    "requestedScope": {
+      "repositories": [
+        "sample/widgets"
+      ],
+      "queues": [],
+      "integrationNamespaces": [
+        "linear:eng"
+      ]
+    }
+  }
+}

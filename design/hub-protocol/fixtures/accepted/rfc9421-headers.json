@@ -1,0 +1,11 @@
+{
+  "instanceId": "hub-prod-1",
+  "credentialId": "cred-h3-gen7",
+  "incarnation": "boot6",
+  "authorityGeneration": 4,
+  "recoveryEpoch": 2,
+  "createdSec": 1797415200,
+  "expiresSec": 1797415260,
+  "nonce": "n9X2kLmPqR8vWz1AbC3dEf",
+  "contentDigest": "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+}

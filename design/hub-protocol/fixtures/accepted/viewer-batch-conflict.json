@@ -1,0 +1,30 @@
+{
+  "kind": "viewer.batch",
+  "v": 1,
+  "id": "m3",
+  "replyTo": "req-v-poll-1",
+  "payload": {
+    "fromCursor": "vBk",
+    "cursor": "vQm",
+    "streamSeq": 205,
+    "grantRevision": 5,
+    "grantExpiresAtMs": 1797418800000,
+    "updates": [
+      {
+        "view": "work",
+        "rowId": "row7",
+        "pullId": "p7",
+        "issueId": "i9",
+        "status": "conflict",
+        "evidenceRevision": 42,
+        "readinessExpiresAtMs": null
+      }
+    ],
+    "removals": [
+      {
+        "view": "merge",
+        "rowId": "row7"
+      }
+    ]
+  }
+}

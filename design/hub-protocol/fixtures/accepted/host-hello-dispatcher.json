@@ -1,0 +1,28 @@
+{
+  "kind": "host.hello",
+  "v": 1,
+  "id": "msg-hello-1",
+  "payload": {
+    "role": "dispatcher",
+    "packageManifestDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
+    "harnessDigest": "sha256:4f2c1a8b9d0e3f4a5b6c7d8e9f0a1b2c4f2c1a8b9d0e3f4a5b6c7d8e9f0a1b2c",
+    "pluginDigest": "sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+    "protocolVersions": {
+      "host.feed": 1,
+      "work.claim": 1,
+      "effect.consume": 1
+    },
+    "capabilities": [
+      "effect-unified-v1",
+      "owner-leases-v2"
+    ],
+    "requestedScope": {
+      "repositories": [
+        "sample/widgets"
+      ],
+      "queues": [
+        "linear:eng"
+      ]
+    }
+  }
+}

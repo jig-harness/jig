@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jig-harness.dev/design/hub-protocol/schemas/sources.schema.json",
+  "title": "Hosted Hub Protocol Boundary 2: Source Observation Intake",
+  "$defs": {
+    "trackerObservedRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "tracker.observed" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "trackerInstanceId",
+            "trackerNamespace",
+            "issueId",
+            "evidenceRevision",
+            "state",
+            "sourceUpdatedAtMs",
+            "observedAtMs"
+          ],
+          "properties": {
+            "trackerInstanceId": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "trackerNamespace": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "issueId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "state": { "enum": ["open", "in-progress", "closed", "cancelled"] },
+            "priority": {
+              "oneOf": [
+                { "type": "integer", "minimum": 0, "maximum": 10 },
+                { "type": "null" }
+              ]
+            },
+            "assignee": {
+              "oneOf": [
+                { "$ref": "common.schema.json#/$defs/idToken" },
+                { "type": "null" }
+              ]
+            },
+            "labels": {
+              "type": "array",
+              "maxItems": 100,
+              "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+            },
+            "sourceUpdatedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "observedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "forgeObservedRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "forge.observed" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "forgeId",
+            "repoId",
+            "pullId",
+            "evidenceRevision",
+            "state",
+            "headSha",
+            "baseSha",
+            "sourceUpdatedAtMs",
+            "observedAtMs"
+          ],
+          "properties": {
+            "forgeId": { "$ref": "common.schema.json#/$defs/idToken" },
+            "repoId": { "$ref": "common.schema.json#/$defs/idToken" },
+            "pullId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "state": { "enum": ["open", "draft", "closed", "merged"] },
+            "headSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
+            "baseSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
+            "mergeability": { "enum": ["mergeable", "conflicting", "unknown"] },
+            "mergeCommitSha": {
+              "oneOf": [
+                { "$ref": "common.schema.json#/$defs/gitSha40" },
+                { "type": "null" }
+              ]
+            },
+            "sourceUpdatedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "observedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    }
+  }
+}

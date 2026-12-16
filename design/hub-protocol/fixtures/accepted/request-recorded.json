@@ -1,0 +1,15 @@
+{
+  "kind": "request.recorded",
+  "v": 1,
+  "id": "m4",
+  "replyTo": "req-retry-1",
+  "payload": {
+    "requestId": "r9",
+    "requestRevision": 1,
+    "workId": "w7",
+    "expectedEvidenceRevision": 42,
+    "recordedAtMs": 1797415210000,
+    "grantRevision": 5,
+    "grantExpiresAtMs": 1797418800000
+  }
+}

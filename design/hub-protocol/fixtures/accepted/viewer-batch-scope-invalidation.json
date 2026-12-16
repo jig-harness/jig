@@ -1,0 +1,22 @@
+{
+  "kind": "viewer.batch",
+  "v": 1,
+  "id": "m3-narrow",
+  "replyTo": "req-v-poll-2",
+  "payload": {
+    "fromCursor": "vOld",
+    "cursor": "vReset6",
+    "streamSeq": 210,
+    "grantRevision": 6,
+    "grantExpiresAtMs": 1797419400000,
+    "reset": true,
+    "scopeInvalidation": {
+      "repositories": [
+        "sample/core"
+      ],
+      "hosts": []
+    },
+    "updates": [],
+    "removals": []
+  }
+}

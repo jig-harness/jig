@@ -1,0 +1,13 @@
+{
+  "kind": "epoch.current",
+  "v": 1,
+  "id": "msg-epoch-1-reply",
+  "replyTo": "msg-epoch-1",
+  "payload": {
+    "instanceId": "hub-prod-1",
+    "recoveryEpoch": 3,
+    "authorityGeneration": 4,
+    "quarantineUntilAtMs": 1797415560000,
+    "serverAtMs": 1797415200000
+  }
+}
