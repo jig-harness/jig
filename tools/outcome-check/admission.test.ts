@@ -137,3 +137,44 @@ describe("checkAdmission workload and overlap", () => {
     ).toBe(true);
   });
 });
+
+describe("checkAdmission window and measure validity", () => {
+  it("prevents a verdict for incomparable window lengths or completed work", () => {
+    expect(
+      checkAdmission(baselineWindow, { fromMs: 200, toMs: 900 }, admission())
+        .problems,
+    ).toContain("the window lengths are not comparable");
+    expect(
+      checkAdmission(
+        baselineWindow,
+        comparisonWindow,
+        admission({
+          followUp: { ...admission().followUp, completedWork: 1000 },
+        }),
+      ).problems,
+    ).toContain("the completed work changed between windows");
+  });
+
+  it("refuses measures no window can have", () => {
+    const impossible = {
+      ...admission().followUp,
+      conflictShare: 2,
+      validationWaitMinutes: -20,
+      completedWork: 1.5,
+    };
+    const { problems } = checkAdmission(
+      baselineWindow,
+      comparisonWindow,
+      admission({ baseline: impossible, followUp: impossible }),
+    );
+    expect(problems).toContain(
+      "the baseline window's conflict share is not from 0 to 1",
+    );
+    expect(problems).toContain(
+      "the follow-up window's validation waits are negative",
+    );
+    expect(problems).toContain(
+      "the follow-up window's completed work is not a count",
+    );
+  });
+});

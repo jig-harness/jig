@@ -8,9 +8,9 @@
 - [M7](../modules/M7-pr-lifecycle-review/README.md) distinguishes live
   verification from a later outcome measurement: live verification reports
   what the deployed environment did at the merge, while a delivery goal is
-  handed once to the Procedures outcome record and read over its comparison
-  window after delivery closes. The post-merge template and the delivery
-  lifecycle say the same.
+  read over its comparison window after delivery closes. Handing the goal
+  once to the Procedures outcome record is proposed, not built. The
+  post-merge template and the delivery lifecycle say the same.
 - [M11](../modules/M11-process-observability/README.md) stays focused on
   delivery metrics and leaves a product outcome check to the Procedures
   outcome record.
@@ -21,6 +21,7 @@
   observation reopening a finding without a fix, a historical replay that
   settles no live obligation, and a reviewer's retain, revisit or revert
   recommendation with no automatic reversal. An experimental, read-only
-  tool ([tools/outcome-check/](../tools/outcome-check/README.md)) checks
+  tool ([tools/outcome-check/](../tools/outcome-check/README.md)) simulates
+  the link and checks
   one handoff record and demonstrates the cases. The glossary defines a
   delivery goal and an outcome check.

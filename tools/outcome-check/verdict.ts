@@ -1,6 +1,10 @@
 /**
- * The outcome check's verdict. A live observation inside the comparison
- * window is compared with the baseline once the window has ended: movement
+ * The outcome check's verdict. The one live observation inside the
+ * comparison window is the signal's value for the whole window, aggregated
+ * by the signal's own rule; a repeat observation is not a window value, and
+ * more than one window value prevents a verdict. Nothing observed after the
+ * moment asked about is read. The value is compared with the baseline once
+ * the window has ended: movement
  * in the expected direction is improved, movement the wrong way beyond the
  * regression tolerance is regressed, and anything else is inconclusive.
  * Before a live observation exists the check is pending until its due
@@ -30,7 +34,7 @@ export type Status =
 export interface Verdict {
   status: Status;
   reason: string;
-  /** Mean live outcome inside the comparison window; `null` without one. */
+  /** The comparison window's live value; `null` without exactly one. */
   outcomeValue: number | null;
   liveObservations: number;
   historicalReplayed: number;
@@ -88,9 +92,15 @@ function comparedVerdict(
   base: VerdictBase,
   live: readonly Observation[],
 ): Verdict {
-  const outcomeValue =
-    live.reduce((total, observation) => total + observation.value, 0) /
-    live.length;
+  const [only, ...others] = live;
+  if (only === undefined || others.length > 0)
+    return {
+      ...base,
+      status: "inconclusive",
+      outcomeValue: null,
+      reason: `verdict prevented: ${live.length} live values inside the comparison window; record one value aggregated over the window`,
+    };
+  const outcomeValue = only.value;
   const baseline = goal.baseline.value;
   const unit = goal.baseline.unit;
   const movement =
@@ -134,12 +144,15 @@ export function verdictOf(
     admission,
     limits,
   );
-  const historicalReplayed = observations.filter(
+  const seen = observations.filter((observation) => observation.atMs <= nowMs);
+  const historicalReplayed = seen.filter(
     (observation) => observation.source === "historical-replay",
   ).length;
-  const live = observations.filter(
+  const live = seen.filter(
     (observation) =>
-      observation.source === "live" && inWindow(observation, goal),
+      observation.source === "live" &&
+      observation.recurrence !== true &&
+      inWindow(observation, goal),
   );
   const base: VerdictBase = {
     liveObservations: live.length,
@@ -167,12 +180,14 @@ export function verdictOf(
 }
 
 /**
- * Reopen each closed finding that a live repeat observation names. The
+ * Reopen each closed finding that a live repeat observation, made by
+ * `nowMs`, names. The
  * repeat records the recurrence only: it triggers no fix of its own.
  */
 export function reopenFindings(
   findings: readonly Finding[],
   observations: readonly Observation[],
+  nowMs: number,
 ): ReopenResult {
   const closed = new Set(
     findings
@@ -182,6 +197,7 @@ export function reopenFindings(
   const reopened: string[] = [];
   for (const observation of observations) {
     if (
+      observation.atMs > nowMs ||
       observation.source !== "live" ||
       observation.recurrence !== true ||
       observation.finding === undefined

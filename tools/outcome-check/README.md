@@ -36,8 +36,9 @@ bun tools/outcome-check/study.ts --handoff handoff.json \
 
 The command prints the capture, whether an outcome check is owed, the one
 outcome record, the comparable windows, the verdict and the later
-reviewer's recommendation. It exits 0 with the report, and 2 for a usage
-error, an unreadable file or a record that cannot be read. `--now` defaults
+reviewer's recommendation. It exits 0 with the report, 1 with the report
+when the capture is invalid, and 2 for a usage error, an unreadable file or
+a record that cannot be read. `--now` defaults
 to now for a handoff record and to the demonstration's own moment for a
 scenario.
 
@@ -114,7 +115,8 @@ may be ISO 8601 strings or milliseconds since the epoch. It names either a
   "findings": [],
   "review": {
     "reviewer": "independent-reviewer",
-    "evidence": ["outcome record", "comparison window"]
+    "evidence": ["outcome record", "comparison window"],
+    "recommendation": "retain"
   }
 }
 ```
@@ -124,36 +126,46 @@ A record that owes no outcome check replaces `goal` with
 A `finding` and `"recurrence": true` on a live observation mark a repeat
 observation; a closed finding it names is reopened without triggering a
 fix. An observation with `"source": "historical-replay"` is reported but
-never settles a live obligation. `delivery` may be omitted; when present,
+never settles a live obligation. A live observation without `recurrence` is
+the signal's value for the whole comparison window, aggregated by the
+signal's own rule: record one, since more than one prevents a verdict.
+Nothing observed after `--now` is read. `delivery` may be omitted; when present,
 its passing is reported separately from the outcome.
 
 Of the three overlap-aware admission measures, a missing value is `null`.
 An outcome check is comparable only when the windows do not overlap, both
-windows report the three measures, the completed-work denominator is the
-same name in both, the conflict share is within 0.05 and the validation
-waits are within 25% of the baseline window. A missing or changed
-denominator, or any other incomparable window, prevents a verdict.
+windows report the three measures (a share from 0 to 1, waits of zero or
+more, a whole count of completed work), the completed-work denominator is
+the same name in both, the conflict share is within 0.05, and the window
+length, completed work and validation waits are each within 25% of the
+baseline window. A missing or changed denominator, or any other
+incomparable window, prevents a verdict.
 
 ## What it reports
 
-- **Capture**: every required field is present before the intervention, or
-  a stated reason no outcome check is owed.
-- **The outcome record**: one link keyed by the repository and the change
-  identity; replaying the handoff returns the same record.
+- **Capture**: every required field is present and the windows fall on the
+  right sides of the intervention, or a reason no outcome check is owed is
+  stated. When the record was written is reported as unverified: it carries
+  no capture time.
+- **The outcome record**: a simulated link keyed by the repository and the
+  change identity; a replay within the run adds no second record. No
+  Procedures store is read or written.
 - **The verdict**: pending or overdue without a live observation, or
   improved, regressed or inconclusive after a comparable comparison
   window. A historical replay never settles a live obligation.
 - **Reopened findings**: a closed finding a repeat observation names,
   with no fix triggered.
-- **The reviewer's recommendation**: retain, revisit or revert from an
-  independent reviewer who is not the goal's owner and names the evidence
-  they read (free text, at least one); no automatic reversal follows.
+- **The reviewer's recommendation**: the retain, revisit or revert that an
+  independent reviewer, who is not the goal's owner and names the evidence
+  they read (free text, at least one), recorded in `recommendation`. The
+  action the verdict alone suggests is shown apart from it; no automatic
+  reversal follows.
 
 ## Layout
 
 | File | Role |
 | --- | --- |
-| `admission.ts` | Comparable windows: missing or changed denominator, overlapping windows, shifted conflict share or validation waits |
+| `admission.ts` | Comparable windows: impossible or missing measures, a changed denominator, overlapping or unequal windows, shifted workload |
 | `handoff.ts` | The delivery goal's capture, the no-check reason and the one outcome record link |
 | `verdict.ts` | Pending, overdue, improved, regressed or inconclusive; historical replay; reopened findings |
 | `review.ts` | An independent reviewer's retain, revisit or revert recommendation, never automatic |

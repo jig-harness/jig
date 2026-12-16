@@ -3762,9 +3762,10 @@ make, use the entry's term instead.
   window), expected direction, tolerance for regressions, comparison
   window, owner, due date and conditions for reconsidering the decision;
   a change with no measurable product effect states why no
-  [outcome check](#outcome-check) is owed. Its post-merge handoff links
-  the intervention once to a Procedures outcome record, and the later
-  check records improved, regressed or inconclusive there
+  [outcome check](#outcome-check) is owed. In the proposed handoff, not
+  yet built, the post-merge stage links the intervention once to a
+  Procedures outcome record, and the later check records improved,
+  regressed or inconclusive there
   ([the outcome check study](design/outcome-check-study.md)).
 - <a id="outcome-check"></a>**Outcome check** — the later measurement of
   a [delivery goal](#delivery-goal) against its baseline over a comparison
@@ -3773,8 +3774,8 @@ make, use the entry's term instead.
   denominator. It is pending before its due date, overdue after it
   without a live observation, improved, regressed or inconclusive; a
   historical replay never settles a live obligation and a live repeat
-  observation reopens a finding without triggering its own fix. It is
-  recorded once in a procedure's outcome record, kept separate from
+  observation reopens a finding without triggering its own fix. The
+  proposal records it once in a procedure's outcome record, kept separate from
   normal delivery closure and from live verification, which says what the
   deployed environment did at the merge; it is not a delivery metric
   ([M11](modules/M11-process-observability/README.md)).

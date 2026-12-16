@@ -218,6 +218,14 @@ describe("linkIntervention", () => {
     expect(replay.records).toHaveLength(1);
   });
 
+  it("keys two identities that differ only in where `#` sits apart", () => {
+    expect(
+      outcomeRecordKey({ ...intervention, repository: "a#b", change: "c" }),
+    ).not.toBe(
+      outcomeRecordKey({ ...intervention, repository: "a", change: "b#c" }),
+    );
+  });
+
   it("keeps a separate record for another change", () => {
     const first = linkIntervention([], intervention);
     const second = linkIntervention(first.records, {

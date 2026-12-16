@@ -90,7 +90,10 @@ const delivery = (): DeliveryRecord => ({
   evidence: ["gates", "live verification"],
 });
 
-const review = (): ReviewRecord => ({
+const review = (
+  recommendation: ReviewRecord["recommendation"],
+): ReviewRecord => ({
+  recommendation,
   reviewer: "product-reviewer",
   evidence: ["outcome record", "comparison window"],
 });
@@ -104,6 +107,7 @@ function handoff(
     admission?: Admission;
     findings?: Handoff["findings"];
     nowMs?: number;
+    recommendation?: ReviewRecord["recommendation"];
   } = {},
 ): Scenario {
   return {
@@ -119,7 +123,7 @@ function handoff(
       delivery: delivery(),
       observations,
       ...(options.findings === undefined ? {} : { findings: options.findings }),
-      review: review(),
+      review: review(options.recommendation ?? "revisit"),
     },
     nowMs: options.nowMs ?? beforeDue,
   };
@@ -133,12 +137,12 @@ const scenarioList: Scenario[] = [
   make(
     "improved",
     "a complete goal improved after comparable windows and a passing deployment",
-    handoff(goal(), [live(0.67)]),
+    handoff(goal(), [live(0.67)], { recommendation: "retain" }),
   ),
   make(
     "worse",
     "a passing deployment with a worse outcome, recommended for reverting and never reverted automatically",
-    handoff(goal(), [live(0.55)]),
+    handoff(goal(), [live(0.55)], { recommendation: "revert" }),
   ),
   make(
     "inconclusive",
@@ -185,9 +189,14 @@ const scenarioList: Scenario[] = [
   make(
     "reopen",
     "a repeat observation reopens a closed finding without triggering its own fix",
-    handoff(goal(), [live(0.67, { finding: "f-1", recurrence: true })], {
-      findings: [{ id: "f-1", status: "closed" }],
-    }),
+    handoff(
+      goal(),
+      [live(0.67), live(0.66, { finding: "f-1", recurrence: true })],
+      {
+        findings: [{ id: "f-1", status: "closed" }],
+        recommendation: "retain",
+      },
+    ),
   ),
   make(
     "replay",

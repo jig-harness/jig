@@ -338,7 +338,7 @@ recurrence. Changed normalization or incompatible scope requires an explicit
 mapping or a new identity with a link to the earlier one. Historical replay
 cannot close live findings. A change with a measurable goal hands its
 [delivery goal](../GLOSSARY.md#delivery-goal) to this record once from the
-post-merge follow-up, so replaying the handoff creates no second obligation
+post-merge follow-up (proposed, like the record), so replaying the handoff creates no second obligation
 ([the outcome check study](outcome-check-study.md)).
 
 The report leads with new or changed findings, outstanding decisions and

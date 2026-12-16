@@ -211,9 +211,9 @@ Each class ends in exactly one of two states, and "nothing found" is neither:
 
 Live verification reports what the deployed environment did at the merge;
 it is not a later outcome measurement. A measurable delivery goal is
-recorded once in the Procedures outcome record and measured over its
-comparison window after the merge, so the follow-up neither waits for the
-result nor keeps the pull request open
+measured over its comparison window after the merge, so the follow-up
+neither waits for the result nor keeps the pull request open. Recording it
+once in an outcome record at follow-up is a proposal, not a built step
 ([the outcome check study](https://github.com/jig-harness/jig/blob/main/design/outcome-check-study.md)).
 
 **Picking the next step.** In order: finish a nearly-done epic first, since

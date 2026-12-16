@@ -72,8 +72,9 @@ target, its owner and how it is measured. Vague metrics ("users are happier")
 are a review finding. A metric that states a measurable delivery goal is
 captured before the intervention, with its baseline, expected direction,
 tolerance for regressions, comparison window, due date and conditions for
-reconsidering the decision, and the post-merge follow-up hands it once to the
-later outcome check ([the outcome check study](https://github.com/jig-harness/jig/blob/main/design/outcome-check-study.md)).
+reconsidering the decision. Handing it once from the post-merge follow-up to a
+later outcome check is a proposal, not a built step: until then the owner
+reads the result ([the outcome check study](https://github.com/jig-harness/jig/blob/main/design/outcome-check-study.md)).
 
 | Metric | Target | Owner | How measured |
 |--------|--------|-------|--------------|

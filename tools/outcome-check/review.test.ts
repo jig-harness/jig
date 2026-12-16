@@ -6,17 +6,17 @@
  */
 import { describe, expect, it } from "bun:test";
 import type { Goal } from "./handoff.ts";
-import { recommendationFor, reviewChange } from "./review.ts";
+import { reviewChange, suggestedFor } from "./review.ts";
 
 const goal = { owner: "example/checkout-team" } as Pick<Goal, "owner">;
 
-describe("recommendationFor", () => {
+describe("suggestedFor", () => {
   it("retains an improvement, revisits an open question and reverts a regression", () => {
-    expect(recommendationFor("improved")).toBe("retain");
-    expect(recommendationFor("inconclusive")).toBe("revisit");
-    expect(recommendationFor("pending")).toBe("revisit");
-    expect(recommendationFor("overdue")).toBe("revisit");
-    expect(recommendationFor("regressed")).toBe("revert");
+    expect(suggestedFor("improved")).toBe("retain");
+    expect(suggestedFor("inconclusive")).toBe("revisit");
+    expect(suggestedFor("pending")).toBe("revisit");
+    expect(suggestedFor("overdue")).toBe("revisit");
+    expect(suggestedFor("regressed")).toBe("revert");
   });
 });
 
@@ -24,11 +24,16 @@ describe("reviewChange", () => {
   it("recommends independently with evidence and never reverses automatically", () => {
     const result = reviewChange(
       goal,
-      { reviewer: "independent-reviewer", evidence: ["outcome record"] },
+      {
+        reviewer: "independent-reviewer",
+        evidence: ["outcome record"],
+        recommendation: "revisit",
+      },
       "regressed",
     );
     expect(result.independent).toBe(true);
-    expect(result.recommendation).toBe("revert");
+    expect(result.recommendation).toBe("revisit");
+    expect(result.suggested).toBe("revert");
     expect(result.automaticReversal).toBe(false);
   });
 
@@ -50,6 +55,18 @@ describe("reviewChange", () => {
     );
     expect(noEvidence.recommendation).toBeNull();
     expect(noEvidence.problems).toContain("the reviewer gave no evidence");
+  });
+
+  it("attributes no recommendation to a reviewer who recorded none", () => {
+    const result = reviewChange(
+      goal,
+      { reviewer: "independent-reviewer", evidence: ["outcome record"] },
+      "regressed",
+    );
+    expect(result.recommendation).toBeNull();
+    expect(result.problems).toContain(
+      "the reviewer recorded no recommendation",
+    );
   });
 
   it("withholds a recommendation until an independent reviewer is recorded", () => {

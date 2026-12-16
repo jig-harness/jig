@@ -107,6 +107,33 @@ describe("verdictOf waiting and historical replay", () => {
   });
 });
 
+describe("verdictOf window value and as-of moment", () => {
+  it("prevents a verdict for more than one live window value", () => {
+    const verdict = verdictOf(
+      goal,
+      admission,
+      [live(1, 3400), live(0, 3600)],
+      4500,
+    );
+    expect(verdict.status).toBe("inconclusive");
+    expect(verdict.outcomeValue).toBeNull();
+    expect(verdict.reason).toContain("2 live values");
+  });
+
+  it("reads nothing observed after the moment asked about", () => {
+    expect(
+      verdictOf(goal, admission, [live(0.67, 3900)], 3800).liveObservations,
+    ).toBe(0);
+    expect(
+      reopenFindings(
+        [{ id: "f-1", status: "closed" }],
+        [{ ...live(0.67, 3900), finding: "f-1", recurrence: true }],
+        3800,
+      ).reopened,
+    ).toEqual([]);
+  });
+});
+
 describe("verdictOf comparable windows", () => {
   it("prevents a verdict for a missing or changed completed-work denominator", () => {
     const missing = verdictOf(
@@ -160,13 +187,15 @@ describe("reopenFindings", () => {
             recurrence: true,
           },
         ],
+        4500,
       ),
     ).toEqual({ reopened: ["f-1"], fixesTriggered: 0 });
   });
 
   it("leaves a finding alone when the observation is not a recurrence", () => {
     expect(
-      reopenFindings([{ id: "f-1", status: "closed" }], [live(0.67)]).reopened,
+      reopenFindings([{ id: "f-1", status: "closed" }], [live(0.67)], 4500)
+        .reopened,
     ).toEqual([]);
   });
 });

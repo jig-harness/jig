@@ -78,10 +78,10 @@ when the change has a runtime surface, reached a deployed environment (the
 rollout, not the merge) and is not already covered by a CI check, and then
 reports what the environment did rather than what it should do. Live
 verification is not a later outcome measurement: a measurable delivery
-goal is handed once to the Procedures outcome record, and its check reads
-the comparison window after delivery closes, so the follow-up neither
-waits for the result nor keeps a pull request open
-([the outcome check study](outcome-check-study.md)). The next
+goal's check reads the comparison window after delivery closes, so the
+follow-up neither waits for the result nor keeps a pull request open.
+Handing the goal once to the Procedures outcome record is proposed; no
+arm does it today ([the outcome check study](outcome-check-study.md)). The next
 step is biased toward closure (finish a near-done epic, then operator work a
 code change can clear, then batches of small items) and searches for an
 existing container before it files anything.

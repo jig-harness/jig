@@ -1,26 +1,27 @@
 /**
  * A later reviewer's independent recommendation. The reviewer does not own
  * the goal and reads the recorded evidence before recommending that a
- * change be retained, revisited or reverted. The recommendation is advice
- * to a person: nothing here, and nothing in the study, reverses a change
+ * change be retained, revisited or reverted. The recommendation is the one
+ * the reviewer recorded; the action the verdict alone suggests is reported
+ * apart from it. Both are advice to a person: nothing here, and nothing in the study, reverses a change
  * automatically.
  */
-import type { Goal, ReviewRecord } from "./handoff.ts";
+import type { Goal, Recommendation, ReviewRecord } from "./handoff.ts";
 import type { Status } from "./verdict.ts";
-
-export type Recommendation = "retain" | "revisit" | "revert";
 
 export interface ReviewRecommendation {
   reviewer: string | null;
   independent: boolean;
   evidence: string[];
   recommendation: Recommendation | null;
+  /** The action the verdict alone suggests; nobody's judgement. */
+  suggested: Recommendation;
   automaticReversal: false;
   problems: string[];
 }
 
-/** What an independent reviewer recommends for a verdict. */
-export function recommendationFor(status: Status): Recommendation {
+/** The action a verdict suggests by itself. */
+export function suggestedFor(status: Status): Recommendation {
   if (status === "improved") return "retain";
   if (status === "regressed") return "revert";
   return "revisit";
@@ -38,6 +39,7 @@ export function reviewChange(
       independent: false,
       evidence: [],
       recommendation: null,
+      suggested: suggestedFor(status),
       automaticReversal: false,
       problems: ["no independent reviewer recorded"],
     };
@@ -52,11 +54,15 @@ export function reviewChange(
   const independent = reviewer !== "" && reviewer !== goal.owner.trim();
   if (reviewer !== "" && !independent)
     problems.push("the reviewer owns the goal and is not independent");
+  if (review.recommendation === undefined)
+    problems.push("the reviewer recorded no recommendation");
   return {
     reviewer: reviewer === "" ? null : reviewer,
     independent,
     evidence: [...review.evidence],
-    recommendation: problems.length === 0 ? recommendationFor(status) : null,
+    recommendation:
+      problems.length === 0 ? (review.recommendation ?? null) : null,
+    suggested: suggestedFor(status),
     automaticReversal: false,
     problems,
   };

@@ -3,9 +3,10 @@
  * overlap-aware admission measures: merged-pull-request conflict share,
  * validation waits and completed work. A verdict compares a baseline
  * window with a follow-up window only when the windows do not overlap,
- * both windows report all three measures under the same completed-work
- * denominator, and the conflict share and validation waits stay within
- * tolerance, so a workload change is not read as the change's outcome.
+ * both windows report all three measures, each a possible value, under the
+ * same completed-work denominator, and the window lengths, completed work,
+ * conflict share and validation waits stay within tolerance, so a workload
+ * change is not read as the change's outcome.
  *
  * A missing or changed denominator always prevents a verdict, as does an
  * overlap or a measure outside tolerance. The limits are the study's, not
@@ -37,10 +38,16 @@ export interface AdmissionLimits {
   conflictShare: number;
   /** Largest allowed relative difference in validation waits. */
   validationWait: number;
+  /** Largest allowed relative difference in window length. */
+  windowLength: number;
+  /** Largest allowed relative difference in completed work. */
+  completedWork: number;
 }
 
 export const CONFLICT_SHARE_TOLERANCE = 0.05;
 export const VALIDATION_WAIT_TOLERANCE = 0.25;
+export const WINDOW_LENGTH_TOLERANCE = 0.25;
+export const COMPLETED_WORK_TOLERANCE = 0.25;
 
 /** Absorbs floating-point error at the edge of a tolerance. */
 const EPSILON = 1e-12;
@@ -48,6 +55,8 @@ const EPSILON = 1e-12;
 export const DEFAULT_ADMISSION_LIMITS: AdmissionLimits = {
   conflictShare: CONFLICT_SHARE_TOLERANCE,
   validationWait: VALIDATION_WAIT_TOLERANCE,
+  windowLength: WINDOW_LENGTH_TOLERANCE,
+  completedWork: COMPLETED_WORK_TOLERANCE,
 };
 
 export interface AdmissionCheck {
@@ -78,6 +87,28 @@ function missing(
     problems.push(`the ${side} window has no completed-work denominator`);
 }
 
+function impossible(
+  side: "baseline" | "follow-up",
+  measures: WindowMeasures,
+  problems: string[],
+): void {
+  const share = measures.conflictShare;
+  if (share !== null && (share < 0 || share > 1))
+    problems.push(`the ${side} window's conflict share is not from 0 to 1`);
+  const wait = measures.validationWaitMinutes;
+  if (wait !== null && wait < 0)
+    problems.push(`the ${side} window's validation waits are negative`);
+  const work = measures.completedWork;
+  if (work !== null && (work < 0 || !Number.isInteger(work)))
+    problems.push(`the ${side} window's completed work is not a count`);
+}
+
+/** Whether `follow` differs from `base` by more than `limit` of `base`. */
+function movedRelatively(base: number, follow: number, limit: number): boolean {
+  if (base === 0) return follow !== 0;
+  return Math.abs(follow - base) / Math.abs(base) > limit + EPSILON;
+}
+
 function shifted(
   limits: AdmissionLimits,
   baseline: WindowMeasures,
@@ -97,12 +128,17 @@ function shifted(
   if (
     baseWait !== null &&
     followWait !== null &&
-    (baseWait === 0
-      ? followWait !== 0
-      : Math.abs(followWait - baseWait) / baseWait >
-        limits.validationWait + EPSILON)
+    movedRelatively(baseWait, followWait, limits.validationWait)
   )
     problems.push("the validation waits changed between windows");
+  const baseWork = baseline.completedWork;
+  const followWork = followUp.completedWork;
+  if (
+    baseWork !== null &&
+    followWork !== null &&
+    movedRelatively(baseWork, followWork, limits.completedWork)
+  )
+    problems.push("the completed work changed between windows");
 }
 
 /**
@@ -119,12 +155,22 @@ export function checkAdmission(
   const problems: string[] = [];
   if (windowsOverlap(baselineWindow, comparisonWindow))
     problems.push("the baseline and comparison windows overlap");
+  if (
+    movedRelatively(
+      baselineWindow.toMs - baselineWindow.fromMs,
+      comparisonWindow.toMs - comparisonWindow.fromMs,
+      limits.windowLength,
+    )
+  )
+    problems.push("the window lengths are not comparable");
   if (admission === undefined) {
     problems.push("the admission windows are missing");
     return { comparable: false, problems };
   }
   missing("baseline", admission.baseline, problems);
   missing("follow-up", admission.followUp, problems);
+  impossible("baseline", admission.baseline, problems);
+  impossible("follow-up", admission.followUp, problems);
   const baseDenominator = admission.baseline.denominator?.trim() ?? "";
   const followDenominator = admission.followUp.denominator?.trim() ?? "";
   if (

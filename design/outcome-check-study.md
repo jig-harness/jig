@@ -42,7 +42,10 @@ figure, and its record keeps them:
 | Due date | No earlier than the comparison window ends; the objective date by which a live result is expected |
 | Conditions for reconsidering the decision | When the goal, its owner or the decision is revisited (a baseline change, a scope change, a new signal) |
 
-A goal that cannot name any one of these is refused when it is captured. A
+A goal that cannot name any one of these is refused when it is captured.
+The record carries no capture time, so the study cannot verify that the
+fields were written before the intervention: it reports the capture timing
+as unverified, and a live handoff would need trustworthy capture evidence. A
 repository chooses any product signal it can measure and provides bounded
 evidence for it; the study prescribes no signal and collects no telemetry.
 
@@ -60,11 +63,13 @@ whether the intended effect held over the comparison window.
 record that cannot be read names the field and what it expected, so
 malformed input never reads as a change that owes nothing. It reports the
 capture, whether an outcome check is owed, the one outcome record, the
-comparable windows, the verdict and the later reviewer's recommendation,
-ending with what it cannot claim. A demonstration says so in its first
+comparable windows, the verdict and the later reviewer's recommendation. A demonstration says so in its first
 lines; only a handoff record says anything about a change.
 
 ### One link to the Procedures outcome record
+
+This handoff is a proposal: no follow-up arm performs it, and the tool only
+simulates the link without reading a Procedures store.
 
 The delivery goal enters at shaping in [M6](../modules/M6-feature-delivery-pipeline/README.md#where-the-delivery-goal-enters),
 which names the goal and its owner before delivery; the epic decomposition
@@ -92,7 +97,14 @@ one of:
 - **regressed** when the outcome moves the wrong way beyond the tolerance
   for regressions;
 - **inconclusive** when the outcome stays within tolerance of the
-  baseline, or when the admission windows prevent a verdict.
+  baseline, or when the admission windows or the observations prevent a
+  verdict.
+
+The outcome is one value for the whole comparison window, aggregated by the
+signal's own rule (a share is computed over the window's combined
+denominator, not averaged across samples). More than one live window value
+prevents a verdict; a repeat observation is not a window value. Nothing
+observed after the moment asked about is read.
 
 A live repeat observation that names a closed finding reopens that finding
 as a recurrence. It records no second intervention and triggers no fix of its
@@ -110,9 +122,10 @@ work. The baseline window ends before the intervention and the comparison
 window starts after it, so the windows never overlap. Both windows report
 all three measures, and the completed work is the denominator under the
 same name in both; a missing or changed denominator prevents a verdict,
-as do a missing measure, overlapping windows or a workload that shifted
-beyond tolerance. By default the conflict share must stay within 0.05 and
-the validation waits within 25% of the baseline window; a repository can
+as do a missing or impossible measure, overlapping windows, windows of
+unequal length or a workload that shifted beyond tolerance. By default the
+conflict share must stay within 0.05, and the window length, completed
+work and validation waits each within 25% of the baseline window; a repository can
 tighten those limits for its own signal. A prevented verdict is
 inconclusive with the reason named.
 
@@ -135,7 +148,9 @@ the passing delivery closure, and nothing is reverted.
 A later [reviewer](../GLOSSARY.md#outcome-check) inspects the recorded
 evidence independently: they are not the goal's owner and they name the
 evidence they read (the outcome record, the comparison window and the
-admission measures). They recommend one of:
+admission measures). They record their own recommendation, one of the
+following; the action the verdict alone suggests is shown apart from it and
+is nobody's judgement:
 
 - **retain** an improvement;
 - **revisit** a pending, overdue or inconclusive result;

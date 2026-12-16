@@ -123,6 +123,15 @@ describe("parseHandoff refusals", () => {
     ).toThrow("findings[0].status must be open or closed");
   });
 
+  it("refuses a numeric instant that no date can render", () => {
+    expect(() =>
+      parseHandoff({
+        ...raw,
+        intervention: { ...raw.intervention, at: 9e15 },
+      }),
+    ).toThrow("intervention.at is not an instant");
+  });
+
   it("accepts a numeric instant and a missing admission measure as null", () => {
     const handoff = parseHandoff({
       ...raw,

@@ -1,13 +1,15 @@
 /**
  * The outcome check study's command: reads one handoff record or builds a
  * demonstration, validates the capture, links the intervention once to
- * the Procedures outcome record, computes the verdict and an independent
+ * the Procedures outcome record in a simulation (no store is read),
+ * computes the verdict and an independent
  * reviewer's recommendation. It reads local input only, writes nothing,
  * calls nothing outside this machine and changes no delivery or dispatch
  * decision.
  *
- * Exit 0 with the report; exit 2 for a usage error, unreadable input or
- * a record that cannot be read.
+ * Exit 0 with the report; exit 1 with the report when the capture is
+ * invalid; exit 2 for a usage error, unreadable input or a record that
+ * cannot be read.
  */
 import { readFileSync } from "node:fs";
 import { cli, strictOptions } from "../../lib/cli.ts";
@@ -48,6 +50,8 @@ export interface StudyReport {
   source: "demonstration" | "handoff";
   scenario: string | null;
   captured: CaptureCheck;
+  /** A record carries no capture time, so when it was written is not checked. */
+  captureTiming: "unverified";
   owed: boolean;
   reason: string | null;
   goal: Goal | null;
@@ -80,12 +84,14 @@ function limitsOf(
     validationWait:
       options.validationWaitTolerance ??
       DEFAULT_ADMISSION_LIMITS.validationWait,
+    windowLength: DEFAULT_ADMISSION_LIMITS.windowLength,
+    completedWork: DEFAULT_ADMISSION_LIMITS.completedWork,
   };
 }
 
 type BaseReport = Pick<
   StudyReport,
-  "source" | "scenario" | "captured" | "automaticReversal"
+  "source" | "scenario" | "captured" | "captureTiming" | "automaticReversal"
 >;
 
 function emptyReport(base: BaseReport, reason: string | null): StudyReport {
@@ -136,6 +142,7 @@ function owedReport(
     reopening: reopenFindings(
       handoff.findings ?? [],
       handoff.observations ?? [],
+      nowMs,
     ),
     review: reviewChange(goal, handoff.review, verdict.status),
   };
@@ -152,6 +159,7 @@ export function studyOf(
     source: options?.scenario === undefined ? "handoff" : "demonstration",
     scenario: options?.scenario ?? null,
     captured,
+    captureTiming: "unverified",
     automaticReversal: false,
   };
   if (!captured.valid) return emptyReport(base, null);
@@ -217,11 +225,9 @@ function main(): number {
     );
     return 0;
   }
-  print(
-    studyOf(readHandoff(values.handoff ?? ""), now ?? currentMs()),
-    values.json === true,
-  );
-  return 0;
+  const report = studyOf(readHandoff(values.handoff ?? ""), now ?? currentMs());
+  print(report, values.json === true);
+  return report.captured.valid ? 0 : 1;
 }
 
 if (import.meta.main) cli(main);

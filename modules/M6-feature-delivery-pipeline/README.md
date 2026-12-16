@@ -93,11 +93,12 @@ no outcome check is owed instead.
 
 The goal fixes its intended effect, scope, baseline, expected direction,
 tolerance for regressions, comparison window, owner, due date and
-conditions for reconsidering the decision before the change ships. The
-post-merge stage hands it once to the Procedures outcome record; the
-later check reads the comparison window and records its verdict there.
+conditions for reconsidering the decision before the change ships. In the
+proposed handoff, which no Jig stage performs today, the post-merge stage
+hands it once to the Procedures outcome record, and the later check reads
+the comparison window and records its verdict there.
 [The outcome check study](../../design/outcome-check-study.md) has the
-handoff, and [M7](../M7-pr-lifecycle-review/README.md) distinguishes
+proposal, and [M7](../M7-pr-lifecycle-review/README.md) distinguishes
 live verification from that later measurement.
 
 ## The lifecycle map

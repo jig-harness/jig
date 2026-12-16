@@ -50,8 +50,12 @@ function boolean(value: unknown, path: string): boolean {
   throw new HandoffRecordError(`${path} must be a boolean`);
 }
 
+/** The largest millisecond distance from the epoch that renders as a date. */
+const MAX_INSTANT_MS = 8.64e15;
+
 function instant(value: unknown, path: string): number {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "number" && Math.abs(value) <= MAX_INSTANT_MS)
+    return value;
   if (typeof value === "string") {
     const ms = parseMs(value);
     if (Number.isFinite(ms)) return ms;
@@ -212,10 +216,18 @@ function parseDelivery(value: unknown, path: string): DeliveryRecord {
 
 function parseReview(value: unknown, path: string): ReviewRecord {
   const raw = mapping(value, path);
-  return {
+  const review: ReviewRecord = {
     reviewer: text(raw.reviewer, `${path}.reviewer`),
     evidence: strings(raw.evidence, `${path}.evidence`),
   };
+  if (raw.recommendation !== undefined)
+    review.recommendation = pick(
+      raw.recommendation,
+      `${path}.recommendation`,
+      ["retain", "revisit", "revert"],
+      "retain, revisit or revert",
+    );
+  return review;
 }
 
 function parseNoCheck(value: unknown, path: string): NoCheckOwed {

@@ -54,9 +54,13 @@ export interface DeliveryRecord {
   evidence: string[];
 }
 
+export type Recommendation = "retain" | "revisit" | "revert";
+
 export interface ReviewRecord {
   reviewer: string;
   evidence: string[];
+  /** What the reviewer recommends, in their own judgement. */
+  recommendation?: Recommendation;
 }
 
 export type ObservationSource = "live" | "historical-replay";
@@ -218,9 +222,16 @@ export interface LinkResult {
   records: OutcomeRecordLink[];
 }
 
-/** The Procedures outcome record's stable key for one intervention. */
+/**
+ * The Procedures outcome record's stable key for one intervention. The
+ * first `#` ends the repository, whose own `#` is escaped.
+ */
 export function outcomeRecordKey(intervention: Intervention): string {
-  return `${intervention.repository.trim()}#${intervention.change.trim()}`;
+  const repository = intervention.repository
+    .trim()
+    .replaceAll("%", "%25")
+    .replaceAll("#", "%23");
+  return `${repository}#${intervention.change.trim()}`;
 }
 
 /**

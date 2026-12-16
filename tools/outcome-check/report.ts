@@ -57,9 +57,10 @@ function admissionLine(verdict: Verdict, windows: Admission | null): string {
 }
 
 function reviewLine(review: ReviewRecommendation): string {
+  const suggested = `the verdict alone suggests ${review.suggested}`;
   if (review.recommendation !== null)
-    return `Review: independent reviewer ${review.reviewer ?? "unknown"} recommends ${review.recommendation}; no automatic reversal`;
-  return `Review: no recommendation — ${review.problems.join("; ")}; no automatic reversal`;
+    return `Review: independent reviewer ${review.reviewer ?? "unknown"} recommends ${review.recommendation}; ${suggested}; no automatic reversal`;
+  return `Review: no recommendation — ${review.problems.join("; ")}; ${suggested}; no automatic reversal`;
 }
 
 function deliveryLine(report: StudyReport): string {
@@ -97,9 +98,12 @@ export function renderStudy(report: StudyReport): string {
     return `${lines.join("\n")}\n`;
   }
   lines.push("", ...goalLines(report.goal));
+  lines.push(
+    "Capture timing: unverified — the record does not show when its fields were written",
+  );
   if (report.link !== null)
     lines.push(
-      `Outcome record: ${report.link.key} — linked once; replay created no second obligation (${report.link.records} record)`,
+      `Outcome record: ${report.link.key} — simulated link; no Procedures store was read, and a replay in this run added no second record (${report.link.records} record)`,
     );
   const delivery = deliveryLine(report);
   if (delivery !== "") lines.push(delivery);
