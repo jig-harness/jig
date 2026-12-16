@@ -272,6 +272,7 @@ changes are marked **Breaking** and say what a consumer changes.
   for sharing one account's concurrency limit across hosts. These settings
   are still under design.
 - An experimental, advisory, read-only local study in [tools/pre-pr-simplification/](tools/pre-pr-simplification/README.md) ([design](design/pre-pr-simplification-study.md)) comparing ordinary semantic review against a pre-pull-request simplification challenge built on Jig's review-lens contract and an isolated fresh-reader comprehension check, linked from [M7](modules/M7-pr-lifecycle-review/README.md#help-the-next-person-take-responsibility-for-the-change). No review gate, maturity rule, audit criterion or merge policy changes.
+- Added the experimental, read-only [review finding cost study](tools/review-finding-cost/README.md) with a reproducible local example, separating reviewer spend, responding agent spend, observed human effort, and elapsed wait, reporting totals and cost per independently confirmed finding by severity, and replaying an advisory evidence requirement for actionable patches, linked from [M11](modules/M11-process-observability/README.md#measure-the-work-behind-a-review-finding) and [M8](modules/M8-learning-loop/README.md#count-the-work-a-review-creates).
 
 ### Changed
 
@@ -492,6 +493,21 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.441.0] - 2026-12-16
+
+A drive that marks a draft Ready now waits for the reviewers that skip drafts before it reports convergence.
+
+### Changed
+
+- `/jig:drive-pr` on a Ready pull request, including one it just marked Ready, waits until each reviewer named in `review.draft_skipping_reviewers` has run on the head since the last Ready mark, works what they post like any other round's findings, and only then exits `0` as converged. `DRIVE_PR_READY_REVIEW_WAIT` bounds the wait per head (default 1800 seconds; `0` stops on the first reviewer that has not reported). When it is spent the drive exits `4` (`READY_REVIEWERS_PENDING`), and a later re-arm waits again. A named reviewer that answers with a paused or skipped run ends the drive at once, also with exit `4` (`READY_REVIEWER_DECLINED`), so name only a reviewer that runs on every Ready head.
+
+### Fixed
+
+- A drive that marked a draft Ready no longer reports convergence before the reviewers named in `review.draft_skipping_reviewers` have looked at the head, and no longer asks you to run it again for their findings.
+- A named reviewer's review-body summary-only findings are read beside the configured reviewer's (for a reviewer whose built-in profile names a review-body format, today `coderabbitai`), and findings posted between the converged gate and the readiness check are read by gating once more (at most once per head).
+- A drive whose base-branch policy cannot be read no longer takes the reviewer list from the pull request's own checkout or an overlay: it uses the trusted list it last read for that pull request (kept across a failed policy refresh), else its user or environment configuration, and fails closed (exit `1`) when no trusted list names the reviewers.
+- A standalone status gate, summary enumeration and merge-ready announcement resolve the pull request's base-branch policy commit themselves, so `review.draft_skipping_reviewers` is read from the base branch in each rather than failing closed on a missing driver variable; the drive's summary enumeration also reads a named draft-skipping reviewer's review-body findings before its fast path reports none.
 
 ## [0.440.1] - 2026-12-16
 
@@ -15852,7 +15868,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.440.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.441.0...HEAD
+[0.441.0]: https://github.com/jig-harness/jig/compare/v0.440.1...v0.441.0
 [0.440.1]: https://github.com/jig-harness/jig/compare/v0.440.0...v0.440.1
 [0.440.0]: https://github.com/jig-harness/jig/compare/v0.439.0...v0.440.0
 [0.439.0]: https://github.com/jig-harness/jig/compare/v0.438.0...v0.439.0
