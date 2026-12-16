@@ -140,6 +140,19 @@ function ledgerForTree(w: SendWorld, path: string) {
 }
 
 describe("rearm's existing tree discovery", () => {
+  it("accepts an explicit rearm after removal of a stopped driver's tree", async () => {
+    const w = world();
+    const path = branchTree(w, "removed");
+    const ledger = stoppedLedger(12, 16, { verifiedSha: "b".repeat(40) });
+    ledger.driver.actor = `wt-${worktreePathKey(path)}`;
+    ledger.driver.clone = cloneId(cloneKey(join(w.repo, ".git")));
+    w.api(`repos/${REPO}/issues/12/comments`, [ledgerOn(702, ledger)]);
+    git(w.repo, "worktree", "remove", path);
+    const r = await w.send([ADDRESS, "rearm", "--dry-run"]);
+    expectSpawnExit(r, 0);
+    expect(r.stdout).toContain("fresh worktree");
+    expect(w.writes()).toEqual([]);
+  });
   it("checks tree identity without reading answers to 60 parked threads", async () => {
     const w = world();
     pickup(w, w.tree);

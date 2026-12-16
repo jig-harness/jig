@@ -27,10 +27,27 @@ import {
 import { readEnded, recordExit, writeRecord } from "../lib/launches.ts";
 import type { SessionsReport, Workspace } from "../lib/runtime/port.ts";
 import type { SharedContext } from "../lib/shared-launches.ts";
+import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { stationRearmable } from "../lib/sources/ledgers.ts";
+import { stoppedLedger } from "./fixtures.ts";
 import { type StationInputs, stationPorts } from "../lib/station-ports.ts";
 import { closeStateDb } from "../lib/state.ts";
 import type { DispatchSection } from "../lib/types.ts";
 import type { WorkLinks } from "../lib/work-links.ts";
+
+it("offers re-arm after convergence only when the forge confirms a stale drive", () => {
+  const verifiedSha = "a".repeat(40);
+  const ledger = stoppedLedger(7, DRIVE_EXIT.CONVERGED, { verifiedSha });
+  const changed = { headRefOid: "b".repeat(40), mergeable: "MERGEABLE" };
+  expect(stationRearmable(ledger, changed)).toBe(true);
+  expect(
+    stationRearmable(ledger, { ...changed, headRefOid: verifiedSha }),
+  ).toBe(false);
+  expect(stationRearmable(ledger, { ...changed, mergeable: "UNKNOWN" })).toBe(
+    false,
+  );
+  expect(stationRearmable(ledger, {})).toBe(false);
+});
 
 const FREE: SessionsReport = { ok: true, source: "test", workspaces: [] };
 

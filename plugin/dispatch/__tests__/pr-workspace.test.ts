@@ -20,6 +20,8 @@ import {
   type Context,
   localRunner,
 } from "../../shared/orca-workspace/runner.ts";
+import { prepareReplacement } from "../lib/runtime/superseded-head.ts";
+import { cloneKey } from "../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { proveWorkspace } from "../lib/runtime/orca-pr-workspace.ts";
 import { workspaceHeadReader } from "../lib/runtime/orca-workspace-head.ts";
 import {
@@ -216,6 +218,84 @@ describe("a workspace's proof against its pull request's head", () => {
     expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(r.head);
   });
 
+  for (const condition of [
+    "clean",
+    "dirty",
+    "untracked",
+    "unrecorded",
+    "busy",
+    "unknown",
+    "merge",
+    "hidden",
+  ]) {
+    it(`recovers a recorded superseded head only when idle and clean (${condition})`, async () => {
+      const r = repos();
+      const old = git("-C", r.ws, "commit-tree", "HEAD^{tree}", "-m", "old");
+      git("-C", r.ws, "reset", "--keep", old);
+      if (condition === "dirty")
+        writeFileSync(join(r.ws, "change.txt"), "saved");
+      if (condition === "untracked")
+        writeFileSync(join(r.ws, "notes"), "saved");
+      if (condition === "merge")
+        writeFileSync(
+          git("-C", r.ws, "rev-parse", "--git-path", "MERGE_HEAD"),
+          `${r.head}\n`,
+        );
+      if (condition === "hidden")
+        git("-C", r.ws, "update-index", "--assume-unchanged", "change.txt");
+      const ctx = context(r.origin);
+      const why = await proveWorkspace(
+        ctx,
+        r.clone,
+        r.ws,
+        7,
+        BRANCH,
+        "example-org/example-repo",
+        undefined,
+        condition === "unrecorded" ? [r.head] : [r.head, old],
+        () =>
+          condition === "unknown"
+            ? { unknown: "failed" }
+            : { pids: condition === "busy" ? ["123"] : [] },
+      );
+      if (condition === "clean") expect(why).toBeNull();
+      else expect(why).toContain("neither the pull request head");
+      expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(
+        condition === "clean" ? r.head : old,
+      );
+      if (condition === "dirty" || condition === "untracked")
+        expect(
+          readFileSync(
+            join(r.ws, condition === "dirty" ? "change.txt" : "notes"),
+            "utf8",
+          ),
+        ).toBe("saved");
+    });
+  }
+
+  it("advances only an unheld branch in the original clone at its recorded head", () => {
+    const r = repos();
+    const ctx = context(r.origin);
+    const clone = cloneKey(join(r.clone, ".git"));
+    const old = git("-C", r.ws, "commit-tree", "HEAD^{tree}", "-m", "old");
+    git("-C", r.ws, "reset", "--keep", old);
+    const prepare = (key: string, previous: string[]) =>
+      prepareReplacement(ctx, r.clone, BRANCH, r.head, {
+        actor: "wt-0123456789abcdef",
+        previous,
+        clone: key,
+      });
+    const branch = () => git("-C", r.clone, "rev-parse", BRANCH);
+    expect(prepare(clone, [old])).not.toBeNull();
+    expect(branch()).toBe(old);
+    git("-C", r.clone, "worktree", "remove", r.ws);
+    expect(prepare(clone, [r.head])).not.toBeNull();
+    expect(branch()).toBe(old);
+    expect(prepare("another-clone", [old])).not.toBeNull();
+    expect(branch()).toBe(old);
+    expect(prepare(clone, [old])).toBeNull();
+    expect(branch()).toBe(r.head);
+  });
   it("refuses a stale checkout of an earlier branch of the same name, and leaves its work", async () => {
     const r = repos();
     // The branch was replaced on the forge by one of another history.

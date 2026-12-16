@@ -41,6 +41,7 @@ import {
 import { supervisedHook } from "../../../shared/orca-workspace/supervised-hook.ts";
 import { treeDrivers } from "../../../skills/drive-pr/scripts/lib/state/tree-drivers.ts";
 import { followupCheckout } from "./followup-checkout.ts";
+import { prepareReplacement, type RemovedTree } from "./superseded-head.ts";
 import { resolvePullRequestHead } from "./orca-pr-head.ts";
 import { failureText } from "../text.ts";
 import { call } from "./orca-comment.ts";
@@ -100,7 +101,12 @@ export async function openPullRequestWorkspace(
       branch: target.head,
       dispatched: target.dispatched,
       createFlags: ["--pr", String(target.pr)],
-      ...(followup === null ? { pr: target.pr } : followup.value),
+      ...(followup === null
+        ? {
+            pr: target.pr,
+            ...(target.removed ? { removed: target.removed } : {}),
+          }
+        : followup.value),
     },
     Math.max(1, timeoutMs - (currentMs() - started)),
     holders,
@@ -192,6 +198,7 @@ async function open(
     createFlags: string[];
     createHook?: boolean;
     pr?: number;
+    removed?: RemovedTree;
     base?: string;
     expectedHead?: string;
   },
@@ -217,6 +224,16 @@ async function open(
           );
     if (resolved !== null && !resolved.ok)
       return { ok: false, detail: resolved.failure.reason };
+    if (resolved?.ok && options.removed) {
+      const reason = prepareReplacement(
+        ctx,
+        repo.path,
+        options.branch,
+        resolved.value,
+        options.removed,
+      );
+      if (reason !== null) return { ok: false, detail: reason };
+    }
     const opened = openBranch(portOn(ctx, holders), {
       repo,
       ...options,

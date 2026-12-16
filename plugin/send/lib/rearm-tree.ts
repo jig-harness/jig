@@ -1,6 +1,7 @@
 /** Existing re-arm trees: drive ownership first, then unambiguous local evidence. */
 import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { replaceable } from "../../dispatch/lib/runtime/superseded-head.ts";
 import { parseAddress } from "../../shared/address.ts";
 import { remoteName } from "../../shared/consumer.ts";
 import { swallow } from "../../shared/errors.ts";
@@ -204,6 +205,14 @@ async function matchesStoppedDriver(
     );
   }
   if (actor !== driver.actor) return ok(false);
+  return matchesClone(ctx, path, driver.clone);
+}
+
+async function matchesClone(
+  ctx: AskContext,
+  path: string,
+  clone: string,
+): Promise<Outcome<boolean, "refused">> {
   const sec = ctx.reading.sourceSec();
   if (sec === 0)
     return unreadable(
@@ -230,7 +239,7 @@ async function matchesStoppedDriver(
       error,
     );
   }
-  if (key === null || cloneId(key) !== driver.clone) return ok(false);
+  if (key === null || cloneId(key) !== clone) return ok(false);
   return ok(true);
 }
 
@@ -289,7 +298,7 @@ function uniqueTree(
       : `no existing worktree of pull request ${pr} is known on this machine`;
   return failed(
     "refused",
-    `${detail}; looked in ${LOOKED}${branch ? ` for branch ${branch}` : " (the forge names no head branch)"}: rearm never opens a replacement tree`,
+    `${detail}; looked in ${LOOKED}${branch ? ` for branch ${branch}` : " (the forge names no head branch)"}: no safe replacement could be established`,
   );
 }
 
@@ -297,7 +306,7 @@ function uniqueTree(
 export async function rearmTree(
   d: DriveReading,
   ctx: AskContext,
-): Promise<Outcome<string, "refused">> {
+): Promise<Outcome<string | null, "refused">> {
   const owned = await ownedTree(ctx, d);
   if (!owned.ok) return owned;
   if (owned.value !== null) return ok(owned.value);
@@ -312,7 +321,30 @@ export async function rearmTree(
     const listed = await branchTrees(ctx, search.value, clone, branch);
     if (!listed.ok) return listed;
   }
-  const matched = await driverTrees(ctx, d, search.value);
+  return selectRearmTree(ctx, d, search.value, branch);
+}
+
+/** A complete search with no candidates can ask dispatch to open a tree in the original clone. */
+async function selectRearmTree(
+  ctx: AskContext,
+  d: DriveReading,
+  search: Search,
+  branch: string,
+): Promise<Outcome<string | null, "refused">> {
+  if (
+    search.faults.length === 0 &&
+    search.candidates.size === 0 &&
+    d.ledger &&
+    typeof d.ledger !== "string" &&
+    replaceable(d.ledger)
+  ) {
+    for (const clone of search.clones) {
+      const matched = await matchesClone(ctx, clone, d.ledger.driver.clone);
+      if (!matched.ok) return matched;
+      if (matched.value) return ok(null);
+    }
+  }
+  const matched = await driverTrees(ctx, d, search);
   if (!matched.ok) return matched;
-  return uniqueTree(search.value, ctx.address.key, branch);
+  return uniqueTree(search, ctx.address.key, branch);
 }

@@ -28,7 +28,7 @@
  *   backs.
  * - **Commands**, read by the tick and never added by a writer: `drive`
  *   adopts a pull request with no drive ledger, `rearm` asks for a stopped
- *   drive to be re-armed in its existing tree, and `hold` stands the
+ *   drive to be re-armed, and `hold` stands the
  *   dispatcher and the drive's own label writes down from a pull request
  *   while it is there. `drive` is carried out once a ledger exists and is
  *   then replaced by the state label. `hold` is only ever removed by a
@@ -165,8 +165,7 @@ export const COMMAND_LABELS = {
     meaning: "A person asks the dispatcher to drive this pull request",
   },
   rearm: {
-    meaning:
-      "A person asks the dispatcher to re-arm a stopped drive in its existing tree",
+    meaning: "A person asks the dispatcher to re-arm a stopped drive",
   },
   hold: {
     meaning:

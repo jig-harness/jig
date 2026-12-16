@@ -155,7 +155,7 @@ import { type Admit, type BaseHead, baseHeads, classed } from "./base-heads.ts";
 export type { Admit } from "./base-heads.ts";
 import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import type { LabelConfig } from "../labels.ts";
-import { classifyRearm } from "../rearm-binding.ts";
+import { classifyRearm, rearmableStop } from "../rearm-binding.ts";
 import { checkedCoordinationListing, type Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
 import { readPark, type ParkReading } from "./park-reading.ts";
@@ -272,6 +272,19 @@ export function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
       change: `head ${head}, mergeable`,
     },
   };
+}
+
+/** A card can re-arm a converged drive only after the forge confirms it is stale. */
+export function stationRearmable(
+  ledger: Ledger,
+  pull: Pick<OpenPr, "headRefOid" | "mergeable">,
+): boolean {
+  if (ledger.driver.exit !== DRIVE_EXIT.CONVERGED) return rearmableStop(ledger);
+  const convergence = convergedClass(ledger, {
+    head: pull.headRefOid ?? null,
+    mergeable: pull.mergeable ?? null,
+  });
+  return rearmableStop(ledger, convergence.class === "stale");
 }
 
 /** A stop on a conflict, re-driven once for the pair of heads it was read at. */

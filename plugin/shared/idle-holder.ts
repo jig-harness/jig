@@ -696,3 +696,42 @@ export function removalVeto(
     ? "the worktree identity changed during verification"
     : null;
 }
+
+/** A recorded head is the publication proof after a force-push. Check the
+ * linked checkout, index, unfinished operations and holders just as for
+ * detachment, without requiring the old head to remain on the remote. */
+export function idleAtRecordedHead(
+  ctx: Context,
+  path: string,
+  branch: string,
+  at: string,
+  drivers: TreeDrivers,
+  scan = cwdHolders,
+): boolean {
+  const { run } = prober(ctx);
+  const git: Git = (args) =>
+    run([
+      "git",
+      "--no-replace-objects",
+      "-c",
+      "core.fsmonitor=false",
+      "-C",
+      path,
+      ...args,
+    ]);
+  const tree = locate(git);
+  if (
+    "unreadable" in tree ||
+    tree.admin === tree.commonDir ||
+    tree.head !== at ||
+    tree.top !== path ||
+    otherBranch(git, branch) !== null ||
+    changes(git) !== null ||
+    hiddenChanges(git) !== null ||
+    unfinished(run, tree.admin) !== null ||
+    driven(drivers, { path, commonDir: tree.commonDir }).length !== 0
+  )
+    return false;
+  const held = scan(run, path);
+  return "pids" in held && held.pids.length === 0;
+}

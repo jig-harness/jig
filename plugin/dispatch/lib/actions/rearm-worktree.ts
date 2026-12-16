@@ -4,6 +4,10 @@ import { worktreePathKey } from "../../../skills/drive-pr/scripts/lib/state/acto
 import { cloneId } from "../../../skills/drive-pr/scripts/lib/state/ledger-mirror.ts";
 import { peekCloneKey } from "../../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { git, gitIdentityEnv } from "../../../shared/proc.ts";
+import { readCloneKey } from "../host-drivers.ts";
+import type { Action, DrivenPr, RepoTarget } from "../types.ts";
+import type { SessionsReport } from "../runtime/port.ts";
+import type { RemovedTree } from "../runtime/superseded-head.ts";
 import { failureText } from "../text.ts";
 
 /** A proven mismatch requires readable identities. */
@@ -43,4 +47,29 @@ export async function originalTree(
         (error as NodeJS.ErrnoException).code === "ENOENT",
     };
   }
+}
+
+/** A missing original can be replaced only in its own clone, with no competing checkout or work to recover. */
+export function replacementFor(
+  repo: RepoTarget,
+  pr: DrivenPr,
+  sessions: SessionsReport,
+  action: Action,
+  previous: readonly string[] | undefined,
+): RemovedTree | undefined {
+  if (
+    !previous ||
+    pr.evidence.replaceable !== true ||
+    action.redrive?.tree ||
+    action.redrive?.uncleanTree ||
+    !sessions.ok ||
+    sessions.workspaces.some(
+      (w) => w.prs.includes(pr.number) || w.branch === pr.head,
+    )
+  )
+    return undefined;
+  const key = readCloneKey(repo.path);
+  if (key === null || cloneId(key) !== pr.evidence.driverClone)
+    return undefined;
+  return { actor: String(pr.evidence.driverActor), previous, clone: key };
 }

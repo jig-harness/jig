@@ -258,6 +258,7 @@ export interface LaunchRecord extends RoutineFields, RelaunchFields {
   launchCalled?: boolean;
   /** Explicit re-arm request consumed after a successful launch. */
   rearmLabel?: string | null;
+  replacementActor?: string;
   /** For a drive on an account that escalates repairs while a non-escalating one could take its conflict re-drive: its conflict phase leaves the merge to that re-drive (`--escalate-conflicts`, `repair-routing.ts`). */
   escalateConflicts?: true;
   rearmRequestId?: number;

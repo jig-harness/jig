@@ -39,7 +39,7 @@ import type {
   RepoTarget,
 } from "../types.ts";
 import { factsOf } from "./drive-hold.ts";
-import { provenWorkspace, unproven, workspaceFor } from "./drive-workspace.ts";
+import { unproven, workspaceFor } from "./drive-workspace.ts";
 import { conflictHandoff } from "./drive-escalation.ts";
 import {
   EARLIER_REARM,
@@ -66,6 +66,7 @@ import {
   type LaunchClaimer,
   type Opened,
   openedFor,
+  openWithinBudget,
   outOfTime,
   timeLeftMs,
   replay,
@@ -81,7 +82,9 @@ import {
 import { rearmTrack } from "./rearm-track.ts";
 import { clearRearmRequest } from "../rearm-waits.ts";
 import { currentIso } from "../../../shared/time.ts";
-import { originalTree } from "./rearm-worktree.ts";
+import { worktreePathKey } from "../../../skills/drive-pr/scripts/lib/state/actor.ts";
+import { UNRECORDED_BRANCH } from "../runtime/superseded-head.ts";
+import { originalTree, replacementFor } from "./rearm-worktree.ts";
 import { initialArmRequest } from "../unarmed-facts.ts";
 import { OWNER_WAIT, OWNER_EFFECT_MS } from "../owner-effects.ts";
 
@@ -406,7 +409,7 @@ async function replayOriginalTree(
       };
     return originalTree(
       record.workspace.path,
-      String(read.evidence.driverActor),
+      record.replacementActor ?? String(read.evidence.driverActor),
       String(read.evidence.driverClone),
     );
   }
@@ -639,6 +642,7 @@ async function admitTracked(
 
 /** An admitted launch's account slot and workspace, and the checkout its open detached, if any. */
 type Admitted = {
+  replacementActor?: string;
   slots: Slots;
   /** The accounts admission set aside on its way to `slots`. */
   excluded?: ReadonlySet<string>;
@@ -656,6 +660,11 @@ async function admitAndOpen(
   report: RepoReport,
   named: ReturnType<typeof dispatched>,
 ): Promise<{ outcome: LaunchOutcome } | Admitted> {
+  const previous =
+    typeof pr.evidence.previousHeads === "string"
+      ? pr.evidence.previousHeads.split(",")
+      : undefined;
+  const actor = String(pr.evidence.driverActor);
   const open = (verify: boolean) =>
     workspaceFor(
       state,
@@ -671,19 +680,32 @@ async function admitAndOpen(
         : null,
       String(pr.evidence.driverClone),
       verify,
+      previous,
+      actor,
     );
   const track = rearmTrack(state, repo.slug, pr, report);
-  const original = track ? await open(false) : undefined;
-  if (original?.missingOriginal && "waits" in original) {
+  const original =
+    track && pr.class !== "unarmed" ? await open(false) : undefined;
+  const removed = original?.missingOriginal
+    ? replacementFor(repo, pr, sessions, action, previous)
+    : undefined;
+  if (!removed && original?.missingOriginal && "waits" in original) {
     track?.treeMissing(original.waits);
     return { outcome: waits(action, original.waits) };
   }
   const admitted = await admitTracked(state, repo, action, track);
   if ("outcome" in admitted) return admitted;
   const { slots, excluded } = admitted;
-  const candidate = await (original && "workspace" in original
-    ? provenWorkspace(state, repo, pr.number, pr.head, original.workspace)
-    : (original ?? open(true)));
+  const candidate = await (removed
+    ? openWithinBudget(state, repo, {
+        pr: pr.number,
+        head: pr.head,
+        dispatched: named,
+        removed,
+      })
+    : original && "waits" in original
+      ? original
+      : open(true));
   const got = await openAdmitted(
     state,
     action,
@@ -692,9 +714,14 @@ async function admitAndOpen(
     track,
     original,
   );
-  return "outcome" in got || excluded === undefined
-    ? got
-    : { ...got, excluded };
+  if ("outcome" in got) return got;
+  return {
+    ...got,
+    ...(excluded ? { excluded } : {}),
+    ...(removed
+      ? { replacementActor: `wt-${worktreePathKey(got.workspace.path)}` }
+      : {}),
+  };
 }
 
 /** The admitted slot's workspace, once the tree a rearm waits on is proven or refused. */
@@ -707,7 +734,10 @@ async function openAdmitted(
   original: Opened | undefined,
 ): Promise<{ outcome: LaunchOutcome } | Admitted> {
   if (track && "refused" in candidate) {
-    track.treeRefused(candidate.refused, candidate.structural);
+    track.treeRefused(
+      candidate.refused,
+      candidate.structural || candidate.refused.endsWith(UNRECORDED_BRANCH),
+    );
     return { outcome: waits(action, candidate.refused, slots.account.name) };
   }
   if ("workspace" in candidate) track?.passed("tree");
@@ -763,18 +793,23 @@ async function launchOne(
   const result = await startCheckedRecovery(
     state,
     action,
-    driveRecord(
-      state,
-      repo,
-      action,
-      pr,
-      slots,
-      workspace,
-      id,
-      named,
-      heads,
-      excluded,
-    ),
+    {
+      ...driveRecord(
+        state,
+        repo,
+        action,
+        pr,
+        slots,
+        workspace,
+        id,
+        named,
+        heads,
+        excluded,
+      ),
+      ...(got.replacementActor
+        ? { replacementActor: got.replacementActor }
+        : {}),
+    },
     slots,
     {
       claimer: drive.claimer,

@@ -110,3 +110,18 @@ it("delivers an explicit rearm for a stale converged drive in its original tree"
   expect(record?.workspace?.path).toBe(join(w.root, "original-tree"));
   expect(driveRuns(w)).toHaveLength(1);
 });
+
+it("replaces a removed worktree on explicit rearm of a stale converged drive", async () => {
+  const w = fixture(DRIVE_EXIT.CONVERGED, true);
+  const old = join(w.root, "original-tree");
+  expectSpawnExit(
+    Bun.spawnSync(["git", "-C", w.repo, "worktree", "remove", old], {
+      env: w.env,
+    }),
+    0,
+  );
+  w.setWorkspaces([]);
+  const record = await launched(w);
+  expect(record?.workspace?.path).not.toBe(old);
+  expect(driveRuns(w)).toHaveLength(1);
+});

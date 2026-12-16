@@ -204,6 +204,7 @@ export interface ItemTarget {
 
 /** A pull request a workspace is opened for: its head branch. */
 export interface PullRequestTarget {
+  removed?: import("./superseded-head.ts").RemovedTree;
   pr: number;
   head: string;
   purpose?: "followup";
@@ -290,12 +291,12 @@ export interface SessionRuntime {
    * runs in it: a checkout of the repository's clone, its origin the head
    * repository at the head the forge reports, and its commit on that head's
    * line of history. Why it is refused, or `null` once proven, within
-   * `timeoutMs` when given. The proof changes no work in the workspace.
+   * `timeoutMs` when given. A recorded previous head permits recovery of a clean idle tree.
    */
   verifyWorkspace(
     repo: RepoTarget,
     workspace: { id: string; path: string },
-    target: { pr: number; head: string },
+    target: { pr: number; head: string; previous?: readonly string[] },
     timeoutMs?: number,
   ): Promise<string | null>;
   /**

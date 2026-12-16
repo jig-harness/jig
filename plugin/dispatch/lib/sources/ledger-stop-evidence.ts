@@ -1,3 +1,4 @@
+import { stoppedHeads, replaceable } from "../runtime/superseded-head.ts";
 import type { lastStopEvent } from "../../../skills/drive-pr/scripts/lib/state/events.ts";
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
@@ -45,6 +46,20 @@ function parkedHeadEvidence(ledger: Ledger, forge: PrFacts): Evidence {
 
 /** What a stop's evidence adds: the heads and the mergeability a ledger whose stop the forge's read places (`CONVERGED`, a conflict, a mechanical stop) was read beside, and the head a `NOT_SETTLED` stop's repeated re-arms are counted on (`repeated-ends.ts`). */
 export function stopEvidence(
+  ledger: Ledger,
+  forge: PrFacts,
+  mechanical: boolean,
+): Evidence {
+  const previous = [...new Set(stoppedHeads(ledger))].join(",");
+  return {
+    ...stopFacts(ledger, forge, mechanical),
+    ...(previous
+      ? { previousHeads: previous, replaceable: replaceable(ledger) }
+      : {}),
+  };
+}
+
+function stopFacts(
   ledger: Ledger,
   forge: PrFacts,
   mechanical: boolean,
