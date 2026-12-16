@@ -1,4 +1,5 @@
-import type { lastStopEvent } from "../../../skills/drive-pr/scripts/lib/state/events.ts";
+import { stoppedHeads } from "../runtime/superseded-head.ts";
+import { lastStopEvent } from "../../../skills/drive-pr/scripts/lib/state/events.ts";
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import type { Evidence, StaleCause } from "../types.ts";
@@ -43,8 +44,48 @@ function parkedHeadEvidence(ledger: Ledger, forge: PrFacts): Evidence {
     : {};
 }
 
+/**
+ * Whether a missing tree of this stop may be replaced: the driver recorded a
+ * head, no stop measured work left, and a stall, check-runs or probe-read stop
+ * has its own event measuring none. An earlier stop's event measures nothing
+ * of this one, so `boundToTree` answering false does not permit a replacement.
+ */
+export function replaceable(ledger: Ledger): boolean {
+  const { driver } = ledger;
+  if (
+    driver.state !== "stopped" ||
+    driver.exit === DRIVE_EXIT.WORKTREE_UNCLEAN ||
+    stoppedHeads(ledger).length === 0
+  )
+    return false;
+  const last = lastStopEvent(ledger.events ?? []);
+  if (last?.leftWork === true) return false;
+  const measures =
+    stoppedOnProbeRead(ledger) ||
+    driver.exit === DRIVE_EXIT.STALLED ||
+    driver.exit === DRIVE_EXIT.CHECK_RUNS_UNREADABLE;
+  return (
+    !measures ||
+    (last?.leftWork === false && last.cause === String(driver.exit))
+  );
+}
+
 /** What a stop's evidence adds: the heads and the mergeability a ledger whose stop the forge's read places (`CONVERGED`, a conflict, a mechanical stop) was read beside, and the head a `NOT_SETTLED` stop's repeated re-arms are counted on (`repeated-ends.ts`). */
 export function stopEvidence(
+  ledger: Ledger,
+  forge: PrFacts,
+  mechanical: boolean,
+): Evidence {
+  const previous = [...new Set(stoppedHeads(ledger))].join(",");
+  return {
+    ...stopFacts(ledger, forge, mechanical),
+    ...(previous
+      ? { previousHeads: previous, replaceable: replaceable(ledger) }
+      : {}),
+  };
+}
+
+function stopFacts(
   ledger: Ledger,
   forge: PrFacts,
   mechanical: boolean,
