@@ -27,10 +27,9 @@ import type { MachineAccount } from "../dispatch/lib/machine-config.ts";
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { isMapping } from "../shared/config-layers.ts";
 import { errnoCode, swallow } from "../shared/errors.ts";
-import { isAliveSync, lockIdentity } from "../shared/liveness.ts";
+import { holdFileLockSync } from "../shared/file-lock.ts";
 import { attempt, failed, ok, type Outcome } from "../shared/outcome.ts";
 import { currentMs, isoFromMs, parseMs } from "../shared/time.ts";
-import { isProcessIdentity } from "./leases.ts";
 import {
   type WorkerMode,
   type WorkerSessionResult,
@@ -216,66 +215,42 @@ type LockResult =
  */
 const heldLocks = new Map<
   string,
-  { configDir: string; freshSession: string } | null
+  {
+    release: () => void;
+    fresh: { configDir: string; freshSession: string } | null;
+  }
 >();
 
-/** Create the lock file holding this process's identity; only `EEXIST` means held. */
-function createLock(path: string): LockResult {
-  const made = attempt("lock", "session lock", () => {
-    mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-    writeFileSync(path, JSON.stringify(lockIdentity(process.pid)), {
-      flag: "wx",
-      mode: 0o600,
-    });
-  });
-  if (made.ok) {
-    heldLocks.set(path, null);
-    return { state: "taken" };
-  }
-  if (errnoCode(made.failure.cause) === "EEXIST") return { state: "busy" };
-  swallow(made.failure.cause, "worker session lock could not be taken");
-  const cause = made.failure.cause;
-  return {
-    state: "failed",
-    reason: cause instanceof Error ? cause.message : made.failure.reason,
-  };
-}
-
-/** Whether the lock's holder is provably gone. */
-function holderIsDead(path: string): boolean {
-  const raw = attempt(
-    "lock",
-    "session lock",
-    () => JSON.parse(readFileSync(path, "utf8")) as unknown,
-  );
-  if (!raw.ok || !isProcessIdentity(raw.value)) return false;
-  const verdict = isAliveSync(raw.value);
-  return verdict.ok && verdict.value.state === "dead";
-}
-
-/** A lock is stale only when its holder is provably gone. */
-function lockIsStale(path: string): boolean {
-  return holderIsDead(path);
-}
-
-/** Remove a stale lock only if it still contains the identity we inspected. */
-function removeStaleLock(path: string): boolean {
-  const inspected = attempt("lock", "session lock", () =>
-    readFileSync(path, "utf8"),
-  );
-  if (!inspected.ok || !lockIsStale(path)) return false;
-  const current = attempt("lock", "session lock", () =>
-    readFileSync(path, "utf8"),
-  );
-  if (!current.ok || current.value !== inspected.value) return false;
-  return removeQuietly(path);
-}
-
-/** Take the per-key lock, replacing a stale one. */
+/**
+ * Take the per-key lock, reclaiming one whose holder is gone. The shared file
+ * lock serializes reclaimers, so two runs never both take a dead holder's key.
+ */
 function takeLock(path: string): LockResult {
-  const first = createLock(path);
-  if (first.state !== "busy" || !removeStaleLock(path)) return first;
-  return createLock(path);
+  const taken = attempt("lock", "session lock", () => {
+    mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+    return holdFileLockSync(path);
+  });
+  if (!taken.ok) {
+    swallow(taken.failure.cause, "worker session lock could not be taken");
+    const cause = taken.failure.cause;
+    return {
+      state: "failed",
+      reason: cause instanceof Error ? cause.message : taken.failure.reason,
+    };
+  }
+  if (taken.value === null) return { state: "busy" };
+  heldLocks.set(path, { release: taken.value, fresh: null });
+  return { state: "taken" };
+}
+
+/** Release a lock this process holds. */
+function dropLock(path: string): void {
+  const held = heldLocks.get(path);
+  if (held === undefined) return;
+  heldLocks.delete(path);
+  const released = attempt("lock", "session lock", held.release);
+  if (!released.ok)
+    swallow(released.failure.cause, "worker session lock was not released");
 }
 
 /**
@@ -283,10 +258,9 @@ function takeLock(path: string): LockResult {
  * the transcript of each fresh session no record names yet.
  */
 export function releaseAllSessionLocks(): void {
-  for (const [path, fresh] of [...heldLocks]) {
+  for (const [path, { fresh }] of [...heldLocks]) {
     if (fresh !== null) removeTranscripts(fresh.configDir, fresh.freshSession);
-    removeQuietly(path);
-    heldLocks.delete(path);
+    dropLock(path);
   }
 }
 
@@ -303,6 +277,8 @@ export interface SessionPlan {
   argv: { id: string; resume: boolean } | null;
   /** Why the run is not (or not resumed): shown in the manifest. */
   note: string | null;
+  /** Whether a harness process ran, so the session may have changed. */
+  started: boolean;
   /** Held lock; empty when the run is stateless. */
   lockPath: string | null;
   recordPath: string;
@@ -415,6 +391,7 @@ export function planSession(params: {
     key,
     argv: null,
     note,
+    started: false,
     lockPath: null,
     recordPath,
     prior: null,
@@ -437,15 +414,14 @@ export function planSession(params: {
   );
   const resume = prior !== null && note === null;
   const id = resume ? prior.session_id : randomUUID();
-  if (!resume)
-    heldLocks.set(lockPath, {
-      configDir: identity.config_dir,
-      freshSession: id,
-    });
+  const held = heldLocks.get(lockPath);
+  if (!resume && held !== undefined)
+    held.fresh = { configDir: identity.config_dir, freshSession: id };
   return {
     key,
     argv: { id, resume },
     note,
+    started: false,
     lockPath,
     recordPath,
     prior,
@@ -472,9 +448,7 @@ export function planBriefSession(params: {
 
 /** Give back the per-key lock, unless a signal teardown already did. */
 export function releaseSession(plan: SessionPlan | null): void {
-  if (plan?.lockPath == null || !heldLocks.has(plan.lockPath)) return;
-  removeQuietly(plan.lockPath);
-  heldLocks.delete(plan.lockPath);
+  if (plan?.lockPath != null) dropLock(plan.lockPath);
 }
 
 function sessionResultBase(plan: SessionPlan): WorkerSessionResult {
@@ -523,10 +497,12 @@ export function finishSession(
   nowMs: number = currentMs(),
 ): WorkerSessionResult {
   const base = sessionResultBase(plan);
-  if (plan.argv === null) return base;
+  // A run that never started the harness leaves a prior session as it was.
+  if (plan.argv === null || !plan.started) return base;
   // The run is settled here, so a later teardown leaves its transcript alone.
-  if (plan.lockPath !== null && heldLocks.has(plan.lockPath))
-    heldLocks.set(plan.lockPath, null);
+  const held =
+    plan.lockPath === null ? undefined : heldLocks.get(plan.lockPath);
+  if (held !== undefined) held.fresh = null;
   const { id, resume } = plan.argv;
   const answered = status === "ok" || status === "blocked";
   if (answered) return finishAnsweredSession(plan, id, resume, nowMs, base);
@@ -539,9 +515,9 @@ export function finishSession(
   };
 }
 
-/** Remove a lock whose holder is provably gone. */
+/** Remove a lock whose holder is provably gone, by taking and releasing it. */
 function reapStaleLock(path: string): void {
-  removeStaleLock(path);
+  if (takeLock(path).state === "taken") dropLock(path);
 }
 
 /** When a record was last used; a record that does not read ages by its file time. */
@@ -569,8 +545,7 @@ function reapRecord(path: string, ttlMs: number, nowMs: number): boolean {
       return false;
     return removeQuietly(path);
   } finally {
-    removeQuietly(lockPath);
-    heldLocks.delete(lockPath);
+    dropLock(lockPath);
   }
 }
 

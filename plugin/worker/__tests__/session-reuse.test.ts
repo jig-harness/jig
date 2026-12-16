@@ -16,10 +16,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
-import { lockIdentity } from "../../shared/liveness.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { reapExpiredRuns } from "../reaper.ts";
 import {
+  finishSession,
   planSession,
   releaseAllSessionLocks,
   releaseSession,
@@ -189,6 +189,22 @@ describe("planSession", () => {
     writeFileSync(lockPath, "{}");
     releaseSession(plan);
     expect(existsSync(lockPath)).toBe(true);
+  });
+
+  test("a run that never started the harness keeps the session it would resume", () => {
+    const root = scratch();
+    const configDir = join(root, "cfg");
+    const transcript = writeTranscript(configDir, UUID);
+    mkdirSync(join(root, "sessions"));
+    const recordPath = sessionRecordPath(root, PARENT, "k1");
+    const record = JSON.stringify(makeRecord(configDir, UUID, currentMs()));
+    writeFileSync(recordPath, record);
+    const plan = planSession(common(root, configDir));
+    expect(plan.argv?.resume).toBe(true);
+    expect(finishSession(plan, "failed").reused).toBe(false);
+    releaseSession(plan);
+    expect(readFileSync(recordPath, "utf8")).toBe(record);
+    expect(existsSync(transcript)).toBe(true);
   });
 
   test("a lock held by a live process stays busy after the ttl", () => {
@@ -550,7 +566,7 @@ describe("jig worker run --session-key", () => {
     const dead = Bun.spawnSync(["true"]).pid;
     writeFileSync(
       `${sessionRecordPath(fx.stateDir, PARENT, "review-1")}.lock`,
-      JSON.stringify(lockIdentity(dead)),
+      `${dead}\n`,
     );
     const ran = runSession(fx, brief);
     expect(must(ran.manifest.briefs[0], "brief").session).toEqual({

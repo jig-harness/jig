@@ -567,6 +567,7 @@ async function spawnAndCollectBrief(params: {
     signal: abortSignal,
     stderrRedactor,
   });
+  if (sessionPlan !== null) sessionPlan.started = !ran.spawnFailed;
   const latencyMs = Math.max(0, currentMs() - spawnStart);
 
   const claudeParsed =
