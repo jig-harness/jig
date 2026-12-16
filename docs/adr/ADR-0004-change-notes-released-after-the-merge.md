@@ -197,25 +197,28 @@ At the [installation split](ADR-0002-the-plugin-is-its-directory.md),
 apply the release rule per product. Keep `v<version>` for the plugin.
 Tag the local harness tools
 `harness-v<version>` and the [hub](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
-`hub-v<version>`. Each has its own version, change notes, changelog and
-rollback. A hub fix can reach operators without updating anyone's skills.
+`hub-v<version>`. Each has its own version, change notes and changelog.
 
-Before tagging the first smaller plugin, stop automatic and manual
-promotion to `latest` and `stable`. Preserve each at its last approved
-full package. Even a delayed promotion or rollback must leave those
-tips unchanged. Publish the new plugin only to distinct channels
-(`plugin-latest` and `plugin-stable`) under the same promotion rules.
-Prevent a rollback across package layouts. Moving to a new channel is
-an explicit step in the [planned outage](../../design/hosted-hub.md#changing-mode-and-recovering-authority).
-This preserves the old tools for draining work without maintaining a
-second release line.
+Announce one [planned outage](../../design/hosted-hub.md#changing-mode-and-recovering-authority).
+Stop automatic updates on participating installations, including
+marketplace updates and scheduled upgrades. Pause channel promotion.
+Keep a verified, pinned copy of the full release offline for revocation,
+drain and recovery. Block publication of the new packages until operators
+verify that work has drained and old credentials can no longer authorize
+effects. Confirm this against running processes and access at the
+sources. Counting marketplace installations cannot establish exclusion.
 
-Request a version bump in a change note for each product affected,
-including through shared build inputs. After merge, group waiting notes
-by product and choose the largest requested bump in each group. Tag
-each release only after its checks pass. An unchanged product keeps its
-version, artifacts and channels. Test a change to each product alone
-and a shared change that reaches several.
+Request a version bump in a change note for each affected product.
+Trace [shared build inputs](ADR-0001-bun-typescript-toolchain.md) through
+the [generated contracts](ADR-0020-protocol-chapters-are-generated-and-gated.md)
+each product ships. The internal protocol package has no release of its
+own. After merge, group waiting notes by product and choose the largest
+requested bump in each group. Tag only after checks pass on the release
+commit. Publish a signed manifest for one tested set, listing each
+component's version, digest and interface versions. Promote those exact
+artifacts. Reuse unchanged components by digest when they pass with
+the new set. Test a change to each product alone and a shared change
+that reaches several.
 
 Keep operator instructions for migration and recovery with the affected
 release. A hub upgrade leaves the consumer repository's

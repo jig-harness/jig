@@ -160,12 +160,17 @@ command keeps a store of addresses or requests, and that no station and not
 A retry requested while a host is offline needs an answer after the
 client disconnects. In [managed mode](../../GLOSSARY.md#managed-mode)
 the [hosted hub](../../design/hosted-hub.md) may own a durable, typed
-workflow request and its outcome. The dashboard and private
-[Model Context Protocol (MCP)](../../GLOSSARY.md#mcp-model-context-protocol)
-tools use the [same operation](../../design/hub-interfaces.md).
+workflow request and its outcome. The dashboard, the installed
+[`jig` command-line interface](../../design/hub-interfaces.md#the-local-cli-as-a-hub-client)
+and private [Model Context Protocol](../../GLOSSARY.md#mcp-model-context-protocol) (MCP)
+tools share one set of operations. The command can read work, submit
+a request and watch progress from a saved cursor, with JSON output
+for scripts. Installation grants no additional rights.
+
 Bind the request to the authenticated caller, permitted scope, target,
-expected revision and a key for safe retries. Repeating the same request
-returns its identifier. Reject reuse of that key for different content.
+expected revision and a key for safe retries. Recheck access before
+returning a receipt, including the original identifier for a retry.
+Reject reuse of that key for different content.
 Check authority again before acting.
 
 An inbox message addressed to work or an attempt supplies context only.
@@ -174,5 +179,6 @@ person's operator conversation remains local. Their forge and tracker
 actions keep the paths in
 [ADR-0019](ADR-0019-the-dashboard-page-answers-as-the-person.md) and
 [ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md).
-Test duplicate delivery, revocation after acceptance and a message
-containing the text of a valid request.
+Test duplicate delivery across clients, revocation after acceptance,
+a resumed watch after revocation and a message containing the text of
+a valid request.

@@ -193,24 +193,33 @@ lets the agent tool discover and update these extensions. Using it to
 install a service would make a dashboard fix update every agent and tie
 a running service to an agent's cache.
 
-Keep the last full packages available for the cutover. The smaller
-plugin uses [new marketplace channels](ADR-0004-change-notes-released-after-the-merge.md).
-An automatic update on an old channel must leave the commands needed
-to stop and transfer work intact.
+Build the new packages outside `plugin/` while the full plugin still
+ships. Limit migration changes in the shipped plugin to a narrow adapter
+for invoking individual operations. Release it under the existing rule.
+Port the tests with the code. Confine any temporary copies to a non-shipping
+workspace for [isolated comparisons](../../design/hosted-hub.md#proving-parity-before-the-cutover).
+Replay the same inputs with private state and dry-run adapters or
+isolated fixture processes. Deny the candidate all access to production.
+After parity, delete the replaced code, duplicate tests and temporary
+adapter in the cutover change. [Drain the old installation](ADR-0004-change-notes-released-after-the-merge.md)
+before publishing the smaller plugin.
 
 Move skill execution tools and worker launchers into the local harness.
 Install it and any services separately. A skill invokes the harness
 through a versioned request and response interface. Resolve the executable
 only from a trusted absolute path or the installer's record in trusted
-user state. Check the supported interface range and required capabilities
-before use. If unavailable, explain what to install and block that
-operation. Installing the plugin fetches no other product. Local skills
-outside managed work need no hub.
+user state. Check the installed plugin and harness against the signed
+release manifest locally. Verify digests, interface version and required
+operations before invocation or claim. On a missing or mismatched tool,
+refuse and show how to reinstall the tested pair. Installing the plugin
+fetches no other product. Local skills outside managed work need no hub.
 
 Package shared code from one source at build time. Each product carries
 only the [generated contracts](ADR-0020-protocol-chapters-are-generated-and-gated.md)
 it uses. No product imports another installation at runtime. Check the
 contents, dependencies and installed size of the channel build against
 an explicit file list and [size limit](../../design/hosted-hub.md#what-would-prove-it-works).
-Test discovery and missing-tool errors without the harness, then run a
-local skill with it. Both tests run without a checkout or hub.
+Test a missing harness and a marketplace update that changed only
+the plugin to an incompatible version. Require no launch in either
+case. Then reinstall the tested pair and run a local skill. Run these
+tests without a checkout or hub.

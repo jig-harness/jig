@@ -14,8 +14,8 @@ evidence calls for it. A drive becomes the recorded history of those
 tasks. No agent has to stay alive waiting for review.
 
 This design extends [plan items 33, 42 and 49](plan.md). Its chapters cover
-[interfaces and integrations](hub-interfaces.md), [data and deployment](hub-data.md)
-and [reliability](hub-reliability.md).
+[interfaces and integrations](hub-interfaces.md), [data and deployment](hub-data.md),
+[reliability](hub-reliability.md) and [verification](hub-verification.md).
 The [hub guide](../plugin/hub/README.md) describes the released service.
 The proposal changes no installed behavior.
 
@@ -26,7 +26,7 @@ The proposal changes no installed behavior.
   hub. They keep their own claims, local state and handoff records.
 - **Run the hub for automation.** The simplest installation starts the
   application with one [attached dispatcher](../GLOSSARY.md#attached-dispatcher)
-  on the same machine. The installer selects compatible versions.
+  on the same machine. The installer selects the tested packages.
   The operator sees the machine and its health
   in the dashboard and can add remote hosts later. Even one machine
   depends on a working hub for scheduling.
@@ -50,17 +50,21 @@ scripts alone account for 11,366,261 bytes. Move the bulk of skill
 execution out of these caches too.
 
 Keep one repository and the current license. Offer one setup that can
-install compatible components together. A package can share a release
+install the chosen components together. A package can share a release
 with others and still run separately.
 
 | Package | What runs where | Release |
 | --- | --- | --- |
 | Agent plugin | Skills, prompts, adapters, hooks and minimal launch code inside each agent tool | `v<version>` |
-| Local harness [command-line interface](../GLOSSARY.md) (CLI) | Machine installation of the `jig` executable, skill implementations and worker runtime | `harness-v<version>` |
+| Local harness [command-line interface](../GLOSSARY.md) (CLI) | Machine installation of `jig` with local skills, worker runtime and a direct hub client | `harness-v<version>` |
 | Hub | Server, storage, scheduler and outbound notifications on the team's infrastructure | `hub-v<version>` |
 | App | Separately built dashboard served by the hub to a browser or phone. No additional server. | Hub |
 | Dispatcher | Supervised on each execution host with workspace launcher, hub client and trusted publisher | Hub |
 | [Integration runtime](../GLOSSARY.md#integration-runtime) | Separately installed poller where it can read sources and submit observations to a private hub | Hub |
+
+One more package, [`packages/protocol`](hub-interfaces.md#one-definition-for-each-message),
+is internal to the build. Its schemas, validators and client types follow
+the product that owns each interface. It adds no installation or release.
 
 For **local use**, install the harness once and the plugin in each agent
 tool. For **automation**, add the hub with its app and one dispatcher.
@@ -78,12 +82,12 @@ and leave without installing server code.
 
 Claude Code and Codex install only the [agent plugin](../docs/adr/ADR-0002-the-plugin-is-its-directory.md)
 through their marketplaces. The same boundary applies to future adapters.
-Share one installed harness per compatible version across tools.
+Share one installed harness across tools.
 The [current launcher](../plugin/runtime/launcher.ts) resolves back into
 the plugin. At cutover retire that route. Find the standalone executable
 by an explicit trusted absolute path or a record written by its installer
 outside the workspace. Launch it without a shell or a search on `PATH`.
-Check its version and capabilities against the plugin's supported range.
+Check its digest and required operations against the local installation record.
 Exchange bounded, versioned requests and results over standard input
 and output. Explain missing or incompatible tools with the install or
 upgrade command. Never search the checkout or download code on invocation.
@@ -103,17 +107,16 @@ and upgrade checks. A dashboard feature releases only the hub. A prompt
 edit releases only the plugin. Operator migrations stay separate from
 [consumer plugin reconciliation](../docs/adr/ADR-0017-a-repository-records-the-jig-version-it-reconciled.md).
 
-After the [one cutover](#changing-mode-and-recovering-authority), upgrade
-and roll back compatible releases independently. Promotion publishes a
-compatibility floor for the plugin--harness pair and refuses a marketplace
-update that would leave an installed host outside it. An update either retains
-one compatible harness, or pins the old plugin and installs the compatible pair
-as one transition; it never strands local skills between independent releases.
-Negotiate supported
-operations across the [60-day window](hub-interfaces.md#one-definition-for-each-message).
-The hub release lists compatible package versions and content digests.
-Reuse unchanged dispatcher and integration packages. A new dashboard
-needs no remote host upgrade while its required operations still work.
+Support one tested set of packages. Record their independent versions,
+content digests and [interface versions](hub-interfaces.md#one-definition-for-each-message)
+in a signed release manifest. An installation needs only the entries
+for its selected components. A new dashboard can reuse the same
+dispatcher and integration packages by digest. Check the installed
+files locally against the trusted manifest before invocation, even
+without a hub. An unexpected marketplace update or stale local binary
+must stop the affected command and explain how to reinstall the tested
+set. Supporting mixed releases would require a separate decision.
+
 Back up hub state before migrations. Block an older binary that cannot
 read the migrated schema or pending work. Require a proven reverse
 migration or the drained restore procedure before using it.
@@ -122,9 +125,12 @@ migration or the drained restore procedure before using it.
 
 ![The hub uses source updates to refresh the dashboard and offer tasks to dispatchers. Isolated workers propose changes. Only the trusted host publisher can apply them.](jig-hub.svg)
 
-The hub can also accept [requests from private tools](hub-interfaces.md#private-tools-and-work-requests)
-and send [signed notifications to approved integrations](hub-interfaces.md#triggering-a-workflow-elsewhere)
-while every dispatcher is offline.
+The [local CLI](hub-interfaces.md#the-local-cli-as-a-hub-client) offers
+the same scoped work views, watches and retry requests as the app and
+private [Model Context Protocol](hub-interfaces.md#private-tools-and-work-requests)
+(MCP) tools. Even with every dispatcher offline, the hub can serve these
+clients, record requests and send [signed notifications](hub-interfaces.md#triggering-a-workflow-elsewhere).
+Task execution waits for a host.
 
 The [portable core](control-plane.md#the-portable-core-and-its-adapters)
 owns the rules behind every interface. Validate inputs at runtime and
@@ -212,12 +218,13 @@ In the hub's portable core, a deterministic evaluator consumes source changes,
 requests, results and due deadlines. Index dependent work by issue, pull
 request, branch, decision and run. Every trigger increments the target's
 hub-owned pending generation, including a tracker change or deadline that
-does not change the pull request's source revision. An evaluation records the
-generation it observed and may clear pending only when that same generation is
-still current. Combine repeated hints, preserve distinct requests and
-decisions.
-Persist eligibility, blockers and next check time in the responsible
-partition. Recover pending evaluations on restart.
+does not change the pull request's source revision. Mark older eligibility
+unclaimable immediately. Read a consistent set of inputs at generation G.
+In one partition transaction require G still current and pending, then
+write eligibility, blockers, next deadline and any offers, and clear
+pending. If the guard fails discard the entire result. Claims recheck
+that generation. Combine repeated hints, preserve distinct requests and
+decisions and recover pending evaluations on restart.
 
 Use the repository's approved default-branch policy, supplied as
 versioned data by its authorized owner host because the hub's current
@@ -274,7 +281,7 @@ try. Capacity grants no authority over work. At cutover the managed
 rule supersedes [offline starts](hub-slot-pools.md#outages-recovery-and-policy-changes)
 under any pool policy, including for workers.
 
-The hub grants one compatible host an attempt against the expected
+The hub grants one verified host an attempt against the expected
 revision. The host checks current source facts, external claims and
 permissions, records launch intent durably and checks authority
 [at launch](#who-may-publish). It gives the worker a
@@ -295,23 +302,33 @@ local changes before [garbage collection](resource-gc.md).
 
 ### Who may publish
 
-Every entry point, including a fresh clone, reads the operator's protected
-default-branch policy by stable forge and repository identifiers. For
-managed work it binds the repository to one pinned hub identity and
-[authority generation](../GLOSSARY.md#authority-generation). A successful
-source read confirming an authoritative unmanaged record permits local work.
-That record is either a repository never enrolled, or a durable,
-owner-authorized removal record created only after the same drained transfer
-and higher authority generation required for reversing managed mode. A missing
-enrollment, restored host, unreadable policy or conflicting generation cannot
-remove a binding. Refuse automated actions until the discrepancy is resolved.
+Keep mode history under the repository owner's control at the forge,
+outside the default branch, checkout and hub backups. Key it by stable
+forge and repository IDs. Require a protected, append-only record whose
+first enrollment cannot be removed or hidden by a policy change. One
+possible adapter reads an owner-maintained registry in a separate
+protected repository with an independently anchored sequence. Discover
+the registry from trusted forge configuration, never the checkout.
+Verify continuity and current coverage for the repository ID, even
+after a rename or transfer. A missing file or denied lookup proves
+nothing. Refuse managed activation without these guarantees.
+
+Every entry point, including a fresh clone, checks this record before
+publication. A complete source read proving no enrollment permits local
+work without a hub. A source that has never allowed managed activation
+can establish that fact for its entire namespace. Once enrolled,
+require both the record and protected
+policy to agree on the pinned hub and [authority generation](../GLOSSARY.md#authority-generation).
+Only an owner-authorized removal after a drained transfer to a higher
+generation restores local publication. A reverted policy, missing local
+enrollment or uncertain history cannot do so.
 
 The hub serializes attempts by work identifier and grants at most one
 writer per source repository and branch, including across pull requests.
 The source repository's partition owns that branch reservation, and permission
 consumption checks it in the same transaction as the grant. Thus two pull
 requests in different destination repositories still contend for one shared
-source branch; an uncertain earlier send retains the reservation until it is
+source branch. An uncertain earlier send retains the reservation until it is
 reconciled. Conflicting tasks wait. Keep a single authority for each branch.
 If a fork or shared branch would cross independent authorities, refuse
 automated publication. Require a live [owner lease](../GLOSSARY.md#owner-lease)
@@ -337,24 +354,26 @@ comments, labels and tracker updates.
    revision and [idempotency key](../GLOSSARY.md#idempotency-key). Tie the
    key to one intended change across retries. Reject different content.
    Reservation alone authorizes no start or send.
-3. At the final handoff to the process runtime or outbound transport,
-   the trusted adapter revalidates the inputs and atomically consumes
-   one bounded, single-use permission at the hub. Compare the
-   [enabled grant revision](hub-interfaces.md#changing-access-across-partitions)
-   inside that same transaction. Record **possibly
-   started** or **possibly sent** durably before releasing the operation.
-   Consumption is irrevocable admission for that one handoff: the adapter may
-   consume only at a fence that immediately hands bytes or starts the process.
-   A revocation, stop or lost contact after consumption cannot retract that
-   first effect; it blocks later effects and requires reconciliation. If the
-   adapter cannot make that fence atomic, it must not consume permission.
-   Bind permission to this exact operation and expire it no later than
-   the lease or evidence deadline. Suspension before handoff invalidates
-   unused permission. Resumption requires fresh admission. Require the
-   adapter to reject late handoffs even after a pause or restart. If
-   the adapter cannot enforce this, refuse the operation. Use
-   source conditions such as an expected branch head where available.
-4. Hold exclusivity until the outcome is known. Reconcile against the
+3. **Admission takes effect at the durable hub commit.** Recheck the
+   reservation, current authority, lease, stops, evidence revision and
+   [enabled grant revision](hub-interfaces.md#changing-access-across-partitions).
+   In that transaction consume permission once and record **possibly
+   started** or **possibly sent**. Only then return a signed receipt
+   bound to the exact operation, host incarnation and one invocation,
+   expiring by the earlier lease or evidence deadline. A stop or
+   revocation that wins before consumption blocks admission. A later
+   stop, revocation or outage blocks further admissions but cannot
+   recall that one operation.
+4. The trusted adapter needs the authenticated reply in the original
+   invocation. On lost acknowledgement, query status for reconciliation
+   only. Never reconstruct permission from status or replay it after
+   restart. Before local handoff check the binding, deadline, current
+   prerequisites and known cancellations. Reject on observed suspension
+   or uncertain clock. Durably mark the operation used once before
+   invoking the process runtime or transport, with automatic retries
+   disabled. A pause after the last local check can still delay this
+   admitted operation. Keep it outstanding even if the lease expires.
+5. Hold exclusivity until the outcome is known. Reconcile against the
    runtime or source by identifier and intended result. While an earlier
    operation could still take effect, block conflicting work and
    reassignment, even after lease expiry. Require proof that the sender
@@ -362,10 +381,11 @@ comments, labels and tracker updates.
    failure. Escalate uncertainty to a person. A late result can inform
    reconciliation but cannot settle a later attempt.
 
-GitHub does not compare Jig attempts. A preflight check alone leaves a
-race. The reservation prevents another Jig writer taking over mid-send.
-It cannot freeze unrelated source changes. Decline an operation requiring
-an atomic condition its destination cannot enforce. [Delegated merge](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+GitHub does not compare Jig attempts. The reservation prevents another
+Jig writer taking over mid-send. It cannot freeze independent edits.
+Use source conditions such as an expected branch head on a push.
+Decline an operation if an indispensable condition cannot be enforced
+at the destination. [Delegated merge](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 retains its certified head, bounded evidence age, dedicated identity
 and post-merge check. Only the dispatcher can issue it.
 
@@ -376,34 +396,79 @@ stops, decisions, certification and completion. Reducing those records
 requires every writer to enforce fencing and every reader to understand
 the replacement. Keep human decisions on their existing paths.
 
+### Proving parity before the cutover
+
+Keep the released plugin authoritative while the new packages mature.
+Build replacements alongside it with no production credentials, writable
+production paths or delivery routes. Reuse shared logic through a single
+build input or implement the new boundary independently. Where a port
+needs a temporary copy, confine it to a non-shipping workspace. Record
+its source revision and owner, bring the tests across immediately
+and replay intervening fixes. Keep the existing suite running.
+There must never be two live writers.
+
+Limit changes to the old runtime to a small invocation adapter where
+needed. Run it only against isolated test leases. It grants no production
+authority. For example, ask the harness to propose one conflict repair for
+work `w7`, attempt 2, revision 42, head H and base C. Require that exact
+live lease and snapshot at invocation. Return a proposed patch and
+evidence or a typed refusal. A mismatch launches nothing.
+
+Replay the same sanitized histories and clocks through both systems.
+Compare eligible work, blockers, decisions, receipts and intended
+effects by identity. Run real launches in disposable workspaces against
+test accounts and isolated receivers. Include missed events, revoked
+access, duplicate delivery, exhausted quotas, retention expiry and an
+older backup restored across a stop or uncertain write. Test the
+[package combinations and proofs](hub-verification.md#what-a-change-must-show)
+and meet the [load and recovery targets](hub-data.md#deployment-and-acceptance).
+
+Require every supported duty and failure case to have a checked outcome,
+zero unexplained differences, zero production effects and no duplicate
+sandbox effects. Explicitly expect earlier visibility without host
+reports, targeted work instead of discovery ticks and a pause in
+automation during outages. Once proven, remove the old implementations,
+comparison adapter and duplicate tests in one change, retaining the
+[verified coverage](hub-verification.md#which-tests-can-go) and path
+protections in their new homes. Preserve the final full release for
+the drained switch and recovery. Install the actual replacement packages
+outside the checkout. Before activation repeat the comparison against
+the captured baseline. Record the tested digests and deploy those bytes.
+
 ### Changing mode and recovering authority
 
-Schedule downtime for a single breaking cutover. Stopping the line
-avoids running two schedulers or maintaining a compatibility layer.
-Before publishing the smaller plugin, [freeze the old channels](../docs/adr/ADR-0004-change-notes-released-after-the-merge.md).
-The [scheduled updater](../plugin/README.md#automatic-updates) runs before
-dispatch and cleanup. An untouched installation must keep its full
-package, including the commands needed to drain work and revoke access.
-Retain a verified copy locally. Pin any installation following a moving
-source branch to a full release before updating that checkout.
+Announce one outage with the operator and participating hosts.
+Before publication stop automatic updates, including agent marketplace
+updates, channel promotion and [scheduled upgrades](../plugin/README.md#automatic-updates).
+Retain a verified, pinned offline copy of the full release for revocation,
+draining and recovery. Keep the candidate isolated.
 
-The repository operator and hub must agree on scope and one coordinator.
-Disable starts, undo [offline owner releases](../plugin/hub/README.md#return-ownership-to-the-hub)
-while the previous peers can acknowledge revocation, then stop previous
-timers, launchers and agents. Revoke obsolete credentials and drain
-outstanding effects. Reconcile claims, running processes, unacknowledged
-results, retry budgets and stops before transfer. Block
-on missing evidence. Advance a durable [authority generation](../GLOSSARY.md#authority-generation)
-outside the database backup cycle. Only then switch every agent tool
-to the new channels and replace cache launchers with the installed
-harness. Install compatible peers together,
-enroll against the pinned identity and rebuild snapshots. Refuse mixed
-generations. This cutover alone waives the [protocol overlap window](hub-interfaces.md).
-Reversing the cutover requires the same drained transfer of the entire installation
-and a higher generation. Refuse rollback if prior software cannot safely
-represent active work.
+Disable new starts. Drain active work and undo [offline owner releases](../plugin/hub/README.md#return-ownership-to-the-hub)
+while previous peers can acknowledge revocation. Stop old timers,
+launchers and agents. Revoke old credentials and prevent every previous
+automation identity from publishing at the sources. Verify this against
+the source access rules, grants and outstanding effects. A list of
+marketplace installations cannot establish exclusion. A disconnected
+writer that might still act blocks the cutover.
 
-Loss of hub contact stops new launches and writes. Keep local results.
+Reconcile claims, processes, unsent results, uncertain writes, stops
+and retry budgets. Back up the settled state. Prove every outstanding
+obligation has a place in the new state or settle it explicitly.
+Advance the [authority generation](../GLOSSARY.md#authority-generation)
+outside the backup cycle and record the mode change. Only after these
+checks may the operator publish the smaller plugin and release the
+tested packages. Replace cache launchers with the installed harness.
+Verify the manifest, register hosts afresh and rebuild snapshots
+before enabling automation.
+
+Use no parallel release channels, protocol overlap or fallback to
+independent dispatch. Reversing the switch requires another drained
+transfer of the whole installation and a higher generation. Refuse
+rollback if prior software cannot represent current obligations or
+exclude superseded writers.
+
+Loss of hub contact blocks new admissions. Already admitted operations
+remain subject to [reconciliation](#who-may-publish). Keep local results.
 Retry with bounded exponential backoff and jitter. Renew leases on
 independent deadlines. Timers also serve retries, host silence, local
 resource changes, reconciliation and retention. Use [governed calls](../docs/adr/ADR-0021-outbound-calls-are-governed.md)
@@ -420,10 +485,9 @@ paused.
 
 ## What would prove it works
 
-- Publish the smaller plugin while an untouched installation follows
-  each old channel. Trigger scheduled updates and verify that the
-  original release still handles the commands to drain work. After
-  migration verify no timer can invoke a cached dispatcher. Approve a
+- Leave an automatic updater active on a participating machine or one earlier writer unfenced.
+  Expect publication to wait. After migration verify no timer can
+  invoke a cached dispatcher. Approve a
   remote host from a server-only installation, then leave from that
   host without server code. Give the plugin and dispatcher disjoint
   harness requirements and expect no claim.
@@ -437,10 +501,9 @@ paused.
   three mebibytes including hooks and launchers. Set a size limit only
   after testing the working package.
   Release a hub-only change and confirm the plugin and harness retain
-  their versions and exact bytes. Repeat in the other direction. Start from
-  an already installed compatible host, promote only the plugin through the
-  marketplace channel, and require either a still-compatible harness or the
-  pin-and-pair transition before any local skill or managed claim runs.
+  their versions and exact bytes. Repeat in the other direction.
+  Replace just the plugin with untested bytes, even while offline.
+  Expect no invocation or claim and a clear reinstall instruction.
 - Replay the example with no dispatchers through the conflict. Resume a
   phone after cursor expiry. Expect the same cards as a fresh browser,
   no old merge command and no host required for discovery. Include a
@@ -449,17 +512,20 @@ paused.
 - Deliver one answer during a burst of checks. Crash on either side of
   cursor advancement. Expect one effect, zero discovery ticks and no
   scan of unaffected repositories. Measure source delay, hub processing,
-  page update and time to eligible launch separately.
-- Pause a writer after reservation, and again after permission consumption but
-  before the adapter handoff. Revoke its permission and resume. Expect no send
-  in the first case; in the second, expect either the fenced handoff or a
-  recorded refusal, never an unfenced later send. Lose a reply after an actual
-  send and restore an older
-  backup. Require reconciliation before reassignment. A gap in the
-  restored history must prevent any grant.
+  page update and time to eligible launch separately. Delay an evaluation
+  until the next generation has committed and cleared pending. Its late
+  result must change no offer, deadline, blocker or eligibility.
+- Pause a writer after reservation. Revoke its permission and expect no
+  send. Instead pause after admission, let the lease expire and resume
+  before the local check. Expect refusal. Pause just after that check
+  and revoke. Allow at most the one admitted handoff. Lose an admission
+  reply and expect no handoff. Lose a reply to the actual send and
+  restore an older backup. In every uncertain case block reassignment
+  until reconciled. A gap in restored history must prevent any grant.
 - Open a fresh clone of a managed repository without enrollment. Refuse
-  a direct write. After a policy revert, require the durable removal record
-  before local work; keep a binding present and require refusal. Route an issue
+  a direct write. Revert policy to pre-enrollment contents and clone
+  again. Require the durable removal record before local publication.
+  Allow a never-enrolled repository with verified empty history. Route an issue
   to two repositories. Require either an explicit split with one shared claim
   or a visible hold. Race two destination repositories that share one source
   branch and require one source-partition writer reservation.

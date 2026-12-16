@@ -137,7 +137,9 @@ from the current probe closes the hold.
 On failure or probe expiry reopen it. Without a safe probe require an
 operator check. Keep unrelated destinations running. Show the affected
 scope, delay and age in Health. Unverified readiness loses its command.
-Loss of hub authority pauses managed launches and writes.
+Loss of hub authority pauses new admissions. Keep
+[already admitted operations](hosted-hub.md#who-may-publish) exclusive
+until reconciled, even if a local handoff might still be pending.
 
 ## What would prove it works
 

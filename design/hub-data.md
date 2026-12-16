@@ -223,8 +223,10 @@ each partition against the independent sequence and replay every missing
 entry in order, applying each once. Remain paused on gaps, an unknown
 latest sequence or evidence of rollback. Advancing the generation alone
 cannot recover a lost stop or possibly sent write. On restore invalidate
-cursors, apply subsequent deletions and revocations, rebuild from retained
-evidence and mark missing intervals. Follow the [recovery rules](hosted-hub.md#changing-mode-and-recovering-authority).
+cursors, advance the [signed recovery epoch](hub-interfaces.md#registering-a-dispatcher)
+outside the restore set, apply subsequent deletions and revocations,
+rebuild from retained evidence and mark missing intervals. Follow the
+[recovery rules](hosted-hub.md#changing-mode-and-recovering-authority).
 Quarantine grants for at least six minutes, reconcile external effects
 and advance the durable authority generation.
 For one host, an append-only log on independent storage can hold the

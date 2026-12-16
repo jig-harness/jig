@@ -6,23 +6,36 @@ workflow. Each gets only the information and authority its job requires.
 This companion to [the hosted hub](hosted-hub.md) describes the shared
 contract for the [dashboard](hub-data.md) and dispatchers attached to
 the hub or running remotely. Local harness commands work without it
-outside managed scope. Private tools and external integrations are optional
-extensions with independent permissions.
+outside managed scope. The [command-line interface](../GLOSSARY.md)
+(CLI) can also use the hub directly. Private tools and external
+integrations are optional extensions with independent permissions.
 
 ## One definition for each message
 
-Register each kind and version in code with its permitted senders,
-direction, subject, size limits and meaning. Define requests, results and
-coded failures with [Jig's shapes](../plugin/shared/shapes.ts). Infer
-[TypeScript](../GLOSSARY.md) types, validate incoming data on both ends
-and generate the [Jig Protocol](../plugin/protocol/README.md) chapter,
-examples and machine-readable JSON schemas from those definitions
-([ADR-0020](../docs/adr/ADR-0020-protocol-chapters-are-generated-and-gated.md)).
-The [release that owns an interface](hosted-hub.md#what-each-installation-includes)
-publishes its definitions. Package only the needed operations with
-each client. A new dashboard operation alone changes no plugin files.
-Reject unrecognized fields on instructions and permission-bearing inputs.
-Only pass validated fields to handlers.
+Give the shared contracts one internal workspace, `packages/protocol`.
+The hub owns its network operations. The harness owns its local invocation
+interface. Each owner maintains the corresponding declarations there
+and publishes its own [Jig Protocol](../plugin/protocol/README.md) chapters.
+The workspace has no process, install command or independent release.
+
+For each new contract register its operation, message versions, audience,
+direction, subject, size limit and meaning. Use [TypeBox](../GLOSSARY.md#typebox)
+for the request, reply and coded error schemas. Derive
+[TypeScript](../GLOSSARY.md) types, runtime validators, examples,
+[JSON Schema](https://json-schema.org/draft/2020-12) and the generated
+chapter from those declarations under [ADR-0020](../docs/adr/ADR-0020-protocol-chapters-are-generated-and-gated.md).
+Keep the definitions portable across browsers, Bun and other adapters.
+Exclude server code, storage, policy and secrets. Validate received
+values on both ends. Reject unknown instruction and permission fields
+before any conversion, defaulting or removal of fields.
+
+For a contract being moved, compare the [current Jig shape](../plugin/shared/shapes.ts)
+and its replacement against the same valid and invalid examples. Include
+omitted versus null fields, integer bounds and unknown keys. Until the
+move, the existing shape is authoritative. After the move, replace the
+declaration. Generate any required internal `Shape` representation
+from the same schema. Change the version for changed meaning. Keep
+comparison fixtures outside shipped products.
 
 Here is how a change might look on the host feed.
 
@@ -41,29 +54,19 @@ changes to this pull request within the source's current incarnation. A
 [cursor](../GLOSSARY.md) records how far one subscriber read. A change
 prompts reevaluation. It grants no permission to run anything.
 
-Extend [the host handshake](../plugin/hub/core/host-routes.ts) with the
-kinds and versions each end supports. Viewers negotiate on opening a
-snapshot. External adapters agree versions when registered. Use the
-highest common version. An optional field is compatible only where older
-readers can safely ignore it. A required field, new meaning or incompatible
-reader needs a new version. Unsupported work remains pending with a visible
-reason. Never acknowledge data the client cannot apply. Resynchronize
-with a compatible reader. Managed work pauses on incompatibility.
+Use the [host handshake](../plugin/hub/core/host-routes.ts), opening
+viewer or CLI request and integration registration to check the
+[approved package set](hosted-hub.md#what-each-installation-includes),
+message versions and capabilities required for each operation. Check
+the selected agent plugin, dispatcher and harness together for work
+orders and results. These checks grant no authority.
 
-Make one coordinated breaking cutover. Upgrade the hub, dispatchers and
-dashboard together. Retire the earlier [host protocol](control-plane.md)
-without its 60-day overlap. Reject stale clients and require a fresh
-handshake and snapshot. For subsequent releases support the hub, app,
-dispatcher and integration runtime protocols released within 60 days in
-either direction. Older packages can keep working when required
-capabilities still match. Test actual combinations. The independently
-released harness and plugin negotiate their local interface within their
-declared range. A dispatcher declares the work order and result versions
-it supports. Require one installed harness that satisfies both ranges
-and the selected task's capabilities. A wire change beyond capability negotiation requires a
-new path served alongside the old one for 60 days. Keep readers for retained
-messages or migrate them before retiring a version. Test old and new peers
-in both directions, independently of the published chapter's version.
+Reject unexpected versions or missing capabilities with a coded
+error and reinstall guidance. Keep affected work pending. Never
+acknowledge a message that cannot be applied or downgrade to an older
+protocol. Before changing versions migrate retained state and pending
+messages or reconcile them explicitly. Refuse activation on any gap.
+Keep message versions distinct from chapter and product versions.
 
 ## HTTP and reconnects
 
@@ -71,8 +74,13 @@ Keep typed operations in the [portable core](../plugin/hub/core/ports.ts).
 Use [Elysia 2](https://next.elysiajs.com/blog/elysia-20-rc/) for HTTP
 routing in the process adapter and
 [Eden Treaty](https://next.elysiajs.com/eden/treaty/overview/) for
-TypeScript clients. This [server and client pair](../GLOSSARY.md#elysia-and-eden-treaty)
-shares types within a build. Adapt Jig shapes to the server's validator.
+TypeScript clients. Build each audience's routes from its own part of the
+registry. Emit only those route declarations for the client and import
+them with `import type` for [Eden Treaty](../GLOSSARY.md#elysia-and-eden-treaty).
+Bundle the client runtime and its validators separately. A viewer build
+must neither expose host methods in its types nor pull in the server
+at runtime. Check the declarations against the actual routes, compile a
+wrong-audience call expecting failure and inspect the shipped bundle.
 Keep deadlines, cancellation, byte limits, signature checks and governed
 requests around the typed calls. Verify signed bytes before parsing or
 transforming them. Keep framework imports outside the core.
@@ -85,7 +93,7 @@ between listeners, signed error responses and slow-client load tests.
 Start each new subscription with a 30-second [long poll](../GLOSSARY.md)
 over HTTPS. Answer immediately when data is ready. Set the request deadline
 above the hold, bound each batch and reconnect immediately on success.
-Spread retries over time on failure. A negotiated
+Spread retries over time on failure. A future
 [WebSocket](../GLOSSARY.md) could later carry the
 same messages, acknowledgements and cursors.
 
@@ -114,6 +122,7 @@ webhook tunnel.
 | Caller and proof | Allowed scope |
 | --- | --- |
 | Viewer via a trusted private front or a verified human session on its own listener | Granted repositories and permitted host details. Protect browser requests that change state against [cross-site request forgery](../GLOSSARY.md#csrf). |
+| CLI via a short-lived credential for the signed-in person or an explicitly delegated service | The operations and resources allowed to that caller for this client. No inherited host, browser or administrator privileges. |
 | Enrolled host via its credential and [proof of key possession](#registering-a-dispatcher) | Approved repositories, queues, roles and pool memberships. The [client](../plugin/hub/host/client.ts) checks the pinned hub signature over its nonce, response status and exact body. |
 | Worker via the assigning host | Read its assigned snapshot and request a newer revision. Keep host and pool credentials local. Scope any [watch credential](../GLOSSARY.md#watch-credential) to that assignment and its lifetime. |
 | Private tool client via a short-lived credential issued for that service | Only the intersection of explicitly delegated operations, current caller rights and assignment scope where applicable. |
@@ -160,13 +169,16 @@ Being on the same machine confers no authority.
 3. Require the credential and a fresh [signed request](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2)
    on each enrolled request, including reconnects. Cover destination,
    method, path, query, verified body digest, credential identifier,
-   incarnation, authority generation or recovery epoch, creation time, short
+   incarnation, authority generation, recovery epoch, creation time, short
    expiry and a one-use nonce. Check the signature against the enrolled
    key. Reject stale or reused proofs before admitting work. Keep consumed
-   nonces through expiry across restarts and restores. Restore either preserves
-   the nonce-consumption state independently of the restored database or
-   advances the recovery epoch; in either case it rejects every pre-restore
-   proof. A retry uses a fresh proof and the original message ID.
+   nonces through expiry across restarts. On every restore, fence old
+   replicas and advance the epoch outside the restore set before opening
+   any listener. Require the current epoch in each signed request, including
+   reads, refresh, leave and join redemption. Cancel old challenges and
+   grants in progress. Obtain the new epoch in a pinned, signed reply
+   bound to a fresh client challenge. Without a verified epoch, admit no
+   operation. A retry uses a fresh proof and the original message ID.
 4. Keep the [90-day lifetime and final 14-day rotation window](../plugin/hub/core/host-wire.ts).
    Refresh only with current proof and verified scope. Stage a single
    replacement, invalidate its predecessor on first use and never extend
@@ -185,8 +197,9 @@ Return only an acknowledgement. Leave any newer enrollment untouched.
 
 Test a key substitution at redemption, replay after restart and revocation
 during a held poll. Expect no grant, duplicate action or protected reply,
-including after restoring an older backup. Exercise reads and credential
-operations with a still-unexpired pre-restore proof and require refusal.
+including after restoring an older backup. Withhold a signed read and
+refresh before restore. Deliver each unused proof afterwards, still
+unexpired. Reject both even though neither nonce has been seen.
 
 ### Changing access across partitions
 
@@ -211,20 +224,73 @@ resume it. Expect the work partition to refuse the stale revision.
 If permission consumption won the race before local closure, reconcile
 the possible start or send before transferring work.
 
+### The local CLI as a hub client
+
+The installed `jig` executable calls the private hub directly. A person
+or script can discover work, see why a pull request is blocked, inspect
+checks and decisions, watch a selection, request a retry and follow its
+receipt. With the appropriate grants, inspect fleet health and
+[query or export measurements](hub-data.md#seeing-where-the-work-went).
+The app, CLI and Model Context Protocol ([MCP](../GLOSSARY.md#mcp-model-context-protocol))
+tools call the same operations. The CLI needs neither a browser nor an
+MCP client to run them.
+
+An operator investigating a failed check could use these proposed commands.
+
+```sh
+jig hub work list --repo sample/widgets --json
+jig hub work show w7 --json
+jig hub watch --repo sample/widgets --cursor-file ./work.cursor --jsonl
+jig hub work retry w7 --expected-revision 42 --key retry-w7-r42 --json
+jig hub request show r9 --json
+```
+
+The harness's `jig hub` client is separate from the [administrative
+and enrollment commands](hosted-hub.md#what-each-installation-includes)
+installed with the server and dispatcher. Select a trusted hub profile
+and authenticate as the caller. Keep
+credentials out of arguments, output, workspace files and child agents.
+Scripts use a scoped service identity. Never borrow the dispatcher's
+credential. A service cannot answer a question requiring a person.
+Access or connection failure cannot trigger a fallback write. Unmanaged
+local skills require no hub profile.
+
+In `--json` mode return a versioned result or coded error on standard
+output. Include a trace identifier for support when available.
+Reserve standard error for diagnostics. Exit zero on a valid
+answer or a recorded request. Document stable nonzero exits for invalid
+input, denied access, stale revisions and transport failure. Return
+request IDs and distinguish acceptance from completion. If a timeout
+leaves acceptance unknown, repeat the same key and payload.
+
+For a watch, `--jsonl` emits one [JSON Lines](../GLOSSARY.md) record
+per complete viewer batch, including its cursor. With `--cursor-file`
+save progress atomically after successful output. A crash can repeat
+the last batch. Consumers needing durable processing store the cursor
+with their result and resume with `--start-cursor` instead. Limit
+token length, validate it on every resume and bind it to the caller,
+hub, filters and grant. A cursor confers no authority.
+On expiry emit a reset and new snapshot. On revocation stop delivery
+and discard withdrawn state. Reconnecting may never widen scope.
+
 ### Private tools and work requests
 
-Expose [Model Context Protocol](../GLOSSARY.md#mcp-model-context-protocol)
-(MCP) [tools](https://modelcontextprotocol.io/specification/latest/server/tools)
+Expose [MCP tools](https://modelcontextprotocol.io/specification/latest/server/tools)
 on a private endpoint over the same operations. A caller asking why a pull
 request is blocked gets its revision, failed checks, unresolved threads
 and pending decision. In [managed mode](../GLOSSARY.md#managed-mode), an
-authorized retry from MCP or the hosted dashboard names the work, expected
+authorized retry from MCP, the CLI or the hosted dashboard names the work, expected
 revision and [idempotency key](../GLOSSARY.md#idempotency-key). First check
 current access, then look up the caller and key and verify the original request
 digest. An exact duplicate returns its original durable request ID even when
-the work has since advanced; apply the expected-revision precondition only to
+the work has since advanced. Apply the expected-revision precondition only to
 a new key. Reject changed inputs and return a durable request ID for progress
 lookup. Recheck authority and eligibility before acting.
+
+Drop the reply for the sample retry, let the work advance and repeat
+the request through another client as the same caller with the same
+scope. Expect the original receipt `r9`. Reusing the key with a different
+revision fails. Revoking the caller's access prevents even receipt lookup.
 
 The host prepares a [work order](../GLOSSARY.md#work-order) after admission.
 It binds one work ID and numbered attempt to the

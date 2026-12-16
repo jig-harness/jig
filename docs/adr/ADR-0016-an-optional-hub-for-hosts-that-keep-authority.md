@@ -60,9 +60,10 @@ decision below was taken with that measurement as the gate to building.
 The [hosted application amendment](#2026-12-16--hosted-application-and-managed-mode-v111)
 sets the target for automation. At cutover it replaces the rules below on
 independent dispatch, offline fallback, workflow ownership, dispatcher
-lifetime and release with the plugin. It also changes how the hub serves
-readers, receives observations and delivers notifications. Existing
-installations retain the earlier behavior until they upgrade.
+lifetime, release with the plugin and compatibility across versions.
+It also changes how the hub serves readers, receives observations and
+delivers notifications. The released installation stays in use until
+the coordinated outage.
 
 Jig adds an optional [shared control plane](../../GLOSSARY.md), the
 [hub](../../GLOSSARY.md), released with the `jig` plugin. A host enrolls
@@ -453,9 +454,9 @@ host's session is review's to hold.
 
 ### 2026-12-16 · Hosted application and managed mode (v1.11)
 
-**Keep the hub optional for manual work. Require it for automation.**
+**Keep the hub optional outside managed scope. Require it for automation.**
 A person can run the local harness (`do-item`, `drive-pr` and other skills)
-directly. In [managed mode](../../GLOSSARY.md#managed-mode) one hub
+directly on unmanaged work. In [managed mode](../../GLOSSARY.md#managed-mode) one hub
 schedules work for at least one dispatcher. The default installation
 [attaches one dispatcher](ADR-0011-the-dispatcher-targets-orca-first.md)
 on the hub machine. A team can also use remote dispatchers. This gives
@@ -470,15 +471,12 @@ and mobile app separately, preserving the
 The hub initially includes and serves the app. It runs in the browser.
 Keep storage libraries and migrations with the server.
 
-The [hub release](../../design/hosted-hub.md#what-each-installation-includes)
-identifies each package by digest. It can reuse compatible dispatcher
-and integration packages unchanged. The default installation selects
-the attached dispatcher from that release. A remote host installs only
-the dispatcher alongside its local tools. A dashboard-only update
-requires no remote upgrade. In either setup the dispatcher keeps its
-own process, credentials and state.
-Workers use the agent's [plugin](ADR-0002-the-plugin-is-its-directory.md)
-and compatible local tools on their own release schedules.
+Each [installation](../../design/hosted-hub.md#what-each-installation-includes)
+takes only the components it needs from the tested set. A dashboard
+update can reuse the same dispatcher, integration runtime, harness
+and [plugin](ADR-0002-the-plugin-is-its-directory.md) by digest.
+A remote host adds only the dispatcher to its local tools. Both
+attached and remote dispatchers keep their own credentials and state.
 
 A new pull request must appear while every dispatcher is offline. The
 [hosted hub](../../design/hosted-hub.md) may serve the dashboard and its
@@ -518,10 +516,18 @@ and acknowledgements from task failures. Record defects and recover
 from durable records before restarting the affected work.
 
 **Managed work has one publication path.** A local command targeting
-managed work must use the same checks as a dispatched task.
+managed work must use the same checks as a dispatched task. Every entry
+point checks the forge's protected [mode history](../../design/hosted-hub.md#who-may-publish)
+by stable repository identity before publication. Keep that history
+independent of the checkout, policy and hub backups. Require proof of
+no prior enrollment or a drained, authorized removal at a higher
+generation before allowing local publication. Uncertainty blocks action.
 
 - The hub owns [requests](ADR-0014-addresses-are-derived-and-requests-are-records.md),
   task eligibility, attempts, leases, retry limits, stops and outcomes.
+  In one transaction require the observed generation to be current and
+  pending, record eligibility, blockers, offers and the next deadline,
+  and clear the pending flag. Discard a stale evaluation in full.
   Keep pull request work in its repository partition. Give each tracker
   assignment one authority in a tracker partition even if several
   repositories match. Preserve host reports as received. Lease
@@ -534,9 +540,15 @@ managed work must use the same checks as a dispatched task.
   remains the dispatcher's alone under its existing policy.
 - Require current authority for every managed launch and write, including
   a live [owner lease](../../GLOSSARY.md#owner-lease) for owner duties.
-  Pause these actions on loss of contact or incompatible versions.
+  Pause new admissions on loss of contact or incompatible versions.
   This takes precedence over any pool allowance for offline starts.
-  Block reassignment while an earlier write could still take effect.
+  The hub's durable consumption of one permission irrevocably admits
+  one operation. Record a possible start or send at that commit. The
+  host hands off separately, once, only on the signed receipt in the
+  original invocation. Keep exclusive ownership through pauses,
+  lost replies and revocation until the outcome is reconciled. Refuse
+  an operation if its destination cannot enforce a required condition
+  atomically.
 - Use a trusted publisher that rejects superseded attempts. Disable
   bypasses before switching. A check followed by an unrestricted push
   leaves a race. GitHub's expected head check for a merge does not verify
@@ -546,42 +558,57 @@ managed work must use the same checks as a dispatched task.
   Keep people's decisions and the evidence required for review on their
   existing paths.
 
+**Verify authority before use.** For [hosted protocols](../../design/hub-verification.md#which-rules-to-prove)
+that depend on event order, check races within stated bounds in
+[Quint](../../GLOSSARY.md#quint). For multi-step decisions that grant or
+revoke authority, exclude competing writers, settle a decision or admit
+an irreversible action, also prove the safety rules of the pure transitions
+in [Lean](../../GLOSSARY.md#lean). Replay model cases against the real
+implementation. Rerun the affected checks when any direct or indirect
+dependency changes. [Retire a redundant unit test](../../design/hub-verification.md#which-tests-can-go)
+only when proof and replay cover its assertion and still catch the same
+fault. Keep tests of assumptions outside the models, including parsers
+and actual handoffs.
+
 **Make one [coordinated cutover](../../design/hosted-hub.md#changing-mode-and-recovering-authority).**
 Retire independent dispatch and the enrolled dispatcher's offline
 fallback together. Disable new launches, drain active work and undo
 offline owner releases while peers can acknowledge revocation. Stop
 previous timers and launchers. Reconcile external claims, ledger
-checkpoints and outstanding effects, then snapshot the settled state. Exclude old
+checkpoints and outstanding effects. Preserve stops and retry limits.
+Migrate pending work and unacknowledged results or explicitly reconcile
+them before switching. Block on missing evidence. Snapshot the settled state, exclude old
 writers and advance the [authority generation](../../GLOSSARY.md#authority-generation)
 outside the backup cycle. Keep independently anchored
 [replay evidence](../../design/hub-data.md#storage-and-retention) before
 acknowledging consequential changes. Block recovery on a gap.
-Upgrade hub, dispatchers and dashboard together.
-Require a fresh handshake and snapshot before resuming. Reversing this
-cutover requires the same coordinated drain, reconciliation and a higher
-generation. Refuse it if earlier software cannot safely represent the work.
+Install the [tested set](ADR-0004-change-notes-released-after-the-merge.md)
+together. Require a fresh handshake and snapshot before resuming.
+Any recovery that transfers authority requires the same drain,
+reconciliation and a higher generation. Stay paused if the recovered
+system cannot represent current work and authority records.
 
 Require [fresh registration](../../design/hub-interfaces.md#registering-a-dispatcher)
 at cutover, even for an attached dispatcher. Bind approval to verified
 keys and scope. Require proof of the [host signing key](../../GLOSSARY.md#host-signing-key)
-on every enrolled request. Retire bearer-only access. Keep the signed
-leave acknowledgement after revocation specific to the old enrollment.
+and a signed recovery epoch on every enrolled request, including reads
+and renewals. After a restore, advance the epoch outside the restore
+set before reopening access. Reject every earlier proof, even if never
+presented. Retire bearer-only access. Keep the signed leave acknowledgement
+after revocation specific to the old enrollment.
 
-Waive the [60-day compatibility window](../../design/hub-interfaces.md#one-definition-for-each-message)
-only for this cutover. Subsequently the hub, app, dispatcher and
-integration runtime negotiate message versions and capabilities.
-Support peers released within 60 days in either direction.
-Serve a new incompatible path alongside the previous one for
-60 days. Test old and new peers in both directions. An operator can then
-upgrade or roll back the hub independently of agents. Test migrations
-against retained data and refuse rollback if the older reader cannot
-recover all current work and authority records.
+Support only the tested set. Check the [message versions](../../design/hub-interfaces.md#one-definition-for-each-message)
+and capabilities of the app, dispatcher, integration runtime and
+[local `jig` client](../../design/hub-interfaces.md#the-local-cli-as-a-hub-client).
+Refuse mismatches before accepting work. Leave the work pending and
+give reinstall instructions. Supporting mixed releases would require a
+separate decision.
 
 Test a disconnected writer resuming after reassignment, a restored
 database, and a lost reply after a successful write. Verify that delayed
 host reports cannot overwrite newer source facts. At cutover replace the
 independent fallback test in Extraction with one proving an outage stops
-managed launches and writes while local work outside that scope can continue.
+new admissions while local work outside managed scope can continue.
 
 ### 2026-12-15 · Hub-native human sign-in, self-enrollment, contributor mode and host-owner feed scope (v1.10)
 

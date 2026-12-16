@@ -699,6 +699,20 @@ make, use the entry's term instead.
 - **Cost per change** — the runner-minutes spent on CI per merged change,
   counting every run on the change's heads and its post-merge run; the
   number that makes a per-push leg comparable with CI.
+- <a id="formal-verification"></a>**Formal verification** — checking a
+  precise rule against a mathematical model or proving it under stated
+  assumptions. To test whether the running system follows the model,
+  [replay the same steps](design/hub-verification.md#how-to-replay-a-failure)
+  against the implementation and compare outcomes.
+- <a id="quint"></a>**Quint** — a language for modeling how a system
+  changes in steps. A model checker such as Apalache searches for steps
+  that break a rule within chosen bounds.
+- <a id="lean"></a>**Lean** — a proof assistant. Lean 4 checks that the
+  argument for a statement follows from its definitions and assumptions.
+- <a id="turborepo"></a>**Turborepo** (Turbo) — a tool that orders
+  build and test tasks by their dependencies and reuses matching
+  results. The [hub proposal](design/hub-verification.md#how-to-build-and-release)
+  uses it across packages managed together by Bun.
 - **Verification leg** — one of the places a check runs for one change: the
   editor, a pre-commit or pre-push hook, a remote sandbox, CI. CI is the
   *authoritative leg*, the only one a merge waits for; the others give
@@ -3397,8 +3411,8 @@ make, use the entry's term instead.
   [the proposed hosted application](design/hosted-hub.md).
 - <a id="managed-mode"></a>**Managed mode** — the proposed way to automate
   dispatch. One *hub* schedules the work. The host decides whether
-  it can run each task. Coordinated starts and writes pause when the host
-  cannot verify its authority. See [the hosted hub](design/hosted-hub.md).
+  it can run each task. The host needs current authority to admit a new
+  launch or write. See [the hosted hub](design/hosted-hub.md).
 - <a id="attached-dispatcher"></a>**Attached dispatcher** — a dispatcher
   installed alongside the [proposed hosted hub](design/hosted-hub.md)
   on one machine. It runs under a separate account and follows the same
@@ -3421,6 +3435,10 @@ make, use the entry's term instead.
 - <a id="viewer-feed"></a>**Viewer feed** — the [hosted dashboard's](design/hosted-hub.md)
   proposed stream of changed rows and removals a viewer may see. Each
   batch updates the affected views together.
+- <a id="typebox"></a>**TypeBox** — a library for describing the shape of
+  data once and deriving both [JSON Schema](https://json-schema.org/draft/2020-12)
+  rules for checking values and TypeScript types for callers.
+  See the [proposed protocol workspace](design/hub-interfaces.md#one-definition-for-each-message).
 - <a id="elysia-and-eden-treaty"></a>**Elysia and Eden Treaty** — a web
   framework and a client that derives TypeScript types from the server's
   routes. The [proposed hub interfaces](design/hub-interfaces.md) use them

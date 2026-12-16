@@ -66,8 +66,8 @@ outbound calls ([outbound-calls.md](outbound-calls.md), item 55).
 The [hosted hub proposal](hosted-hub.md) replaces the levels, scheduling,
 authority, server placement and outage rules below at a single breaking
 cutover. The standalone harness remains. All automated dispatch then
-requires the hub. Its [protocol transition](hub-interfaces.md) takes
-precedence over the usual version overlap for that cutover.
+requires the hub. Its [tested package set](hub-interfaces.md#one-definition-for-each-message)
+replaces the version overlap described in the original proposal.
 
 ## How it works
 
@@ -666,12 +666,9 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   random 0 to 60 seconds before its next call to it, so hosts returning to
   a restarted hub arrive spread out, and the hub may answer `hello` with a
   time to come back when its admission queue is full.
-- **Versions.** The hub answers every host whose plugin was released
-  within 60 days of its own, in either direction, and refuses one outside
-  that window with a coded failure that sends the host to the level below
-  and raises a [need](../GLOSSARY.md#need-class) on it. A change the capability flags
-  cannot carry takes `/v2/`, served beside `/v1/` for 60 days. A hub is
-  upgraded before its hosts.
+- **Versions.** The [hosted design](hub-interfaces.md#one-definition-for-each-message)
+  requires the tested set at cutover. It retires this protocol and
+  the earlier proposal for overlapping versions.
 
 - **`hello`**: the host's stable id, its dispatcher's incarnation (the id
   its state database got when it was created), its Jig version, its

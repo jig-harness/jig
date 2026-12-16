@@ -271,8 +271,8 @@ a schedule. The hub shows what needs attention and offers work to
 machines with room to run it. Each machine keeps its own credentials.
 
 The switch requires a planned outage. It retires independent dispatch.
-If the hub goes offline, new automated starts and writes pause until
-the machines can verify their permission again.
+If the hub goes offline, it can grant no new permission to start work
+or publish changes. The team must account for writes already approved.
 
 ### 54. The line in a team's chat
 

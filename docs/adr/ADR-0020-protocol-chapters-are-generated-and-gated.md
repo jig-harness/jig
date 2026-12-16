@@ -143,12 +143,25 @@ says is review's to hold.
 ### 2026-12-16 — Publish each contract with its producer (v1.1)
 
 At the [installation split](ADR-0002-the-plugin-is-its-directory.md),
-point 1 and the release consequence apply per product. The product
-defining a contract publishes its generated chapter and machine-readable
-schemas with its own release. Readers can get these without installing
-an agent plugin. Generate each client's types and validators from the
-same definitions, limited to the operations it uses. Keep only the
-chapters a skill needs in the installed plugin. Check those copies
-against the published contracts. A hub-only contract change leaves
-the plugin untouched. Chapter versions and stability checks stay
-independent of [product versions](ADR-0004-change-notes-released-after-the-merge.md).
+point 1 and the release consequence apply per product. Keep [one definition](../../design/hub-interfaces.md#one-definition-for-each-message)
+per operation and message version in `packages/protocol`, an internal
+workspace package. Keep it portable across clients and independent of
+server code.
+The product exposing the contract publishes its generated chapter
+and JSON Schema with its release. Readers need no agent plugin.
+
+Use the portable subset of [TypeBox](../../GLOSSARY.md#typebox) for
+new and migrated message schemas. Generate types, validators and any
+internal [Jig shapes](../../plugin/shared/shapes.ts) from that definition.
+Unmigrated contracts keep their existing definition. Keep comparison
+fixtures out of shipped packages. Version deliberate changes in meaning.
+Ship only the current reader and writer for each migrated contract.
+
+Give each client only the types and validators for its operations.
+For [Eden Treaty](../../GLOSSARY.md#elysia-and-eden-treaty), generate
+type-only route declarations for that audience without server imports.
+Check generated files, including the chapters a skill needs in the
+plugin, against their sources. Keep chapter stability checks, message
+versions and [product versions](ADR-0004-change-notes-released-after-the-merge.md)
+independent. Exercise the installed readers and writers and require
+refusal of unsupported versions.
