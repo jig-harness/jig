@@ -111,7 +111,8 @@ it("keeps a link unverifiable when the clone's object store cannot be read", asy
   const join_ = linkTo(head);
   const result = await verifiedLinks([7], join_, borrowed);
   expect(result.prs).toEqual([7]);
-  expect(result.unverifiableReason).toContain("git [omitted]-file");
+  // The redactor omits environment values, so `cat` is hidden where one is `cat`.
+  expect(result.unverifiableReason).toMatch(/git (cat|\[omitted\])-file/);
 });
 
 it("keeps a link unverifiable when part of the history cannot be read without an error", async () => {
