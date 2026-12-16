@@ -113,6 +113,7 @@ import {
   stageCapNote,
   stageFull,
   type StageHeld,
+  zeroReplayStageBlock,
   zeroStageCapBlock,
 } from "./account-stage-caps.ts";
 export { holdingRecords, sharesSlot } from "./slot-holds.ts";
@@ -624,11 +625,7 @@ export function replaySlotBlock(
   if (refused !== null) return `${slots.account.name}: ${refused}`;
   const weightBlock = accountWeightBlock(slots);
   if (weightBlock !== null) return `${slots.account.name}: ${weightBlock}`;
-  const zeroCap =
-    zeroCapBlock(slots) ??
-    (record.action === undefined
-      ? null
-      : zeroStageCapBlock(slots, launchStage({ action: record.action })));
+  const zeroCap = zeroCapBlock(slots) ?? zeroReplayStageBlock(slots, record);
   if (zeroCap !== null) return zeroCap;
   if (
     harnessNamed(record.vendor)?.capabilities.bypassOptIn === true &&
@@ -655,10 +652,18 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (slots.wall !== null) return formatWallBlock(slots.wall);
   const capped = capRefusal(slots.spend);
   if (capped !== null) return capped;
+  return slotBlock(slots, launch.stage);
+}
+
+/** Why the account has no slot for a new launch of `stage`: a zero cap, a full account, or the stage's own cap; `null` when it has one. */
+function slotBlock(
+  slots: Slots,
+  stage: ServedStage | undefined,
+): string | null {
   return (
     zeroCapBlock(slots) ??
     (slots.held >= slots.account.maxPerAccount ? "full" : null) ??
-    stageCapBlock(slots, launch.stage)
+    stageCapBlock(slots, stage)
   );
 }
 

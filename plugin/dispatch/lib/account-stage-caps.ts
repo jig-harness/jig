@@ -26,7 +26,9 @@ import {
   canonicalStage,
   repeatedStage,
 } from "../../shared/stage-aliases.ts";
+import { launchStage } from "./account-cursor.ts";
 import { SERVED_STAGES, type ServedStage } from "./account-stages.ts";
+import type { LaunchRecord } from "./launches.ts";
 import { type Checked, invalid } from "./machine-values.ts";
 
 /** The configured cap per launching stage; a stage left out has none. */
@@ -86,7 +88,7 @@ export function accountStageCaps(
 }
 
 /** The slots launches of `stage` hold on the account. */
-export function stageHeld(slots: StageSlots, stage: ServedStage): number {
+function stageHeld(slots: StageSlots, stage: ServedStage): number {
   return slots.heldByStage?.[stage] ?? 0;
 }
 
@@ -114,6 +116,16 @@ export function zeroStageCapBlock(
   if (stage === undefined || slots.account.stageCaps?.[stage] !== 0)
     return null;
   return `${slots.account.name}: stage_caps.${stage} is 0${sourceNote(slots)}`;
+}
+
+/** A zero cap on the stage of a reserved launch `record` holds its replay out; `null` when it does not. */
+export function zeroReplayStageBlock(
+  slots: StageSlots,
+  record: { action?: LaunchRecord["action"] },
+): string | null {
+  return record.action === undefined
+    ? null
+    : zeroStageCapBlock(slots, launchStage({ action: record.action }));
 }
 
 /** Why the account has no new slot for `stage` under a nonzero cap; `null` when it has one or sets no cap. */

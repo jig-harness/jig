@@ -298,7 +298,6 @@ describe("admission under a stage cap", () => {
   it("reports the capped stage as slot capacity a re-arm waits on", () => {
     const s = {
       ...state([wide()], many(8, "wide", "rearm")),
-      drivers: undefined,
     };
     expect(
       waitsForRearmSlot(
@@ -307,7 +306,7 @@ describe("admission under a stage cap", () => {
         new Set(),
       ),
     ).toBe(true);
-    const zero = { ...state([wide({ rearm: 0 })]), drivers: undefined };
+    const zero = { ...state([wide({ rearm: 0 })]) };
     expect(
       waitsForRearmSlot(
         zero,
