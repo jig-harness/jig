@@ -71,12 +71,27 @@ test("work links to a decision only for issues that have inbox questions", () =>
     open: 0,
     status: () => undefined,
   };
-  const linked = renderToStaticMarkup(
-    <Work {...props} selected={questionIssues[0]} />,
-  );
-  expect(linked).toContain(`href="#inbox/${questionIssues[0]}"`);
-  const unlinked = renderToStaticMarkup(<Work {...props} selected={79} />);
-  expect(unlinked).not.toContain("View decision");
+  const link = (issue: number) =>
+    renderToStaticMarkup(<Work {...props} selected={issue} />).match(
+      /href="#inbox\/(\d+)">View decision/,
+    )?.[1];
+  const check = () => {
+    for (const { issue } of items)
+      expect(link(issue)).toBe(
+        questionIssues.includes(issue) ? String(issue) : undefined,
+      );
+  };
+  for (const issue of questionIssues)
+    expect(items.some((i) => i.issue === issue)).toBe(true);
+  check();
+  const original = [...questionIssues];
+  const added = items.find((i) => !original.includes(i.issue))?.issue ?? 0;
+  questionIssues.splice(0, questionIssues.length, added);
+  try {
+    check();
+  } finally {
+    questionIssues.splice(0, questionIssues.length, ...original);
+  }
 });
 test("work previews the merge position within the selected host", () => {
   const markup = renderToStaticMarkup(

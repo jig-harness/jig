@@ -7,7 +7,7 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import type { PageProps } from "./shared";
-import { healthData, time, sum } from "./healthData";
+import { healthData, time, sum, capacitySlots } from "./healthData";
 function Trend({
   values,
   color,
@@ -67,13 +67,7 @@ export default function Health({ scope, setScope }: PageProps) {
     slots,
   } = healthData(scope, days);
   const max = Math.max(...series.map((d) => d.records.length));
-  const meterSlots = included.flatMap((h) =>
-    Array.from({ length: h.slots ?? 0 }, (_, i) => ({
-      key: h.host + i,
-      host: h.host,
-      used: (h.busy ?? 0) > i,
-    })),
-  );
+  const meterSlots = capacitySlots(included);
   const selected =
     series.find((d) => d.day === cursor) ?? series[series.length - 1];
   const metrics = [
@@ -212,14 +206,12 @@ export default function Health({ scope, setScope }: PageProps) {
             )}
           </div>
           <div className="fh-meter">
-            {meterSlots.map((slot, index) => (
+            {meterSlots.map((slot) => (
               <i
                 key={slot.key}
                 className={[
                   slot.used ? "used" : "",
-                  index > 0 && meterSlots[index - 1].host !== slot.host
-                    ? "group-start"
-                    : "",
+                  slot.groupStart ? "group-start" : "",
                 ]
                   .filter(Boolean)
                   .join(" ")}
