@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { gitIn, scratch, scratchRepo } from "../test-repo.ts";
@@ -315,6 +321,14 @@ describe("verified local catalog bundles and inline directories", () => {
     );
     expect(escapedPath.ok).toBe(false);
     if (!escapedPath.ok) expect(escapedPath.failure.code).toBe("path-escape");
+
+    linkSync(join(outside, "secret.ts"), join(root, "hardlinked.ts"));
+    const hardlink = await opened.value.readFile(
+      "hardlinked.ts",
+      "check.program",
+    );
+    expect(hardlink.ok).toBe(false);
+    if (!hardlink.ok) expect(hardlink.failure.code).toBe("symlink-refused");
   });
 
   test("scans .tsx check programs for transitive imports and handles linked .git files without throwing", async () => {

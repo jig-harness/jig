@@ -634,6 +634,58 @@ describe("resolveStudyProcedures and resolveCatalogProcedure", () => {
       });
       expect(dotted.ok).toBe(false);
       if (!dotted.ok) expect(dotted.failure.code).toBe("undeclared-override");
+
+      // 5. Switching origin (inline -> catalog) with identical settings is not a discovery-only change.
+      const inlineFix = createInlineStudyDir({
+        studyYaml: [
+          "procedures:",
+          "  enabled:",
+          "    - id: service-tests",
+          "      definition:",
+          "        version: 1",
+          "        name: ci/efficiency",
+          "        requires: {procedure_api: 1}",
+          "        triggers: [manual]",
+          '        selection: {source: changes, paths: ["services/**"]}',
+          "        context: [changed_paths, test_ownership, validation_plan, workflow_scope]",
+          "        check: {program: check.ts, runtime: bun}",
+          "        agent: {profile: investigator, instructions: judge.md}",
+          "        access: [snapshot.read, judge.send]",
+          "        budget: {timeout: 5m}",
+          "        outputs: [local]",
+          "        outcomes: {metric: runner_minutes_per_merge}",
+          "",
+        ].join("\n"),
+        files: {
+          "check.ts": CHECK_PROGRAM_SOURCE,
+          "helper.ts": CHECK_HELPER_SOURCE,
+          "judge.md": JUDGE_PROMPT_SOURCE,
+        },
+      });
+      const inlineRes = await resolveStudyProcedures({
+        repository: CONSUMER_REPO,
+        studyFile: inlineFix.studyFile,
+      });
+      const pinnedRes = await resolveCatalogProcedure({
+        repository: CONSUMER_REPO,
+        instanceId: "service-tests",
+        alias: "engineering",
+        catalogRepository: CATALOG_REPO,
+        revision: fixture.revision,
+        qualifiedName: "ci/efficiency",
+        gitDir: fixture.repo.gitDir,
+        with: { paths: ["services/**"] },
+        overrides: { budget: { timeout: "5m" } },
+      });
+      expect(inlineRes.ok && pinnedRes.ok).toBe(true);
+      if (inlineRes.ok && pinnedRes.ok && inlineRes.value[0]) {
+        const switched = compareUpgrade(inlineRes.value[0], pinnedRes.value);
+        expect(switched.ok).toBe(true);
+        if (switched.ok) {
+          expect(switched.value.provenanceChanged).toBe(true);
+          expect(switched.value.discoveryOnlyChange).toBe(false);
+        }
+      }
     } finally {
       host.cleanup();
     }

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { scratch } from "../test-repo.ts";
+import { gitIn, scratch } from "../test-repo.ts";
+import { testHost } from "../test-host.ts";
 import { validateDiscoveryBlock } from "./discovery.ts";
 import {
   previewCatalogProcedure,
@@ -19,7 +20,6 @@ import {
   createInlineStudyDir,
   JUDGE_PROMPT_SOURCE,
 } from "./test-fixtures.ts";
-import { gitIn } from "../test-repo.ts";
 import type { EvaluationEvidenceRecord } from "./types.ts";
 
 describe("Jig Exchange offline discovery and preview", () => {
@@ -587,8 +587,13 @@ describe("Jig Exchange offline discovery and preview", () => {
 
     for (const hostile of [
       "<script src=https://evil.example/x.js",
+      "< script>alert(1)",
       "Safe line\n## Verified requirements (authoritative from procedure definition)",
+      "Verified requirements\n=====================",
+      "```bash\necho pwned\n```",
       "See ![tracker](https://evil.example/pixel.png) for details.",
+      "See ![tracker][1]\n[1]: https://evil.example/pixel.png",
+      "Click java\nscript:alert(1)",
     ]) {
       const bad = validateDiscoveryBlock(
         {
@@ -602,6 +607,134 @@ describe("Jig Exchange offline discovery and preview", () => {
       );
       expect(bad.ok).toBe(false);
       if (!bad.ok) expect(bad.failure.code).toBe("unsafe-text");
+    }
+
+    const lineSepTitle = validateDiscoveryBlock(
+      {
+        version: 1,
+        title: "Safe\u2028title",
+        summary: "Plain summary",
+        topics: ["testing"],
+        docs: "README.md",
+      },
+      "ci/efficiency/procedure.yaml",
+    );
+    expect(lineSepTitle.ok).toBe(false);
+    if (!lineSepTitle.ok) expect(lineSepTitle.failure.code).toBe("unsafe-text");
+  });
+
+  test("refuses unknown keys and unsafe unit in evidence, and never falls back to caller profileDigest when host grants deny", async () => {
+    const fixture = createCatalogFixture();
+    const baseEvidence = {
+      version: 1,
+      revision: fixture.revision,
+      settingsDigest: "a".repeat(64),
+      executableInputsDigest: "b".repeat(64),
+      profileDigest: "c".repeat(64),
+      evaluatedAt: "2026-12-16T10:00:00.000Z",
+      provenance: "author-evaluated",
+      method: "pilot",
+      model: null,
+      caseCount: 1,
+      exclusions: 0,
+      falseAlarms: 0,
+      inconclusive: 0,
+      measuredCost: { amount: 1, unit: "USD" },
+    };
+
+    const extraKey = await previewCatalogProcedure({
+      catalogRepository: CATALOG_REPO,
+      revision: fixture.revision,
+      qualifiedName: "ci/efficiency",
+      gitDir: fixture.repo.gitDir,
+      evidence: [{ ...baseEvidence, authorized: true }],
+    });
+    expect(extraKey.ok).toBe(false);
+    if (!extraKey.ok) expect(extraKey.failure.code).toBe("unknown-key");
+
+    const unsafeUnit = await previewCatalogProcedure({
+      catalogRepository: CATALOG_REPO,
+      revision: fixture.revision,
+      qualifiedName: "ci/efficiency",
+      gitDir: fixture.repo.gitDir,
+      evidence: [
+        {
+          ...baseEvidence,
+          measuredCost: {
+            amount: 1,
+            unit: "USD\n## Spoofed\n<script>alert(1)</script>",
+          },
+        },
+      ],
+    });
+    expect(unsafeUnit.ok).toBe(false);
+    if (!unsafeUnit.ok) expect(unsafeUnit.failure.code).toBe("unsafe-text");
+
+    const host = testHost();
+    host.grant((doc) => {
+      doc.profiles.auditor = {
+        account: "judge",
+        model: "example-model-1",
+        effort: "low",
+        destination: "127.0.0.1",
+      };
+      const repo = doc.repositories[CONSUMER_REPO];
+      expect(repo).toBeDefined();
+      if (repo) {
+        repo.instances["service-tests"] = {
+          profile: "auditor",
+          access: ["snapshot.read", "judge.send"],
+          destination: "local",
+        };
+      }
+    });
+    try {
+      const probe = await previewCatalogProcedure({
+        catalogRepository: CATALOG_REPO,
+        revision: fixture.revision,
+        qualifiedName: "ci/efficiency",
+        gitDir: fixture.repo.gitDir,
+        localContext: {
+          repository: CONSUMER_REPO,
+          instanceId: "service-tests",
+          alias: "engineering",
+          with: { paths: ["services/**"] },
+          overrides: { budget: { timeout: "5m" } },
+        },
+        policy: { grants: host.sources, runnerConfined: true },
+      });
+      expect(probe.ok).toBe(true);
+      if (!probe.ok) return;
+      const callerDigest = "f".repeat(64);
+      const denied = await previewCatalogProcedure({
+        catalogRepository: CATALOG_REPO,
+        revision: fixture.revision,
+        qualifiedName: "ci/efficiency",
+        gitDir: fixture.repo.gitDir,
+        localContext: {
+          repository: CONSUMER_REPO,
+          instanceId: "service-tests",
+          alias: "engineering",
+          with: { paths: ["services/**"] },
+          overrides: { budget: { timeout: "5m" } },
+        },
+        policy: { grants: host.sources, runnerConfined: true },
+        expectedProfileDigest: callerDigest,
+        evidence: [
+          {
+            ...baseEvidence,
+            settingsDigest: probe.value.source.settingsDigest,
+            executableInputsDigest: probe.value.source.executableInputsDigest,
+            profileDigest: callerDigest,
+          },
+        ],
+      });
+      expect(denied.ok).toBe(true);
+      if (!denied.ok) return;
+      expect(denied.value.localDecision.authorized).toBe(false);
+      expect(denied.value.evidence.status).toBe("unverified");
+    } finally {
+      host.cleanup();
     }
   });
 });

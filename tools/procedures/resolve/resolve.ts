@@ -721,6 +721,11 @@ export function compareUpgrade(
     executableInputsChanged,
   );
 
+  const sameSource =
+    previous.provenance.origin === next.provenance.origin &&
+    previous.provenance.source === next.provenance.source &&
+    previous.provenance.qualifiedName === next.provenance.qualifiedName;
+
   return ok({
     instanceId: previous.id,
     repository: previous.repository,
@@ -730,6 +735,7 @@ export function compareUpgrade(
     executableSettingsChanged,
     executableInputsChanged,
     discoveryOnlyChange:
+      sameSource &&
       provenanceChanged &&
       !executableSettingsChanged &&
       !executableInputsChanged,

@@ -112,6 +112,49 @@ function resolveObjectsDir(
       );
 }
 
+const BATCH_CHECK_HEADER = /^([0-9a-f]+) (commit|tree|blob|tag) (\d+)$/;
+
+function verifyBatchCheckHeader(
+  line: string,
+  oid: string,
+  expectedType: "commit" | "tree" | "blob",
+  location: string,
+  maxBytes: number,
+): ResolveOutcome<true> {
+  if (line === `${oid} missing`) {
+    return resolveFailed(
+      "missing-file",
+      `${location}: pinned Git object ${oid} is missing`,
+      { location },
+    );
+  }
+  const match = BATCH_CHECK_HEADER.exec(line);
+  if (match === null || match[1] !== oid) {
+    return resolveFailed(
+      "unreadable",
+      `${location}: unexpected git cat-file header for ${oid}`,
+      { location },
+    );
+  }
+  const actualType = match[2];
+  if (actualType !== expectedType) {
+    return resolveFailed(
+      "tampered",
+      `${location}: expected Git ${expectedType} at ${oid}, found ${actualType}`,
+      { location },
+    );
+  }
+  const statedSize = Number(match[3]);
+  if (!Number.isSafeInteger(statedSize) || statedSize > maxBytes) {
+    return resolveFailed(
+      "unreadable",
+      `${location}: Git ${expectedType} ${oid} exceeds size limit`,
+      { location },
+    );
+  }
+  return ok(true);
+}
+
 async function readVerifiedGitObject(
   git: GitRun,
   oid: string,
@@ -120,27 +163,25 @@ async function readVerifiedGitObject(
   location: string,
   maxBytes: number = MOST_BYTES,
 ): Promise<ResolveOutcome<Uint8Array>> {
-  const typeCheck = await git(["cat-file", "-t", oid]);
-  if (!typeCheck.ok) {
-    const missing = /not a valid object name|missing/i.test(
-      `${typeCheck.failure.reason} ${String(typeCheck.failure.cause ?? "")}`,
-    );
+  const check = await git(["cat-file", "--batch-check"], {
+    input: `${oid}\n`,
+  });
+  if (!check.ok) {
     return resolveFailed(
-      missing ? "missing-file" : "unreadable",
-      `${location}: pinned Git object ${oid} ${missing ? "is missing" : "could not be inspected"}`,
-      { location, cause: typeCheck.failure },
+      "unreadable",
+      `${location}: pinned Git object ${oid} could not be inspected`,
+      { location, cause: check.failure },
     );
   }
-  const actualType = Buffer.from(typeCheck.value.bytes)
-    .toString("ascii")
-    .trim();
-  if (actualType !== expectedType) {
-    return resolveFailed(
-      "tampered",
-      `${location}: expected Git ${expectedType} at ${oid}, found ${actualType}`,
-      { location },
-    );
-  }
+  const headerLine = Buffer.from(check.value.bytes).toString("ascii").trim();
+  const headerOk = verifyBatchCheckHeader(
+    headerLine,
+    oid,
+    expectedType,
+    location,
+    maxBytes,
+  );
+  if (!headerOk.ok) return headerOk;
   const raw = await git(["cat-file", expectedType, oid], {
     mostBytes: maxBytes,
   });

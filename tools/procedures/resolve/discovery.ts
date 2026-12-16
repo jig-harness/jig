@@ -103,12 +103,28 @@ const MAX_TITLE_LEN = 120;
 const MAX_SUMMARY_LEN = 500;
 const MAX_TOPICS = 16;
 
-/** Unclosed or closed HTML tags, comments, unsafe URI schemes, or Markdown links/images/headings. */
-const UNSAFE_MARKUP_OR_URI =
-  /<\/?[A-Za-z]|<!--|-->|(?:javascript|vbscript|data|file):|!?\[[^\]]*\]\([^)]*\)/i;
-const MARKDOWN_HEADING_LINE = /^\s*#{1,6}\s/m;
+/** Unclosed or closed HTML tags (including spaced tags), comments, or Markdown links/images. */
+const UNSAFE_MARKUP =
+  /<[\s/]*[A-Za-z]|<!--|-->|!?\[[^\]]*\]\([^)]*\)|!?\[[^\]]*\]\[[^\]]*\]/i;
+/** Unsafe URI schemes checked after stripping ASCII whitespace so split schemes cannot bypass. */
+const UNSAFE_URI_SCHEME = /(?:javascript|vbscript|data|file):/i;
+/** Markdown ATX headings, Setext heading underlines, reference link definitions, and fenced code blocks. */
+const UNSAFE_MARKDOWN_BLOCK =
+  /^\s*(?:#{1,6}\s|(?:={2,}|-{2,})\s*$|\[[^\]]+\]:|`{3,}|~{3,})/m;
+const SINGLE_LINE_BREAK = /[\n\r\t\u2028\u2029]/;
 
 const DEFAULT_SANITIZE: SanitizePolicy = { version: 1, exact: [] };
+
+/** Return true when untrusted text contains markup, Markdown blocks/links, unsafe URI schemes, control/bidi chars, or secrets. */
+export function hasUnsafeTextPattern(
+  raw: string,
+  options: { singleLine: boolean; policy?: SanitizePolicy },
+): boolean {
+  if (options.singleLine && SINGLE_LINE_BREAK.test(raw)) return true;
+  if (UNSAFE_MARKUP.test(raw) || UNSAFE_MARKDOWN_BLOCK.test(raw)) return true;
+  if (UNSAFE_URI_SCHEME.test(raw.replace(/[\t\n\r ]+/g, ""))) return true;
+  return unsafeString(raw, options.policy ?? DEFAULT_SANITIZE) !== null;
+}
 
 function checkDiscoveryKeys(
   raw: Record<string, unknown>,
@@ -165,18 +181,14 @@ function validatePlainText(
       { field, location },
     );
   }
-  if (options.singleLine && /[\n\r\t]/.test(raw)) {
+  if (options.singleLine && SINGLE_LINE_BREAK.test(raw)) {
     return resolveFailed(
       "unsafe-text",
       `${field} in ${location} must be single-line plain text`,
       { field, location },
     );
   }
-  if (
-    UNSAFE_MARKUP_OR_URI.test(raw) ||
-    MARKDOWN_HEADING_LINE.test(raw) ||
-    unsafeString(raw, options.policy) !== null
-  ) {
+  if (hasUnsafeTextPattern(raw, options)) {
     return resolveFailed(
       "unsafe-text",
       `${field} in ${location} contains unsafe text, markup, headings, links, control characters or private identifiers`,

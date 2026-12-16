@@ -90,9 +90,39 @@ describe("parseStrictYaml", () => {
     if (!tagged.ok) expect(tagged.failure.code).toBe("invalid-yaml");
 
     const safeProse = parseStrictYaml(
-      '# *comment *stars *many *words\nsummary: "Glob patterns like *foo and *bar are fine"\n',
+      '# *comment *stars *many *words\nsummary: "Glob patterns like *foo and *bar are fine"\ncreated: "2026-12-16"\ntaggedText: "!!int 123"\n',
       "prose.yaml",
     );
     expect(safeProse.ok).toBe(true);
+  });
+
+  test("rejects parser-level merge keys, non-alphanumeric anchors, verbatim/non-specific/typed tags even after apostrophes", () => {
+    const apostropheMerge = parseStrictYaml(
+      "discovery: {title: It's, version: 1, <<: {title: Fake}}\n",
+      "merge-apos.yaml",
+    );
+    expect(apostropheMerge.ok).toBe(false);
+    if (!apostropheMerge.ok) {
+      expect(apostropheMerge.failure.code).toBe("duplicate-key");
+    }
+
+    const apostropheAnchor = parseStrictYaml(
+      "a: {n: It's, x: &x {timeout: 10m}}\nbudget: {n: It's, <<: *x, timeout: 5m}\n",
+      "anchor-apos.yaml",
+    );
+    expect(apostropheAnchor.ok).toBe(false);
+
+    for (const hostile of [
+      "a: &. 5m\nb: *.\n",
+      "val: !<tag:yaml.org,2002:str> hello\n",
+      "val: ! 123\n",
+      "val: !!int 123\n",
+      "val: !!bool true\n",
+      "%TAG !e! tag:yaml.org,2002:\n---\nval: 1\n",
+    ]) {
+      const parsed = parseStrictYaml(hostile, "hostile.yaml");
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) expect(parsed.failure.code).toBe("invalid-yaml");
+    }
   });
 });

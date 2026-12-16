@@ -1,12 +1,14 @@
 /**
  * Strict, bounded YAML parsing for procedures, catalogs, studies and discovery
  * blocks. Rejects duplicate keys, YAML merge keys (`<<:`), anchors/aliases
- * (`&a`/`*a`), explicit YAML tags (`!!...`), excess size/depth/nodes, and
- * non-JSON scalar types before any schema code runs.
+ * (`&a`/`*a`), explicit YAML tags (`!!...`, `!<...>`, `!`), `%TAG` directives,
+ * excess size/depth/nodes, and non-JSON scalar types at parser level before
+ * any schema code runs.
  */
+import { CORE_SCHEMA, load } from "../../../lib/vendor/js-yaml.mjs";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
+import { JigError } from "../../../plugin/shared/errors.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
-import { load } from "../../../plugin/shared/yaml.ts";
 import { type ResolveOutcome, resolveFailed } from "./types.ts";
 
 /** Maximum YAML document size accepted by the resolver (256 KiB). */
@@ -15,11 +17,23 @@ const MAX_YAML_DEPTH = 32;
 const MAX_YAML_NODES = 10_000;
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const UNQUOTED_DATE = /^\d{4}-\d{2}-\d{2}(?:$|[Tt ])/;
 
 interface StackEntry {
   value: unknown;
   depth: number;
   path: string;
+}
+
+interface ParserState {
+  result: unknown;
+  kind: "scalar" | "sequence" | "mapping" | null;
+  tag: string | null;
+  anchor: string | null;
+  anchorMap: Record<string, unknown>;
+  tagMap: Record<string, unknown>;
+  input: string;
+  position: number;
 }
 
 function invalidAt(
@@ -33,100 +47,89 @@ function invalidAt(
   });
 }
 
-function advanceQuoted(
-  line: string,
-  index: number,
-  quote: "'" | '"',
-): { nextIndex: number; closed: boolean } {
-  const ch = line[index] ?? "";
-  if (quote === '"' && ch === "\\") {
-    return { nextIndex: index + 1, closed: false };
-  }
-  if (ch !== quote) return { nextIndex: index, closed: false };
-  if (quote === "'" && line[index + 1] === "'") {
-    return { nextIndex: index + 1, closed: false };
-  }
-  return { nextIndex: index, closed: true };
+function readParserState(raw: {
+  result: unknown;
+  kind: "scalar" | "sequence" | "mapping" | null;
+  tag: string | null;
+}): ParserState {
+  const extra = raw as Record<string, unknown>;
+  return {
+    result: raw.result,
+    kind: raw.kind,
+    tag: raw.tag,
+    anchor: typeof extra.anchor === "string" ? extra.anchor : null,
+    anchorMap: isMapping(extra.anchorMap) ? extra.anchorMap : {},
+    tagMap: isMapping(extra.tagMap) ? extra.tagMap : {},
+    input: typeof extra.input === "string" ? extra.input : "",
+    position: typeof extra.position === "number" ? extra.position : 0,
+  };
 }
 
-/**
- * Strip single- and double-quoted string bodies and trailing `#` comments from
- * one YAML line so structural tokens (`<<:`, `&anchor`, `*alias`, `!!tag`) can
- * be checked without false positives inside prose strings or comments.
- */
-function stripQuotedAndComment(line: string): string {
-  let out = "";
-  let quote: "'" | '"' | null = null;
-  for (let i = 0; i < line.length; i++) {
-    if (quote !== null) {
-      const step = advanceQuoted(line, i, quote);
-      i = step.nextIndex;
-      if (step.closed) quote = null;
+/** Return true when the non-whitespace, non-comment prefix of `slice` starts with an explicit `!` tag. */
+function sliceStartsWithTag(slice: string): boolean {
+  let i = 0;
+  while (i < slice.length) {
+    const ch = slice[i] ?? "";
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i += 1;
       continue;
     }
-    const ch = line[i] ?? "";
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      out += " ";
+    if (ch === "#") {
+      const nl = slice.indexOf("\n", i);
+      if (nl === -1) return false;
+      i = nl + 1;
       continue;
     }
-    if (ch === "#" && (i === 0 || /\s/.test(line[i - 1] ?? ""))) break;
-    out += ch;
+    return ch === "!";
   }
-  return out;
+  return false;
 }
 
-const BLOCK_SCALAR_HEADER = /:\s*[|>][+-]?\d*\s*$/;
-const MERGE_KEY = /(?:^|[{,\s])<<\s*:/;
-const ANCHOR_OR_ALIAS = /(?:^|[\s,[\]{:])[&*][A-Za-z0-9_-]+/;
-const EXPLICIT_TAG = /(?:^|[\s,[\]{:])![A-Za-z0-9_!/-]+/;
+function isExplicitTag(state: ParserState, openPosition: number): boolean {
+  if (state.tag === null || state.tag === "?") return false;
+  if (state.tag === "!") return true;
+  if (state.kind !== "scalar") return true;
+  if (state.tag === "tag:yaml.org,2002:str") return true;
+  return sliceStartsWithTag(state.input.slice(openPosition, state.position));
+}
 
-function checkForbiddenLineTokens(
-  code: string,
+function checkClosedNode(
+  state: ParserState,
+  openPosition: number,
   location: string,
 ): ResolveOutcome<true> {
-  if (MERGE_KEY.test(code)) {
-    return resolveFailed(
-      "duplicate-key",
-      `${location} uses YAML merge key (<<:), which is forbidden`,
-      { location },
-    );
-  }
-  if (ANCHOR_OR_ALIAS.test(code)) {
+  if (state.anchor !== null || Object.keys(state.anchorMap).length > 0) {
     return resolveFailed(
       "invalid-yaml",
       `${location} uses YAML anchors or aliases, which are forbidden`,
       { location },
     );
   }
-  if (EXPLICIT_TAG.test(code)) {
+  if (Object.keys(state.tagMap).length > 0) {
+    return resolveFailed(
+      "invalid-yaml",
+      `${location} uses a YAML %TAG directive, which is forbidden`,
+      { location },
+    );
+  }
+  if (isExplicitTag(state, openPosition)) {
     return resolveFailed(
       "invalid-yaml",
       `${location} uses an explicit YAML tag, which is forbidden`,
       { location },
     );
   }
-  return ok(true);
-}
-
-/** Reject forbidden YAML syntax (merge keys, anchors/aliases, explicit tags) outside block/quoted scalars. */
-function checkForbiddenYamlSyntax(
-  text: string,
-  location: string,
-): ResolveOutcome<true> {
-  let blockIndent: number | null = null;
-  for (const rawLine of text.split(/\r?\n/)) {
-    const indent = rawLine.match(/^ */)?.[0].length ?? 0;
-    if (blockIndent !== null) {
-      if (rawLine.trim() === "" || indent > blockIndent) continue;
-      blockIndent = null;
-    }
-    const code = stripQuotedAndComment(rawLine);
-    const checked = checkForbiddenLineTokens(code, location);
-    if (!checked.ok) return checked;
-    if (BLOCK_SCALAR_HEADER.test(code)) {
-      blockIndent = indent;
-    }
+  if (
+    state.kind === "scalar" &&
+    state.tag === "?" &&
+    typeof state.result === "string" &&
+    UNQUOTED_DATE.test(state.result)
+  ) {
+    return resolveFailed(
+      "invalid-yaml",
+      `${location} contains an unquoted date scalar (quote dates as strings)`,
+      { location },
+    );
   }
   return ok(true);
 }
@@ -165,6 +168,13 @@ function pushMapping(
   for (let i = keys.length - 1; i >= 0; i--) {
     const key = keys[i] ?? "";
     const nextPath = path ? `${path}.${key}` : key;
+    if (key === "<<") {
+      return resolveFailed(
+        "duplicate-key",
+        `${location} uses YAML merge key (<<:), which is forbidden`,
+        { field: nextPath, location },
+      );
+    }
     if (FORBIDDEN_KEYS.has(key)) {
       return resolveFailed(
         "unknown-key",
@@ -251,7 +261,7 @@ function isDuplicateMappingError(error: unknown): boolean {
   return typeof reason === "string" && reason === "duplicated mapping key";
 }
 
-/** Parse YAML strictly, enforcing size, depth, node, alias, merge-key and duplicate-key rules. */
+/** Parse YAML strictly, enforcing size, depth, node, alias, tag, merge-key and duplicate-key rules. */
 export function parseStrictYaml(
   text: string,
   location: string,
@@ -264,13 +274,46 @@ export function parseStrictYaml(
       { location },
     );
   }
-  const syntax = checkForbiddenYamlSyntax(text, location);
-  if (!syntax.ok) return syntax;
+
+  let rejected: ResolveOutcome<never> | null = null;
+  const openPositions: number[] = [];
+  let openedNodes = 0;
 
   let parsed: unknown;
   try {
-    parsed = load(text);
+    parsed = load(text, {
+      schema: CORE_SCHEMA,
+      listener(event, rawState) {
+        const state = readParserState(rawState);
+        if (event === "open") {
+          openedNodes += 1;
+          if (openedNodes > MAX_YAML_NODES) {
+            rejected = invalidAt(
+              location,
+              "",
+              `exceeds the maximum node limit of ${MAX_YAML_NODES}`,
+            );
+            throw new JigError(
+              "strict-yaml-rejected",
+              "strict YAML node limit exceeded",
+            );
+          }
+          openPositions.push(state.position);
+          return;
+        }
+        const openPosition = openPositions.pop() ?? 0;
+        const checked = checkClosedNode(state, openPosition, location);
+        if (!checked.ok) {
+          rejected = checked;
+          throw new JigError(
+            "strict-yaml-rejected",
+            "strict YAML policy violation",
+          );
+        }
+      },
+    });
   } catch (error) {
+    if (rejected !== null) return rejected;
     const message = error instanceof Error ? error.message : String(error);
     if (isDuplicateMappingError(error)) {
       return resolveFailed(

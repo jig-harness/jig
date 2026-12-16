@@ -5,16 +5,17 @@
  */
 import { createHash } from "node:crypto";
 import {
+  type BigIntStats,
   closeSync,
   constants,
   fstatSync,
   lstatSync,
   openSync,
-  readFileSync,
+  readSync,
   realpathSync,
-  type Stats,
 } from "node:fs";
 import { posix, relative, resolve, sep } from "node:path";
+import { errnoCode } from "../../../plugin/shared/errors.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
 import { sha256 } from "../canonical.ts";
 import { type ResolveOutcome, resolveFailed } from "./types.ts";
@@ -44,6 +45,7 @@ function hasUnsafePathChars(raw: string): boolean {
     raw.startsWith("~") ||
     WINDOWS_DRIVE.test(raw) ||
     raw.includes("\0") ||
+    raw.includes("`") ||
     CONTROL_OR_BACKSLASH.test(raw)
   );
 }
@@ -209,9 +211,9 @@ export function safeLstat(
   target: string,
   field: string | undefined,
   location: string,
-): ResolveOutcome<Stats | undefined> {
+): ResolveOutcome<BigIntStats | undefined> {
   try {
-    return ok(lstatSync(target, { throwIfNoEntry: false }));
+    return ok(lstatSync(target, { throwIfNoEntry: false, bigint: true }));
   } catch (error) {
     return resolveFailed("unreadable", `${location}: could not inspect path`, {
       field,
@@ -226,10 +228,10 @@ function walkConfinedSegments(
   relPath: string,
   field: string,
   location: string,
-): ResolveOutcome<{ path: string; stat: Stats }> {
+): ResolveOutcome<{ path: string; stat: BigIntStats }> {
   const segments = relPath.split("/");
   let current = realRoot;
-  let lastStat: Stats | undefined;
+  let lastStat: BigIntStats | undefined;
   for (let i = 0; i < segments.length; i++) {
     current = resolve(current, segments[i] ?? "");
     const rel = relative(realRoot, current);
@@ -274,9 +276,45 @@ function walkConfinedSegments(
     : ok({ path: current, stat: lastStat });
 }
 
+const READ_CHUNK_BYTES = 64 * 1024;
+
+function readBoundedFd(
+  fd: number,
+  maxBytes: number,
+  field: string | undefined,
+  location: string,
+): ResolveOutcome<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const scratch = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, maxBytes + 1));
+  while (true) {
+    const remaining = maxBytes + 1 - total;
+    const toRead = Math.min(scratch.byteLength, remaining);
+    const n = readSync(fd, scratch, 0, toRead, null);
+    if (n === 0) break;
+    total += n;
+    if (total > maxBytes) {
+      return resolveFailed(
+        "unreadable",
+        `${location} exceeded the ${maxBytes}-byte limit while reading`,
+        { field, location },
+      );
+    }
+    chunks.push(new Uint8Array(scratch.subarray(0, n)));
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return ok(out);
+}
+
 /**
- * Open a regular file with `O_NONBLOCK | O_NOFOLLOW`, verify its type, size
- * bound and optional expected `(dev, ino)` identity, and return bounded bytes.
+ * Open a regular file with `O_NONBLOCK | O_NOFOLLOW`, verify its type, link
+ * count (no hardlinks), size bound and optional expected `(dev, ino)` identity,
+ * and return bounded bytes.
  */
 export function readRegularFileNoFollow(
   filePath: string,
@@ -296,7 +334,7 @@ export function readRegularFileNoFollow(
       constants.O_RDONLY | constants.O_NONBLOCK | noFollow,
     );
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errnoCode(error);
     if (code === "ELOOP") {
       return resolveFailed(
         "symlink-refused",
@@ -316,7 +354,7 @@ export function readRegularFileNoFollow(
   }
 
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync(fd, { bigint: true });
     if (!stat.isFile()) {
       return resolveFailed(
         "invalid-type",
@@ -327,7 +365,13 @@ export function readRegularFileNoFollow(
         },
       );
     }
-    if (stat.size > maxBytes) {
+    if (stat.nlink > 1n) {
+      return resolveFailed("symlink-refused", `${location} is a hard link`, {
+        field,
+        location,
+      });
+    }
+    if (stat.size > BigInt(maxBytes)) {
       return resolveFailed(
         "unreadable",
         `${location} exceeds the ${maxBytes}-byte limit`,
@@ -335,19 +379,10 @@ export function readRegularFileNoFollow(
       );
     }
     if (verifyAfterOpen !== undefined) {
-      const held = fstatSync(fd, { bigint: true });
-      const checked = verifyAfterOpen({ dev: held.dev, ino: held.ino });
+      const checked = verifyAfterOpen({ dev: stat.dev, ino: stat.ino });
       if (!checked.ok) return checked;
     }
-    const bytes = new Uint8Array(readFileSync(fd));
-    if (bytes.byteLength > maxBytes) {
-      return resolveFailed(
-        "unreadable",
-        `${location} exceeded the ${maxBytes}-byte limit while reading`,
-        { field, location },
-      );
-    }
-    return ok(bytes);
+    return readBoundedFd(fd, maxBytes, field, location);
   } catch (error) {
     return resolveFailed("unreadable", `${location} could not be read`, {
       field,
@@ -404,8 +439,8 @@ export function readConfinedLocalFile(
       );
       if (!after.ok) return after;
       const same =
-        BigInt(after.value.stat.dev) === opened.dev &&
-        BigInt(after.value.stat.ino) === opened.ino;
+        after.value.stat.dev === opened.dev &&
+        after.value.stat.ino === opened.ino;
       return same
         ? ok(true)
         : resolveFailed(

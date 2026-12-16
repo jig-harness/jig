@@ -16,8 +16,9 @@ import {
   openCatalogBundle,
 } from "./bundle.ts";
 import { checkSourceAuthorization } from "./capabilities.ts";
-import { verifyDiscoveryAssets } from "./discovery.ts";
+import { hasUnsafeTextPattern, verifyDiscoveryAssets } from "./discovery.ts";
 import { resolveCatalogProcedure, resolveStudyProcedures } from "./resolve.ts";
+import { checkAllowedKeys } from "./schema-params.ts";
 import type {
   EvaluationEvidenceRecord,
   ExchangePreview,
@@ -65,6 +66,24 @@ function isNonNegativeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+const ALLOWED_COST_KEYS = new Set(["amount", "unit"]);
+const ALLOWED_EVIDENCE_KEYS = new Set([
+  "version",
+  "revision",
+  "settingsDigest",
+  "executableInputsDigest",
+  "profileDigest",
+  "evaluatedAt",
+  "provenance",
+  "method",
+  "model",
+  "caseCount",
+  "exclusions",
+  "falseAlarms",
+  "inconclusive",
+  "measuredCost",
+]);
+
 function validateMeasuredCost(
   raw: unknown,
   field: string,
@@ -74,11 +93,11 @@ function validateMeasuredCost(
     return resolveFailed(
       "invalid-type",
       `${field} must be null or {amount, unit}`,
-      {
-        field,
-      },
+      { field },
     );
   }
+  const keys = checkAllowedKeys(raw, ALLOWED_COST_KEYS, field, "evidence");
+  if (!keys.ok) return keys;
   const amount = raw.amount;
   const unit = raw.unit;
   if (
@@ -86,12 +105,20 @@ function validateMeasuredCost(
     !Number.isFinite(amount) ||
     amount < 0 ||
     typeof unit !== "string" ||
-    unit.trim().length === 0
+    unit.trim().length === 0 ||
+    unit.length > 64
   ) {
     return resolveFailed(
       "invalid-type",
-      `${field} must have a finite non-negative amount and non-empty unit`,
+      `${field} must have a finite non-negative amount and short non-empty unit`,
       { field },
+    );
+  }
+  if (hasUnsafeTextPattern(unit, { singleLine: true })) {
+    return resolveFailed(
+      "unsafe-text",
+      `${field}.unit must be single-line plain text`,
+      { field: `${field}.unit` },
     );
   }
   return ok({ amount, unit: unit.trim() });
@@ -153,11 +180,25 @@ function checkEvidenceMeta(
     !Number.isFinite(parseMs(raw.evaluatedAt)) ||
     typeof raw.method !== "string" ||
     raw.method.trim().length === 0 ||
-    (raw.model !== null && typeof raw.model !== "string")
+    raw.method.length > 120 ||
+    (raw.model !== null &&
+      (typeof raw.model !== "string" || raw.model.length > 120))
   ) {
     return resolveFailed(
       "invalid-type",
       `${field} must carry a valid evaluatedAt instant, method and string-or-null model`,
+      { field },
+    );
+  }
+  if (
+    hasUnsafeTextPattern(raw.evaluatedAt, { singleLine: true }) ||
+    hasUnsafeTextPattern(raw.method, { singleLine: true }) ||
+    (raw.model !== null &&
+      hasUnsafeTextPattern(raw.model, { singleLine: true }))
+  ) {
+    return resolveFailed(
+      "unsafe-text",
+      `${field} metadata must be single-line plain text`,
       { field },
     );
   }
@@ -208,6 +249,8 @@ function validateEvidenceRecord(
       field,
     });
   }
+  const keys = checkAllowedKeys(raw, ALLOWED_EVIDENCE_KEYS, field, "evidence");
+  if (!keys.ok) return keys;
   if (raw.version !== 1) {
     return resolveFailed("invalid-type", `${field}.version must be 1`, {
       field: `${field}.version`,
@@ -367,6 +410,7 @@ function descriptiveSection(
 function resolveProfileDigestForEvidence(
   hostBinding: string | null,
   callerExpected: string | null,
+  hostGrantsEvaluated: boolean,
 ): string | null {
   if (hostBinding !== null) {
     // Never let a caller override the real host grant's binding; if caller passed a different one, treat as mismatch (null).
@@ -374,18 +418,21 @@ function resolveProfileDigestForEvidence(
       ? hostBinding
       : null;
   }
-  return callerExpected;
+  // When host grants were evaluated and denied, never fall back to a caller-supplied profile digest.
+  return hostGrantsEvaluated ? null : callerExpected;
 }
 
 function previewFromResolved(
   resolved: ResolvedProcedure,
   evidenceCandidates: readonly EvaluationEvidenceRecord[],
   expectedProfileDigest: string | null,
+  hostGrantsEvaluated: boolean,
 ): ExchangePreview {
   const settings = resolved.requested.executableSettings;
   const effectiveProfileDigest = resolveProfileDigestForEvidence(
     resolved.capabilities.granted.hostBinding,
     expectedProfileDigest,
+    hostGrantsEvaluated,
   );
   const expectedRevision =
     resolved.provenance.revision ?? resolved.provenance.definitionDigest;
@@ -723,6 +770,7 @@ export async function previewCatalogProcedure(
             resolved.value,
             validEvidence.value,
             input.expectedProfileDigest ?? null,
+            input.policy?.grants !== undefined,
           ),
         )
       : resolved;
@@ -781,6 +829,7 @@ export async function previewStudyInstance(input: {
       target,
       validEvidence.value,
       input.expectedProfileDigest ?? null,
+      input.policy?.grants !== undefined,
     ),
   );
 }
@@ -792,11 +841,18 @@ function escapeInlineMarkdown(text: string): string {
     .replace(/([\\`*_{}[\]()#+\-.!<>|])/g, "\\$1");
 }
 
-/** Render untrusted multi-line prose strictly inside a Markdown blockquote so it cannot spoof headings or sections. */
+/** Wrap a string in a Markdown code span using a backtick fence longer than any run inside `text`. */
+function codeSpan(text: string): string {
+  const runs = text.match(/`+/g);
+  const maxRun = runs ? Math.max(...runs.map((r) => r.length)) : 0;
+  const fence = "`".repeat(maxRun + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+/** Render untrusted multi-line prose strictly inside a Markdown blockquote with inline syntax escaped. */
 function quotedUntrustedLines(text: string): string[] {
-  return text
-    .split(/\r?\n/)
-    .map((line) => `> ${line.replace(/^(\s*)(#{1,6}\s)/, "$1\\$2")}`);
+  return text.split(/\r?\n/).map((line) => `> ${escapeInlineMarkdown(line)}`);
 }
 
 /** Render an `ExchangePreview` as safe plain Markdown. */
@@ -809,23 +865,23 @@ export function renderPreviewMarkdown(preview: ExchangePreview): string {
     preview.evidence.measuredCost === "unknown"
       ? "unknown"
       : preview.evidence.measuredCost
-          .map((c) => `${c.amount} ${c.unit}`)
+          .map((c) => `${c.amount} ${escapeInlineMarkdown(c.unit)}`)
           .join(", ");
   const lines: string[] = [
     `# ${heading}`,
     "",
     `- **Kind:** ${preview.kind}`,
-    `- **Qualified name:** \`${preview.source.qualifiedName}\``,
+    `- **Qualified name:** ${codeSpan(preview.source.qualifiedName)}`,
     `- **Origin:** ${preview.source.origin}`,
     ...(preview.source.repository !== null
-      ? [`- **Repository:** \`${preview.source.repository}\``]
+      ? [`- **Repository:** ${codeSpan(preview.source.repository)}`]
       : []),
     ...(preview.source.revision !== null
-      ? [`- **Revision:** \`${preview.source.revision}\``]
+      ? [`- **Revision:** ${codeSpan(preview.source.revision)}`]
       : []),
-    `- **Settings digest:** \`${preview.source.settingsDigest}\``,
-    `- **Executable inputs digest:** \`${preview.source.executableInputsDigest}\``,
-    `- **Source digest:** \`${preview.source.sourceDigest}\``,
+    `- **Settings digest:** ${codeSpan(preview.source.settingsDigest)}`,
+    `- **Executable inputs digest:** ${codeSpan(preview.source.executableInputsDigest)}`,
+    `- **Source digest:** ${codeSpan(preview.source.sourceDigest)}`,
     "",
     "## Descriptive metadata (author-supplied, not authoritative)",
     "",
@@ -843,12 +899,12 @@ export function renderPreviewMarkdown(preview: ExchangePreview): string {
     lines.push(`- **Topics:** ${preview.descriptive.topics.join(", ")}`);
     if (preview.descriptive.docs !== null) {
       lines.push(
-        `- **Docs:** \`${preview.descriptive.docs.path}\` (\`${preview.descriptive.docs.sha256.slice(0, 12)}\`)`,
+        `- **Docs:** ${codeSpan(preview.descriptive.docs.path)} (${codeSpan(preview.descriptive.docs.sha256.slice(0, 12))})`,
       );
     }
     if (preview.descriptive.example !== null) {
       lines.push(
-        `- **Example:** \`${preview.descriptive.example.path}\` (\`${preview.descriptive.example.sha256.slice(0, 12)}\`)`,
+        `- **Example:** ${codeSpan(preview.descriptive.example.path)} (${codeSpan(preview.descriptive.example.sha256.slice(0, 12))})`,
       );
     }
   }
@@ -861,10 +917,10 @@ export function renderPreviewMarkdown(preview: ExchangePreview): string {
     `- **Requested access:** ${preview.requirements.access.join(", ")}`,
     `- **Outputs:** ${preview.requirements.outputs.join(", ")}`,
     `- **Context readers:** ${preview.requirements.context.join(", ")}`,
-    `- **Check:** \`${preview.requirements.checkProgram}\` (${preview.requirements.checkRuntime})`,
+    `- **Check:** ${codeSpan(preview.requirements.checkProgram)} (${preview.requirements.checkRuntime})`,
     `- **Agent profile:** ${preview.requirements.agentProfile ?? "none"}`,
     `- **Timeout:** ${preview.requirements.budget.timeoutMs} ms`,
-    `- **Outcome metric:** \`${preview.requirements.outcomeMetric}\``,
+    `- **Outcome metric:** ${codeSpan(preview.requirements.outcomeMetric)}`,
     "",
     "## Local grant decision",
     "",
