@@ -15,7 +15,9 @@ import { CARD_ICONS, HERE_ICONS } from "./icons.ts";
 import type { NeedView } from "./needs-view.ts";
 import { OptionText } from "./option-text.tsx";
 import type { DecisionRow, RowAnswer, RowOption } from "./picking.ts";
-import { SendButton, SendSaid, type Sending, useSend } from "./send.tsx";
+import { DecisionBindings, GuardBindings } from "./relay-inbox.tsx";
+import type { LocalSendStatus } from "./relay-inbox-model.ts";
+import { SendButton, SendSaid, type Sending } from "./send.tsx";
 import type { Field, Picking } from "./use-picking.ts";
 
 function OptionPick({
@@ -153,6 +155,7 @@ interface RowProps {
   row: DecisionRow;
   index: number;
   picking: Picking;
+  sending?: Sending | null | undefined;
 }
 
 /** The row's place on the card, its act where it differs from the card's, and its class. */
@@ -298,7 +301,31 @@ function RowWords({ row, index, picking }: Omit<RowProps, "need">) {
   );
 }
 
-function DecisionRowView({ need, row, index, picking }: RowProps) {
+function sendStatusOf(
+  sending: Sending | null | undefined,
+): LocalSendStatus | null {
+  if (sending == null) return null;
+  if (sending.phase.kind === "sending") {
+    return { kind: "sending", login: sending.login || null };
+  }
+  if (sending.uncertain) {
+    return {
+      kind: "indeterminate",
+      detail: sending.uncertainReason,
+      login: sending.login || null,
+    };
+  }
+  if (sending.phase.kind === "failed") {
+    return {
+      kind: "failed",
+      detail: sending.phase.reason,
+      login: sending.login || null,
+    };
+  }
+  return null;
+}
+
+function DecisionRowView({ need, row, index, picking, sending }: RowProps) {
   const answer = picking.answers[index];
   if (answer === undefined) return null;
   const current = picking.current === index && need.rows.length > 1;
@@ -322,6 +349,12 @@ function DecisionRowView({ need, row, index, picking }: RowProps) {
       )}
       <RowOptions row={row} index={index} picking={picking} />
       <AnswerState answer={answer} />
+      <DecisionBindings
+        row={row}
+        need={need}
+        sendStatus={sendStatusOf(sending)}
+        activeLogin={sending?.available ? sending.login : null}
+      />
       <div className="decExpanded decFields">
         <RowWords row={row} index={index} picking={picking} />
       </div>
@@ -333,9 +366,11 @@ function DecisionRowView({ need, row, index, picking }: RowProps) {
 export function DecisionRows({
   need,
   picking,
+  sending,
 }: {
   need: NeedView;
   picking: Picking;
+  sending?: Sending | null | undefined;
 }) {
   return (
     <div className="decs">
@@ -346,6 +381,7 @@ export function DecisionRows({
           row={row}
           index={i}
           picking={picking}
+          sending={sending}
         />
       ))}
       {picking.saved ? null : (
@@ -387,6 +423,10 @@ function GuardPanel({
       {send === null ? null : (
         <pre className="sm sendPreview">{commit.text}</pre>
       )}
+      <GuardBindings
+        need={need}
+        activeLogin={send?.login ?? (sending?.available ? sending.login : null)}
+      />
       <ul className="sm">
         {commit.guarded.map((g) => {
           const row = need.rows[g.place - 1];
@@ -432,14 +472,15 @@ function GuardPanel({
 export function CommitControls({
   need,
   picking,
+  sending,
 }: {
   need: NeedView;
   picking: Picking;
+  sending: Sending | null;
 }) {
   const { commit } = picking;
   const what = COPY_WORDS[commit.label];
   const anyPick = picking.answers.some((a) => a.pick !== null);
-  const sending = useSend(need, picking);
   const commentUrl = answerCommentUrl(need.url);
   return (
     <>

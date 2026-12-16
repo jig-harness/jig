@@ -13,7 +13,7 @@ import { LinkedDetail, WorkLead } from "./work.tsx";
  * settings (`send.tsx`). The cards an answer hid fold into one line above
  * the list (`AnsweredHolds`).
  */
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { AnsweredHolds } from "./answered-holds.tsx";
 import { DecisionCounts, filterAnswerStates } from "./decision-counts.tsx";
 import { needCard, readyNeedCard, slotCard } from "./cards.ts";
@@ -39,8 +39,11 @@ import {
 } from "./needs-view.ts";
 import { OptionText } from "./option-text.tsx";
 import { GroupNeedItem } from "./question-group-card.tsx";
+import { InboxWorkLinks } from "./relay-inbox.tsx";
+import { matchInboxSelection, relatedWorkId } from "./relay-inbox-model.ts";
+import type { RelayWorkItem } from "./relay-model.ts";
 import { SettledRecently } from "./settled.tsx";
-import { NoSend } from "./send.tsx";
+import { NoSend, useSend } from "./send.tsx";
 import { SendSettings, SendSettingsToggle } from "./send-settings.tsx";
 import { storedListUntrusted, useKeptTokens } from "./forge-token.ts";
 import { disarmOnLeave, usePicking } from "./use-picking.ts";
@@ -286,24 +289,48 @@ function needFacetAttrs(
   };
 }
 
-function NeedItem({
-  need,
-  rest,
-  facets,
-}: {
-  need: NeedView;
-  rest: boolean;
-  facets: Record<string, string>;
-}) {
-  const card = useRef<HTMLElement | null>(null);
-  const picking = usePicking(need, card);
+function needCardAttrs(
+  need: NeedView,
+  picking: ReturnType<typeof usePicking>,
+  selected: boolean,
+): Record<string, string> {
   const picks = need.rows.length > 0;
   const attrs = cardAttrs({ ...needCard(need, picking.commit), picks });
   const commentUrl = picks ? answerCommentUrl(need.url) : null;
   if (commentUrl !== null) attrs["data-pr"] = commentUrl;
+  if (selected) attrs["data-inbox-selected"] = "true";
+  return attrs;
+}
+
+function needCardClass(rest: boolean, selected: boolean): string {
+  return `need${rest ? " groupRest" : ""}${selected ? " relaySelected" : ""}`;
+}
+
+function NeedItem({
+  need,
+  rest,
+  facets,
+  workItems,
+  selected,
+}: {
+  need: NeedView;
+  rest: boolean;
+  facets: Record<string, string>;
+  workItems: readonly RelayWorkItem[];
+  selected: boolean;
+}) {
+  const card = useRef<HTMLElement | null>(null);
+  const picking = usePicking(need, card);
+  const sending = useSend(need, picking);
+  const picks = need.rows.length > 0;
+  const workId = relatedWorkId(need, workItems);
+  useEffect(() => {
+    if (selected) card.current?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+  const attrs = needCardAttrs(need, picking, selected);
   return (
     <GutterCard
-      className={rest ? "need groupRest" : "need"}
+      className={needCardClass(rest, selected)}
       cardRef={card}
       attrs={{ ...attrs, ...facets }}
       label={`${need.foldLabel} for ${need.target}`}
@@ -335,7 +362,7 @@ function NeedItem({
           {picks ? (
             <>
               <Concluded need={need} />
-              <DecisionRows need={need} picking={picking} />
+              <DecisionRows need={need} picking={picking} sending={sending} />
               <AnswerNotes need={need} />
               <WaitsOn need={need} />
             </>
@@ -348,12 +375,13 @@ function NeedItem({
             </BareWord>
             <span className="mut">{need.classNote}</span>
           </div>
+          <InboxWorkLinks workId={workId} repo={need.repo} />
           <div className="goto">
             {need.noLink === null ? null : (
               <span className="noLink">{need.noLink}</span>
             )}
             {picks ? (
-              <CommitControls need={need} picking={picking} />
+              <CommitControls need={need} picking={picking} sending={sending} />
             ) : need.keyText !== null ? (
               <CopyButton
                 text={need.keyText}
@@ -375,12 +403,23 @@ function ReadyNeedItem({
   card,
   rest,
   facets,
+  workItems,
 }: {
   card: ReadyNeedView;
   rest: boolean;
   facets: Record<string, string>;
+  workItems: readonly RelayWorkItem[];
 }) {
   const info = readyNeedCard(card);
+  const workId = relatedWorkId(
+    {
+      repo: card.repo,
+      target: card.target,
+      ...(card.host === undefined ? {} : { host: card.host }),
+      rows: [],
+    },
+    workItems,
+  );
   return (
     <GutterCard
       className={rest ? "need mCard groupRest" : "need mCard"}
@@ -408,6 +447,7 @@ function ReadyNeedItem({
             failingOmitted={card.failingOmitted}
             unblocks={card.unblocks}
           />
+          <InboxWorkLinks workId={workId} repo={card.repo} />
           <div className="goto">
             <span className="m sm mCommand">{card.command}</span>
             <CopyButton
@@ -524,22 +564,31 @@ function NeedGroup({
   clock,
   defaultOpen,
   resetKey,
+  workItems,
+  selectedRowKey,
 }: {
   group: NeedGroupView;
   clock: Clock;
   defaultOpen: boolean;
   resetKey: string;
+  workItems: readonly RelayWorkItem[];
+  selectedRowKey: string | null;
 }) {
   const [all, setAll] = useState(false);
   const { head, cards } = group;
   const oldest = cards[0];
+  const containsSelected =
+    selectedRowKey !== null &&
+    cards.some(
+      (row) => row.type === "need" && row.need.rowKey === selectedRowKey,
+    );
   return (
     <div data-facet-group="">
       <GutterFold
-        className={all ? "needGroup all" : "needGroup"}
+        className={all || containsSelected ? "needGroup all" : "needGroup"}
         label={`${head} group`}
-        defaultOpen={defaultOpen}
-        resetKey={resetKey}
+        defaultOpen={defaultOpen || containsSelected}
+        resetKey={`${resetKey}:${containsSelected ? selectedRowKey : ""}`}
         keepMounted
         head={
           <h3 className="needGroupTitle">
@@ -579,6 +628,8 @@ function NeedGroup({
               need={row.need}
               rest={rest}
               facets={facets}
+              workItems={workItems}
+              selected={selectedRowKey === row.need.rowKey}
             />
           ) : row.type === "need" ? (
             <NeedItem
@@ -586,6 +637,8 @@ function NeedGroup({
               need={row.need}
               rest={rest}
               facets={facets}
+              workItems={workItems}
+              selected={selectedRowKey === row.need.rowKey}
             />
           ) : row.type === "ready" ? (
             <ReadyNeedItem
@@ -593,6 +646,7 @@ function NeedGroup({
               card={row.ready}
               rest={rest}
               facets={facets}
+              workItems={workItems}
             />
           ) : (
             <StuckItem
@@ -667,6 +721,8 @@ export function NeedsPanel({
   clock,
   filterActive = false,
   filterKey = "",
+  workItems = [],
+  selected = null,
 }: {
   /** Null before any tick has run: the panel then holds only the token settings. */
   line: LineSnapshot | null;
@@ -674,11 +730,19 @@ export function NeedsPanel({
   filterActive?: boolean;
   /** Changes whenever the card filter does, reopening matching groups. */
   filterKey?: string;
+  /** Relay Work items so Inbox cards link directly to `#work/<id>`. */
+  workItems?: readonly RelayWorkItem[];
+  /** Deep-linked selection (`#inbox/<questionId>` or target). */
+  selected?: string | null;
 }) {
   const allRows = line === null ? [] : needRows(line, clock);
   const [everyone, setEveryone] = useState("any");
   const rows = filterAnswerStates(allRows, everyone);
   const groups = groupRows(rows);
+  const selectedRowKey = matchInboxSelection(
+    rows.flatMap((row) => (row.type === "need" ? [row.need] : [])),
+    selected,
+  );
   const decisionWaits = groups.some(
     ({ head }) => head === "Decide" || head === "Authorize",
   );
@@ -724,6 +788,8 @@ export function NeedsPanel({
             group={group}
             clock={clock}
             resetKey={filterKey}
+            workItems={workItems}
+            selectedRowKey={selectedRowKey}
             defaultOpen={
               filterActive || group.head !== "Investigate" || !decisionWaits
             }

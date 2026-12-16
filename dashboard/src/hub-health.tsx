@@ -94,7 +94,15 @@ export function hubBanners(
   return out;
 }
 
-function HubDetails({ health, clock }: { health: HubHealth; clock: Clock }) {
+function HubDetails({
+  health,
+  clock,
+  fleetResourcesVisible,
+}: {
+  health: HubHealth;
+  clock: Clock;
+  fleetResourcesVisible: boolean;
+}) {
   return (
     <div className="hubDetails">
       {health.jobs.length === 0 ? null : (
@@ -135,10 +143,12 @@ function HubDetails({ health, clock }: { health: HubHealth; clock: Clock }) {
           </dl>
         </div>
       )}
-      <div className="hubGroup sm mut">
-        Change feed: {health.changes.wakeups} wake-ups ·{" "}
-        {health.changes.cursorsExpired} expired cursors
-      </div>
+      {fleetResourcesVisible ? (
+        <div className="hubGroup sm mut">
+          Change feed: {health.changes.wakeups} wake-ups ·{" "}
+          {health.changes.cursorsExpired} expired cursors
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -189,6 +199,7 @@ export function HubHealthPanel({
   if (line === null) return null;
   const health = line.hubHealth;
   const hosts = line.hosts ?? [];
+  const fleetResourcesVisible = line.health?.fleetResourcesVisible !== false;
   if (health === undefined && hosts.length === 0) return null;
 
   return (
@@ -208,7 +219,11 @@ export function HubHealthPanel({
             </div>
           }
         >
-          <HubDetails health={health} clock={clock} />
+          <HubDetails
+            health={health}
+            clock={clock}
+            fleetResourcesVisible={fleetResourcesVisible}
+          />
         </GutterFold>
       )}
       {hosts.length === 0 ? null : (

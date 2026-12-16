@@ -19,6 +19,10 @@ export interface SentHere {
   at: number;
   /** The login of the token it was sent with; absent from a send kept before the page named it. */
   login?: string;
+  /** Durable Inbox question IDs bound to this browser submission, when known. */
+  questionIds?: string[];
+  /** Durable Inbox option versions bound to this browser submission, when known. */
+  optionVersions?: string[];
 }
 
 const held = new Map<string, SentHere>();
@@ -30,9 +34,19 @@ function changed(): void {
   for (const listener of listeners) listener();
 }
 
+function stringList(value: unknown): string[] | undefined {
+  return Array.isArray(value) &&
+    value.every((entry) => typeof entry === "string" && entry !== "")
+    ? (value as string[])
+    : undefined;
+}
+
 /** What is kept under `key`, when it is a send this page kept. */
 function storedSent(key: string): SentHere | null {
-  const { text, urls, at, login } = readKeptRecord(key) ?? {};
+  const { text, urls, at, login, questionIds, optionVersions } =
+    readKeptRecord(key) ?? {};
+  const qIds = stringList(questionIds);
+  const optVers = stringList(optionVersions);
   return typeof text === "string" &&
     Array.isArray(urls) &&
     urls.length > 0 &&
@@ -45,6 +59,8 @@ function storedSent(key: string): SentHere | null {
         urls: urls as string[],
         at,
         ...(typeof login === "string" && login !== "" ? { login } : {}),
+        ...(qIds === undefined ? {} : { questionIds: qIds }),
+        ...(optVers === undefined ? {} : { optionVersions: optVers }),
       }
     : null;
 }
@@ -61,6 +77,25 @@ function idOf(repo: string, target: string): string {
 function read(id: string, nowMs: number): SentHere | null {
   const sent = held.has(id) ? (held.get(id) ?? null) : storedSent(id);
   return fresh(sent, nowMs) ? sent : null;
+}
+
+/** Extracts durable `questionIds` and `optionVersions` for posted decision keys. */
+export function postedInboxBindings(
+  rows: ReadonlyArray<{
+    key: string;
+    inbox?: { questionId: string; optionVersion: string } | undefined;
+  }>,
+  postedKeys: ReadonlySet<string>,
+): { questionIds: string[]; optionVersions: string[] } {
+  const matched = rows.filter((row) => postedKeys.has(row.key));
+  return {
+    questionIds: matched.flatMap((row) =>
+      row.inbox?.questionId ? [row.inbox.questionId] : [],
+    ),
+    optionVersions: matched.flatMap((row) =>
+      row.inbox?.optionVersion ? [row.inbox.optionVersion] : [],
+    ),
+  };
 }
 
 /** Keeps what was sent for a card; held for the page when storage refuses it. */

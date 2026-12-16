@@ -31,7 +31,7 @@ import { postComment, sendRefusal } from "./github.ts";
 import type { NeedView } from "./needs-view.ts";
 import { type SendTarget, transportFault } from "./send-target.ts";
 import { watchAnswer } from "./send-watch.ts";
-import { keepSent, useSentHere } from "./sent.ts";
+import { keepSent, postedInboxBindings, useSentHere } from "./sent.ts";
 import {
   finishSend,
   heldBack,
@@ -185,12 +185,18 @@ export function useSend(need: NeedView, picking: Picking): Sending | null {
             .join("\n\n");
     const settle = (refused: string | null, uncertainKey: string | null) => {
       if (urls.length > 0) {
-        watchAnswer(need.repo, need.target, urls);
+        const { questionIds, optionVersions } = postedInboxBindings(
+          need.rows,
+          new Set(commit.answers.slice(0, urls.length).map((a) => a.key)),
+        );
+        watchAnswer(need.repo, need.target, urls, undefined, questionIds);
         keepSent(need.repo, need.target, {
           text: sentText(urls.length),
           urls,
           at: Date.now(),
           login: token.login,
+          ...(questionIds.length > 0 ? { questionIds } : {}),
+          ...(optionVersions.length > 0 ? { optionVersions } : {}),
         });
       }
       settleSend(

@@ -9,7 +9,7 @@
  * target's own evidence: what was already done, and the reason.
  */
 import { Send } from "lucide-react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { needCard } from "./cards.ts";
 import { CopyButton } from "./copy.tsx";
 import { DecisionRows } from "./decision-rows.tsx";
@@ -32,6 +32,9 @@ import {
   useGroupSend,
 } from "./question-group-send.ts";
 import type { GroupMember, QuestionGroupView } from "./question-group-view.ts";
+import { GuardBindings, InboxWorkLinks } from "./relay-inbox.tsx";
+import { relatedWorkId } from "./relay-inbox-model.ts";
+import type { RelayWorkItem } from "./relay-model.ts";
 import { useSentHere } from "./sent.ts";
 import { finishSend, sendKeyOf, useSendState } from "./send-record.ts";
 import { targetWords } from "./question-group-words.ts";
@@ -91,6 +94,7 @@ function GroupTargets({
   toggle,
   outcomes,
   current,
+  workItems,
 }: {
   group: QuestionGroupView;
   left: ReadonlySet<string>;
@@ -98,12 +102,22 @@ function GroupTargets({
   outcomes: ReadonlyMap<string, TargetOutcome>;
   /** The answer the card would send each listed target now, by its card key. */
   current: ReadonlyMap<string, string>;
+  workItems: readonly RelayWorkItem[];
 }) {
   return (
     <ul className="groupTargets">
       {group.members.map((m) => {
         const listed = !left.has(m.rowKey);
         const safeUrl = safeHref(m.url);
+        const workId = relatedWorkId(
+          {
+            repo: m.repo,
+            target: m.target,
+            ...(m.host === undefined ? {} : { host: m.host }),
+            rows: m.rows,
+          },
+          workItems,
+        );
         return (
           <li
             className="groupTarget"
@@ -133,6 +147,12 @@ function GroupTargets({
             <span className="sm mut">{m.repo}</span> <HostStamp host={m.host} />{" "}
             {m.title === null ? null : <span className="sm">{m.title}</span>}{" "}
             <span className="m sm mut nowrap">{m.age}</span>{" "}
+            <InboxWorkLinks
+              workId={workId}
+              repo={m.repo}
+              links={m.links}
+              compact
+            />
             <TargetState
               member={m}
               outcome={outcomes.get(m.rowKey)}
@@ -161,10 +181,12 @@ function destination(m: GroupMember): string {
 /** The check panel, once for the card: each guarded pick with every target it covers, and, for Send, where each answer goes. */
 function GroupGuard({
   need,
+  left,
   picking,
   sending,
 }: {
   need: NeedView;
+  left: ReadonlySet<string>;
   picking: Picking;
   sending: GroupSending | null;
 }) {
@@ -186,6 +208,11 @@ function GroupGuard({
             .join("\n\n")}
         </pre>
       )}
+      <GuardBindings
+        need={need}
+        left={left}
+        activeLogin={send?.login ?? sending?.login ?? null}
+      />
       <ul className="sm">
         {commit.guarded.map((g) => {
           const row = need.rows[g.place - 1];
@@ -264,10 +291,12 @@ function GroupSendButton({
 /** The card's count, Copy, Send and Undo, why a listed target holds Send back, and the check panel. */
 function GroupControls({
   need,
+  left,
   picking,
   sending,
 }: {
   need: NeedView;
+  left: ReadonlySet<string>;
   picking: Picking;
   sending: GroupSending | null;
 }) {
@@ -299,7 +328,12 @@ function GroupControls({
         </button>
       ) : null}
       {picking.confirming === null ? null : (
-        <GroupGuard need={need} picking={picking} sending={sending} />
+        <GroupGuard
+          need={need}
+          left={left}
+          picking={picking}
+          sending={sending}
+        />
       )}
       {noSend.map((t) => (
         <p className="sm mut noSend" key={t.member.rowKey}>
@@ -362,24 +396,33 @@ export function GroupNeedItem({
   need,
   rest,
   facets,
+  workItems = [],
+  selected = false,
 }: {
   need: NeedView;
   rest: boolean;
   facets: Record<string, string>;
+  workItems?: readonly RelayWorkItem[] | undefined;
+  selected?: boolean | undefined;
 }) {
   const card = useRef<HTMLElement | null>(null);
   const group = need.group as QuestionGroupView;
   const { left, toggle, outcomes } = useGroupCard(group.id);
   const picking = usePicking(need, card, left);
   const sending = useGroupSend(need, picking);
-  const attrs = {
+  useEffect(() => {
+    if (selected) card.current?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+  const attrs: Record<string, string> = {
     ...cardAttrs({ ...needCard(need, picking.commit), picks: true }),
     "data-question-group": group.id,
     "data-needs": String(group.members.length),
+    ...(selected ? { "data-inbox-selected": "true" } : {}),
   };
+  const className = `need groupCard${rest ? " groupRest" : ""}${selected ? " relaySelected" : ""}`;
   return (
     <GutterCard
-      className={rest ? "need groupCard groupRest" : "need groupCard"}
+      className={className}
       cardRef={card}
       attrs={{ ...attrs, ...facets }}
       label={`Each target's evidence for ${need.target}`}
@@ -399,6 +442,7 @@ export function GroupNeedItem({
             left={left}
             toggle={toggle}
             outcomes={outcomes}
+            workItems={workItems}
             current={
               new Map(
                 targetsOf(picking).map((t) => [t.member.rowKey, t.commit.text]),
@@ -417,7 +461,12 @@ export function GroupNeedItem({
             <span className="mut">{need.classNote}</span>
           </div>
           <div className="goto">
-            <GroupControls need={need} picking={picking} sending={sending} />
+            <GroupControls
+              need={need}
+              left={left}
+              picking={picking}
+              sending={sending}
+            />
           </div>
         </>
       }

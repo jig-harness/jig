@@ -40,7 +40,7 @@ import {
 import { postAll } from "./send.tsx";
 import { transportFault } from "./send-target.ts";
 import { watchAnswer } from "./send-watch.ts";
-import { keepSent } from "./sent.ts";
+import { keepSent, postedInboxBindings } from "./sent.ts";
 import type { Picking } from "./use-picking.ts";
 
 /** What one send did for one target. */
@@ -195,11 +195,18 @@ export async function sendToTarget(
     refused,
   );
   if (urls.length > 0) {
-    watchAnswer(s.member.repo, s.member.target, urls);
+    const { questionIds, optionVersions } = postedInboxBindings(
+      s.member.rows,
+      new Set(s.answers.slice(0, urls.length).map((a) => a.key)),
+    );
+    watchAnswer(s.member.repo, s.member.target, urls, undefined, questionIds);
     keepSent(s.member.repo, s.member.target, {
       text: postedText(s, urls.length),
       urls: [...urls],
       at: Date.now(),
+      login: token.login,
+      ...(questionIds.length > 0 ? { questionIds } : {}),
+      ...(optionVersions.length > 0 ? { optionVersions } : {}),
     });
   }
   if (refused === null) return { kind: "sent", urls: [...urls] };

@@ -90,6 +90,7 @@ import {
 import { schemeOf, type Theme, useTheme } from "./theme.ts";
 import { staleBanners, timerBanner } from "./view.ts";
 import { WindowPanel } from "./window-panel.tsx";
+import { RelayHealthPanel } from "./relay-health.tsx";
 import { RelayWorkPanel } from "./relay-work.tsx";
 
 /** How often ages move between reads. */
@@ -285,6 +286,9 @@ interface RelayViewState {
   moveFirst: (key: string) => void;
   resetOrder: () => void;
   decisions: number;
+  fleetResourcesVisible: boolean;
+  hostScope: HostScope;
+  setHostScope: (scope: HostScope) => void;
 }
 
 function useRelayViews(view: PageView, source: LineSnapshot | null) {
@@ -303,7 +307,14 @@ function useRelayViews(view: PageView, source: LineSnapshot | null) {
       ),
     [line, merge.rechecks],
   );
-  const relay: Omit<RelayViewState, "selected" | "invalidDetail"> = {
+  const relay: Omit<
+    RelayViewState,
+    | "selected"
+    | "invalidDetail"
+    | "fleetResourcesVisible"
+    | "hostScope"
+    | "setHostScope"
+  > = {
     items,
     order: merge.order,
     mergeLine: merge.line,
@@ -330,6 +341,63 @@ function InvalidDetailNotice({ invalid }: { invalid: boolean }) {
       This detail link is invalid.
     </p>
   ) : null;
+}
+
+function fleetResourcesVisibleOf(
+  line: LineSnapshot | null,
+  source: LineSnapshot | null,
+): boolean {
+  return (
+    line?.health?.fleetResourcesVisible !== false &&
+    source?.health?.fleetResourcesVisible !== false
+  );
+}
+
+function capacityReadEnabled(
+  tab: ViewId,
+  fleetResourcesVisible: boolean,
+): boolean {
+  return tab === "capacity" && fleetResourcesVisible;
+}
+
+function HealthViews({
+  line,
+  clock,
+  capacity,
+  relay,
+}: {
+  line: LineSnapshot | null;
+  clock: PageView["clock"];
+  capacity: CapacityRead;
+  relay: RelayViewState;
+}) {
+  const hasRelayHealth =
+    line !== null &&
+    (line.health !== undefined || (line.hosts?.length ?? 0) > 0);
+  const capacityFailureCode =
+    capacity.failure?.kind === "failed" ? capacity.failure.code : null;
+  return (
+    <>
+      <PanelBoundary name="Factory health" className="relayHealth" reads={line}>
+        <RelayHealthPanel
+          line={line}
+          sourceLine={relay.source}
+          hostScope={relay.hostScope}
+          setHostScope={relay.setHostScope}
+          clock={clock}
+          capacityFailureCode={capacityFailureCode}
+        />
+      </PanelBoundary>
+      <HubHealthPanel line={line} clock={clock} />
+      <CapacityView
+        line={line}
+        clock={clock}
+        capacity={capacity}
+        fleetResourcesVisible={relay.fleetResourcesVisible}
+        nestedUnderHealth={hasRelayHealth}
+      />
+    </>
+  );
 }
 
 function Page({
@@ -383,10 +451,15 @@ function Page({
     setView: setTabNow,
     view: tab,
   });
+  const fleetResourcesVisible = fleetResourcesVisibleOf(line, source);
   // The consumption panel reads the capacity report when Health/Capacity opens; its
   // subscription here is the same query, and it is what carries a refused
-  // token to this page-wide boundary. It stays idle on every other tab.
-  const capacity = useCapacityRead(token, tab === "capacity");
+  // token to this page-wide boundary. It stays idle on every other tab and
+  // when the viewer lacks owner/fleet visibility.
+  const capacity = useCapacityRead(
+    token,
+    capacityReadEnabled(tab, fleetResourcesVisible),
+  );
   if (capacity.failure?.kind === "refused")
     return (
       <Refused
@@ -454,7 +527,14 @@ function Page({
               filterKey={JSON.stringify(steer.cardFilter)}
               grouping={grouping}
               capacity={capacity}
-              relay={{ ...relay, selected, invalidDetail }}
+              relay={{
+                ...relay,
+                selected,
+                invalidDetail,
+                fleetResourcesVisible,
+                hostScope,
+                setHostScope,
+              }}
             />
           </main>
           <footer className="foot">
@@ -580,10 +660,12 @@ function ViewBody({
   if (tab === "help") return <HelpView Fold={Fold} />;
   if (tab === "capacity")
     return (
-      <>
-        <HubHealthPanel line={line} clock={clock} />
-        <CapacityView line={line} clock={clock} capacity={capacity} />
-      </>
+      <HealthViews
+        line={line}
+        clock={clock}
+        capacity={capacity}
+        relay={relay}
+      />
     );
   // The needs view mounts without an answer: the token settings it holds must stay reachable when the first state read fails.
   if (view.answer === null && tab !== "needs") return null;
@@ -725,6 +807,8 @@ function CardView({
             clock={clock}
             filterActive={filterActive}
             filterKey={filterKey}
+            workItems={relay.items}
+            selected={relay.selected}
           />
         </PanelBoundary>
       ) : null}

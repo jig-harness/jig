@@ -1,0 +1,401 @@
+/**
+ * WCAG 2.1 AA contrast math and real-browser DOM contrast / focus audits for
+ * the Relay dashboard acceptance tests.
+ *
+ * Checks:
+ * - Text contrast >= 4.5:1 (normal text) and >= 3:1 (large text: >= 24px
+ *   regular or >= 18.66px bold).
+ * - Interactive control boundary / fill contrast >= 3:1 (WCAG 2.1 SC 1.4.11)
+ *   in both Light and Dark themes.
+ * - Visible keyboard focus indicator on the focused element.
+ */
+import type { Page } from "playwright-core";
+
+export interface RgbaColor {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+export interface ContrastViolation {
+  kind: "text" | "control";
+  selector: string;
+  text: string;
+  ratio: number;
+  required: number;
+  fg: string;
+  bg: string;
+}
+
+export interface ContrastAuditReport {
+  checkedText: number;
+  checkedControls: number;
+  violations: ContrastViolation[];
+}
+
+export interface FocusIndicatorCheck {
+  tag: string;
+  text: string;
+  visible: boolean;
+  outlineStyle: string;
+  outlineWidth: number;
+  outlineColor: string;
+  boxShadow: string;
+}
+
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function parseHexColor(hex: string): RgbaColor | null {
+  if (hex.length === 3 || hex.length === 4) {
+    const c0 = hex.charAt(0);
+    const c1 = hex.charAt(1);
+    const c2 = hex.charAt(2);
+    const c3 = hex.charAt(3);
+    const r = Number.parseInt(c0 + c0, 16);
+    const g = Number.parseInt(c1 + c1, 16);
+    const b = Number.parseInt(c2 + c2, 16);
+    const a = hex.length === 4 ? Number.parseInt(c3 + c3, 16) / 255 : 1;
+    return [r, g, b, a].some(Number.isNaN) ? null : { r, g, b, a };
+  }
+  if (hex.length === 6 || hex.length === 8) {
+    const r = Number.parseInt(hex.slice(0, 2), 16);
+    const g = Number.parseInt(hex.slice(2, 4), 16);
+    const b = Number.parseInt(hex.slice(4, 6), 16);
+    const a = hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) / 255 : 1;
+    return [r, g, b, a].some(Number.isNaN) ? null : { r, g, b, a };
+  }
+  return null;
+}
+
+function parseRgbFunction(inner: string): RgbaColor | null {
+  const [rgbPart = "", alphaPart] = inner.split("/");
+  const channels = rgbPart
+    .trim()
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  const [c0, c1, c2, c3] = channels;
+  if (c0 === undefined || c1 === undefined || c2 === undefined) return null;
+  const r = Number.parseFloat(c0);
+  const g = Number.parseFloat(c1);
+  const b = Number.parseFloat(c2);
+  const alphaText = alphaPart?.trim() ?? c3;
+  const a = alphaText === undefined ? 1 : Number.parseFloat(alphaText);
+  if ([r, g, b, a].some((v) => !Number.isFinite(v))) return null;
+  return {
+    r: clampByte(r),
+    g: clampByte(g),
+    b: clampByte(b),
+    a: Math.max(0, Math.min(1, a)),
+  };
+}
+
+/** Parses CSS `rgb()`, `rgba()`, hex (`#rgb`, `#rrggbb`, `#rrggbbaa`), and `transparent`. */
+export function parseCssColor(raw: string): RgbaColor | null {
+  const s = raw.trim().toLowerCase();
+  if (s === "" || s === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+  if (s.startsWith("#")) return parseHexColor(s.slice(1));
+  const fnMatch = /^rgba?\(([^)]+)\)$/.exec(s);
+  const inner = fnMatch?.[1]?.trim();
+  return inner === undefined ? null : parseRgbFunction(inner);
+}
+
+/** Composites `fg` over opaque or translucent `bg` using Porter-Duff source-over. */
+export function compositeOver(fg: RgbaColor, bg: RgbaColor): RgbaColor {
+  const aOut = fg.a + bg.a * (1 - fg.a);
+  if (aOut <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+  return {
+    r: clampByte((fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / aOut),
+    g: clampByte((fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / aOut),
+    b: clampByte((fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / aOut),
+    a: Math.round(aOut * 1000) / 1000,
+  };
+}
+
+function linearChannel(channel: number): number {
+  const s = channel / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(c: RgbaColor): number {
+  return (
+    0.2126 * linearChannel(c.r) +
+    0.7152 * linearChannel(c.g) +
+    0.0722 * linearChannel(c.b)
+  );
+}
+
+/** WCAG 2.1 contrast ratio in `[1, 21]`. */
+export function contrastRatio(a: RgbaColor, b: RgbaColor): number {
+  const l1 = relativeLuminance(a);
+  const l2 = relativeLuminance(b);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** WCAG 2.1 AA minimum contrast ratio for text given computed font size (px) and weight. */
+export function wcagTextThreshold(
+  fontSizePx: number,
+  fontWeight: number,
+): number {
+  if (fontSizePx >= 24) return 3;
+  if (fontWeight >= 700 && fontSizePx >= 18.66) return 3;
+  return 4.5;
+}
+
+interface RawTextSample {
+  selector: string;
+  text: string;
+  fg: string;
+  bgChain: string[];
+  fontSize: number;
+  fontWeight: number;
+}
+
+interface RawControlSample {
+  selector: string;
+  text: string;
+  fill: string;
+  borderColor: string;
+  hasVisibleBorder: boolean;
+  parentBgChain: string[];
+}
+
+function compositeChain(chain: readonly string[]): RgbaColor {
+  let base: RgbaColor = { r: 255, g: 255, b: 255, a: 1 };
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    const raw = chain[i];
+    if (raw === undefined) continue;
+    const parsed = parseCssColor(raw);
+    if (parsed !== null && parsed.a > 0) base = compositeOver(parsed, base);
+  }
+  return base;
+}
+
+function formatRgb(c: RgbaColor): string {
+  return `rgb(${c.r}, ${c.g}, ${c.b})`;
+}
+
+function evaluateTextSample(sample: RawTextSample): ContrastViolation | null {
+  const fgRaw = parseCssColor(sample.fg);
+  if (fgRaw === null) return null;
+  const bg = compositeChain(sample.bgChain);
+  const fg = compositeOver(fgRaw, bg);
+  const required = wcagTextThreshold(sample.fontSize, sample.fontWeight);
+  const ratio = contrastRatio(fg, bg);
+  if (ratio + 0.01 >= required) return null;
+  return {
+    kind: "text",
+    selector: sample.selector,
+    text: sample.text,
+    ratio: Math.round(ratio * 100) / 100,
+    required,
+    fg: formatRgb(fg),
+    bg: formatRgb(bg),
+  };
+}
+
+function evaluateControlSample(
+  sample: RawControlSample,
+): ContrastViolation | null {
+  const parentBg = compositeChain(sample.parentBgChain);
+  const bgRaw = parseCssColor(sample.fill);
+  const hasDistinctFill = bgRaw !== null && bgRaw.a > 0.05;
+  if (!sample.hasVisibleBorder && !hasDistinctFill) return null;
+
+  const fill =
+    bgRaw !== null && bgRaw.a > 0 ? compositeOver(bgRaw, parentBg) : parentBg;
+  const fillContrast = contrastRatio(fill, parentBg);
+  let borderContrast = 0;
+  let borderColor = fill;
+  if (sample.hasVisibleBorder) {
+    const bRaw = parseCssColor(sample.borderColor);
+    if (bRaw !== null && bRaw.a > 0) {
+      borderColor = compositeOver(bRaw, parentBg);
+      borderContrast = Math.max(
+        contrastRatio(borderColor, parentBg),
+        contrastRatio(borderColor, fill),
+      );
+    }
+  }
+  const best = Math.max(fillContrast, borderContrast);
+  if (best + 0.01 >= 3) return null;
+  return {
+    kind: "control",
+    selector: sample.selector,
+    text: sample.text,
+    ratio: Math.round(best * 100) / 100,
+    required: 3,
+    fg: formatRgb(sample.hasVisibleBorder ? borderColor : fill),
+    bg: formatRgb(parentBg),
+  };
+}
+
+/**
+ * Runs a live WCAG 2.1 AA contrast audit against all visible text nodes and
+ * visible interactive controls on the active Playwright page.
+ */
+export async function auditPageContrast(
+  page: Page,
+): Promise<ContrastAuditReport> {
+  const { textSamples, controlSamples } = await page.evaluate(() => {
+    const CONTROL_SELECTOR =
+      'button:not(:disabled), select:not(:disabled), input:not([type="hidden"]):not(:disabled), textarea:not(:disabled), [role="button"], .relayTheme, .relayQuickLinks a, .relayNav a[aria-current="page"], .healthDayBtn';
+
+    function describeEl(el: Element): string {
+      const tag = el.tagName.toLowerCase();
+      const id = el.id ? `#${el.id}` : "";
+      const cls =
+        typeof el.className === "string" && el.className.trim()
+          ? `.${el.className.trim().split(/\s+/).slice(0, 2).join(".")}`
+          : "";
+      return `${tag}${id}${cls}`;
+    }
+
+    function isHidden(el: Element): boolean {
+      let cur: Element | null = el;
+      while (cur) {
+        const cs = getComputedStyle(cur);
+        if (
+          cs.display === "none" ||
+          cs.visibility === "hidden" ||
+          Number.parseFloat(cs.opacity) < 0.05
+        )
+          return true;
+        const rect = cur.getBoundingClientRect();
+        if (rect.width <= 1 && rect.height <= 1 && cs.overflow === "hidden")
+          return true;
+        if (
+          cur.tagName === "DETAILS" &&
+          !(cur as HTMLDetailsElement).open &&
+          el !== cur &&
+          !el.closest("summary")
+        )
+          return true;
+        cur = cur.parentElement;
+      }
+      const rect = el.getBoundingClientRect();
+      return rect.width === 0 || rect.height === 0;
+    }
+
+    function bgChain(el: Element | null): string[] {
+      const chain: string[] = [];
+      let cur: Element | null = el;
+      while (cur) {
+        chain.push(getComputedStyle(cur).backgroundColor);
+        cur = cur.parentElement;
+      }
+      return chain;
+    }
+
+    function directTextOf(el: Element): string {
+      let text = "";
+      for (const node of el.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE) text += node.textContent ?? "";
+      }
+      return text.trim();
+    }
+
+    function collectControl(
+      el: Element,
+      cs: CSSStyleDeclaration,
+      selector: string,
+    ): RawControlSample | null {
+      if (!el.matches(CONTROL_SELECTOR)) return null;
+      const borderWidth = Math.max(
+        Number.parseFloat(cs.borderTopWidth) || 0,
+        Number.parseFloat(cs.borderBottomWidth) || 0,
+        Number.parseFloat(cs.borderLeftWidth) || 0,
+        Number.parseFloat(cs.borderRightWidth) || 0,
+      );
+      const hasVisibleBorder =
+        borderWidth >= 1 &&
+        cs.borderTopStyle !== "none" &&
+        cs.borderTopStyle !== "hidden";
+      return {
+        selector,
+        text: (el.textContent ?? "").trim().slice(0, 60),
+        fill: cs.backgroundColor,
+        borderColor: cs.borderTopColor,
+        hasVisibleBorder,
+        parentBgChain: bgChain(el.parentElement),
+      };
+    }
+
+    const texts: RawTextSample[] = [];
+    const controls: RawControlSample[] = [];
+
+    for (const el of document.querySelectorAll("body *")) {
+      if (isHidden(el) || el.closest(".sr-only")) continue;
+      const cs = getComputedStyle(el);
+      const selector = describeEl(el);
+      const directText = directTextOf(el);
+      if (directText.length > 0) {
+        texts.push({
+          selector,
+          text: directText.slice(0, 60),
+          fg: cs.color,
+          bgChain: bgChain(el),
+          fontSize: Number.parseFloat(cs.fontSize) || 14,
+          fontWeight: Number.parseInt(cs.fontWeight, 10) || 400,
+        });
+      }
+      const ctrl = collectControl(el, cs, selector);
+      if (ctrl !== null) controls.push(ctrl);
+    }
+
+    return { textSamples: texts, controlSamples: controls };
+  });
+
+  const violations: ContrastViolation[] = [];
+  for (const sample of textSamples) {
+    const v = evaluateTextSample(sample);
+    if (v !== null) violations.push(v);
+  }
+  let checkedControls = 0;
+  for (const sample of controlSamples) {
+    const bgRaw = parseCssColor(sample.fill);
+    if (!sample.hasVisibleBorder && (bgRaw === null || bgRaw.a <= 0.05)) {
+      continue;
+    }
+    checkedControls += 1;
+    const v = evaluateControlSample(sample);
+    if (v !== null) violations.push(v);
+  }
+  return {
+    checkedText: textSamples.length,
+    checkedControls,
+    violations,
+  };
+}
+
+/** Verifies the currently focused element has a visible focus outline or ring. */
+export async function inspectFocusedElement(
+  page: Page,
+): Promise<FocusIndicatorCheck | null> {
+  return await page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body || el === document.documentElement) {
+      return null;
+    }
+    const cs = getComputedStyle(el);
+    const outlineWidth = Number.parseFloat(cs.outlineWidth) || 0;
+    const hasOutline =
+      cs.outlineStyle !== "none" &&
+      cs.outlineStyle !== "hidden" &&
+      outlineWidth >= 1;
+    const hasShadow = cs.boxShadow !== "none" && cs.boxShadow.trim() !== "";
+    return {
+      tag: el.tagName.toLowerCase(),
+      text: (el.textContent ?? "").trim().slice(0, 80),
+      visible: hasOutline || hasShadow,
+      outlineStyle: cs.outlineStyle,
+      outlineWidth,
+      outlineColor: cs.outlineColor,
+      boxShadow: cs.boxShadow,
+    };
+  });
+}

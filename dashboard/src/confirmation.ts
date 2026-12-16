@@ -1,6 +1,81 @@
-/** A confirmation is valid only for the destination, the token that sends to it (`credentialOf`) and the exact answers the person saw. */
+/**
+ * A confirmation is valid only for the destination, the token that sends to it
+ * (`credentialOf`), the exact answers the person saw, and each decision's
+ * durable Inbox binding (`questionId`, `optionVersion`, and target `receiver`).
+ */
+import type {
+  InboxActorMetadata,
+  InboxReceiver,
+} from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import type { NeedView } from "./needs-view.ts";
-import type { RowAnswer } from "./picking.ts";
+import type { DecisionRow, RowAnswer } from "./picking.ts";
+
+/** One decision's durable Inbox binding shown in a confirmation guard. */
+export interface ConfirmationBinding {
+  repo: string;
+  target: string;
+  key: string;
+  questionId: string | null;
+  optionVersion: string | null;
+  receiver: InboxReceiver | null;
+  actor: InboxActorMetadata | null;
+  evidence: string[];
+}
+
+function rowSignature(row: DecisionRow) {
+  return {
+    key: row.key,
+    framing: row.framing,
+    questionId: row.inbox?.questionId ?? null,
+    optionVersion: row.inbox?.optionVersion ?? null,
+    receiver: row.inbox?.receiver
+      ? {
+          station: row.inbox.receiver.station,
+          address: row.inbox.receiver.address,
+          host: row.inbox.receiver.host ?? null,
+        }
+      : null,
+  };
+}
+
+function bindingOf(
+  repo: string,
+  target: string,
+  row: DecisionRow,
+): ConfirmationBinding | null {
+  if (row.inbox === undefined) return null;
+  return {
+    repo,
+    target,
+    key: row.key,
+    questionId: row.inbox.questionId,
+    optionVersion: row.inbox.optionVersion,
+    receiver: row.inbox.receiver,
+    actor: row.inbox.actor ?? null,
+    evidence: row.inbox.evidence,
+  };
+}
+
+/** Durable Inbox bindings for every decision covered by `need` (excluding left-out group members). */
+export function confirmationBindings(
+  need: NeedView,
+  left: ReadonlySet<string> = new Set(),
+): ConfirmationBinding[] {
+  if (need.group !== undefined) {
+    return need.group.members
+      .filter((member) => !left.has(member.rowKey))
+      .flatMap((member) =>
+        member.rows.flatMap((row) => {
+          const binding = bindingOf(member.repo, member.target, row);
+          return binding === null ? [] : [binding];
+        }),
+      );
+  }
+  return need.rows.flatMap((row) => {
+    const binding = bindingOf(need.repo, need.target, row);
+    return binding === null ? [] : [binding];
+  });
+}
 
 export function confirmationSignature(
   need: NeedView,
@@ -16,14 +91,14 @@ export function confirmationSignature(
         card: m.rowKey,
         url: m.url,
         to: m.send,
-        rows: m.rows.map((row) => ({ key: row.key, framing: row.framing })),
+        rows: m.rows.map(rowSignature),
       })),
     repo: need.repo,
     target: need.target,
     url: need.url,
     to: need.send,
     credential,
-    rows: need.rows.map((row) => ({ key: row.key, framing: row.framing })),
+    rows: need.rows.map(rowSignature),
     answers: answers.map((a) => ({
       active: a.active,
       pick: a.pick?.name,
