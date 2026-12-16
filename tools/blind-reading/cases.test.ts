@@ -149,6 +149,63 @@ describe("cases.ts", () => {
     expect(later.missing[0]?.detail).toContain("after the change");
   });
 
+  it("reports malformed description, review and merged-time entries even beside readable ones", () => {
+    const number = 20;
+    const head = headOf(number);
+    const sample = selectSample([
+      rawCase({
+        number,
+        descriptions: [
+          { head, at: DESCRIPTION_AT, text: "Readable." },
+          { head, at: LATER_AT, text: null },
+        ],
+        reviews: [
+          { head, at: REVIEW_AT, body: "Reviewed." },
+          { head, at: "not a date", body: "Broken." },
+        ],
+      }),
+    ]);
+    expect(sample.cases).toHaveLength(0);
+    expect(sample.missing.map((entry) => entry.code).sort()).toEqual([
+      "description",
+      "review",
+    ]);
+    expect(
+      sample.missing.every((entry) => entry.detail.includes("malformed")),
+    ).toBe(true);
+
+    const time = selectSample([
+      rawCase({
+        number: 21,
+        mergedAt: "not a date",
+        closedAt: MERGED_AT,
+      }),
+    ]);
+    expect(time.cases).toHaveLength(0);
+    expect(time.missing[0]).toMatchObject({ code: "time" });
+    expect(time.missing[0]?.detail).toContain("malformed");
+  });
+
+  it("counts eligibility for excluded candidates as well as included ones", () => {
+    const number = 22;
+    const head = headOf(number);
+    const sample = selectSample([
+      rawCase({
+        number,
+        descriptions: [{ head, at: LATER_AT, text: "Only a later edit." }],
+      }),
+    ]);
+    expect(sample.cases).toHaveLength(0);
+    expect(sample.counts).toMatchObject({
+      candidates: 1,
+      included: 0,
+      excluded: 1,
+      eligible: 1,
+      ineligible: 0,
+      unknownEligibility: 0,
+    });
+  });
+
   it("uses the closed time for a candidate merged by no one", () => {
     const number = 13;
     const head = headOf(number);

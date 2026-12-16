@@ -282,6 +282,9 @@ export interface Tally {
   falseAlarmsAvoided: number;
   retained: number;
   unknown: number;
+  entriesConfirmed: number;
+  entriesRefuted: number;
+  entriesUnknown: number;
   byClass: Record<ClaimClass, ClassCounts>;
 }
 
@@ -305,6 +308,9 @@ function emptyTally(): Tally {
     falseAlarmsAvoided: 0,
     retained: 0,
     unknown: 0,
+    entriesConfirmed: 0,
+    entriesRefuted: 0,
+    entriesUnknown: 0,
     byClass: Object.fromEntries(
       CLAIM_CLASSES.map((claimClass) => [
         claimClass,
@@ -395,6 +401,10 @@ function tallyArms(tally: Tally, arms: ReadonlyMap<Arm, ArmState>): void {
   addArmIf(tally, claimClass, "account", account);
   const ordinaryVerdict = ordinary?.verdict;
   const accountVerdict = account?.verdict;
+  const decision = accountVerdict ?? ordinaryVerdict;
+  if (decision === "confirmed") tally.entriesConfirmed += 1;
+  else if (decision === "refuted") tally.entriesRefuted += 1;
+  else tally.entriesUnknown += 1;
   countArmVerdict(tally, ordinaryVerdict, true);
   countArmVerdict(tally, accountVerdict, false);
   countAdditions(tally, claimClass, ordinaryVerdict, accountVerdict);
@@ -741,24 +751,10 @@ function baseReasons(
   return reasons;
 }
 
-function unknownReason(ordinary: Tally, known: Tally): string | null {
-  const confirmed =
-    ordinary.confirmedOrdinary +
-    ordinary.confirmedAccount +
-    known.confirmedOrdinary +
-    known.confirmedAccount;
-  const refuted =
-    ordinary.refutedOrdinary +
-    ordinary.refutedAccount +
-    known.refutedOrdinary +
-    known.refutedAccount;
-  const unknowns =
-    ordinary.unknownOrdinary +
-    ordinary.unknownAccount +
-    known.unknownOrdinary +
-    known.unknownAccount;
-  if (unknowns > confirmed + refuted) {
-    return `unknown verdicts outnumber the decisive verdicts (${unknowns} unknowns against ${confirmed + refuted} decisive)`;
+function unknownReason(ordinary: Tally): string | null {
+  const decisive = ordinary.entriesConfirmed + ordinary.entriesRefuted;
+  if (ordinary.entriesUnknown > decisive) {
+    return `unknown verdicts outnumber the decisive verdicts (${ordinary.entriesUnknown} unknowns against ${decisive} decisive)`;
   }
   return null;
 }
@@ -786,14 +782,13 @@ function actOrLeave(ordinary: Tally, limits: Limits): Outcome {
 
 function outcomeOf(
   ordinary: Tally,
-  known: Tally,
   limits: Limits,
   completion: Completion,
   cost: CostTotals,
   checks: LimitsCheck,
 ): Outcome {
   const reasons = baseReasons(checks, completion, cost);
-  const unknown = unknownReason(ordinary, known);
+  const unknown = unknownReason(ordinary);
   if (unknown !== null) reasons.push(unknown);
   if (reasons.length > 0) return { outcome: "withhold", reasons };
   return actOrLeave(ordinary, limits);
@@ -833,7 +828,7 @@ export function gradeStudy(
   const size = sizeOf(completion, sample, attempts);
   const cost = costOf(attempts);
   const checks = checksOf(cost, completion.complete.length, limits);
-  const outcome = outcomeOf(ordinary, known, limits, completion, cost, checks);
+  const outcome = outcomeOf(ordinary, limits, completion, cost, checks);
   return {
     grading: { ordinary, known, claimsIgnored, verdicts },
     size,

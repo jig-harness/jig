@@ -51,11 +51,32 @@ function headerPaths(rest: string): {
   newPath: string | null;
 } {
   const tokens = rest.match(/"(?:\\.|[^"\\])*"|\S+/g) ?? [];
-  if (tokens.length !== 2) return { oldPath: null, newPath: null };
-  return {
-    oldPath: nameWith(tokens[0] ?? "", "a/"),
-    newPath: nameWith(tokens[1] ?? "", "b/"),
-  };
+  if (tokens.length === 2) {
+    return {
+      oldPath: nameWith(tokens[0] ?? "", "a/"),
+      newPath: nameWith(tokens[1] ?? "", "b/"),
+    };
+  }
+  if (tokens.length > 2) {
+    for (
+      let at = rest.indexOf(" b/");
+      at !== -1;
+      at = rest.indexOf(" b/", at + 1)
+    ) {
+      const oldRaw = rest.slice(0, at);
+      const newRaw = rest.slice(at + 1);
+      if (!oldRaw.startsWith("a/")) continue;
+      try {
+        return {
+          oldPath: nameWith(oldRaw, "a/"),
+          newPath: nameWith(newRaw, "b/"),
+        };
+      } catch {
+        // A quoted prefix still needs its unquoted pair; keep looking.
+      }
+    }
+  }
+  return { oldPath: null, newPath: null };
 }
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
@@ -181,7 +202,7 @@ export function parseDiff(diff: string): ChangedFile[] {
     else if (line.startsWith("--- ")) {
       state.oldPath = nameWith(line.slice(4), "a/");
     } else if (line.startsWith("+++ ")) beginNewPath(state, line);
-    else if (line.startsWith("@@ ")) addHunk(state, cursor, line);
+    else if (line.startsWith("@@")) addHunk(state, cursor, line);
   }
   return state.files;
 }

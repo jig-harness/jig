@@ -266,8 +266,8 @@ comparison sees the description:
 3. **Compare the description with the frozen account.** Record each claim
    as an accurate summary, a harmless wording difference, an omitted side
    effect, scope creep or a claim of unfinished behaviour. Ground each
-   material discrepancy (the last three) in a path and line in the diff.
-   Keep known examples apart from ordinary cases.
+   material discrepancy (the last three) in a path and line in the diff or
+   its bounded code context. Keep known examples apart from ordinary cases.
 4. **Compare the same review with and without the account.** Shuffle the
    claims without arm labels for an independent grader, and map its
    confirmed, refuted and unknown verdicts back after grading. Count

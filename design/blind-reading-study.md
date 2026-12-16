@@ -62,15 +62,15 @@ A study states these before it reads a figure, and its report keeps them:
   grading attempt or a failed one), total cost or latency exceeds its
   predeclared limit, or unknown verdicts outnumber the decisive verdicts
   (confirmed and refuted together). A negative result is a result: when the
-  criteria for acting do
-  not hold and judgement is not withheld, record it and leave ordinary
-  review alone.
-- **Evidence gaps, time and cost.** The report lists every case left out
-  and why, every incomplete pair, every path without bounded context, and
-  every missing or duplicate verdict. It reports actual model cost and
-  elapsed time, including failed attempts and retries, and the shared
-  grading time. It never attributes time saved to either arm, because a
-  change in the review's speed was not measured beside the same review.
+  criteria for acting do not hold and judgement is not withheld, record
+  it and leave ordinary review alone.
+- **Evidence gaps, time and cost.** The text report lists the first ten of
+  each gap and points to `--json` for the rest; the JSON report lists every
+  case left out and why, every incomplete pair, every path without bounded
+  context, and every missing or duplicate verdict. It reports actual model
+  cost and elapsed time, including failed attempts and retries, and the
+  shared grading time. It never attributes time saved to either arm, because
+  a change in the review's speed was not measured beside the same review.
 
 ### A frozen historical sample
 
@@ -93,11 +93,14 @@ the forge.
   names another head is not a match, and two different versions sharing
   the latest time are missing evidence rather than an arbitrary pick. The
   case's `editedLater` list keeps every case with a later version on that
-  head, so a reader sees which cases were edited afterwards.
+  head, so a reader sees which cases were edited afterwards. A malformed
+  description entry leaves the case out as missing evidence rather than
+  risking an older version being used.
 - **Reviews.** A review matches when it names the same head and was written
   at or before the change. A case with no matching review is left out and
   reported; a review on another head or after the change does not stand in
-  for one. The matched reviews are evidence for the sample only and never
+  for one, and a malformed review entry leaves the case out as missing
+  evidence. The matched reviews are evidence for the sample only and never
   enter a reader's or review arm's input.
 - **Intent context.** The issue text and its acceptance criteria are part of
   the case, since the ordinary arm is an intent-aware semantic review. A
@@ -246,9 +249,10 @@ the study's handling of known shapes; they observe no line.
   one: leave ordinary review alone.
 - **`withheld`**: six candidates, three with missing evidence (unknown
   eligibility, only a later description edit, and no review), one incomplete
-  pair whose account attempt failed, and one claim with no verdict. The
-  complete sample falls below its minimum and unknowns outnumber decisive
-  verdicts, so judgement is withheld.
+  pair whose account attempt failed, one claim with no verdict, and
+  another with an unknown verdict. The complete sample falls below its
+  minimum and unknowns outnumber decisive verdicts, so judgement is
+  withheld.
 
 ### M7 and M8: what this question is
 

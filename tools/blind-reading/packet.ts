@@ -7,6 +7,7 @@
  * The blind packet's id is a digest of that content alone.
  */
 import { createHash } from "node:crypto";
+import { Defect } from "../../plugin/shared/errors.ts";
 import type { Case } from "./cases.ts";
 import { type ChangedFile, parseDiff } from "./diff.ts";
 
@@ -278,6 +279,9 @@ export function reviewView(
   packet: BlindPacket,
   account: string | null,
 ): ReviewView {
+  if (packet.case !== c.id || packet.head !== c.head) {
+    throw new Defect("the blind packet belongs to another case or head");
+  }
   return {
     case: c.id,
     head: c.head,

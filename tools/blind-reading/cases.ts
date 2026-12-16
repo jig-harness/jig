@@ -275,8 +275,13 @@ function readBasics(
   const head = nonEmpty(item.head);
   if (head === null) add("head", "the matched head is missing");
   const mergedAt = instant(item.mergedAt);
+  const mergedAtMalformed =
+    item.mergedAt !== null && item.mergedAt !== undefined && mergedAt === null;
+  if (mergedAtMalformed) add("time", "the merged time is malformed");
   const at = mergedAt ?? instant(item.closedAt);
-  if (at === null) add("time", "the merged or closed time is missing");
+  if (at === null && !mergedAtMalformed) {
+    add("time", "the merged or closed time is missing");
+  }
   if (repo === null || number === null || head === null || at === null) {
     return null;
   }
@@ -366,6 +371,8 @@ function readDetails(
   );
   if (matched.description === null) {
     add("description", matched.detail ?? "the description is missing");
+  } else if (parsedDescriptions.bad > 0) {
+    add("description", "a description entry is malformed");
   }
   const parsedReviews = parseReviews(item.reviews);
   const reviewProblem = missingReview(
@@ -375,6 +382,9 @@ function readDetails(
     basics.at,
   );
   if (reviewProblem !== null) add("review", reviewProblem);
+  else if (parsedReviews.bad > 0) {
+    add("review", "a review entry is malformed");
+  }
   const carriedLater = matched.carriedLater;
   if (
     eligibility === null ||
@@ -410,6 +420,7 @@ interface CandidateRead {
   reasons: Missing[];
   editedLater: boolean;
   unknownEligibility: boolean;
+  eligibility: "eligible" | "ineligible" | null;
 }
 
 function readCandidate(raw: unknown, index: number): CandidateRead {
@@ -427,6 +438,12 @@ function readCandidate(raw: unknown, index: number): CandidateRead {
   const basics = readBasics(item, add);
   const details = basics === null ? null : readDetails(item, basics, add);
   const value = details?.value ?? null;
+  const eligibility =
+    typeof item.delegatedMerge === "boolean"
+      ? item.delegatedMerge
+        ? "eligible"
+        : "ineligible"
+      : null;
   if (basics === null || value === null || reasons.length > 0) {
     return {
       id,
@@ -434,6 +451,7 @@ function readCandidate(raw: unknown, index: number): CandidateRead {
       reasons,
       editedLater: details?.carriedLater ?? false,
       unknownEligibility: details?.unknownEligibility ?? false,
+      eligibility,
     };
   }
   return {
@@ -459,6 +477,7 @@ function readCandidate(raw: unknown, index: number): CandidateRead {
     reasons,
     editedLater: details?.carriedLater ?? false,
     unknownEligibility: details?.unknownEligibility ?? false,
+    eligibility,
   };
 }
 
@@ -480,9 +499,9 @@ export function selectSample(raws: readonly unknown[]): Sample {
       missing.push(...read.reasons);
     } else {
       cases.push(read.candidate);
-      if (read.candidate.eligibility === "eligible") eligible += 1;
-      else ineligible += 1;
     }
+    if (read.eligibility === "eligible") eligible += 1;
+    else if (read.eligibility === "ineligible") ineligible += 1;
     if (read.editedLater) editedLater.push(read.id);
     if (read.unknownEligibility) unknownEligibility += 1;
   }

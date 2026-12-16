@@ -590,6 +590,110 @@ describe("grade.ts", () => {
     expect(graded.outcome.outcome).toBe("act");
   });
 
+  it("counts a shared claim once when unknown verdicts outnumber decisive ones", () => {
+    const frozen = freeze([rawCase({ number: 1 })], { [idOf(1)]: "Account." }, [
+      {
+        case: idOf(1),
+        arm: "ordinary",
+        class: "accurate-summary",
+        claim: "Shared refuted.",
+        evidence: [],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+      {
+        case: idOf(1),
+        arm: "account",
+        class: "accurate-summary",
+        claim: "Shared refuted.",
+        evidence: [],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+      {
+        case: idOf(1),
+        arm: "account",
+        class: "accurate-summary",
+        claim: "Unknown one.",
+        evidence: [],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+      {
+        case: idOf(1),
+        arm: "account",
+        class: "accurate-summary",
+        claim: "Unknown two.",
+        evidence: [],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+    ]);
+    const graded = gradeStudy(
+      frozen.sample,
+      frozen.accounts,
+      frozen.claims,
+      frozen.packet,
+      verdictsFor(frozen.packet, {
+        "Shared refuted.": "refuted",
+        "Unknown one.": "unknown",
+        "Unknown two.": "unknown",
+      }),
+      asAttempts(claimsFor([1])),
+      { ...LIMITS, minCompleteSample: 1, minConfirmedAdditions: 0 },
+    );
+    expect(graded.grading.ordinary.entriesRefuted).toBe(1);
+    expect(graded.grading.ordinary.entriesUnknown).toBe(2);
+    expect(graded.outcome.outcome).toBe("withhold");
+    expect(
+      graded.outcome.reasons.some((line) => line.includes("unknown verdicts")),
+    ).toBe(true);
+  });
+
+  it("keeps known-example unknowns out of the ordinary withholding decision", () => {
+    const frozen = freeze(
+      [rawCase({ number: 1 }), rawCase({ number: 2, known: true })],
+      { [idOf(1)]: "Account one.", [idOf(2)]: "Account two." },
+      [
+        {
+          case: idOf(1),
+          arm: "account",
+          class: "omitted-side-effect",
+          claim: "One addition.",
+          evidence: [EVIDENCE],
+          comparedAt: "2026-11-02T12:00:00Z",
+        },
+        {
+          case: idOf(2),
+          arm: "account",
+          class: "accurate-summary",
+          claim: "Known unknown one.",
+          evidence: [],
+          comparedAt: "2026-11-02T12:00:00Z",
+        },
+        {
+          case: idOf(2),
+          arm: "account",
+          class: "accurate-summary",
+          claim: "Known unknown two.",
+          evidence: [],
+          comparedAt: "2026-11-02T12:00:00Z",
+        },
+      ],
+    );
+    const graded = gradeStudy(
+      frozen.sample,
+      frozen.accounts,
+      frozen.claims,
+      frozen.packet,
+      verdictsFor(frozen.packet, {
+        "One addition.": "confirmed",
+        "Known unknown one.": "unknown",
+        "Known unknown two.": "unknown",
+      }),
+      asAttempts(claimsFor([1, 2])),
+      { ...LIMITS, minConfirmedAdditions: 1 },
+    );
+    expect(graded.grading.known.entriesUnknown).toBe(2);
+    expect(graded.outcome.outcome).toBe("act");
+  });
+
   it("counts complete paired cases that raised no claims", () => {
     const frozen = freeze(
       [rawCase({ number: 1 }), rawCase({ number: 2 })],

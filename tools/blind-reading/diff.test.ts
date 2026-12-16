@@ -99,6 +99,32 @@ describe("diff.ts", () => {
     expect(() => parseDiff(diff)).toThrow(DiffError);
   });
 
+  it("reads unquoted paths with spaces from the diff header", () => {
+    const diff = [
+      "diff --git a/src/a b.ts b/src/a b.ts",
+      "--- a/src/a b.ts",
+      "+++ b/src/a b.ts",
+      "@@ -1,1 +1,2 @@",
+      " const a = 1;",
+      "+const b = 2;",
+    ].join("\n");
+    const files = parseDiff(diff);
+    expect(files[0]?.path).toBe("src/a b.ts");
+    expect(files[0]?.added).toBe(1);
+  });
+
+  it("throws DiffError on a hunk header without the spaced form", () => {
+    const diff = [
+      "diff --git a/src/orders.ts b/src/orders.ts",
+      "--- a/src/orders.ts",
+      "+++ b/src/orders.ts",
+      "@@-1,2 +1,2 @@",
+      " const a = 1;",
+      " const b = 2;",
+    ].join("\n");
+    expect(() => parseDiff(diff)).toThrow(DiffError);
+  });
+
   it("reads paths with spaces git quoted", () => {
     const diff = [
       'diff --git "a/src/a b.ts" "b/src/a b.ts"',

@@ -53,10 +53,11 @@ A study has three local steps, and the tool runs the second and third:
 2. The two review arms and a separate comparison record `claims.jsonl`,
    after the account is frozen; the packet's `id` binds the account to the
    reader's input.
-3. An independent grader reads the shuffled packet the tool would build from
-   those claims, printed with `--grading-packet`. The tool shuffles, strips
-   arm and known-example labels, and maps verdicts back to the arms only
-   after grading.
+3. An independent grader reads the shuffled grading packet the tool prints
+   with `--grading-packet` beside the sample's blind packets from `--packets`,
+   which carry each case's diff and bounded code context. The tool shuffles
+   the claims, strips arm and known-example labels, and maps verdicts back
+   to the arms only after grading.
 
 The tool never calls a model. Any usage error prints the full option list.
 

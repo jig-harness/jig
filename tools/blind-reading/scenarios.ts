@@ -228,7 +228,7 @@ const SCENARIO_SPECS: Record<ScenarioName, ScenarioSpec> = {
       claim(2, "account", "omitted-side-effect", OMITTED, [EVIDENCE]),
     ],
     verdicts: {
-      [ACCURATE]: "confirmed",
+      [ACCURATE]: "unknown",
       [OMITTED]: "confirmed",
     },
     omitVerdicts: [OMITTED],
