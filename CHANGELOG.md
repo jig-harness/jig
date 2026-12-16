@@ -492,6 +492,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.437.1] - 2026-12-16
+
+### Fixed
+
+- After a force-push, dispatch can move an idle, clean drive worktree from a recorded pull request head to the current head. If the original tree was removed, an explicit re-arm can open a fresh one in the same clone. Unrecorded local commits, edits and active processes still block recovery.
+
 ## [0.437.0] - 2026-12-16
 
 The dispatcher's line now carries the evidence the dashboard's next views show, so none of them will ask the forge or the tracker for a row, and the hub and the local dashboard send a viewer nothing outside that viewer's grant. The line stays at version 1: each new record is optional, and an older line still reads.
@@ -15757,7 +15763,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.437.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.437.1...HEAD
+[0.437.1]: https://github.com/jig-harness/jig/compare/v0.437.0...v0.437.1
 [0.437.0]: https://github.com/jig-harness/jig/compare/v0.436.0...v0.437.0
 [0.436.0]: https://github.com/jig-harness/jig/compare/v0.435.0...v0.436.0
 [0.435.0]: https://github.com/jig-harness/jig/compare/v0.434.0...v0.435.0
