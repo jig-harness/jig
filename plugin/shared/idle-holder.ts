@@ -561,8 +561,8 @@ function driven(drivers: TreeDrivers, tree: HeldTree): string[] {
 }
 
 /** The processes working in `top`, as reasons. */
-function working(run: ProbeRun, top: string): string[] {
-  const answer = cwdHolders(run, top);
+function working(run: ProbeRun, top: string, scan = cwdHolders): string[] {
+  const answer = scan(run, top);
   if ("unknown" in answer)
     return [`whether a process works in it cannot be told: ${answer.unknown}`];
   const { pids } = answer;
@@ -695,4 +695,41 @@ export function removalVeto(
     current.head !== tree.head
     ? "the worktree identity changed during verification"
     : null;
+}
+
+/** A recorded head is the publication proof after a force-push. Check the
+ * linked checkout, index, unfinished operations and holders just as for
+ * detachment, without requiring the old head to remain on the remote. */
+export function idleAtRecordedHead(
+  ctx: Context,
+  path: string,
+  branch: string,
+  at: string,
+  drivers: TreeDrivers,
+  scan = cwdHolders,
+): string | null {
+  const { run } = prober(ctx);
+  const git: Git = (args) =>
+    run([
+      "git",
+      "--no-replace-objects",
+      "-c",
+      "core.fsmonitor=false",
+      "-C",
+      path,
+      ...args,
+    ]);
+  const tree = locate(git);
+  if ("unreadable" in tree) return tree.unreadable;
+  if (tree.admin === tree.commonDir || tree.head !== at || tree.top !== path)
+    return "the checkout is not the expected linked worktree at the recorded head";
+  return (
+    otherBranch(git, branch) ??
+    changes(git)?.text ??
+    hiddenChanges(git)?.text ??
+    unfinished(run, tree.admin) ??
+    driven(drivers, { path, commonDir: tree.commonDir })[0] ??
+    working(run, path, scan)[0] ??
+    null
+  );
 }

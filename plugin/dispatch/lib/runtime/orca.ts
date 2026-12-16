@@ -475,6 +475,7 @@ export function orcaRuntime(
           deadlines.workspaceTimeoutMs,
         ),
         repo.slug,
+        target.previous,
       ),
     async launch(workspace, stage, _account, key, _sessionId, timeoutMs) {
       if (stage.kind === "interactive" && !binding.ok)
