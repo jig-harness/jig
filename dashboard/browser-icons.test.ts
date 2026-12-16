@@ -69,7 +69,36 @@ function wordlessIcons(page: Page): Promise<string[]> {
 
 /** Opens a view by a tap on its tab, as a thumb does. */
 async function tapView(page: Page, label: string): Promise<void> {
-  const tab = page.locator(".viewTab", { hasText: label });
+  const viewByLabel: Record<string, string> = {
+    "Needs you": "needs",
+    Inbox: "needs",
+    Work: "work",
+    Merge: "merge",
+    Health: "capacity",
+    Capacity: "capacity",
+    Running: "running",
+    Queue: "queue",
+    History: "history",
+    Help: "help",
+  };
+  const id = viewByLabel[label];
+  if (id === "running" || id === "queue") {
+    const sub = page.locator(`.viewTab[data-view="${id}"]`);
+    if (!(await sub.isVisible())) {
+      await page.locator('.relayTab[data-relay-tab="work"]').tap();
+      await sub.waitFor({ state: "visible" });
+    }
+    await sub.tap();
+    await until(
+      `the ${label} tab is current`,
+      async () => (await sub.getAttribute("aria-current")) === "page",
+    );
+    return;
+  }
+  const tab =
+    id !== undefined
+      ? page.locator(`.viewTab[data-view="${id}"]`).first()
+      : page.locator(".viewTab", { hasText: label }).first();
   await tab.tap();
   await until(
     `the ${label} tab is current`,

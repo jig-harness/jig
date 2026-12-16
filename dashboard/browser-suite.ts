@@ -14,7 +14,9 @@ export const TOKEN = FIXTURE_TOKEN;
 export const TIMEOUT = 60_000;
 
 export const PHONE = { width: 390, height: 844 };
+export const SMALL_PHONE = { width: 320, height: 568 };
 export const LAPTOP = { width: 1440, height: 900 };
+export const DESKTOP_WIDE = { width: 1920, height: 1080 };
 
 export async function browserSuite() {
   let browser: Browser | undefined;
@@ -71,9 +73,40 @@ export async function browserSuite() {
   };
 }
 
-/** Opens a view by its tab, as a person does. */
+const VIEW_ALIASES: Record<string, string> = {
+  "Needs you": "needs",
+  Inbox: "needs",
+  Capacity: "capacity",
+  Health: "capacity",
+  Work: "work",
+  "All work": "work",
+  Merge: "merge",
+  Running: "running",
+  Queue: "queue",
+  History: "history",
+  Help: "help",
+};
+
+/** Opens a view by its Relay navigation tab (and Work sub-tab when applicable), as a person does. */
 export async function openView(page: Page, label: string): Promise<void> {
-  const tab = page.locator(".viewTab", { hasText: label });
+  const id = VIEW_ALIASES[label];
+  if (id === "running" || id === "queue") {
+    const sub = page.locator(`.viewTab[data-view="${id}"]`);
+    if (!(await sub.isVisible())) {
+      await page.locator('.relayTab[data-relay-tab="work"]').click();
+      await sub.waitFor({ state: "visible" });
+    }
+    await sub.click();
+    await until(
+      `the ${label} tab is current`,
+      async () => (await sub.getAttribute("aria-current")) === "page",
+    );
+    return;
+  }
+  const tab =
+    id !== undefined
+      ? page.locator(`.viewTab[data-view="${id}"]`).first()
+      : page.locator(".viewTab", { hasText: label }).first();
   await tab.click();
   await until(
     `the ${label} tab is current`,

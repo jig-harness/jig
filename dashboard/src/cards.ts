@@ -169,10 +169,12 @@ export function tabCounts(
     line === null
       ? 0
       : queueGroups(line, clock).reduce((n, g) => n + g.items.length, 0);
+  const running = line?.sessions.length ?? 0;
   return {
+    work: running + queue,
     merge: mergeCount(line),
     needs: needCount(line, clock.nowMs),
-    running: line?.sessions.length ?? 0,
+    running,
     queue,
     ...(logTotal === null ? {} : { history: logTotal }),
   };
