@@ -703,6 +703,7 @@ describe("the pool's guards", () => {
       truncated: ["labels"],
     };
     const tracker = trackerOf({
+      assignedIssues: async () => [],
       poolIssue: async () => partial,
       unassignedIssues: async () => [partial],
       unassignedCount: async () => 1,
@@ -721,7 +722,11 @@ describe("the pool's guards", () => {
     const selected = selectorSection();
     const byLabels = await readPoolPickups(tracker, selected);
     expect(byLabels.wanted).toEqual([]);
+    expect(byLabels.unplaced[0]?.target).toBe("ENG-1");
+    expect(byLabels.unplaced[0]?.reason).toContain("partial label");
+    expect(byLabels.unplaced[0]?.readFailed).toBe(true);
     expect(byLabels.excluded).toBe(0);
+    expect((await readPickups(() => tracker, selected)).partial).toBe(true);
     expect(byLabels.exclusionCountEstimate).toContain("separate reads");
     expect(await freshPoolPickup(tracker, selected, "ENG-1")).toContain(
       "partial label",
@@ -834,6 +839,21 @@ describe("the pool's guards", () => {
       "at least 1 item(s) left out by selectors",
     );
     expect(reading.read.detail).toContain("rate limit");
+  });
+
+  it("keeps earlier read warnings when the listing then fails", async () => {
+    const tracker = trackerOf({
+      unassignedIssues: async (...args: unknown[]) => {
+        const options = args[1] as
+          | { onWarning?: (message: string) => void }
+          | undefined;
+        options?.onWarning?.("metadata fallback used");
+        throw new Error("search failed");
+      },
+    });
+    const read = await readPoolPickups(tracker, section);
+    expect(read.failed).toBe(true);
+    expect(read.readWarnings).toContain("metadata fallback used");
   });
 
   it("reads nothing under an invalid repository scope", async () => {

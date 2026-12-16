@@ -409,6 +409,8 @@ export type FacetStoreKind = "native" | "field" | "label";
  * further request or page, and fails the read.
  */
 export interface FacetReadOptions {
+  /** Receive listing caveats directly instead of on each issue, even for an empty result. */
+  onWarning?: (message: string) => void;
   signal?: AbortSignal;
   /** Epoch milliseconds. */
   deadline?: number;

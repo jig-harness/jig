@@ -916,7 +916,7 @@ function withPool(
     ]),
     // A pool that was not read may hold an ended pickup's item: the reading
     // is partial, so its record is kept.
-    ...(pool.limited !== undefined || pool.failed === true
+    ...(pool.partial || pool.limited !== undefined || pool.failed === true
       ? { partial: true as const }
       : {}),
   };
