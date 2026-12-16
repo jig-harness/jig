@@ -30,7 +30,8 @@ import { log } from "../../shared/log.ts";
 import { currentMs } from "../../shared/time.ts";
 import { failureText } from "./text.ts";
 import type { Lock } from "../receipts.ts";
-import { holdingRecords, sharesSlot, slotsOf, type Slots } from "./accounts.ts";
+import { slotsOf, type Slots } from "./accounts.ts";
+import { sharesAnySlot, shiftHeld, shiftRecordHeld } from "./slot-holds.ts";
 import {
   liveReservations,
   type Reservation,
@@ -267,7 +268,12 @@ function shiftReserved(
   sign: 1 | -1,
 ): void {
   const slots = state.table.find((s) => s.account.name === reservation.account);
-  if (slots !== undefined) slots.held = Math.max(0, slots.held + sign);
+  if (slots !== undefined)
+    shiftHeld(
+      slots,
+      reservation.kind === "drive" ? "rearm" : reservation.kind,
+      sign,
+    );
   if (state.load !== undefined)
     shiftOutstanding(state.load, reservation.kind, reservation.repo, sign);
 }
@@ -277,13 +283,14 @@ function countRecord(state: ApplyState, record: LaunchRecord): void {
   const slots: Slots | undefined = slotsOf(state.table, record);
   if (
     slots !== undefined &&
-    !sharesSlot(
+    !sharesAnySlot(
       state.table.map((s) => s.account),
-      holdingRecords(state.records),
+      state.records,
+      state.drivers,
       record,
     )
   )
-    slots.held += 1;
+    shiftRecordHeld(slots, record, 1);
   if (state.load !== undefined)
     shiftOutstanding(state.load, kindOf(record), record.repo, 1);
 }

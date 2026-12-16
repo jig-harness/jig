@@ -42,9 +42,19 @@ a check in a sandbox and asks a model for a second opinion within a fixed
 budget. It has no replay command yet; `bun tools/procedures/verify-host.ts`
 says whether this machine can confine a check.
 
+[procedures/store/](procedures/store/README.md) is the private,
+per-repository store for the manual Procedures pilot's findings,
+interventions and measured outcomes. It lives under `$JIG_HOME/procedures/`,
+never inside a working tree, and writes `report.json` and `report.md` from
+one committed state.
+
 [review-capacity/](review-capacity/README.md) is an experimental, read-only
 study of a dispatcher's outcome log: whether holding new pickups while a
 person's review queue is deep would have helped.
+
+[blind-reading/](blind-reading/README.md) is an experimental, read-only
+study of pull request review: whether a blind reading of the diff catches
+misleading pull request descriptions.
 
 ## Runtime choice
 

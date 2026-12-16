@@ -5,6 +5,7 @@ import { route, items, visible } from "./model";
 import { holds } from "./mergeData";
 import { pickTheme } from "./theme";
 import Work from "./Work";
+import { questionIssues } from "./Inbox";
 import Merge, { Impact } from "./Merge";
 import { candidates } from "./mergeData";
 test("work across visible hosts follows priority without changing input order", () => {
@@ -59,6 +60,38 @@ test("phone route selection, theme fallback and gaps", () => {
   const account = items.find((r) => r.issue === 79);
   expect(account?.threads[6]).toBeNull();
   expect(account?.comments.reduce((a, b) => a + b)).toBe(67);
+});
+test("work links to a decision only for issues that have inbox questions", () => {
+  const props = {
+    items,
+    scope: "All" as const,
+    order: [] as number[],
+    setScope: () => undefined,
+    setOrder: () => undefined,
+    open: 0,
+    status: () => undefined,
+  };
+  const link = (issue: number) =>
+    renderToStaticMarkup(<Work {...props} selected={issue} />).match(
+      /href="#inbox\/(\d+)">View decision/,
+    )?.[1];
+  const check = () => {
+    for (const { issue } of items)
+      expect(link(issue)).toBe(
+        questionIssues.includes(issue) ? String(issue) : undefined,
+      );
+  };
+  for (const issue of questionIssues)
+    expect(items.some((i) => i.issue === issue)).toBe(true);
+  check();
+  const original = [...questionIssues];
+  const added = items.find((i) => !original.includes(i.issue))?.issue ?? 0;
+  questionIssues.splice(0, questionIssues.length, added);
+  try {
+    check();
+  } finally {
+    questionIssues.splice(0, questionIssues.length, ...original);
+  }
 });
 test("work previews the merge position within the selected host", () => {
   const markup = renderToStaticMarkup(

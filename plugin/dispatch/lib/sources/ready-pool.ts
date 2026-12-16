@@ -63,6 +63,8 @@ export interface PoolReading {
   readWarnings?: string[];
   /** The pool could not be read: its items are not known. */
   failed?: true;
+  /** Some candidates could not be checked against the selectors. */
+  partial?: true;
 }
 
 const NONE: PoolReading = { wanted: [], unplaced: [], states: null, read: 0 };
@@ -524,6 +526,7 @@ export async function readPoolPickups(
     bound === undefined
       ? undefined
       : { signal: bound.signal, deadline: bound.deadline };
+  const warnings = new Set<string>();
   const candidates = await listPoolCandidates(
     tracker,
     pool,
@@ -531,20 +534,26 @@ export async function readPoolPickups(
     names,
     unassignedIssues,
     policy,
-    options,
+    { ...options, onWarning: (message) => warnings.add(message) },
     bound,
   );
-  if ("reading" in candidates) return candidates.reading;
+  if ("reading" in candidates)
+    return {
+      ...candidates.reading,
+      ...(warnings.size === 0
+        ? {}
+        : {
+            readWarnings: [
+              ...new Set([
+                ...(candidates.reading.readWarnings ?? []),
+                ...warnings,
+              ]),
+            ],
+          }),
+    };
   const issues = candidates.issues;
   const read = moverReader(tracker, stateChangedBy, cache, bound);
-  const query = pool.query;
-  const selected: PoolIssue[] = [];
-  let unknown = 0;
-  for (const issue of issues) {
-    const match = query === undefined ? true : matchesSelectors(issue, query);
-    if (match === true) selected.push(issue);
-    else if (match === null) unknown += 1;
-  }
+  const { selected, unknown } = selectCandidates(issues, pool.query, warnings);
   const out = await placeAll(
     read,
     blockerReader(tracker, cache, bound, view),
@@ -558,23 +567,43 @@ export async function readPoolPickups(
     pool,
     issues.length,
     selected.length,
-    unknown,
+    unknown.length,
     {
       options,
       bound,
       limited: out.reading.limited !== undefined,
     },
   );
-  const readWarnings = [
-    ...new Set(issues.flatMap((issue) => issue.readWarnings ?? [])),
-  ];
+
   return {
     ...out.reading,
     ...census,
+    unplaced: [...out.reading.unplaced, ...unknown],
+    ...(unknown.length === 0 ? {} : { partial: true as const }),
     states: names,
     wanted: out.ranked.map((c) => wantedOf(c.issue, identity, c.by)),
-    ...(readWarnings.length === 0 ? {} : { readWarnings }),
+    ...(warnings.size === 0 ? {} : { readWarnings: [...warnings] }),
   };
+}
+
+function selectCandidates(
+  issues: PoolIssue[],
+  query: NonNullable<DispatchSection["pool"]>["query"],
+  warnings: Set<string>,
+) {
+  const selected: PoolIssue[] = [];
+  const unknown: Unplaced[] = [];
+  for (const issue of issues) {
+    for (const warning of issue.readWarnings ?? []) warnings.add(warning);
+    const match = query === undefined ? true : matchesSelectors(issue, query);
+    if (match === true) selected.push(issue);
+    else if (match === null)
+      unknown.push({
+        ...rowOf(issue, selectorRejection(match)).row,
+        readFailed: true,
+      });
+  }
+  return { selected, unknown };
 }
 
 async function countPoolExclusions(

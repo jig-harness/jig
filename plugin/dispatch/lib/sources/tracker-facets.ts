@@ -16,6 +16,10 @@
  * A facet read that fails or is stopped is one line on the record; the
  * pickups are read whatever it answered.
  */
+import { withScreenCoverage } from "../../../shared/facet-screens.ts";
+import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
+import { isRateLimited } from "../../../shared/outbound/budget.ts";
+import { heldRead } from "./bounded.ts";
 import type {
   Facet,
   FacetStores,
@@ -127,6 +131,54 @@ export async function readFacetStores(
   }
 }
 
+/** Share each screen answer with the steward and keep the assigned read's deadline. */
+async function assignedScreens(
+  tracker: Tracker,
+  issues: PoolIssue[],
+  bound: FacetBound,
+): Promise<Outcome<PoolIssue[], "unreadable">> {
+  if (!tracker.unavailableFacets) return ok(issues);
+  const checked: PoolIssue[] = [];
+  for (const issue of issues) {
+    const row = await heldRead(bound, "checking issue screens", async () =>
+      ok(await withScreenCoverage(tracker, issue, bound.signal)),
+    );
+    if (!row.ok) return row;
+    checked.push(row.value);
+  }
+  return ok(checked);
+}
+
+/** A failed diagnostic leaves the assignments usable unless the tracker is rate limited. */
+export async function assignmentReport(
+  tracker: Tracker,
+  assigned: Outcome<PoolIssue[], "stopped" | "unreadable">,
+  stores: FacetRecord | undefined,
+  bound: FacetBound | undefined,
+): Promise<
+  Outcome<
+    { issues: PoolIssue[]; record: FacetRecord | undefined },
+    "stopped" | "unreadable"
+  >
+> {
+  if (!assigned.ok) return assigned;
+  const issues = assigned.value;
+  if (!stores?.stores || !bound) return ok({ issues, record: stores });
+  try {
+    const checked = await assignedScreens(tracker, issues, bound);
+    if (!checked.ok)
+      return ok({ issues, record: { failed: line(checked.failure.reason) } });
+    return ok({
+      issues: checked.value,
+      record: { ...stores, gaps: facetGaps(checked.value, stores.stores) },
+    });
+  } catch (error) {
+    if (isRateLimited(error))
+      return failed("unreadable", failureText(error), error);
+    return ok({ issues, record: { failed: line(failureText(error)) } });
+  }
+}
+
 /** Whether an item lacks `facet`; an epic needs no size. */
 function lacks(issue: PoolIssue, facet: Facet): boolean {
   if (facet === "priority") return issue.priority === 0;
@@ -139,7 +191,7 @@ function lacks(issue: PoolIssue, facet: Facet): boolean {
  * store in `stores`. A facet with no store (none, or in conflict) asks
  * nothing; with no stores read, no item is a gap.
  */
-export function facetGaps(
+function facetGaps(
   issues: ReadonlyArray<PoolIssue>,
   stores: ReadonlyArray<FacetStoreLine>,
 ): Array<{ key: string; missing: Facet[] }> {
@@ -147,7 +199,9 @@ export function facetGaps(
   return issues
     .map((i) => ({
       key: i.identifier,
-      missing: kept.filter((f) => lacks(i, f)),
+      missing: kept.filter(
+        (f) => lacks(i, f) && !i.unavailableFacets?.includes(f),
+      ),
     }))
     .filter((g) => g.missing.length > 0);
 }

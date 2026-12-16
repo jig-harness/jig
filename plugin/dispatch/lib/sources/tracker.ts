@@ -81,7 +81,7 @@ import { failureText } from "../text.ts";
 import { failedBy, outboundFailure } from "../../../shared/outbound/failure.ts";
 import {
   type FacetBound,
-  facetGaps,
+  assignmentReport,
   facetSummary,
   readFacetStores,
   reportBound,
@@ -177,16 +177,6 @@ function workingNames(tracker: Tracker): string {
         .filter((name) => name !== null),
     ),
   ].join(" or ");
-}
-
-/** The facet record with the assigned items that lack a facet, where the stores were read. */
-function withGaps(
-  stores: FacetRecord,
-  issues: ReadonlyArray<PoolIssue>,
-): FacetRecord {
-  return stores.stores === undefined
-    ? stores
-    : { ...stores, gaps: facetGaps(issues, stores.stores) };
 }
 
 /**
@@ -445,10 +435,14 @@ async function readFactoryPickups(
     return limitedFactory(tracker, identity, view.limited, stores, view);
   if (view?.unavailable !== undefined)
     return unavailableFactory(tracker, identity, view, stores);
-  const assigned =
+  const assigned = await assignmentReport(
+    tracker,
     view === undefined
       ? await readAssigned(tracker, identity, section, bound)
-      : ok(factoryItems(tracker, section, view));
+      : ok(factoryItems(tracker, section, view)),
+    stores,
+    bound,
+  );
   if (!assigned.ok && isRateLimited(assigned.failure.cause))
     return limitedFactory(
       tracker,
@@ -465,7 +459,7 @@ async function readFactoryPickups(
       stores,
       assigned.failure,
     );
-  const issues = assigned.value;
+  const { issues, record } = assigned.value;
   const read = await trustedAndClaimed(
     tracker,
     identity,
@@ -500,7 +494,7 @@ async function readFactoryPickups(
     tick,
   );
   unplaced.push(...claimed.unplaced);
-  const record = factoryFacetRecord(stores, facets, issues);
+
   return {
     read: {
       record: "tracker",
@@ -524,17 +518,6 @@ async function readFactoryPickups(
       ),
     claimed: claimed.items,
   };
-}
-
-/** Facet gaps belong to a report only when that read was requested. */
-function factoryFacetRecord(
-  stores: FacetRecord | undefined,
-  facets: PickupBounds | undefined,
-  issues: PoolIssue[],
-): FacetRecord | undefined {
-  return stores === undefined || facets === undefined
-    ? undefined
-    : withGaps(stores, issues);
 }
 
 function progressRows(
@@ -933,7 +916,7 @@ function withPool(
     ]),
     // A pool that was not read may hold an ended pickup's item: the reading
     // is partial, so its record is kept.
-    ...(pool.limited !== undefined || pool.failed === true
+    ...(pool.partial || pool.limited !== undefined || pool.failed === true
       ? { partial: true as const }
       : {}),
   };

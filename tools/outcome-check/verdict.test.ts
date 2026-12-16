@@ -7,7 +7,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Admission } from "./admission.ts";
 import type { Goal, Observation } from "./handoff.ts";
-import { reopenFindings, verdictOf } from "./verdict.ts";
+import { compareOutcome, reopenFindings, verdictOf } from "./verdict.ts";
 
 const goal: Goal = {
   effect: "Task completion rises",
@@ -197,5 +197,16 @@ describe("reopenFindings", () => {
       reopenFindings([{ id: "f-1", status: "closed" }], [live(0.67)], 4500)
         .reopened,
     ).toEqual([]);
+  });
+});
+
+describe("compareOutcome", () => {
+  it("is the rule the verdict applies to one outcome value", () => {
+    expect(compareOutcome(goal, 0.7).status).toBe("improved");
+    expect(compareOutcome(goal, 0.4).status).toBe("regressed");
+    expect(compareOutcome(goal, 0.61).status).toBe("inconclusive");
+    expect(compareOutcome({ ...goal, direction: "decrease" }, 0.4).status).toBe(
+      "improved",
+    );
   });
 });

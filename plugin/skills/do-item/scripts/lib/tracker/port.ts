@@ -295,6 +295,8 @@ export interface PoolIssue {
   readWarnings?: string[];
   /** Nonempty native/field stores whose values have no canonical mapping. Never overwrite them through a canonical move. */
   unmappedFacets?: Facet[];
+  /** Empty facets absent from both screens when checked for diagnostics. */
+  unavailableFacets?: Facet[];
   identifier: string;
   title: string;
   url: string | null;
@@ -407,6 +409,8 @@ export type FacetStoreKind = "native" | "field" | "label";
  * further request or page, and fails the read.
  */
 export interface FacetReadOptions {
+  /** Receive listing caveats directly instead of on each issue, even for an empty result. */
+  onWarning?: (message: string) => void;
   signal?: AbortSignal;
   /** Epoch milliseconds. */
   deadline?: number;
@@ -913,12 +917,17 @@ export interface Tracker
     issue: NewIssue,
     options?: { parentPending?: boolean },
   ): Promise<{ labels: string[]; nativeType: string | null }>;
-  /** Candidate facets absent from the type's create screen and, for an existing issue, its edit screen. */
+  /**
+   * Candidate facets absent from the type's create screen and, for an existing
+   * issue, its edit screen. `editOnly` asks only the edit screen of
+   * `issueKey`: what a change to that issue can write.
+   */
   unavailableFacets?(
     nativeType: string | null,
     facets: readonly Facet[],
     issueKey?: string,
     signal?: AbortSignal,
+    options?: { editOnly?: boolean },
   ): Promise<Facet[]>;
   /** Change an issue. Throws on an empty patch, and as `createIssue` does. */
   updateIssue(
