@@ -300,7 +300,14 @@ export const NEED_FIELDS: Fields = {
     (hasFields(value, {
       signature: isSignature,
       count: isPositiveInteger,
-      members: listOf({ target: isString, since: isTime }),
+      members: listOf({
+        target: isString,
+        since: isTime,
+        // Older incident cards keep only their target and start. Newer cards
+        // also retain the member need, which must be as readable as a need
+        // stored directly on the line.
+        details: (v) => v === undefined || isLineNeed(v),
+      }),
       firstSeen: isTime,
       lastSeen: isTime,
     }) &&
