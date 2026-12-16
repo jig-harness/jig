@@ -56,6 +56,12 @@ describe("parseRecord", () => {
       const parsed = content(text);
       expect(parsed.ok ? null : parsed.failure.code).toBe("unsanitized");
     }
+    // Nested names cost one look at the text, however many there are.
+    for (const part of ['token="', "token=a&secret=b&"]) {
+      const long = part.repeat(Math.floor(180_000 / part.length));
+      expect(content(long).ok).toBe(true);
+      expect(content(`${long} ${token}`).ok).toBe(false);
+    }
     for (const text of ["token: string;", "tokens: 120", "secret: s.string()"])
       expect(content(text).ok).toBe(true);
   });

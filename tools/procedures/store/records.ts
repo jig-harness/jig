@@ -493,14 +493,14 @@ function semanticProblem(record: ParsedRecord): string | null {
 /**
  * Whether the text holds a token in a known vendor's form, alone or as a value.
  * The grammar also marks every value named like a secret (`token: string`);
- * those are ordinary source, which a snapshot may hold.
+ * those are ordinary source, which a snapshot may hold. What names a value is
+ * blanked first, so a token in one stands alone and one look finds it.
  */
 function holdsToken(text: string): boolean {
-  return scanCredentials(text).spans.some(({ start, end, what }) => {
-    if (what.kind === "token") return true;
-    const value = text.slice(start, end).replace(/^[^:=\s]*[:=\s"']+/, "");
-    return value.length < end - start && holdsToken(value);
-  });
+  const unnamed = text.replace(/[=:"'`]|\b(?:bearer|basic)\b/gi, " ");
+  return scanCredentials(unnamed).spans.some(
+    ({ what }) => what.kind === "token",
+  );
 }
 
 const withoutToken = (text: string): string =>

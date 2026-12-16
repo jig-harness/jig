@@ -106,7 +106,10 @@ export function readRecheck(
   if (unfit !== null) return { effect: "none", reason: unfit };
   const found = named("cause-found");
   if (found !== "")
-    return { effect: "finds-cause", reason: `the cause was found by ${found}` };
+    return {
+      effect: "finds-cause",
+      reason: `the cause was found at ${recheck.revision} by ${found}`,
+    };
   const failing = named("fail");
   const short =
     incomplete(fact, recheck) ?? (failing === "" ? null : `failed: ${failing}`);

@@ -88,7 +88,7 @@ address reads as an e-mail address.
 | `reservation` | Written before anything is sent. Study, instance, case, arm (`check` or `judge`), attempt number, start time (not before the study's seal) and the reserved charge in whole millionths of a US dollar (`reservedMicroUsd`). Number 1 is the first scheduled attempt whatever the arrival order. |
 | `settlement` | Once per reserved attempt: `complete` or `incomplete` with a reason, finish time (not before the reservation's start), elapsed milliseconds, charge (null while unresolved) and the arm's report in the protocol's shape. A judge also carries the digest of the check report it was given. |
 | `reconciliation` | The provider's usage for a reserved attempt, once. It stands over the settlement's own charge, whichever arrived first. |
-| `disposition` | A finding, the observation it is about, `accepted`, `rejected` or `deferred`, the reason, the date (not before that observation ended, and one decision an instant) and the condition for revisiting. |
+| `disposition` | A person's decision about a finding: the finding, the observation it is about, `accepted`, `rejected` or `deferred`, the reason, the date (not before that observation ended, and one decision an instant) and the condition for revisiting. |
 | `revisit` | That condition was met, when, and the evidence. |
 | `intervention` | A finding, `{repository, change, at}`, a [delivery goal](../../../GLOSSARY.md#delivery-goal) in its closed, bounded shape, validated by [`checkCapture`](../../outcome-check/handoff.ts) and for the finding's own scope, the corrected revision, required probes and the reopening rule. The key is the finding plus the outcome record key, so a replay creates nothing. |
 | `recheck` | An intervention's recheck: time, revision, scope, source (`live` or `historical-replay`), coverage and gap, probe results (`pass`, `fail` or `cause-found`) with evidence, and an optional measurement whose window has ended. |
@@ -103,8 +103,8 @@ finding ids, or evidence outside that case's manifest.
 Version 1 of a finding's identity is the digest of the version, the normalized
 repository, the instance, the normalized scope and the normalized cause. The
 rules are in [identity.ts](identity.ts): repository is lowercased without a
-scheme, user, trailing slash or `.git`, and without `github.com`, while any
-other host stays part of the name; scope has slashes and `./` normalized
+scheme, user, port, trailing slash or `.git`, and without `github.com`, while
+any other host stays part of the name; scope has slashes and `./` normalized
 and keeps its case; cause is lowercased with runs of spaces, underscores and
 hyphens as one `-`. A new rule needs a new version and a mapping.
 
@@ -130,11 +130,13 @@ hyphens as one `-`. A new rule needs a new version and a mapping.
   replay ever resolves.
 - **Recurrence**: the cause seen after the latest intervention reopens the
   finding, whether or not it had been resolved: in a case whose head commit is
-  no older than that change, or by a live same-scope recheck of it. After
+  no older than that change (by either arm, in a complete attempt or not), or
+  by a live same-scope recheck of it at whatever revision it ran. After
   resolution a recheck of any earlier intervention reopens it too. Resolving it
   again takes a new intervention. At equal times presence beats absence.
 - **Rejected** lasts until the decision's condition is met or another decision
-  is made: no intervention, recheck or recurrence ends it.
+  is made: no intervention, recheck or recurrence ends it. A decision about a
+  finding that is resolved at that time changes no status.
 - **Control cases** may be made up, so what they show never reopens a finding,
   and the report says so where only they showed one.
 - **Decisions** are all listed with every condition met, so a reason outlives
@@ -158,18 +160,19 @@ hyphens as one `-`. A new rule needs a new version and a mapping.
 
 ## Expiry
 
-**This cannot be undone.** `expire` clears the text of every bundle dated at or
-before the retention's cutoff, `--retention-days` (0 to 36500 whole days)
-before now or the `--as-of` instant: the snapshots, claims, recommendations and
-judge reasons. `--retention-days 0` clears all of it
-dated up to that instant. A later `--as-of` clears more, and there is no dry
-run. The report
-is no backup: it quotes only each finding's latest claim and recommendation,
-and `expire` replaces it with one without them. To keep the text, copy the
-whole store directory while nothing has it open. Digests, evidence references, decisions, costs and
-every state stay, and the report names each missing, expired or damaged bundle
-(bytes that no longer match their digest) with the comparisons that can no
-longer be reproduced.
+**This cannot be undone, and there is no dry run.** `expire` clears the text
+of every bundle dated at or before its cutoff: the snapshots, claims,
+recommendations and judge reasons. The cutoff is `--retention-days` (0 to
+36500 whole days) before now, or before the `--as-of` instant. So
+`--retention-days 0` clears everything up to that instant, and an `--as-of` in
+the future clears text that is still inside its retention today.
+
+The report is no backup: it quotes only each finding's latest claim and
+recommendation, and `expire` replaces it with one without them. To keep the
+text, copy the whole store directory while nothing has it open. Digests,
+evidence references, decisions, costs and every state stay. The report names
+each missing, expired or damaged bundle (bytes that no longer match their
+digest) with the comparisons that can no longer be reproduced.
 
 The report files go first, then the bytes, in one transaction. SQLite
 overwrites what it deletes (`secure_delete`, on from the store's first write),
@@ -181,8 +184,9 @@ text, because another process had the store open, so run it again. The report
 it leaves describes the `--as-of` instant; run `report` for the present.
 
 A replayed bundle or settlement never restores expired bytes; only a later
-record of the same text does. Nothing but bundle text expires, so put no
-excerpt in an attempt's reason, a decision or a recheck's evidence.
+record of the same text does. Recording a damaged bundle again repairs it.
+Nothing but bundle text expires, so put no excerpt in an attempt's reason, a
+decision or a recheck's evidence.
 
 ## Layout
 

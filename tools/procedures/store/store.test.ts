@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { openDatabase } from "../../../plugin/shared/records/db.ts";
-import { Defect } from "../../../plugin/shared/errors.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { truncateLog } from "./expiry.ts";
 import { escapeMarkdown, renderMarkdown } from "./markdown.ts";
 import { storeSlug } from "./location.ts";
@@ -395,6 +395,10 @@ describe("report files and expiry together", () => {
     db.run("UPDATE bundles SET content = 'altered'");
     db.close();
     expect(missing()?.state).toBe("damaged");
+    // The same bundle again puts the right bytes back, once.
+    expect(put(store, snapshot).created).toBe(true);
+    expect(missing()).toBeUndefined();
+    expect(put(store, snapshot).created).toBe(false);
     store.close();
   });
 

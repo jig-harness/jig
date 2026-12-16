@@ -53,9 +53,9 @@ export interface FindingRow {
   claim: string | null;
   recommendation: string | null;
   observations: number;
-  /** Where each observation was made and the manifest inputs it cites. */
   /** The kinds of case that showed it. */
   cohorts: StudyCase["cohort"][];
+  /** Where each observation was made and the manifest inputs it cites. */
   evidence: {
     study: string;
     case: string;

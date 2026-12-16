@@ -48,7 +48,7 @@ export function normalizeRepository(text: string): string {
     .toLowerCase()
     .replace(/^[a-z][a-z+]*:\/\//, "")
     .replace(/^[^@/]+@/, "")
-    .replace(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+):/, "$1/")
+    .replace(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+):(?:\d+\/)?/, "$1/")
     .replace(/^github\.com\//, "")
     .replace(/\/+$/, "")
     .replace(/\.git$/, "");

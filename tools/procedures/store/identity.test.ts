@@ -21,6 +21,7 @@ describe("normalization", () => {
       "http://github.com/Example/App.git",
       "git@github.com:example/app.git",
       "ssh://git@github.com/example/app.git",
+      "ssh://git@github.com:22/example/app.git",
       "  example/app  ",
     ];
     for (const spelling of spellings)

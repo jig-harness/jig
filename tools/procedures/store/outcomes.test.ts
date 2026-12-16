@@ -226,7 +226,7 @@ describe("several interventions and decisions", () => {
           ],
         },
         "finds-cause",
-        "R7",
+        "found at c1 by omission",
       ],
     ];
     for (const [index, [change]] of cases.entries())

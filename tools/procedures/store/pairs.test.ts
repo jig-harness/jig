@@ -433,6 +433,31 @@ describe("paired counts", () => {
     expect(put(store, omitted).created).toBe(false);
   });
 
+  it("leaves out a result or a charge that came after the as-of instant", () => {
+    const { store, studyId } = seeded();
+    put(store, {
+      version: 1,
+      type: "reconciliation",
+      study: studyId,
+      instance: "machine-defaults",
+      case: "D",
+      arm: "check",
+      number: 1,
+      at: "2026-12-20T00:00:00.000Z",
+      chargeMicroUsd: 777_000,
+    });
+    const check = (instant: string) =>
+      store
+        .model(parseMs(instant))
+        .attempts.find((item) => item.arm === "check");
+    expect(check("2026-12-16T01:01:59.999Z")?.status).toBe("unsettled");
+    expect(check("2026-12-16T01:02:00.000Z")).toMatchObject({
+      status: "complete",
+      chargeMicroUsd: 120_000,
+    });
+    expect(check("2026-12-20T00:00:00.000Z")?.chargeMicroUsd).toBe(777_000);
+  });
+
   it("leaves out an attempt reserved after the as-of instant", () => {
     const store = openExample();
     const { id } = put(store, study());

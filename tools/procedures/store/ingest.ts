@@ -110,12 +110,25 @@ function putStudy(
 /**
  * Keep one text of a study. Records that share a text share its row, retained
  * for the latest of them whichever arrived first. Only a later record brings
- * back bytes that expired, never a replay.
+ * back bytes that expired, never a replay; a replay does repair a damaged copy.
  */
 function keepText(
   db: Database,
   text: Pick<BundleRecord, "study" | "digest" | "at" | "content">,
 ): void {
+  const held = db
+    .query("SELECT at, content FROM bundles WHERE study = ? AND digest = ?")
+    .get(text.study, text.digest) as {
+    at: string;
+    content: string | null;
+  } | null;
+  const damaged =
+    held?.content != null && sha256Hex(held.content) !== text.digest;
+  if (damaged)
+    db.query("DELETE FROM bundles WHERE study = ? AND digest = ?").run(
+      text.study,
+      text.digest,
+    );
   db.query(
     `INSERT INTO bundles (study, digest, at, size, content) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (study, digest) DO UPDATE
@@ -124,7 +137,7 @@ function keepText(
   ).run(
     text.study,
     text.digest,
-    text.at,
+    damaged && held.at > text.at ? held.at : text.at,
     Buffer.byteLength(text.content),
     text.content,
   );
