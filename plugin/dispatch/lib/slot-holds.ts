@@ -136,6 +136,7 @@ export function sharesAnySlot(
  * under its own stage. `records` is the set after the removal.
  */
 export function releaseRecordHeld(
+  accounts: MachineAccount[],
   slots: { held: number; heldByStage?: StageHeld } | undefined,
   records: readonly ReadRecord[],
   removed: LaunchRecord,
@@ -144,5 +145,9 @@ export function releaseRecordHeld(
   if (shared) return;
   shiftRecordHeld(slots, removed, -1);
   for (const { record } of records.filter((r) => holds(r.state)))
-    if (record.replaces === removed.id) shiftRecordHeld(slots, record, 1);
+    if (
+      record.replaces === removed.id &&
+      accountOf(accounts, record) === accountOf(accounts, removed)
+    )
+      shiftRecordHeld(slots, record, 1);
 }

@@ -341,6 +341,7 @@ function release(state: ApplyState, record: LaunchRecord): void {
   giveBackLaunch(record);
   state.records = state.records.filter((r) => r.record.id !== record.id);
   releaseRecordHeld(
+    state.table.map((s) => s.account),
     slotsOf(state.table, record),
     state.records,
     record,
@@ -900,6 +901,7 @@ export function dropPendingRecord(
   giveBackLaunch(record);
   state.records = state.records.filter((r) => r.record.id !== record.id);
   releaseRecordHeld(
+    state.table.map((s) => s.account),
     slotsOf(state.table, record),
     state.records,
     record,
