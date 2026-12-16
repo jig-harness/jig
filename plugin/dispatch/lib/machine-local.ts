@@ -553,40 +553,25 @@ function editBatches(edits: Edit[]): Edit[][] {
 
 type Retained = { config: MachineConfig; accepted: Edit[]; problems: string[] };
 
-/** A failed batch without the one edit whose loss lets the rest stand together. */
-function withoutOneEdit(
-  values: unknown,
-  accepted: Edit[],
-  batch: Edit[],
-  base: MachineConfig,
-  parse: Parse,
-): { dropped: Edit; kept: Edit[]; config: MachineConfig } | null {
-  if (batch.length < 2) return null;
-  for (const [index, dropped] of batch.entries()) {
-    const kept = batch.filter((_, other) => other !== index);
-    const trial = applyEdits(values, [...accepted, ...kept], base, parse);
-    if (trial.ok) return { dropped, kept, config: trial.value };
-  }
-  return null;
-}
+const DEPENDENT_KEYS = new Set(["stage_caps", "max_per_account"]);
 
-/** Retain what a failed batch can: its dependent edits minus one, else edit by edit. */
+/** Retain what a failed batch can: the cap and ceiling together first, since each depends on the other, then every other edit alone. */
 function retainBatch(
   values: unknown,
   batch: Edit[],
-  reason: string,
   into: Retained,
   base: MachineConfig,
   parse: Parse,
 ): void {
-  const lean = withoutOneEdit(values, into.accepted, batch, base, parse);
-  if (lean) {
-    into.problems.push(`saved setting ${lean.dropped.path}: ${reason}`);
-    into.accepted.push(...lean.kept);
-    into.config = lean.config;
-    return;
+  const pair = batch.filter((edit) => DEPENDENT_KEYS.has(edit.key));
+  const together = applyEdits(values, [...into.accepted, ...pair], base, parse);
+  const lead = pair.length > 1 && together.ok ? pair : [];
+  if (together.ok && lead.length > 0) {
+    into.accepted.push(...lead);
+    into.config = together.value;
   }
   for (const edit of batch) {
+    if (lead.includes(edit)) continue;
     const single = applyEdits(values, [...into.accepted, edit], base, parse);
     if (single.ok) {
       into.accepted.push(edit);
@@ -613,7 +598,7 @@ function retainEdits(
       out.accepted.push(...batch);
       out.config = next.value;
     } else {
-      retainBatch(values, batch, next.failure.reason, out, base, parse);
+      retainBatch(values, batch, out, base, parse);
     }
   }
   return out;
