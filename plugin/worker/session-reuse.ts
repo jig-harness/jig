@@ -477,6 +477,41 @@ export function releaseSession(plan: SessionPlan | null): void {
   heldLocks.delete(plan.lockPath);
 }
 
+function sessionResultBase(plan: SessionPlan): WorkerSessionResult {
+  return { key: plan.key, reused: false, recorded: false, note: plan.note };
+}
+
+function finishAnsweredSession(
+  plan: SessionPlan,
+  id: string,
+  resume: boolean,
+  nowMs: number,
+  base: WorkerSessionResult,
+): WorkerSessionResult {
+  const now = isoFromMs(nowMs);
+  const recorded = writeRecord(plan.recordPath, {
+    version: 1,
+    ...plan.identity,
+    session_id: id,
+    created_at: resume && plan.prior !== null ? plan.prior.created_at : now,
+    last_used_at: now,
+  });
+  if (
+    recorded &&
+    !resume &&
+    plan.prior !== null &&
+    plan.prior.session_id !== id
+  )
+    removeTranscripts(plan.prior.config_dir, plan.prior.session_id);
+  if (!recorded && !resume) removeTranscripts(plan.identity.config_dir, id);
+  return {
+    ...base,
+    reused: resume,
+    recorded,
+    note: recorded ? plan.note : "session record could not be written",
+  };
+}
+
 /**
  * Settle the record after the run: refresh it when the brief answered, drop it
  * (and the transcript) when a resumed run failed, and tidy the transcript a
@@ -487,42 +522,14 @@ export function finishSession(
   status: WorkerStatus,
   nowMs: number = currentMs(),
 ): WorkerSessionResult {
-  const base = {
-    key: plan.key,
-    reused: false,
-    recorded: false,
-    note: plan.note,
-  };
+  const base = sessionResultBase(plan);
   if (plan.argv === null) return base;
   // The run is settled here, so a later teardown leaves its transcript alone.
   if (plan.lockPath !== null && heldLocks.has(plan.lockPath))
     heldLocks.set(plan.lockPath, null);
   const { id, resume } = plan.argv;
   const answered = status === "ok" || status === "blocked";
-  if (answered) {
-    const now = isoFromMs(nowMs);
-    const recorded = writeRecord(plan.recordPath, {
-      version: 1,
-      ...plan.identity,
-      session_id: id,
-      created_at: resume && plan.prior !== null ? plan.prior.created_at : now,
-      last_used_at: now,
-    });
-    if (
-      recorded &&
-      !resume &&
-      plan.prior !== null &&
-      plan.prior.session_id !== id
-    )
-      removeTranscripts(plan.prior.config_dir, plan.prior.session_id);
-    if (!recorded && !resume) removeTranscripts(plan.identity.config_dir, id);
-    return {
-      ...base,
-      reused: resume,
-      recorded,
-      note: recorded ? plan.note : "session record could not be written",
-    };
-  }
+  if (answered) return finishAnsweredSession(plan, id, resume, nowMs, base);
   if (resume) removeQuietly(plan.recordPath);
   removeTranscripts(plan.identity.config_dir, id);
   return {

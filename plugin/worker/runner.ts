@@ -27,6 +27,7 @@ import { currentMs, isoFromMs } from "../shared/time.ts";
 import { redactWorkerText } from "./env.ts";
 import { readContextFile } from "./context-file.ts";
 import { parentSessionOf } from "./parent-session.ts";
+import { promptBudgetProblem } from "./prompt-budget.ts";
 import {
   type AdmittedRolePlan,
   evaluateRoleAdmission,
@@ -41,13 +42,7 @@ import {
 import { KEEP_MARKER, reapExpiredRuns } from "./reaper.ts";
 import { validateSessionRequest } from "./session-reuse.ts";
 import { appendWorkerTelemetry, buildTelemetryRecord } from "./telemetry.ts";
-import {
-  buildWorkerPrompt,
-  MAX_PROMPT_BYTES,
-  promptProblem,
-  resolveWorkerMode,
-  resolveWorkerTools,
-} from "./tools.ts";
+import { resolveWorkerMode, resolveWorkerTools } from "./tools.ts";
 import { snapshotTree } from "./tree.ts";
 import {
   defaultModeForRole,
@@ -814,52 +809,6 @@ function finalizeRunManifest(params: {
   );
   writeFileSync(join(ctx.runDir, "manifest.json"), json, { mode: 0o600 });
   return { exitCode, manifest, manifestJson: json };
-}
-
-/**
- * Why a brief rendered with the longest selected profile cannot be one process
- * argument, or null. Rendering each brief before any of them starts keeps an
- * over-limit prompt a usage error rather than a failed launch. No account is
- * chosen yet, so whether a read-only worker gets a shell is unknown: both
- * wordings are rendered and each must fit.
- */
-function promptBudgetProblem(params: {
-  briefs: ReadonlyArray<{ path: string; text: string }>;
-  profiles: ReadonlyMap<string, string>;
-  mode: WorkerMode;
-  tools: readonly string[] | null;
-  timeoutMs: number;
-  context: string | null;
-}): string | null {
-  let profile: string | undefined;
-  for (const guidance of params.profiles.values())
-    if (profile === undefined || guidance.length > profile.length)
-      profile = guidance;
-  const startedMs = currentMs();
-  for (const brief of params.briefs) {
-    for (const readOnlyShell of [false, true]) {
-      const prompt = buildWorkerPrompt({
-        mode: params.mode,
-        tools: params.tools,
-        readOnlyShell,
-        timeoutMs: params.timeoutMs,
-        startedMs,
-        briefText: brief.text,
-        context: params.context,
-        ...(profile === undefined ? {} : { profile }),
-      });
-      const bytes = Buffer.byteLength(prompt);
-      // Exact-secret masking can replace any eight-byte run with the
-      // ten-byte marker. Budget its worst possible expansion before launch.
-      const problem =
-        promptProblem(prompt) ??
-        (bytes + Math.floor(bytes / 8) * 2 > MAX_PROMPT_BYTES
-          ? `the rendered prompt can grow beyond ${MAX_PROMPT_BYTES} bytes after secret redaction`
-          : null);
-      if (problem !== null) return `--brief ${brief.path}: ${problem}`;
-    }
-  }
-  return null;
 }
 
 /**

@@ -14,8 +14,8 @@ import type {
   MachineAccount,
   MachineConfig,
 } from "../dispatch/lib/machine-config.ts";
-import { spendOf } from "../dispatch/lib/provider-spend.ts";
 import { StageStream } from "../dispatch/lib/stream-redact.ts";
+import { spendOf } from "../dispatch/lib/provider-spend.ts";
 import { resolvedModelFor } from "../dispatch/lib/worker-profiles.ts";
 import {
   WORKERS_DEFAULTS,
@@ -30,9 +30,14 @@ import {
   settleOpenReservation,
 } from "../shared/outbound/provider-budget.ts";
 import { microsOf } from "../shared/outbound/provider-money.ts";
-import { run } from "../shared/proc.ts";
+import type { run } from "../shared/proc.ts";
 import { currentMs, isoFromMs } from "../shared/time.ts";
 import { prepareWorkerLaunch, redactWorkerText } from "./env.ts";
+import {
+  persistRedactedContext,
+  runWorkerProcess,
+  settledSession,
+} from "./execute-runtime.ts";
 import type { LeaseHandle } from "./leases.ts";
 import { accountHarnessName, accountProviderName } from "./policy.ts";
 import {
@@ -50,7 +55,6 @@ import { bestEffortRemoveTranscript } from "./transcripts.ts";
 import {
   buildHarnessCommand,
   buildWorkerPrompt,
-  deadlinePrefix,
   extractCitedPaths,
   hasReadOnlyShell,
   type OpenCodeParsed,
@@ -147,56 +151,6 @@ export interface BriefExecutionOutcome {
   secrets: readonly string[];
   worktreeRemoved: boolean;
   preSpawnRefusal?: { code: RefusalCode; reason: string };
-}
-
-function persistRedactedContext(
-  runDir: string,
-  context: string | null | undefined,
-  secrets: readonly string[],
-): void {
-  if (context == null) return;
-  writeFileSync(
-    join(runDir, "inbox", "context.md"),
-    `${redactWorkerText(context, secrets)}\n`,
-    { mode: 0o600 },
-  );
-}
-
-function settledSession(
-  plan: SessionPlan | null,
-  status: WorkerStatus,
-  fallback: WorkerBriefResult["session"],
-): WorkerBriefResult["session"] {
-  return plan === null ? fallback : finishSession(plan, status);
-}
-
-async function runWorkerProcess(params: {
-  argv: string[];
-  env: Record<string, string>;
-  prompt: string;
-  timeoutMs: number;
-  cwd: string;
-  signal: AbortSignal;
-  stderrRedactor: StageStream;
-}) {
-  const promptInArgv = params.argv.includes(WORKER_PROMPT_TOKEN);
-  const argv = promptInArgv
-    ? params.argv.map((arg) =>
-        arg === WORKER_PROMPT_TOKEN ? params.prompt : arg,
-      )
-    : params.argv;
-  return run([...deadlinePrefix(params.timeoutMs), ...argv], {
-    cwd: params.cwd,
-    env: params.env,
-    ...(promptInArgv ? {} : { stdin: params.prompt }),
-    timeoutSec: params.timeoutMs / 1000,
-    signal: params.signal,
-    reapGroup: true,
-    redactStderr: (chunk, final) => {
-      const took = params.stderrRedactor.take(Buffer.from(chunk)).text;
-      return final === true ? took + params.stderrRedactor.finish().text : took;
-    },
-  });
 }
 
 function writeOutboxMarkdown(
@@ -607,6 +561,7 @@ async function spawnAndCollectBrief(params: {
     argv: prepared.argv,
     env: prepared.env,
     prompt,
+    promptToken: WORKER_PROMPT_TOKEN,
     timeoutMs,
     cwd: execCwd,
     signal: abortSignal,

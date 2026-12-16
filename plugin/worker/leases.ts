@@ -297,8 +297,10 @@ function readEndedUnrecordedWallIds(
   ids: readonly string[],
 ): { ids: Set<string>; unreadable?: string } {
   const found = new Set<string>();
-  for (let i = 0; i < ids.length; i += 500) {
-    const chunk = ids.slice(i, i + 500);
+  const batches = Math.ceil(ids.length / 500);
+  for (const chunk of Array.from({ length: batches }, (_, batch) =>
+    ids.slice(batch * 500, (batch + 1) * 500),
+  )) {
     const rows = db
       .query(
         `SELECT id, exit FROM launches WHERE exit IS NOT NULL AND id IN (${chunk.map(() => "?").join(",")})`,
