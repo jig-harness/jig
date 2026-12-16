@@ -221,7 +221,7 @@ describe("Jira: a facet field missing from an issue type's screen", () => {
   });
 
   it("keeps both unsized issues out of a batch and advises sizing only the editable one", async () => {
-    const { t } = screenPair();
+    const { t, calls } = screenPair();
     const p = facetPolicy();
     const warnings: string[] = [];
     const { issues, sizeGaps } = await readPool(
@@ -231,6 +231,9 @@ describe("Jira: a facet field missing from an issue type's screen", () => {
       warnings,
     );
     expect(warnings).toEqual([]);
+    const edits = calls.filter((c) => c.route.endsWith("/editmeta"));
+    expect(edits[0]?.signal).toBeInstanceOf(AbortSignal);
+    expect(edits[1]?.signal).toBe(edits[0]?.signal);
     expect(issues).toEqual([]);
     expect(
       toLabellingGaps(sizeGaps, [], p).gaps.map((g) => g.identifier),

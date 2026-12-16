@@ -93,11 +93,12 @@ export async function readFixedPool(
   seed: string,
   warnings: string[],
   policy: BatchPolicy,
+  signal: AbortSignal,
 ): Promise<{ issues: PoolIssue[]; sizeGaps: PoolIssue[] }> {
   const members: PoolIssue[] = [];
   for (const key of fixed) {
     if (key === seed) continue;
-    const member = await batchIssue(tracker, policy, key);
+    const member = await batchIssue(tracker, policy, key, signal);
     if (member === null) warnings.push(`fixed member ${key} was not found`);
     else if (member.identifier !== key)
       warnings.push(`fixed member ${key} came back as ${member.identifier}`);

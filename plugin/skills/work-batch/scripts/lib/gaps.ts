@@ -13,7 +13,8 @@
  * least urgent.
  */
 
-import { withScreenCoverage } from "../../../do-item/scripts/lib/tracker/facets/screens.ts";
+import { withScreenCoverage } from "../../../../shared/facet-screens.ts";
+import { JIRA_TIMEOUT_MS } from "../../../do-item/scripts/lib/tracker/jira/transport.ts";
 import type {
   PoolIssue,
   Tracker,
@@ -138,6 +139,7 @@ export async function readPool(
   poolLabels: string[],
   policy: BatchPolicy,
   warnings: string[],
+  signal = batchScreenSignal(),
 ): Promise<{ issues: PoolIssue[]; sizeGaps: PoolIssue[] }> {
   const issues = await tracker.openIssues(
     policy.facets
@@ -162,7 +164,10 @@ export async function readPool(
           }
         : { withSomeOf: [poolLabels], withNoneOf: policy.sizes ?? [] },
     );
-    return { issues, sizeGaps: await batchScreens(tracker, policy, sizeGaps) };
+    return {
+      issues,
+      sizeGaps: await batchScreens(tracker, policy, sizeGaps, signal),
+    };
   } catch (err) {
     warnings.push(
       `the labelling-gap read failed (${err instanceof Error ? err.message : String(err)}); gaps are not reported, so an area that looks drained may still hold issues with no ${policy.facets ? "priority or no " : ""}size`,
@@ -217,16 +222,22 @@ export function gapLines(
   ];
 }
 
+/** All screen checks in one proposal share one tracker request allowance. */
+export function batchScreenSignal() {
+  return AbortSignal.timeout(JIRA_TIMEOUT_MS);
+}
+
 /** Check only the fields whose absence can lead to advice about batching. */
 export async function batchScreens(
   tracker: Tracker,
   policy: BatchPolicy,
   issues: PoolIssue[],
+  signal: AbortSignal,
 ) {
   if (!policy.facets || !tracker.unavailableFacets) return issues;
   const checked: PoolIssue[] = [];
   for (const issue of issues)
-    checked.push(await withScreenCoverage(tracker, issue, undefined, ["size"]));
+    checked.push(await withScreenCoverage(tracker, issue, signal, ["size"]));
   return checked;
 }
 
@@ -235,9 +246,10 @@ export async function batchIssue(
   tracker: Tracker,
   policy: BatchPolicy,
   key: string,
+  signal: AbortSignal,
 ) {
   const issue = await tracker.poolIssue(key);
   return issue && policy.facets
-    ? withScreenCoverage(tracker, issue, undefined, ["size"])
+    ? withScreenCoverage(tracker, issue, signal, ["size"])
     : issue;
 }

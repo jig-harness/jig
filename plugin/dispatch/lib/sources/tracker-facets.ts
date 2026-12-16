@@ -16,7 +16,7 @@
  * A facet read that fails or is stopped is one line on the record; the
  * pickups are read whatever it answered.
  */
-import { withScreenCoverage } from "../../../skills/do-item/scripts/lib/tracker/facets/screens.ts";
+import { withScreenCoverage } from "../../../shared/facet-screens.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { isRateLimited } from "../../../shared/outbound/budget.ts";
 import { heldRead } from "./bounded.ts";

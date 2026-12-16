@@ -1,5 +1,5 @@
 /** The owner host schedules an admitted, bounded pass; the pass has no launch authority. */
-import { withScreenCoverage } from "../../../skills/do-item/scripts/lib/tracker/facets/screens.ts";
+import { withScreenCoverage } from "../../../shared/facet-screens.ts";
 import { admittedVendor, codexLaunchFields } from "../accounts.ts";
 import { factsOf } from "./drive-hold.ts";
 import { readFailures } from "../failures.ts";
@@ -898,10 +898,11 @@ export async function stewardQueue(
         item.queueIssue ?? (await tracker.poolIssue(item.key, signal));
       if (row !== null)
         queue.push(await withScreenCoverage(tracker, row, signal));
-    } catch {
+    } catch (error) {
       return failed(
         "unread",
         `the queued item ${item.key} did not read for the steward's digest`,
+        error,
       );
     }
   }

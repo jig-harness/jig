@@ -72,6 +72,7 @@ import {
 } from "./lib/eligibility.ts";
 import {
   batchScreens,
+  batchScreenSignal,
   batchIssue,
   gapLines,
   type LabellingGap,
@@ -558,7 +559,8 @@ async function runIssueAnchor(
   opts: BuildOptions,
 ): Promise<Proposal> {
   const warnings: string[] = [];
-  const seed = await batchIssue(tracker, policy, requested);
+  const signal = batchScreenSignal();
+  const seed = await batchIssue(tracker, policy, requested, signal);
   if (seed === null) refuse(`issue ${requested} not found`);
   // Pin the seed by the tracker’s spelling of the key.
   const key = seed.identifier;
@@ -577,7 +579,7 @@ async function runIssueAnchor(
         .sort(),
     };
     const children = await tracker.openChildren(key);
-    const checked = await batchScreens(tracker, policy, children);
+    const checked = await batchScreens(tracker, policy, children, signal);
     return buildProposal(anchor, checked, policy, opts, warnings, []);
   }
 
@@ -594,8 +596,8 @@ async function runIssueAnchor(
   };
   const { issues, sizeGaps } =
     opts.fixed === undefined
-      ? await readPool(tracker, poolLabels, policy, warnings)
-      : await readFixedPool(tracker, opts.fixed, key, warnings, policy);
+      ? await readPool(tracker, poolLabels, policy, warnings, signal)
+      : await readFixedPool(tracker, opts.fixed, key, warnings, policy, signal);
   // The seed is kept whether or not the pool read returned it.
   const pool = unique([seed, ...issues.filter((i) => i.identifier !== key)]);
   return buildProposal(anchor, pool, policy, opts, warnings, sizeGaps);

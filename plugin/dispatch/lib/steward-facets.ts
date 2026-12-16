@@ -1,5 +1,5 @@
 /** A steward fills only a missing facet of an assignment it observed. */
-import { withScreenCoverage } from "../../skills/do-item/scripts/lib/tracker/facets/screens.ts";
+import { withScreenCoverage } from "../../shared/facet-screens.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type {
   Facet,
