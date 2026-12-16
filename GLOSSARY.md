@@ -729,6 +729,26 @@ make, use the entry's term instead.
   keeps the cause open and continues collecting evidence. Confirmed recovery
   closes the issue and re-arms reporting; silence does not. See
   [M11](modules/M11-process-observability/README.md#scheduled-failures-one-issue-per-cause).
+- <a id="watched-workflow"></a>**Watched workflow** — a workflow a repository
+  will name in `ci.watch_workflows` on its default branch. The hub will cache
+  its run references, and reconciliation and remediation will act on its
+  failures. Planned, not built yet: see the
+  [reactive remediation design](design/reactive-remediation.md#trusted-ref-watch-policy).
+- <a id="recovery-closure"></a>**Recovery closure** — closing the canonical
+  tracker issue on a later complete passing run of the
+  [watched workflow](#watched-workflow) that covers the same branch and scope
+  and executed the job, step or check whose failure opened the issue. A passing
+  run observed as older than the latest failure never closes it. Planned, not
+  built yet: see the
+  [reactive remediation design](design/reactive-remediation.md#owner-leased-m11-canonical-issue-reconciler).
+  *Avoid*: confirmed recovery, mechanical recovery (both name other ideas).
+- <a id="host-health"></a>**Host health** — the operational health of an
+  enrolled dispatch host, observed as a host silent past three of its tick
+  intervals, reporting repeated preflight or credential health failures, or a
+  hub partition reporting red apply lag or persistent webhook drift. The
+  design frames a silent or unhealthy host as a read-only operations card for
+  a person. Planned, not built yet: see the
+  [reactive remediation design](design/reactive-remediation.md#host-health-extension-silent-or-unhealthy-dispatch-hosts).
 
 - **ADR (architecture decision record)** — a short numbered document capturing
   one significant decision, its context, and its consequences. Append-only

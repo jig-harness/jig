@@ -31,7 +31,7 @@ import {
   WORK_KIND_ICONS,
 } from "./icons.ts";
 import { type LinkedWork, linkedWork } from "./linked.ts";
-import { derivedLink, type Forges, forgesOf } from "./links.ts";
+import { type Forges, forgesOf, resolveWorkLink } from "./links.ts";
 import { prNumber } from "./pr-state.ts";
 import {
   forgeStanding,
@@ -142,12 +142,7 @@ function LinkedLine({ repo, linked }: { repo: string; linked: LinkedWork }) {
       {linked.state === "some" ? (
         <ul className="wLinkedList">
           {linked.all.map((ref) => {
-            const url = safeHref(
-              ref.url ??
-                (forges === null
-                  ? null
-                  : derivedLink(repo, ref.target, forges)),
-            );
+            const url = resolveWorkLink(repo, ref.target, ref.url, forges);
             return (
               <li key={ref.target}>
                 <Glyph of={ref.pr ? FORGE_ICONS.open : WORK_KIND_ICONS.issue} />{" "}
@@ -310,19 +305,21 @@ function prShape(
 /** A pull request that leads its card: the forge's read of it and the line's story. */
 function LeadPr(props: WorkProps & { pr: string }) {
   const { line } = useContext(StandingSource);
+  const forges = forgesFor(line);
   const fact: DashboardPr | null = usePrFact(props.repo, props.target);
   const standing = useStanding(props.repo, props.pr, fact);
   const forge = forgeStanding(line, props.repo, Number(props.pr), fact);
+  const url = resolveWorkLink(
+    props.repo,
+    props.target,
+    fact?.url ?? props.url,
+    forges,
+  );
   const title =
     fact?.title ?? props.title ?? titleFromLine(line, props.repo, props.target);
   return (
     <Identity
-      shape={prShape(
-        { ...props, url: fact?.url ?? props.url, lead: true },
-        forge,
-        standing,
-        title,
-      )}
+      shape={prShape({ ...props, url, lead: true }, forge, standing, title)}
     />
   );
 }
@@ -330,9 +327,13 @@ function LeadPr(props: WorkProps & { pr: string }) {
 /** A pull request linked from an item's card: the line names only open ones, so it reads no forge. */
 function LinkedPr(props: WorkProps & { pr: string }) {
   const { line } = useContext(StandingSource);
+  const forges = forgesFor(line);
+  const url = resolveWorkLink(props.repo, props.target, props.url, forges);
   const title = props.title ?? titleFromLine(line, props.repo, props.target);
   return (
-    <Identity shape={prShape({ ...props, lead: false }, "open", null, title)} />
+    <Identity
+      shape={prShape({ ...props, url, lead: false }, "open", null, title)}
+    />
   );
 }
 
@@ -341,9 +342,7 @@ function Item(props: WorkProps & { lead: boolean }) {
   const { line } = useContext(StandingSource);
   const words = itemWords(trackerOf(line, props.repo));
   const forges = forgesFor(line);
-  const url =
-    props.url ??
-    (forges === null ? null : derivedLink(props.repo, props.target, forges));
+  const url = resolveWorkLink(props.repo, props.target, props.url, forges);
   const title = props.title ?? titleFromLine(line, props.repo, props.target);
   return (
     <Identity

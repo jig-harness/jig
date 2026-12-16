@@ -1,7 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { StageStream } from "../dispatch/lib/stream-redact.ts";
+import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { run } from "../shared/proc.ts";
+import { keepClaudeStreamLine } from "./claude-stream.ts";
 import { redactWorkerText } from "./env.ts";
 import { finishSession, type SessionPlan } from "./session-reuse.ts";
 import type { WorkerBriefResult, WorkerStatus } from "./types.ts";
@@ -40,6 +42,7 @@ export async function runWorkerProcess(params: {
   cwd: string;
   signal: AbortSignal;
   stderrRedactor: StageStream;
+  vendor: string;
 }) {
   const promptInArgv = params.argv.includes(params.promptToken);
   const argv = promptInArgv
@@ -54,6 +57,9 @@ export async function runWorkerProcess(params: {
     timeoutSec: params.timeoutMs / 1000,
     signal: params.signal,
     reapGroup: true,
+    ...(params.vendor === claudeCode.name
+      ? { keepStdoutLine: keepClaudeStreamLine }
+      : {}),
     redactStderr: (chunk, final) => {
       const took = params.stderrRedactor.take(Buffer.from(chunk)).text;
       return final === true ? took + params.stderrRedactor.finish().text : took;

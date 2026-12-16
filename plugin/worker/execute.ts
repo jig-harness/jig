@@ -7,6 +7,8 @@
  * commit, and tears down reservations/worktrees/forwarders/leases
  * unconditionally in `finally`.
  */
+import { answerText, classifyWorkerOutput } from "./classify.ts";
+import { parseClaudeJsonOutput } from "./claude-stream.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withheldNames } from "../dispatch/lib/credential-env.ts";
@@ -30,7 +32,6 @@ import {
   settleOpenReservation,
 } from "../shared/outbound/provider-budget.ts";
 import { microsOf } from "../shared/outbound/provider-money.ts";
-import type { run } from "../shared/proc.ts";
 import { currentMs, isoFromMs } from "../shared/time.ts";
 import { prepareWorkerLaunch, redactWorkerText } from "./env.ts";
 import {
@@ -57,9 +58,6 @@ import {
   buildWorkerPrompt,
   extractCitedPaths,
   hasReadOnlyShell,
-  type OpenCodeParsed,
-  parseBlockedResponse,
-  parseClaudeJsonOutput,
   parseOpenCodeOutput,
 } from "./tools.ts";
 import {
@@ -127,6 +125,7 @@ export interface BriefExecutionInput {
   mode: WorkerMode;
   tools: readonly string[] | null;
   timeoutMs: number;
+  maxTurns: number | null;
   repoRoot: string;
   targetDir: string;
   repo: string;
@@ -193,6 +192,8 @@ function createBaseBriefResult(
     tokens: { input: null, cache_write: null, cache_read: null, output: null },
     cost_micros: null,
     num_turns: null,
+    max_turns: input.maxTurns,
+    hit_turn_cap: false,
     cited_paths: [],
     parent_session: input.parentSession,
     error: null,
@@ -270,144 +271,6 @@ function tryReserveWorkerSpend(
       settled: false,
     },
   };
-}
-
-function extractReadableOutput(
-  vendor: string,
-  stdout: string,
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
-  openCodeParsed: OpenCodeParsed | null,
-): string {
-  if (vendor === claudeCode.name) {
-    return claudeParsed !== null && claudeParsed.result !== ""
-      ? claudeParsed.result
-      : stdout.trim();
-  }
-  if (vendor === opencode.name) return openCodeParsed?.text ?? stdout;
-  return stdout;
-}
-
-interface ClassifiedWorkerOutput {
-  status: WorkerStatus;
-  error: string | null;
-  question: string | null;
-  outboxBody: string;
-}
-
-function classifyTimeoutOutput(
-  readable: string,
-  stderrTail: string,
-  timeoutMs: number,
-  aborted: boolean,
-  secrets: readonly string[],
-): ClassifiedWorkerOutput {
-  const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
-  const error = aborted
-    ? "worker interrupted by parent signal"
-    : `no answer within ${timeoutSec}s; worker process group was stopped`;
-  const partial = redactWorkerText(readable || stderrTail, secrets).trim();
-  const outboxBody =
-    partial !== ""
-      ? `Worker timed out: ${error}\n\n---\n\n${partial}`
-      : `Worker timed out: ${error}`;
-  return { status: "timeout", error, question: null, outboxBody };
-}
-
-function failureDetailSource(
-  ran: Awaited<ReturnType<typeof run>>,
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
-  openCodeParsed: OpenCodeParsed | null,
-): string {
-  if (claudeParsed?.isError === true)
-    return claudeParsed.result || claudeParsed.subtype || "error";
-  if (openCodeParsed?.isError === true)
-    return openCodeParsed.errors.join("; ") || ran.stderrTail;
-  return ran.stderrTail || ran.stderr.trim().split("\n").slice(-3).join(" ");
-}
-
-function classifyFailedOutput(
-  vendor: string,
-  ran: Awaited<ReturnType<typeof run>>,
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
-  openCodeParsed: OpenCodeParsed | null,
-  secrets: readonly string[],
-): ClassifiedWorkerOutput {
-  const detail = redactWorkerText(
-    failureDetailSource(ran, claudeParsed, openCodeParsed),
-    secrets,
-  ).slice(0, 1500);
-  let error: string;
-  if (ran.spawnFailed) {
-    error = `could not start ${vendor}: ${detail}`;
-  } else if (ran.bufferExceeded) {
-    error = `${vendor} was killed for exceeding the output buffer limit${detail !== "" ? `: ${detail}` : ""}`;
-  } else {
-    error = `${vendor} exited ${ran.code}${detail !== "" ? `: ${detail}` : ""}`;
-  }
-  const partial =
-    openCodeParsed?.isError === true && openCodeParsed.text !== ""
-      ? redactWorkerText(openCodeParsed.text, secrets).trim()
-      : "";
-  const outboxBody =
-    partial !== "" && (detail === "" || !partial.includes(detail))
-      ? `Worker failed: ${error}\n\n---\n\n${partial}`
-      : `Worker failed: ${error}`;
-  return { status: "failed", error, question: null, outboxBody };
-}
-
-function classifyWorkerOutput(params: {
-  vendor: string;
-  ran: Awaited<ReturnType<typeof run>>;
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>;
-  openCodeParsed: OpenCodeParsed | null;
-  timeoutMs: number;
-  abortSignal: AbortSignal;
-  secrets: readonly string[];
-}): ClassifiedWorkerOutput {
-  const {
-    vendor,
-    ran,
-    claudeParsed,
-    openCodeParsed,
-    timeoutMs,
-    abortSignal,
-    secrets,
-  } = params;
-  const readable = extractReadableOutput(
-    vendor,
-    ran.stdout,
-    claudeParsed,
-    openCodeParsed,
-  );
-  if (ran.timedOut || abortSignal.aborted) {
-    return classifyTimeoutOutput(
-      readable,
-      ran.stderrTail,
-      timeoutMs,
-      abortSignal.aborted,
-      secrets,
-    );
-  }
-  if (
-    ran.spawnFailed ||
-    ran.bufferExceeded ||
-    ran.code !== 0 ||
-    claudeParsed?.isError === true ||
-    openCodeParsed?.isError === true
-  ) {
-    return classifyFailedOutput(
-      vendor,
-      ran,
-      claudeParsed,
-      openCodeParsed,
-      secrets,
-    );
-  }
-  const text = redactWorkerText(readable, secrets);
-  const blocked = parseBlockedResponse(text);
-  return blocked !== null
-    ? { status: "blocked", error: null, question: blocked, outboxBody: text }
-    : { status: "ok", error: null, question: null, outboxBody: text };
 }
 
 async function exportBriefPatchIfNeeded(params: {
@@ -556,6 +419,9 @@ async function spawnAndCollectBrief(params: {
     profile: input.profile,
     context:
       input.context == null ? null : redactWorkerText(input.context, secrets),
+    maxTurns: input.maxTurns,
+    turnCapEnforced:
+      account.vendor === claudeCode.name && claudeCode.capabilities.turnCap,
   });
   const ran = await runWorkerProcess({
     argv: prepared.argv,
@@ -566,6 +432,7 @@ async function spawnAndCollectBrief(params: {
     cwd: execCwd,
     signal: abortSignal,
     stderrRedactor,
+    vendor: account.vendor,
   });
   if (sessionPlan !== null) sessionPlan.started = !ran.spawnFailed;
   const latencyMs = Math.max(0, currentMs() - spawnStart);
@@ -594,8 +461,15 @@ async function spawnAndCollectBrief(params: {
     timeoutMs,
     abortSignal,
     secrets,
+    maxTurns: input.maxTurns,
   });
-  const citedPaths = extractCitedPaths(classified.outboxBody);
+  // Citations come from the answer alone, never from failure diagnostics.
+  const citedPaths = extractCitedPaths(
+    redactWorkerText(
+      answerText(account.vendor, ran.stdout, claudeParsed, openCodeParsed),
+      secrets,
+    ),
+  );
   const patched = await exportBriefPatchIfNeeded({
     mode,
     worktree,
@@ -624,6 +498,8 @@ async function spawnAndCollectBrief(params: {
     tokens: accounting.tokens,
     cost_micros: accounting.costMicros,
     num_turns: claudeParsed?.numTurns ?? null,
+    max_turns: input.maxTurns,
+    hit_turn_cap: classified.hitTurnCap,
     cited_paths: citedPaths,
     error:
       patched.error === null ? null : redactWorkerText(patched.error, secrets),
@@ -837,6 +713,7 @@ async function runBriefLifecycle(
     tools: input.tools,
     model: configuredModel,
     effort: input.roleConfig.effort ?? null,
+    maxTurns: input.maxTurns,
     title: `jig worker ${input.role} ${input.briefId}`,
     prompt: WORKER_PROMPT_TOKEN,
     baseEnv: input.baseEnv ?? process.env,

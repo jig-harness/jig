@@ -52,6 +52,7 @@ async function handleRunCli(
     role: args.role,
     ...(args.mode === undefined ? {} : { mode: args.mode }),
     ...(args.timeout === undefined ? {} : { timeout: args.timeout }),
+    ...(args.maxTurns === undefined ? {} : { maxTurns: args.maxTurns }),
     ...(args.dir === undefined ? {} : { dir: args.dir }),
     ...(args.tools === undefined ? {} : { tools: args.tools }),
     ...(args.contextFile === undefined

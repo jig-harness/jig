@@ -27,14 +27,21 @@ import {
 import { Fold, Hint, PopupRoot } from "./fold.tsx";
 import { clock as clockLabel, hostDay } from "./format.ts";
 import { HelpView } from "./help.tsx";
-import { hubBanners } from "./hub-health.tsx";
+import {
+  ALL_HOSTS,
+  filterLineByHost,
+  type HostScope,
+  hostScopeOf,
+  hostsOf,
+  resolveHostScope,
+} from "./host-filter.ts";
+import { HubHealthPanel, hubBanners } from "./hub-health.tsx";
 import { CONTROL_ICONS } from "./icons.ts";
 import { Banner, COMMAND } from "./banner.tsx";
 import { LinePanel } from "./line.tsx";
 import { LogPanel } from "./log-panel.tsx";
 import { type Forges, forgesOf } from "./links.ts";
 import type { RowClock } from "./log-view.ts";
-import { Strip } from "./marks.tsx";
 import { MergeFlash, MergePanel, useFlash } from "./merge.tsx";
 import { type FlashView, mergeNowCount } from "./merge-view.ts";
 import { NeedsPanel } from "./needs.tsx";
@@ -57,6 +64,9 @@ import {
   useStateRead,
 } from "./reads.ts";
 import { Refused } from "./refused.tsx";
+import { WorkRecordLink } from "./relay-links.tsx";
+import { relayWorkItems } from "./relay-model.ts";
+import { RelayShell, viewHref, WorkSubNav } from "./relay-shell.tsx";
 import { type Steering, useSteering, ViewFilter } from "./steering.tsx";
 import { TicksPanel } from "./ticks.tsx";
 import { bindAnswersToPark, forgetOldAnswers } from "./answers.ts";
@@ -67,22 +77,14 @@ import {
   FILTERED_VIEWS,
   type LogFilter,
   openingView,
+  replaceParam,
   tokenOf,
   useFilter,
   useQueueGrouping,
   useView,
-  VIEWS,
   type ViewId,
-  pageQuery,
-  withParam,
 } from "./search.ts";
-import {
-  nextTheme,
-  schemeOf,
-  type Theme,
-  themeSearch,
-  useTheme,
-} from "./theme.ts";
+import { schemeOf, type Theme, useTheme } from "./theme.ts";
 import { staleBanners, timerBanner } from "./view.ts";
 import { WindowPanel } from "./window-panel.tsx";
 
@@ -109,9 +111,10 @@ function useMonoNow(): number {
 export function App() {
   const [search] = useState(() => location.search);
   const token = useMemo(() => tokenOf(search), [search]);
-  const [theme, setTheme] = useTheme();
+  const { theme, setTheme } = useTheme();
   const scheme = schemeOf(theme);
   const [filter, setFilter] = useFilter();
+  const [requestedHostScope, setHostScope] = useHostFilter();
   const [pollRows, setPollRows] = useState(false);
   useEffect(() => {
     const forget = () => {
@@ -128,11 +131,17 @@ export function App() {
     };
   }, []);
   const state = useStateRead(token);
+  const hosts = useMemo(
+    () => hostsOf(state.data?.answer.line ?? null),
+    [state.data?.answer.line],
+  );
+  const hostScope = resolveHostScope(requestedHostScope, hosts);
   const rows = useRowsRead(
     filter,
     token,
     state.data?.answer.timeZone ?? null,
     pollRows,
+    hostScope,
   );
   if (state.failure?.kind === "refused" || rows.failure?.kind === "refused")
     return (
@@ -152,11 +161,11 @@ export function App() {
       token={token}
       theme={theme}
       setTheme={setTheme}
-      filter={filter}
-      setFilter={setFilter}
+      history={{ filter, setFilter }}
       state={state}
       rows={rows}
       onHistoryTab={setPollRows}
+      onHostScope={setHostScope}
     />
   );
 }
@@ -182,115 +191,21 @@ function Freshness({ view }: { view: PageView }) {
   );
 }
 
-const THEME_WORD: Record<Theme, string> = {
-  auto: "Auto",
-  light: "Light",
-  dark: "Dark",
-};
-
-const THEME_GLYPH: Record<Theme, string> = { auto: "◐", light: "☀", dark: "☾" };
-
-/** One button that moves the theme from the device's to light, dark and back. */
-function ThemeSwitch({
-  theme,
-  setTheme,
-}: {
-  theme: Theme;
-  setTheme: (theme: Theme) => void;
-}) {
-  const next = nextTheme(theme);
-  const says = `Theme: ${THEME_WORD[theme]}${theme === "auto" ? ", as the device" : ""}. Switch to ${THEME_WORD[next]}.`;
-  return (
-    <button
-      className="themeBtn"
-      type="button"
-      aria-label={says}
-      title={says}
-      onClick={() => setTheme(next)}
-    >
-      <span aria-hidden="true">{THEME_GLYPH[theme]}</span>
-      <span className="themeWord">{THEME_WORD[theme]}</span>
-    </button>
+function useHostFilter(): [HostScope, (scope: HostScope) => void] {
+  const [scope, setScope] = useState<HostScope>(() =>
+    hostScopeOf(typeof location === "undefined" ? "" : location.search),
   );
-}
-
-/** What each tab's count counts, said after it for a screen reader. */
-const COUNTED: Partial<Record<ViewId, [string, string]>> = {
-  merge: ["ready to merge", "ready to merge"],
-  needs: ["needs you", "need you"],
-  running: ["session", "sessions"],
-  queue: ["coming", "coming"],
-  history: ["row in the window", "rows in the window"],
-};
-
-/** The views, as links that keep the address, so one opens in a new tab too. */
-function ViewNav({
-  view,
-  setView,
-  counts,
-  filter,
-  theme,
-}: {
-  view: ViewId;
-  setView: (view: ViewId) => void;
-  counts: Partial<Record<ViewId, number>>;
-  filter: LogFilter;
-  theme: Theme;
-}) {
-  const nav = useRef<HTMLElement | null>(null);
-  // On a phone the tabs scroll sideways; the current one is kept in sight.
-  useEffect(() => {
-    nav.current
-      ?.querySelector(`[data-view="${view}"]`)
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [view]);
-  return (
-    <nav className="views" aria-label="Views" ref={nav}>
-      {VIEWS.map((v) => {
-        const n = counts[v.id];
-        const words = COUNTED[v.id];
-        return (
-          <a
-            className={v.id === "help" ? "viewTab helpTab" : "viewTab"}
-            key={v.id}
-            data-view={v.id}
-            href={hrefOf(v.id, filter, theme)}
-            aria-current={v.id === view ? "page" : undefined}
-            onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-              event.preventDefault();
-              setView(v.id);
-            }}
-          >
-            {v.label}
-            {n === undefined || words === undefined ? null : (
-              <>
-                <span
-                  className={
-                    v.id === "needs" && n > 0 ? "badge" : "badge quiet"
-                  }
-                  aria-hidden="true"
-                >
-                  {n}
-                </span>
-                <span className="vh">
-                  , {n} {n === 1 ? words[0] : words[1]}
-                </span>
-              </>
-            )}
-          </a>
-        );
-      })}
-    </nav>
-  );
-}
-
-/** A view's address: the one the page has, with the view changed. */
-function hrefOf(view: ViewId, filter: LogFilter, theme: Theme): string {
-  return pageQuery(
-    filter,
-    withParam(themeSearch(location.search, theme), "view", view),
-  );
+  const choose = (next: HostScope) => {
+    const normalized = next.trim() === "" ? ALL_HOSTS : next;
+    setScope(normalized);
+    try {
+      replaceParam("host", normalized === ALL_HOSTS ? null : normalized);
+    } catch (cause) {
+      if (!(cause instanceof DOMException)) throw cause;
+      // Restricted history keeps the host display filter in memory.
+    }
+  };
+  return [scope, choose];
 }
 
 function SteeringPalette({ steer }: { steer: ReturnType<typeof useSteering> }) {
@@ -335,27 +250,54 @@ function usePageTab(
   return result;
 }
 
+function useScopedView(
+  state: Read<StateRead>,
+  rows: Read<RowsAnswer>,
+  setHostScope: (scope: HostScope) => void,
+) {
+  const rawView = useResolvedView(state, rows);
+  const hosts = useMemo(() => hostsOf(rawView.line), [rawView.line]);
+  const hostScope = resolveHostScope(hostScopeOf(location.search), hosts);
+  const filteredLine = useMemo(
+    () => filterLineByHost(rawView.line, hostScope),
+    [rawView.line, hostScope],
+  );
+  const view: PageView = useMemo(
+    () => ({ ...rawView, line: filteredLine }),
+    [rawView, filteredLine],
+  );
+  return { view, hosts, hostScope, setHostScope };
+}
+
 function Page({
   token,
   theme,
   setTheme,
-  filter,
-  setFilter,
+  history,
   state,
   rows,
   onHistoryTab,
+  onHostScope,
 }: {
   token: string;
   theme: Theme;
   setTheme: (theme: Theme) => void;
-  filter: LogFilter;
-  setFilter: (patch: Partial<LogFilter>) => void;
+  history: {
+    filter: LogFilter;
+    setFilter: (patch: Partial<LogFilter>) => void;
+  };
   state: Read<StateRead>;
   rows: Read<RowsAnswer>;
   onHistoryTab: (active: boolean) => void;
+  onHostScope: (scope: HostScope) => void;
 }) {
+  const { filter, setFilter } = history;
   const [popupRoot, setPopupRoot] = useState<HTMLElement | null>(null);
-  const view = useResolvedView(state, rows);
+  const { view, hosts, hostScope, setHostScope } = useScopedView(
+    state,
+    rows,
+    onHostScope,
+  );
   const { line, clock } = view;
   const [tab, setTabNow] = usePageTab(view.answer !== null, line, onHistoryTab);
   const counts = tabCounts(line, clock, rows.data?.total ?? null);
@@ -369,7 +311,7 @@ function Page({
     setView: setTabNow,
     view: tab,
   });
-  // The consumption panel reads the capacity report when Capacity opens; its
+  // The consumption panel reads the capacity report when Health/Capacity opens; its
   // subscription here is the same query, and it is what carries a refused
   // token to this page-wide boundary. It stays idle on every other tab.
   const capacity = useCapacityRead(token, tab === "capacity");
@@ -395,26 +337,32 @@ function Page({
       <ReadyBadge ready={counts.merge} />
       <PopupRoot.Provider value={popupRoot}>
         <StandingSource.Provider value={{ line, clock }}>
-          <Strip
+          <RelayShell
+            view={tab}
+            setView={steer.go}
+            counts={counts}
+            filter={filter}
+            theme={theme}
+            setTheme={setTheme}
+            hosts={hosts}
+            hostScope={hostScope}
+            setHostScope={setHostScope}
             fresh={<Freshness view={view} />}
             alarm={pageFresh(view).alarm}
-            nav={
-              <ViewNav
-                view={tab}
-                setView={steer.go}
-                counts={counts}
-                filter={filter}
-                theme={theme}
-              />
-            }
-            tools={<ThemeSwitch theme={theme} setTheme={setTheme} />}
           />
           <main className="main" ref={main}>
             <Banners view={view} />
+            <WorkSubNav
+              view={tab}
+              setView={steer.go}
+              counts={counts}
+              filter={filter}
+              theme={theme}
+            />
             <ViewTop
               tab={tab}
               flash={tab === "merge" ? null : flash}
-              mergeHref={hrefOf("merge", filter, theme)}
+              mergeHref={viewHref("merge", filter, theme)}
               onDismiss={dismissFlash}
               steer={steer}
               view={view}
@@ -555,7 +503,12 @@ function ViewBody({
   const forges = useMemo(() => forgesOf(line), [line]);
   if (tab === "help") return <HelpView Fold={Fold} />;
   if (tab === "capacity")
-    return <CapacityView line={line} clock={clock} capacity={capacity} />;
+    return (
+      <>
+        <HubHealthPanel line={line} clock={clock} />
+        <CapacityView line={line} clock={clock} capacity={capacity} />
+      </>
+    );
   // The needs view mounts without an answer: the token settings it holds must stay reachable when the first state read fails.
   if (view.answer === null && tab !== "needs") return null;
   if (tab !== "history")
@@ -626,6 +579,67 @@ function Banners({ view }: { view: PageView }) {
   );
 }
 
+function WorkSummaryStrip({ view }: { view: PageView }) {
+  const { line } = view;
+  const forges = useMemo(() => forgesOf(line), [line]);
+  const workItems = useMemo(() => relayWorkItems(line, forges), [line, forges]);
+  if (workItems.length === 0) return null;
+  const noun = workItems.length === 1 ? "piece of work" : "pieces of work";
+  return (
+    <section className="relayWorkStrip" aria-label="Work summary">
+      <span className="mut">
+        {workItems.length} {noun} across the line:
+      </span>
+      <span className="relayWorkStripLinks">
+        {workItems.slice(0, 6).map((item) => {
+          const isPr = item.prNumber !== null;
+          return (
+            <WorkRecordLink
+              key={item.id}
+              repo={item.repo}
+              kind={isPr ? "pr" : "issue"}
+              identifier={isPr ? item.prNumber : item.issueKey}
+              url={isPr ? item.prUrl : item.issueUrl}
+              forges={forges}
+            />
+          );
+        })}
+      </span>
+    </section>
+  );
+}
+
+function WorkPanels({
+  view,
+  filterActive,
+  filterKey,
+  grouping,
+}: {
+  view: PageView;
+  filterActive: boolean;
+  filterKey: string;
+  grouping: QueueGrouping;
+}) {
+  const { line, clock } = view;
+  return (
+    <div className="relayWorkStack">
+      <WorkSummaryStrip view={view} />
+      <PanelBoundary name="What is running" className="pLine" reads={line}>
+        <LinePanel line={line} clock={clock} local={view.local} />
+      </PanelBoundary>
+      <PanelBoundary name="What is coming" className="pQueue" reads={line}>
+        <QueuePanel
+          line={line}
+          clock={clock}
+          grouping={grouping}
+          filterActive={filterActive}
+          filterKey={filterKey}
+        />
+      </PanelBoundary>
+    </div>
+  );
+}
+
 /** One of the card views, its panel behind its own defect boundary. */
 function CardView({
   tab,
@@ -642,6 +656,15 @@ function CardView({
 }) {
   const { line, clock } = view;
   const { tokens } = useKeptTokens();
+  if (tab === "work")
+    return (
+      <WorkPanels
+        view={view}
+        filterActive={filterActive}
+        filterKey={filterKey}
+        grouping={grouping}
+      />
+    );
   if (tab === "merge")
     return (
       <PanelBoundary name="Ready to merge" className="pMerge" reads={line}>

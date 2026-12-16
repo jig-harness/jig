@@ -9,6 +9,7 @@ interface PromptBudgetParams {
   tools: readonly string[] | null;
   timeoutMs: number;
   context: string | null;
+  maxTurns: number | null;
 }
 
 function renderedPromptBudgetProblem(prompt: string): string | null {
@@ -36,6 +37,9 @@ function promptForBudget(
     startedMs,
     briefText,
     context: params.context,
+    maxTurns: params.maxTurns,
+    // The longer of the two turn-budget wordings must fit.
+    turnCapEnforced: true,
     ...(profile === undefined ? {} : { profile }),
   });
 }
@@ -44,7 +48,10 @@ function promptForBudget(
 export function promptBudgetProblem(params: PromptBudgetParams): string | null {
   let profile: string | undefined;
   for (const guidance of params.profiles.values())
-    if (profile === undefined || guidance.length > profile.length)
+    if (
+      profile === undefined ||
+      Buffer.byteLength(guidance) > Buffer.byteLength(profile)
+    )
       profile = guidance;
   const startedMs = currentMs();
   for (const brief of params.briefs) {

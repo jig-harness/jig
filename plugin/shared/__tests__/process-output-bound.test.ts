@@ -34,3 +34,28 @@ it("counts redacted error output against the bound as it arrives", async () => {
   expect(done.bufferExceeded).toBe(true);
   expect(done.timedOut).toBe(false);
 }, 20_000);
+
+it("neither captures nor counts a stdout line the filter rejects", async () => {
+  const done = await run(
+    [
+      "bun",
+      "-e",
+      "for (let i = 0; i < 64; i++) process.stdout.write('drop' + 'x'.repeat(4096) + '\\n'); process.stdout.write('keep\\nlast')",
+    ],
+    {
+      timeoutSec: 15,
+      maxBufferBytes: 8192,
+      keepStdoutLine: (line) => !line.startsWith("drop"),
+    },
+  );
+  expect(done.bufferExceeded).toBe(false);
+  expect(done.stdout).toBe("keep\nlast");
+}, 20_000);
+
+it("still bounds a filtered line that never completes", async () => {
+  const done = await run(
+    ["bun", "-e", "process.stdout.write('x'.repeat(50000))"],
+    { timeoutSec: 15, maxBufferBytes: 100, keepStdoutLine: () => false },
+  );
+  expect(done.bufferExceeded).toBe(true);
+}, 20_000);

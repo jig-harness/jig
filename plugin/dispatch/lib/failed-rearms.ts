@@ -28,7 +28,11 @@ import {
 import type { Outcome } from "../../shared/outcome.ts";
 import { drivesOf, factsOf } from "./actions/drive-hold.ts";
 import { branchHead, pullRequestHead } from "./forge.ts";
-import type { ReadRecord } from "./launches.ts";
+import {
+  classifyProviderTransportReset,
+  transportBudgetSpent,
+} from "../../shared/outbound/provider-transport.ts";
+import type { LaunchExit, ReadRecord } from "./launches.ts";
 import { sameFacts } from "./recovery-facts.ts";
 import type { DrivenPr, RearmHeads } from "./types.ts";
 
@@ -76,6 +80,20 @@ function stoppedOnWall(exit: {
   );
 }
 
+/**
+ * Whether a failed launch's output shows an isolated transient provider
+ * transport reset whose retry budget was not spent: too little to need a person.
+ */
+function isolatedTransportReset(exit: LaunchExit): boolean {
+  const probe = readProbeStop(exit.context ?? "");
+  const text = [exit.context ?? "", exit.said ?? "", probe?.reason ?? ""].join(
+    "\n",
+  );
+  return (
+    classifyProviderTransportReset(text) !== null && !transportBudgetSpent(text)
+  );
+}
+
 /** A drive's latest launch record, when it is a re-arm that failed on the ledger facts as they are now, with the heads it launched at. */
 function failedRearm(
   pr: DrivenPr,
@@ -97,7 +115,8 @@ function failedRearm(
     exit === null ||
     exit === 0 ||
     stoppedOnWall(s.exit) ||
-    DRIVER_REFUSAL_EXITS.has(exit)
+    DRIVER_REFUSAL_EXITS.has(exit) ||
+    isolatedTransportReset(s.exit)
   )
     return null;
   return { record: latest, exit, heads: latest.record.heads };

@@ -400,6 +400,8 @@ export interface DriveState extends CircuitBreakerState {
   ledgerGeneration?: number;
   /** Passes killed at their deadline this drive restarted from (`deadline-retries.ts`). */
   deadlineRetries?: number;
+  /** Passes restarted after a transient provider transport reset (`deadline-retries.ts`). */
+  transportRetries?: number;
   /** Rounds a re-arm added to the round budget (`round-grant.ts`). */
   roundsGranted?: number;
   /** Decisions the agent took and recorded, oldest first (`decisions.ts`). */
