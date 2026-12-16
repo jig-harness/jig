@@ -59,7 +59,9 @@ function openComments(
   const found: OpenComments = { ids: [], replies: [] };
   for (const t of threads) {
     if (!Array.isArray(t.comments)) return "not-read";
-    for (const { id, reply } of t.comments.map(openComment)) {
+    for (const { id, reply } of t.comments.map((comment, index) =>
+      openComment(comment, index),
+    )) {
       if (id === null) return "not-read";
       found.ids.push(id);
       if (reply) found.replies.push(id);
@@ -76,7 +78,9 @@ export function openThreadFacts(
   "openThreadKeys" | "openThreadVersions" | "openThreadComments"
 > {
   return {
-    openThreadKeys: threads.map((t) => String(t.threadId)).sort(),
+    openThreadKeys: threads
+      .map((t) => String(t.threadId))
+      .sort((a, b) => a.localeCompare(b)),
     openThreadVersions: openThreadVersions(threads),
     openThreadComments: openComments(threads),
   };

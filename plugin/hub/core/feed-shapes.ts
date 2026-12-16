@@ -123,10 +123,10 @@ const ADDRESS = new RegExp(
 );
 /** The forge a repository page is served from. */
 const FORGE_HOST = "github.com";
-/** Where a tracker that keeps its own site shows an item, under its repository owner's workspace. */
+/** Where a tracker that keeps its own site shows an item, under its repository owner's workspace. The item page is the whole route: nothing follows its key but an optional closing slash. */
 const TRACKER_HOST = "linear.app";
 const TRACKER_PAGE =
-  /^\/([^/]+)\/(?:browse|issue)\/[A-Za-z][A-Za-z0-9_]*-\d+(?:\/|$)/;
+  /^\/([^/]+)\/(?:browse|issue)\/[A-Za-z][A-Za-z0-9_]*-\d+\/?$/;
 /** A comment's anchor on a forge page; any other query or fragment is not allowed. */
 const COMMENT_FRAGMENT =
   /^#(?:issuecomment-|discussion_r|comment-)[A-Za-z0-9_-]+$/;

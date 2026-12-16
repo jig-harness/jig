@@ -659,7 +659,7 @@ describe("a row that stays", () => {
   test("keeps its link only where it names a granted repository or a tracker's item", async () => {
     const urlOf = async (url: string) =>
       (await guestLine({ needs: [{ ...need, url }] })).needs[0]?.url;
-    for (const url of [PULL, "https://linear.app/acme/issue/ENG-4/fix"])
+    for (const url of [PULL, "https://linear.app/acme/issue/ENG-4"])
       expect(await urlOf(url)).toBe(url);
     expect(await urlOf("https://example.com/priv")).toBeNull();
     // An allowed page with a disallowed component keeps the row and withholds its link.
@@ -667,6 +667,9 @@ describe("a row that stays", () => {
       "https://github.com/acme/alpha/pull/7?token=priv",
       "https://user:priv@github.com/acme/alpha/pull/7",
       "https://github.com/acme/alpha/pull/7#other",
+      // Only the tracker's item route is its own page: nothing may follow the key.
+      "https://linear.app/acme/issue/ENG-4/fix",
+      "https://linear.app/acme/issue/ENG-1/private-secret",
     ])
       expect(await urlOf(url)).toBeNull();
     // A URL that names another repository (or tracker owner) contradicts the row's envelope.
@@ -675,7 +678,7 @@ describe("a row that stays", () => {
       "https://github.com/acme/secret/releases/tag/v1",
       "https://github.com/acme/secret/milestone/3",
       "https://github.com/acme/alpha/../secret/pull/9",
-      "https://linear.app/other/issue/ENG-4/fix",
+      "https://linear.app/other/issue/ENG-4",
     ])
       expect(
         (await guestLine({ needs: [{ ...need, url }] })).needs[0]?.url,

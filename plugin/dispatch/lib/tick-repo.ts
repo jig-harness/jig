@@ -242,7 +242,7 @@ async function observePickupBase(
 function observedEvidence(
   { repo, report }: OpenedRepo,
   { forge, tracked, prFiles, overlap }: RepoObservation,
-): { evidence?: RepoLineInput["evidence"] & {} } {
+): { evidence?: NonNullable<RepoLineInput["evidence"]> } {
   const made = attempt("defect", "the line's evidence", () =>
     repoEvidence({
       slug: repo.slug,
