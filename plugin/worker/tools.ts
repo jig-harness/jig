@@ -194,6 +194,8 @@ export interface WorkerPromptInput {
   startedMs: number;
   briefText: string;
   profile?: string | undefined;
+  /** Soft turn budget the harness enforces on this brief; unset or `null` means none. */
+  maxTurns?: number | null | undefined;
 }
 
 /** The deadline line's words for a worker brief. */
@@ -243,6 +245,12 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     input.startedMs,
     WORKER_DEADLINE,
   );
+  const turnBudget =
+    typeof input.maxTurns === "number" &&
+    Number.isSafeInteger(input.maxTurns) &&
+    input.maxTurns > 0
+      ? `This worker runs under a soft turn budget of ${input.maxTurns} agentic turn${input.maxTurns === 1 ? "" : "s"}: wrap up as turns run low and send your structured findings with file:line citations before the turn cap cuts the session off.`
+      : null;
   return [
     "This is a one-shot run: nobody will answer a follow-up.",
     modeRule,
@@ -262,6 +270,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     input.briefText.trimEnd(),
     "",
     WORKER_BRIEF_END,
+    ...(turnBudget === null ? [] : ["", turnBudget]),
     ...(deadline === null ? [] : ["", deadline]),
     "",
   ].join("\n");
@@ -487,6 +496,7 @@ export interface HarnessCommandInput {
   tools: readonly string[] | null;
   model: string | null;
   effort: string | null;
+  maxTurns?: number | null;
   title: string;
   prompt: string;
   /**
@@ -565,6 +575,8 @@ function buildClaudeCommand(input: HarnessCommandInput): HarnessCommandSpec {
   const argv = [claudeCode.program, "-p"];
   if (input.model !== null) argv.push("--model", input.model);
   if (input.effort !== null) argv.push("--effort", input.effort);
+  if (claudeCode.capabilities.turnCap && input.maxTurns != null)
+    argv.push("--max-turns", String(input.maxTurns));
   argv.push(
     ...buildClaudeToolFlags(input.mode, input.tools),
     "--output-format",

@@ -110,6 +110,7 @@ export interface BriefExecutionInput {
   mode: WorkerMode;
   tools: readonly string[] | null;
   timeoutMs: number;
+  maxTurns: number | null;
   repoRoot: string;
   targetDir: string;
   repo: string;
@@ -208,6 +209,8 @@ function createBaseBriefResult(
     tokens: { input: null, cache_write: null, cache_read: null, output: null },
     cost_micros: null,
     num_turns: null,
+    max_turns: input.maxTurns,
+    hit_turn_cap: false,
     cited_paths: [],
     parent_session: input.parentSession,
     error: null,
@@ -302,6 +305,7 @@ interface ClassifiedWorkerOutput {
   error: string | null;
   question: string | null;
   outboxBody: string;
+  hitTurnCap: boolean;
 }
 
 function classifyTimeoutOutput(
@@ -310,17 +314,28 @@ function classifyTimeoutOutput(
   timeoutMs: number,
   aborted: boolean,
   secrets: readonly string[],
+  hitTurnCap: boolean,
+  maxTurns: number | null,
 ): ClassifiedWorkerOutput {
   const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
+  const capped = hitTurnCap;
   const error = aborted
     ? "worker interrupted by parent signal"
-    : `no answer within ${timeoutSec}s; worker process group was stopped`;
+    : capped
+      ? `worker hit its turn cap${maxTurns === null ? "" : ` (${maxTurns} turns)`}; the harness stopped the session`
+      : `no answer within ${timeoutSec}s; worker process group was stopped`;
   const partial = redactWorkerText(readable || stderrTail, secrets).trim();
   const outboxBody =
     partial !== ""
       ? `Worker timed out: ${error}\n\n---\n\n${partial}`
       : `Worker timed out: ${error}`;
-  return { status: "timeout", error, question: null, outboxBody };
+  return {
+    status: "timeout",
+    error,
+    question: null,
+    outboxBody,
+    hitTurnCap: capped,
+  };
 }
 
 function failureDetailSource(
@@ -340,6 +355,7 @@ function classifyFailedOutput(
   ran: Awaited<ReturnType<typeof run>>,
   claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
   openCodeParsed: OpenCodeParsed | null,
+  readable: string,
   secrets: readonly string[],
 ): ClassifiedWorkerOutput {
   const detail = redactWorkerText(
@@ -354,15 +370,18 @@ function classifyFailedOutput(
   } else {
     error = `${vendor} exited ${ran.code}${detail !== "" ? `: ${detail}` : ""}`;
   }
-  const partial =
-    openCodeParsed?.isError === true && openCodeParsed.text !== ""
-      ? redactWorkerText(openCodeParsed.text, secrets).trim()
-      : "";
+  const partial = redactWorkerText(readable, secrets).trim();
   const outboxBody =
-    partial !== "" && (detail === "" || !partial.includes(detail))
+    partial !== "" && !error.includes(partial)
       ? `Worker failed: ${error}\n\n---\n\n${partial}`
       : `Worker failed: ${error}`;
-  return { status: "failed", error, question: null, outboxBody };
+  return {
+    status: "failed",
+    error,
+    question: null,
+    outboxBody,
+    hitTurnCap: false,
+  };
 }
 
 function classifyWorkerOutput(params: {
@@ -373,6 +392,7 @@ function classifyWorkerOutput(params: {
   timeoutMs: number;
   abortSignal: AbortSignal;
   secrets: readonly string[];
+  maxTurns: number | null;
 }): ClassifiedWorkerOutput {
   const {
     vendor,
@@ -382,6 +402,7 @@ function classifyWorkerOutput(params: {
     timeoutMs,
     abortSignal,
     secrets,
+    maxTurns,
   } = params;
   const readable = extractReadableOutput(
     vendor,
@@ -389,13 +410,22 @@ function classifyWorkerOutput(params: {
     claudeParsed,
     openCodeParsed,
   );
-  if (ran.timedOut || abortSignal.aborted) {
+  const hitTurnCap =
+    claudeParsed !== null &&
+    (claudeParsed.subtype === "error_max_turns" ||
+      (claudeParsed.subtype === null &&
+        claudeParsed.isError &&
+        maxTurns !== null &&
+        (claudeParsed.numTurns ?? 0) >= maxTurns));
+  if (ran.timedOut || abortSignal.aborted || hitTurnCap) {
     return classifyTimeoutOutput(
       readable,
       ran.stderrTail,
       timeoutMs,
       abortSignal.aborted,
       secrets,
+      hitTurnCap,
+      maxTurns,
     );
   }
   if (
@@ -410,14 +440,27 @@ function classifyWorkerOutput(params: {
       ran,
       claudeParsed,
       openCodeParsed,
+      readable,
       secrets,
     );
   }
   const text = redactWorkerText(readable, secrets);
   const blocked = parseBlockedResponse(text);
   return blocked !== null
-    ? { status: "blocked", error: null, question: blocked, outboxBody: text }
-    : { status: "ok", error: null, question: null, outboxBody: text };
+    ? {
+        status: "blocked",
+        error: null,
+        question: blocked,
+        outboxBody: text,
+        hitTurnCap: false,
+      }
+    : {
+        status: "ok",
+        error: null,
+        question: null,
+        outboxBody: text,
+        hitTurnCap: false,
+      };
 }
 
 async function exportBriefPatchIfNeeded(params: {
@@ -558,6 +601,7 @@ async function spawnAndCollectBrief(params: {
     startedMs: spawnStart,
     briefText: input.briefText,
     profile: input.profile,
+    maxTurns: input.maxTurns,
   });
   const promptInArgv = prepared.argv.includes(WORKER_PROMPT_TOKEN);
   const argv = promptInArgv
@@ -602,6 +646,7 @@ async function spawnAndCollectBrief(params: {
     timeoutMs,
     abortSignal,
     secrets,
+    maxTurns: input.maxTurns,
   });
   const citedPaths = extractCitedPaths(classified.outboxBody);
   const patched = await exportBriefPatchIfNeeded({
@@ -632,6 +677,8 @@ async function spawnAndCollectBrief(params: {
     tokens: accounting.tokens,
     cost_micros: accounting.costMicros,
     num_turns: claudeParsed?.numTurns ?? null,
+    max_turns: input.maxTurns,
+    hit_turn_cap: classified.hitTurnCap,
     cited_paths: citedPaths,
     error:
       patched.error === null ? null : redactWorkerText(patched.error, secrets),
@@ -819,6 +866,7 @@ async function runBriefLifecycle(
     tools: input.tools,
     model: configuredModel,
     effort: input.roleConfig.effort ?? null,
+    maxTurns: input.maxTurns,
     title: `jig worker ${input.role} ${input.briefId}`,
     prompt: WORKER_PROMPT_TOKEN,
     baseEnv: input.baseEnv ?? process.env,

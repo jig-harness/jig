@@ -89,6 +89,8 @@ export function makeUnspawnedBriefResult(params: {
     tokens: { input: null, cache_write: null, cache_read: null, output: null },
     cost_micros: null,
     num_turns: null,
+    max_turns: null,
+    hit_turn_cap: false,
     cited_paths: [],
     parent_session: params.parentSession,
     error: params.error,
@@ -154,6 +156,7 @@ export async function runBriefPool(params: {
   machineConfig: MachineConfig;
   tools: readonly string[] | null;
   effectiveTimeoutMs: number;
+  maxTurns: number | null;
   inboxPaths: readonly string[];
   briefTexts: readonly string[];
   profiles: ReadonlyMap<string, string>;
@@ -168,6 +171,7 @@ export async function runBriefPool(params: {
     machineConfig,
     tools,
     effectiveTimeoutMs,
+    maxTurns,
     inboxPaths,
     briefTexts,
     baseEnv,
@@ -306,6 +310,7 @@ export async function runBriefPool(params: {
         mode: ctx.mode,
         tools,
         timeoutMs: effectiveTimeoutMs,
+        maxTurns,
         repoRoot,
         targetDir: ctx.targetDir,
         repo,

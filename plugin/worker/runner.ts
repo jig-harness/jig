@@ -74,6 +74,7 @@ export interface WorkerRunOptions {
   role: string;
   mode?: WorkerMode;
   timeout?: string;
+  maxTurns?: string;
   dir?: string;
   tools?: string;
   briefs: readonly string[];
@@ -103,6 +104,18 @@ function parseCliTimeout(value: string): Outcome<number, "usage"> {
       `--timeout must be a positive duration such as 500ms, 90s, 5m, 1h or 7d, at most 24d (got ${JSON.stringify(value)})`,
     );
   return ok(ms);
+}
+
+/** Parse `--max-turns <n>` as a positive safe whole number. */
+function parseCliMaxTurns(value: string): Outcome<number, "usage"> {
+  const trimmed = value.trim();
+  const parsed = /^[0-9]+$/.test(trimmed) ? Number(trimmed) : NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < 1)
+    return failed(
+      "usage",
+      `--max-turns must be a positive whole number (got ${JSON.stringify(value)})`,
+    );
+  return ok(parsed);
 }
 
 /** Generate a filesystem-safe, sortable run ID (`YYYYMMDDTHHMMSSZ-<8hex>`). */
@@ -168,6 +181,7 @@ function refusedCheckResult(
     effort: null,
     timeout_ms: null,
     max_concurrency: null,
+    max_turns: null,
     available_slots: 0,
     repo,
     reason_code: code,
@@ -308,6 +322,7 @@ interface ValidatedRunInputs extends WorkerSettings {
   mode: WorkerMode;
   tools: string[] | null;
   cliTimeoutMs: number | undefined;
+  cliMaxTurns: number | undefined;
   briefPaths: string[];
   targetDir: string;
 }
@@ -325,6 +340,12 @@ function validateRunInputs(
     const parsed = parseCliTimeout(options.timeout);
     if (!parsed.ok) return parsed;
     cliTimeoutMs = parsed.value;
+  }
+  let cliMaxTurns: number | undefined;
+  if (options.maxTurns !== undefined) {
+    const parsed = parseCliMaxTurns(options.maxTurns);
+    if (!parsed.ok) return parsed;
+    cliMaxTurns = parsed.value;
   }
 
   const briefsOutcome = validateBriefPaths(options.briefs, process.cwd());
@@ -346,6 +367,7 @@ function validateRunInputs(
     mode: modeOutcome.value,
     tools: toolsOutcome.value,
     cliTimeoutMs,
+    cliMaxTurns,
     briefPaths: briefsOutcome.value,
     targetDir: dirCheck.value,
     ...settings.value,
@@ -395,6 +417,62 @@ function redactManifest(
   return { json, manifest: cleanManifest };
 }
 
+function unspawnedBriefs(params: {
+  ctx: WorkerRunContext;
+  wallMs: number;
+  status: "refused" | "failed";
+  treeClean: boolean | null;
+  error: string;
+  inboxPaths?: readonly string[];
+}): WorkerBriefResult[] {
+  return params.ctx.briefIds.map((id, i) =>
+    makeUnspawnedBriefResult({
+      id,
+      briefPath: params.ctx.briefPaths[i] ?? "",
+      inboxPath: params.inboxPaths
+        ? (params.inboxPaths[i] ?? "")
+        : join(params.ctx.inboxDir, `${id}.md`),
+      outboxDir: params.ctx.outboxDir,
+      status: params.status,
+      role: params.ctx.role,
+      mode: params.ctx.mode,
+      wallMs: params.wallMs,
+      treeClean: params.treeClean,
+      parentSession: params.ctx.parentSession,
+      error: params.error,
+    }),
+  );
+}
+
+function manifestFor(params: {
+  ctx: WorkerRunContext;
+  repo: string;
+  finishedMs: number;
+  runWallMs: number;
+  exitCode: WorkerExitCode;
+  treeClean: boolean | null;
+  refusal: WorkerManifest["refusal"];
+  briefs: WorkerBriefResult[];
+}): WorkerManifest {
+  return {
+    version: 1,
+    run_id: params.ctx.runId,
+    role: params.ctx.role,
+    mode: params.ctx.mode,
+    dir: params.ctx.targetDir,
+    repo: params.repo,
+    state_dir: params.ctx.runDir,
+    keep: params.ctx.keep,
+    started_at: params.ctx.startedAt,
+    finished_at: isoFromMs(params.finishedMs),
+    wall_ms: params.runWallMs,
+    exit_code: params.exitCode,
+    tree_clean: params.treeClean,
+    refusal: params.refusal,
+    briefs: params.briefs,
+  };
+}
+
 function buildRefusalManifest(
   ctx: WorkerRunContext,
   repo: string,
@@ -403,21 +481,13 @@ function buildRefusalManifest(
 ): WorkerManifest {
   const finishedMs = currentMs();
   const runWallMs = Math.max(0, finishedMs - ctx.runStartMs);
-  const briefs = ctx.briefIds.map((id, i) =>
-    makeUnspawnedBriefResult({
-      id,
-      briefPath: ctx.briefPaths[i] ?? "",
-      inboxPath: join(ctx.inboxDir, `${id}.md`),
-      outboxDir: ctx.outboxDir,
-      status: "refused",
-      role: ctx.role,
-      mode: ctx.mode,
-      wallMs: runWallMs,
-      treeClean: null,
-      parentSession: ctx.parentSession,
-      error: reason,
-    }),
-  );
+  const briefs = unspawnedBriefs({
+    ctx,
+    wallMs: runWallMs,
+    status: "refused",
+    treeClean: null,
+    error: reason,
+  });
   for (const brief of briefs) {
     appendWorkerTelemetry(
       buildTelemetryRecord({
@@ -435,23 +505,16 @@ function buildRefusalManifest(
     );
   }
   return redactManifest(
-    {
-      version: 1,
-      run_id: ctx.runId,
-      role: ctx.role,
-      mode: ctx.mode,
-      dir: ctx.targetDir,
+    manifestFor({
+      ctx,
       repo,
-      state_dir: ctx.runDir,
-      keep: ctx.keep,
-      started_at: ctx.startedAt,
-      finished_at: isoFromMs(finishedMs),
-      wall_ms: runWallMs,
-      exit_code: WORKER_EXITS.REFUSED,
-      tree_clean: null,
+      finishedMs,
+      runWallMs,
+      exitCode: WORKER_EXITS.REFUSED,
+      treeClean: null,
       refusal: { code, reason },
       briefs,
-    },
+    }),
     [],
   ).manifest;
 }
@@ -464,21 +527,14 @@ function writeSnapshotErrorManifest(
 ): WorkerManifest {
   const finishedMs = currentMs();
   const runWallMs = Math.max(0, finishedMs - ctx.runStartMs);
-  const briefs = ctx.briefIds.map((id, i) =>
-    makeUnspawnedBriefResult({
-      id,
-      briefPath: ctx.briefPaths[i] ?? "",
-      inboxPath: inboxPaths[i] ?? "",
-      outboxDir: ctx.outboxDir,
-      status: "failed",
-      role: ctx.role,
-      mode: ctx.mode,
-      wallMs: runWallMs,
-      treeClean: false,
-      parentSession: ctx.parentSession,
-      error,
-    }),
-  );
+  const briefs = unspawnedBriefs({
+    ctx,
+    wallMs: runWallMs,
+    status: "failed",
+    treeClean: false,
+    error,
+    inboxPaths,
+  });
   for (const brief of briefs) {
     writeFileSync(
       brief.outbox_md,
@@ -506,23 +562,16 @@ function writeSnapshotErrorManifest(
     );
   }
   const { json, manifest } = redactManifest(
-    {
-      version: 1,
-      run_id: ctx.runId,
-      role: ctx.role,
-      mode: ctx.mode,
-      dir: ctx.targetDir,
+    manifestFor({
+      ctx,
       repo,
-      state_dir: ctx.runDir,
-      keep: ctx.keep,
-      started_at: ctx.startedAt,
-      finished_at: isoFromMs(finishedMs),
-      wall_ms: runWallMs,
-      exit_code: WORKER_EXITS.FAILED,
-      tree_clean: false,
+      finishedMs,
+      runWallMs,
+      exitCode: WORKER_EXITS.FAILED,
+      treeClean: false,
       refusal: null,
       briefs,
-    },
+    }),
     [],
   );
   writeFileSync(join(ctx.runDir, "manifest.json"), json, { mode: 0o600 });
@@ -758,23 +807,16 @@ function finalizeRunManifest(params: {
   )?.preSpawnRefusal;
   const allSecrets = presentEntries.flatMap((entry) => entry.secrets);
   const { json, manifest } = redactManifest(
-    {
-      version: 1,
-      run_id: ctx.runId,
-      role: ctx.role,
-      mode: ctx.mode,
-      dir: ctx.targetDir,
+    manifestFor({
+      ctx,
       repo,
-      state_dir: ctx.runDir,
-      keep: ctx.keep,
-      started_at: ctx.startedAt,
-      finished_at: isoFromMs(finishedMs),
-      wall_ms: runWallMs,
-      exit_code: exitCode,
-      tree_clean: treeClean,
+      finishedMs,
+      runWallMs,
+      exitCode,
+      treeClean,
       refusal: allRefused && firstRefusal ? firstRefusal : null,
       briefs: finalBriefs,
-    },
+    }),
     allSecrets,
   );
   writeFileSync(join(ctx.runDir, "manifest.json"), json, { mode: 0o600 });
@@ -794,6 +836,7 @@ function promptBudgetProblem(params: {
   mode: WorkerMode;
   tools: readonly string[] | null;
   timeoutMs: number;
+  maxTurns: number | null;
 }): string | null {
   let profile: string | undefined;
   for (const guidance of params.profiles.values())
@@ -810,6 +853,7 @@ function promptBudgetProblem(params: {
         startedMs,
         briefText: brief.text,
         ...(profile === undefined ? {} : { profile }),
+        maxTurns: params.maxTurns,
       });
       const problem = promptProblem(prompt);
       if (problem !== null) return `--brief ${brief.path}: ${problem}`;
@@ -838,8 +882,15 @@ export async function runWorkerCommand(
       exitCode: WORKER_EXITS.USAGE,
       usageError: validated.failure.reason,
     };
-  const { mode, tools, cliTimeoutMs, briefPaths, targetDir, machine } =
-    validated.value;
+  const {
+    mode,
+    tools,
+    cliTimeoutMs,
+    cliMaxTurns,
+    briefPaths,
+    targetDir,
+    machine,
+  } = validated.value;
 
   const ttlMs = machine?.workers?.ttlMs ?? WORKERS_DEFAULTS.ttlMs;
   reapExpiredRuns(ttlMs, { stateDir, nowMs: runStartMs });
@@ -872,6 +923,7 @@ export async function runWorkerCommand(
 
     const { plan } = admitted;
     const { repoRoot, repo } = plan.repoContext;
+    const effectiveMaxTurns = cliMaxTurns ?? plan.maxTurns;
     const briefs = briefPaths.map((src) => ({
       path: src,
       text: readFileSync(src, "utf8"),
@@ -882,6 +934,7 @@ export async function runWorkerCommand(
       mode,
       tools,
       timeoutMs: cliTimeoutMs ?? plan.timeoutMs,
+      maxTurns: effectiveMaxTurns,
     });
     if (overBudget !== null)
       return { exitCode: WORKER_EXITS.USAGE, usageError: overBudget };
@@ -920,6 +973,7 @@ export async function runWorkerCommand(
       profiles: validated.value.profiles,
       tools,
       effectiveTimeoutMs: cliTimeoutMs ?? plan.timeoutMs,
+      maxTurns: effectiveMaxTurns,
       inboxPaths,
       briefTexts,
       baseEnv,

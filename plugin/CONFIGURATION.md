@@ -2766,6 +2766,7 @@ load:
 workers:
   max_concurrency: 4                # host-wide concurrent `jig worker` cap (default: 4)
   default_timeout: 240s             # per-brief timeout (default: 240s, short enough to return before a parent cache expires)
+  default_max_turns: 20             # optional soft turn budget per brief (no default cap)
   ttl: 24h                          # auto-reap time to live for ~/.local/state/jig/workers/<run-id>/ (default: 24h)
   roles:
     scout:
@@ -2774,6 +2775,7 @@ workers:
       effort: low                   # optional
       timeout: 180s                 # optional per-role timeout
       max_concurrency: 4            # optional per-role cap
+      max_turns: 16                 # optional per-role soft turn budget
     review:
       account: router
     implement:
@@ -2984,10 +2986,10 @@ The local file accepts these settings:
 - `load.enforce`, `load.load_per_core`, `load.memory_free`, `load.lock_waiters`,
   `load.validation` and `load.disk_free_gb`, with the same validation rules
   as in the machine file.
-- `workers.max_concurrency`, `workers.default_timeout`, `workers.ttl`, and
-  `workers.roles.<role>` fields (`account`, `accounts`, `model`, `effort`,
-  `profile`, `timeout`, `max_concurrency`), validated against the machine file's `accounts`
-  and provider model lists.
+- `workers.max_concurrency`, `workers.default_timeout`, `workers.default_max_turns`,
+  `workers.ttl`, and `workers.roles.<role>` fields (`account`, `accounts`, `model`,
+  `effort`, `profile`, `timeout`, `max_concurrency`, `max_turns`), validated against
+  the machine file's `accounts` and provider model lists.
 - `workers.model_families` replaces the whole family map.
 
 Every other key is refused by name. Keep account identity, connection and
@@ -3036,6 +3038,7 @@ Unknown keys anywhere under `workers` are refused.
 | --- | --- | --- |
 | `max_concurrency` | `4` | Positive whole number: host-wide concurrent worker cap across all roles. |
 | `default_timeout` | `240s` | Positive duration (`s`, `m`, `h` or `d`, at most `24d`): default per-brief hard timeout, short enough for a worker to return before a parent's cache expires. |
+| `default_max_turns` | none | Positive whole number: default soft turn budget per brief, passed to harnesses that support a native turn cap and stated in the worker prompt. `--max-turns` overrides it; `null` clears a local override. |
 | `ttl` | `24h` | Positive duration (`s`, `m`, `h` or `d`, at most `24d`): time to live for completed run directories under `~/.local/state/jig/workers/<run-id>/` before automatic reaping (runs created with `--keep` or holding a live lease are preserved). |
 | `roles.<role>.account` / `accounts` | — | Required (mutually exclusive): one account name or a non-empty list of distinct account names from `accounts[]`, tried in preference order. |
 | `roles.<role>.model` | account default | Optional model identifier. For provider accounts that declare `models`, must appear in every candidate account's `models` list (and match the provider prefix for harnesses that require `<provider>/<model>`). |
@@ -3045,6 +3048,7 @@ Unknown keys anywhere under `workers` are refused.
 | `roles.<role>.effort` | harness default | Optional reasoning effort token (for example `low`, `medium`, `high`). |
 | `roles.<role>.timeout` | `default_timeout` | Optional per-role duration override. |
 | `roles.<role>.max_concurrency` | `max_concurrency` | Optional per-role positive whole-number cap. |
+| `roles.<role>.max_turns` | `default_max_turns` | Optional per-role positive whole-number soft turn budget override. A local `max_turns: null` clears the role's budget so it inherits `default_max_turns`. |
 
 A [brief profile](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 is a plain text file with extra guidance, such as the headings to use for

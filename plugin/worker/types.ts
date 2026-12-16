@@ -79,6 +79,8 @@ export interface WorkerBriefResult {
   tokens: WorkerTokens;
   cost_micros: number | null;
   num_turns: number | null;
+  max_turns: number | null;
+  hit_turn_cap: boolean;
   cited_paths: string[];
   parent_session: string | null;
   error: string | null;
@@ -124,6 +126,8 @@ export interface WorkerTelemetryRecord {
   parallel: number;
   exit_code: number | null;
   num_turns: number | null;
+  max_turns: number | null;
+  hit_turn_cap: boolean;
   tree_clean: boolean | null;
   cited_paths: string[];
   usage: UsageRead;
@@ -155,6 +159,7 @@ export interface WorkerCheckResult {
   effort: string | null;
   timeout_ms: number | null;
   max_concurrency: number | null;
+  max_turns: number | null;
   available_slots: number;
   repo: string | null;
   reason_code: RefusalCode | null;
