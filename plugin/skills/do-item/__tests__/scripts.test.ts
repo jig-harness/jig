@@ -32,6 +32,7 @@ import {
   gitCleanEnv,
   linearApiStub,
   OVERLAY,
+  runListComments,
   SCRIPTS,
 } from "./scripts-harness.ts";
 
@@ -892,39 +893,13 @@ describe("list_comments.ts", () => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
   });
 
-  const OP = "query TrackerComments";
   const comments = (nodes: string, pageInfo = '{"hasNextPage":false}') =>
     `{"data":{"issue":{"id":"uuid-1","comments":{"pageInfo":${pageInfo},"nodes":${nodes}}}}}`;
 
   const run = (
     payload: string,
-    more: Array<{ variables: string; payload: string }> = [],
-  ) => {
-    const bin = mkdtempSync(join(tmpdir(), "do-item-comments-"));
-    dirs.push(bin);
-    writeFakeProgram(
-      join(bin, "linear"),
-      linearApiStub([
-        {
-          operation: OP,
-          variables: '{"id":"ENG-1","team":"ENG","after":null}',
-          payload,
-        },
-        ...more.map((m) => ({ operation: OP, ...m })),
-      ]),
-    );
-    return spawnSync(
-      process.execPath,
-      [join(SCRIPTS, "list_comments.ts"), "ENG-1"],
-      {
-        encoding: "utf8",
-        env: {
-          ...gitCleanEnv(),
-          PATH: `${bin}${delimiter}${process.env.PATH}`,
-        },
-      },
-    );
-  };
+    more?: Array<{ variables: string; payload: string }>,
+  ) => runListComments(dirs, ["ENG-1"], payload, more);
 
   for (const [what, payload] of [
     ["a non-object document", '{"data":[]}'],
