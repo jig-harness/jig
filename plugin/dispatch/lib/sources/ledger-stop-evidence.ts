@@ -1,5 +1,5 @@
-import { stoppedHeads, replaceable } from "../runtime/superseded-head.ts";
-import type { lastStopEvent } from "../../../skills/drive-pr/scripts/lib/state/events.ts";
+import { stoppedHeads } from "../runtime/superseded-head.ts";
+import { lastStopEvent } from "../../../skills/drive-pr/scripts/lib/state/events.ts";
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import type { Evidence, StaleCause } from "../types.ts";
@@ -42,6 +42,27 @@ function parkedHeadEvidence(ledger: Ledger, forge: PrFacts): Evidence {
   ].includes(head)
     ? { parkedHead: head }
     : {};
+}
+
+/** Whether a missing tree of this stop may be replaced: nothing measured there, or owed to it by `boundToTree`, is work no push carries. */
+export function replaceable(ledger: Ledger): boolean {
+  const { driver } = ledger;
+  if (driver.state !== "stopped" || driver.exit === DRIVE_EXIT.WORKTREE_UNCLEAN)
+    return false;
+  const last = lastStopEvent(ledger.events ?? []);
+  if (last?.leftWork === true) return false;
+  const kind = stoppedOnProbeRead(ledger)
+    ? ("probe-read" as const)
+    : driver.exit === DRIVE_EXIT.STALLED
+      ? ("stall" as const)
+      : driver.exit === DRIVE_EXIT.CHECK_RUNS_UNREADABLE
+        ? ("check-runs" as const)
+        : null;
+  return (
+    kind === null ||
+    driver.exit === undefined ||
+    !boundToTree(kind, driver.exit, last)
+  );
 }
 
 /** What a stop's evidence adds: the heads and the mergeability a ledger whose stop the forge's read places (`CONVERGED`, a conflict, a mechanical stop) was read beside, and the head a `NOT_SETTLED` stop's repeated re-arms are counted on (`repeated-ends.ts`). */

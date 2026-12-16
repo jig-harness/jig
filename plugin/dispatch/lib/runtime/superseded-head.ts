@@ -8,9 +8,7 @@ import { parseGitWorktreeList } from "../../../shared/orca-workspace/git.ts";
 import { type Context, output } from "../../../shared/orca-workspace/runner.ts";
 import { peekCloneKey } from "../../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { worktreePathKey } from "../../../skills/drive-pr/scripts/lib/state/actor.ts";
-import { lastStopEvent } from "../../../skills/drive-pr/scripts/lib/state/events.ts";
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
-import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 
 /** Only full commits the driver counted or verified at the forge are evidence. */
 export function stoppedHeads(ledger: Ledger): string[] {
@@ -20,14 +18,6 @@ export function stoppedHeads(ledger: Ledger): string[] {
     ledger.attemptsHead,
     ledger.verifiedSha,
   ].filter((sha) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha));
-}
-
-export function replaceable(ledger: Ledger): boolean {
-  return (
-    stoppedHeads(ledger).length > 0 &&
-    ledger.driver.exit !== DRIVE_EXIT.WORKTREE_UNCLEAN &&
-    lastStopEvent(ledger.events ?? [])?.leftWork !== true
-  );
 }
 
 /** Git keeps concurrent edits that would be lost by a hard reset. Refuse even

@@ -1,7 +1,7 @@
 /** Existing re-arm trees: drive ownership first, then unambiguous local evidence. */
 import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { replaceable } from "../../dispatch/lib/runtime/superseded-head.ts";
+import { replaceable } from "../../dispatch/lib/sources/ledger-stop-evidence.ts";
 import { parseAddress } from "../../shared/address.ts";
 import { remoteName } from "../../shared/consumer.ts";
 import { swallow } from "../../shared/errors.ts";
