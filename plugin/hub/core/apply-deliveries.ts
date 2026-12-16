@@ -368,8 +368,9 @@ async function commentWrites(
  * whose copy holds its review comments (`reviewCommentsHeld` true) takes the
  * comment fact directly: replies and edits need no read, while a new root
  * comment (whose thread node id is not in the payload) or a deletion also
- * marks the pull for reconciliation. Any other pull request keeps no partial
- * review comments and marks as before.
+ * marks the pull for reconciliation. A delivery the copy cannot keep marks
+ * the pull and writes `reviewCommentsHeld` false, so no incomplete set of
+ * review comments is served.
  */
 async function reviewCommentWrites(
   ports: HubPorts,
@@ -401,22 +402,21 @@ async function reviewCommentWrites(
         (!Object.hasOwn(existing.facts, fact.fact) &&
           Object.keys(existing.facts).length >= MOST)
       )
-        return existing !== undefined && fact !== null
-          ? {
-              ...markPull(target, "pull_request_review_comment"),
-              facts: [
-                {
-                  fact: "reviewCommentsHeld",
-                  value: false,
-                  // The delivery is evidence we observed after the snapshot
-                  // that supplied the held marker, regardless of GitHub's
-                  // source timestamp. The successor wins a same-millisecond
-                  // snapshot write as well as an older one.
-                  version: observedAt + 1,
-                },
-              ],
-            }
-          : markPull(target, "pull_request_review_comment");
+        return {
+          ...markPull(target, "pull_request_review_comment"),
+          facts: [
+            {
+              fact: "reviewCommentsHeld",
+              value: false,
+              // The delivery is evidence we observed after the snapshot
+              // that supplied the held marker, regardless of GitHub's
+              // source timestamp. The successor wins a same-millisecond
+              // snapshot write as well as an older one, including when the
+              // target has not been stored yet or its comment fact is absent.
+              version: observedAt + 1,
+            },
+          ],
+        };
       return {
         target,
         kind: "pull",

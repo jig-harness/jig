@@ -459,9 +459,8 @@ test("pull_request_review_comment replies and edits apply directly when reviewCo
   await send(
     "created",
     reviewComment(201, {
-      // GitHub can timestamp the source comment before the complete marker
-      // from a read that was already under way. Receipt time must still
-      // invalidate that marker.
+      // A held copy stores a new root despite an older source timestamp; the
+      // pull is marked because the payload carries no thread node id.
       updated_at: isoFromMs(t0),
       created_at: isoFromMs(t0),
       body: "new root comment",
@@ -556,6 +555,30 @@ test("an unheld review comment advances the invalidation past an overlapping sna
   );
   expect(snapshot.ok).toBe(true);
   target = await readTarget(harness);
+  expect(target.ok && target.value[0]?.facts.reviewCommentsHeld).toMatchObject({
+    value: false,
+    version: ports.clock.now() + 1,
+  });
+  ports.advance(10_000);
+  expect(await dueRead(harness)).toEqual(
+    ok({ target: "pull:7", kind: "pull" }),
+  );
+});
+
+test("a review-comment delivery without a kept fact invalidates a new pull", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  await harness.github(
+    {
+      action: "created",
+      repository: { full_name: "acme/widgets" },
+      pull_request: { number: 7 },
+    },
+    "rc-without-fact",
+    { event: "pull_request_review_comment" },
+  );
+  expect(await apply(harness)).toEqual(ok(undefined));
+  const target = await readTarget(harness);
   expect(target.ok && target.value[0]?.facts.reviewCommentsHeld).toMatchObject({
     value: false,
     version: ports.clock.now() + 1,
