@@ -1,11 +1,13 @@
 # Hosted Hub Protocol — Verification Matrix
 
 This matrix maps every cataloged operation (`OP-ID-01` through `OP-EXT-17`,
-92 operations total) to its risk class and verification obligations under
+93 operations total) to its risk class and verification obligations under
 [hub-verification.md](../hub-verification.md). It distinguishes **design-time**
 checks (executed in this repository now via
-`tools/design/verify-hub-protocol.ts`) from **implementation-time** checks
-(executed as `packages/protocol`, hub services and client adapters are built).
+`tools/design/verify-hub-protocol.ts`, including single-source-of-truth
+operation registry validation and shared runtime semantic checks) from
+**implementation-time** checks (executed as `packages/protocol`, hub services
+and client adapters are built).
 
 ---
 
@@ -34,84 +36,87 @@ and model-check the following cross-operation invariants before cutover:
 2. **Authoritative source intake preservation (`OP-SRC-01`, `OP-SRC-02`, `OP-SRC-03`..`06`, `OP-SRC-08`):**
    - Every accepted webhook or connector write persists its cross-partition invalidation obligation atomically before returning `2xx`; `work.claim` (`OP-HOST-04`) and `effect.consume` (`OP-EFF-02`) check for pending invalidation obligations so stale eligibility cannot pass after a crash between partitions.
    - Hub-assigned `evidenceRevision` is strictly monotonic across restore and never regresses when connector `sourceRevision` resets.
-3. **Single-use admission, settlement & incarnation fencing (`OP-EFF-01`..`09`, `OP-ID-05`):**
+3. **Single-use admission, settlement & incarnation fencing (`OP-EFF-01`..`09`, `OP-ID-06`):**
    - `effect.consume` (`OP-EFF-02`) admits at most one `invocationId` per reservation and never reissues usable admission on replay.
-   - `effect.reconcile` (`OP-EFF-04`) accepts `confirmed-absent` only with a pre-handoff `local-burn-attestation`, a `launch` `runtime-fence`, or a `destination-fenced-guarantee`—never a bare point-in-time read or self-asserted restart after external handoff.
-   - `operator-resolved` is unreachable from any `/v1/*` host route and only transitions state through the Server Admin CLI ledger (`admin.effect.resolve`).
-   - `host.hello` (`OP-ID-05`) advancing `incarnation` atomically fences the prior incarnation so all later requests bearing the fenced incarnation fail with `409 incarnation-fenced`.
-4. **Restore fence & monotonic client epoch (`OP-ID-01`, `OP-ID-05`, `OP-EFF-02`):**
-   - No new grant or effect admission occurs while the durable exclusive restore fence is active or before all six restore-open conditions hold.
+   - `effect.reconcile` (`OP-EFF-04`) accepts `launch-exited` (moving `launch: running -> settled` to release launch exclusivity while keeping the attempt open), `confirmed-applied` (with `observedCommitSha === expectedNewHeadSha` for `git.push` and `mergedHeadSha` for `pr.merge`), `definite-refusal`, or `confirmed-absent` only with a journal-chained pre-handoff `local-burn-attestation`, a `launch` handle-bound `runtime-fence`, or a Hub-verified `destination-fenced-guarantee`—never a bare point-in-time read or self-asserted restart after external handoff.
+   - `operator-resolved` is unreachable from any `/v1/*` host route and only transitions state through the Server Admin CLI ledger (`admin.effect.resolve`), requiring verified `senderExclusionProof` + `destinationExclusionProof` before clearing an uncertain external write as absent.
+   - `host.hello` (`OP-ID-06`) advancing `incarnation` atomically fences the prior incarnation across the directory and deciding work partitions so all later requests bearing the fenced incarnation fail with `409 incarnation-fenced` (including commit-time rechecks in `OP-EFF-02` and `OP-HOST-05`).
+4. **Restore fence, coordinator fence token & monotonic client epoch (`OP-ID-01`, `OP-ID-06`, `OP-EFF-02`):**
+   - The external recovery-log anchor checks a monotonic `coordinatorFenceToken` atomically on every append and on every hub signing operation, preventing any delayed append from a prior coordinator from landing after recovery opens.
+   - No new grant or effect admission occurs while the durable exclusive restore fence is active or before all six restore-open conditions hold (including durable reconciled-or-locked disposition for every outstanding effect and affected target, and generation advance per [hosted-hub.md](../hosted-hub.md#restoring-from-a-backup)).
    - Clients persist `highestVerifiedRecoveryEpoch` and reject any signed reply claiming a lower `recoveryEpoch`.
 
 ### Required Quint fault-injection scenarios
 
-1. **Delayed destination commit after point-in-time absence read:** A host crashes after starting `git push`; a point-in-time read shows the old head SHA, yet the in-flight push lands 20 seconds later. Model must prove `confirmed-absent` is blocked and exclusivity stays held until `effect.escalate` + Admin CLI `operator-resolved`.
-2. **Source update lost between repo and work partitions:** Webhook intake commits to the repo partition and crashes before notifying the work partition; model must prove pending invalidation obligation blocks stale `work.claim` and `effect.consume` until replayed.
-3. **Restore opening with incomplete fence:** Restore process crashes mid-replay or attempts to open before external epoch advance, 6-minute quarantine, or source-binding verification; model must prove all new admissions fail closed with `quarantine-active` or `recovery-paused`.
-4. **Concurrent `effect.consume` vs grant revocation (`OP-EFF-02` vs `OP-EFF-07`):** Model must prove work-partition serialization produces either a clean `grant-stale` refusal or a single admitted effect whose exclusivity remains held until settled.
-5. **Parallel `work.result` (`proposal`) vs `effect.reserve` / `effect.consume`:** Model must prove `effect.consume` never admits `git.push` without a matching durable proposal `(attempt, patchDigest)`.
+1. **Delayed destination commit after point-in-time absence read:** A host crashes after starting `git push`; a point-in-time read shows the old head SHA, yet the in-flight push lands 20 seconds later. Model must prove `confirmed-absent` is blocked and exclusivity stays held until `effect.escalate` + Admin CLI `operator-resolved` with verified sender and destination exclusion proofs.
+2. **Source update lost or raced between repo and work partitions:** Webhook intake commits to the repo partition and crashes before notifying the work partition, or races against a concurrent `work.claim` / `effect.consume`; model must prove shared source-watermark ordering and idempotent invalidation-obligation replay block stale admission.
+3. **Restore opening with incomplete fence or delayed prior-coordinator append:** Restore process crashes mid-replay, attempts to open before all six restore-open conditions hold, or receives a delayed in-flight recovery-log append from a fenced prior coordinator; model must prove `coordinatorFenceToken` rejects the delayed append and all new admissions fail closed with `quarantine-active` or `recovery-paused`.
+4. **Concurrent `effect.consume` vs grant revocation (`OP-EFF-02` vs `OP-EFF-07`) and commit-time incarnation advance (`OP-ID-06`):** Model must prove work-partition serialization produces either a clean `grant-stale` / `incarnation-fenced` refusal or a single admitted effect whose exclusivity remains held until settled under its original binding.
+5. **Parallel `work.result` (`proposal`) vs `effect.reserve` / `effect.consume`:** Model must prove `effect.consume` never admits `git.push` without a matching durable proposal `(attempt, patchDigest)` and `launch-exited` settlement releases launch exclusivity without clearing active publication locks.
 
 ### Required raw HTTP & `RFC 9421` hostile-input vectors
 
-1. Duplicate `Signature`, `Signature-Input`, `Content-Digest`, `X-Jig-Instance-Id`, `X-Jig-Credential-Id`, `X-Jig-Incarnation`, `X-Jig-Authority-Generation`, or `X-Jig-Recovery-Epoch` headers → `400 invalid-request`.
-2. Nonce replay at `expiresSec + 29s` (within skew window) → `401 nonce-reused`; clock skew at `+31s` / `-31s` → `401 signature-expired`.
-3. Signed reply correlation mismatch (wrong `X-Jig-Request-Nonce`, `X-Jig-Challenge`, `X-Jig-Op`, `X-Jig-Version`, `X-Jig-Instance-Id`, or regressed `X-Jig-Recovery-Epoch`) → client rejects reply and ignores `retryMs`.
-4. Browser `POST` on `feed` or `auth` missing `Origin` or `X-Jig-Csrf` (including trusted-front deployments) → `403 csrf-failed`.
-5. `RFC 8941` Structured Fields syntax smuggling (unquoted inner-list tokens, oversized parameters, trailing garbage) → `400 invalid-request`.
+1. Duplicate `Signature`, `Signature-Input`, `Content-Digest`, `X-Jig-Instance-Id`, `X-Jig-Credential-Id`, `X-Jig-Incarnation`, `X-Jig-Authority-Generation`, `X-Jig-Recovery-Epoch`, or `X-Jig-Nonce` headers → `400 invalid-request`.
+2. Nonce replay at `expiresSec + 29s` (within skew window) → `401 nonce-reused`; exact skew boundaries `+30s` / `-30s` accepted vs `+31s` / `-31s` rejected with `401 signature-expired`.
+3. Signed reply correlation mismatch (wrong `X-Jig-Nonce`, `X-Jig-Challenge`, `X-Jig-Op`, `X-Jig-Version`, `X-Jig-Instance-Id`, or regressed `X-Jig-Recovery-Epoch`) → client rejects reply and ignores `retryMs`.
+4. Wrong-route signed request (valid `RFC 9421` signature over `/v1/status` replayed against `/v1/effect/consume` or wrong `X-Jig-Op` for the target path) → `401 signature-invalid` / `400 invalid-request`.
+5. Browser `POST` on `feed` or `auth` missing exact `Origin` or `X-Jig-Csrf` (including trusted-front deployments, with no `Sec-Fetch-Site` fallback) → `403 csrf-failed`.
+6. `RFC 8941` Structured Fields syntax smuggling (unquoted inner-list tokens, oversized parameters, trailing garbage) → `400 invalid-request`.
 
 ---
 
-## 3. Operation-by-operation verification matrix (92 operations)
+## 3. Operation-by-operation verification matrix (93 operations)
 
-### Boundary 1: Identity, Epoch, Enrollment and Token Lifecycle (`OP-ID-01`..`OP-ID-13`)
+### Boundary 1: Identity, Epoch, Enrollment and Token Lifecycle (`OP-ID-01`..`OP-ID-14`)
 
 | Operation ID | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
-| `OP-ID-01` | A | Schema + accepted/rejected fixtures + Trace 5 validated | Quint restore/epoch model; Lean monotonic client epoch; raw HTTP bounded-lane rate-limit & signed challenge correlation |
-| `OP-ID-02` | B | Schema + accepted fixtures | Hostile key-format/rate-limit tests; approval expiry replay |
-| `OP-ID-03` | B | Schema + accepted fixtures | Poll backoff and denied/expired terminal-state tests |
-| `OP-ID-04` | A | Schema + accepted fixtures | Dual-fingerprint mismatch refusal; single-use `JoinGrant` replay rejection; `409 host-conflict` |
-| `OP-ID-05` | A | Schema + fixtures + Trace 2 validated | Lean/Quint atomic incarnation fencing (`previousIncarnation` → `409 incarnation-fenced`); manifest digest `426` test |
-| `OP-ID-06` | A | Schema + fixtures | Key-rotation grace window; revoked credential rejection; idempotent refresh replay |
-| `OP-ID-07` | A | Schema + fixtures + Trace 5 validated | Signed current-epoch retry within 24h returns `alreadyRevoked: true`; other `/v1/*` routes return `401 credential-revoked` |
-| `OP-ID-08` | B | Schema + fixtures | `defaultBranchSha` + `policyDigest` canonical `RFC 8785` parity; `repo.default-branch-moved` trigger test |
-| `OP-ID-09` | C | Schema + fixtures | Unauthenticated health reflects `ok`/`quarantine`/`degraded`/`paused` without leaking secrets |
-| `OP-ID-10` | B | Schema + accepted/rejected fixtures (`contextBundles[]` pin checks) | `defaultBranchSha`, `policyDigest` canonical `RFC 8785` parity, immutable `contextBundles[]` pin & logical `requiredConnectors[]` checks |
-| `OP-ID-11` | A | Catalog contract + authority registry rules | Unmanaged `<org>/.jig-hub-authority` `404` proof-of-absence vs managed `403 authority-unverified` fail-closed tests |
-| `OP-ID-12` | A | Catalog contract + Admin CLI separation | Verify Admin CLI commands never bind to `/v1/*`, `/feed/*`, or `/webhooks/*` listeners |
-| `OP-ID-13` | A | Schema + fixtures | Token class enforcement (`service-read` barred from `work.operate` and human-only `work.release`); immediate revocation (`401 token-revoked`) |
+| `OP-ID-01` | A | Schema + accepted/rejected fixtures + Trace 5 validated | Quint restore/epoch model; Lean monotonic client epoch; raw HTTP bounded-lane rate-limit, `expectedInstanceId` check & signed challenge correlation |
+| `OP-ID-02` | B | Schema + accepted fixtures | Hostile key-format/rate-limit tests; approval expiry replay (`join.start`) |
+| `OP-ID-03` | A | Catalog contract + Admin CLI separation | Dual-fingerprint confirmation (`join.approve`); verify Admin CLI never binds to network listeners |
+| `OP-ID-04` | B | Schema + accepted fixtures | Poll backoff and denied/expired terminal-state tests (`join.status`) |
+| `OP-ID-05` | A | Schema + accepted fixtures | Single-use `JoinGrant` replay rejection; signed challenge redemption; `409 host-conflict` (`join.redeem`) |
+| `OP-ID-06` | A | Schema + fixtures + Trace 2 validated | Lean/Quint two-phase atomic incarnation fencing (`previousIncarnation` → `409 incarnation-fenced`, banned retired incarnation reuse); manifest digest `426` test (`host.hello`) |
+| `OP-ID-07` | A | Schema + fixtures | Key-rotation grace window; revoked credential rejection; idempotent refresh replay (`credential.refresh`) |
+| `OP-ID-08` | A | Schema + fixtures + Trace 5 validated | Signed current-epoch retry within 24h returns `alreadyRevoked: true`; other `/v1/*` routes return `401 credential-revoked` (`host.leave`) |
+| `OP-ID-09` | A | Catalog contract + Admin CLI separation | Immediate directory closure & work-partition fencing (`admin.revoke`); verify Admin CLI never binds to network listeners |
+| `OP-ID-10` | B | Schema + accepted/rejected fixtures (`contextBundles[]` pin checks + `ownerLeaseId`) | `defaultBranchSha`, `policyDigest` canonical `RFC 8785` parity, owner-lease fencing, structured `policyRules`, immutable `contextBundles[]` pin & logical `requiredConnectors[]` checks (`policy.sync`) |
+| `OP-ID-11` | A | Catalog contract + authority registry rules | Unmanaged `<org>/.jig-hub-authority` `404` requires proven org/registry visibility (never narrow-token `404` bypass) vs managed `403 authority-unverified` fail-closed tests (`mode.verify`) |
+| `OP-ID-12` | C | Schema + fixtures | Unauthenticated health reflects `ok`/`quarantine`/`degraded`/`paused` without leaking secrets (`health.check`) |
+| `OP-ID-13` | A | Schema + fixtures | Token class and `repositories[]` enforcement (`service-read` barred from `work.operate` and human-only `work.release`); immediate revocation (`401 token-revoked`) (`viewer.token.manage`) |
+| `OP-ID-14` | A | Schema + accepted fixtures (`admin.stop`, `admin.release`) | Verify `repo` and `hub` wide stops/releases execute exclusively on Server Admin CLI (`admin.stop-release`), emit `work.stopped` on host feeds, and never bind to `/v1/*` or `/feed/*` |
 
 ### Boundary 2: Source Systems and Hub (`OP-SRC-01`..`OP-SRC-08`)
 
 | Operation ID | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
-| `OP-SRC-01` | A | Catalog contract + webhook signature rules | Raw-byte `X-Hub-Signature-256` verification; atomic repo+invalidation commit; crash-before-work-notify replay; redelivery resumes obligation |
-| `OP-SRC-02` | A | Catalog contract + webhook signature rules | Raw-byte `Linear-Signature` + `Linear-Timestamp` skew check; atomic repo+invalidation commit; redelivery idempotency |
-| `OP-SRC-03` | B | Schema + tri-state accepted/rejected fixtures | `sourceRevision` vs hub `evidenceRevision` monotonicity; canonical `(sourceInstanceId, scope, factFamilies)` grant recheck at commit; `actorAttribution` capture |
-| `OP-SRC-04` | B | Schema + accepted/rejected fixtures | Batch limit (50); unverified connector facts treated as hints until trusted reads confirm readiness/merge; `actorAttribution` capture |
-| `OP-SRC-05` | B | Schema + accepted fixtures | Batch limit (100); `sourceRevision` staleness ignore count; check-state projection |
-| `OP-SRC-06` | B | Catalog contract | Outbound budget & circuit-breaker tests (`ADR-0021`); trusted read confirmation for merge readiness and deletion |
-| `OP-SRC-07` | B | Catalog contract | Outbound budget & circuit-breaker tests (`ADR-0021`); authoritative tracker reconciliation |
-| `OP-SRC-08` | A | Schema + fixtures | Hub-issued `scanBoundaryId` expiry (`409 scan-boundary-expired`); deletion requires consistent snapshot + individual source confirmation |
+| `OP-SRC-01` | A | Catalog contract + webhook signature rules | Raw-byte `X-Hub-Signature-256` verification; duplicate handling bound to authenticated body identity/verified provider record; atomic repo+invalidation commit; crash-before-work-notify replay (`webhook.github`) |
+| `OP-SRC-02` | A | Catalog contract + webhook signature rules | Raw-byte `Linear-Signature` + signed body `webhookTimestamp` skew check (no ambiguous header fallback); atomic repo+invalidation commit; redelivery idempotency (`webhook.linear`) |
+| `OP-SRC-03` | B | Catalog contract | Outbound budget & circuit-breaker tests (`ADR-0021`); trusted GitHub read confirmation for merge readiness and deletion (`source.github.read`) |
+| `OP-SRC-04` | B | Catalog contract | Outbound budget & circuit-breaker tests (`ADR-0021`); authoritative Linear reconciliation (`source.linear.read`) |
+| `OP-SRC-05` | B | Schema + accepted/rejected fixtures | `sourceRevision` vs hub `evidenceRevision` monotonicity; canonical `(sourceInstanceId, scope, trackerFactFamilies)` grant recheck at commit; unverified facts treated as hints; `actorAttribution` capture (`tracker.observed`) |
+| `OP-SRC-06` | B | Schema + tri-state accepted/rejected fixtures | `sourceRevision` vs hub `evidenceRevision` monotonicity; canonical `(sourceInstanceId, scope, factFamilies)` grant recheck at commit; `actorAttribution` capture (`forge.observed`) |
+| `OP-SRC-07` | B | Schema + accepted fixtures | Batch limit (100); `provider`, `runId`, `runAttempt` binding; `sourceRevision` staleness ignore count; `ciProviders[]` grant enforcement (`ci.observed`) |
+| `OP-SRC-08` | A | Schema + accepted/rejected fixtures | Hub-issued `scanBoundaryId` + `baselineEvidenceRevision` expiry (`409 scan-boundary-expired`); deletion requires `complete: true`, `visibilityVerified: true`, trusted provider provenance (distinguishing `403`/`404` permission narrowing → `unknown`) (`intake.inventory`) |
 
 ### Boundary 3: Dashboard, CLI and MCP (`OP-VIEW-01`..`OP-VIEW-14`)
 
 | Operation ID | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
-| `OP-VIEW-01` | B | Schema + fixtures + Trace 4 validated | Closed `capabilities[]` enforcement; `scopeDigest` determinism; `csrfToken` issuance for browser clients |
-| `OP-VIEW-02` | B | Schema + fixtures | `repoId`/`hostId` on every row; `serverTimeMs` offline `Checking` expiry math; `Cache-Control: no-store` |
-| `OP-VIEW-03` | B | Schema + fixtures + Trace 4 validated | HMAC cursor bound to `(grantRevision, scopeDigest)`; split-batch `cursor: null` until final part; coarse `reset: true` on narrowing/expiry |
-| `OP-VIEW-04` | B | Schema + fixtures | Cursor pagination; scope filtering by effective viewer grant |
-| `OP-VIEW-05` | B | Schema + fixtures | Single-work view omits hidden repos (`404 not-found`); `serverTimeMs` agreement |
-| `OP-VIEW-06` | B | Schema + fixtures | Unauthorized receipt returns `404 not-found` (no existence oracle); redacted summary |
-| `OP-VIEW-07` | B | Schema + fixtures | Thread visibility matches repository access control; carries `threadRevision` |
-| `OP-VIEW-08` | B | Catalog contract | Direct browser personal writes (`ADR-0019` / `ADR-0023`) remain client-signed/client-attributed outside hub write authority |
-| `OP-VIEW-09` | A | Schema + accepted/rejected fixtures | Enforces `work.operate` + `Origin`/`X-Jig-Csrf` + `expectedEvidenceRevision` + `idempotencyKey` |
-| `OP-VIEW-10` | A | Schema + fixtures | Enforces `work.operate` + `Origin`/`X-Jig-Csrf` + `expectedEvidenceRevision` + durable hold persistence |
-| `OP-VIEW-11` | A | Schema + fixtures | Enforces `work.operate` + human principal (service tokens rejected `403 outside-scope`) + `Origin`/`X-Jig-Csrf` |
-| `OP-VIEW-12` | A | Schema + accepted/rejected fixtures | Enforces `work.operate` + `Origin`/`X-Jig-Csrf`; emits `work.stopped` on host feeds and `work-stopped` on `lease.renew` |
-| `OP-VIEW-13` | B | Schema + fixtures | Request status lifecycle (`recorded`/`applied`/`superseded`/`rejected`/`expired`) |
-| `OP-VIEW-14` | C | Schema (`watchRecord`) + CLI exit-code table | JSONL `--cursor-file` atomic update only on non-null cursor; `watch.reset` reload; `POST /mcp` tool schema parity |
+| `OP-VIEW-01` | B | Schema + fixtures + Trace 4 validated | Closed `capabilities[]` enforcement; `packageDigest`, `principalKind`, `fleetScope`, `scopeDigest` determinism; `csrfToken` issuance for browser clients (`viewer.hello`) |
+| `OP-VIEW-02` | B | Schema + fixtures | `repoId`/`hostId` on every row; `pageToken`/`nextPageToken` snapshot pagination; `serverTimeMs` offline `Checking` expiry math; `Cache-Control: no-store` (`viewer.snapshot`) |
+| `OP-VIEW-03` | B | Schema + fixtures + Trace 4 (part 1 & part 2) validated | HMAC cursor bound to `(grantRevision, scopeDigest)`; split-batch continuation (`batchId`, `partIndex`) with `cursor: null` until final part; `inboxUpdates`/`inboxRemovals`/`healthDelta`; top-level `reset: true` on narrowing/expiry (`viewer.changes`) |
+| `OP-VIEW-04` | B | Schema + fixtures | Cursor pagination; scope filtering by effective viewer grant (`work.list`) |
+| `OP-VIEW-05` | B | Schema + fixtures | Single-work view omits hidden repos (`404 not-found`); `serverTimeMs` agreement (`work.show`) |
+| `OP-VIEW-06` | C | Schema (`watchRecord`) + CLI exit-code table | JSONL `--cursor-file` atomic update only on non-null cursor; `watch.reset` reload; `POST /mcp` tool schema parity (`feed.watch`) |
+| `OP-VIEW-07` | B | Schema + fixtures | Unauthorized receipt returns `404 not-found` (no existence oracle); redacted summary (`feed.receipt.get`) |
+| `OP-VIEW-08` | B | Schema + fixtures | Thread visibility matches repository access control; carries `threadRevision` (`feed.thread.get`) |
+| `OP-VIEW-09` | A | Schema + accepted/rejected fixtures | Enforces `work.operate` + `Origin`/`X-Jig-Csrf` + `expectedEvidenceRevision` + `idempotencyKey` (`work.retry`) |
+| `OP-VIEW-10` | A | Schema + fixtures | Enforces `work.operate` + `Origin`/`X-Jig-Csrf` + `expectedEvidenceRevision` + durable hold persistence (`work.hold`) |
+| `OP-VIEW-11` | A | Schema + fixtures | Enforces `work.operate` + human principal (service tokens rejected `403 outside-scope`) + `Origin`/`X-Jig-Csrf` (`work.release`) |
+| `OP-VIEW-12` | A | Schema + accepted/rejected fixtures (`scope: "hub"` rejected) | Enforces `work.operate` + `Origin`/`X-Jig-Csrf` + `scope` in `attempt | drive | stage`; emits `work.stopped` on host feeds and `work-stopped` on `lease.renew` (`work.stop`) |
+| `OP-VIEW-13` | B | Schema + fixtures | Request status lifecycle (`recorded`/`applied`/`superseded`/`rejected`/`expired`) (`request.show`) |
+| `OP-VIEW-14` | B | Catalog contract | Direct browser personal writes (`ADR-0019` / `ADR-0023`) remain client-signed/client-attributed outside hub write authority (`browser.personal.write`) |
 
 ### Boundary 4: Hub and Dispatcher (`OP-HOST-01`..`OP-HOST-21`)
 
@@ -121,9 +126,9 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-HOST-02` | B | Schema + fixtures + Trace 1 validated | Persistence-before-ack; piggybacked `ackedStreamSeq` parity; redelivery on missed ack deadline |
 | `OP-HOST-03` | C | Schema + fixtures (with `accountWalls`) | Monotonic `hostSampleSeq` ordering; stale sample ignored safely |
 | `OP-HOST-04` | A | Schema + fixtures + Traces 1 & 5 validated | Replay-before-freshness returns live `work.granted` (`replayed: true`), or `lease-expired`/`attempt-closed`; blocks during quarantine |
-| `OP-HOST-05` | A | Schema + fixtures | Batch limit 200; Lean preservation across `work-stopped`, `incarnation-fenced`, `quarantine-active`, `lease-lost` |
-| `OP-HOST-06` | A | Schema + fixtures + Trace 1 validated | Lean preservation: `exclusivityStillHeld: true` whenever any admitted effect remains unsettled |
-| `OP-HOST-07` | A | Schema + accepted/rejected fixtures + Trace 1 validated | `proposal` binds `(attempt, patchDigest)` without closing attempt; `terminal` closes attempt only if no unsettled effect; captures per-model `usage.tokenBreakdown[]` (tri-state & `endedAtMs >= startedAtMs`), `appliedContextBundles[]`, `approvedConnectorIds[]`, `actorAttribution` and strictly advisory `learningSignals[]` |
+| `OP-HOST-05` | A | Schema + accepted/rejected fixtures (aggregate 200 cap) | Aggregate `leases.length + ownerLeases.length` in `1..200`; Lean preservation across `work-stopped`, `incarnation-fenced`, `quarantine-active`, `lease-lost` |
+| `OP-HOST-06` | A | Schema + fixtures (work & owner leases) + Trace 1 validated | Lean preservation: `exclusivityStillHeld: true` whenever any admitted effect remains unsettled |
+| `OP-HOST-07` | A | Schema + accepted/rejected fixtures (incl. non-LLM & inverted window) + Trace 1 validated | `proposal` binds `(attempt, patchDigest)` without closing attempt; `terminal` closes attempt only if no unsettled effect; captures per-model `usage.tokenBreakdown[]` (tri-state & `endedAtMs >= startedAtMs`), `appliedContextBundles[]`, `approvedConnectorIds[]`, `actorAttribution` and strictly advisory `learningSignals[]` |
 | `OP-HOST-08` | B | Schema + fixtures | Read-only snapshot consistency with `evidenceRevision` and `snapshotDigest` |
 | `OP-HOST-09` | A | Schema + fixtures | Enforces `ownerEligible: true` (`403 owner-ineligible`); monotonic `ownerGeneration` fencing |
 | `OP-HOST-10` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced notice duty; publication routed through `effect.*` with `ownerLeaseId`/`ownerGeneration` |
@@ -144,9 +149,9 @@ and model-check the following cross-operation invariants before cutover:
 | Operation ID | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
 | `OP-WORK-01` | C | Schema + fixtures | Pinned binary direct exec (no shell/`PATH`); manifest/package digest mismatch exits `4`; zero non-protocol stdout |
-| `OP-WORK-02` | C | Schema + fixtures | Proposal-only `pickup.execute` omits `leaseId`; artifact digests verified before `work.result` |
-| `OP-WORK-03` | C | Schema + accepted/rejected fixtures + Trace 1 validated | Proposal-only `conflict.resolve` omits `leaseId`, enforces `contextMounts[].readOnly: true` and host-brokered `approvedConnectors[]`; returns per-model `usage.tokenBreakdown[]` |
-| `OP-WORK-04` | C | Schema + accepted/rejected fixtures | Uses `threadRevision` (never bare `revision`); omits `leaseId`; validates thread dispositions |
+| `OP-WORK-02` | C | Schema + fixtures + Trace 6 validated | Proposal-only `pickup.execute` (incl. batch `subjects[]`) omits `leaseId`; artifact digests & `relativePath` verified before `work.result` |
+| `OP-WORK-03` | C | Schema + accepted/rejected fixtures + Trace 1 validated | Proposal-only `conflict.resolve` omits `leaseId`, enforces `contextMounts[].readOnly: true` and `approvedConnectors[].readOnly: true`; returns per-model `usage.tokenBreakdown[]` |
+| `OP-WORK-04` | C | Schema + accepted/rejected fixtures + Trace 7 validated | Uses `threadRevision` (never bare `revision`), supports `threadsInSnapshot` to stay within 16 KiB stdio cap; omits `leaseId`; validates thread dispositions |
 | `OP-WORK-05` | C | Schema + fixtures | Proposal-only `ci.repair` omits `leaseId`; verifies local check outcome and patch digest |
 | `OP-WORK-06` | C | Schema + fixtures | Proposal-only `followup.execute` omits `leaseId`; verifies settled arms evidence |
 | `OP-WORK-07` | C | Schema + fixtures | Proposal-only `owner.duty` (including `red-base-check`) omits `leaseId` |
@@ -158,10 +163,10 @@ and model-check the following cross-operation invariants before cutover:
 
 | Operation ID | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
-| `OP-EFF-01` | A | Schema + accepted/rejected fixtures + Trace 1 validated | Typed `target` per `effectKind`; optional `ownerLeaseId`/`ownerGeneration`; reserve refusal omits `reservationId`; parallel-safe with `work.result` (`proposal`) |
-| `OP-EFF-02` | A | Schema + accepted/rejected fixtures + Trace 1 validated | Single-writer partition validates & decides before recovery-log append; checks durable proposal `(attempt, patchDigest)`, `ownerLeaseId`/`ownerGeneration`, and pending invalidation obligation; replay returns `409 already-consumed` |
-| `OP-EFF-03` | A | Schema + fixtures + Trace 2 validated | Lookup by `reservationId` or `idempotencyKey`; read-only; returns exact state and `exclusivityHeld` |
-| `OP-EFF-04` | A | Schema + accepted/rejected fixtures + Traces 1–3 validated | 3 host resolutions (`confirmed-applied` with typed `appliedProof`, `definite-refusal` with typed `refusalProof`, `confirmed-absent` with strict evidence); rejects `operator-resolved` on `/v1/*`; Lean/Quint single-use & exclusivity theorems |
+| `OP-EFF-01` | A | Schema + accepted/rejected fixtures (`pr-open`, `rerun-checks`, `expectedNewHeadSha`, `bindingAuthorityGeneration`) + Traces 1, 6, 7 validated | Typed `target` per `effectKind` with `bindingAuthorityGeneration`; optional `ownerLeaseId`/`ownerGeneration`; reserve refusal omits `reservationId`; parallel-safe with `work.result` (`proposal`) |
+| `OP-EFF-02` | A | Schema + accepted/rejected fixtures + Traces 1, 6, 7 validated | Single-writer partition validates & decides before fenced recovery-log append; checks durable proposal `(attempt, patchDigest)`, `ownerLeaseId`/`ownerGeneration`, `currentIncarnation`, and pending invalidation obligation; replay returns `409 already-consumed` |
+| `OP-EFF-03` | A | Schema + fixtures + Trace 2 validated | Lookup by `reservationId` or `idempotencyKey`; read-only; returns exact state (including `settled`) and `exclusivityHeld` |
+| `OP-EFF-04` | A | Schema + accepted/rejected fixtures (`launch-exited`, plain-read rejection) + Traces 1–3, 6, 7 validated | 3 host resolutions (`confirmed-applied` with typed `appliedProof` including `launch-exited` & `observedCommitSha === expectedNewHeadSha`, `definite-refusal` with typed `refusalProof`, `confirmed-absent` with strict evidence); rejects `operator-resolved` on `/v1/*`; Lean/Quint single-use & exclusivity theorems |
 | `OP-EFF-05` | A | Schema (`prMergeTarget`, `pr-merge-applied`) + `ADR-0030` | Delegated merge verifies certified head/base SHA, policy, no exclusions, and `effect.escalate` (`post-merge-mismatch`) on post-merge discrepancy |
 | `OP-EFF-06` | A | Catalog contract + authority generation checks | Fenced authority transfer increments `authorityGeneration` and rejects prior-generation requests with `409 stale-generation` |
 | `OP-EFF-07` | A | Catalog contract + Quint concurrency model | Directory closure gates new requests; work-partition commit orders consume vs disable; already-admitted effect preserves exclusivity until settled |
@@ -195,7 +200,7 @@ and model-check the following cross-operation invariants before cutover:
 ## 4. Unverified design-time assumptions (tracked for Stage 3 / implementation)
 
 1. **Clock-skew bound (±30 seconds):** Assumes network-time-synchronized hosts and hub nodes; implementation soak tests must measure observed skew before tightening.
-2. **Minimum 6-minute restore quarantine:** Assumes all in-flight host leases (120 seconds) plus drain margin expire before quarantine closes; if lease duration becomes configurable, quarantine minimum must remain strictly `>= 3 × maxLeaseDurationMs`.
+2. **Minimum 6-minute restore quarantine:** Assumes all in-flight host leases (5 minutes) plus the 60-second drain margin expire before quarantine closes; if lease duration becomes configurable, quarantine minimum must remain strictly `>= maxLeaseDurationMs + drainMarginMs`.
 3. **Single-writer local journal durability:** `local-burn-attestation` relies on `fsync` + directory sync on the host's local filesystem and single-process lock enforcement; implementation tests must verify rollback/crash behavior on both Linux and macOS filesystems.
 4. **Bounded split-batch buffering in browser/CLI viewers:** Assumes a single atomic viewer state change fits within reasonable split-batch part counts (default cap 20 parts / 4,000 rows before falling back to coarse `reset: true`).
 5. **External source revision semantics:** Some third-party trackers expose opaque timestamps or update counters rather than dense integers; connector adapters must map them deterministically to monotonic `sourceRevision` integers while letting the hub own authoritative `evidenceRevision`.

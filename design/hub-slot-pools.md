@@ -21,17 +21,19 @@ No setting here is enabled today.
 > [recovery epoch](../GLOSSARY.md#recovery-epoch), and remain a post-cutover
 > extension (`OP-EXT-05`–`OP-EXT-07`).
 
-**Recommended first release.** Lease spare places online and protect
-smaller limits offline. With a ceiling of 14 and host limits of 10 and 8,
-the busy host can use ten places while its peer keeps four. If contact
-fails, neither host has to stop a session. The price is that six and four
-are the most they can safely refill to on their own.
+**Recommended first release.** Lease spare places online across participating
+hosts while protecting hard pool ceilings. With a ceiling of 14 and host limits
+of 10 and 8, the busy host can use ten places while its peer keeps four. Under
+`ADR-0016` v1.11 managed-mode rules, loss of hub contact pauses new managed
+admissions (zero offline managed starts or refills) while keeping already
+started sessions and pre-existing uncertain occupancy accounted for until their
+end is established.
 
 ## Decisions before implementation
 
 | Choice | Recommendation | Alternative and cost |
 | --- | --- | --- |
-| What can start while cut off? | Protect the ceiling. Allow a smaller, pre-agreed local limit even in a one-sided outage. | Keep 8/6 offline with 10/8 online and accept up to 18/14 across repeated partitions. Use the existing static split if full offline capacity and a hard limit both matter. |
+| What can start while cut off? | Zero offline managed starts or refills (`ADR-0016` v1.11). Keep counting already started sessions and pre-existing uncertain occupancy until settled. | Pre-v1.11 local offline headroom (`F[h]`/`G[h]`) is retired for managed work; use static local splits only on unmanaged repositories. |
 | When can a silent host's place be reused? | Expire the permission automatically. Keep counting any session that could still run until its end is established. | Free every place after six minutes only with an independent, enforceable bound on session lifetime or a provider that fences further use. Otherwise a lost host can cause overbooking. |
 | Who can start pooled workers? | Only a trusted host launcher that can isolate its state from agents. Keep ordinary accounts available elsewhere. | Giving sessions a worker-only credential would let them hold places or claim exits outside local admission. Waiting for the next host tick adds up to a tick of startup delay. |
 
@@ -579,7 +581,7 @@ and signed protocol code for failed calls.
 | Code | Response |
 | --- | --- |
 | `pool-capacity`, `pool-share`, `worker-reserve` | Check share, total, then dispatch. Wait or consider another eligible account. No fallback on denial. |
-| `quarantine`, verified transport `unreachable` without an answer | Apply offline rules. Honor the existing signed 503 quarantine window. |
+| `quarantine-active`, verified transport `unreachable` without an answer | Pause all new managed starts and refills (`ADR-0016` v1.11); honor the signed quarantine window and keep accounting for already started or uncertain occupancy until reconciled. |
 | `slot-lost`, `slot-conflict`, `inventory-required` | Hold starts and reconcile. Never drop uncertain occupancy. |
 | `outside-scope`, `unauthorized`, `pool-policy`, `isolation-required`, `slot-state-unreadable`, `signature-invalid` | Close admission and identify the repair to the operator. |
 | `local-contention`, `busy`, `unavailable`, remaining [transport classes](outbound-calls.md#failure-classes-and-their-policies) | Defer according to the shared policy. No new offline authority. |
@@ -587,12 +589,12 @@ and signed protocol code for failed calls.
 Wire [M11](../modules/M11-process-observability/README.md) through the
 observability port. Register typed events `slot.granted`, `slot.denied`,
 `slot.started`, `slot.renewed`, `slot.expired`, `slot.ended`,
-`slot.reconciled` and host-side `slot.fallback-admitted`. Record expiry
+`slot.reconciled` and `slot.outage-paused`. Record expiry
 once per lease lifetime on first observation using a conditional marker,
 including on trim. Count transitions separately from requests and retries.
 Derive `slot_decisions_total` by kind, mode and closed outcome,
 `slot_expiries_total` by possible start, `slot_renewals_total` by result
-and `slot_fallback_admissions_total` from host starts. Sample charged,
+and `slot_outage_pauses_total` when contact loss pauses new managed starts. Sample charged,
 uncertain and oldest uncertainty age from storage on health reads.
 Summarize successful renewals once per batch with exact counts and
 record failures individually. Use host-protocol latency by operation
@@ -627,7 +629,7 @@ isolation mechanism and the process adapter only.
    policy, storage operations, wire contract and observability with a
    simulated host. Include restore and generation handling.
 3. Add the trusted launcher and host client, dispatch and worker binding,
-   fallback and reconciliation together. Require isolation and full
+   outage-pause fail-closed handling and reconciliation together. Require isolation and full
    inventory on every participating host. Exercise activation in tests.
 4. Ship operator setup checks, receipts, fleet views and the acceptance
    exercise. Upgrade hub first, then all callers. Drain existing static
@@ -642,9 +644,9 @@ isolation mechanism and the process adapter only.
   five and six minutes. Prove no double grants and no late resurrection.
 - Model arbitrary interleavings against an independent count of actual
   sessions. Check total, dispatch and host limits after **each** start.
-  Include asymmetric partitions, 10/4, 8/6, zero offline allowance,
-  partial renewals, restart, old backup, revoked host, changed policy,
-  delayed replies and a child surviving its parent. Demonstrate that
+  Include asymmetric partitions, 10/4, 8/6, managed outage pause (zero offline
+  managed starts or refills), partial renewals, restart, old backup, revoked
+  host, changed policy, delayed replies and a child surviving its parent. Demonstrate that
   dropping uncertain charges or skipping reconciliation breaks the test.
 - Inject failure before and after each durable transition, workspace
   open, claim, spawn and settlement. Race a worker brief and a takeover

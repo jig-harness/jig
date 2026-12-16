@@ -5,8 +5,10 @@
   "payload": {
     "idempotencyKey": "inv:scan1:p1",
     "scanBoundaryId": "11111111111111111111111111111111",
+    "grantRevision": 5,
     "pageSeq": 1,
-    "finalPage": true,
+    "complete": true,
+    "consistencyMode": "consistent-snapshot",
     "presentIds": [
       "ENG-42",
       "ENG-43"
@@ -16,6 +18,9 @@
       {
         "subjectId": "ENG-11",
         "sourceStatus": "deleted",
+        "provenanceKind": "trusted-provider-snapshot",
+        "coveredSourceRevision": 120,
+        "visibilityVerified": true,
         "checkedAtMs": 1765900010000
       }
     ]

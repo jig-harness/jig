@@ -1,0 +1,13 @@
+{
+  "kind": "admin.release",
+  "v": 1,
+  "id": "adm-rel-1",
+  "payload": {
+    "idempotencyKey": "admin-release:hub:1",
+    "scope": "hub",
+    "targetId": "hub-prod-eu1",
+    "operatorId": "admin-alice",
+    "reason": "Provider incident resolved; resume hub admissions.",
+    "releasedAtMs": 1765904600000
+  }
+}

@@ -15,6 +15,7 @@
     },
     "execution": {
       "workspaceRef": "worktrees/base-1",
+      "outputDir": "artifacts/base-1",
       "procedure": "red-base-check",
       "model": "claude-sonnet-4-6",
       "deadlineAtMs": 1765900600000

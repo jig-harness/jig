@@ -57,9 +57,35 @@ newline-delimited UTF-8 tuples:
    supplied by `OP-ID-10` (`policy.sync`).
 4. **`localBurnAttestation` signature input:** Ed25519 signature computed with
    the host's persistent signing key over exact UTF-8 bytes:
-   `jig-burn-v1\n<instanceId>\n<hostId>\n<incarnation>\n<reservationId>\n<invocationId>\n<burnedAtMs>\nlocal-burn-unused`.
+   `jig-burn-v1\n<instanceId>\n<hostId>\n<incarnation>\n<reservationId>\n<invocationId>\n<journalSeq>\n<journalPrevDigest>\n<burnedAtMs>\nlocal-burn-unused`
+   (binding every burn attestation to the protected single-writer local
+   journal's monotonic `journalSeq` and predecessor digest `journalPrevDigest`
+   for rollback detection).
 5. **`scopeDigest`:** `sha256:<hex>` over `RFC 8785` canonicalization of
    `{ fleetScope, repositories: sorted, ownedHosts: sorted, capabilities: sorted }`.
+6. **Content & bundle digests (`contextBundle`, `body`, `workspace`, `summary`):**
+   - `contextBundle.digest`: `sha256:<hex>` over the deterministic sorted-path
+     manifest of `(relativePath, fileMode, sha256(fileBytes))` for all regular
+     files in the bundle at `commitSha` (rejecting symlinks and `..`).
+   - `bodyDigest` / `titleDigest` / `summaryDigest`: `sha256:<hex>` over exact
+     UTF-8 bytes of the normalized content string (`LF` line endings, no trailing
+     transport framing).
+   - `workspaceDigest`: `sha256:<hex>` over `RFC 8785` canonicalization of
+     `{ repo, baseSha, headSha, dirtyTrackedFileHashes: sorted }`.
+
+## Protocol idempotency classes
+
+Every operation in [schemas/registry.json](schemas/registry.json) and
+[catalog.md](catalog.md) belongs to exactly one of five closed
+`idempotencyClass` categories governing retries and lost-reply recovery:
+
+| `idempotencyClass` | Retry & lost-reply rule | Examples |
+| --- | --- | --- |
+| `read-idempotent` | Side-effect-free query; safe to retry freely with a fresh Layer 1 `RFC 9421` nonce | `epoch.fetch`, `host.feed`, `host.resync`, `host.held-state`, `world.read`, `effect.status`, `viewer.snapshot` |
+| `state-idempotent` | Convergent state update guarded by monotonic sequence, generation or tombstone; safe to retry with a fresh Layer 1 nonce | `host.hello`, `host.leave`, `host.ack`, `host.status`, `lease.renew`, `lease.release`, `worker.cancel`, `webhook.github`, `webhook.linear` |
+| `keyed-replay` | Mutation keyed by explicit `idempotencyKey` (same key + same canonical payload digest replays stored outcome; same key + different digest fails `409 key-reused`) | `work.claim`, `work.decline`, `work.result`, `effect.reserve`, `effect.abandon`, `effect.reconcile`, `effect.escalate`, `policy.sync`, `work.retry`, `work.hold`, `work.release`, `work.stop` |
+| `at-most-once-no-retry` | Single-use admission or direct external write; **never** retried on lost reply — caller must inspect state (`effect.status` / `host.held-state`) and reconcile or escalate | `effect.consume`, `merge.delegate`, `browser.personal.write`, `slot.pool.start` |
+| `local-one-use-handoff` | Local subprocess invocation bound to a consumed launch admission receipt; never re-spawned without a fresh reservation/consume after settling the prior launch | `pickup.execute`, `conflict.resolve`, `review.respond`, `ci.repair`, `followup.execute`, `owner.duty` |
 
 ## Serialized write-ahead recovery log and persistence-before-ack
 
@@ -83,54 +109,71 @@ retry-budget debits, `evidenceRevision` increments, `work.claim` grants,
    while inside the lock except the bounded local/anchor recovery log append
    step below).
 2. **Validate and decide completely against committed partition state:**
-   verify `authorityGeneration`, enabled `grantRevision`, live `leaseId` (and
-   `ownerLeaseId` + `ownerGeneration` for owner duties), `evidenceRevision`,
+   verify `authorityGeneration`, enabled `grantRevision`, durable
+   `currentIncarnation` (comparing Layer 1 `X-Jig-Incarnation` against the
+   partition's committed active incarnation to eliminate commit-time races),
+   live `leaseId` (and `ownerLeaseId` + `ownerGeneration` for owner duties),
+   source watermark / pending invalidation obligations, `evidenceRevision`,
    idempotency table, active stops/holds, matching durable proposal (for patch
    publication) and branch/item exclusivity. If refused, record nothing in the
    recovery log (or record only an explicit idempotent refusal if required) and
    release the lock immediately.
 3. **Append the exact decided transition to the independent external recovery
-   log** (write-ahead outside the SQLite backup set) carrying:
-   `{ instanceId, partition, seq: appliedSeq + 1, expectedPrevSeq: appliedSeq,
-   opId, idempotencyKey, payloadDigest, decidedTransition }`, using an exclusive
-   conditional create on `seq` (and persisting any referenced immutable payload
-   first). Wait for durable acknowledgement from the external anchor.
+   log with a monotonic `coordinatorFenceToken`:** write ahead outside the
+   SQLite backup set carrying
+   `{ instanceId, partition, coordinatorFenceToken, seq: appliedSeq + 1,
+   expectedPrevSeq: appliedSeq, opId, idempotencyKey, payloadDigest,
+   decidedTransition }`. The external recovery-log anchor checks
+   `coordinatorFenceToken === anchorFenceToken` and `expectedPrevSeq ===
+   anchorSeq` in one atomic compare-and-append (and persists any referenced
+   immutable payload first). Wait for durable acknowledgement from the anchor.
 4. **Commit the local SQLite partition transaction** applying the exact same
    `decidedTransition`, advancing `appliedSeq` to `appliedSeq + 1`, and writing
    the idempotency outcome atomically. Release the partition writer lock.
-5. **Sign and return the reply** only after Step 4 commits.
+5. **Sign and return the reply** only after Step 4 commits, verifying the
+   coordinator still holds the current `coordinatorFenceToken` inside the
+   signing boundary.
 
-**Crash and failure recovery at each step:**
+**Crash, timeout and delayed-append recovery:**
 
-- *Crash before Step 3 commits:* Anchor has no entry at `appliedSeq + 1`; local
-  database is unchanged; restart sees `anchorHighest === appliedSeq` and resumes
-  cleanly.
-- *Step 3 unacknowledged or Step 4 fails:* The writer immediately raises the
-  in-process reconciliation fence (`503 recovery-paused` on all admissions for
-  that partition) and never allocates `appliedSeq + 2`. Recovery reads the
-  anchor's highest sequence: if `appliedSeq + 1` is absent, no transition took
-  effect; if `appliedSeq + 1` is present, recovery applies that exact decided
-  transition idempotently to local SQLite and advances `appliedSeq` before
-  lifting the fence. Because Step 2 already validated and decided the transition
-  under the exclusive partition writer lock before Step 3 appended it, **every
-  record in the external recovery log is a valid, decided transition** that
-  replay can always apply safely.
+- *Crash before Step 3 reaches the anchor:* Anchor has no entry at
+  `appliedSeq + 1`; local database is unchanged.
+- *Step 3 times out / unacknowledged, or Step 4 fails:* The writer immediately
+  raises the in-process reconciliation fence (`503 recovery-paused` on all
+  admissions for that partition) and never allocates `appliedSeq + 2`.
+  **Before reading the anchor tail, recovery atomically advances
+  `coordinatorFenceToken` on the external anchor** (and invalidates the prior
+  coordinator's fence token on the signing boundary). That fence guarantees any
+  delayed in-flight append carrying the older `coordinatorFenceToken` fails
+  closed at the anchor and can **never** land after recovery reads an absent
+  tail and reopens the partition. Recovery then reads the fenced anchor tail:
+  if `appliedSeq + 1` is absent, that absence is final; if `appliedSeq + 1` is
+  present, recovery applies that exact decided transition idempotently to local
+  SQLite and advances `appliedSeq` before lifting the fence.
 
-### Cross-partition source-to-work invalidation obligation
+### Cross-partition source-to-work shared ordering and invalidation obligation
 
 When `OP-SRC-01` (`webhook.github`), `OP-SRC-02` (`webhook.linear`) or
 `OP-SRC-05`–`OP-SRC-08` commits a source update in a repository or tracker
 partition, it atomically records a **resumable invalidation obligation**
-(`{ sourcePartition, targetKey, sourceWatermark, appliedToWork: false }`) in
-the same intake transaction before returning `202`/`200`:
+(`{ sourcePartition, targetKey, sourceWatermark, appliedToWork: false }`) and
+advances the target's shared `latestSourceWatermark` in the same intake
+transaction before returning `202`/`200`:
 
-- A background worker (and any duplicate delivery of the same webhook) resumes
-  every unapplied obligation by updating the work partition's `evidenceRevision`
-  and bumping `evaluationGeneration`, then marking `appliedToWork: true`.
-- Before admitting `work.claim` or `effect.consume`, the work partition verifies
-  that no unapplied invalidation obligation exists for the target repository or
-  tracker item (or applies pending obligations first). A crash between source
-  intake and work-partition update can never leave stale eligibility claimable.
+- **Shared ordering point at admission:** Inside the serialized work-partition
+  decision lock for `work.claim`, `effect.reserve`, and `effect.consume`, the
+  work partition reads the target's committed `latestSourceWatermark` (or
+  acquires the shared target watermark fence against concurrent source commits)
+  and verifies `workAppliedWatermark >= latestSourceWatermark` with zero
+  unapplied obligations before admitting. A concurrent source update cannot
+  commit and acknowledge an invalidation while work admits on an older
+  watermark.
+- **Idempotent apply-by-watermark across crashes:** A background worker (and
+  any duplicate webhook delivery) applies each obligation idempotently keyed by
+  `(targetKey, sourceWatermark)`: if the work partition already committed
+  `workAppliedWatermark >= sourceWatermark` before a crash prior to marking
+  `appliedToWork: true`, replay treats the work update as a no-op and marks the
+  obligation complete cleanly.
 
 ### Persistence-before-ack across clients
 
@@ -139,9 +182,10 @@ the same intake transaction before returning `202`/`200`:
   cursor. Never acknowledge an unvalidated message.
 - **Dispatcher pre-consume journaling (`OP-EFF-02`):** Before sending
   `effect.consume`, the dispatcher must durably journal
-  `(reservationId, invocationId, effectKind, effectDigest, state: "consume-pending")`
-  under its single-writer local admission journal so a crash during consume
-  never loses track of the in-flight invocation.
+  `(reservationId, invocationId, effectKind, effectDigest, target, journalSeq,
+  journalPrevDigest, state: "consume-pending")` under its single-writer local
+  admission journal so a crash during consume preserves both the invocation
+  identity and the exact external `target` needed for post-crash verification.
 - **Viewer feed and CLI watch (`OP-VIEW-03`, `OP-VIEW-06`):** Apply all
   `updates` and `removals` (or all parts `1..N` of a split batch) atomically
   before saving `cursor`. `jig hub watch --cursor-file` flushes stdout before
@@ -159,10 +203,11 @@ stateDiagram-v2
   Offered --> Claimed : work.claim -> work.granted (leaseId)
   Claimed --> LaunchReserved : effect.reserve (launch)
   Claimed --> Closed : lease.release / work.result (terminal)
-  LaunchReserved --> Running : effect.consume (launch) + confirmed-applied
+  LaunchReserved --> Running : effect.consume (launch) + launch-started
   LaunchReserved --> Uncertain : effect.consume reply lost (possibly-started)
-  Running --> Proposed : work.result (resultKind: proposal, patchDigest)
-  Running --> Closed : work.result (terminal, no pending effects)
+  Running --> LaunchSettled : effect.reconcile (launch-exited, zeroLiveProcesses)
+  LaunchSettled --> Proposed : work.result (resultKind: proposal, patchDigest)
+  LaunchSettled --> Closed : work.result (terminal, no publication effects)
   Proposed --> PublishReserved : effect.reserve (git.push / forge.write / tracker.write / pr.merge)
   PublishReserved --> PublishSettled : effect.consume -> confirmed-applied / definite-refusal
   PublishReserved --> Uncertain : effect.consume reply lost (possibly-sent)
@@ -212,9 +257,19 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
   60s, or transition to `possibly-started` (`launch`) / `possibly-sent`
   (writes/merges) via `effect.consume` (`OP-EFF-02`).
 - `possibly-started` (`launch`) → on successful spawn + `effect.reconcile`
-  (`confirmed-applied` with runtime fence token), transitions to `running`
-  (exclusivity remains held until verified terminal process exit is settled via
-  `work.result (terminal)` + `lease.release` or final exit reconciliation).
+  (`confirmed-applied` with `launch-started` carrying `workerRunId` and
+  `startedAtMs`), transitions to `running` (holding launch exclusivity).
+- `running` (`launch`) → once the worker subprocess exits and the host confirms
+  zero live processes in its isolation group, the dispatcher sends the typed,
+  idempotent **`effect.reconcile` (`confirmed-applied` with `launch-exited`:
+  `{ workerRunId, exitCode, zeroLiveProcesses: true, exitedAtMs }`)**, which
+  transitions the launch effect from `running` to `settled` and releases the
+  launch lock while keeping the attempt open for `work.result (proposal)` and
+  subsequent publication effects (`git.push`, `forge.write`, `tracker.write`,
+  `pr.merge`). Under the same work-partition lock, `work.result (terminal)` and
+  `lease.release` verify that no unsettled launch (`possibly-started`/`running`)
+  or publication (`possibly-sent`/`escalated`) remains before releasing attempt
+  exclusivity.
 - `possibly-sent` (writes/merges) → **every successful publication flow must
   call `effect.reconcile` (`confirmed-applied`)** with typed `appliedProof` to
   settle the effect and release branch/item exclusivity. If the reply to
@@ -222,49 +277,63 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
   `idempotencyKey` is safe and idempotent.
 - **Four mutually exclusive settlement paths:**
   1. **`confirmed-applied` (`POST /v1/effect/reconcile`):** Requires a typed,
-     non-empty `appliedProof` matching `effectKind` (e.g., `git.push` requires
-     `observedNewHeadSha === expectedNewHeadSha` matching `patchDigest`;
-     `forge.write` requires created `commentId`/`reviewId` or verified label
-     delta; `tracker.write` requires observed `trackerRevision`; `pr.merge`
-     requires `mergeCommitSha` + `mergedHeadSha === certifiedHeadSha`; `launch`
-     requires runtime isolation handle + `startedAtMs` and keeps exclusivity
-     held in `running` until verified terminal exit).
+     non-empty `appliedProof` matching `effectKind`:
+     - `git.push`: `git-push-applied` where `observedCommitSha === expectedNewHeadSha`
+       from the reserved `gitPushTarget` (never an arbitrary SHA).
+     - `forge.write`: `forge-write-applied` carrying the created/updated
+       `forgeRecordId`.
+     - `tracker.write`: `tracker-write-applied` carrying the observed
+       `trackerRevision`.
+     - `pr.merge`: `pr-merge-applied` carrying both `mergeCommitSha` and
+       `mergedHeadSha === expectedHeadSha`.
+     - `launch`: `launch-started` moves `possibly-started` → `running` (keeping
+       launch exclusivity held); `launch-exited` (`workerRunId`, `exitCode`,
+       `zeroLiveProcesses: true`, `exitedAtMs`) moves `running` → `settled`
+       (releasing launch exclusivity while leaving the attempt open for
+       publication).
   2. **`definite-refusal` (`POST /v1/effect/reconcile`):** For authoritative
      synchronous rejection after local handoff on the **same `invocationId`**
      with transport retries disabled (e.g., `git push --force-with-lease`
      non-fast-forward reject, GitHub HTTP `403`/`405`/`409` branch protection or
      merge conflict, or local OS spawn error before process start). Carries a
-     typed `refusalProof` (`{ refusalSource, httpStatus?, gitExitCode?,
-     observedHeadSha?, rejectedAtMs }`) and releases exclusivity cleanly without
-     requiring a reboot or human escalation. Ambiguous timeouts or dropped
-     connections never qualify as `definite-refusal`.
+     typed `refusalProof` (`{ kind, httpStatus?, observedHeadSha?, refusedAtMs,
+     reason }`) and releases exclusivity cleanly without requiring a reboot or
+     human escalation. Ambiguous timeouts or dropped connections never qualify
+     as `definite-refusal`.
   3. **`confirmed-absent` (`POST /v1/effect/reconcile`):** Permitted **only**
      when sender impossibility and absence are proved without relying on an
      unverified self-assertion or point-in-time read alone:
-     - **(a) Durable pre-handoff local-burn attestation:** Under the host's
-       protected single-writer admission journal (with monotonic local counter /
-       rollback detection and crash-unknown state), `invocationId` transitioned
-       atomically from `consume-pending` to `burned-unused` **before** any
-       handoff could start (mutually exclusive with `handoff-started`), signed
-       with the persistent Ed25519 signing key (`jig-burn-v1` canonical bytes),
-       **plus** absence confirmation (`checkedAtMs` within bounded ±30s skew of
-       hub-observed `admittedAtMs`, or verified via Hub-side source read).
-     - **(b) For `launch` after crash/restart:** Verified OS/runtime fence
-       (for example, systemd scope/cgroup exited with zero surviving processes)
-       plus terminal process confirmation.
-     - **(c) For external writes (`git.push`, `forge.write`, `tracker.write`,
-       `pr.merge`):** A destination or transport guarantee proving a potentially
-       submitted request cannot still land (for example, revoked/expired
-       short-lived push/merge credential at destination or destination token
-       fence) plus Hub-verified source absence. A point-in-time forge read alone
-       or a self-asserted new `incarnation` after a post-handoff crash is
-       **never** sufficient to clear an uncertain push or merge—those must call
+     - **(a) Durable pre-handoff local-burn attestation (`local-burn-attestation`):**
+       Under the host's protected single-writer admission journal (chained by
+       monotonic `journalSeq` and `journalPrevDigest` for rollback detection,
+       with crash-unknown state), `invocationId` transitioned atomically from
+       `consume-pending` to `burned-unused` **before** any handoff could start
+       (mutually exclusive with `handoff-started`), signed with the persistent
+       Ed25519 signing key (`jig-burn-v1` canonical bytes).
+     - **(b) For `launch` after crash/restart (`runtime-fence`):** Invocation-bound
+       runtime handle (`workerRunId`, `runtimeHandleId`), explicit OS isolation
+       fence (`fenceKind`: `cgroup-exited | job-object-closed |
+       process-group-terminated`) barring future starts under that handle,
+       `observedProcesses: 0`, and `terminalExitObservedAtMs`.
+     - **(c) For external writes (`destination-fenced-guarantee`):** Strictly
+       Hub-verified destination exclusion (`hubVerifiedAtMs`,
+       `hubVerificationDigest`, with `fenceKind` in `destination-token-revoked |
+       pr-closed-before-push | branch-deleted-and-protected`) proving a
+       potentially submitted request cannot still land. A plain point-in-time
+       forge read (such as observing the remote head moved past expected) or a
+       self-asserted new `incarnation` after a post-handoff crash is **never**
+       sufficient to clear an uncertain push or merge—those must call
        `effect.escalate` (`OP-EFF-09`) and keep exclusivity held.
-  4. **`operator-resolved` (Server Admin CLI only — never accepted on `/v1/*`):**
+  4. **`operator-resolved` (Server Admin CLI only — `admin.effect.resolve`, never accepted on `/v1/*`):**
      Authenticated hub administrator runs `jig hub resolve-effect <reservationId>`
-     after inspecting the real machine/source state, recording `operatorId`,
-     `decision` (`applied | absent`), `externalCheckSummary`, `reason` and
-     `resolvedAtMs` in the recovery log and audit log.
+     only after establishing **both** verified sender exclusion
+     (`senderExclusionProof`: host/process dead or credential revoked so no
+     queued write can still depart) **and** verified destination exclusion
+     (`destinationExclusionProof`: destination fence or confirmed applied SHA)
+     alongside `externalCheckSummary`, `operatorId`, `decision` (`applied |
+     absent`), `reason`, and `resolvedAtMs`. Point-in-time log inspection alone
+     is insufficient to clear an uncertain external write; when evidence is
+     inconclusive, the operator keeps exclusivity held.
 
 ## Host incarnation restart and fencing
 
@@ -272,24 +341,40 @@ A clean host restart or crash recovery with an intact persistent Ed25519
 [host signing key](../../GLOSSARY.md#host-signing-key) does **not** require
 manual administrator re-approval:
 
-1. The restarted dispatcher generates a fresh `incarnation` (for example,
-   `boot7`) and calls `OP-ID-06` (`POST /v1/hello`) signed with its intact
-   Ed25519 signing key under Layer 1 `X-Jig-Incarnation: "boot7"`, carrying
-   `previousIncarnation: "boot6"` in `payload`.
-2. In one directory + work-partition transaction (after write-ahead ledger
-   append), the hub verifies the host's persistent signing key and
-   `previousIncarnation === activeIncarnation`, atomically promotes `boot7` as
-   the host's active incarnation, and **fences `boot6`** so any delayed or
-   replayed request carrying `X-Jig-Incarnation: "boot6"` fails closed with
-   `409 incarnation-fenced`.
-3. Immediately after `host.hello` succeeds, the dispatcher calls `OP-HOST-20`
-   (`POST /v1/held-state`) to discover every lease, unconsumed reservation and
-   unresolved effect belonging to `boot6` (or `boot7`). The active incarnation
+1. The restarted dispatcher generates a globally fresh, never-reused
+   `incarnation` (for example, `boot7`) and calls `OP-ID-06` (`POST /v1/hello`)
+   signed with its intact Ed25519 signing key under Layer 1
+   `X-Jig-Incarnation: "boot7"`, carrying `previousIncarnation: "boot6"` in
+   `payload`. Retired incarnation identifiers are recorded in the directory
+   tombstone set and may never be reused (`409 incarnation-fenced`).
+2. **Two-phase directory-to-work fencing with commit-time checks:**
+   - First, the directory partition appends the incarnation advance (`boot6 ->
+     boot7`) to the authorization ledger, marks `boot6` fenced, and records a
+     durable propagation obligation across every affected work partition.
+   - Next, each affected work partition records `currentIncarnation = "boot7"`
+     and fences `boot6` under its own serialized writer lock. Every deciding
+     work-partition operation (`work.claim`, `lease.renew`, `effect.reserve`,
+     `effect.consume`, `policy.sync`) compares Layer 1 `X-Jig-Incarnation`
+     against the partition's committed `currentIncarnation` inside the writer
+     lock, eliminating commit-time races from delayed old-incarnation requests
+     that already passed listener auth.
+   - If the hub crashes mid-propagation, startup/recovery resumes the durable
+     propagation obligation before lifting the partition fence; any already-admitted
+     effect under `boot6` keeps its original `(hostId, incarnation: "boot6")`
+     binding and exclusivity lock until settled via `OP-EFF-04` or `OP-EFF-09`.
+   - **Lost-reply retry of `host.hello`:** If `boot6 -> boot7` committed and
+     the reply was lost, retrying `host.hello` signed under `boot7` with
+     `previousIncarnation: "boot6"` is `state-idempotent` and returns `200
+     host.hello` with `incarnation: "boot7"` and `fencedIncarnation: "boot6"`.
+3. Immediately after `host.hello` succeeds, the dispatcher calls paged
+   `OP-HOST-20` (`POST /v1/held-state`) to discover every work lease, owner
+   lease, unconsumed reservation (with its `target`) and unresolved effect (with
+   its `target`) belonging to `boot6` or `boot7`. The active incarnation
    (`boot7`) of the same enrolled host is authorized to call `effect.abandon`
    for unconsumed `boot6` reservations, `effect.reconcile` for `boot6` effects
-   that satisfy the strict proof rules above (runtime fence for `launch`,
-   `confirmed-applied` if source shows the write landed), and `effect.escalate`
-   for any post-handoff uncertain external write.
+   that satisfy the strict proof rules above (`runtime-fence` for `launch`,
+   `confirmed-applied` if source confirms the exact expected write landed), and
+   `effect.escalate` for any post-handoff uncertain external write.
 4. **When manual re-approval is still required:** A lost, replaced or suspected
    compromised Ed25519 signing key, an expired 90-day credential, or a cloned /
    restored host image still requires administrator revocation (`OP-ID-09`) and
@@ -307,7 +392,7 @@ manual administrator re-approval:
 | `RFC 9421` signature & nonce | `expires - created <= 60s` (±30s skew); nonce retained until `(expires + 30) * 1000` | Rejects expired proofs and closes trailing-skew replay window completely. |
 | Merge readiness evidence | 10-minute active bound (`readinessExpiresAtMs`) | Browser/CLI computes remaining lifetime against `serverTimeMs` offset (not raw client wall clock) and clears rank/command offline when expired. |
 | Delegated merge admission (`ADR-0030`) | 60 seconds (`evidenceCheckedAtMs`) | Every admission fact read within 60s before send. |
-| Startup / post-restore quarantine | Minimum 6 minutes (`quarantineUntilAtMs`) | Accepts `epoch.fetch`, `host.hello`, `host.status`, `host.held-state`, `effect.status`, `effect.reconcile`, `effect.escalate`; refuses `work.claim`, `owner.lease.acquire`, `effect.reserve`, `effect.consume` with signed `503 quarantine-active`. |
+| Startup / post-restore quarantine | Minimum 6 minutes (`quarantineEndsAtMs`) | Accepts `epoch.fetch`, `host.hello`, `host.status`, `host.held-state`, `host.feed` (read-only status/stops, zero new offers), `host.resync`, `work.result`, `lease.release`, `effect.status`, `effect.abandon`, `effect.reconcile`, `effect.escalate`; refuses `work.claim`, `owner.lease.acquire`, `effect.reserve`, `effect.consume` with signed `503 quarantine-active`. |
 
 **Stop/hold propagation and quarantine/outage handling for running workers:**
 
@@ -332,15 +417,16 @@ manual administrator re-approval:
 After a hub database restore or host replacement from backup, admissions stay
 closed until **all six conditions** of the restore-open predicate hold:
 
-1. **Durable exclusive coordinator fence:** Acquire an exclusive external lease
-   or fence token on the recovery-log anchor (incrementing `fenceEpoch` in the
-   anchor) and disable/revoke the old coordinator's signing key access so no
-   stale replica can sign replies or append to the external log.
+1. **Durable exclusive coordinator fence (`coordinatorFenceToken`):** Acquire an
+   exclusive monotonic `coordinatorFenceToken` on the external recovery-log
+   anchor and bind the hub signing key module to that exact token so loss of
+   coordinator ownership immediately closes both external log appends and signed
+   replies.
 2. **Complete contiguous recovery-log and authorization-ledger replay:** Replay
-   every entry from `restoredApplied + 1` through the anchor's highest sequence
-   in order across every partition (restoring revocations, narrowings, stops,
-   pending requests, retry-budget debits, `evidenceRevision` watermarks and
-   unresolved effects). Any gap, missing immutable payload, behind anchor or
+   every entry from `restoredApplied + 1` through the fenced anchor's highest
+   sequence in order across every partition (restoring revocations, narrowings,
+   stops, pending requests, retry-budget debits, `evidenceRevision` watermarks
+   and unresolved effects). Any gap, missing immutable payload, behind anchor or
    version mismatch keeps the hub permanently in `503 recovery-paused`.
 3. **External `recoveryEpoch` advance:** Increment `recoveryEpoch` in the
    external anchor outside the backup set before opening any listener,
@@ -351,13 +437,22 @@ closed until **all six conditions** of the restore-open predicate hold:
    a dedicated rate-limited, bounded-concurrency lane separate from
    authenticated recovery traffic so unauthenticated probes cannot starve
    reconnecting hosts.
-5. **Minimum 6-minute quarantine elapsed:** Hold `quarantineUntilAtMs >= startAtMs + 360000`
-   while reconnecting hosts run `host.hello`, `host.held-state`, `effect.status`,
-   `effect.reconcile` and `effect.escalate`.
-6. **Verified source authority bindings:** Where the restore transfers authority
-   or replaces a compromised instance, advance `authorityGeneration` in the
-   protected forge/tracker mode registry (`OP-EFF-06`) and verify every bound
-   repository/tracker generation (`OP-ID-11`) before reopening admissions.
+5. **Minimum 6-minute quarantine and explicit disposition of every outstanding
+   effect:** Hold `quarantineEndsAtMs >= startAtMs + 360000` while reconnecting
+   hosts run `host.hello`, `host.held-state`, `effect.status`, `effect.abandon`,
+   `effect.reconcile`, and `effect.escalate`. Before lifting quarantine, every
+   replayed outstanding effect and affected target must have an explicit durable
+   disposition: either **settled** (`confirmed-applied`, `definite-refusal`,
+   `confirmed-absent`, `operator-resolved`, or `abandoned`) or **explicitly
+   locked/escalated** (`escalated`, holding branch/item exclusivity past
+   quarantine opening). No unexamined outstanding effect may ever silently open
+   for fresh admission.
+6. **Verified and advanced source authority bindings:** Advance
+   `authorityGeneration` in the protected forge/tracker mode registry per
+   [hosted-hub.md § Recovery](../hosted-hub.md#backup-and-restore) (`OP-EFF-06`)
+   and verify every bound repository and tracker generation (`OP-ID-11`) before
+   reopening admissions so pre-restore credentials or stale instances cannot
+   publish under the superseded generation.
 
 ## Grant-revision propagation order
 
@@ -403,5 +498,7 @@ before `authorityGeneration` advances; any unsettled store blocks activation:
 | Pending re-arm requests (`dispatch-rearm-request`) | **Settle or import** open unconsumed rearms as durable `work.retry` requests in hub work partition | No pending rearm dropped silently |
 | Local steward submission files (`steward-records`) | **Drain / apply** or explicitly reject pending submissions before stopping legacy tick | Zero unapplied steward submission files on disk |
 | Follow-up waivers and terminal waiver records | **Import** active waivers into hub follow-up settlement rules | All active waivers preserved across cutover |
+| Notice-occurrence deduplication state (`noticeKey`, `occurrenceId`) | **Import** active deduplication records into hub work partition | Zero duplicate silent-host, linger or failure notices emitted after cutover |
+| Unconsumed parked-decision answers | **Import + verify** open parked questions and unconsumed human answers against their exact `occurrenceId` | No pending human answer lost or double-applied across cutover |
 | External forge/tracker claims & PR ledger checkpoints (`dispatch-launch-claim`, `drive-takeover-claim`, `followup-claim`, `tracker-claim-marker`, `drive-ledger`) | **Reconcile + retain** external records; close stale dead-host claims cleanly; keep external markers readable for humans | Zero orphaned active claims from decommissioned legacy identities; old automation credentials revoked at forge/tracker |
 | Legacy cron/systemd timers and plugin-cache `launcher.ts` | **Stop + remove** all timers and replace cache launchers with pinned standalone `jig` harness | Verified zero running legacy timers; signed release manifest verified locally (`OP-WORK-01`); hosts enrolled afresh (`OP-ID-02`–`OP-ID-05`) |

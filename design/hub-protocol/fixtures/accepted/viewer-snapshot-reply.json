@@ -5,6 +5,7 @@
   "replyTo": "vs-1",
   "payload": {
     "cursor": "cur_v_g11_s1400",
+    "nextPageToken": null,
     "streamSeq": 1400,
     "grantRevision": 11,
     "grantExpiresAtMs": 1765910000000,

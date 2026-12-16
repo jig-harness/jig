@@ -18,6 +18,7 @@
     },
     "execution": {
       "workspaceRef": "worktrees/w7-a3",
+      "outputDir": "artifacts/w7-a3",
       "procedure": "resolve-conflicts",
       "model": "claude-sonnet-4-6",
       "effort": "high",

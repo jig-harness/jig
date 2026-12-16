@@ -3,9 +3,9 @@
   "v": 1,
   "id": "ws-1",
   "payload": {
-    "scope": "repo",
-    "targetId": "acme/app",
-    "idempotencyKey": "stop:acme/app:1",
-    "reason": "freeze during incident"
+    "scope": "drive",
+    "workId": "w7",
+    "idempotencyKey": "stop:w7:1",
+    "reason": "pause drive during incident"
   }
 }

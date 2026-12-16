@@ -10,11 +10,11 @@
     "grantExpiresAtMs": 1765910000000,
     "scopeDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
     "serverTimeMs": 1765900520000,
+    "reset": true,
     "updates": [],
     "removals": [],
     "scopeInvalidation": {
       "reason": "grant-narrowed",
-      "reset": true,
       "removedRepositories": [
         "acme/secret"
       ]

@@ -22,6 +22,10 @@
             { "type": "null" }
           ]
         },
+        "prNumber": { "type": "integer", "minimum": 1, "maximum": 99999999 },
+        "issueKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "url": { "type": "string", "minLength": 8, "maxLength": 512 },
         "state": {
           "type": "string",
           "enum": [
@@ -66,6 +70,8 @@
         "inboxId": { "$ref": "common.schema.json#/$defs/subjectId" },
         "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
         "repoId": { "$ref": "common.schema.json#/$defs/repoSlug" },
+        "occurrenceId": { "$ref": "common.schema.json#/$defs/subjectId" },
+        "questionDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
         "category": {
           "type": "string",
           "enum": [
@@ -107,13 +113,12 @@
     "scopeInvalidation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["reason", "reset"],
+      "required": ["reason"],
       "properties": {
         "reason": {
           "type": "string",
           "enum": ["scope-changed", "grant-narrowed", "cursor-expired"]
         },
-        "reset": { "type": "boolean" },
         "removedRepositories": {
           "type": "array",
           "maxItems": 500,
@@ -148,6 +153,9 @@
               "minItems": 1,
               "maxItems": 16,
               "items": { "$ref": "common.schema.json#/$defs/posSeq" }
+            },
+            "packageDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
             }
           }
         }
@@ -168,6 +176,8 @@
           "required": [
             "instanceId",
             "principalId",
+            "principalKind",
+            "fleetScope",
             "grantRevision",
             "grantExpiresAtMs",
             "scopeDigest",
@@ -177,6 +187,14 @@
           "properties": {
             "instanceId": { "$ref": "common.schema.json#/$defs/idToken" },
             "principalId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "principalKind": {
+              "type": "string",
+              "enum": ["human", "service"]
+            },
+            "fleetScope": {
+              "type": "string",
+              "enum": ["none", "owned", "all"]
+            },
             "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
             "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
             "scopeDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
@@ -185,6 +203,9 @@
               "minItems": 1,
               "maxItems": 8,
               "items": { "$ref": "common.schema.json#/$defs/viewerCapability" }
+            },
+            "manifestDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
             },
             "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" },
             "csrfToken": { "$ref": "common.schema.json#/$defs/base64UrlToken" }
@@ -215,6 +236,7 @@
               }
             },
             "repoFilter": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "pageToken": { "$ref": "common.schema.json#/$defs/cursorToken" },
             "limit": { "type": "integer", "minimum": 1, "maximum": 500 }
           }
         }
@@ -234,6 +256,7 @@
           "additionalProperties": false,
           "required": [
             "cursor",
+            "nextPageToken",
             "streamSeq",
             "grantRevision",
             "grantExpiresAtMs",
@@ -245,6 +268,9 @@
           ],
           "properties": {
             "cursor": { "$ref": "common.schema.json#/$defs/cursorToken" },
+            "nextPageToken": {
+              "$ref": "common.schema.json#/$defs/nullableCursorToken"
+            },
             "streamSeq": { "$ref": "common.schema.json#/$defs/nonNegSeq" },
             "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
             "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
@@ -279,7 +305,9 @@
           "required": ["cursor"],
           "properties": {
             "cursor": { "$ref": "common.schema.json#/$defs/cursorToken" },
-            "waitMs": { "type": "integer", "minimum": 0, "maximum": 30000 }
+            "waitMs": { "type": "integer", "minimum": 0, "maximum": 30000 },
+            "batchId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "partIndex": { "$ref": "common.schema.json#/$defs/posSeq" }
           }
         }
       }
@@ -318,6 +346,7 @@
             "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
             "scopeDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
             "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "reset": { "type": "boolean" },
             "updates": {
               "type": "array",
               "maxItems": 200,
@@ -328,6 +357,17 @@
               "maxItems": 200,
               "items": { "$ref": "common.schema.json#/$defs/subjectId" }
             },
+            "inboxUpdates": {
+              "type": "array",
+              "maxItems": 200,
+              "items": { "$ref": "#/$defs/viewerInboxItem" }
+            },
+            "inboxRemovals": {
+              "type": "array",
+              "maxItems": 200,
+              "items": { "$ref": "common.schema.json#/$defs/subjectId" }
+            },
+            "healthDelta": { "$ref": "#/$defs/viewerHealthSummary" },
             "scopeInvalidation": { "$ref": "#/$defs/scopeInvalidation" }
           }
         }
@@ -665,10 +705,14 @@
         "payload": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["scope", "targetId", "idempotencyKey", "reason"],
+          "required": ["scope", "workId", "idempotencyKey", "reason"],
           "properties": {
-            "scope": { "type": "string", "enum": ["work", "repo", "hub"] },
-            "targetId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "scope": {
+              "type": "string",
+              "enum": ["attempt", "drive", "stage"]
+            },
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
             "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
             "reason": { "type": "string", "minLength": 1, "maxLength": 256 }
           }

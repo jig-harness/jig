@@ -128,6 +128,9 @@
       "required": [
         "sourceInstanceId",
         "repo",
+        "provider",
+        "runId",
+        "runAttempt",
         "headSha",
         "checkName",
         "sourceRevision",
@@ -137,6 +140,9 @@
       "properties": {
         "sourceInstanceId": { "$ref": "common.schema.json#/$defs/subjectId" },
         "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+        "provider": { "$ref": "common.schema.json#/$defs/ciProvider" },
+        "runId": { "$ref": "common.schema.json#/$defs/idToken" },
+        "runAttempt": { "$ref": "common.schema.json#/$defs/posSeq" },
         "headSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
         "checkName": { "type": "string", "minLength": 1, "maxLength": 128 },
         "sourceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
@@ -223,6 +229,8 @@
             "scanBoundaryId",
             "sourceInstanceId",
             "scope",
+            "grantRevision",
+            "baselineEvidenceRevision",
             "issuedAtMs",
             "expiresAtMs",
             "maxPageItems"
@@ -233,6 +241,10 @@
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "scope": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "baselineEvidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
             "issuedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
             "expiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
             "maxPageItems": { "type": "integer", "minimum": 1, "maximum": 500 }
@@ -254,16 +266,23 @@
           "required": [
             "idempotencyKey",
             "scanBoundaryId",
+            "grantRevision",
             "pageSeq",
-            "finalPage",
+            "complete",
+            "consistencyMode",
             "presentIds",
             "snapshotToken"
           ],
           "properties": {
             "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
             "scanBoundaryId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
             "pageSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "finalPage": { "type": "boolean" },
+            "complete": { "type": "boolean" },
+            "consistencyMode": {
+              "type": "string",
+              "enum": ["consistent-snapshot", "individually-confirmed"]
+            },
             "presentIds": {
               "type": "array",
               "maxItems": 500,
@@ -276,15 +295,33 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["subjectId", "sourceStatus", "checkedAtMs"],
+                "required": [
+                  "subjectId",
+                  "provenanceKind",
+                  "sourceStatus",
+                  "coveredSourceRevision",
+                  "visibilityVerified",
+                  "checkedAtMs"
+                ],
                 "properties": {
                   "subjectId": {
                     "$ref": "common.schema.json#/$defs/subjectId"
                   },
+                  "provenanceKind": {
+                    "type": "string",
+                    "enum": [
+                      "trusted-provider-snapshot",
+                      "verified-source-read"
+                    ]
+                  },
                   "sourceStatus": {
                     "type": "string",
-                    "enum": ["not-found", "gone", "deleted"]
+                    "enum": ["deleted", "closed", "archived"]
                   },
+                  "coveredSourceRevision": {
+                    "$ref": "common.schema.json#/$defs/posSeq"
+                  },
+                  "visibilityVerified": { "const": true },
                   "checkedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
                 }
               }

@@ -1,0 +1,17 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "erc-plain-read-bad",
+  "payload": {
+    "idempotencyKey": "rec:res2:plain-read",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0002",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0002",
+    "resolution": "confirmed-absent",
+    "absenceEvidence": {
+      "kind": "destination-fenced-guarantee",
+      "fenceKind": "head-moved-past-expected",
+      "hubVerifiedAtMs": 1765900250000,
+      "hubVerificationDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    }
+  }
+}

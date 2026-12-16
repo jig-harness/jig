@@ -56,6 +56,12 @@
       "minLength": 1,
       "maxLength": 255
     },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._/-]+$"
+    },
     "epochMs": {
       "type": "integer",
       "minimum": 0,
@@ -90,6 +96,49 @@
     },
     "nullableEpochMs": {
       "oneOf": [{ "$ref": "#/$defs/epochMs" }, { "type": "null" }]
+    },
+    "idempotencyClass": {
+      "type": "string",
+      "enum": [
+        "read-idempotent",
+        "state-idempotent",
+        "keyed-replay",
+        "at-most-once-no-retry",
+        "local-one-use-handoff"
+      ]
+    },
+    "ciProvider": {
+      "type": "string",
+      "enum": ["github-actions", "buildkite", "circleci", "jenkins", "custom"]
+    },
+    "dutyKind": {
+      "type": "string",
+      "enum": [
+        "notice",
+        "labels",
+        "board",
+        "steward",
+        "reflection",
+        "epic-accept",
+        "followup-settle",
+        "red-base-check",
+        "release-tag",
+        "progress-review",
+        "conflict-rate-refresh"
+      ]
+    },
+    "artifactKind": {
+      "type": "string",
+      "enum": [
+        "patch",
+        "pr-draft",
+        "review-reply",
+        "followup-verdict",
+        "tracker-update",
+        "evidence",
+        "log-summary",
+        "steward-record"
+      ]
     },
     "errorCode": {
       "type": "string",
@@ -297,6 +346,27 @@
                   "type": "string",
                   "enum": ["tracker", "forge", "ci", "inventory"]
                 }
+              },
+              "trackerFactFamilies": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "issue-state",
+                    "assignee",
+                    "labels",
+                    "comments",
+                    "links"
+                  ]
+                }
+              },
+              "ciProviders": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": { "$ref": "#/$defs/ciProvider" }
               }
             }
           }
@@ -349,11 +419,7 @@
         "status": { "type": "integer", "minimum": 100, "maximum": 599 },
         "instanceId": { "$ref": "#/$defs/idToken" },
         "recoveryEpoch": { "$ref": "#/$defs/nonNegSeq" },
-        "opKind": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
-        },
+        "opKind": { "type": "string", "minLength": 1, "maxLength": 64 },
         "opVersion": { "$ref": "#/$defs/posSeq" },
         "requestNonce": { "$ref": "#/$defs/base64UrlToken" },
         "challenge": { "$ref": "#/$defs/base64UrlToken" },
@@ -386,9 +452,7 @@
             "details": {
               "type": "object",
               "maxProperties": 16,
-              "propertyNames": {
-                "pattern": "^[a-z][A-Za-z0-9]{0,63}$"
-              },
+              "propertyNames": { "pattern": "^[a-z][A-Za-z0-9]{0,63}$" },
               "additionalProperties": {
                 "oneOf": [
                   { "type": "string", "maxLength": 256 },

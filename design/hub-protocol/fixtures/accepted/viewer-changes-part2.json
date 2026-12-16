@@ -1,0 +1,11 @@
+{
+  "kind": "viewer.changes",
+  "v": 1,
+  "id": "vc-part2-req",
+  "payload": {
+    "cursor": "cur_view_bob_g11_s1400",
+    "waitMs": 0,
+    "batchId": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c0001",
+    "partIndex": 2
+  }
+}

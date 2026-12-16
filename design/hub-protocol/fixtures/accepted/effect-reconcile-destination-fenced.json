@@ -1,0 +1,17 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "erc-dest-fence",
+  "payload": {
+    "idempotencyKey": "rec:res2:dest-fence",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0002",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0002",
+    "resolution": "confirmed-absent",
+    "absenceEvidence": {
+      "kind": "destination-fenced-guarantee",
+      "fenceKind": "destination-token-revoked",
+      "hubVerifiedAtMs": 1765900250000,
+      "hubVerificationDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    }
+  }
+}

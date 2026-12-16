@@ -17,7 +17,9 @@
       "repo": "acme/app",
       "branch": "jig/feat-7",
       "expectedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      "expectedNewHeadSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "bindingAuthorityGeneration": 7
     }
   }
 }

@@ -1,6 +1,6 @@
 # Hosted Hub Protocol — Annotated Transition Traces
 
-This document walks through five end-to-end protocol traces. Every trace states
+This document walks through seven end-to-end protocol traces. Every trace states
 what each side knows, where the durable commit point sits, what side effects are
 allowed, and how lost replies or crashes settle without violating exclusivity.
 Every JSON message block below is tagged with its target JSON Schema definition
@@ -62,6 +62,13 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
           "workId": "w7",
           "repo": "acme/app",
           "actionKind": "conflict.resolve",
+          "target": {
+            "targetKind": "pr-branch",
+            "prNumber": 7,
+            "branch": "jig/feat-7",
+            "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
           "evidenceRevision": 81,
           "evaluationGeneration": 12,
           "grantRevision": 4,
@@ -129,6 +136,13 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
     "evidenceRevision": 81,
     "evaluationGeneration": 12,
     "grantRevision": 4,
+    "target": {
+      "targetKind": "pr-branch",
+      "prNumber": 7,
+      "branch": "jig/feat-7",
+      "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
     "serverTimeMs": 1765900002000,
     "replayed": false
   }
@@ -159,7 +173,8 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
     "target": {
       "workflow": "conflict.resolve",
       "model": "claude-sonnet-4-6",
-      "workspaceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      "workspaceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "bindingAuthorityGeneration": 7
     }
   }
 }
@@ -253,6 +268,7 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
     },
     "execution": {
       "workspaceRef": "worktrees/w7-a3",
+      "outputDir": "artifacts/w7-a3",
       "procedure": "resolve-conflicts",
       "model": "claude-sonnet-4-6",
       "effort": "high",
@@ -280,6 +296,7 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
       {
         "artifactId": "patch-w7-a3",
         "kind": "patch",
+        "relativePath": "rebased.patch",
         "digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
         "sizeBytes": 14820
       }
@@ -306,6 +323,49 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
       ]
     },
     "summary": "Rebased jig/feat-7 onto bbbb... and verified local unit tests."
+  }
+}
+```
+
+### Step 5b (`m8b`): Launch exit settlement (`launch-exited`) before publication (`OP-EFF-04`)
+
+- **Settlement rule:** Once the worker subprocess exits cleanly (`exitCode: 0`) and its OS process group holds zero live processes, the dispatcher settles the `launch` effect (`running -> settled`) via `effect.reconcile` (`launch-exited`). This releases launch exclusivity while keeping attempt `3` open for `git.push`.
+
+<!-- schema: effects.schema.json#/$defs/effectReconcileRequest -->
+```json
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "rec-launch-exited-w7-a3",
+  "payload": {
+    "idempotencyKey": "reconcile:2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001:exited",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "confirmed-applied",
+    "appliedProof": {
+      "kind": "launch-exited",
+      "workerRunId": "run-w7-a3-01",
+      "exitCode": 0,
+      "zeroLiveProcesses": true,
+      "exitedAtMs": 1765900052800
+    }
+  }
+}
+```
+
+<!-- schema: effects.schema.json#/$defs/effectReconciledReply -->
+```json
+{
+  "kind": "effect.reconciled",
+  "v": 1,
+  "id": "rec-launch-exited-reply",
+  "replyTo": "rec-launch-exited-w7-a3",
+  "payload": {
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "state": "settled",
+    "exclusivityReleased": true,
+    "recordedAtMs": 1765900052900
   }
 }
 ```
@@ -410,7 +470,9 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
       "repo": "acme/app",
       "branch": "jig/feat-7",
       "expectedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "patchDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      "expectedNewHeadSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "patchDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "bindingAuthorityGeneration": 7
     }
   }
 }
@@ -583,6 +645,8 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
       "incarnation": "inc-20261216-01",
       "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0010",
       "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0010",
+      "journalSeq": 42,
+      "journalPrevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "burnedAtMs": 1765900106000,
       "signature": "c2lnbmVkX2J1cm5fYXR0ZXN0YXRpb25fdG9rZW5fMDE"
     }
@@ -627,7 +691,10 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
     "hostId": "11111111111111111111111111111111",
     "activeIncarnation": "inc-20261216-02",
     "serverTimeMs": 1765900140000,
+    "complete": true,
+    "nextPageToken": null,
     "activeLeases": [],
+    "ownerLeases": [],
     "pendingReservations": [],
     "uncertainEffects": [
       {
@@ -636,6 +703,12 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
         "workId": "w9",
         "attempt": 1,
         "effectKind": "launch",
+        "target": {
+          "workflow": "conflict.resolve",
+          "model": "claude-sonnet-4-6",
+          "workspaceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "bindingAuthorityGeneration": 7
+        },
         "incarnation": "inc-20261216-01",
         "state": "possibly-started",
         "admittedAtMs": 1765900100000
@@ -660,7 +733,11 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
       "kind": "runtime-fence",
       "previousIncarnation": "inc-20261216-01",
       "currentIncarnation": "inc-20261216-02",
+      "workerRunId": "run-w9-a1-01",
+      "runtimeHandleId": "cgroup:jig-w9-a1-3b3b0010",
+      "fenceKind": "cgroup-exited",
       "observedProcesses": 0,
+      "terminalExitObservedAtMs": 1765900141500,
       "checkedAtMs": 1765900142000
     }
   }
@@ -700,7 +777,7 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
 
 ### Path 3B (Crash after handoff): `effect.escalate` (`OP-EFF-09`) → Admin CLI `operator-resolved`
 
-Host `h1` crashes *after* starting `git push` and before receiving the remote reply. On restart, a point-in-time read of the forge or a new host incarnation is **not** sufficient to prove the push cannot still land. `h1` calls `effect.escalate`, keeping exclusivity held and creating an Inbox alert. After a human inspects the forge, an operator resolves it exclusively via the Server Admin CLI (never `/v1/*`).
+Host `h1` crashes *after* starting `git push` and before receiving the remote reply. On restart, a point-in-time read of the forge or a new host incarnation is **not** sufficient to prove the push cannot still land. `h1` calls `effect.escalate`, keeping exclusivity held and creating an Inbox alert. Only after an operator establishes both **sender exclusion** (the crashed host's transport cannot still submit the push—for example, its installation token was revoked or host reboot fenced the process) and **destination exclusion** (a protected ref update or forge audit check after token revocation proves the push cannot land) may the Server Admin CLI resolve the effect as `absent` (never from point-in-time log inspection alone; when inconclusive, exclusivity stays held).
 
 <!-- schema: effects.schema.json#/$defs/effectEscalateRequest -->
 ```json
@@ -749,8 +826,10 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
     "resolution": "operator-resolved",
     "operatorId": "admin-alice",
     "decision": "absent",
-    "externalCheckSummary": "Verified GitHub reflog and audit log show no push to jig/feat-12 after 1765900190000.",
-    "reason": "Confirmed push never reached origin; safe to release branch lock.",
+    "senderExclusionProof": "Host h1 rebooted to inc-20261216-02 and installation token tok-4491 revoked at 1765900350000.",
+    "destinationExclusionProof": "Branch jig/feat-12 head remains ffff... after token revocation and reflog shows no push since 1765900190000.",
+    "externalCheckSummary": "Verified sender token revocation and post-revocation GitHub reflog confirming push cannot land.",
+    "reason": "Both sender and destination exclusion established; safe to release branch lock.",
     "resolvedAtMs": 1765900400000
   }
 }
@@ -774,6 +853,8 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
   "payload": {
     "instanceId": "hub-prod-eu1",
     "principalId": "usr-bob",
+    "principalKind": "human",
+    "fleetScope": "owned",
     "grantRevision": 11,
     "grantExpiresAtMs": 1765910000000,
     "scopeDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
@@ -810,6 +891,9 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
         "workId": "w7",
         "repoId": "acme/app",
         "hostId": "11111111111111111111111111111111",
+        "prNumber": 7,
+        "title": "Fix rebase race in dispatch queue",
+        "url": "https://github.com/acme/app/pull/7",
         "state": "checking",
         "evidenceRevision": 83,
         "updatedAtMs": 1765900509500,
@@ -824,9 +908,68 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
 }
 ```
 
-### Step 3: Grant narrowing delivers coarse `scopeInvalidation` (`reset: true`)
+The viewer immediately requests part 2 using the `batchId` and `partIndex: 2`, and receives the committed cursor together with `inboxUpdates` and `healthDelta`:
 
-- **Client rule:** On `reset: true`, the viewer immediately clears all cached rows matching `removedRepositories` (or clears the entire cache when `reset: true`), discards its old cursor, and reloads via `viewer.snapshot` under the new `(grantRevision: 12, scopeDigest)`.
+<!-- schema: viewer.schema.json#/$defs/viewerChangesRequest -->
+```json
+{
+  "kind": "viewer.changes",
+  "v": 1,
+  "id": "vc-req-10-p2",
+  "payload": {
+    "cursor": "cur_view_bob_g11_s1400",
+    "waitMs": 0,
+    "batchId": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c0001",
+    "partIndex": 2
+  }
+}
+```
+
+<!-- schema: viewer.schema.json#/$defs/viewerBatchReply -->
+```json
+{
+  "kind": "viewer.batch",
+  "v": 1,
+  "id": "vb-part2",
+  "replyTo": "vc-req-10-p2",
+  "payload": {
+    "cursor": "cur_view_bob_g11_s1402",
+    "batchId": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c0001",
+    "batchPart": 2,
+    "batchTotal": 2,
+    "streamSeq": 1402,
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+    "serverTimeMs": 1765900510200,
+    "updates": [],
+    "removals": [],
+    "inboxUpdates": [
+      {
+        "inboxId": "inb-w7-q1",
+        "workId": "w7",
+        "repoId": "acme/app",
+        "occurrenceId": "occ-w7-01",
+        "questionDigest": "sha256:abababababababababababababababababababababababababababababababab",
+        "category": "needs-decision",
+        "summary": "Confirm whether to keep retry timeout at 30s.",
+        "createdAtMs": 1765900510100
+      }
+    ],
+    "inboxRemovals": [],
+    "healthDelta": {
+      "quarantineActive": false,
+      "activeHosts": 3,
+      "degradedSources": [],
+      "escalatedEffects": 0
+    }
+  }
+}
+```
+
+### Step 3: Grant narrowing delivers top-level `reset: true` with `scopeInvalidation`
+
+- **Client rule:** On top-level `reset: true`, the viewer immediately clears all cached rows matching `removedRepositories` (or clears the entire cache when `reset: true`), discards its old cursor, and reloads via `viewer.snapshot` under the new `(grantRevision: 12, scopeDigest)`.
 
 <!-- schema: viewer.schema.json#/$defs/viewerBatchReply -->
 ```json
@@ -842,11 +985,11 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
     "grantExpiresAtMs": 1765910000000,
     "scopeDigest": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
     "serverTimeMs": 1765900520000,
+    "reset": true,
     "updates": [],
     "removals": [],
     "scopeInvalidation": {
       "reason": "grant-narrowed",
-      "reset": true,
       "removedRepositories": ["acme/secret-repo"]
     }
   }
@@ -916,7 +1059,7 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
 }
 ```
 
-### Step 3: Signed `POST /v1/leave` retry after revocation (`OP-ID-07`)
+### Step 3: Signed `POST /v1/leave` retry after revocation (`OP-ID-08`)
 
 If the first `host.leave` commits revocation and its reply is lost, a retry signed with the same key under the current `recoveryEpoch` (`3`) returns `200 host.left` (`alreadyRevoked: true`) within the 24-hour idempotent-leave window; any other `/v1/*` route returns `401 credential-revoked`.
 
@@ -945,6 +1088,294 @@ If the first `host.leave` commits revocation and its reply is lost, a retry sign
     "revokedAtMs": 1765902000000,
     "alreadyRevoked": true,
     "releasedLeaseCount": 0
+  }
+}
+```
+
+---
+
+## Trace 6: End-to-end pickup and `pr-open` publication
+
+**Scenario:** Tracker item `JIG-410` (`workId: "w410"`, `repo: "acme/app"`) is offered to host `h1` with a typed `pickup` target. The dispatcher claims `w410`, launches a proposal-only pickup worker (`OP-WORK-02`), settles `launch-exited`, records the proposal, publishes the new branch via `git.push`, opens the pull request via `forge.write` (`action: "pr-open"`, no `prNumber` required), and confirms application with `forge-write-applied`.
+
+### Step 1: Proposal-only `pickup.execute` order and `pickup.proposed` reply (`OP-WORK-02`)
+
+<!-- schema: worker.schema.json#/$defs/pickupExecuteOrder -->
+```json
+{
+  "kind": "pickup.execute",
+  "v": 1,
+  "id": "ord-pickup-w410",
+  "payload": {
+    "workId": "w410",
+    "attempt": 1,
+    "repo": "acme/app",
+    "itemId": "JIG-410",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "snapshot": {
+      "mode": "file-ref",
+      "snapshotDigest": "sha256:3131313131313131313131313131313131313131313131313131313131313131",
+      "evidenceRevision": 14,
+      "snapshotRef": "snapshots/w410-r14.json"
+    },
+    "execution": {
+      "workspaceRef": "worktrees/w410-a1",
+      "outputDir": "artifacts/w410-a1",
+      "procedure": "do-item",
+      "model": "claude-sonnet-4-6",
+      "effort": "high",
+      "deadlineAtMs": 1765902600000
+    },
+    "publicationMode": "proposal-only"
+  }
+}
+```
+
+<!-- schema: worker.schema.json#/$defs/pickupProposedReply -->
+```json
+{
+  "kind": "pickup.proposed",
+  "v": 1,
+  "id": "prop-pickup-w410",
+  "replyTo": "ord-pickup-w410",
+  "payload": {
+    "workId": "w410",
+    "attempt": 1,
+    "evidenceRevision": 14,
+    "proposedBranch": "jig/jig-410-cache-metrics",
+    "patchDigest": "sha256:4141414141414141414141414141414141414141414141414141414141414141",
+    "artifacts": [
+      {
+        "artifactId": "patch-w410-a1",
+        "kind": "patch",
+        "relativePath": "pickup.patch",
+        "digest": "sha256:4141414141414141414141414141414141414141414141414141414141414141",
+        "sizeBytes": 22410
+      },
+      {
+        "artifactId": "pr-draft-w410-a1",
+        "kind": "pr-draft",
+        "relativePath": "pr-draft.json",
+        "digest": "sha256:4242424242424242424242424242424242424242424242424242424242424242",
+        "sizeBytes": 1480
+      }
+    ],
+    "usage": {
+      "inputTokens": 58000,
+      "outputTokens": 4800,
+      "cachedInputTokens": 36000,
+      "estimatedCostMicroUsd": 240000,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "stage": "pickup",
+          "inputTokens": 58000,
+          "outputTokens": 4800,
+          "cacheReadTokens": 36000,
+          "startedAtMs": 1765902010000,
+          "endedAtMs": 1765902095000
+        }
+      ]
+    },
+    "summary": "Implemented per-model cache metric capture with unit tests."
+  }
+}
+```
+
+### Step 2: Trusted publisher reserves and settles `forge.write` (`action: "pr-open"`) (`OP-EFF-01`, `OP-EFF-04`)
+
+After `launch-exited`, durable proposal recording, and settled `git.push` of `jig/jig-410-cache-metrics`, the host opens the pull request through the typed `forgePrOpenTarget` variant (which requires `baseBranch`, `headBranch`, `titleDigest`, `bodyDigest`, and `bindingAuthorityGeneration` without `prNumber`), then confirms the created pull request identifier via `forge-write-applied`.
+
+<!-- schema: effects.schema.json#/$defs/effectReserveRequest -->
+```json
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "res-propen-w410",
+  "payload": {
+    "idempotencyKey": "reserve:w410:1:pr-open",
+    "workId": "w410",
+    "attempt": 1,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0410",
+    "grantRevision": 4,
+    "expectedEvidenceRevision": 14,
+    "effectKind": "forge.write",
+    "effectDigest": "sha256:4343434343434343434343434343434343434343434343434343434343434343",
+    "target": {
+      "action": "pr-open",
+      "repo": "acme/app",
+      "baseBranch": "main",
+      "headBranch": "jig/jig-410-cache-metrics",
+      "titleDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "bodyDigest": "sha256:4545454545454545454545454545454545454545454545454545454545454545",
+      "bindingAuthorityGeneration": 7
+    }
+  }
+}
+```
+
+<!-- schema: effects.schema.json#/$defs/effectReconcileRequest -->
+```json
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "rec-propen-w410",
+  "payload": {
+    "idempotencyKey": "reconcile:2a2a2a2a2a2a2a2a2a2a2a2a2a2a0410:applied",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0410",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0410",
+    "resolution": "confirmed-applied",
+    "appliedProof": {
+      "kind": "forge-write-applied",
+      "forgeRecordId": "pr:acme/app/410",
+      "observedAtMs": 1765902110000
+    }
+  }
+}
+```
+
+---
+
+## Trace 7: End-to-end review round and thread-reply publication
+
+**Scenario:** Reviewers post an inline comment on PR `p7` (`threadId: "thr-901"`, `threadRevision: 3`). Host `h1` launches a proposal-only review worker (`OP-WORK-04`) bound to `(threadId, threadRevision)`, receives a structured `review-reply` artifact, settles `launch-exited`, and publishes the thread reply via `forge.write` (`action: "reply-thread"`).
+
+### Step 1: `review.respond` order and `review.proposed` reply (`OP-WORK-04`)
+
+<!-- schema: worker.schema.json#/$defs/reviewRespondOrder -->
+```json
+{
+  "kind": "review.respond",
+  "v": 1,
+  "id": "ord-rev-w7-a4",
+  "payload": {
+    "workId": "w7",
+    "attempt": 4,
+    "repo": "acme/app",
+    "prNumber": 7,
+    "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+    "threadsInSnapshot": false,
+    "threads": [
+      {
+        "threadId": "thr-901",
+        "threadRevision": 3
+      }
+    ],
+    "snapshot": {
+      "mode": "file-ref",
+      "snapshotDigest": "sha256:5151515151515151515151515151515151515151515151515151515151515151",
+      "evidenceRevision": 84,
+      "snapshotRef": "snapshots/w7-r84.json"
+    },
+    "execution": {
+      "workspaceRef": "worktrees/w7-a4",
+      "outputDir": "artifacts/w7-a4",
+      "procedure": "resolve-review-comments",
+      "model": "claude-sonnet-4-6",
+      "effort": "medium",
+      "deadlineAtMs": 1765903600000
+    },
+    "publicationMode": "proposal-only"
+  }
+}
+```
+
+<!-- schema: worker.schema.json#/$defs/reviewProposedReply -->
+```json
+{
+  "kind": "review.proposed",
+  "v": 1,
+  "id": "prop-rev-w7-a4",
+  "replyTo": "ord-rev-w7-a4",
+  "payload": {
+    "workId": "w7",
+    "attempt": 4,
+    "evidenceRevision": 84,
+    "threadOutcomes": [
+      {
+        "threadId": "thr-901",
+        "threadRevision": 3,
+        "disposition": "replied"
+      }
+    ],
+    "artifacts": [
+      {
+        "artifactId": "reply-thr-901",
+        "kind": "review-reply",
+        "relativePath": "replies/thr-901.md",
+        "digest": "sha256:5252525252525252525252525252525252525252525252525252525252525252",
+        "sizeBytes": 420
+      }
+    ],
+    "usage": {
+      "inputTokens": 19000,
+      "outputTokens": 920,
+      "cachedInputTokens": 14000,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "stage": "review.respond",
+          "inputTokens": 19000,
+          "outputTokens": 920,
+          "cacheReadTokens": 14000,
+          "startedAtMs": 1765903010000,
+          "endedAtMs": 1765903028000
+        }
+      ]
+    },
+    "summary": "Explained retry-window guard on thread thr-901 without code change."
+  }
+}
+```
+
+### Step 2: Trusted publisher reserves and settles `forge.write` (`action: "reply-thread"`) (`OP-EFF-01`, `OP-EFF-04`)
+
+<!-- schema: effects.schema.json#/$defs/effectReserveRequest -->
+```json
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "res-reply-thr-901",
+  "payload": {
+    "idempotencyKey": "reserve:w7:4:reply-thread:thr-901:r3",
+    "workId": "w7",
+    "attempt": 4,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0004",
+    "grantRevision": 4,
+    "expectedEvidenceRevision": 84,
+    "effectKind": "forge.write",
+    "effectDigest": "sha256:5353535353535353535353535353535353535353535353535353535353535353",
+    "target": {
+      "action": "reply-thread",
+      "repo": "acme/app",
+      "prNumber": 7,
+      "bodyDigest": "sha256:5252525252525252525252525252525252525252525252525252525252525252",
+      "bindingAuthorityGeneration": 7,
+      "threadId": "thr-901",
+      "threadRevision": 3
+    }
+  }
+}
+```
+
+<!-- schema: effects.schema.json#/$defs/effectReconcileRequest -->
+```json
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "rec-reply-thr-901",
+  "payload": {
+    "idempotencyKey": "reconcile:2a2a2a2a2a2a2a2a2a2a2a2a2a2a0901:applied",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0901",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0901",
+    "resolution": "confirmed-applied",
+    "appliedProof": {
+      "kind": "forge-write-applied",
+      "forgeRecordId": "comment:acme/app/7:99812",
+      "observedAtMs": 1765903040000
+    }
   }
 }
 ```

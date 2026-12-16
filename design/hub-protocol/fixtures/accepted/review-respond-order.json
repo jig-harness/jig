@@ -22,6 +22,7 @@
     },
     "execution": {
       "workspaceRef": "worktrees/w7-a4",
+      "outputDir": "artifacts/w7-a4",
       "procedure": "resolve-review-comments",
       "model": "claude-sonnet-4-6",
       "deadlineAtMs": 1765900600000

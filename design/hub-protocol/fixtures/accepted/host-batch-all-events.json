@@ -34,6 +34,13 @@
           "workId": "w7",
           "repo": "acme/app",
           "actionKind": "conflict.resolve",
+          "target": {
+            "targetKind": "pr-branch",
+            "prNumber": 7,
+            "branch": "jig/feat-7",
+            "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
           "evidenceRevision": 81,
           "evaluationGeneration": 12,
           "grantRevision": 5,
@@ -50,6 +57,10 @@
           "workId": "w8",
           "repo": "acme/app",
           "dutyKind": "red-base-check",
+          "target": {
+            "dutyKind": "red-base-check",
+            "defaultBranchSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
           "ownerGeneration": 2,
           "evidenceRevision": 10,
           "evaluationGeneration": 3,
@@ -63,7 +74,7 @@
         "id": "e4",
         "payload": {
           "streamSeq": 904,
-          "scope": "work",
+          "scope": "drive",
           "targetId": "w9",
           "requestRevision": 4,
           "reason": "human hold",

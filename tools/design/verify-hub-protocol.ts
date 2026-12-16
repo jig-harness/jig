@@ -20,10 +20,15 @@ import { join, resolve } from "node:path";
 import Ajv2020, { type ErrorObject } from "ajv/dist/2020";
 import { cli } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
+import {
+  checkSharedRuntimeSemantics,
+  verifyOperationRegistry,
+} from "./hub-protocol-registry.ts";
 
 export interface VerificationSummary {
   readonly schemaCount: number;
   readonly definitionCount: number;
+  readonly registryCount: number;
   readonly acceptedCount: number;
   readonly rejectedCount: number;
   readonly traceBlockCount: number;
@@ -38,6 +43,7 @@ interface FixtureEntry {
   readonly description: string;
   readonly expectedKeywords?: readonly string[];
   readonly expectedInstancePath?: string;
+  readonly expectedSemanticRule?: string;
 }
 
 const LOWER_CAMEL = /^[a-z][A-Za-z0-9]*$/;
@@ -127,15 +133,24 @@ function parseRejectExpectations(
   item: Record<string, unknown>,
   index: number,
   failures: string[],
-): { keywords: readonly string[]; instancePath: string } | undefined {
-  const { expectedKeywords, expectedInstancePath } = item;
+):
+  | {
+      keywords?: readonly string[];
+      instancePath?: string;
+      semanticRule?: string;
+    }
+  | undefined {
+  const { expectedKeywords, expectedInstancePath, expectedSemanticRule } = item;
+  if (typeof expectedSemanticRule === "string" && expectedSemanticRule !== "") {
+    return { semanticRule: expectedSemanticRule };
+  }
   const validKeywords =
     Array.isArray(expectedKeywords) &&
     expectedKeywords.length > 0 &&
     expectedKeywords.every((k) => typeof k === "string");
   if (!validKeywords) {
     failures.push(
-      `fixtures/manifest.json[${index}]: rejected fixture must specify non-empty expectedKeywords`,
+      `fixtures/manifest.json[${index}]: rejected fixture must specify non-empty expectedKeywords or expectedSemanticRule`,
     );
     return undefined;
   }
@@ -179,8 +194,15 @@ function parseFixtureEntry(
     schemaRef,
     expect,
     description,
-    expectedKeywords: rejectSpec.keywords,
-    expectedInstancePath: rejectSpec.instancePath,
+    ...(rejectSpec.keywords !== undefined
+      ? { expectedKeywords: rejectSpec.keywords }
+      : {}),
+    ...(rejectSpec.instancePath !== undefined
+      ? { expectedInstancePath: rejectSpec.instancePath }
+      : {}),
+    ...(rejectSpec.semanticRule !== undefined
+      ? { expectedSemanticRule: rejectSpec.semanticRule }
+      : {}),
   };
 }
 
@@ -208,8 +230,13 @@ function registerSchemas(
   schemasDir: string,
   ajv: Ajv2020,
   failures: string[],
-): { schemaIdByFile: Map<string, string>; definitionCount: number } {
+): {
+  schemaIdByFile: Map<string, string>;
+  schemaDocsByFile: Map<string, Record<string, unknown>>;
+  definitionCount: number;
+} {
   const schemaIdByFile = new Map<string, string>();
+  const schemaDocsByFile = new Map<string, Record<string, unknown>>();
   let definitionCount = 0;
   const schemaFiles = readdirSync(schemasDir)
     .filter((name) => name.endsWith(".schema.json"))
@@ -217,6 +244,7 @@ function registerSchemas(
   for (const file of schemaFiles) {
     const parsed = readJson(join(schemasDir, file), failures);
     if (!isRecord(parsed)) continue;
+    schemaDocsByFile.set(file, parsed);
     checkSchemaNode(parsed, file, failures);
     if (isRecord(parsed.$defs)) {
       definitionCount += Object.keys(parsed.$defs).length;
@@ -235,7 +263,7 @@ function registerSchemas(
       );
     }
   }
-  return { schemaIdByFile, definitionCount };
+  return { schemaIdByFile, schemaDocsByFile, definitionCount };
 }
 
 function checkManifestCoverage(
@@ -305,27 +333,36 @@ function checkRejectedErrors(
   }
 }
 
-function checkTokenBreakdownBounds(
+function reportSemanticViolations(
   data: unknown,
   label: string,
   failures: string[],
 ): void {
-  if (!isRecord(data) || !isRecord(data.payload)) return;
-  const usage = data.payload.usage;
-  if (!isRecord(usage) || !Array.isArray(usage.tokenBreakdown)) return;
-  usage.tokenBreakdown.forEach((entry, index) => {
-    if (!isRecord(entry)) return;
-    const { startedAtMs, endedAtMs } = entry;
-    if (
-      typeof startedAtMs === "number" &&
-      typeof endedAtMs === "number" &&
-      endedAtMs < startedAtMs
-    ) {
-      failures.push(
-        `${label}: payload.usage.tokenBreakdown[${index}] has endedAtMs (${endedAtMs}) < startedAtMs (${startedAtMs})`,
-      );
-    }
-  });
+  for (const violation of checkSharedRuntimeSemantics(data)) {
+    failures.push(`${label}: ${violation.message}`);
+  }
+}
+
+function checkRejectedSemanticFixture(
+  entry: FixtureEntry,
+  schemaValid: boolean,
+  fixtureData: unknown,
+  ajv: Ajv2020,
+  errors: ErrorObject[] | null | undefined,
+  failures: string[],
+): void {
+  if (!schemaValid) {
+    failures.push(
+      `semantic rejected fixture ${entry.path} failed schema before runtime check: ${ajv.errorsText(errors)}`,
+    );
+    return;
+  }
+  const rules = checkSharedRuntimeSemantics(fixtureData).map((v) => v.rule);
+  if (!rules.includes(entry.expectedSemanticRule ?? "")) {
+    failures.push(
+      `rejected fixture ${entry.path} triggered semantic rules [${rules.join(", ")}], expected "${entry.expectedSemanticRule}"`,
+    );
+  }
 }
 
 function validateFixtureEntry(
@@ -352,8 +389,19 @@ function validateFixtureEntry(
         `accepted fixture ${entry.path} failed ${entry.schemaRef}: ${ajv.errorsText(validate.errors)}`,
       );
     } else {
-      checkTokenBreakdownBounds(fixtureData, entry.path, failures);
+      reportSemanticViolations(fixtureData, entry.path, failures);
     }
+    return;
+  }
+  if (entry.expectedSemanticRule !== undefined) {
+    checkRejectedSemanticFixture(
+      entry,
+      valid,
+      fixtureData,
+      ajv,
+      validate.errors,
+      failures,
+    );
     return;
   }
   if (valid) {
@@ -404,7 +452,7 @@ function validateTraceJsonBlocks(
         `${label} failed ${schemaRef}: ${ajv.errorsText(validate.errors)}`,
       );
     } else {
-      checkTokenBreakdownBounds(parsed, label, failures);
+      reportSemanticViolations(parsed, label, failures);
     }
   }
   if (blockCount === 0) {
@@ -497,9 +545,16 @@ export function verifyHubProtocolDesign(
   const failures: string[] = [];
 
   const ajv = new Ajv2020({ strict: true, allErrors: true });
-  const { schemaIdByFile, definitionCount } = registerSchemas(
+  const { schemaIdByFile, schemaDocsByFile, definitionCount } = registerSchemas(
     schemasDir,
     ajv,
+    failures,
+  );
+  const registryCount = verifyOperationRegistry(
+    protocolDir,
+    ajv,
+    schemaIdByFile,
+    schemaDocsByFile,
     failures,
   );
   const manifestRaw = readJson(join(fixturesDir, "manifest.json"), failures);
@@ -525,6 +580,7 @@ export function verifyHubProtocolDesign(
   return {
     schemaCount: schemaIdByFile.size,
     definitionCount,
+    registryCount,
     acceptedCount,
     rejectedCount,
     traceBlockCount,
@@ -545,7 +601,7 @@ function main(): number {
     return 1;
   }
   console.log(
-    `hub-protocol-design: OK — ${result.schemaCount} schemas (${result.definitionCount} defs), ${result.acceptedCount} accepted fixtures, ${result.rejectedCount} rejected fixtures, ${result.traceBlockCount} trace blocks, ${result.operationCount} cataloged operations verified`,
+    `hub-protocol-design: OK — ${result.schemaCount} schemas (${result.definitionCount} defs), ${result.registryCount} registry ops, ${result.acceptedCount} accepted fixtures, ${result.rejectedCount} rejected fixtures, ${result.traceBlockCount} trace blocks, ${result.operationCount} cataloged operations verified`,
   );
   return 0;
 }

@@ -11,7 +11,11 @@
       "kind": "runtime-fence",
       "previousIncarnation": "inc-20261216-01",
       "currentIncarnation": "inc-20261216-02",
+      "workerRunId": "run-w9-a1-01",
+      "runtimeHandleId": "cgroup:jig-w9-a1-3b3b0001",
+      "fenceKind": "cgroup-exited",
       "observedProcesses": 0,
+      "terminalExitObservedAtMs": 1765900141500,
       "checkedAtMs": 1765900142000
     }
   }

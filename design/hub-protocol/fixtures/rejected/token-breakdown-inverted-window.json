@@ -1,0 +1,29 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "wr-bad-window",
+  "payload": {
+    "idempotencyKey": "result:w7:3:bad-window",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "proposal",
+    "outcome": "proposed",
+    "evidenceRevision": 81,
+    "usage": {
+      "inputTokens": 1000,
+      "outputTokens": 200,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "inputTokens": 1000,
+          "outputTokens": 200,
+          "startedAtMs": 1765900050000,
+          "endedAtMs": 1765900040000
+        }
+      ]
+    },
+    "completedAtMs": 1765900051000
+  }
+}

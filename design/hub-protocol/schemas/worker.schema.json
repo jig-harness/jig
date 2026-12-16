@@ -17,9 +17,16 @@
     "executionSpec": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["workspaceRef", "procedure", "model", "deadlineAtMs"],
+      "required": [
+        "workspaceRef",
+        "outputDir",
+        "procedure",
+        "model",
+        "deadlineAtMs"
+      ],
       "properties": {
         "workspaceRef": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "outputDir": { "$ref": "common.schema.json#/$defs/relativePath" },
         "procedure": { "$ref": "common.schema.json#/$defs/subjectId" },
         "model": { "type": "string", "minLength": 1, "maxLength": 128 },
         "effort": {
@@ -32,13 +39,11 @@
     "artifactRef": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["artifactId", "kind", "digest", "sizeBytes"],
+      "required": ["artifactId", "kind", "relativePath", "digest", "sizeBytes"],
       "properties": {
         "artifactId": { "$ref": "common.schema.json#/$defs/idToken" },
-        "kind": {
-          "type": "string",
-          "enum": ["patch", "evidence", "log-summary", "steward-record"]
-        },
+        "kind": { "$ref": "common.schema.json#/$defs/artifactKind" },
+        "relativePath": { "$ref": "common.schema.json#/$defs/relativePath" },
         "digest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
         "sizeBytes": { "type": "integer", "minimum": 0, "maximum": 67108864 }
       }
@@ -68,7 +73,7 @@
           "enum": ["unix-socket", "loopback-http"]
         },
         "endpointRef": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "readOnly": { "type": "boolean" }
+        "readOnly": { "const": true }
       }
     },
     "workerUsage": {
@@ -174,6 +179,12 @@
             "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
             "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
             "itemId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "subjects": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": { "$ref": "common.schema.json#/$defs/subjectId" }
+            },
             "baseSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
             "snapshot": { "$ref": "#/$defs/snapshotDelivery" },
             "execution": { "$ref": "#/$defs/executionSpec" },
@@ -394,10 +405,11 @@
               "maximum": 99999999
             },
             "headSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
+            "threadsInSnapshot": { "type": "boolean" },
             "threads": {
               "type": "array",
-              "minItems": 1,
-              "maxItems": 200,
+              "minItems": 0,
+              "maxItems": 50,
               "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -757,20 +769,7 @@
             "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
             "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
             "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
-            "dutyKind": {
-              "type": "string",
-              "enum": [
-                "notice",
-                "labels",
-                "board",
-                "steward",
-                "reflection",
-                "epic-accept",
-                "followup-settle",
-                "red-base-check",
-                "release-tag"
-              ]
-            },
+            "dutyKind": { "$ref": "common.schema.json#/$defs/dutyKind" },
             "snapshot": { "$ref": "#/$defs/snapshotDelivery" },
             "execution": { "$ref": "#/$defs/executionSpec" },
             "publicationMode": { "const": "proposal-only" },
@@ -824,20 +823,7 @@
           "properties": {
             "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
             "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "dutyKind": {
-              "type": "string",
-              "enum": [
-                "notice",
-                "labels",
-                "board",
-                "steward",
-                "reflection",
-                "epic-accept",
-                "followup-settle",
-                "red-base-check",
-                "release-tag"
-              ]
-            },
+            "dutyKind": { "$ref": "common.schema.json#/$defs/dutyKind" },
             "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
             "artifacts": {
               "type": "array",
@@ -973,7 +959,9 @@
                 "lease-expired",
                 "quarantine-active",
                 "host-shutdown",
-                "superseded"
+                "superseded",
+                "deadline",
+                "grant-stale"
               ]
             },
             "cleanupDeadlineAtMs": {

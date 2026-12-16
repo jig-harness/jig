@@ -8,6 +8,13 @@
     "workId": "w7",
     "repo": "acme/app",
     "actionKind": "conflict.resolve",
+    "target": {
+      "targetKind": "pr-branch",
+      "prNumber": 7,
+      "branch": "jig/feat-7",
+      "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
     "evidenceRevision": 81,
     "evaluationGeneration": 12,
     "grantRevision": 5,

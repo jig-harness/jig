@@ -124,7 +124,7 @@
       "path": "accepted/work-stop.json",
       "schemaRef": "viewer.schema.json#/$defs/workStopRequest",
       "expect": "accept",
-      "description": "Operator work.stop request scoped to repo"
+      "description": "Operator work.stop request scoped to drive on viewer feed"
     },
     {
       "path": "accepted/request-recorded.json",
@@ -640,6 +640,149 @@
         "enum"
       ],
       "expectedInstancePath": "/payload/learningSignals/0/category"
+    },
+    {
+      "path": "accepted/effect-reconcile-launch-exited.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "accept",
+      "description": "effect.reconcile confirmed-applied with launch-exited settlement releasing launch exclusivity"
+    },
+    {
+      "path": "accepted/effect-reserve-pr-open.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "accept",
+      "description": "effect.reserve for forge.write pr-open without requiring prNumber"
+    },
+    {
+      "path": "accepted/effect-reserve-steward-rerun.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "accept",
+      "description": "effect.reserve for steward rerun-checks under ownerLeaseId"
+    },
+    {
+      "path": "accepted/effect-reconcile-destination-fenced.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "accept",
+      "description": "effect.reconcile confirmed-absent with Hub-verified destination-fenced-guarantee"
+    },
+    {
+      "path": "accepted/lease-renew-work-and-owner.json",
+      "schemaRef": "host.schema.json#/$defs/leaseRenewRequest",
+      "expect": "accept",
+      "description": "Batch lease.renew carrying both work leases and ownerLeases within aggregate 200 cap"
+    },
+    {
+      "path": "accepted/lease-release-owner.json",
+      "schemaRef": "host.schema.json#/$defs/leaseReleaseRequest",
+      "expect": "accept",
+      "description": "Explicit owner-lease release during host drain"
+    },
+    {
+      "path": "accepted/work-result-non-llm-duty.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "Terminal work.result for non-LLM duty omitting executionMeta and usage"
+    },
+    {
+      "path": "accepted/world-snapshot-full.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadReply",
+      "expect": "accept",
+      "description": "world.snapshot reply carrying normalized pr, threads, failedChecks and policy"
+    },
+    {
+      "path": "accepted/viewer-changes-part2.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerChangesRequest",
+      "expect": "accept",
+      "description": "viewer.changes continuation request fetching split-batch part 2 via batchId and partIndex"
+    },
+    {
+      "path": "accepted/admin-stop-hub.json",
+      "schemaRef": "identity.schema.json#/$defs/adminStopCommand",
+      "expect": "accept",
+      "description": "Server Admin CLI admin.stop command scoped to hub"
+    },
+    {
+      "path": "accepted/admin-release-hub.json",
+      "schemaRef": "identity.schema.json#/$defs/adminReleaseCommand",
+      "expect": "accept",
+      "description": "Server Admin CLI admin.release command lifting hub stop"
+    },
+    {
+      "path": "rejected/token-breakdown-inverted-window.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects usage.tokenBreakdown entry with endedAtMs < startedAtMs via shared runtime validator",
+      "expectedSemanticRule": "token-breakdown-window"
+    },
+    {
+      "path": "rejected/lease-renew-exceeds-aggregate-200.json",
+      "schemaRef": "host.schema.json#/$defs/leaseRenewRequest",
+      "expect": "reject",
+      "description": "Rejects lease.renew where leases + ownerLeases exceeds aggregate 200 cap via shared runtime validator",
+      "expectedSemanticRule": "lease-renew-aggregate-limit"
+    },
+    {
+      "path": "rejected/approved-connector-writable.json",
+      "schemaRef": "worker.schema.json#/$defs/conflictResolveOrder",
+      "expect": "reject",
+      "description": "Rejects writable approvedConnector (readOnly: false) on worker order",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/approvedConnectors/0/readOnly"
+    },
+    {
+      "path": "rejected/work-stop-hub-scope-on-feed.json",
+      "schemaRef": "viewer.schema.json#/$defs/workStopRequest",
+      "expect": "reject",
+      "description": "Rejects hub-wide work.stop on viewer feed (Server Admin CLI only)",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/payload/scope"
+    },
+    {
+      "path": "rejected/reconcile-destination-plain-read-rejected.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "reject",
+      "description": "Rejects plain point-in-time read (head-moved-past-expected) as destination-fenced-guarantee",
+      "expectedKeywords": [
+        "enum",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/absenceEvidence/fenceKind"
+    },
+    {
+      "path": "rejected/git-push-missing-expected-new-head.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "Rejects git.push target missing expectedNewHeadSha",
+      "expectedKeywords": [
+        "required",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target"
+    },
+    {
+      "path": "rejected/effect-target-missing-binding-gen.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "Rejects effect target missing bindingAuthorityGeneration",
+      "expectedKeywords": [
+        "required",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target"
+    },
+    {
+      "path": "rejected/inventory-deletion-unverified-visibility.json",
+      "schemaRef": "sources.schema.json#/$defs/intakeInventorySubmitRequest",
+      "expect": "reject",
+      "description": "Rejects inventory confirmedDeletion with visibilityVerified: false",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/confirmedDeletions/0/visibilityVerified"
     }
   ]
 }

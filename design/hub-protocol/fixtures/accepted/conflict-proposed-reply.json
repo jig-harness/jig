@@ -13,6 +13,7 @@
       {
         "artifactId": "patch-1",
         "kind": "patch",
+        "relativePath": "rebased.patch",
         "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
         "sizeBytes": 1200
       }

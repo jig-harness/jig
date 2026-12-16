@@ -15,6 +15,13 @@
     "evidenceRevision": 81,
     "evaluationGeneration": 12,
     "grantRevision": 5,
+    "target": {
+      "targetKind": "pr-branch",
+      "prNumber": 7,
+      "branch": "jig/feat-7",
+      "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
     "serverTimeMs": 1765900002000,
     "replayed": true
   }

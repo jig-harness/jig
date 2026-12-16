@@ -1,0 +1,13 @@
+{
+  "kind": "admin.stop",
+  "v": 1,
+  "id": "adm-stop-1",
+  "payload": {
+    "idempotencyKey": "admin-stop:hub:1",
+    "scope": "hub",
+    "targetId": "hub-prod-eu1",
+    "operatorId": "admin-alice",
+    "reason": "Pause all hub admissions during provider incident.",
+    "stoppedAtMs": 1765904000000
+  }
+}

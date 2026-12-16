@@ -4,6 +4,8 @@
   "id": "ps-1",
   "payload": {
     "idempotencyKey": "policy:acme/app:1",
+    "ownerLeaseId": "7e7e7e7e7e7e7e7e7e7e7e7e7e7e0001",
+    "ownerGeneration": 2,
     "repo": "acme/app",
     "defaultBranch": "main",
     "defaultBranchSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",

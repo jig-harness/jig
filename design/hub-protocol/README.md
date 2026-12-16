@@ -68,9 +68,8 @@ flowchart LR
 Every state-changing browser `POST` (`work.retry`, `work.hold`, `work.release`,
 `work.stop`, `/feed/tokens/*`, `/auth/*`) requires:
 
-1. exact `Origin` match against the configured dashboard public origin (rejecting
-   `Origin: null`, and allowing `Sec-Fetch-Site: same-origin` only when `Origin`
-   is absent), and
+1. exact `Origin` match against the configured dashboard public origin
+   (rejecting missing `Origin` and `Origin: null` fail closed), and
 2. a per-session or per-front-viewer HMAC synchronizer token in `X-Jig-Csrf`
    (issued in `viewer.hello` / initial page bootstrap and verified in constant
    time).
@@ -376,10 +375,10 @@ can be added post-cutover without breaking clients:
    streamHeads)` using a canonical server hash (`scopeDigest`) of the viewer's
    effective scope rather than embedding raw repository/host lists that would
    exceed the 4 KiB cursor limit. When effective scope changes (from a direct
-   grant edit or a future team-graph change), `viewer.batch` may emit a coarse
-   `reset: true` with `scopeInvalidation: { reason: "scope-changed" | "grant-narrowed" | "cursor-expired" }`
-   and optional enumerated `repositories`/`hosts` when bounded (`<= 500`),
-   keeping `grantRevision` an opaque monotonic integer.
+   grant edit or a future team-graph change), `viewer.batch` emits a top-level
+   `reset: true` alongside `scopeInvalidation: { reason: "scope-changed" |
+   "grant-narrowed" | "cursor-expired", removedRepositories?, removedHostIds? }`
+   (when bounded `<= 500`), keeping `grantRevision` an opaque monotonic integer.
 3. **Day-one actor attribution on raw analytics.** Every raw work result and
    source observation captures `actorAttribution: { sourceSystem,
    externalActorId, principalId }` (where `principalId` is nullable until
@@ -547,7 +546,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `version-incompatible` | `426` | Upgrade/reinstall tested set | No | Package digest, message `v` or required capability is outside the hub's tested release manifest (`host`, `feed`, `auth`, local harness) |
 | `rate-limited` | `429` | Yes, after `retryMs` | Yes | Per-caller, per-source or outbound quota exceeded (all listeners) |
 | `internal-defect` | `500` | No (alert operator) | No | Unexpected defect caught at unit defect boundary; carries `traceId`, never stack or internal detail (all listeners) |
-| `quarantine-active` | `503` | Yes, after `retryMs` | Yes | Hub is in post-restore or startup quarantine (minimum 6 minutes); accepts epoch/hello/status/held-state/reconcile/escalate, admits no new grants or effects (`host`) |
+| `quarantine-active` | `503` | Yes, after `retryMs` | Yes | Hub is in post-restore or startup quarantine (minimum 6 minutes); accepts epoch, hello, status, held-state, feed/resync, work.result, lease.release, effect.status/abandon/reconcile/escalate, and admits no new grants or effects (`host`) |
 | `recovery-paused` | `503` | No (operator recovery required) | No | Independent recovery log or authorization ledger has a gap, missing payload or rollback mismatch; all admissions fail closed (`host`, `feed`, `auth`) |
 | `hub-busy` | `503` | Yes, after `retryMs` | Yes | Admission queue or database writer saturated; signed `retryMs` spreads reconnects (`host`, `feed`) |
 | `dependency-unavailable` | `503` | Yes, after `retryMs` | Yes | Upstream forge, tracker or circuit-broken dependency unavailable; no unsafe fallback (`host`, `feed`, local harness) |
@@ -563,10 +562,10 @@ profile is not present in the host's local approval table).
 
 ## Review
 
-Independent producer (Codex) and consumer (Claude) adversarial reviews examined
-commit `f42f5a8c89c04279185f480105728e95d8079563` on 2026-12-16 and requested
-revisions across recovery-log commit order, effect settlement/reconciliation,
-host incarnation restarts, source provenance, schema/trace completeness and
-viewer/CLI/worker contracts. All requested changes are incorporated in this
-revision; independent re-review by both producer and consumer reviewers is
-pending on this commit before planning Stage 3 or implementation tasks.
+This specification is backed by the single-source-of-truth operation registry
+([schemas/registry.json](schemas/registry.json)), strict Draft 2020-12 JSON
+Schemas ([schemas/](schemas/)), verified accepted and rejected fixtures
+([fixtures/manifest.json](fixtures/manifest.json)), and schema-validated
+transition traces ([traces.md](traces.md)). Independent producer and consumer
+sign-off is pending on this specification before planning Stage 3 or
+implementation tasks.

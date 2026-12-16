@@ -3534,7 +3534,7 @@ make, use the entry's term instead.
   enrolled `/v1/*` request, so any pre-restore signed proof fails closed even if
   its one-use nonce was never seen. See
   [host registration](design/hub-interfaces.md#registering-a-dispatcher) and
-  [restore recovery](design/hub-protocol/ordering-and-recovery.md#restore-recovery-epoch-and-quarantine).
+  [restore recovery](design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate).
 - **Change feed** — the *hub*'s signal that a target (a pull request, an
   issue) moved: a version per target that only grows, with the kinds of
   fact that changed (a push, checks, reviews, comments, labels, state). A

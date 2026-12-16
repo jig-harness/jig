@@ -1,0 +1,25 @@
+{
+  "kind": "intake.inventory.submit",
+  "v": 1,
+  "id": "inv-bad-vis",
+  "payload": {
+    "idempotencyKey": "inv:scan1:badvis",
+    "scanBoundaryId": "11111111111111111111111111111111",
+    "grantRevision": 5,
+    "pageSeq": 1,
+    "complete": true,
+    "consistencyMode": "consistent-snapshot",
+    "presentIds": ["ENG-42"],
+    "snapshotToken": "snap-lin-01",
+    "confirmedDeletions": [
+      {
+        "subjectId": "ENG-11",
+        "sourceStatus": "deleted",
+        "provenanceKind": "verified-source-read",
+        "coveredSourceRevision": 120,
+        "visibilityVerified": false,
+        "checkedAtMs": 1765900010000
+      }
+    ]
+  }
+}
