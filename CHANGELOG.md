@@ -493,6 +493,27 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.438.0] - 2026-12-16
+
+### Added
+
+- The dispatcher's line tells infrastructure anomalies apart from a
+  person's decisions: every need in the snapshot (the dashboard's
+  `GET /state` and `jig dispatch line --json`) carries a `category`,
+  `anomaly` or `decision`, and an anomaly a `signature` naming its
+  mechanical root, such as a stage's launch that crashed within a minute
+  (`followup-rapid-exit`), a reviewer that failed (`reviewer-failed`) or a
+  drive's re-arm that ended without moving its ledger. A need that asks a
+  question or carries a decision a pass framed stays a decision.
+- Anomalies of one repository that share a cause, a stage and a signature
+  fold into one incident card listing the count, every target and when the
+  first and the last began, instead of one card per pull request.
+- Where reflection is on, the reflection route records each incident that
+  folds at least 2 needs, and each terminal signature on its first
+  occurrence, as one `dispatch-anomaly-<signature>` finding per repository,
+  stage and signature per week, so `review-reflections` can escalate a
+  recurring dispatcher or host fault into a tracked issue.
+
 ## [0.437.3] - 2026-12-16
 
 ### Fixed
@@ -15789,7 +15810,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.437.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.438.0...HEAD
+[0.438.0]: https://github.com/jig-harness/jig/compare/v0.437.3...v0.438.0
 [0.437.3]: https://github.com/jig-harness/jig/compare/v0.437.2...v0.437.3
 [0.437.2]: https://github.com/jig-harness/jig/compare/v0.437.1...v0.437.2
 [0.437.1]: https://github.com/jig-harness/jig/compare/v0.437.0...v0.437.1
