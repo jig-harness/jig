@@ -99,7 +99,7 @@ them. `--dry-run` shows what a verb would write without writing it.
 | --- | --- | --- | --- | --- |
 | `assign` | — | `pickup` | yes | Hand the item to the line: assign it to the factory identity and, when it is in no dispatch state, move it into the first one, for the dispatcher's next tick to pick up |
 | `drive` | — | `drive` | yes | Ask for a drive on a pull request that has none: the drive command label, which the dispatcher's next tick arms a drive for |
-| `rearm` | — | `drive` | yes | Ask for a stopped drive to be re-armed in its existing working tree: a request bound to that stop and the rearm command label that the dispatcher reads |
+| `rearm` | — | `drive` | yes | Ask for a stopped drive to be re-armed by binding the request to that stop and adding the rearm command label |
 | `withdraw-rearm` | — | `drive` | yes | Withdraw a pending re-arm request and remove its rearm command label |
 | `hold` | `[--until-merged <PR> \| --until-closed <ITEM>] (pickup only)` | `drive`, `followup`, `pickup` | yes | Keep the line off a pull request with the hold command label, or keep a tracker item out of pickups and batches with a hold on its dispatcher host |
 | `release` | — | `drive`, `followup`, `pickup` | yes | Withdraw the pull request's hold label or the tracker item's hold on its dispatcher host |

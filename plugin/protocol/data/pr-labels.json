@@ -96,7 +96,7 @@
       "kind": "command",
       "name": "rearm",
       "writers": null,
-      "meaning": "A person asks the dispatcher to re-arm a stopped drive in its existing tree"
+      "meaning": "A person asks the dispatcher to re-arm a stopped drive"
     },
     {
       "kind": "command",

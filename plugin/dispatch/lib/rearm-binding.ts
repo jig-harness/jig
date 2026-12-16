@@ -288,7 +288,7 @@ export function classifyRearm(
   if (request.rearm === true)
     return {
       class: "re-armable",
-      why: "a person's rearm request asks to restart this stopped drive in its existing tree",
+      why: "a person's rearm request asks to restart this stopped drive",
     };
   return classified;
 }
