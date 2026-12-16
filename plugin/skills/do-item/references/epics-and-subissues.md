@@ -195,8 +195,10 @@ assessments. Closure requires the newest verdict to be a clean `ACCEPT`, or a
 recorded person's waiver where no review judged the epic. The sweep's waiver
 is a trusted tracker comment that links the person's reply and ends with
 `<!-- jig:epic-waiver -->`. A waiver never overrides the newest rejecting
-verdict or an invalid one, and the reconciler does not apply it to an epic
-whose newest verdict is `ACCEPT-WITH-FOLLOWUPS`: settle that one first.
+verdict or an invalid one. The reconciler does not apply it to an epic whose
+newest verdict is `ACCEPT-WITH-FOLLOWUPS` either. The sweep's `--accept`
+refuses only a rejecting or invalid verdict, so never propose such an epic to
+it: settle the follow-ups first.
 
 An epic closes by one of two sweep modes, each on a person's confirmation
 ([Close on an acceptance verdict](epic-sweep.md#close-on-an-acceptance-verdict)):
@@ -206,7 +208,9 @@ through its `--accept`. Never move an epic to `done` with the tracker's
 `--settle-followups`, the status-page entries are removed, and a
 fresh `/jig:accept-epic` supplies the clean `ACCEPT` that closes it. A target
 the reconciler caps at `ops_pending` or `in_review` still uses the tracker's
-transition with `--post-merge`.
+transition with `--post-merge`. The reconciler does not compare an `ACCEPT`
+with the epic's current children and description; `--close-accepted` does, and
+refuses an outdated one, which needs a fresh `/jig:accept-epic`.
 
 ## Re-fetching children and reconciling parent status
 
@@ -241,6 +245,9 @@ transition with `--post-merge`.
      })
      try {
        const parent = mcp__linear__get_issue({ id: issue.id })
+       // <epic label>: `issue_tracker.labels.epic`, which marks an epic here.
+       // Without `isEpic` an ordinary parent would be held to an epic's acceptance.
+       const isEpic = parent.labels.includes("<epic label>")
        const fields = ["status", "statusType", "labels"]
        // A missing or non-array `issues` reads like an empty page; if that
        // page also said `hasNextPage: false` the listing would look complete.
@@ -263,7 +270,7 @@ transition with `--post-merge`.
        }
        answers = {
          issue: issue.identifier,
-         parent: asAnswer(parent),
+         parent: { ...asAnswer(parent), isEpic },
          children: Object.fromEntries(children.map((c) => [c.identifier, asAnswer(c)])),
          // Complete only on an explicit final `hasNextPage === false` and no stuck cursor.
          complete: !paginationStuck && page.hasNextPage === false,
@@ -305,8 +312,8 @@ transition with `--post-merge`.
      }
      if (parent?.isEpic !== false) {
        // The parent's write-verified comment facts (verdict and waiver).
-       // `null` when the read failed: the reconciler then reads the
-       // acceptance as invalid and keeps the epic open.
+       // `null` when the read failed: the reconciler then keeps the epic
+       // open. Report the command's own error beside its decision.
        try {
          answers.comments = JSON.parse(run(`bun "<skill-dir>/scripts/list_comments.ts" "${issue.identifier}" --verified`))
        } catch (err) {

@@ -332,6 +332,11 @@ describe("the acceptance in the input shape", () => {
     ["a missing waived", { verdict: "ACCEPT" }],
     ["a string waived", { verdict: "ACCEPT", waived: "true" }],
     ["a null waived", { verdict: null, waived: null }],
+    ["a string unread", { verdict: null, waived: false, unread: "no" }],
+    [
+      "a non-string invalidReason",
+      { verdict: "invalid", waived: false, invalidReason: 7 },
+    ],
     ["a null acceptance", null],
     ["an array acceptance", []],
     ["a string acceptance", "ACCEPT"],
@@ -365,9 +370,10 @@ describe("acceptanceFromComments", () => {
   });
 
   it("does not read an ACCEPT without the metadata envelope as clean", () => {
-    expect(read([verdict("ACCEPT", 1, { withMeta: false })])).toEqual(
-      fact("invalid"),
-    );
+    expect(read([verdict("ACCEPT", 1, { withMeta: false })])).toMatchObject({
+      ...fact("invalid"),
+      invalidReason: expect.any(String),
+    });
   });
 
   it("reports a REJECT without metadata as REJECT, not invalid", () => {
@@ -380,12 +386,18 @@ describe("acceptanceFromComments", () => {
     const edited = verdict("ACCEPT", 1, {
       editedAt: "2026-12-01T05:00:00.000Z",
     });
-    expect(read([edited])).toEqual(fact("invalid"));
+    expect(read([edited])).toMatchObject({
+      ...fact("invalid"),
+      invalidReason: expect.any(String),
+    });
   });
 
   it("does not read a verdict recorded for another epic as clean", () => {
-    expect(read([verdictComment("ACCEPT", 1, { key: "ENG-2" })])).toEqual(
-      fact("invalid"),
+    expect(read([verdictComment("ACCEPT", 1, { key: "ENG-2" })])).toMatchObject(
+      {
+        ...fact("invalid"),
+        invalidReason: expect.any(String),
+      },
     );
   });
 
@@ -405,7 +417,10 @@ describe("acceptanceFromComments", () => {
       unverifiedAuthority: true,
       authorRepositoryWriter: null,
     });
-    expect(read([verdict("ACCEPT", 1), unverified])).toEqual(fact("invalid"));
+    expect(read([verdict("ACCEPT", 1), unverified])).toMatchObject({
+      ...fact("invalid"),
+      invalidReason: expect.any(String),
+    });
   });
 
   it("ignores a verdict from a verified non-writer", () => {
@@ -471,11 +486,14 @@ describe("acceptanceFromComments", () => {
     ["a non-string editedAt", [{ ...good(), editedAt: 5 }]],
     ["a non-string url", [{ ...good(), url: 5 }]],
   ])("fails closed on %s", (_n, comments) => {
-    expect(read(comments)).toEqual(fact("invalid"));
+    expect(read(comments)).toEqual({ ...fact("invalid"), unread: true });
   });
 
   it("never counts a waiver beside malformed comments", () => {
-    expect(read([waiverComment(1), 7])).toEqual(fact("invalid"));
+    expect(read([waiverComment(1), 7])).toEqual({
+      ...fact("invalid"),
+      unread: true,
+    });
   });
 });
 
@@ -543,7 +561,36 @@ describe("the acceptance carried by the tracker's answers", () => {
   it("fails closed when the comments could not be read", () => {
     const r = decide(null);
     expect(r).toMatchObject({ verdict: "acceptance_required" });
-    expect(r.reason).toContain("invalid");
+    expect(r.reason).toContain("comments could not be read");
+    expect(r.reason).not.toContain("verdict is invalid");
+  });
+
+  it("names why the newest verdict is invalid", () => {
+    const edited = verdictComment("ACCEPT", 1, {
+      key: "ENG-1",
+      editedAt: "2026-12-01T05:00:00.000Z",
+    });
+    const r = decide([edited]);
+    expect(r.verdict).toBe("acceptance_required");
+    expect(r.reason).toContain("was edited after posting");
+  });
+
+  it("tells an acceptance that was not supplied from one that is missing", () => {
+    expect(decide().reason).toContain("was not supplied");
+    expect(decide([]).reason).toContain("no recorded waiver");
+  });
+
+  it("rolls up an ordinary parent whose answers carry no comments", () => {
+    const input = whole();
+    input.parent = {
+      ...answer("ENG-1", "In Progress", "started"),
+      labels: ["feature"],
+      isEpic: false,
+    };
+    expect(reconcileParentStatus(listingFromAnswers(input))).toMatchObject({
+      verdict: "set_status",
+      parentState: "done",
+    });
   });
 
   it("keeps a failed listing a failed listing", () => {

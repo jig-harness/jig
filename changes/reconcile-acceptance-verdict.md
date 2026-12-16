@@ -12,7 +12,9 @@ An epic whose sub-issues are all finished now closes only on a clean acceptance 
   `manual-ops` and `do_item.post_merge_state`. A newest `REJECT` or invalid
   verdict, and an epic with no verdict and no waiver, return the new
   `acceptance_required` verdict, which names `/jig:accept-epic` and leaves the
-  epic open; a waiver never overrides a `REJECT` or an invalid verdict. An
+  epic open; a waiver never overrides a `REJECT` or an invalid verdict.
+  Comments that could not be read keep the epic open too, and the reason says
+  to read them again. An
   `ACCEPT-WITH-FOLLOWUPS` returns the new `followups_required` verdict, which
   names `epic-sweep.ts --settle-followups` and a fresh `/jig:accept-epic`.
   Ordinary parents keep their rules. The tails' reason now names

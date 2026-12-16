@@ -72,6 +72,10 @@ export interface ReconcileChildInput {
 export interface EpicAcceptanceFact {
   verdict: EpicVerdictReading | null;
   waived: boolean;
+  /** True when the comments could not be read, so the verdict is unknown. */
+  unread?: boolean;
+  /** Why the newest verdict is invalid, for the decision's reason. */
+  invalidReason?: string;
 }
 
 /** Every verdict reading the input may carry. */
@@ -303,11 +307,25 @@ function extractTailReason(
 
 const RUN_ACCEPT_EPIC = "Run /jig:accept-epic, and leave the epic open.";
 
+interface AcceptanceBlock {
+  verdict: ReconcileVerdict;
+  reason: string;
+}
+
 /** What blocks the move to done, by the acceptance reading that blocks it. */
 const ACCEPTANCE_BLOCKS: Record<
-  "none" | "REJECT" | "invalid" | "ACCEPT-WITH-FOLLOWUPS",
-  { verdict: ReconcileVerdict; reason: string }
+  "absent" | "unread" | "none" | "REJECT" | "ACCEPT-WITH-FOLLOWUPS",
+  AcceptanceBlock
 > = {
+  absent: {
+    verdict: "acceptance_required",
+    reason: `All sub-issues are finished, but the epic's acceptance was not supplied, so a verdict or waiver it may carry is unknown. Supply its comments (list_comments.ts --verified). ${RUN_ACCEPT_EPIC.replace("Run", "Where it has no verdict, run")}`,
+  },
+  unread: {
+    verdict: "acceptance_required",
+    reason:
+      "All sub-issues are finished, but the epic's comments could not be read, so its acceptance is unknown. Report the failed read and read them again; run /jig:accept-epic only where they carry no verdict. Leave the epic open.",
+  },
   none: {
     verdict: "acceptance_required",
     reason: `All sub-issues are finished, but the epic has no clean ACCEPT verdict and no recorded waiver. ${RUN_ACCEPT_EPIC}`,
@@ -316,10 +334,6 @@ const ACCEPTANCE_BLOCKS: Record<
     verdict: "acceptance_required",
     reason: `All sub-issues are finished, but the epic's newest acceptance verdict is REJECT, and a waiver cannot override it. ${RUN_ACCEPT_EPIC}`,
   },
-  invalid: {
-    verdict: "acceptance_required",
-    reason: `All sub-issues are finished, but the epic's newest acceptance verdict is invalid, so no older verdict is trusted (an invalid comment may hide a REJECT, so a waiver does not apply). ${RUN_ACCEPT_EPIC}`,
-  },
   "ACCEPT-WITH-FOLLOWUPS": {
     verdict: "followups_required",
     reason:
@@ -327,20 +341,30 @@ const ACCEPTANCE_BLOCKS: Record<
   },
 };
 
+function invalidBlock(why: string | undefined): AcceptanceBlock {
+  const cause = why === undefined ? "" : ` (${why})`;
+  return {
+    verdict: "acceptance_required",
+    reason: `All sub-issues are finished, but the epic's newest acceptance verdict is invalid${cause}, so no older verdict is trusted. An invalid comment may hide a REJECT, so a waiver does not apply. ${RUN_ACCEPT_EPIC}`,
+  };
+}
+
 /**
  * What an epic whose sub-issues are all finished may do, given what its
  * comments say about its acceptance. `null` means nothing blocks the move: the
  * parent is an ordinary issue, or the epic has a clean `ACCEPT` or a waiver
  * where no review judged it.
  */
-function acceptanceBlock(
-  input: ReconcileInput,
-): { verdict: ReconcileVerdict; reason: string } | null {
+function acceptanceBlock(input: ReconcileInput): AcceptanceBlock | null {
   if (input.parentIsEpic === false) return null;
-  const verdict = input.acceptance?.verdict ?? null;
+  const { acceptance } = input;
+  if (acceptance === undefined) return ACCEPTANCE_BLOCKS.absent;
+  if (acceptance.unread === true) return ACCEPTANCE_BLOCKS.unread;
+  const { verdict, waived, invalidReason } = acceptance;
   if (verdict === "ACCEPT") return null;
-  if (verdict === null && input.acceptance?.waived === true) return null;
-  return ACCEPTANCE_BLOCKS[verdict ?? "none"];
+  if (verdict === "invalid") return invalidBlock(invalidReason);
+  if (verdict === null) return waived ? null : ACCEPTANCE_BLOCKS.none;
+  return ACCEPTANCE_BLOCKS[verdict];
 }
 
 function allDoneOutcome(
@@ -592,6 +616,8 @@ function isAcceptanceFact(value: unknown): value is EpicAcceptanceFact {
   const a = value as Record<string, unknown>;
   return (
     typeof a.waived === "boolean" &&
+    (a.unread === undefined || typeof a.unread === "boolean") &&
+    (a.invalidReason === undefined || typeof a.invalidReason === "string") &&
     (a.verdict === null ||
       (typeof a.verdict === "string" &&
         ACCEPTANCE_VERDICTS.includes(a.verdict)))

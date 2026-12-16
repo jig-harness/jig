@@ -76,9 +76,10 @@ export function isAnswersInput(value: unknown): value is AnswersInput {
   );
 }
 
-const INVALID_ACCEPTANCE: EpicAcceptanceFact = {
+const UNREAD_ACCEPTANCE: EpicAcceptanceFact = {
   verdict: "invalid",
   waived: false,
+  unread: true,
 };
 
 const isOptional = (v: unknown, ok: (x: unknown) => boolean): boolean =>
@@ -107,20 +108,22 @@ function isCommentFact(value: unknown): value is DatedComment {
  * metadata envelope, as the sweep's `--close-accepted` requires, so an ACCEPT
  * without one reads as invalid. An invalid newest verdict that still reads
  * REJECT on its marker is reported as REJECT. Comments that are not a list of
- * well-shaped facts fail closed as invalid.
+ * well-shaped facts fail closed as unread.
  */
 export function acceptanceFromComments(
   comments: unknown,
   parentKey: string,
 ): EpicAcceptanceFact {
   if (!Array.isArray(comments) || !comments.every(isCommentFact))
-    return INVALID_ACCEPTANCE;
+    return UNREAD_ACCEPTANCE;
   const waived = hasEpicWaiver(comments);
   const reading = newestEpicAcceptance(comments, parentKey);
   if (reading.status === "none") return { verdict: null, waived };
   if (reading.status === "valid") return { verdict: reading.verdict, waived };
   const legacy = newestEpicVerdict(comments, parentKey);
-  return { verdict: legacy === "REJECT" ? "REJECT" : "invalid", waived };
+  return legacy === "REJECT"
+    ? { verdict: "REJECT", waived }
+    : { verdict: "invalid", waived, invalidReason: reading.reason };
 }
 
 const TRUNCATED: ReconcileInput = {
