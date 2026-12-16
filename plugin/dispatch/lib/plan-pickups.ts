@@ -861,7 +861,7 @@ function redBaseClaim(
   return false;
 }
 
-/** Retry a failed pickup under its own claim before starting the stall timer. */
+/** Retry a failed pickup under its own claim before starting the stall timer; the shared relaunch rule hands off a pickup whose report stopped on gates-failed instead of relaunching it. */
 function retryFailedPickup(
   item: ClaimedItem,
   input: PickupInput,

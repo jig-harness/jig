@@ -11,6 +11,7 @@ import {
 import { type WorkItem, type PageProps, ID } from "./shared";
 import { priorities, visible, time } from "./model";
 import { ready } from "./mergeData";
+import { questionIssues } from "./Inbox";
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const riskColor = (i: WorkItem) =>
@@ -235,7 +236,7 @@ function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
       {place > 0 && (
         <a href={`#merge/${r.issue}`}>Preview merge order · Pick {place} →</a>
       )}
-      {[46, 65, 81, 92].includes(r.issue) && (
+      {questionIssues.includes(r.issue) && (
         <a href={`#inbox/${r.issue}`}>View decision →</a>
       )}
       {r.comments.length > 0 && <RoundPlot r={r} />}

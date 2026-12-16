@@ -293,6 +293,11 @@ export function runStage(
     const stop = (name: NodeJS.Signals) => {
       if (ended || stopping) return;
       stopping = true;
+      // The first stop decides the cause: a host signal or fault ends the
+      // deadline, so a deadline that passes while the stopped stage is still
+      // in its grace never also marks the pass as timed out.
+      for (const timer of timers) clearTimeout(timer);
+      timers.length = 0;
       signalTree(name);
       timers.push(setTimeout(() => signalTree("SIGKILL"), STOP_GRACE_MS));
     };

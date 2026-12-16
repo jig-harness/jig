@@ -105,6 +105,7 @@ it("records a new launch after the greatest ordinal, even when a resume copied a
   const state = {
     root: dir,
     records: [previous],
+    table: [] as ApplyState["table"],
     last: null,
     runtime: orcaRuntime(),
   } as ApplyState;

@@ -1,4 +1,19 @@
+import { readPickups } from "../../../dispatch/lib/sources/tracker.ts";
+import { facetBound } from "../../../dispatch/lib/sources/tracker-facets.ts";
+import {
+  applyStewardFacet,
+  missingFacets,
+} from "../../../dispatch/lib/steward-facets.ts";
+import type { DispatchSection } from "../../../dispatch/lib/types.ts";
+import { facetPolicy } from "../../work-batch/__tests__/helpers.ts";
+import {
+  batchScreenAllowance,
+  readPool,
+  toLabellingGaps,
+} from "../../work-batch/scripts/lib/gaps.ts";
+import { eligibilityReport } from "../../work-batch/scripts/candidates.ts";
 import { describe, expect, it } from "bun:test";
+import { parsePoolIssues } from "../../work-batch/scripts/lib/pool-input.ts";
 import { pacedWriter } from "../../file-issue/scripts/lib/pace.ts";
 import { sweep, sweepLines } from "../../file-issue/scripts/lib/sweep.ts";
 import { checkedTracker } from "../scripts/lib/tracker/facets/complete.ts";
@@ -140,6 +155,126 @@ describe("Jira: a facet field missing from an issue type's screen", () => {
     });
     expect(filed(calls)).toHaveProperty("issuetype", { name: "Bug" });
     expect(filed(calls)).not.toHaveProperty("customfield_10016");
+  });
+
+  const screenPair = (...lacking: string[]) =>
+    jira(
+      routes({
+        ...site(...lacking),
+        "GET issue/ENG-1": issue({ key: "ENG-1", type: "Bug" }),
+        "GET issue/ENG-2": issue({ key: "ENG-2", type: "Bug" }),
+        "POST search/jql": page(
+          ...["ENG-1", "ENG-2"].map((key) =>
+            issue({ key, type: "Bug", labels: ["web", "area:billing"] }),
+          ),
+        ),
+        "GET issue/ENG-1/editmeta": { fields: { summary: {} } },
+        "GET issue/ENG-2/editmeta": {
+          fields: { summary: {}, customfield_10016: {} },
+        },
+      }),
+      POINTED(),
+    );
+
+  /** Bug's create screen with and without the field: only the edit screen decides. */
+  const CREATE_SCREENS = [{ lacking: ["t1"] }, { lacking: [] as string[] }];
+
+  it.each(CREATE_SCREENS)(
+    "reports and offers steward repairs only for editable missing sizes (create lacks $lacking)",
+    async ({ lacking }) => {
+      const { t, calls } = screenPair(...lacking);
+      const rows = (await t.openIssues({ withSomeOf: [["web"]] })).map((i) => ({
+        ...i,
+        assignee: { id: "u", name: "factory" },
+      }));
+      const tracker = {
+        ...t,
+        assignedIssues: async (_: string, states: readonly string[]) =>
+          states.includes("todo") ? rows : [],
+        assignedBy: async () => ({
+          id: "p",
+          name: "maintainer",
+          trusted: true,
+        }),
+        listRelations: async () => [],
+        poolIssue: async () => rows[0] ?? null,
+      };
+      const bound = facetBound(undefined);
+      const read = await readPickups(
+        () => tracker,
+        { identity: "factory", states: ["todo"] } as unknown as DispatchSection,
+        { bound: () => bound },
+      );
+      expect(read.read.facets?.gaps).toEqual([
+        { key: "ENG-2", missing: ["size"] },
+      ]);
+      expect(
+        read.wanted.map((w) => w.queueIssue && missingFacets(w.queueIssue)),
+      ).toEqual([[], ["size"]]);
+      expect(
+        calls
+          .filter((c) => c.route.endsWith("/editmeta"))
+          .map((c) => c.signal === bound.signal),
+      ).toEqual([true, true]);
+      const stale = await applyStewardFacet(
+        tracker,
+        {
+          kind: "facet",
+          target: "ENG-1",
+          facet: "size",
+          value: "small",
+          reason: "small change",
+        },
+        rows,
+      );
+      expect(stale).toEqual({ ok: true, value: "skipped" });
+      expect(writes(calls)).toHaveLength(0);
+    },
+  );
+
+  it.each(CREATE_SCREENS)(
+    "keeps both unsized issues out of a batch and advises sizing only the editable one (create lacks $lacking)",
+    async ({ lacking }) => {
+      const { t, calls } = screenPair(...lacking);
+      const p = facetPolicy();
+      const warnings: string[] = [];
+      const { issues, sizeGaps } = await readPool(
+        t,
+        ["area:billing"],
+        p,
+        warnings,
+      );
+      expect(warnings).toEqual([]);
+      const edits = calls.filter((c) => c.route.endsWith("/editmeta"));
+      expect(edits[0]?.signal).toBeInstanceOf(AbortSignal);
+      expect(edits[1]?.signal).toBe(edits[0]?.signal);
+      expect(issues).toEqual([]);
+      expect(
+        toLabellingGaps(sizeGaps, [], p).gaps.map((g) => g.identifier),
+      ).toEqual(["ENG-2"]);
+      const verdicts = eligibilityReport(sizeGaps, p, new Set()).verdicts;
+      expect(verdicts.map((v) => v.eligible)).toEqual([false, false]);
+      expect(verdicts[0]?.message).toContain("unavailable");
+      expect(verdicts[1]?.message).toContain("set one");
+      const epic = { epic: p.epicLabel, epicTypes: p.epicTypes };
+      const parsed = parsePoolIssues(
+        JSON.parse(JSON.stringify(sizeGaps)),
+        epic,
+      );
+      expect(parsed.map((i) => i.unavailableFacets)).toEqual(
+        sizeGaps.map((i) => i.unavailableFacets),
+      );
+      expect(() =>
+        parsePoolIssues([{ ...parsed[0], unavailableFacets: "size" }], epic),
+      ).toThrow("unavailableFacets must be a list");
+    },
+  );
+
+  it("spends the batch screen allowance on screen checks only", async () => {
+    const allowance = batchScreenAllowance(200);
+    await allowance(async () => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await allowance(async (signal) => expect(signal.aborted).toBe(false));
   });
 
   it("sweeps only the issues whose screens can hold a missing size", async () => {

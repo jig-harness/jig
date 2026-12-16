@@ -8,6 +8,7 @@
 import { lineEvidence } from "./line-evidence.ts";
 import { accountStartupNeeds } from "./account-startup.ts";
 import { narrowing } from "./account-tiers.ts";
+import { stageCapPart } from "./account-stage-caps.ts";
 import { creditNeeds } from "./provider-park.ts";
 import { sharedAccountQuotaNeeds } from "./shared-account-needs.ts";
 import { weightReport } from "./account-report.ts";
@@ -378,6 +379,7 @@ export function accountsOf(
       cap: account.maxPerAccount,
       held: slots.held,
       ...narrowing(account),
+      ...stageCapPart(slots),
       ...(outsideConsumers === undefined
         ? {}
         : { outsideConsumers: [...outsideConsumers] }),

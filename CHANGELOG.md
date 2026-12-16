@@ -254,6 +254,20 @@ changes are marked **Breaking** and say what a consumer changes.
   the link and checks
   one handoff record and demonstrates the cases. The glossary defines a
   delivery goal and an outcome check.
+- [M7](modules/M7-pr-lifecycle-review/README.md#checking-a-description-against-the-diff-a-study)
+  has a study-backed practice for checking a pull request description
+  against a blind reading of the diff: the account is written from the
+  diff and bounded code context alone before a comparison sees the
+  description, material discrepancies cite evidence in the diff, known
+  examples stay apart, and an independent grader evaluates shuffled
+  claims without arm labels. Ordinary semantic review is preserved, and
+  the practice is not checking intent. Jig adds no mandatory review or
+  gate; an experimental, read-only study
+  ([tools/blind-reading/](tools/blind-reading/README.md)) prepares the
+  frozen sample and blind packets, shuffles the claims and grades them,
+  and its [design](design/blind-reading-study.md) names the result
+  that would justify a larger trial.
+- The glossary defines a blind reading and checking intent.
 
 ### Changed
 
@@ -474,6 +488,89 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.433.1] - 2026-12-16
+
+### Fixed
+
+- Dispatch, the steward and work-batch skip size suggestions when the issue's Jira edit screen omits the field. An issue still needs a batchable size to join a batch.
+- The dispatcher lists ready pool items it cannot check because their labels are incomplete. It also reports when Jira has to search more broadly because it cannot read type metadata, even if the search finds no items. A warning collected before a failed or rate-limited read is kept.
+- An answer choosing an option whose name has underscore emphasis, such as
+  `Use _strict_ mode`, now chooses it on a Jira item. Jira's document format
+  hands the line back as `Use *strict* mode`, so the dispatcher read the
+  answer with the right digest and no option, and did not act on it.
+  Matching an answer to an option's name now reads the emphasis mark `*` as
+  `_`, a new step before bold marks are removed in the normalization the
+  Protocol's needs and structured answers chapter lists, and removes bold
+  marks until none is left. Two options whose names differ only by `*` and
+  `_` now normalize alike, so a new decision cannot offer both, as for any
+  other two names that normalize alike.
+- A dispatched pickup the wrapper stopped at its deadline was counted as
+  `interrupted` in the dispatcher's per-pass usage, so a pass that ran out
+  its `pass_timeout` could not be told from one the host stopped. It is now
+  counted as `timed-out`.
+- A dispatched pickup could spend its whole deadline re-running the full
+  gates after each small fix and end with no result. Its prompt now bounds
+  validation: at most two full gate runs for each validation the
+  repository's plan and the skill's workflow require, a failed run
+  included, in the foreground, with the failing checks alone rerun between
+  them and a clean `failed` carrying a `gates-failed` diagnosis once the
+  retries make no progress. A pre-push hook's full run counts toward the
+  two, never as the validation itself: a validation required before a
+  commit or review still runs in full before it, with the hook run
+  spending at most one of its runs. Where the pre-push hook may run the
+  full gates, the pass makes no push before a required validation; the
+  final push's hook runs after those validations, never as a substitute
+  for one, and reserves one of that validation's two runs, so the pass
+  runs the full gate command itself at most once before the final push
+  and a failed first run leaves no second run to launch another hook. A
+  failed final-push hook whose fix changes committed content runs the
+  complete validation plan and every applicable `do_item.gates` approval
+  on the repair before its commit, as the skill's commit step requires,
+  then repeats the pre-PR review (a new validation with its own two runs)
+  before another push; a fix that changes nothing committed, an
+  unrelated failure, or a second final-hook failure stops without pushing
+  again and records `failed`.
+  Where retrying stops, the pass pushes committed work only when the
+  repository does not require validation before every push and the
+  pre-push hook will not run the full gates again. A fixed batch's
+  per-member staged validation and its final whole-batch validation are
+  required runs, never retries. Each run, targeted check and push whose
+  pre-push hook may run the full gates has a timeout that ends before the
+  deadline, and once two thirds of the deadline have passed it starts
+  none that cannot finish and records `failed` with what remains. A
+  pickup that records `gates-failed` is handed off with its diagnosis
+  and never relaunched for a fresh allowance, through the immediate
+  retry or the ordinary stall relaunch. `/jig:do-item`'s dispatched-pass
+  rules and its push step state the same bound.
+
+## [0.433.0] - 2026-12-16
+
+`jig worker run` can hand a brief background from the parent session and keep a worker session across runs.
+
+### Added
+
+- `jig worker run --context-file <file>` adds up to 48 KiB of background text, masked for credentials and emails, to every brief's prompt as a section the worker treats as data and not as instructions.
+- `jig worker run --session-key <key>` continues the same Claude Code worker session across sequential runs of one parent session (one `--brief`, `--mode ro` or `inplace`), and falls back to a fresh session with the reason in the manifest's `session.note`. Records expire with `workers.ttl`.
+- The worker manifest and telemetry record whether context was attached and whether a session was reused.
+
+## [0.432.0] - 2026-12-16
+
+### Added
+
+- `jig dispatch` takes a per-stage slot cap on an account
+  (`accounts[].stage_caps` in `dispatch.yaml` or `dispatch.local.yaml`, for
+  example `{rearm: 8}` under `max_per_account: 14`). Once a stage holds its
+  cap, its launches wait while the account's other stages keep taking the
+  remaining slots, so long drives no longer crowd out follow-ups and pickups.
+  A cap of `0` holds the stage out of the account (a repair re-drive then
+  falls back to an account that escalates repairs, as it does under
+  `max_per_account: 0`). A local `max_per_account` below a machine-file cap
+  lowers that cap rather than refusing the local file. A takeover that shares its
+  replaced record's slot is never refused by a cap with room left in it. Waits name the capped
+  stage and its `held/cap`; the receipt and `jig dispatch line --json`
+  (`stageCaps`) show each capped stage's occupancy. See
+  [CONFIGURATION.md](plugin/CONFIGURATION.md).
 
 ## [0.431.0] - 2026-12-16
 
@@ -15575,7 +15672,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.431.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.433.1...HEAD
+[0.433.1]: https://github.com/jig-harness/jig/compare/v0.433.0...v0.433.1
+[0.433.0]: https://github.com/jig-harness/jig/compare/v0.432.0...v0.433.0
+[0.432.0]: https://github.com/jig-harness/jig/compare/v0.431.0...v0.432.0
 [0.431.0]: https://github.com/jig-harness/jig/compare/v0.430.1...v0.431.0
 [0.430.1]: https://github.com/jig-harness/jig/compare/v0.430.0...v0.430.1
 [0.430.0]: https://github.com/jig-harness/jig/compare/v0.429.3...v0.430.0

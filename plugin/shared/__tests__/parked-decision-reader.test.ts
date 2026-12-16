@@ -272,6 +272,7 @@ describe("an answer's spelling", () => {
       ["a‐b‑c‒d–e—f―g−h", "a-b-c-d-e-f-g-h"],
       ["‛x‟", "'x\""],
       ["**Choose** `Keep` __now__", "choose keep now"],
+      ["Use *strict* mode, my_flag", "use _strict_ mode, my_flag"],
       ["  Choose\t\n Keep. ", "choose keep"],
       ["Keep..", "keep."],
       ["Keep !", "keep"],
