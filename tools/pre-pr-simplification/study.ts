@@ -277,12 +277,15 @@ function emitGradingPacket(
     cases,
     seed,
   );
-  return writeJson({
-    missing: sample.missing,
-    findingProblems: findings.problems,
-    explanationProblems: explanations.problems,
-    gradingPacket: graderView(packet),
-  });
+  const diagnostics = [
+    ...sample.missing.map((m) => `missing: ${m.case}: ${m.code}: ${m.detail}`),
+    ...findings.problems.map((p) => `finding: ${p}`),
+    ...explanations.problems.map((p) => `explanation: ${p}`),
+  ];
+  if (diagnostics.length > 0) {
+    process.stderr.write(`${diagnostics.join("\n")}\n`);
+  }
+  return writeJson(graderView(packet));
 }
 
 function runMain(): number {

@@ -61,6 +61,90 @@ describe("scenarios and grading", () => {
     expect(input.explanationProblems.length).toBeGreaterThan(0);
     expect(input.graded.incomplete.length).toBeGreaterThan(0);
     expect(input.graded.verdicts.missing).toBeGreaterThan(0);
+    expect(input.graded.verdicts.unrecognized).toBe(0);
+    expect(input.graded.verdicts.ignoredIncomplete).toBeGreaterThan(0);
+  });
+
+  it("does not let control-case comprehension improvements mask ordinary-case regressions and handles between-subject fresh readers", () => {
+    const data = buildTrialWarrantedData();
+    const sample = selectSample(data.rawCases);
+    const cases = new Map(sample.cases.map((c) => [c.id, c]));
+    const packets = new Map(
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
+    );
+    // Assign a distinct fresh human reader to simplified readings so no reader
+    // sees both baseline and simplified artifacts (between-subject design).
+    const betweenSubjectExplanations = data.rawExplanations.map((row) =>
+      row.readerKind === "human" && row.variant === "simplified"
+        ? { ...row, readerId: "maintainer-2" }
+        : row,
+    );
+    const parsedFindings = readFindings(data.rawFindings, cases, packets);
+    const parsedExplanations = readExplanations(
+      betweenSubjectExplanations,
+      cases,
+      packets,
+    );
+    const packet = buildGradingPacket(
+      parsedFindings.findings,
+      parsedExplanations.explanations,
+      cases,
+      1,
+    );
+    // Control case-01 improves (-1), while ordinary case-05 regresses (+1) for maintainer-2!
+    const verdicts = [
+      ...packet.simplifications.map((e) => {
+        const owner = packet.simplificationOwners.get(e.id);
+        return {
+          id: e.id,
+          verdict:
+            owner?.case === "case-04" ? "style-only" : "valid-simplification",
+          evidence: "Graded.",
+        };
+      }),
+      ...packet.comprehensions.map((e) => {
+        const owner = packet.comprehensionOwners.get(e.id);
+        if (
+          owner?.case === "case-01" &&
+          owner.variant === "baseline" &&
+          owner.question === "failureRecovery"
+        ) {
+          return {
+            id: e.id,
+            verdict: "incomplete",
+            evidence: "Missed window.",
+          };
+        }
+        if (
+          owner?.case === "case-05" &&
+          owner.readerId === "maintainer-2" &&
+          owner.variant === "simplified" &&
+          owner.question === "ownership"
+        ) {
+          return { id: e.id, verdict: "error", evidence: "Wrong owner." };
+        }
+        return { id: e.id, verdict: "accurate", evidence: "Matches fact." };
+      }),
+    ];
+    const { attempts, onExcluded } = readAttempts(
+      data.rawAttempts,
+      cases,
+      new Set(),
+    );
+    const graded = gradeStudy(
+      sample,
+      parsedExplanations.explanations,
+      packet,
+      verdicts,
+      attempts,
+      onExcluded,
+      readLimits(data.limits),
+    );
+
+    expect(graded.comprehension.human.readers).toBe(2);
+    expect(graded.comprehension.human.controls.paired.errorDelta).toBe(-1);
+    expect(graded.comprehension.human.ordinary.paired.errorDelta).toBe(1);
+    expect(graded.outcome).toBe("leave-ordinary-review-alone");
   });
 
   it("flags negative-control violations when self-review emits valid-claimed or incomplete findings on negative controls", () => {

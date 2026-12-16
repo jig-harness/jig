@@ -245,15 +245,18 @@ export function readAttempts(
 export function indexVerdicts(
   raws: readonly unknown[],
   expectedIds: ReadonlySet<string>,
+  incompleteIds: ReadonlySet<string> = new Set(),
 ): {
   byId: Map<string, ParsedVerdict>;
   missingIds: string[];
   duplicateIds: string[];
   unrecognizedIds: string[];
+  ignoredIncomplete: number;
 } {
   const counts = new Map<string, number>();
   const rawById = new Map<string, ParsedVerdict>();
   const unrecognized = new Set<string>();
+  let ignoredIncomplete = 0;
 
   raws.forEach((raw, index) => {
     if (!isRecord(raw) || typeof raw.id !== "string" || raw.id.trim() === "") {
@@ -266,7 +269,8 @@ export function indexVerdicts(
     }
     const id = raw.id.trim();
     if (!expectedIds.has(id)) {
-      unrecognized.add(id);
+      if (incompleteIds.has(id)) ignoredIncomplete += 1;
+      else unrecognized.add(id);
       return;
     }
     counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -295,6 +299,7 @@ export function indexVerdicts(
     missingIds,
     duplicateIds,
     unrecognizedIds: [...unrecognized].sort(),
+    ignoredIncomplete,
   };
 }
 
@@ -415,42 +420,50 @@ function applyComprehensionVerdict(
   }
 }
 
-interface PairedSlot {
+interface VariantCounts {
+  decisive: number;
+  errors: number;
+}
+
+/**
+ * Aggregated per-(case, question) counts across all readers of one kind so
+ * between-subject fresh-reader designs (different readers for baseline and
+ * simplified) pair properly without overwriting or requiring the same readerId.
+ */
+interface QuestionSlot {
   isOrdinary: boolean;
-  baseline?: ComprehensionVerdictValue;
-  simplified?: ComprehensionVerdictValue;
+  baseline: VariantCounts;
+  simplified: VariantCounts;
 }
 
 function isErrorVerdict(v: ComprehensionVerdictValue): boolean {
   return v === "error" || v === "incomplete";
 }
 
-function isPairedSlot(
-  slot: PairedSlot,
+function matchesScope(
+  slot: QuestionSlot,
   filter: "all" | "ordinary" | "controls",
-): slot is Required<PairedSlot> {
-  if (filter === "ordinary" && !slot.isOrdinary) return false;
-  if (filter === "controls" && slot.isOrdinary) return false;
-  return (
-    slot.baseline !== undefined &&
-    slot.simplified !== undefined &&
-    slot.baseline !== "unknown" &&
-    slot.simplified !== "unknown"
-  );
+): boolean {
+  if (filter === "ordinary") return slot.isOrdinary;
+  if (filter === "controls") return !slot.isOrdinary;
+  return true;
 }
 
 function computePairedDelta(
-  slots: Iterable<PairedSlot>,
+  slots: Iterable<QuestionSlot>,
   filter: "all" | "ordinary" | "controls",
 ): PairedComprehensionDelta {
   let pairedKeys = 0;
   let baselineErrors = 0;
   let simplifiedErrors = 0;
   for (const slot of slots) {
-    if (!isPairedSlot(slot, filter)) continue;
+    if (!matchesScope(slot, filter)) continue;
+    if (slot.baseline.decisive === 0 || slot.simplified.decisive === 0) {
+      continue;
+    }
     pairedKeys += 1;
-    baselineErrors += Number(isErrorVerdict(slot.baseline));
-    simplifiedErrors += Number(isErrorVerdict(slot.simplified));
+    baselineErrors += slot.baseline.errors / slot.baseline.decisive;
+    simplifiedErrors += slot.simplified.errors / slot.simplified.decisive;
   }
   return {
     pairedKeys,
@@ -465,7 +478,7 @@ interface KindAccumulator {
   all: Record<ReaderVariant, VariantComprehensionScore>;
   ordinary: Record<ReaderVariant, VariantComprehensionScore>;
   controls: Record<ReaderVariant, VariantComprehensionScore>;
-  slots: Map<string, PairedSlot>;
+  slots: Map<string, QuestionSlot>;
 }
 
 function makeAccumulator(): KindAccumulator {
@@ -545,10 +558,17 @@ export function scoreComprehension(
       owner.question,
       verdict,
     );
-    const slotKey = `${owner.case}\0${owner.readerId}\0${owner.question}`;
-    const slot = bucket.slots.get(slotKey) ?? { isOrdinary };
-    slot[owner.variant] = verdict;
-    bucket.slots.set(slotKey, slot);
+    if (verdict !== "unknown") {
+      const slotKey = `${owner.case}\0${owner.question}`;
+      const slot = bucket.slots.get(slotKey) ?? {
+        isOrdinary,
+        baseline: { decisive: 0, errors: 0 },
+        simplified: { decisive: 0, errors: 0 },
+      };
+      slot[owner.variant].decisive += 1;
+      slot[owner.variant].errors += Number(isErrorVerdict(verdict));
+      bucket.slots.set(slotKey, slot);
+    }
   }
 
   const modelProxy = finalizeKind("model-proxy", acc["model-proxy"]);
@@ -565,9 +585,12 @@ export function scoreComprehension(
 }
 
 /**
- * Paired explanation-error delta (`simplified - baseline`) over matched
- * `(case, readerId, question)` triples for the same reader kind.
+ * Paired ordinary-case explanation-error delta (`simplified - baseline`)
+ * over matched `(case, question)` slots for the same reader kind. Controls
+ * are never pooled into ordinary-case regression checks.
  */
-export function explanationErrorDelta(group: ReaderKindComprehension): number {
-  return group.paired.errorDelta;
+export function ordinaryExplanationErrorDelta(
+  group: ReaderKindComprehension,
+): number {
+  return group.ordinary.paired.errorDelta;
 }

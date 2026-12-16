@@ -71,6 +71,14 @@ function renderVariantLine(
   return `    ${name}: ${fmt(v.answers)} checks (${fmt(v.accurate)} accurate, ${fmt(v.errors)} error, ${fmt(v.incomplete)} incomplete, ${fmt(v.unknown)} unknown; error rate ${rate})`;
 }
 
+function formatPairedNote(
+  paired: ReaderKindComprehension["ordinary"]["paired"],
+): string {
+  if (paired.pairedKeys === 0) return "unpaired";
+  const sign = paired.errorDelta >= 0 ? "+" : "";
+  return `matched ${fmt(paired.pairedKeys)} (errors ${paired.baselineErrors.toFixed(2)} -> ${paired.simplifiedErrors.toFixed(2)}, delta ${sign}${paired.errorDelta.toFixed(2)})`;
+}
+
 function comprehensionBlock(
   title: string,
   group: ReaderKindComprehension,
@@ -80,16 +88,12 @@ function comprehensionBlock(
       `${title}: 0 readers observed (model-proxy results cannot stand in for measured human comprehension)`,
     ];
   }
-  const pairedNote =
-    group.paired.pairedKeys > 0
-      ? `paired baseline->simplified checks: ${fmt(group.paired.pairedKeys)} (errors ${fmt(group.paired.baselineErrors)} -> ${fmt(group.paired.simplifiedErrors)}, delta ${group.paired.errorDelta >= 0 ? `+${group.paired.errorDelta}` : String(group.paired.errorDelta)})`
-      : "paired baseline->simplified checks: none (unpaired variants)";
   return [
-    `${title} (${fmt(group.readers)} reader${group.readers === 1 ? "" : "s"}; ${pairedNote})`,
-    "  ordinary cases",
+    `${title} (${fmt(group.readers)} reader${group.readers === 1 ? "" : "s"})`,
+    `  ordinary cases (${formatPairedNote(group.ordinary.paired)})`,
     renderVariantLine("baseline", group.ordinary.baseline),
     renderVariantLine("simplified", group.ordinary.simplified),
-    "  controls",
+    `  controls (${formatPairedNote(group.controls.paired)})`,
     renderVariantLine("baseline", group.controls.baseline),
     renderVariantLine("simplified", group.controls.simplified),
   ];
@@ -168,7 +172,7 @@ export function reportText(input: ReportInput): string {
   const g = input.graded;
   const lines: string[] = [
     ...sampleAndIsolationLines(input),
-    `Grading     ${fmt(input.gradingPacket.simplifications.length)} shuffled simplification entries and ${fmt(input.gradingPacket.comprehensions.length)} comprehension checks (seed ${input.gradingPacket.seed}, rawCaseId/arm/control/readerKind stripped); ${fmt(g.verdicts.decisive)} decisive (${fmt(g.verdicts.simplificationDecisive)} simp, ${fmt(g.verdicts.comprehensionDecisive)} comp), ${fmt(g.verdicts.unknown)} unknown (${fmt(g.verdicts.simplificationUnknown)} simp, ${fmt(g.verdicts.comprehensionUnknown)} comp), ${fmt(g.verdicts.missing)} missing, ${fmt(g.verdicts.duplicates)} duplicate, ${fmt(g.verdicts.unrecognized)} unrecognized`,
+    `Grading     ${fmt(input.gradingPacket.simplifications.length)} shuffled simplification entries and ${fmt(input.gradingPacket.comprehensions.length)} comprehension checks (seed ${input.gradingPacket.seed}, rawCaseId/arm/control/readerKind stripped); ${fmt(g.verdicts.decisive)} decisive (${fmt(g.verdicts.simplificationDecisive)} simp, ${fmt(g.verdicts.comprehensionDecisive)} comp), ${fmt(g.verdicts.unknown)} unknown (${fmt(g.verdicts.simplificationUnknown)} simp, ${fmt(g.verdicts.comprehensionUnknown)} comp), ${fmt(g.verdicts.missing)} missing, ${fmt(g.verdicts.duplicates)} duplicate, ${fmt(g.verdicts.unrecognized)} unrecognized, ${fmt(g.verdicts.ignoredIncomplete)} on incomplete cases`,
     ...listLimited(g.verdicts.missingIds, "Missing verdicts"),
     ...listLimited(g.verdicts.duplicateIds, "Duplicate verdicts"),
     ...listLimited(g.verdicts.unrecognizedIds, "Unrecognized verdict IDs"),

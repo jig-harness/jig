@@ -205,7 +205,7 @@ function parseGuarantees(value: unknown): Guarantees | null {
   const behaviour = nonEmptyStringArray(value.behaviour);
   const recovery = nonEmptyStringArray(value.recovery);
   const observability = nonEmptyStringArray(value.observability);
-  const performance = stringArray(value.performance);
+  const performance = nonEmptyStringArray(value.performance);
   if (
     behaviour === null ||
     recovery === null ||

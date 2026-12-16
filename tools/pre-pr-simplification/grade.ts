@@ -20,8 +20,8 @@ import {
   type Limits,
   type ParsedVerdict,
   type ReaderKindComprehension,
-  explanationErrorDelta,
   indexVerdicts,
+  ordinaryExplanationErrorDelta,
   readAttempts,
   readLimits,
   scoreComprehension,
@@ -98,6 +98,7 @@ export interface VerdictAccounting {
   missing: number;
   duplicates: number;
   unrecognized: number;
+  ignoredIncomplete: number;
   missingIds: string[];
   duplicateIds: string[];
   unrecognizedIds: string[];
@@ -369,10 +370,10 @@ function collectNegativeReasons(
     ["model-proxy", input.comprehension.modelProxy],
     ["measured human", input.comprehension.human],
   ] as const) {
-    const delta = explanationErrorDelta(group);
+    const delta = ordinaryExplanationErrorDelta(group);
     if (delta > input.limits.tolerableExplanationErrorIncrease) {
       reasons.push(
-        `${label} paired explanation errors rose by ${delta} (tolerance ${input.limits.tolerableExplanationErrorIncrease})`,
+        `${label} ordinary-case explanation errors rose by ${delta.toFixed(2)} (tolerance ${input.limits.tolerableExplanationErrorIncrease})`,
       );
     }
   }
@@ -435,7 +436,9 @@ function partitionCases(
       }
     }
     if (!casesWithExplanation.has(c.id)) {
-      reasons.push("no valid fresh-reader explanation bound to packet digest");
+      reasons.push(
+        "no valid baseline fresh-reader explanation bound to packet digest",
+      );
     }
     if (reasons.length > 0) incomplete.push({ case: c.id, reasons });
     else completeCases.push(c);
@@ -612,25 +615,27 @@ export function gradeStudy(
   const { completeCases, incomplete } = partitionCases(
     sample,
     firstStatus,
-    new Set(explanations.map((e) => e.case)),
+    new Set(
+      explanations.filter((e) => e.variant === "baseline").map((e) => e.case),
+    ),
   );
   const completeIds = new Set(completeCases.map((c) => c.id));
   const caseById = new Map(completeCases.map((c) => [c.id, c]));
-  const expectedIds = new Set<string>([
-    ...packet.simplifications
-      .filter((e) => {
-        const owner = packet.simplificationOwners.get(e.id);
-        return owner !== undefined && completeIds.has(owner.case);
-      })
-      .map((e) => e.id),
-    ...packet.comprehensions
-      .filter((e) => {
-        const owner = packet.comprehensionOwners.get(e.id);
-        return owner !== undefined && completeIds.has(owner.case);
-      })
-      .map((e) => e.id),
-  ]);
-  const indexed = indexVerdicts(rawVerdicts, expectedIds);
+  const expectedIds = new Set<string>();
+  const incompleteEntryIds = new Set<string>();
+  for (const e of packet.simplifications) {
+    const owner = packet.simplificationOwners.get(e.id);
+    if (owner === undefined) continue;
+    if (completeIds.has(owner.case)) expectedIds.add(e.id);
+    else incompleteEntryIds.add(e.id);
+  }
+  for (const e of packet.comprehensions) {
+    const owner = packet.comprehensionOwners.get(e.id);
+    if (owner === undefined) continue;
+    if (completeIds.has(owner.case)) expectedIds.add(e.id);
+    else incompleteEntryIds.add(e.id);
+  }
+  const indexed = indexVerdicts(rawVerdicts, expectedIds, incompleteEntryIds);
   const counts = initializeCaseCounts(completeCases);
   const simp = scoreSimplifications(
     packet,
@@ -702,6 +707,7 @@ export function gradeStudy(
       missing: indexed.missingIds.length,
       duplicates: indexed.duplicateIds.length,
       unrecognized: indexed.unrecognizedIds.length,
+      ignoredIncomplete: indexed.ignoredIncomplete,
       missingIds: indexed.missingIds,
       duplicateIds: indexed.duplicateIds,
       unrecognizedIds: indexed.unrecognizedIds,

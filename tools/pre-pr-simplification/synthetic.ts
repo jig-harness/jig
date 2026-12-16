@@ -259,10 +259,10 @@ const STYLE_ONLY_SOURCE = [
 
 const STYLE_ONLY_DIFF = [
   "diff --git a/src/format.ts b/src/format.ts",
-  "--- a/src/format.ts",
+  "--- /dev/null",
   "+++ b/src/format.ts",
-  "@@ -1,2 +1,9 @@",
-  " export function summarizeTotals(values: readonly number[]): number {",
+  "@@ -0,0 +1,9 @@",
+  "+export function summarizeTotals(values: readonly number[]): number {",
   "+  let total = 0;",
   "+  for (const value of values) {",
   "+    if (value > 0) {",
@@ -270,7 +270,7 @@ const STYLE_ONLY_DIFF = [
   "+    }",
   "+  }",
   "+  return total;",
-  " }",
+  "+}",
 ].join("\n");
 
 const ORD_1_SOURCE = [
