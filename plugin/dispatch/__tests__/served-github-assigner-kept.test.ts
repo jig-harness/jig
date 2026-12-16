@@ -52,17 +52,56 @@ const node = (updatedAt = at(0)) =>
     },
   });
 
-type History = "negative" | "fail" | "limited" | "malformed";
+type History = "negative" | "no-actor" | "fail" | "limited" | "malformed";
 
 /** A served GitHub queue whose assignment history answers as `history` says. */
-function workspace(history: History) {
+function workspace(initial: History) {
+  let history = initial;
+  let updatedAt = at(0);
+  let changed = false;
   const fake = gitHub((call) => {
     switch (call.op) {
       case "TrackerDispatchQueue":
-        return { repository: { issues: conn([node()]) } };
+        return { repository: { issues: conn([node(updatedAt)]) } };
       case "TrackerDispatchChanges":
-        return { repository: { issues: conn([]) } };
+        return {
+          repository: {
+            issues: conn(
+              changed
+                ? [
+                    {
+                      number: 1,
+                      updatedAt,
+                      state: "OPEN",
+                      stateReason: null,
+                      labels: conn([{ name: "Todo" }]),
+                      assignees: conn([{ login: PERSON }]),
+                      parent: null,
+                    },
+                  ]
+                : [],
+            ),
+          },
+        };
       case ASSIGNED_BY:
+        if (history === "no-actor")
+          return {
+            repository: {
+              issue: {
+                assignees: conn([{ login: PERSON }]),
+                timelineItems: {
+                  pageInfo: { hasPreviousPage: false },
+                  nodes: [
+                    {
+                      createdAt: updatedAt,
+                      actor: null,
+                      assignee: { login: PERSON },
+                    },
+                  ],
+                },
+              },
+            },
+          };
         if (history === "fail") throw new GitHubApiError("history refused");
         if (history === "limited")
           throw new TrackerRateLimited(
@@ -103,7 +142,13 @@ function workspace(history: History) {
         throw new Error(`unexpected operation ${call.op}`);
     }
   });
-  return fake;
+  /** The item is updated `minutes` past `T0`, its history now `next`. */
+  const change = (next: History, minutes: number) => {
+    history = next;
+    updatedAt = at(minutes);
+    changed = true;
+  };
+  return { ...fake, change };
 }
 
 /** One served tick at `minutes` past `T0`, the clock pinned there. */
@@ -143,6 +188,23 @@ describe("a GitHub assignedBy kept by the item's update time", () => {
     expect(historyReads(fake.calls, mark)).toBe(0);
     expect(second.unplaced.find((u) => u.target === "#1")).toEqual(row);
     expect(second.wanted).toEqual([]);
+  });
+
+  it("reads the history again once the item changes and replaces the kept reason", async () => {
+    const fake = workspace("negative");
+    const cache = memoryCache();
+    const first = await tick(fake.t, cache, 0);
+    expect(first.unplaced.find((u) => u.target === "#1")?.reason).toContain(
+      "no assignment event names",
+    );
+
+    fake.change("no-actor", 1);
+    const mark = fake.calls.length;
+    const second = await tick(fake.t, cache, 2);
+    expect(historyReads(fake.calls, mark)).toBe(1);
+    const reason = second.unplaced.find((u) => u.target === "#1")?.reason;
+    expect(reason).toContain("names no actor");
+    expect(reason).not.toContain("no assignment event names");
   });
 
   it("reads failed, rate-limited and malformed histories again on the next tick", async () => {

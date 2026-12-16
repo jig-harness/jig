@@ -53,8 +53,33 @@ const LINKS = {
 
 type History = "negative" | "fail" | "limited" | "malformed";
 
+/** A complete changelog whose one assignment of the account names no author. */
+const AUTHORLESS = {
+  values: [
+    {
+      id: "2",
+      created: "2026-11-10T12:01:00.000+0000",
+      author: null,
+      items: [{ fieldId: "assignee", from: null, to: FACTORY.accountId }],
+    },
+  ],
+  startAt: 0,
+  maxResults: 100,
+  total: 1,
+  isLast: true,
+};
+
 /** A served Jira queue whose changelog answers as `history` says. */
 function workspace(history: History) {
+  let updated = UPDATED;
+  const current = () =>
+    issue({
+      key: "ENG-1",
+      status: "Todo",
+      category: "new",
+      assignee: FACTORY,
+      updated,
+    });
   const table: Record<string, unknown> = {
     "GET myself": { ...MEMBER, timeZone: "UTC" },
     "GET user": (c: Call) => ({
@@ -63,25 +88,9 @@ function workspace(history: History) {
       accountType: "atlassian",
     }),
     "GET issueLinkType": LINKS,
-    "GET issue/ENG-1": issue({
-      key: "ENG-1",
-      status: "Todo",
-      category: "new",
-      assignee: FACTORY,
-      updated: UPDATED,
-    }),
+    "GET issue/ENG-1": current,
     "POST search/jql": (c: Call) =>
-      String(c.body.jql).startsWith("parent in")
-        ? page()
-        : page(
-            issue({
-              key: "ENG-1",
-              status: "Todo",
-              category: "new",
-              assignee: FACTORY,
-              updated: UPDATED,
-            }),
-          ),
+      String(c.body.jql).startsWith("parent in") ? page() : page(current()),
   };
   table[HISTORY] =
     history === "fail"
@@ -105,7 +114,12 @@ function workspace(history: History) {
             }
           : { values: [], startAt: 0, maxResults: 100, total: 0, isLast: true };
   const fake = jira(routes(table));
-  return { tracker: fake.t, calls: fake.calls };
+  /** The item is updated a minute past `T0`, its changelog now `next`. */
+  const change = (next: unknown) => {
+    updated = "2026-11-10T12:01:00.000+0000";
+    table[HISTORY] = next;
+  };
+  return { tracker: fake.t, calls: fake.calls, change };
 }
 
 /** One served tick at `minutes` past `T0`, the clock pinned there. */
@@ -144,6 +158,23 @@ describe("a Jira assignedBy kept by the item's update time", () => {
     expect(historyReads(fake.calls, mark)).toBe(0);
     expect(second.unplaced.find((u) => u.target === "ENG-1")).toEqual(row);
     expect(second.wanted).toEqual([]);
+  });
+
+  it("reads the changelog again once the item changes and replaces the kept reason", async () => {
+    const fake = workspace("negative");
+    const cache = memoryCache();
+    const first = await tick(fake.tracker, cache, 0);
+    expect(first.unplaced.find((u) => u.target === "ENG-1")?.reason).toContain(
+      "its changelog holds no assignment of",
+    );
+
+    fake.change(AUTHORLESS);
+    const mark = fake.calls.length;
+    const second = await tick(fake.tracker, cache, 2);
+    expect(historyReads(fake.calls, mark)).toBe(1);
+    const reason = second.unplaced.find((u) => u.target === "ENG-1")?.reason;
+    expect(reason).toContain("was not made by a repository writer");
+    expect(reason).not.toContain("its changelog holds no assignment of");
   });
 
   it("reads failed, rate-limited and malformed changelogs again on the next tick", async () => {
