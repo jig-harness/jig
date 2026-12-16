@@ -24,8 +24,6 @@ import { loopEconomy, certifyFinalWorktree } from "./reports.ts";
 
 import { runDriveState } from "../state/client.ts";
 
-import { reviewerLabel } from "./../overlay.ts";
-
 export async function prepareConvergenceWorktree(
   status: Record<string, unknown>,
   context: DriveRoundContext,
@@ -242,17 +240,6 @@ export async function finishConvergence(
   if (mailboxBeforeConvergence === "resumed") return "continue";
 
   console.error(`converged after ${context.passes} round(s) in this run`);
-  if (context.markedReadyThisRun) {
-    console.error(
-      `  NOTE: this drive marked PR #${context.pr} Ready for review, which is what summons the`,
-    );
-    console.error(
-      "  reviewers that skip drafts (CodeRabbit). Convergence here is against",
-    );
-    console.error(
-      `  ${reviewerLabel()} only — anything they post lands after this drive ends, so re-run it.`,
-    );
-  }
   // Printing only — no I/O, so the re-read above is still the last thing
   // that could have changed this branch's answer.
   process.stderr.write(economy);

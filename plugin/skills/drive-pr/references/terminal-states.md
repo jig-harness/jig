@@ -2177,14 +2177,22 @@ that asymmetry is worth spending on purpose:
   findings are already gone, instead of on the branch's first draft.
 
 Marking at the _start_ would spend that pass on the untouched branch; marking at
-_convergence_ would summon findings onto a PR nobody is driving any more. The
-end of round 1 is the only point that is neither — with one deliberate
-exception: a PR that is already `CONVERGED` at the very first gate has no round
-to end. There, `drive.ts` marks it Ready and re-gates once anyway (SKILL.md
-§ Terminal states), on the judgment that one pass by those reviewers on a
-genuinely converged head is worth more than never summoning it at all — accepting that
-this specific path exits without driving whatever that pass then finds, unlike
-every other round.
+_convergence_ would give a head the drive had already settled another round of
+findings. The end of round 1 is the default because it is neither. A PR that is
+already `CONVERGED` at the very first gate has no round to end: there,
+`drive.ts` marks it Ready and re-gates (SKILL.md § Terminal states), since those
+reviewers would otherwise never see it.
+
+Whenever the mark was made, the drive then waits for the reviewers
+`review.draft_skipping_reviewers` names, works the findings they post like any
+other round's, and reports convergence only after they have reported on the
+head. The wait comes before the CI hold is released and before a red final CI
+is repaired, so one repair answers the final reviewed head. It ends without
+convergence in three ways: exit `4` with `READY_REVIEWERS_PENDING` when the
+bound (`DRIVE_PR_READY_REVIEW_WAIT`) is spent; exit `4` with
+`READY_REVIEWER_DECLINED`, at once, when a named reviewer answers the Ready PR
+with a run titled `Review paused…` or `Review skipped…`; and exit `1`, a read
+failure, when the bound is spent while the forge cannot be read.
 
 `isDraft` is still read in the opening snapshot, still validated as a boolean,
 and still `INDETERMINATE` when it is neither — it stopped being a gate and

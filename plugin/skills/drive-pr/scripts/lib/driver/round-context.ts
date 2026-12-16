@@ -11,6 +11,21 @@ import type { RoundFinish } from "../state/round-finish.ts";
 import type { CircuitLimits } from "./circuit-breaker.ts";
 import type { Stage } from "../../../../do-item/scripts/lib/routing.ts";
 
+/** What a drive keeps of the reviewers `review.draft_skipping_reviewers` names. */
+export interface ReadyReviewers {
+  /** The list as the base branch's policy last read; `null` before it has. */
+  lastRead: readonly string[] | null;
+  /** The base branch's policy did not read, and the log says so. */
+  unreadableSaid: boolean;
+  /**
+   * The wait under way: its head and when it began, in milliseconds. `null`
+   * when the drive waits for none.
+   */
+  wait: { head: string; since: number } | null;
+  /** The head the drive already re-gated on after seeing them run; `null` before the first. */
+  reGatedHead: string | null;
+}
+
 export interface DriveRoundContext {
   /** Heads already given this drive's uncounted carried-backlog check. */
   backlogVerificationHeads: Set<string>;
@@ -30,6 +45,8 @@ export interface DriveRoundContext {
   readyLeftToOtherDriver: boolean;
   readyFlippedToDraftBeforeRecord: boolean;
   finalCiWait: FinalCiWait;
+  /** The reviewers that skip drafts and the wait for them (`ready-reviewers.ts`). */
+  readyReviewers: ReadyReviewers;
   witnessWaits: number;
   /** Consecutive release-proof reads still awaiting the timeline witness. */
   releaseProofWaits: number;

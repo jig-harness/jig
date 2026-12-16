@@ -322,6 +322,8 @@ describe("reviewer protocol", () => {
   function skippers(
     commits: { base?: string; bound?: string },
     extra: Record<string, string> = {},
+    read = "draftSkippingReviewers()",
+    checkout = "review:\n  draft_skipping_reviewers: []\n",
   ): string {
     const git = (cwd: string, ...args: string[]) =>
       Bun.spawnSync(["git", ...args], {
@@ -359,13 +361,14 @@ describe("reviewer protocol", () => {
       env.DRIVE_PR_POLICY_BOUND = commit(commits.bound);
     if (commits.base !== undefined)
       env.DRIVE_PR_POLICY_BASE = commit(commits.base);
-    commit("review:\n  draft_skipping_reviewers: []\n");
+    commit(checkout);
     const r = Bun.spawnSync(
       [
         process.execPath,
         "-e",
-        `import { draftSkippingReviewers } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
-try { console.log(JSON.stringify(draftSkippingReviewers())); } catch (e) { console.log(String(e)); }`,
+        `import { renameSync } from "node:fs";
+import { draftSkippingReviewers, draftSkippingReviewersFor, lastReadDraftSkippingReviewers } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
+try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e)); }`,
       ],
       { cwd: repo, env },
     );
@@ -403,6 +406,124 @@ try { console.log(JSON.stringify(draftSkippingReviewers())); } catch (e) { conso
       "must be a mapping",
     );
     expect(skippers({ base: "review: []\n" })).toContain("must be a mapping");
+  });
+
+  it("answers a drive's unreadable base with the list it last read, else its user or environment layers", () => {
+    const list = (...apps: string[]) =>
+      `review:\n  draft_skipping_reviewers: [${apps.join(", ")}]\n`;
+    const read = (
+      commits: { base?: string; bound?: string },
+      lastRead: string[] | null,
+      own = list("checkout"),
+      extra: Record<string, string> = {},
+    ) =>
+      skippers(
+        commits,
+        extra,
+        `draftSkippingReviewersFor(${JSON.stringify(lastRead)})`,
+        own,
+      );
+    // Readable: the base alone, whatever was read before or is checked out.
+    expect(read({ base: "review: {}\n" }, ["earlier"])).toBe(
+      '{"apps":[],"unreadable":null,"trusted":true}',
+    );
+    // Unreadable: a checkout that names nobody cannot empty a list read before.
+    expect(read({}, ["earlier"], list())).toMatch(
+      /^\{"apps":\["earlier"\],"unreadable":"the base branch's configuration cannot be read/,
+    );
+    expect(read({}, ["earlier"], list())).toContain('"trusted":true');
+    // The pull request's checkout never answers an unreadable base.
+    expect(read({}, null)).toContain('"apps":[]');
+    expect(read({}, null)).toContain('"trusted":false');
+    expect(read({}, null, list("own"))).not.toContain("own");
+    expect(read({}, null, list("own"))).toContain('"trusted":false');
+    // A user or environment layer the drive runs under stands in.
+    const env = { JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "[own]" };
+    expect(read({}, null, list(), env)).toContain('"apps":["own"]');
+    expect(read({}, null, list(), env)).toContain('"trusted":true');
+    // A branch that did read still counts when the other does not.
+    const half = read({ bound: list("bound") }, null, list(), env);
+    expect(half).toContain('"apps":["bound","own"]');
+    expect(half).toContain("the base branch's configuration cannot be read");
+    expect(half).toContain('"trusted":true');
+    const bare = read({ bound: list("bound") }, null, list());
+    expect(bare).toContain('"apps":["bound"]');
+    expect(bare).toContain('"trusted":false');
+    // A malformed list is never answered by another.
+    expect(read({ base: list("a", "a") }, ["earlier"])).toContain(
+      "must be a list of distinct",
+    );
+    expect(
+      read({}, null, list(), {
+        JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "[a, a]",
+      }),
+    ).toContain("must be a list of distinct");
+  });
+
+  it("answers an unreadable base with the drive's last whole read after a failed policy refresh", () => {
+    const list = (apps: string[]) =>
+      `review:\n  draft_skipping_reviewers: [${apps.join(", ")}]\n`;
+    const result = JSON.parse(
+      skippers(
+        { base: list(["coderabbitai"]) },
+        {},
+        `(() => {
+          const cwd = process.cwd();
+          const before = draftSkippingReviewersFor(
+            lastReadDraftSkippingReviewers("3388"),
+            "3388",
+          );
+          process.env.DRIVE_PR_POLICY_BASE = "";
+          delete process.env.DRIVE_PR_POLICY_BOUND;
+          const last = lastReadDraftSkippingReviewers("3388");
+          const after = draftSkippingReviewersFor(last, "3388");
+          const otherPr = lastReadDraftSkippingReviewers("3389");
+          const base = process.env.DRIVE_PR_POLICY_BASE;
+          process.env.DRIVE_PR_POLICY_BASE = "f".repeat(40);
+          const otherCommit = draftSkippingReviewersFor(
+            lastReadDraftSkippingReviewers("3388"),
+            "3388",
+          );
+          process.env.DRIVE_PR_POLICY_BASE = base;
+          process.env.JIG_CONSUMER_ROOT = cwd + "-other";
+          const otherRoot = lastReadDraftSkippingReviewers("3388");
+          return { before, after, last, otherPr, otherCommit, otherRoot };
+        })()`,
+        list([]),
+      ),
+    );
+    expect(result.before.apps).toEqual(["coderabbitai"]);
+    expect(result.before.unreadable).toBeNull();
+    expect(result.last).toEqual(["coderabbitai"]);
+    expect(result.after.apps).toEqual(["coderabbitai"]);
+    expect(result.after.trusted).toBe(true);
+    expect(result.after.unreadable).toContain("cannot be read");
+    expect(result.otherPr).toBeNull();
+    expect(result.otherCommit.apps).toEqual(["coderabbitai"]);
+    expect(result.otherCommit.trusted).toBe(true);
+    expect(result.otherRoot).toBeNull();
+  });
+
+  it("keeps the last whole reads bounded in one process", () => {
+    const list = (apps: string[]) =>
+      `review:\n  draft_skipping_reviewers: [${apps.join(", ")}]\n`;
+    const result = JSON.parse(
+      skippers(
+        { base: list(["coderabbitai"]) },
+        {},
+        `(() => {
+          for (let pr = 1; pr <= 17; pr += 1)
+            draftSkippingReviewersFor(null, String(pr));
+          return {
+            first: lastReadDraftSkippingReviewers("1"),
+            last: lastReadDraftSkippingReviewers("17"),
+          };
+        })()`,
+        list([]),
+      ),
+    );
+    expect(result.first).toBeNull();
+    expect(result.last).toEqual(["coderabbitai"]);
   });
 
   it("adds a stacked layer's list to the integration branch's, never removing from it", () => {

@@ -131,7 +131,9 @@ function fixtureEnvironment(
     JIG_GH_CACHE: "0",
     DRIVE_PR_MAILBOX_POLL_MS: "50",
     DRIVE_PR_STALL_ROUNDS: "0",
-    // The fake origin URL cannot be fetched for base-branch policy reads.
+    // The fake origin URL cannot be fetched for base-branch policy reads, so
+    // the drive reads this trusted environment layer for the reviewer list.
+    JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "[]",
     DRIVE_PR_CHURN_ROUNDS: "0",
     // The fake forge's PR has no head branch on a remote to attach.
     DRIVE_PR_ATTACH: "off",

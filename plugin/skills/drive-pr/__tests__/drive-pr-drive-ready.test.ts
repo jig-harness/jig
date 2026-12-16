@@ -960,9 +960,9 @@ if (args[0] === "pr" && args[1] === "view" && args.includes("state,isDraft") &&
     expect(r.exitCode).toBe(0);
     expect(r.stderr).not.toContain("RAN_THE_PASS");
     expect(readFileSync(join(dir, "ready-calls"), "utf8").trim()).toBe("999");
-    // The convergence report must SAY that the reviewers it just summoned have
-    // not answered, or "converged" reads as a completeness claim it is not.
+    // With no reviewer named for the Ready mark there is nothing to wait for,
+    // so the report is the plain one.
     expect(r.stderr).toContain("converged");
-    expect(r.stderr).toContain("re-run");
+    expect(r.stderr).not.toContain("re-run");
   });
 });
