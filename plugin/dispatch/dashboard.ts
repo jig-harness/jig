@@ -455,6 +455,7 @@ function wrapSourceWithGrants(
         )
       : { ok: true, value: scope };
   };
+  const innerWaitForChange = inner.waitForChange;
   return {
     async state(nowMs, viewer) {
       const scope = check(viewer);
@@ -466,6 +467,20 @@ function wrapSourceWithGrants(
         value: filterStateAnswerForViewer(res.value, scope.value),
       };
     },
+    ...(innerWaitForChange === undefined
+      ? {}
+      : {
+          async waitForChange(since, waitMs, viewer, signal) {
+            const scope = check(viewer);
+            if (!scope.ok) return scope;
+            if (scope.value.repositories !== "all")
+              return failed(
+                "viewer-refused",
+                "change waits from a supplied source cannot be scoped to a partial grant",
+              );
+            return innerWaitForChange(since, waitMs, viewer, signal);
+          },
+        }),
     async rows(params, nowMs, viewer) {
       const scope = check(viewer);
       if (!scope.ok) return scope;
@@ -693,6 +708,67 @@ export function serveDashboard(options: {
         })
       : null;
 
+  async function changesAnswer(
+    url: URL,
+    request: Request,
+    viewer: string | null,
+  ): Promise<Response> {
+    if (source.waitForChange === undefined)
+      return answered(
+        failed(
+          "changes-unavailable",
+          "change-driven refresh is available on hub-backed dashboards",
+        ),
+        request,
+        404,
+      );
+    if (options.viewerGrants !== undefined) {
+      if (viewer === null)
+        return answered(
+          failed(
+            "viewer-required",
+            "viewer identity is required for this dashboard",
+          ),
+          request,
+          401,
+        );
+      if (viewer === "")
+        return answered(
+          failed(
+            "viewer-ambiguous",
+            "conflicting viewer identity headers were supplied",
+          ),
+          request,
+          403,
+        );
+      if (findViewerScope(options.viewerGrants, viewer) === null)
+        return answered(
+          failed(
+            "viewer-refused",
+            `viewer ${viewer} is not granted access to this dashboard`,
+          ),
+          request,
+          403,
+        );
+    }
+    const since = url.searchParams.get("since") ?? "";
+    if (since === "")
+      return answered(
+        failed("invalid-params", "changes requires a since cursor"),
+        request,
+        400,
+      );
+    const rawWait = Number(url.searchParams.get("waitMs") ?? "25000");
+    const waitMs =
+      Number.isFinite(rawWait) && rawWait >= 0
+        ? Math.min(Math.floor(rawWait), 25_000)
+        : 25_000;
+    return readAnswer(
+      await source.waitForChange(since, waitMs, viewer, request.signal),
+      request,
+    );
+  }
+
   async function route(
     request: Request,
     url: URL,
@@ -713,6 +789,7 @@ export function serveDashboard(options: {
     if (url.pathname === "/") return pageResponse(page, request);
     const read = reads[url.pathname];
     if (read !== undefined) return readAnswer(await read(url, viewer), request);
+    if (url.pathname === "/changes") return changesAnswer(url, request, viewer);
     if (url.pathname === "/receipt")
       return receiptAnswer(url, request, source, viewer);
     const appFile = appFiles.get(url.pathname);
@@ -807,13 +884,16 @@ export function serveDashboard(options: {
     hostname: options.listen.host,
     port: options.port ?? options.listen.port ?? DEFAULT_PORT,
     fetch: (request) => answer(request, false),
+    idleTimeout: 45,
   });
   // Bound after the address, so a second reader on this configuration fails
   // on the address before it can touch a live reader's socket.
   const socket =
     options.socket === undefined
       ? null
-      : bindSocket(options.socket, (request) => answer(request, true));
+      : bindSocket(options.socket, (request) => answer(request, true), {
+          idleTimeout: 45,
+        });
   if (socket !== null && !socket.ok) {
     server.stop(true);
     throw new ExitError(USAGE_EXIT, socket.failure.reason, {

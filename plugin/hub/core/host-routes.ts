@@ -60,7 +60,7 @@ import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 
 type HostPorts = Pick<HubPorts, "storage" | "observability"> &
-  Partial<Pick<HubPorts, "clock" | "disableRecords">>;
+  Partial<Pick<HubPorts, "clock" | "disableRecords" | "changes">>;
 type Answer = Promise<Outcome<HubResponse>>;
 const AUTH_FAILURE = "a live host credential is required";
 const REPORT_RETRY_MS = 250;
@@ -369,6 +369,7 @@ async function report({
         `hub feed projection refresh skipped after report (${rebuilt.failure.code}: ${rebuilt.failure.reason})`,
       );
   }
+  if (page.records.length > 0) ports.changes?.moved([hostPartition(auth.host)]);
   // A host stages a refused generation's line again; an older one ignores the list.
   return ok(
     hostJson(

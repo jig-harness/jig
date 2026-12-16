@@ -317,13 +317,14 @@ export function usePicking(
     };
   }, [card, picks]);
 
-  // A confirmation does not survive its card's token changing, even if the same token comes back.
-  const credentialSeen = useRef(credential);
+  // A confirmation does not survive its card's token, questionId, optionVersion, or receiver changing,
+  // even if a flapping snapshot later returns the earlier signature.
+  const signatureSeen = useRef(signature);
   useEffect(() => {
-    if (credentialSeen.current === credential) return;
-    credentialSeen.current = credential;
+    if (signatureSeen.current === signature) return;
+    signatureSeen.current = signature;
     latest.current.disarm();
-  }, [credential]);
+  }, [signature]);
 
   // A field `r` or its button opened takes focus once it is drawn.
   useEffect(() => {

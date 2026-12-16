@@ -90,17 +90,39 @@ function WorkAreas({ evidence }: { evidence: WorkEvidence | undefined }) {
   );
 }
 
+function inboxTargetFor(
+  line: LineSnapshot | null,
+  item: RelayWorkItem,
+): string | undefined {
+  if (line === null || !item.decision) return undefined;
+  const match = line.needs.find(
+    (need) =>
+      need.repo.toLowerCase() === item.repo.toLowerCase() &&
+      need.target === item.target &&
+      (item.host === null ||
+        need.host === undefined ||
+        need.host === item.host),
+  );
+  return (
+    match?.decisions[0]?.inbox?.questionId ??
+    match?.decisions[0]?.key ??
+    item.target
+  );
+}
+
 function WorkDetail({
   item,
   clock,
   stale,
   merge,
+  inboxSelected,
   opened,
 }: {
   item: RelayWorkItem;
   clock: Clock;
   stale: boolean;
   merge: { key: string; place: number } | null;
+  inboxSelected: string | undefined;
   opened: boolean;
 }) {
   const evidence = item.workEvidence;
@@ -143,7 +165,12 @@ function WorkDetail({
           </RelayDetailLink>
         )}
         {item.decision && (
-          <RelayDetailLink view="inbox">
+          <RelayDetailLink
+            view="inbox"
+            {...(inboxSelected === undefined
+              ? {}
+              : { selected: inboxSelected })}
+          >
             View decisions <ArrowRight size={16} aria-hidden="true" />
           </RelayDetailLink>
         )}
@@ -443,6 +470,7 @@ export function RelayWorkPanel({
             clock={clock}
             stale={stale || staleSource(line, item.repo, item.host)}
             merge={mergePosition(item, mergeOrder)}
+            inboxSelected={inboxTargetFor(line, item)}
             opened={opened}
           />
         )}

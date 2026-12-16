@@ -40,13 +40,18 @@ import {
 import { postAll } from "./send.tsx";
 import { transportFault } from "./send-target.ts";
 import { watchAnswer } from "./send-watch.ts";
-import { keepSent } from "./sent.ts";
+import { keepSent, postedInboxBindings } from "./sent.ts";
 import type { Picking } from "./use-picking.ts";
 
 /** What one send did for one target. */
 export type TargetOutcome =
   | { kind: "sent"; urls: string[] }
-  | { kind: "refused"; reason: string; uncertain: boolean }
+  | {
+      kind: "refused";
+      reason: string;
+      uncertain: boolean;
+      failedKey?: string | null;
+    }
   | { kind: "not attempted"; reason: string };
 
 /**
@@ -144,6 +149,34 @@ export function uncheckedTargets(
   });
 }
 
+function recordTargetSent(
+  s: TargetSend,
+  urls: readonly string[],
+  login: string,
+): void {
+  const { questionIds, optionVersions, decisions } = postedInboxBindings(
+    s.member.rows,
+    s.answers,
+    urls,
+  );
+  watchAnswer(
+    s.member.repo,
+    s.member.target,
+    [...urls],
+    undefined,
+    questionIds,
+  );
+  keepSent(s.member.repo, s.member.target, {
+    text: postedText(s, urls.length),
+    urls: [...urls],
+    at: Date.now(),
+    login,
+    ...(questionIds.length > 0 ? { questionIds } : {}),
+    ...(optionVersions.length > 0 ? { optionVersions } : {}),
+    ...(decisions.length > 0 ? { decisions } : {}),
+  });
+}
+
 /**
  * Posts one target's comments as the person and keeps what happened in the
  * target's own record, as its own card's Send does: the uncertainty of a
@@ -174,16 +207,19 @@ export async function sendToTarget(
   const urls: string[] = [];
   let refused: string | null;
   let uncertainKey: string | null;
+  let failedKey: string | null = null;
   try {
     const posted = await postAll(token.token, s.to, s.comments, urls, held);
     refused = posted.refused;
     uncertainKey = posted.uncertainKey;
+    failedKey = posted.uncertainKey ?? posted.refusedKey ?? null;
   } catch {
     // The page lost GitHub mid-send: the comment it was posting may have posted.
     refused =
       "The page lost the connection to GitHub mid-send. Open the linked target and check before sending again.";
     uncertainKey =
       s.comments[urls.length]?.key ?? s.comments.at(-1)?.key ?? null;
+    failedKey = uncertainKey;
   }
   settleSend(
     record,
@@ -194,16 +230,14 @@ export async function sendToTarget(
     uncertainKey,
     refused,
   );
-  if (urls.length > 0) {
-    watchAnswer(s.member.repo, s.member.target, urls);
-    keepSent(s.member.repo, s.member.target, {
-      text: postedText(s, urls.length),
-      urls: [...urls],
-      at: Date.now(),
-    });
-  }
+  if (urls.length > 0) recordTargetSent(s, urls, token.login);
   if (refused === null) return { kind: "sent", urls: [...urls] };
-  return { kind: "refused", reason: refused, uncertain: uncertainKey !== null };
+  return {
+    kind: "refused",
+    reason: refused,
+    uncertain: uncertainKey !== null,
+    ...(failedKey === null ? {} : { failedKey }),
+  };
 }
 
 /** What the person is told once a send has gone through every target. */

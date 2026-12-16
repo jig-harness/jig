@@ -32,6 +32,7 @@ import type {
   LineEvidenceGap,
   LineMergeEvidence,
   LineWork,
+  LineWorldState,
   QuestionRecord,
 } from "./line-evidence-contract.ts";
 import type {
@@ -267,6 +268,8 @@ export interface LineNeed {
   covers?: string[];
   /** For a drive a launch nobody can show running holds: when the hold began, later of the launch and the stop. */
   heldSince?: string | null;
+  /** Live hub world state overlaid onto this need when newer than the host report. */
+  world?: LineWorldState;
   /** The enrolled host that reported this fact (present on hub-sourced views). */
   host?: string;
   /** The reporting host's display name. */
@@ -465,6 +468,8 @@ export interface LineSession {
   waiting: string | null;
   /** Governed per-round observations, missing-evidence gaps, change areas, and activity intervals; absent in older version-1 snapshots. */
   workEvidence?: WorkEvidence;
+  /** Live hub world state overlaid onto this session's PR when newer than the host report. */
+  world?: LineWorldState;
   host?: string;
   hostName?: string;
 }
@@ -551,6 +556,8 @@ export interface LineQueued {
   overlap?: OverlapReason;
   /** For a pickup whose footprint is unknown or derived from labels alone: the note beside its rank (`footprint unknown: …`), whether or not it waits. */
   footprint?: string;
+  /** Live hub world state overlaid onto this queued target when newer than the host report. */
+  world?: LineWorldState;
   host?: string;
   hostName?: string;
 }
@@ -629,6 +636,8 @@ export interface LineRepo {
    * with one), and `reason` says what was missing (`no Linear key configured`).
    */
   trackerKept?: { readAt: string | null; runId?: string; reason: string };
+  /** When the hub last observed a live world fact newer than this repository's host report. */
+  worldObservedAt?: string;
   host?: string;
   hostName?: string;
 }
@@ -684,6 +693,8 @@ export interface LineReady {
   mergeEvidence?: MergeRankingEvidence;
   /** Governed per-round observations, gaps, change areas, and activity intervals; absent in older version-1 snapshots. */
   workEvidence?: WorkEvidence;
+  /** Live hub world state overlaid onto this Ready card when newer than the host report. */
+  world?: LineWorldState;
   host?: string;
   hostName?: string;
 }
@@ -804,6 +815,8 @@ export interface LineSnapshot {
   hubHealth?: HubHealth;
   /** Viewer-scoped aggregate counts derived strictly from records visible to the viewer; absent in older snapshots. */
   summary?: LineSummaryCounts;
+  /** When the hub last observed a live world fact overlaid onto this snapshot. */
+  worldObservedAt?: string;
   /** Server-aggregated Health summary (stale-excluded capacity, deduplicated merges, pooled cycle-time median); absent in older snapshots. */
   health?: DashboardHealthSummary;
 }
@@ -879,6 +892,8 @@ export interface StateAnswer {
   local?: LocalView | null;
   /** Why the local loop's view did not read, when it did not: `local` is then `null` though a view was written. */
   localUnread?: string;
+  /** Opaque hub feed cursor for change-driven refresh (`GET /changes`); absent on local SQLite sources. */
+  cursor?: string;
 }
 
 /** The windows the page names. `range` is `from` and `to`. */

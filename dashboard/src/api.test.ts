@@ -3,10 +3,12 @@ import { emptyCapacity } from "../fixture-capacity.ts";
 import { fixture } from "../fixtures.ts";
 import {
   answerOf,
+  isChangesAnswer,
   isRowsAnswer,
   isStateAnswer,
   ReadRejected,
   readCapacity,
+  readChanges,
   readState,
   resultOf,
 } from "./api.ts";
@@ -176,6 +178,26 @@ describe("a read", () => {
     }) as unknown as typeof fetch;
     await withFetch(fake, () => readState("a b&c"));
     expect(asked).toBe("/state?token=a%20b%26c");
+  });
+
+  it("reads /changes with cursor and waitMs encoded and validates its answer", async () => {
+    let asked = "";
+    const answer = { changed: true, reset: false, cursor: "cur-2" };
+    const fake = (async (url: string) => {
+      asked = url;
+      return Response.json({ ok: true, value: answer });
+    }) as unknown as typeof fetch;
+    expect(
+      await withFetch(fake, () => readChanges("t k", "cur+1", 5000)),
+    ).toEqual({
+      kind: "answer",
+      value: answer,
+    });
+    expect(asked).toBe("/changes?token=t%20k&since=cur%2B1&waitMs=5000");
+    expect(isChangesAnswer(answer)).toBe(true);
+    expect(isChangesAnswer({ changed: "yes", reset: false, cursor: "" })).toBe(
+      false,
+    );
   });
 
   it("reads a capacity report with or without a well-formed dispatch cost", async () => {

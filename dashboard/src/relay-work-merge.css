@@ -74,7 +74,7 @@
 .relayMergeTools button,
 .relayRoundStep button {
   padding: 0 11px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 7px;
   color: var(--ink);
   background: var(--card);
@@ -167,7 +167,7 @@
 .relayWorkFilters input,
 .relayWorkFilters select {
   padding: 0 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
   background: var(--sunk);
 }

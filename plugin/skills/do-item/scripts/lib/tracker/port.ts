@@ -606,6 +606,12 @@ export interface ChangeAnswer {
   boundaryRows?: Readonly<Record<string, string[]>>;
 }
 
+/**
+ * A parent filed after the check that names it: its type and the key of its
+ * own parent, if it has one, or `true` where the caller knows neither.
+ */
+export type PendingParent = true | { type: string; parent?: string };
+
 /** A label an issue can carry, with the group it belongs to; `null` = none. */
 export interface TrackerLabel {
   name: string;
@@ -910,12 +916,13 @@ export interface Tracker
   /**
    * What `createIssue` would file `issue` as: its labels and the native issue
    * type it is written with, resolved the way the write resolves them and
-   * without writing. Optional: a tracker that files the type the caller
-   * names, as given, omits it.
+   * without writing. It throws when the parent could take no such child or
+   * its placement cannot be told. Optional: a tracker that files the type the
+   * caller names, as given, omits it.
    */
   filedAs?(
     issue: NewIssue,
-    options?: { parentPending?: boolean },
+    options?: { parentPending?: PendingParent },
   ): Promise<{ labels: string[]; nativeType: string | null }>;
   /**
    * Candidate facets absent from the type's create screen and, for an existing
