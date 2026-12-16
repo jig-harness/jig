@@ -476,21 +476,24 @@ are in [design/hub-slot-pools.md](../../design/hub-slot-pools.md):
   While the hub answers, enrolled hosts acquire single-RPC
   [slot leases](../../GLOSSARY.md#slot-lease) from the pool up to their
   approved `max_share`, `capacity`, and dispatch ceiling
-  (`capacity - reserve_for_workers`) and renew active occupancy via a
-  sequence-independent per-host heartbeat. When the hub is unreachable or in
+  (`capacity - reserve_for_workers`) and renew active occupancy with a
+  revision-fenced per-host heartbeat. When the hub is unreachable or in
   startup quarantine, hosts fall back independently to their local
   `max_per_account` limits (and local `dispatch.local.yaml` overrides) and
-  reconcile via `slot-sync` on reconnect. Transient overlap during rare
-  partitions or crash windows is accepted and contained by provider backoff and
-  local [walls](../../GLOSSARY.md), preserving ADR-0016's independent offline
-  dispatch across 2–50 hosts with no reduced-to-zero offline limits and no
-  stop-the-world fleet drains on policy changes.
+  reconcile via `slot-sync` on reconnect. A partition or lost host can leave
+  sessions running beyond lease expiry, so fallback can overbook for the
+  remainder of those sessions and by the participating hosts' fallback caps.
+  Provider backoff and local [walls](../../GLOSSARY.md) limit the operational
+  consequence but do not fence those sessions, preserving ADR-0016's
+  independent offline dispatch across 2–50 hosts without a stop-the-world
+  fleet drain on policy changes.
 - **Automatic lease expiry, matching hub claims.** Slot leases reuse the claim
   lifetime (`LEASE_MS = 5 minutes`), drain margin (`DRAIN_MS = 60 seconds`) and
   startup quarantine (`QUARANTINE_MS = 6 minutes`). A silent or crashed host's
   leases expire automatically after six minutes without manual retirement
-  drills; renewals remain accepted during startup quarantine so live sessions
-  do not lapse on hub restore.
+  drills. A restored database requires each host to sync its inventory before a
+  renewal can extend liveness, so a stale restore cannot retain incomplete
+  occupancy.
 - **Host authority and credentials stay intact.** The hub learns no vendor
   identity or credential, never cancels or steers a session, and never
   overrides local refusals (`max_per_account: 0`, walls, spend caps, stage

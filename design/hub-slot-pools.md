@@ -27,32 +27,31 @@ or 14 per host), a busy host can use up to 12 dispatch places while a peer is
 compute-bound or idle. During a hub outage or startup quarantine, each host falls
 back to its own local `max_per_account` limit. A silent host's leases expire
 automatically after the lease lifetime plus drain margin (six minutes), freeing
-its slots without manual intervention. Brief transient overbooking during rare
-partitions or crash windows is accepted and contained by provider backoff and
-Jig's existing local [walls](../GLOSSARY.md).
+its slots without manual intervention. A network partition or lost host can
+leave sessions running after expiry, so fallback can overbook the account for
+the rest of those sessions and by the sum of participating hosts' fallback
+caps. That is a soft guarantee, not a bound; provider backoff and Jig's
+existing local [walls](../GLOSSARY.md) limit the operational consequence but do
+not fence those sessions.
 
 ## Settled decisions
 
 | Choice | Approved decision | Alternative and trade-off |
 | --- | --- | --- |
-| Online vs. offline concurrency guarantee | Soft expiring-lease ceiling online, normal local `max_per_account` fallback offline. Preserves independent dispatch at 2–50 hosts and lets a healthy host borrow the full pool when peers are compute-bound or idle. | Strict zero-overbooking requires withholding protected offline headroom on every host (`6/4`, collapsing to `0` offline dispatch at 3+ hosts), blocks online burst capacity, and still leaves paid slots idle. |
+| Online vs. offline concurrency guarantee | Soft expiring-lease ceiling online, normal local `max_per_account` fallback offline. Preserves independent dispatch at 2–50 hosts and lets a healthy host borrow the full pool when peers are compute-bound or idle. | Strict zero-overbooking needs protected offline headroom sized for the configured hosts and their fallback caps. Some configurations retain offline dispatch; generous shares or many hosts can consume that headroom, block online burst capacity, and leave paid slots idle. |
 | Reclaiming a silent host's slots | Automatic expiry after `LEASE_MS + DRAIN_MS` (5 minutes + 60 seconds), matching hub claims. No indefinite stranded capacity or manual retirement drills. | Retaining charges for unconfirmed sessions indefinitely strands up to 71% of a 2-host pool until an administrator verifies machine decommissioning or revokes per-host provider keys. |
 | Policy and membership changes | Apply new pool limits online via a new policy generation; hosts above a lowered share or capacity drain naturally on exit. | Stop-the-world fleet drains halt all new launches for 45–60 minutes on every share or membership tweak and stall if any host is temporarily offline. |
 | Release 1 local trust boundary | Use the host's trusted single-operator boundary with one cross-process lock between `jig dispatch` and `jig worker`. Works for both API-key provider accounts and subscription accounts today. | Requiring an operating-system separate-identity launcher, per-session sandboxes, and credential-injecting forwarders blocks Release 1 across platforms and excludes subscription clients. Kept as optional future hardening for hostile-session confinement. |
 
-## Validation summary
+## Validation approach
 
-- **Economics and outage replay (`C = 14`, `R = 2`, 7-day horizon, 5 seeds):** Representative traces compared a soft expiring-lease pool (`max_share` 12/12, offline fallback 7/7) against strict zero-overbooking (`10/8`, offline fallback `6/4`) and fixed splits (`7/7` with equal worker headroom `R = 1 + 1`, and `8/6` with duplicated headroom `R = 2 + 2`, plus `10/4` for the chronic-skew baseline below). The table reports completed dispatch sessions, 95th-percentile wait (`p95`), slot utilization (`util`), and offline fallback caps (`off`).
-
-| Workload (7-day average) | Soft pool (12/12, off 7/7) | Strict pool (10/8, off 6/4) | Static 7/7 (`R = 1 + 1`) | Static 8/6 (`R = 2 + 2`) |
-| --- | --- | --- | --- | --- |
-| Load-capped host asymmetry (Host A capped at 3 in 4h blocks) | 4023 done · 25m p95 · 77.6% util | 4014 done · 96m p95 · 77.4% util | 3718 done · 1124m p95 · 72.2% util | 2976 done · 3718m p95 · 58.9% util |
-| Alternating load-capped hosts (A then B capped at 3) | 4022 done · 42m p95 · 77.6% util | 4004 done · 190m p95 · 77.3% util | 3445 done · 1411m p95 · 67.4% util | 3096 done · 2975m p95 · 61.2% util |
-| Shifting 80/20 demand + worker bursts (0.4% hub outage) | 4041 done · 31m p95 · 83.0% util | 4013 done · 112m p95 · 82.6% util | 3999 done · 202m p95 · 82.3% util | 3560 done · 1999m p95 · 74.4% util |
-| Shifting 80/20 demand + 5% hub outages (30m each) | 4023 done · 26m p95 · 2.4m overbook | 4009 done · 89m p95 · 0m overbook | 3994 done · 169m p95 · 0m overbook | 3584 done · 1901m p95 · 0m overbook |
-
-- **Break-even and operating cost:** Static splits only match pooling when average utilization stays below ~45% or demand stays chronically skewed in one direction (where static `10/4` matches pooled peak) with neither host locally load-capped. Whenever one host is locally load-capped or demand shifts (`>= 60/40`) at `>= 55%` utilization, the soft expiring-lease pool cuts 95th-percentile wait by 4x–30x and recovers up to +577 to +1,047 completions per week over static splits. On a 2-host, 14-slot pool, steady-state hub traffic is ~4,600 RPCs/day and ~4,800 SQLite row writes/day using per-host heartbeats (a 73% write reduction compared with per-lease minute row updates). Even at 5% hub downtime, transient overbooking averages 2.4 minutes per week (0.024% of the week).
-- **Candidate profile and host-loss verification:** Both flat-rate API-key provider accounts and subscription accounts work under Release 1's trusted single-operator host boundary. On permanent host loss, leases expire automatically after six minutes without blocking surviving peers. Operators running an API-key provider who want immediate fencing before lease expiry can assign one API key per host under the shared account ceiling and revoke the lost host's key at the provider console.
+The architecture is selected for its invariants, not an untracked economics
+replay. Before implementation proceeds, a checked-in simulator and deterministic
+trace inputs must compare pooled, strict, and static admission under load caps,
+shifting demand, worker reservations, outages, and host loss. The acceptance
+gates below define the required scenarios and the implementation PR records the
+seed, parameters, and results. Until then, this design makes no quantitative
+throughput, wait-time, utilization, or overbooking-duration claim.
 
 ## How it works
 
@@ -203,14 +202,15 @@ clock. Ship generated `drizzle-kit` migrations and register each table in
 | Table | Primary key after `partition` | Fields and constraints |
 | --- | --- | --- |
 | `slot_pools` | none | Policy generation, policy digest, `capacity`, `reserve_for_workers`, `updated_at` |
-| `slot_members` | `host` | Enrollment revision, incarnation, `max_share`, `enabled`, `heartbeat_at`, `lease_until`, `last_sync_at` |
+| `slot_members` | `host` | Enrollment revision, mutation `revision`, incarnation, `max_share`, `enabled`, `heartbeat_at`, `lease_until`, `last_sync_at` |
 | `slot_leases` | `host`, `lease_id` | `generation`, `repository`, `kind` (`dispatch` or `worker`), `stage` (canonical stage or null), `granted_at`, `ended_at` (or null), `expiry_observed_at` (or null) |
 
 - **Per-host liveness without lease resurrection.** Store the host's renewable
   deadline (`lease_until`) on `slot_members` rather than updating every
   individual `slot_leases` row every minute. A row in `slot_leases` is active
-  only when `slot_members.enabled = 1`, `slot_leases.ended_at IS NULL`, and
-  `slot_members.lease_until + DRAIN_MS > now`. This cuts steady-state renewal
+  only when `slot_leases.ended_at IS NULL` and `slot_members.lease_until +
+  DRAIN_MS > now`. Disabling stops new admission but does not erase occupancy.
+  This cuts steady-state renewal
   writes from `O(active_slots)` to `O(active_hosts)` per minute (one row update
   per active host per pool) and keeps SQLite write-ahead-log and Durable Object
   write costs flat as slot counts grow. To prevent resurrecting pre-lapse rows:
@@ -227,9 +227,10 @@ clock. Ship generated `drizzle-kit` migrations and register each table in
   redundant leftmost-prefix index. Stamp `expiry_observed_at` conditionally
   once on first lapse observation (during `slot-acquire`, `slot-sync`, or trim)
   to emit `slot.lapsed` and increment `slot_lapses_total` at most once per
-  lapsed lease. Delete ended rows after 24 hours in resumable chunks of at most
-  500 rows per scheduled job step, scheduled frequently enough to outpace peak
-  churn.
+  lapsed lease. The same observation sets `ended_at` for a permanently lapsed
+  row, so the retention job can delete it after 24 hours. Delete ended rows in
+  resumable chunks of at most 500 rows per scheduled job step, scheduled
+  frequently enough to outpace peak churn.
 - **Atomic guards and revocation.** Read authentication, repository scope, and
   common [quarantine](../plugin/hub/core/claims.ts) before granting. No
   cross-partition join or read-then-write across an `await`: enforce `T[h] <=
@@ -239,9 +240,11 @@ clock. Ship generated `drizzle-kit` migrations and register each table in
   `slot-acquire`, `renew`, `slot-end`, and `slot-sync`); any already-held
   leases for a revoked host expire after `LEASE_MS + DRAIN_MS`. Repository
   scope narrowing takes effect immediately on `slot-acquire` and `slot-sync`
-  for removed repositories. An administrator pool-member disable atomically
-  sets `slot_members.enabled = 0` and zeroes `lease_until` so capacity releases
-  immediately.
+  for removed repositories. An administrator pool-member disable rejects new
+  grants and renewals but preserves the member's current charged leases until
+  they end or lapse; it does not reclaim capacity from sessions the hub cannot
+  stop. Re-enabling requires a new incarnation and `slot-sync` before admission
+  resumes, so an old inventory cannot become live again.
 
 ### Host protocol
 
@@ -256,10 +259,10 @@ calls.
 | Call | Added request and reply |
 | --- | --- |
 | `hello` | `slotPools: [poolName, ...]` (bounded to at most 4 pools). Return approved pool entries with `generation`, `capacity`, `reserveForWorkers`, `maxShare`, and `quarantineUntil` (no peer identities). Existing `slots` stays the host's free target-claims declaration. |
-| `slot-acquire` | `{ pool, incarnation, leaseId, repository, kind, stage }`. Validates repository scope, `incarnation` match (returning `sync-required` on mismatch), `kind: dispatch` + canonical stage or `kind: worker` + null stage, closes any pre-lapse `ended_at IS NULL` rows atomically if lapsed, and idempotently grants one place (`leaseId` is a random 128-bit lowercase hex ID; a duplicate `leaseId` returns the existing grant without double-counting). Returns `{ granted: true, leaseId, leaseUntil, serverAt }` or a closed denial code. |
-| `renew` | Add optional `slotPools: [{ pool, incarnation, activeLeaseIds? }]` beside existing claim and owner renewals. Runs as a sequence-independent, monotonic per-host heartbeat updating `slot_members.lease_until` only while `enabled = 1`, `incarnation` matches, and `lease_until + DRAIN_MS > now` (permitted during startup quarantine when those guards hold so live sessions do not lapse on hub restore; returns `sync-required` without advancing `lease_until` if lapsed, incarnations differ, or the hub restored from a stale backup). Returns per-pool `{ status: "renewed" | "sync-required" | "outside-scope" | "busy" | "unavailable", leaseUntil? }`. |
+| `slot-acquire` | `{ pool, incarnation, revision, leaseId, repository, kind, stage }`. First rejects a disabled member with `outside-scope`, then validates repository scope, `incarnation` and the member's current revision (returning `sync-required` when either is stale), `kind: dispatch` + canonical stage or `kind: worker` + null stage, and then atomically closes and requires sync for any pre-lapse rows before a new grant. A duplicate `leaseId` returns a grant only when its live row and immutable request fields match; ended or conflicting IDs are rejected. Each successful mutation advances the revision. Returns `{ granted: true, leaseId, leaseUntil, revision, serverAt }` or a closed denial code. |
+| `renew` | Add optional `slotPools: [{ pool, incarnation, revision, activeLeaseIds? }]` beside existing claim and owner renewals. A disabled member receives `outside-scope`; otherwise this is a sequence-checked per-host heartbeat updating `slot_members.lease_until` only while the incarnation and revision match and `lease_until + DRAIN_MS > now`. A restored database requires `slot-sync` before renewal can extend liveness. Returns per-pool `{ status: "renewed" | "sync-required" | "outside-scope" | "busy" | "unavailable", leaseUntil?, revision? }`. |
 | `slot-end` | `{ pool, leaseIds: [...] }` (up to 500 IDs). Marks only this host's matching leases ended (`ended_at = now`). Idempotent: repeating an ID returns `absent` and frees nothing extra. |
-| `slot-sync` | `{ pool, incarnation, leases: [{ leaseId, repository, kind, stage }] }` (capped at `min(500, max_share + 64)` entries). Replaces this host's active lease set atomically after validating every `repository` against the host's approved directory scope, closing omitted pre-lapse rows and setting `lease_until = now + LEASE_MS`. Used on reconnect after offline fallback or whenever `renew` or `slot-acquire` answers `sync-required`. |
+| `slot-sync` | `{ pool, incarnation, revision, leases: [{ leaseId, repository, kind, stage }] }` (capped at 500 and the host-wide configured maximum, not the current share). Replaces this host's active lease set atomically after validating every `repository` against the host's approved directory scope. It records valid existing work even above a reduced share, blocks new grants until it drains below that share, installs the supplied incarnation, advances `last_sync_at` and the revision, and sets `lease_until = now + LEASE_MS`. Used on reconnect after offline fallback or whenever `renew` or `slot-acquire` answers `sync-required`. |
 
 Use [the host client](../plugin/hub/host/client.ts) exclusively under
 [ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md):
@@ -291,17 +294,18 @@ grant and health read; no background timer decides capacity.
 
 | State | What the hub counts and what the host does |
 | --- | --- |
-| Active | Charged immediately on `slot-acquire`. Valid while `slot_members.lease_until > now`. Host launches immediately after grant and refreshes the pool heartbeat on each tick or probe (~once a minute). |
+| Active | Charged immediately on `slot-acquire`. A signed grant is one-use and the host launches only while its `leaseUntil` is fresh against the original monotonic request start; after suspend or an expired grant it re-requests admission. The host refreshes the pool heartbeat on each tick or probe (~once a minute). |
 | Draining | Between `lease_until` and `lease_until + DRAIN_MS` (60 seconds). Still counted toward `C` and `C - R`; a heartbeat before `lease_until + DRAIN_MS` restores Active cleanly. |
 | Lapsed | Past `lease_until + DRAIN_MS` with no heartbeat. Automatically excluded from active counts so a crashed or silent host frees its slots within six minutes. On reconnect, the host calls `slot-sync` to re-register any still-running sessions. |
 | Ended | Host sends `slot-end` after definite non-start, failed open, or session exit. Freed immediately. |
 
 **Startup and restore quarantine.** Reuse
 [startup quarantine](../plugin/hub/README.md#claims-and-leases) (6 minutes on a
-new or restored database). During quarantine, the hub accepts `slot-sync`,
-`renew` heartbeats, and `slot-end` so live hosts re-establish occupancy without
-lapsing, while refusing new `slot-acquire` grants with `503 quarantine` (hosts
-use their normal local `max_per_account` fallback during the 6-minute window).
+new or restored database). During quarantine, the hub accepts `slot-sync` and
+`slot-end` so live hosts re-establish occupancy, but requires a completed sync
+before a renewal can extend liveness. It refuses new `slot-acquire` grants with
+`503 quarantine` (hosts use their normal local `max_per_account` fallback
+during the 6-minute window).
 
 ### Unified local admission for dispatch and workers
 
@@ -436,8 +440,9 @@ activation opt-in via `slot_pools` and `shared_pool`:
 4. **Operator views, load and rollback verification (`#3413`):** Extend
    `jig dispatch line`, `jig worker check`, tick receipts, and dashboard Health
    with feed-scope redaction; run the acceptance suite and document enabling
-   and removing `shared_pool` (rolling back is simply removing `shared_pool`
-   and letting existing leases drain naturally).
+   and removing `shared_pool`. Binding or removal first closes local new starts,
+   synchronizes the live inventory, and waits for its leases to end or lapse;
+   only then may the account change between pooled and ordinary local admission.
 
 ### Acceptance gates
 
@@ -484,5 +489,4 @@ credential ownership, and automatic lease expiry rules.
 ## Review
 
 On 2026-12-16 independent fresh-context reviewers examined the design,
-economics replay, ADR-0016 v1.11 amendment, and build order on issue `#3409`,
-and maintainers approved the soft expiring-lease model at commit `6fd49fed7`.
+ADR-0016 v1.11 amendment, and build order at commit `b4eaf304cbb96ed54a0f1b86da1e4e0ddda30e97`.
