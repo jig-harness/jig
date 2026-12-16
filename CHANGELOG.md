@@ -271,6 +271,7 @@ changes are marked **Breaking** and say what a consumer changes.
 - The glossary explains slot pools and slot leases in the proposed design
   for sharing one account's concurrency limit across hosts. These settings
   are still under design.
+- An experimental, advisory, read-only local study in [tools/pre-pr-simplification/](tools/pre-pr-simplification/README.md) ([design](design/pre-pr-simplification-study.md)) comparing ordinary semantic review against a pre-pull-request simplification challenge built on Jig's review-lens contract and an isolated fresh-reader comprehension check, linked from [M7](modules/M7-pr-lifecycle-review/README.md#help-the-next-person-take-responsibility-for-the-change). No review gate, maturity rule, audit criterion or merge policy changes.
 
 ### Changed
 
@@ -491,6 +492,12 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.437.2] - 2026-12-16
+
+### Fixed
+
+- The dispatcher's `change_probe` configuration documentation now describes Jira's change probe running on its own timer, as it does.
 
 ## [0.437.1] - 2026-12-16
 
@@ -15763,7 +15770,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.437.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.437.2...HEAD
+[0.437.2]: https://github.com/jig-harness/jig/compare/v0.437.1...v0.437.2
 [0.437.1]: https://github.com/jig-harness/jig/compare/v0.437.0...v0.437.1
 [0.437.0]: https://github.com/jig-harness/jig/compare/v0.436.0...v0.437.0
 [0.436.0]: https://github.com/jig-harness/jig/compare/v0.435.0...v0.436.0
