@@ -23,7 +23,7 @@ import type { MachineAccount } from "./machine-config.ts";
  * replaces: that record still holds, on the same account. A takeover
  * admitted on another account holds a slot of its own there.
  */
-export function sharesSlot(
+function sharesSlot(
   accounts: MachineAccount[],
   holding: ReadonlyMap<string, LaunchRecord>,
   record: LaunchRecord,

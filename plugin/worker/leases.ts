@@ -1,9 +1,11 @@
 /**
  * Cross-process slot coordination for `jig worker`:
  * - Tracks live worker slots via liveness-backed lease files under
- *   `<stateDir>/leases/<lease-id>.json`, protected by `file-lock.ts` and
- *   validated with `liveness.ts` (`isAliveSync`) so crashed workers never leak
- *   slots while foreign or unverifiable leases stay counted (fail closed).
+ *   `<stateDir>/leases/<lease-id>.json`, protected here by `file-lock.ts` and
+ *   inspected read-only by `shared/worker-leases.ts` (also what the dispatcher
+ *   counts), so crashed workers never leak slots while foreign or unverifiable
+ *   leases stay counted (fail closed).
+ * - Counts the live host drivers no launch record accounts for, as dispatch does.
  * - Reads active dispatcher launches from `state.sqlite` in read-only mode
  *   (`readOnlyStateDb`) so `jig worker` coordinates against live `jig dispatch`
  *   launches without ever creating or migrating `state.sqlite`.
@@ -13,7 +15,6 @@ import { randomUUID } from "node:crypto";
 import {
   mkdirSync,
   readdirSync,
-  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -21,38 +22,39 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { accountOf } from "../dispatch/lib/account-of.ts";
-import { holdingRecords, sharesSlot } from "../dispatch/lib/accounts.ts";
+import {
+  driversOf,
+  type HostDrivers,
+  readHostDrivers,
+} from "../dispatch/lib/host-drivers.ts";
 import { type ReadRecord, readLaunches } from "../dispatch/lib/launches.ts";
+import { launchExitRows } from "../dispatch/lib/launch-exits.ts";
 import type { MachineAccount } from "../dispatch/lib/machine-config.ts";
+import { heldByAccount } from "../dispatch/lib/slot-holds.ts";
 import { readOnlyStateDb } from "../dispatch/lib/state.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";
 import { isMapping } from "../shared/config-layers.ts";
 import { errnoCode, swallow } from "../shared/errors.ts";
+import { ok } from "../shared/outcome.ts";
 import { tryFileLockSync } from "../shared/file-lock.ts";
 import {
   type HostIdentity,
-  isAliveSync,
   lockIdentity,
-  type ProcessIdentity,
   thisHost,
 } from "../shared/liveness.ts";
 import { settleOpenReservation } from "../shared/outbound/provider-budget.ts";
 import { currentIso, currentMs } from "../shared/time.ts";
+import {
+  inspectWorkerLeaseFile,
+  type WorkerLease,
+  workerLeasesDirectory,
+} from "../shared/worker-leases.ts";
 import { workerStateRoot } from "./types.ts";
 
 const LEASE_LOCK_NAME = "worker-leases";
 const LOCK_WAIT_MS = 3_000;
 
-export interface WorkerLeaseRecord {
-  version: 1;
-  id: string;
-  run_id: string;
-  brief_id: string;
-  role: string;
-  account: string;
-  acquired_at: string;
-  holder: ProcessIdentity;
-}
+export type WorkerLeaseRecord = WorkerLease;
 
 export interface LeaseHandle {
   readonly record: WorkerLeaseRecord;
@@ -80,45 +82,7 @@ export type AcquireLeaseResult =
   | { ok: false; kind: "capacity" | "unreadable"; reason: string };
 
 export function leasesDir(stateDir = workerStateRoot()): string {
-  return join(stateDir, "leases");
-}
-
-const LEASE_STRING_FIELDS = [
-  "id",
-  "run_id",
-  "brief_id",
-  "role",
-  "account",
-  "acquired_at",
-] as const;
-
-function isProcessIdentity(value: unknown): value is ProcessIdentity {
-  if (!isMapping(value)) return false;
-  return (
-    typeof value.hostId === "string" &&
-    typeof value.host === "string" &&
-    typeof value.bootId === "string" &&
-    typeof value.pid === "number" &&
-    Number.isInteger(value.pid) &&
-    value.pid > 0 &&
-    typeof value.start === "string"
-  );
-}
-
-function parseLease(raw: string): WorkerLeaseRecord | null {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!isMapping(parsed) || parsed.version !== 1) return null;
-    if (
-      !LEASE_STRING_FIELDS.every((field) => typeof parsed[field] === "string")
-    )
-      return null;
-    if (!isProcessIdentity(parsed.holder)) return null;
-    return parsed as unknown as WorkerLeaseRecord;
-  } catch (error) {
-    swallow(error, "a worker lease file did not parse as JSON");
-    return null;
-  }
+  return workerLeasesDirectory(stateDir);
 }
 
 type LockOutcome<T> = { ok: true; value: T } | { ok: false; reason: string };
@@ -203,29 +167,13 @@ function inspectLeaseFile(
   here: HostIdentity,
   reapStale: boolean,
 ): LeaseInspection {
-  let raw: string;
-  try {
-    raw = readFileSync(file, "utf8");
-  } catch (error) {
-    if (errnoCode(error) === "ENOENT") return { kind: "empty" };
-    const msg = error instanceof Error ? error.message : String(error);
-    swallow(error, `worker lease file ${file} could not be read`);
-    return {
-      kind: "unreadable",
-      reason: `worker lease file could not be read: ${msg}`,
-    };
-  }
-  const lease = parseLease(raw);
-  if (lease === null) {
-    const reason = `worker lease file ${file} is malformed or has an unsupported version`;
-    swallow(new Error(reason), reason);
-    return { kind: "unreadable", reason };
-  }
-  const verdict = isAliveSync(lease.holder, here);
-  if (verdict.ok && verdict.value.state === "dead") {
-    return reapStale ? reapDeadLeaseFile(file, lease) : { kind: "empty" };
-  }
-  return { kind: "active", lease };
+  const inspected = inspectWorkerLeaseFile(file, here);
+  // A provably dead holder's lease is reaped under the leases lock; one read without it is counted as no lease.
+  if (inspected.kind === "dead")
+    return reapStale
+      ? reapDeadLeaseFile(file, inspected.lease)
+      : { kind: "empty" };
+  return inspected;
 }
 
 function emptyLeaseSnapshot(unreadable?: string): ActiveLeaseSnapshot {
@@ -297,51 +245,40 @@ function readEndedUnrecordedWallIds(
   ids: readonly string[],
 ): { ids: Set<string>; unreadable?: string } {
   const found = new Set<string>();
-  const batches = Math.ceil(ids.length / 500);
-  for (const chunk of Array.from({ length: batches }, (_, batch) =>
-    ids.slice(batch * 500, (batch + 1) * 500),
-  )) {
-    const rows = db
-      .query(
-        `SELECT id, exit FROM launches WHERE exit IS NOT NULL AND id IN (${chunk.map(() => "?").join(",")})`,
-      )
-      .all(...chunk) as Array<{ id: string; exit: string | null }>;
-    for (const row of rows) {
-      if (typeof row.exit !== "string") continue;
-      try {
-        const parsed: unknown = JSON.parse(row.exit);
-        if (!isMapping(parsed))
-          return {
-            ids: found,
-            unreadable: `dispatcher launch ${row.id} has malformed exit JSON`,
-          };
-        if (parsed.wallUnrecorded === true) found.add(row.id);
-      } catch (error) {
-        swallow(error, `dispatcher launch ${row.id} exit JSON did not parse`);
+  for (const row of launchExitRows(db, ids)) {
+    if (typeof row.exit !== "string") continue;
+    try {
+      const parsed: unknown = JSON.parse(row.exit);
+      if (!isMapping(parsed))
         return {
           ids: found,
-          unreadable: `dispatcher launch ${row.id} exit JSON did not parse`,
+          unreadable: `dispatcher launch ${row.id} has malformed exit JSON`,
         };
-      }
+      if (parsed.wallUnrecorded === true) found.add(row.id);
+    } catch (error) {
+      swallow(error, `dispatcher launch ${row.id} exit JSON did not parse`);
+      return {
+        ids: found,
+        unreadable: `dispatcher launch ${row.id} exit JSON did not parse`,
+      };
     }
   }
   return { ids: found };
 }
 
+/** The slots dispatch counts as held: its records' and the live drivers' no record accounts for. */
 function tallyDispatchRecords(
   accounts: MachineAccount[],
-  records: readonly ReadRecord[],
+  records: ReadRecord[],
+  drivers: HostDrivers,
   endedUnrecordedIds: ReadonlySet<string>,
 ): Pick<DispatchSlotSnapshot, "heldByAccount" | "unrecordedWallAccounts"> {
-  const heldByAccount = new Map<string, number>();
+  const held = new Map(
+    [...heldByAccount(accounts, records, driversOf(drivers))].map(
+      ([name, slots]) => [name, slots.held],
+    ),
+  );
   const unrecordedWallAccounts = new Set<string>();
-  const holding = holdingRecords(records);
-  for (const record of holding.values()) {
-    if (sharesSlot(accounts, holding, record)) continue;
-    const name = accountOf(accounts, record);
-    if (name !== null)
-      heldByAccount.set(name, (heldByAccount.get(name) ?? 0) + 1);
-  }
   for (const r of records) {
     const endedUnrecorded = endedUnrecordedIds.has(r.record.id);
     const unknownUnrecorded =
@@ -350,22 +287,35 @@ function tallyDispatchRecords(
     const name = accountOf(accounts, r.record);
     if (name !== null) unrecordedWallAccounts.add(name);
   }
-  return { heldByAccount, unrecordedWallAccounts };
+  return { heldByAccount: held, unrecordedWallAccounts };
 }
 
 /**
  * Read active dispatcher launches from `state.sqlite` in read-only mode
  * (never creating or migrating `state.sqlite`). Fails closed on unreadable
- * database state or unreadable launch rows.
+ * database state, launch rows or host drivers. The host's drivers are read
+ * only for the host's own dispatch store: a caller naming another (a fixture)
+ * counts none unless it passes them.
  */
 export async function readDispatchSlots(
   accounts: MachineAccount[],
   dispatchRoot = dispatchStateRoot(),
+  drivers: HostDrivers = dispatchRoot === dispatchStateRoot()
+    ? readHostDrivers()
+    : ok([]),
 ): Promise<DispatchSlotSnapshot> {
   const empty = {
     heldByAccount: new Map<string, number>(),
     unrecordedWallAccounts: new Set<string>(),
   };
+  if (!drivers.ok) {
+    swallow(new Error(drivers.failure.reason), drivers.failure.reason);
+    return {
+      ...empty,
+      unreadable: true,
+      unreadableReason: drivers.failure.reason,
+    };
+  }
   const opened = readOnlyStateDb(dispatchRoot);
   if (!opened.ok) {
     swallow(
@@ -378,7 +328,11 @@ export async function readDispatchSlots(
       unreadableReason: opened.failure.reason,
     };
   }
-  if (opened.value === null) return { ...empty, unreadable: false };
+  if (opened.value === null)
+    return {
+      ...tallyDispatchRecords(accounts, [], drivers, new Set()),
+      unreadable: false,
+    };
   const handle = opened.value;
   try {
     const read = await readLaunches(dispatchRoot, thisHost(), handle.db);
@@ -398,7 +352,12 @@ export async function readDispatchSlots(
         unreadableReason: endedUnrecorded.unreadable,
       };
     return {
-      ...tallyDispatchRecords(accounts, read.records, endedUnrecorded.ids),
+      ...tallyDispatchRecords(
+        accounts,
+        read.records,
+        drivers,
+        endedUnrecorded.ids,
+      ),
       unreadable: false,
     };
   } catch (error) {
