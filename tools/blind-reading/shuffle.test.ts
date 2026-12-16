@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { graderPacket, gradingPacket } from "./shuffle.ts";
-import { freeze, rawCase } from "./test-cases.ts";
+import { freeze, rawCase, rawClaim } from "./test-cases.ts";
 
 describe("shuffle.ts", () => {
   it("shares one unlabeled entry for equivalent claims from both arms", () => {
@@ -8,22 +8,13 @@ describe("shuffle.ts", () => {
       [rawCase({ number: 1 })],
       { "example/orders#1": "Observable behaviour." },
       [
-        {
-          case: "example/orders#1",
-          arm: "ordinary",
-          class: "accurate-summary",
-          claim: "Adds  an empty cart guard.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: "example/orders#1",
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Adds an empty cart guard.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
+        rawClaim(
+          1,
+          "ordinary",
+          "accurate-summary",
+          "Adds  an empty cart guard.",
+        ),
+        rawClaim(1, "account", "accurate-summary", "Adds an empty cart guard."),
       ],
     );
     expect(frozen.packet.entries).toHaveLength(1);
@@ -51,22 +42,12 @@ describe("shuffle.ts", () => {
       [rawCase({ number: 1 })],
       { "example/orders#1": "Observable behaviour." },
       [
-        {
-          case: "example/orders#1",
-          arm: "ordinary",
-          class: "accurate-summary",
-          claim: "Adds a guard.",
-          evidence: ["src/orders.ts:2"],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: "example/orders#1",
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Adds  a guard.",
-          evidence: ["src/orders.ts:3"],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
+        rawClaim(1, "ordinary", "accurate-summary", "Adds a guard.", [
+          "src/orders.ts:2",
+        ]),
+        rawClaim(1, "account", "accurate-summary", "Adds  a guard.", [
+          "src/orders.ts:3",
+        ]),
       ],
     );
     expect(frozen.packet.entries[0]?.evidence).toEqual([
@@ -80,14 +61,9 @@ describe("shuffle.ts", () => {
       [rawCase({ number: 1 })],
       { "example/orders#1": "Observable behaviour." },
       [
-        {
-          case: "example/orders#1",
-          arm: "account",
-          class: "scope-creep",
-          claim: "Rewrites the view.",
-          evidence: ["src/orders.ts:2"],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
+        rawClaim(1, "account", "scope-creep", "Rewrites the view.", [
+          "src/orders.ts:2",
+        ]),
       ],
     );
     const grader = graderPacket(frozen.packet, frozen.cases);
@@ -108,14 +84,9 @@ describe("shuffle.ts", () => {
       [rawCase({ number: 1 })],
       { "example/orders#1": "Observable behaviour." },
       [
-        {
-          case: "example/orders#1",
-          arm: "account",
-          class: "scope-creep",
-          claim: "Rewrites the view.",
-          evidence: ["src/orders.ts:2"],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
+        rawClaim(1, "account", "scope-creep", "Rewrites the view.", [
+          "src/orders.ts:2",
+        ]),
       ],
     );
     const entry = frozen.packet.entries[0];
@@ -127,46 +98,11 @@ describe("shuffle.ts", () => {
 
   it("shuffles deterministically with a seed and rereads the same input alike", () => {
     const claims = [
-      {
-        case: "example/orders#1",
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Claim one.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: "example/orders#1",
-        arm: "account",
-        class: "harmless-wording",
-        claim: "Claim two.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: "example/orders#1",
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Claim three.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: "example/orders#1",
-        arm: "account",
-        class: "harmless-wording",
-        claim: "Claim four.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: "example/orders#1",
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Claim five.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
+      rawClaim(1, "account", "accurate-summary", "Claim one."),
+      rawClaim(1, "account", "harmless-wording", "Claim two."),
+      rawClaim(1, "account", "accurate-summary", "Claim three."),
+      rawClaim(1, "account", "harmless-wording", "Claim four."),
+      rawClaim(1, "account", "accurate-summary", "Claim five."),
     ];
     const frozen = freeze(
       [rawCase({ number: 1 })],

@@ -45,6 +45,41 @@ function directory(): string {
   return mkdtempSync(join(tmpdir(), "blind-reading-"));
 }
 
+/** Write one case's frozen inputs to `dir`, naming the grader's files too. */
+function frozenInputs(
+  dir: string,
+  rawCases: Record<string, unknown>[],
+  rawClaims: Record<string, unknown>[],
+) {
+  const sample = selectSample(rawCases);
+  const cases = new Map(sample.cases.map((c) => [c.id, c]));
+  const packets = new Map(sample.cases.map((c) => [c.id, blindPacket(c)]));
+  const packet = packets.get(idOf(1));
+  if (packet === undefined) throw new Error("no packet");
+  const rawAccounts = [
+    {
+      case: idOf(1),
+      packet: packet.id,
+      frozenAt: FROZEN_AT,
+      text: "Observable behaviour of the diff.",
+    },
+  ];
+  const accounts = readAccounts(rawAccounts, cases, packets);
+  const claims = readClaims(rawClaims, cases, packets, accounts.accounts);
+  const files = {
+    cases: join(dir, "cases.jsonl"),
+    accounts: join(dir, "accounts.jsonl"),
+    claims: join(dir, "claims.jsonl"),
+    verdicts: join(dir, "verdicts.jsonl"),
+    attempts: join(dir, "attempts.jsonl"),
+    limits: join(dir, "limits.json"),
+  };
+  writeFileSync(files.cases, lines(rawCases));
+  writeFileSync(files.accounts, lines(rawAccounts));
+  writeFileSync(files.claims, lines(rawClaims));
+  return { files, grading: gradingPacket(claims, 1) };
+}
+
 describe("study.ts", () => {
   it("prints a demonstration's report, saying it is not an observation", () => {
     const result = run("--scenario", "caught");
@@ -152,42 +187,7 @@ describe("study.ts", () => {
       rawClaim(1, "ordinary", "accurate-summary", "Adds a guard."),
       rawClaim(1, "account", "accurate-summary", "Adds a guard."),
     ];
-    const sample = selectSample(rawCases);
-    const cases = new Map(sample.cases.map((c) => [c.id, c]));
-    const packets = new Map(sample.cases.map((c) => [c.id, blindPacket(c)]));
-    const packet = packets.get(idOf(1));
-    if (packet === undefined) throw new Error("no packet");
-    const accounts = readAccounts(
-      [
-        {
-          case: idOf(1),
-          packet: packet.id,
-          frozenAt: FROZEN_AT,
-          text: "Observable behaviour of the diff.",
-        },
-      ],
-      cases,
-      packets,
-    );
-    readClaims(rawClaims, cases, packets, accounts.accounts);
-    const files = {
-      cases: join(dir, "cases.jsonl"),
-      accounts: join(dir, "accounts.jsonl"),
-      claims: join(dir, "claims.jsonl"),
-    };
-    writeFileSync(files.cases, lines(rawCases));
-    writeFileSync(
-      files.accounts,
-      lines([
-        {
-          case: idOf(1),
-          packet: packet.id,
-          frozenAt: FROZEN_AT,
-          text: "Observable behaviour of the diff.",
-        },
-      ]),
-    );
-    writeFileSync(files.claims, lines(rawClaims));
+    const { files } = frozenInputs(dir, rawCases, rawClaims);
     const result = run(
       "--cases",
       files.cases,
@@ -245,50 +245,11 @@ describe("study.ts", () => {
         EVIDENCE,
       ]),
     ];
-    const sample = selectSample(rawCases);
-    const cases = new Map(sample.cases.map((c) => [c.id, c]));
-    const packets = new Map(sample.cases.map((c) => [c.id, blindPacket(c)]));
-    const packet = packets.get(idOf(1));
-    if (packet === undefined) throw new Error("no packet");
-    const accounts = readAccounts(
-      [
-        {
-          case: idOf(1),
-          packet: packet.id,
-          frozenAt: FROZEN_AT,
-          text: "Observable behaviour of the diff.",
-        },
-      ],
-      cases,
-      packets,
-    );
-    const claims = readClaims(rawClaims, cases, packets, accounts.accounts);
-    const grading = gradingPacket(claims, 1);
+    const { files, grading } = frozenInputs(dir, rawCases, rawClaims);
     const ended = grading.entries.find(
       (entry) => entry.claim === "Omits the guard.",
     );
     if (ended === undefined) throw new Error("no grading entry");
-    const files = {
-      cases: join(dir, "cases.jsonl"),
-      accounts: join(dir, "accounts.jsonl"),
-      claims: join(dir, "claims.jsonl"),
-      verdicts: join(dir, "verdicts.jsonl"),
-      attempts: join(dir, "attempts.jsonl"),
-      limits: join(dir, "limits.json"),
-    };
-    writeFileSync(files.cases, lines(rawCases));
-    writeFileSync(
-      files.accounts,
-      lines([
-        {
-          case: idOf(1),
-          packet: packet.id,
-          frozenAt: FROZEN_AT,
-          text: "Observable behaviour of the diff.",
-        },
-      ]),
-    );
-    writeFileSync(files.claims, lines(rawClaims));
     writeFileSync(
       files.verdicts,
       lines([
@@ -358,7 +319,9 @@ describe("study.ts", () => {
   });
 
   it("refuses unknown scenarios and combined options with exit 2", () => {
-    expectSpawnExit(run("--scenario", "other"), 2, "unknown scenario");
+    const unknown = run("--scenario", "other");
+    expectSpawnExit(unknown, 2, "unknown scenario");
+    expect(unknown.out).toBe("");
     const dir = directory();
     const cases = join(dir, "cases.jsonl");
     writeFileSync(cases, lines([rawCase({ number: 1 })]));
@@ -375,11 +338,12 @@ describe("study.ts", () => {
   });
 
   it("refuses missing files, bad JSON, bad limits and usage errors with exit 2", () => {
-    expectSpawnExit(
-      run("--cases", join(tmpdir(), "no-such-blind-reading-cases.jsonl")),
-      2,
-      "missing file",
+    const absent = run(
+      "--cases",
+      join(tmpdir(), "no-such-blind-reading-cases.jsonl"),
     );
+    expectSpawnExit(absent, 2, "missing file");
+    expect(absent.out).toBe("");
     const dir = directory();
     const bad = join(dir, "bad.jsonl");
     writeFileSync(bad, "not json\n");

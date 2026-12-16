@@ -18,6 +18,8 @@ import {
   freeze,
   idOf,
   rawCase,
+  rawClaim,
+  type Frozen,
 } from "./test-cases.ts";
 
 const LIMITS: Limits = {
@@ -78,6 +80,23 @@ function verdictsFor(
     });
   }
   return raws;
+}
+
+function gradeFrozen(
+  frozen: Frozen,
+  verdicts: Record<string, Verdict>,
+  attempts: Attempt[],
+  limits: Limits = LIMITS,
+) {
+  return gradeStudy(
+    frozen.sample,
+    frozen.accounts,
+    frozen.claims,
+    frozen.packet,
+    verdictsFor(frozen.packet, verdicts),
+    attempts,
+    limits,
+  );
 }
 
 describe("grade.ts", () => {
@@ -172,30 +191,9 @@ describe("grade.ts", () => {
 
   it("reads verdicts, making missing and duplicate verdicts unknown", () => {
     const frozen = freeze([rawCase({ number: 1 })], { [idOf(1)]: "Account." }, [
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "One.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Two.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Three.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
+      rawClaim(1, "account", "accurate-summary", "One."),
+      rawClaim(1, "account", "accurate-summary", "Two."),
+      rawClaim(1, "account", "accurate-summary", "Three."),
     ]);
     const entries = frozen.packet.entries;
     const one = entries[0];
@@ -249,62 +247,15 @@ describe("grade.ts", () => {
       ],
       { [idOf(1)]: "Account one.", [idOf(2)]: "Account two." },
       [
-        {
-          case: idOf(1),
-          arm: "ordinary",
-          class: "accurate-summary",
-          claim: "Shared claim.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(1),
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Shared claim.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(1),
-          arm: "account",
-          class: "omitted-side-effect",
-          claim: "Added omission.",
-          evidence: [EVIDENCE],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(2),
-          arm: "ordinary",
-          class: "scope-creep",
-          claim: "Lost finding.",
-          evidence: [EVIDENCE],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(2),
-          arm: "ordinary",
-          class: "harmless-wording",
-          claim: "Avoided alarm.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(2),
-          arm: "account",
-          class: "harmless-wording",
-          claim: "New alarm.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(2),
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Unknown claim.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
+        rawClaim(1, "ordinary", "accurate-summary", "Shared claim."),
+        rawClaim(1, "account", "accurate-summary", "Shared claim."),
+        rawClaim(1, "account", "omitted-side-effect", "Added omission.", [
+          EVIDENCE,
+        ]),
+        rawClaim(2, "ordinary", "scope-creep", "Lost finding.", [EVIDENCE]),
+        rawClaim(2, "ordinary", "harmless-wording", "Avoided alarm."),
+        rawClaim(2, "account", "harmless-wording", "New alarm."),
+        rawClaim(2, "account", "accurate-summary", "Unknown claim."),
       ],
     );
     const attempts = asAttempts(claimsFor([1, 2]));
@@ -351,33 +302,16 @@ describe("grade.ts", () => {
       [rawCase({ number: 1 }), rawCase({ number: 2, known: true })],
       { [idOf(1)]: "Account one.", [idOf(2)]: "Account two." },
       [
-        {
-          case: idOf(1),
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Ordinary claim.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(2),
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Known claim.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
+        rawClaim(1, "account", "accurate-summary", "Ordinary claim."),
+        rawClaim(2, "account", "accurate-summary", "Known claim."),
       ],
     );
-    const graded = gradeStudy(
-      frozen.sample,
-      frozen.accounts,
-      frozen.claims,
-      frozen.packet,
-      verdictsFor(frozen.packet, {
+    const graded = gradeFrozen(
+      frozen,
+      {
         "Ordinary claim.": "confirmed",
         "Known claim.": "confirmed",
-      }),
+      },
       asAttempts(claimsFor([1, 2])),
       LIMITS,
     );
@@ -396,16 +330,7 @@ describe("grade.ts", () => {
     const frozen = freeze(
       [rawCase({ number: 1 }), rawCase({ number: 2 })],
       { [idOf(1)]: "Account one.", [idOf(2)]: "Account two." },
-      [
-        {
-          case: idOf(1),
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Claim.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-      ],
+      [rawClaim(1, "account", "accurate-summary", "Claim.")],
     );
     const raw = claimsFor([1, 2]);
     raw.push({
@@ -423,15 +348,11 @@ describe("grade.ts", () => {
       cost: 0.03,
     });
     const attempts = readAttempts(raw, new Map(frozen.cases), new Set());
-    const graded = gradeStudy(
-      frozen.sample,
-      frozen.accounts,
-      frozen.claims,
-      frozen.packet,
-      verdictsFor(frozen.packet, { "Claim.": "confirmed" }),
-      attempts,
-      { ...LIMITS, maxCost: 0.1, maxLatencyMs: 20_000 },
-    );
+    const graded = gradeFrozen(frozen, { "Claim.": "confirmed" }, attempts, {
+      ...LIMITS,
+      maxCost: 0.1,
+      maxLatencyMs: 20_000,
+    });
     expect(graded.cost.attempts).toBe(11);
     expect(graded.cost.failed).toBe(1);
     expect(graded.cost.retries).toBe(2);
@@ -451,37 +372,20 @@ describe("grade.ts", () => {
       [rawCase({ number: 1 }), rawCase({ number: 2 })],
       { [idOf(1)]: "Account one.", [idOf(2)]: "Account two." },
       [
-        {
-          case: idOf(1),
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Complete claim.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(2),
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Incomplete claim.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
+        rawClaim(1, "account", "accurate-summary", "Complete claim."),
+        rawClaim(2, "account", "accurate-summary", "Incomplete claim."),
       ],
     );
     const raw = claimsFor([1, 2]).filter(
       (entry) => !(entry.case === idOf(2) && entry.stage === "account"),
     );
     const attempts = readAttempts(raw, new Map(frozen.cases), new Set());
-    const graded = gradeStudy(
-      frozen.sample,
-      frozen.accounts,
-      frozen.claims,
-      frozen.packet,
-      verdictsFor(frozen.packet, {
+    const graded = gradeFrozen(
+      frozen,
+      {
         "Complete claim.": "confirmed",
         "Incomplete claim.": "confirmed",
-      }),
+      },
       attempts,
       LIMITS,
     );
@@ -503,33 +407,18 @@ describe("grade.ts", () => {
       [rawCase({ number: 1 }), rawCase({ number: 2 })],
       { [idOf(1)]: "Account one.", [idOf(2)]: "Account two." },
       [
-        {
-          case: idOf(1),
-          arm: "account",
-          class: "omitted-side-effect",
-          claim: "One addition.",
-          evidence: [EVIDENCE],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(2),
-          arm: "account",
-          class: "scope-creep",
-          claim: "Two addition.",
-          evidence: [EVIDENCE],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
+        rawClaim(1, "account", "omitted-side-effect", "One addition.", [
+          EVIDENCE,
+        ]),
+        rawClaim(2, "account", "scope-creep", "Two addition.", [EVIDENCE]),
       ],
     );
-    const graded = gradeStudy(
-      frozen.sample,
-      frozen.accounts,
-      frozen.claims,
-      frozen.packet,
-      verdictsFor(frozen.packet, {
+    const graded = gradeFrozen(
+      frozen,
+      {
         "One addition.": "confirmed",
         "Two addition.": "confirmed",
-      }),
+      },
       asAttempts(claimsFor([1, 2])),
       LIMITS,
     );
@@ -539,50 +428,21 @@ describe("grade.ts", () => {
 
   it("does not withhold when unknown verdicts match the decisive total", () => {
     const frozen = freeze([rawCase({ number: 1 })], { [idOf(1)]: "Account." }, [
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "omitted-side-effect",
-        claim: "Confirmed one.",
-        evidence: [EVIDENCE],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "scope-creep",
-        claim: "Confirmed two.",
-        evidence: [EVIDENCE],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Unknown one.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Unknown two.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
+      rawClaim(1, "account", "omitted-side-effect", "Confirmed one.", [
+        EVIDENCE,
+      ]),
+      rawClaim(1, "account", "scope-creep", "Confirmed two.", [EVIDENCE]),
+      rawClaim(1, "account", "accurate-summary", "Unknown one."),
+      rawClaim(1, "account", "accurate-summary", "Unknown two."),
     ]);
-    const graded = gradeStudy(
-      frozen.sample,
-      frozen.accounts,
-      frozen.claims,
-      frozen.packet,
-      verdictsFor(frozen.packet, {
+    const graded = gradeFrozen(
+      frozen,
+      {
         "Confirmed one.": "confirmed",
         "Confirmed two.": "confirmed",
         "Unknown one.": "unknown",
         "Unknown two.": "unknown",
-      }),
+      },
       asAttempts(claimsFor([1])),
       { ...LIMITS, minCompleteSample: 1, minConfirmedAdditions: 1 },
     );
@@ -592,49 +452,18 @@ describe("grade.ts", () => {
 
   it("counts a shared claim once when unknown verdicts outnumber decisive ones", () => {
     const frozen = freeze([rawCase({ number: 1 })], { [idOf(1)]: "Account." }, [
-      {
-        case: idOf(1),
-        arm: "ordinary",
-        class: "accurate-summary",
-        claim: "Shared refuted.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Shared refuted.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Unknown one.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Unknown two.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
+      rawClaim(1, "ordinary", "accurate-summary", "Shared refuted."),
+      rawClaim(1, "account", "accurate-summary", "Shared refuted."),
+      rawClaim(1, "account", "accurate-summary", "Unknown one."),
+      rawClaim(1, "account", "accurate-summary", "Unknown two."),
     ]);
-    const graded = gradeStudy(
-      frozen.sample,
-      frozen.accounts,
-      frozen.claims,
-      frozen.packet,
-      verdictsFor(frozen.packet, {
+    const graded = gradeFrozen(
+      frozen,
+      {
         "Shared refuted.": "refuted",
         "Unknown one.": "unknown",
         "Unknown two.": "unknown",
-      }),
+      },
       asAttempts(claimsFor([1])),
       { ...LIMITS, minCompleteSample: 1, minConfirmedAdditions: 0 },
     );
@@ -651,42 +480,20 @@ describe("grade.ts", () => {
       [rawCase({ number: 1 }), rawCase({ number: 2, known: true })],
       { [idOf(1)]: "Account one.", [idOf(2)]: "Account two." },
       [
-        {
-          case: idOf(1),
-          arm: "account",
-          class: "omitted-side-effect",
-          claim: "One addition.",
-          evidence: [EVIDENCE],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(2),
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Known unknown one.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-        {
-          case: idOf(2),
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Known unknown two.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
+        rawClaim(1, "account", "omitted-side-effect", "One addition.", [
+          EVIDENCE,
+        ]),
+        rawClaim(2, "account", "accurate-summary", "Known unknown one."),
+        rawClaim(2, "account", "accurate-summary", "Known unknown two."),
       ],
     );
-    const graded = gradeStudy(
-      frozen.sample,
-      frozen.accounts,
-      frozen.claims,
-      frozen.packet,
-      verdictsFor(frozen.packet, {
+    const graded = gradeFrozen(
+      frozen,
+      {
         "One addition.": "confirmed",
         "Known unknown one.": "unknown",
         "Known unknown two.": "unknown",
-      }),
+      },
       asAttempts(claimsFor([1, 2])),
       { ...LIMITS, minCompleteSample: 1, minConfirmedAdditions: 1 },
     );
@@ -717,23 +524,11 @@ describe("grade.ts", () => {
     const frozen = freeze(
       [rawCase({ number: 1 })],
       { [idOf(1)]: "Account one." },
-      [
-        {
-          case: idOf(1),
-          arm: "account",
-          class: "accurate-summary",
-          claim: "Adds a guard.",
-          evidence: [],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
-      ],
+      [rawClaim(1, "account", "accurate-summary", "Adds a guard.")],
     );
-    const graded = gradeStudy(
-      frozen.sample,
-      frozen.accounts,
-      frozen.claims,
-      frozen.packet,
-      verdictsFor(frozen.packet, { "Adds a guard.": "confirmed" }),
+    const graded = gradeFrozen(
+      frozen,
+      { "Adds a guard.": "confirmed" },
       asAttempts(claimsFor([1])),
       { ...LIMITS, minCompleteSample: 1 },
     );
@@ -754,22 +549,14 @@ describe("grade.ts", () => {
       [rawCase({ number: 1 }), rawCase({ number: 2 })],
       { [idOf(1)]: "Account one.", [idOf(2)]: "Account two." },
       [
-        {
-          case: idOf(1),
-          arm: "account",
-          class: "omitted-side-effect",
-          claim: "One addition.",
-          evidence: [EVIDENCE],
-          comparedAt: "2026-11-02T12:00:00Z",
-        },
+        rawClaim(1, "account", "omitted-side-effect", "One addition.", [
+          EVIDENCE,
+        ]),
       ],
     );
-    const graded = gradeStudy(
-      frozen.sample,
-      frozen.accounts,
-      frozen.claims,
-      frozen.packet,
-      verdictsFor(frozen.packet, { "One addition.": "confirmed" }),
+    const graded = gradeFrozen(
+      frozen,
+      { "One addition.": "confirmed" },
       asAttempts(claimsFor([1, 2])),
       { ...LIMITS, minConfirmedAdditions: 1 },
     );
@@ -780,30 +567,9 @@ describe("grade.ts", () => {
 
   it("reports missing and duplicate verdict ids", () => {
     const frozen = freeze([rawCase({ number: 1 })], { [idOf(1)]: "Account." }, [
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "One.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Two.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Three.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
+      rawClaim(1, "account", "accurate-summary", "One."),
+      rawClaim(1, "account", "accurate-summary", "Two."),
+      rawClaim(1, "account", "accurate-summary", "Three."),
     ]);
     const byClaim = new Map(
       frozen.packet.entries.map((entry) => [entry.claim, entry.id]),
@@ -833,32 +599,15 @@ describe("grade.ts", () => {
 
   it("withholds when unknown verdicts outnumber decisive ones", () => {
     const frozen = freeze([rawCase({ number: 1 })], { [idOf(1)]: "Account." }, [
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Unknown one.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
-      {
-        case: idOf(1),
-        arm: "account",
-        class: "accurate-summary",
-        claim: "Unknown two.",
-        evidence: [],
-        comparedAt: "2026-11-02T12:00:00Z",
-      },
+      rawClaim(1, "account", "accurate-summary", "Unknown one."),
+      rawClaim(1, "account", "accurate-summary", "Unknown two."),
     ]);
-    const graded = gradeStudy(
-      frozen.sample,
-      frozen.accounts,
-      frozen.claims,
-      frozen.packet,
-      verdictsFor(frozen.packet, {
+    const graded = gradeFrozen(
+      frozen,
+      {
         "Unknown one.": "unknown",
         "Unknown two.": "unknown",
-      }),
+      },
       asAttempts(claimsFor([1])),
       { ...LIMITS, minCompleteSample: 1, minConfirmedAdditions: 0 },
     );

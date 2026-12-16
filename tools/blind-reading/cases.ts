@@ -500,7 +500,7 @@ export function selectSample(raws: readonly unknown[]): Sample {
   let unknownEligibility = 0;
   let eligible = 0;
   let ineligible = 0;
-  const reads = raws.map(readCandidate);
+  const reads = raws.map((raw, index) => readCandidate(raw, index));
   const duplicated = repeatedIds(reads);
   for (const read of reads) {
     if (duplicated.has(read.id)) {

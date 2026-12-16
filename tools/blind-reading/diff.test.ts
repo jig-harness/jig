@@ -74,36 +74,26 @@ describe("diff.ts", () => {
     expect(unquote('"src/\\303\\251.ts"')).toBe("src/é.ts");
   });
 
-  it("throws DiffError on a malformed hunk header", () => {
+  it.each([
+    ["on a malformed hunk header", ["@@ -1,2 +1,2", " const a = 1;"]],
+    [
+      "when a hunk ends early",
+      ["@@ -1,3 +1,3 @@", " const a = 1;", " const b = 2;"],
+    ],
+    [
+      "when a line in a hunk is unexpected",
+      ["@@ -1,1 +1,1 @@", "? not a hunk line"],
+    ],
+    [
+      "on a hunk header without the spaced form",
+      ["@@-1,2 +1,2 @@", " const a = 1;", " const b = 2;"],
+    ],
+  ])("throws DiffError %s", (_name, hunk) => {
     const diff = [
       "diff --git a/src/orders.ts b/src/orders.ts",
       "--- a/src/orders.ts",
       "+++ b/src/orders.ts",
-      "@@ -1,2 +1,2",
-      " const a = 1;",
-    ].join("\n");
-    expect(() => parseDiff(diff)).toThrow(DiffError);
-  });
-
-  it("throws DiffError when a hunk ends early", () => {
-    const diff = [
-      "diff --git a/src/orders.ts b/src/orders.ts",
-      "--- a/src/orders.ts",
-      "+++ b/src/orders.ts",
-      "@@ -1,3 +1,3 @@",
-      " const a = 1;",
-      " const b = 2;",
-    ].join("\n");
-    expect(() => parseDiff(diff)).toThrow(DiffError);
-  });
-
-  it("throws DiffError when a line in a hunk is unexpected", () => {
-    const diff = [
-      "diff --git a/src/orders.ts b/src/orders.ts",
-      "--- a/src/orders.ts",
-      "+++ b/src/orders.ts",
-      "@@ -1,1 +1,1 @@",
-      "? not a hunk line",
+      ...hunk,
     ].join("\n");
     expect(() => parseDiff(diff)).toThrow(DiffError);
   });
@@ -120,18 +110,6 @@ describe("diff.ts", () => {
     const files = parseDiff(diff);
     expect(files[0]?.path).toBe("src/a b.ts");
     expect(files[0]?.added).toBe(1);
-  });
-
-  it("throws DiffError on a hunk header without the spaced form", () => {
-    const diff = [
-      "diff --git a/src/orders.ts b/src/orders.ts",
-      "--- a/src/orders.ts",
-      "+++ b/src/orders.ts",
-      "@@-1,2 +1,2 @@",
-      " const a = 1;",
-      " const b = 2;",
-    ].join("\n");
-    expect(() => parseDiff(diff)).toThrow(DiffError);
   });
 
   it("prefers the split where an unquoted binary header's paths agree", () => {
