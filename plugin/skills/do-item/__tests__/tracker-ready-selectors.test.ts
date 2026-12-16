@@ -303,10 +303,31 @@ for (const status of [403, 404] as const)
       }),
       { taxonomy, issue_tracker: { facets: nativeType } },
     );
-    const read = await t.unassignedIssues?.(["todo"], undefined, types);
-    expect(read?.[0]?.type).toBe("bug");
-    expect(read?.[0]?.readWarnings?.join(" ")).toContain(`HTTP ${status}`);
-    expect(read?.[0]?.readWarnings?.join(" ")).toContain(
-      "broader issue listing",
+    const warnings: string[] = [];
+    const read = await t.unassignedIssues?.(
+      ["todo"],
+      {
+        onWarning: (message) => warnings.push(message),
+      },
+      types,
     );
+    expect(read?.[0]?.type).toBe("bug");
+    expect(warnings.join(" ")).toContain(`HTTP ${status}`);
+    expect(warnings.join(" ")).toContain("broader issue listing");
   });
+
+test("Jira reports the metadata fallback even when the broader listing is empty", async () => {
+  const { t } = jira(
+    routes({
+      "GET issue/createmeta/ENG/issuetypes": new JiraApiError("Denied", {
+        status: 403,
+      }),
+      "POST search/jql": () => page(),
+    }),
+    { taxonomy, issue_tracker: { facets: nativeType } },
+  );
+  const read = await readReady(t);
+  expect(read.read).toBe(0);
+  expect(read.readWarnings).toHaveLength(1);
+  expect(read.readWarnings?.[0]).toContain("HTTP 403");
+});

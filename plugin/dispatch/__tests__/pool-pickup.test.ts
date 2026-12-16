@@ -721,6 +721,9 @@ describe("the pool's guards", () => {
     const selected = selectorSection();
     const byLabels = await readPoolPickups(tracker, selected);
     expect(byLabels.wanted).toEqual([]);
+    expect(byLabels.unplaced[0]?.target).toBe("ENG-1");
+    expect(byLabels.unplaced[0]?.reason).toContain("partial label");
+    expect(byLabels.unplaced[0]?.readFailed).toBe(true);
     expect(byLabels.excluded).toBe(0);
     expect(byLabels.exclusionCountEstimate).toContain("separate reads");
     expect(await freshPoolPickup(tracker, selected, "ENG-1")).toContain(

@@ -524,6 +524,7 @@ export async function readPoolPickups(
     bound === undefined
       ? undefined
       : { signal: bound.signal, deadline: bound.deadline };
+  const warnings = new Set<string>();
   const candidates = await listPoolCandidates(
     tracker,
     pool,
@@ -531,7 +532,7 @@ export async function readPoolPickups(
     names,
     unassignedIssues,
     policy,
-    options,
+    { ...options, onWarning: (message) => warnings.add(message) },
     bound,
   );
   if ("reading" in candidates) return candidates.reading;
@@ -539,11 +540,15 @@ export async function readPoolPickups(
   const read = moverReader(tracker, stateChangedBy, cache, bound);
   const query = pool.query;
   const selected: PoolIssue[] = [];
-  let unknown = 0;
+  const unknown: Unplaced[] = [];
   for (const issue of issues) {
     const match = query === undefined ? true : matchesSelectors(issue, query);
     if (match === true) selected.push(issue);
-    else if (match === null) unknown += 1;
+    else if (match === null)
+      unknown.push({
+        ...rowOf(issue, selectorRejection(match)).row,
+        readFailed: true,
+      });
   }
   const out = await placeAll(
     read,
@@ -558,22 +563,21 @@ export async function readPoolPickups(
     pool,
     issues.length,
     selected.length,
-    unknown,
+    unknown.length,
     {
       options,
       bound,
       limited: out.reading.limited !== undefined,
     },
   );
-  const readWarnings = [
-    ...new Set(issues.flatMap((issue) => issue.readWarnings ?? [])),
-  ];
+
   return {
     ...out.reading,
     ...census,
+    unplaced: [...out.reading.unplaced, ...unknown],
     states: names,
     wanted: out.ranked.map((c) => wantedOf(c.issue, identity, c.by)),
-    ...(readWarnings.length === 0 ? {} : { readWarnings }),
+    ...(warnings.size === 0 ? {} : { readWarnings: [...warnings] }),
   };
 }
 
