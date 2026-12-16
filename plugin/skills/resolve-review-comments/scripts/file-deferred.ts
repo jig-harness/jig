@@ -412,6 +412,7 @@ async function readyHeld(
     category: entry.category ?? "unknown",
     priority: severityPriority(entry.severity ?? "unknown"),
     size: context.plan?.facets.size,
+    defaultedSize: entry.size === undefined,
     labels: context.plan?.labels ?? found.issue.labels,
     ...(context.plan?.labelConflict === undefined
       ? {}
@@ -454,6 +455,7 @@ async function issueOf(
           category: entry.category ?? "unknown",
           priority: draft.priority ?? 3,
           size: draft.size,
+          defaultedSize: entry.size === undefined,
           labels: draft.labels,
           originating: context.originating,
         }),

@@ -26,6 +26,8 @@ export interface TrackerDeferral {
   category: string;
   priority: number;
   size?: string | undefined;
+  /** Only a synthesized size may be omitted when its field is unavailable. */
+  defaultedSize?: boolean;
   labels: string[];
   /** Refuse a combined label set that violates this consumer's taxonomy. */
   labelConflict?: (labels: string[]) => string | undefined;
@@ -221,11 +223,8 @@ function assertBatch(issue: Issue, d: TrackerDeferral): void {
   if (conflict !== undefined) throw new JigError("deferral", conflict);
 }
 
-async function createBatch(
-  tracker: Tracker,
-  d: TrackerDeferral,
-): Promise<Issue> {
-  const made = await tracker.createIssue({
+function batchDraft(d: TrackerDeferral) {
+  return {
     title: batchTitle(d.pr, d.type),
     description: descriptionFor(
       `${batchKeyMarker(d.repo, d.pr, d.type)}\n\nDeferred review findings from pull request #${d.pr}.\n\n## Entries\n`,
@@ -234,6 +233,43 @@ async function createBatch(
     labels: [...new Set(d.labels)],
     type: d.type,
     priority: d.priority,
+  };
+}
+
+/** Resolve the default once so repair and verification agree with the write. */
+async function sizedBatch(
+  tracker: Tracker,
+  d: TrackerDeferral,
+  found: Issue | null,
+): Promise<TrackerDeferral> {
+  if (
+    !d.defaultedSize ||
+    d.size === undefined ||
+    !tracker.unavailableFacets ||
+    found?.size != null
+  )
+    return d;
+  const nativeType =
+    found === null
+      ? (await tracker.filedAs?.(batchDraft(d)))?.nativeType
+      : found.nativeType;
+  if (nativeType == null) return d;
+  const unavailable = await tracker.unavailableFacets(
+    nativeType,
+    ["size"],
+    found?.identifier,
+    undefined,
+    { editOnly: true },
+  );
+  return unavailable.includes("size") ? { ...d, size: undefined } : d;
+}
+
+async function createBatch(
+  tracker: Tracker,
+  d: TrackerDeferral,
+): Promise<Issue> {
+  const made = await tracker.createIssue({
+    ...batchDraft(d),
     ...(d.size === undefined ? {} : { size: d.size }),
   });
   const issue = await tracker.getIssue(made.identifier);
@@ -334,10 +370,11 @@ export async function deferToTracker(
       created,
       alreadyPresent,
     };
-  let issue = found ?? (await createBatch(tracker, d));
+  const batch = await sizedBatch(tracker, d, found);
+  let issue = found ?? (await createBatch(tracker, batch));
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    issue = await persist(tracker, issue, d, targets);
-    if (await confirmed(tracker, issue, d, targets))
+    issue = await persist(tracker, issue, batch, targets);
+    if (await confirmed(tracker, issue, batch, targets))
       return {
         identifier: issue.identifier,
         url: issue.url,

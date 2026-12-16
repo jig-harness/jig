@@ -266,6 +266,7 @@ async function fileBatch(
     category: a.category,
     priority: facets.priority ?? 3,
     size: facets.size,
+    defaultedSize: entry.size === undefined,
     labels: await filingLabels(
       a,
       config,
