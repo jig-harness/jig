@@ -20,10 +20,18 @@ async function openRelay(
   path: "work" | "merge",
   viewport = LAPTOP,
   initial = relayWorkLine(),
+  disableTemporal = false,
 ) {
   const server = await served("merge");
   const context = await requireBrowser().newContext({ viewport });
   const page = await context.newPage();
+  if (disableTemporal)
+    await page.addInitScript(() => {
+      Object.defineProperty(globalThis, "Temporal", {
+        configurable: true,
+        value: undefined,
+      });
+    });
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
   let line = initial;
@@ -46,6 +54,40 @@ async function openRelay(
     },
   };
 }
+
+browserIt(
+  "Merge ranks verified changes and exposes their command without browser Temporal",
+  async () => {
+    const { page, context } = await openRelay(
+      "merge",
+      LAPTOP,
+      relayWorkLine(),
+      true,
+    );
+    try {
+      await shows(page, ".pMerge");
+      expect(await page.evaluate(() => typeof globalThis.Temporal)).toBe(
+        "undefined",
+      );
+      expect(
+        await page.getByRole("list", { name: "Merge order" }).count(),
+      ).toBe(1);
+      const detail = page.getByRole("complementary", { name: "Merge details" });
+      expect(await detail.textContent()).toContain("Observed");
+      expect(await detail.locator(".mCommand").textContent()).toContain(
+        "--match-head-commit",
+      );
+      expect(
+        await detail
+          .getByRole("button", { name: /Copy the merge command/ })
+          .isVisible(),
+      ).toBe(true);
+    } finally {
+      await context.close();
+    }
+  },
+  TIMEOUT,
+);
 
 browserIt(
   "Work filters the combined priority list and opens sampled review history",

@@ -29,7 +29,10 @@ test("recheck distinguishes a missing observation time from an invalid one", () 
   };
   const invalid = {
     ...follower,
-    mergeEvidence: { ...evidence(follower), observedAt: "invalid" },
+    mergeEvidence: {
+      ...evidence(follower),
+      observedAt: "2026-02-30T16:45:00.000Z",
+    },
   };
   const state = mergeReadiness({ ...line, ready: [missing, invalid] });
   expect(state.line?.ready).toEqual([]);

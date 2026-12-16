@@ -16,7 +16,6 @@ import type {
   MergeRankingEvidence,
   WorkEvidence,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
-import { parseMs } from "../../plugin/shared/time.ts";
 import { hostLabel } from "./host-stamp.tsx";
 import {
   type Forges,
@@ -417,8 +416,20 @@ function revisionEvidence(shown: RelayWorkItem, other: RelayWorkItem) {
   };
 }
 
-/** Epoch milliseconds of a known observation, or null when it did not read. */
+const ISO_OBSERVATION =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** Epoch milliseconds of a dated observation from the snapshot. */
 export function observationMs(at: string | null | undefined): number | null {
-  const ms = at ? parseMs(at) : Number.NaN;
-  return Number.isFinite(ms) ? ms : null;
+  if (at == null || !ISO_OBSERVATION.test(at)) return null;
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) return null;
+
+  // Browsers can roll an impossible date into the next month.
+  const wall = at.slice(0, 19);
+  const wallMs = at.endsWith("Z") ? ms : Date.parse(`${wall}Z`);
+  return Number.isFinite(wallMs) &&
+    new Date(wallMs).toISOString().startsWith(wall)
+    ? ms
+    : null;
 }
