@@ -18,6 +18,9 @@ coded failures with [Jig's shapes](../plugin/shared/shapes.ts). Infer
 and generate the [Jig Protocol](../plugin/protocol/README.md) chapter,
 examples and machine-readable JSON schemas from those definitions
 ([ADR-0020](../docs/adr/ADR-0020-protocol-chapters-are-generated-and-gated.md)).
+The [release that owns an interface](hosted-hub.md#what-each-installation-includes)
+publishes its definitions. Package only the needed operations with
+each client. A new dashboard operation alone changes no plugin files.
 Reject unrecognized fields on instructions and permission-bearing inputs.
 Only pass validated fields to handlers.
 
@@ -50,8 +53,12 @@ with a compatible reader. Managed work pauses on incompatibility.
 Make one coordinated breaking cutover. Upgrade the hub, dispatchers and
 dashboard together. Retire the earlier [host protocol](control-plane.md)
 without its 60-day overlap. Reject stale clients and require a fresh
-handshake and snapshot. For subsequent releases restore the 60-day window
-in either direction. Changes beyond capability negotiation then require a
+handshake and snapshot. For subsequent releases support the hub, app,
+dispatcher and integration runtime protocols released within 60 days in
+either direction. Older packages can keep working when required
+capabilities still match. Test actual combinations. The independently
+released harness and plugin negotiate their local interface within their
+declared range. A wire change beyond capability negotiation requires a
 new path served alongside the old one for 60 days. Keep readers for retained
 messages or migrate them before retiring a version. Test old and new peers
 in both directions, independently of the published chapter's version.
@@ -71,8 +78,8 @@ transforming them. Keep framework imports outside the core.
 An isolated [Bun](../GLOSSARY.md) trial with release candidates exercised
 a held viewer request, a separate host submission, client type errors and
 rejected inputs. The browser bundle only compiled. Release verification
-needs pinned, licensed, reproducible [vendored bundles](../CONTRIBUTING.md#adding-or-changing-a-plugin-skill),
-an installed copy without dependencies, a real browser reconnect, isolation
+needs pinned, licensed, reproducible builds, an installed server without
+the plugin or checkout, a real browser reconnect, isolation
 between listeners, signed error responses and slow-client load tests.
 
 Start each new subscription with a 30-second [long poll](../GLOSSARY.md)

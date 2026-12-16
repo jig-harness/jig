@@ -3403,6 +3403,10 @@ make, use the entry's term instead.
   installed alongside the [proposed hosted hub](design/hosted-hub.md)
   on one machine. It runs under a separate account and follows the same
   rules as a remote execution host.
+- <a id="integration-runtime"></a>**Integration runtime** — a separately
+  installed connector for a [private hub](design/hosted-hub.md#what-each-installation-includes).
+  It reads changes from approved sources and reports observations to the
+  hub. It has no authority to run tasks or change those sources.
 - <a id="authority-generation"></a>**Authority generation** — the increasing
   number that identifies which coordinator may schedule a repository's
   work in the [hosted hub proposal](design/hosted-hub.md). A handover or

@@ -1580,6 +1580,10 @@ for teams without a private-network front are designed in
 
 ### Where it lives
 
+This describes the original packaging. The [hosted hub proposal](hosted-hub.md#what-each-installation-includes)
+separates the hub and dispatcher release from the local harness and
+agent plugin. Package locations below refer to the earlier layout.
+
 `jig hub` is `plugin/hub/`, registered in `plugin/jig.ts` beside `dispatch`,
 `gc`, `ask` and `send`, and released with the plugin, so a host and its
 hub agree on the protocol by version, within the window
@@ -1612,7 +1616,7 @@ hosts announce ([Owner duties](#owner-duties)). The routine work:
   above and install it on the served repositories; create the tracker
   application; set up the tunnel's path rule; on a shared machine, the
   hub's OS user and container. `jig doctor hub` checks each.
-- **Upgrades**: the hub is upgraded with the plugin, before its hosts,
+- **Upgrades before the proposed cutover**: the hub is upgraded with the plugin, before its hosts,
   through `jig install hub` on the process adapter and the platform's
   deployment tool on the Cloudflare adapter.
 - **Backups**: `jig hub backup`, daily by default, of the part that cannot

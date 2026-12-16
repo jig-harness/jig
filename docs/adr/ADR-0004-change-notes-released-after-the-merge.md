@@ -2,10 +2,10 @@
 title: "ADR-0004: A pull request adds a change note; the release is written after the merge"
 type: adr
 status: amended
-description: "Pull requests never add to CHANGELOG.md's open sections or move the plugin version; a release step on main writes their change notes and moves the version, and the release commit is tagged once its gates pass"
+description: "A release step on main turns change notes into a version and tags the commit once its gates pass. After the hosted hub cutover each product releases independently."
 lifecycle: permanent
-version: "1.5"
-last_updated: 2026-10-19
+version: "1.6"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-10-15
 supersedes: ~
@@ -15,7 +15,7 @@ tags: [adr, release, changelog, parallel-work]
 
 # ADR-0004: A pull request adds a change note; the release is written after the merge
 
-**Status:** Approved · **Date:** 2026-10-15 · **Deciders:** Jig's maintainers
+**Status:** Amended · **Date:** 2026-10-15 · **Deciders:** Jig's maintainers
 
 ## Context
 
@@ -190,3 +190,24 @@ longer reaches them; it remains true of a machine that follows `main`. After
 the tag jobs, the release workflow moves the `latest` channel to the newest
 tagged version, with the same App and environment, through
 `.github/workflows/channels.yml`.
+
+### 2026-12-16 — Release each product independently (v1.6)
+
+At the [installation split](ADR-0002-the-plugin-is-its-directory.md),
+apply the release rule per product. Keep `v<version>` and the existing
+marketplace channels for the plugin. Tag the local harness tools
+`harness-v<version>` and the [hub](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
+`hub-v<version>`. Each has its own version, change notes, changelog and
+rollback. A hub fix can reach operators without updating anyone's skills.
+
+Request a version bump in a change note for each product affected,
+including through shared build inputs. After merge, group waiting notes
+by product and choose the largest requested bump in each group. Tag
+each release only after its checks pass. An unchanged product keeps its
+version, artifacts and channels. Test a change to each product alone
+and a shared change that reaches several.
+
+Keep operator instructions for migration and recovery with the affected
+release. A hub upgrade leaves the consumer repository's
+[`jig.reconciled`](ADR-0017-a-repository-records-the-jig-version-it-reconciled.md)
+unchanged. That field tracks plugin releases.

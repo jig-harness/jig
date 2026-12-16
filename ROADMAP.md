@@ -260,6 +260,11 @@ People run skills directly on their machines or use the hub for
 automation. The simplest setup runs the hub and a dispatcher together.
 A team can add more machines as it grows.
 
+The [agent plugin](design/hosted-hub.md#what-each-installation-includes)
+would carry only the extensions each agent tool needs. Tools on the
+same machine would share a local harness. The hub and its dashboard
+could then ship updates independently of agent installations.
+
 The hub learns of changes from the forge and tracker and checks for
 anything it missed. A private installation can read those changes on
 a schedule. The hub shows what needs attention and offers work to

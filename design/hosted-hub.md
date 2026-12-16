@@ -26,7 +26,7 @@ The proposal changes no installed behavior.
   hub. They keep their own claims, local state and handoff records.
 - **Run the hub for automation.** The simplest installation starts the
   application with one [attached dispatcher](../GLOSSARY.md#attached-dispatcher)
-  on the same machine. Both install and upgrade together.
+  on the same machine. The installer selects compatible versions.
   The operator sees the machine and its health
   in the dashboard and can add remote hosts later. Even one machine
   depends on a working hub for scheduling.
@@ -37,6 +37,73 @@ the machine and its accounts. The harness performs a bounded task.
 Supervise the dispatcher separately under its own operating system user,
 with private state and credentials. Use the same enrollment checks over
 loopback as for a remote host.
+
+## What each installation includes
+
+Today [one installer and version](control-plane.md#where-it-lives) keep
+the host and hub in step. Each agent tool also caches the server, dashboard
+and dispatcher. On 2026-12-16 we summed the file sizes under `plugin/`
+selected by the [release filter](../tools/plugin/artifact.ts) at
+`v0.441.0`. Each copy carries 30,947,490 bytes. The entire `hub/`
+directory, including client code, accounts for only 6.82%. Skill
+scripts alone account for 11,366,261 bytes. Move the bulk of skill
+execution out of these caches too.
+
+Keep one repository and the current license. Offer one setup that can
+install compatible components together. A package can share a release
+with others and still run separately.
+
+| Package | What runs where | Release |
+| --- | --- | --- |
+| Agent plugin | Skills, prompts, adapters, hooks and minimal launch code inside each agent tool | `v<version>` |
+| Local harness [command-line interface](../GLOSSARY.md) (CLI) | Machine installation of the `jig` executable, skill implementations and worker runtime | `harness-v<version>` |
+| Hub | Server, storage, scheduler and outbound notifications on the team's infrastructure | `hub-v<version>` |
+| App | Separately built dashboard served by the hub to a browser or phone. No additional server. | Hub |
+| Dispatcher | Supervised on each execution host with workspace launcher, hub client and trusted publisher | Hub |
+| [Integration runtime](../GLOSSARY.md#integration-runtime) | Separately installed poller where it can read sources and submit observations to a private hub | Hub |
+
+For **local use**, install the harness once and the plugin in each agent
+tool. For **automation**, add the hub with its app and one dispatcher.
+Expose only the webhook routes senders need. For a **private installation**
+add the [integration runtime](hub-interfaces.md#external-sources-and-chat)
+with read-only source access and credentials limited to reporting
+observations. Each **remote host** adds a dispatcher to its local setup
+without installing the server. Each worker is a task invocation.
+
+Claude Code and Codex install only the [agent plugin](../docs/adr/ADR-0002-the-plugin-is-its-directory.md)
+through their marketplaces. The same boundary applies to future adapters.
+Share one installed harness per compatible version across tools.
+The [current launcher](../plugin/runtime/launcher.ts) resolves back into
+the plugin. At cutover retire that route. Find the standalone executable
+by an explicit trusted absolute path or a record written by its installer
+outside the workspace. Launch it without a shell or a search on `PATH`.
+Check its version and capabilities against the plugin's supported range.
+Exchange bounded, versioned requests and results over standard input
+and output. Explain missing or incompatible tools with the install or
+upgrade command. Never search the checkout or download code on invocation.
+The harness works without a marketplace, dispatcher or hub for local work.
+On a managed host the dispatcher invokes a compatible harness and supplies
+a scoped work order. Workers use the same lightweight plugin.
+
+Build each package with only its needed shared code and generated
+[client contracts](hub-interfaces.md#one-definition-for-each-message).
+Forbid runtime imports between installations. Move [change areas](../.config/change-areas.yaml),
+portability, failure, record and telemetry checks and any
+[merge protections](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+with the code. Give each release its own [notes](../docs/adr/ADR-0004-change-notes-released-after-the-merge.md)
+and upgrade checks. A dashboard feature releases only the hub. A prompt
+edit releases only the plugin. Operator migrations stay separate from
+[consumer plugin reconciliation](../docs/adr/ADR-0017-a-repository-records-the-jig-version-it-reconciled.md).
+
+After the [one cutover](#changing-mode-and-recovering-authority), upgrade
+and roll back compatible releases independently. Negotiate supported
+operations across the [60-day window](hub-interfaces.md#one-definition-for-each-message).
+The hub release lists compatible package versions and content digests.
+Reuse unchanged dispatcher and integration packages. A new dashboard
+needs no remote host upgrade while its required operations still work.
+Back up hub state before migrations. Block an older binary that cannot
+read the migrated schema or pending work. Require a proven reverse
+migration or the drained restore procedure before using it.
 
 ## How it works
 
@@ -126,7 +193,7 @@ rows and removals. A separate host subscription carries changed targets,
 kinds and revisions. Each resumes independently. Viewing a card costs
 no upstream call.
 
-In `plugin/hub/core/`, a deterministic evaluator consumes source changes,
+In the hub's portable core, a deterministic evaluator consumes source changes,
 requests, results and due deadlines. Index dependent work by issue, pull
 request, branch, decision and run. Mark affected targets pending with
 their newest revision. Combine repeated hints, preserve distinct requests
@@ -167,7 +234,7 @@ human decision can lift a human stop.
 
 ### What the dispatcher does
 
-A supervised process in `plugin/dispatch/` records pending changes before
+A supervised dispatcher records pending changes before
 advancing its cursor. It immediately resumes the long poll. No managed
 discovery tick or repository-wide wake stands between an answer and its
 target. A held connection, a burst of checks and a stalled worker must
@@ -288,7 +355,7 @@ on missing evidence. Advance a durable [authority generation](../GLOSSARY.md#aut
 outside the database backup cycle. Install compatible peers together,
 enroll against the pinned identity and rebuild snapshots. Refuse mixed
 generations. This cutover alone waives the [protocol overlap window](hub-interfaces.md).
-Rollback requires the same drained transfer of the entire installation
+Reversing the cutover requires the same drained transfer of the entire installation
 and a higher generation. Refuse rollback if prior software cannot safely
 represent active work.
 
@@ -309,6 +376,17 @@ paused.
 
 ## What would prove it works
 
+- [Test installed copies](../tools/plugin/plugin.test.ts) outside the
+  checkout without development dependencies. Run a local skill with only
+  the plugin and harness. Require zero hub downloads. Reject server,
+  dispatcher, dashboard or full skill implementations in the plugin.
+  Measure downloads, installed bytes per agent cache and total machine
+  footprint separately, including any fetched history. Skill files outside
+  script directories occupy 2,770,398 bytes. Explore a plugin around
+  three mebibytes including hooks and
+  launchers. Set a size limit only after testing the working package.
+  Release a hub-only change and confirm the plugin and harness retain
+  their versions and exact bytes. Repeat in the other direction.
 - Replay the example with no dispatchers through the conflict. Resume a
   phone after cursor expiry. Expect the same cards as a fresh browser,
   no old merge command and no host required for discovery.

@@ -2,10 +2,10 @@
 title: "ADR-0002: The plugin is the plugin/ directory, and every change to it ships as a version"
 type: adr
 status: amended
-description: "Agent tools install only plugin/, from release channels built out of each version's tag; everything a skill needs lives there, and each change is a tagged version"
+description: "Agent tools install plugin/ from tagged releases. At the hosted hub cutover only agent extensions ship through these channels."
 lifecycle: permanent
-version: "1.6"
-last_updated: 2026-10-19
+version: "1.7"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-10-09
 supersedes: ~
@@ -15,7 +15,7 @@ tags: [adr, plugin, release]
 
 # ADR-0002: The plugin is the plugin/ directory, and every change to it ships as a version
 
-**Status:** Approved · **Date:** 2026-10-09 · **Deciders:** Jig's maintainers
+**Status:** Amended · **Date:** 2026-10-09 · **Deciders:** Jig's maintainers
 
 ## Context
 
@@ -183,3 +183,29 @@ the source tree (a rollback would rewind the branch, and the development
 files would still reach every machine); and promoting on a schedule without
 a person (no one has yet run the promotion rule long enough to trust it
 unattended).
+
+### 2026-12-16 — Only agent extensions ship through the marketplace (v1.7)
+
+At the [hosted hub cutover](../../design/hosted-hub.md#what-each-installation-includes),
+limit `plugin/` to skills, prompts, hooks, agent adapters and the minimum
+code and assets the agent loads. The [marketplace](../../GLOSSARY.md)
+lets the agent tool discover and update these extensions. Using it to
+install a service would make a dashboard fix update every agent and tie
+a running service to an agent's cache.
+
+Move skill execution tools and worker launchers into the local harness.
+Install it and any services separately. A skill invokes the harness
+through a versioned request and response interface. Resolve the executable
+only from a trusted absolute path or the installer's record in trusted
+user state. Check the supported interface range and required capabilities
+before use. If unavailable, explain what to install and block that
+operation. Installing the plugin fetches no other product. Local skills
+outside managed work need no hub.
+
+Package shared code from one source at build time. Each product carries
+only the [generated contracts](ADR-0020-protocol-chapters-are-generated-and-gated.md)
+it uses. No product imports another installation at runtime. Check the
+contents, dependencies and installed size of the channel build against
+an explicit file list and [size limit](../../design/hosted-hub.md#what-would-prove-it-works).
+Test discovery and missing-tool errors without the harness, then run a
+local skill with it. Both tests run without a checkout or hub.

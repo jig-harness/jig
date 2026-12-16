@@ -107,7 +107,10 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Keep the auditor current**: re-evaluate the audit skill against the change
   and note what changed in the PR.
 - **Anything under `plugin/`** follows [plugin/AGENTS.md](plugin/AGENTS.md) and
-  ships as a new version.
+  ships as a new version. For the hosted hub cutover see
+  [packaging](docs/adr/ADR-0002-the-plugin-is-its-directory.md),
+  [releases](docs/adr/ADR-0004-change-notes-released-after-the-merge.md)
+  and [contracts](docs/adr/ADR-0020-protocol-chapters-are-generated-and-gated.md).
 - **Outbound calls go through their governed transport**
   ([ADR-0021](docs/adr/ADR-0021-outbound-calls-are-governed.md),
   [design/outbound-calls.md](design/outbound-calls.md)): reuse answers before

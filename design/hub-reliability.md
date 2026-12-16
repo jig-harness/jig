@@ -49,8 +49,8 @@ can supervise concurrent work under these contracts. Reopen that choice
 for the hosted workload under [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md).
 Require the same cancellation and cleanup tests through
 [Elysia and Eden Treaty](../GLOSSARY.md#elysia-and-eden-treaty) on
-[Bun](../GLOSSARY.md), a portable core, a reproducible
-[vendored bundle](../CONTRIBUTING.md#adding-or-changing-a-plugin-skill)
+[Bun](../GLOSSARY.md), a portable core, reproducible
+[independent packages](hosted-hub.md#what-each-installation-includes)
 and [one error model](../docs/adr/ADR-0012-failures-as-values.md).
 The contracts apply whichever runtime passes.
 

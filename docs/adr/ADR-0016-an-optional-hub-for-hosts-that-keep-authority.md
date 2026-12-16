@@ -59,10 +59,10 @@ decision below was taken with that measurement as the gate to building.
 
 The [hosted application amendment](#2026-12-16--hosted-application-and-managed-mode-v111)
 sets the target for automation. At cutover it replaces the rules below on
-independent dispatch, offline fallback, workflow ownership and dispatcher
-lifetime. It also changes how the hub serves readers, receives observations
-and delivers notifications. Existing installations retain the earlier
-behavior until they upgrade.
+independent dispatch, offline fallback, workflow ownership, dispatcher
+lifetime and release with the plugin. It also changes how the hub serves
+readers, receives observations and delivers notifications. Existing
+installations retain the earlier behavior until they upgrade.
 
 Jig adds an optional [shared control plane](../../GLOSSARY.md), the
 [hub](../../GLOSSARY.md), released with the `jig` plugin. A host enrolls
@@ -462,6 +462,24 @@ on the hub machine. A team can also use remote dispatchers. This gives
 every automated task one history and one authority, at the cost of
 pausing automation during outages.
 
+**Release the hub independently of agent installations.** One
+[hub version](ADR-0004-change-notes-released-after-the-merge.md) covers the
+server, app, dispatcher and private integration runtime. Build the web
+and mobile app separately, preserving the
+[reproducible dashboard build](ADR-0001-bun-typescript-toolchain.md).
+The hub initially includes and serves the app. It runs in the browser.
+Keep storage libraries and migrations with the server.
+
+The [hub release](../../design/hosted-hub.md#what-each-installation-includes)
+identifies each package by digest. It can reuse compatible dispatcher
+and integration packages unchanged. The default installation selects
+the attached dispatcher from that release. A remote host installs only
+the dispatcher alongside its local tools. A dashboard-only update
+requires no remote upgrade. In either setup the dispatcher keeps its
+own process, credentials and state.
+Workers use the agent's [plugin](ADR-0002-the-plugin-is-its-directory.md)
+and compatible local tools on their own release schedules.
+
 A new pull request must appear while every dispatcher is offline. The
 [hosted hub](../../design/hosted-hub.md) may serve the dashboard and its
 web API directly from a [stored inventory](../../design/hub-data.md).
@@ -470,8 +488,8 @@ authorized viewers. Host reports describe execution and retain their own
 age. The forge and tracker remain authoritative for their facts.
 
 Expose a webhook route only to senders that need one. A fully private
-deployment can rely on a separate [polling integration](../../design/hub-interfaces.md#external-sources-and-chat).
-It calls out with read-only source access and can submit observations
+deployment can install the [integration runtime](../../design/hub-interfaces.md#external-sources-and-chat)
+separately. It polls with read-only source access and can submit observations
 only for its assigned namespace. It has no execution or approval rights.
 
 The hub may send signed [webhook notifications](../../design/hub-interfaces.md)
@@ -539,9 +557,9 @@ outside the backup cycle. Keep independently anchored
 [replay evidence](../../design/hub-data.md#storage-and-retention) before
 acknowledging consequential changes. Block recovery on a gap.
 Upgrade hub, dispatchers and dashboard together.
-Require a fresh handshake and snapshot before resuming. Rollback requires
-the same coordinated drain, reconciliation and a higher generation.
-Refuse it if earlier software cannot safely represent the work.
+Require a fresh handshake and snapshot before resuming. Reversing this
+cutover requires the same coordinated drain, reconciliation and a higher
+generation. Refuse it if earlier software cannot safely represent the work.
 
 Require [fresh registration](../../design/hub-interfaces.md#registering-a-dispatcher)
 at cutover, even for an attached dispatcher. Bind approval to verified
@@ -550,9 +568,14 @@ on every enrolled request. Retire bearer-only access. Keep the signed
 leave acknowledgement after revocation specific to the old enrollment.
 
 Waive the [60-day compatibility window](../../design/hub-interfaces.md#one-definition-for-each-message)
-only for this cutover. Subsequent releases negotiate capabilities and
-support peers released within 60 days in either direction. Serve a new
-incompatible path alongside the previous one for 60 days.
+only for this cutover. Subsequently the hub, app, dispatcher and
+integration runtime negotiate message versions and capabilities.
+Support peers released within 60 days in either direction.
+Serve a new incompatible path alongside the previous one for
+60 days. Test old and new peers in both directions. An operator can then
+upgrade or roll back the hub independently of agents. Test migrations
+against retained data and refuse rollback if the older reader cannot
+recover all current work and authority records.
 
 Test a disconnected writer resuming after reassignment, a restored
 database, and a lost reply after a successful write. Verify that delayed

@@ -229,8 +229,9 @@ The standalone local harness runs `do-item` and `drive-pr` without a hub
 for unmanaged work. At [cutover](hosted-hub.md#changing-mode-and-recovering-authority),
 mark the start of measurement coverage and leave earlier gaps visible.
 Managed automation starts with a hub and one attached dispatcher on the
-same machine. More hosts can attach later. Run the [Bun](../GLOSSARY.md)
-hub with SQLite in a container under a separate operating system user,
+same machine. More hosts can attach later. Build the [Bun](../GLOSSARY.md)
+hub container from the [server release](hosted-hub.md#what-each-installation-includes).
+Run it with SQLite under a separate operating system user,
 isolated from sessions. A private installation can use a [polling integration](hub-interfaces.md#external-sources-and-chat)
 with read-only source access and permission to submit observations alone.
 Webhook delivery requires a listener reachable by the sender.

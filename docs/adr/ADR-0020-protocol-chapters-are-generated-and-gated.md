@@ -1,11 +1,11 @@
 ---
 title: "ADR-0020: A Protocol chapter is generated from the code and agrees with it by a gate"
 type: adr
-status: draft
+status: amended
 description: "Each contract Jig's parts and outside readers share has one chapter of the Jig Protocol, whose values are generated from the code's own tables and whose gate fails the build when the chapter and the code disagree; the chapter's authority is its gate, a stable chapter only grows within its own chapter version, and no specification is written by hand"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-11-22
+version: "1.1"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-11-13
 supersedes: ~
@@ -15,7 +15,7 @@ tags: [adr, protocol, docs, generated-artifacts, plugin]
 
 # ADR-0020: A Protocol chapter is generated from the code and agrees with it by a gate
 
-**Status:** Draft · **Date:** 2026-11-13 · **Deciders:** Jig's maintainers through pull-request review
+**Status:** Amended · **Date:** 2026-11-13 · **Deciders:** Jig's maintainers through pull-request review
 
 ## Context
 
@@ -137,3 +137,18 @@ is not open, a stable one that names an item, and a stable chapter that
 lost or changed a value the integration branch's copy holds without raising
 its version. That the Protocol ranks where point 4
 says is review's to hold.
+
+## Amendments
+
+### 2026-12-16 — Publish each contract with its producer (v1.1)
+
+At the [installation split](ADR-0002-the-plugin-is-its-directory.md),
+point 1 and the release consequence apply per product. The product
+defining a contract publishes its generated chapter and machine-readable
+schemas with its own release. Readers can get these without installing
+an agent plugin. Generate each client's types and validators from the
+same definitions, limited to the operations it uses. Keep only the
+chapters a skill needs in the installed plugin. Check those copies
+against the published contracts. A hub-only contract change leaves
+the plugin untouched. Chapter versions and stability checks stay
+independent of [product versions](ADR-0004-change-notes-released-after-the-merge.md).
