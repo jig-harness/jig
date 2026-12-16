@@ -186,6 +186,13 @@ Every table's key starts with its partition:
 - **One directory partition** holds what spans them: the list of
   partitions, each host's scope, the viewer grants, the budgets and the
   cost ledger, and the audit trail.
+- **An optional slot-pool partition** (`pool:<name>`) per configured
+  [slot pool](../GLOSSARY.md#slot-pool) holds that pool's capacity, member
+  shares, per-host heartbeats and active
+  [slot leases](../GLOSSARY.md#slot-lease) across dispatch and workers
+  ([hub-slot-pools.md](hub-slot-pools.md),
+  [ADR-0016 v1.11](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--optional-soft-expiring-slot-pools-across-hosts-v111)).
+  Each pool admission touches only its pool partition.
 
 A call that spans partitions (`changes` across a host's repositories, the
 source feed's snapshot) reads each partition's stored projection and merges
@@ -1752,6 +1759,10 @@ passes; and the 50-host load test meets its targets on the process adapter.
 Future work kept as separate designs (not bundled into the claims and
 owner-leases wave):
 
+- **Shared account slot pools:** optional soft expiring-lease online
+  concurrency sharing across enrolled hosts and workers with normal local
+  offline fallback ([hub-slot-pools.md](hub-slot-pools.md),
+  [ADR-0016 v1.11](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--optional-soft-expiring-slot-pools-across-hosts-v111)).
 - **Cross-host account quota and wall pacing:** requires its own amendment
   to [ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)
   with opaque pool identifiers so no login or credential leaves a host.

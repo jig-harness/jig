@@ -1,71 +1,88 @@
 # Sharing one account's slots across hosts
 
-**What problem this solves.** Two machines share an account that can run
-14 agents. An 8/6 split leaves six places empty when only the first machine
-has work. Saving two places for workers on each machine also withholds four
-from dispatch. An operator should be able to set the limit once, let either
-machine use spare capacity and see why a launch waits.
+**What problem this solves.** Two or more machines share one concurrency-capped
+account that can run 14 agents. A static 8/6 or 7/7 split strands paid capacity
+whenever one host is locally compute-bound, load-capped or idle while a peer host
+has queued work. Reserving two worker places on each machine also withholds
+four places from dispatch instead of two across the fleet. An operator should
+set the account's limit once, let any healthy host borrow spare capacity online,
+and see why a launch waits.
 
-This is a proposal extending [plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
-after [the hub's second wave](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice).
-It needs the [draft amendment below](#draft-amendment-to-adr-0016).
-No setting here is enabled today.
+This design extends
+[plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
+after
+[the hub's second wave](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice)
+under
+[ADR-0016 v1.11](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--optional-soft-expiring-slot-pools-across-hosts-v111).
+Pooling is strictly opt-in per account: only accounts explicitly bound via
+`shared_pool` participate, while every unbound account (the default for
+accounts whose billing or usage economics do not benefit from cross-host slot
+coordination) keeps its existing local behavior untouched with zero slot-pool
+traffic.
 
-**Recommended first release.** Lease spare places online and protect
-smaller limits offline. With a ceiling of 14 and host limits of 10 and 8,
-the busy host can use ten places while its peer keeps four. If contact
-fails, neither host has to stop a session. The price is that six and four
-are the most they can safely refill to on their own.
+**Approved model.** Use a **soft, expiring-lease pool** online while
+preserving normal independent host limits offline. With a capacity of 14, a
+fleet-wide worker reservation of 2, and generous online shares (for example 12
+or 14 per host), a busy host can use up to 12 dispatch places while a peer is
+compute-bound or idle. During a hub outage or startup quarantine, each host falls
+back to its own local `max_per_account` limit. A silent host's leases expire
+automatically after the lease lifetime plus drain margin (six minutes), freeing
+its slots without manual intervention. A network partition or lost host can
+leave sessions running after expiry, while any host may admit again up to its
+fallback cap. The resulting excess includes the still-running online grants as
+well as fallback starts; it is not bounded by the sum of fallback caps. That is
+a soft guarantee, not a bound; provider backoff and Jig's existing local
+[walls](../GLOSSARY.md) limit the operational consequence but do not fence those
+sessions.
 
-## Decisions before implementation
+## Settled decisions
 
-| Choice | Recommendation | Alternative and cost |
+| Choice | Approved decision | Alternative and trade-off |
 | --- | --- | --- |
-| What can start while cut off? | Protect the ceiling. Allow a smaller, pre-agreed local limit even in a one-sided outage. | Keep 8/6 offline with 10/8 online and accept up to 18/14 across repeated partitions. Use the existing static split if full offline capacity and a hard limit both matter. |
-| When can a silent host's place be reused? | Expire the permission automatically. Keep counting any session that could still run until its end is established. | Free every place after six minutes only with an independent, enforceable bound on session lifetime or a provider that fences further use. Otherwise a lost host can cause overbooking. |
-| Who can start pooled workers? | Only a trusted host launcher that can isolate its state from agents. Keep ordinary accounts available elsewhere. | Giving sessions a worker-only credential would let them hold places or claim exits outside local admission. Waiting for the next host tick adds up to a tick of startup delay. |
+| Online vs. offline concurrency guarantee | Soft expiring-lease ceiling online, normal local `max_per_account` fallback offline. Preserves independent dispatch at 2–50 hosts and lets a healthy host borrow the full pool when peers are compute-bound or idle. | Strict zero-overbooking needs protected offline headroom sized for the configured hosts and their fallback caps. Some configurations retain offline dispatch; generous shares or many hosts can consume that headroom, block online burst capacity, and leave paid slots idle. |
+| Reclaiming a silent host's slots | Automatic expiry after `LEASE_MS + DRAIN_MS` (5 minutes + 60 seconds), matching hub claims. No indefinite stranded capacity or manual retirement drills. | Retaining charges for unconfirmed sessions indefinitely strands up to 71% of a 2-host pool until an administrator verifies machine decommissioning or revokes per-host provider keys. |
+| Policy and membership changes | Apply new pool limits online via a new policy generation; hosts above a lowered share or capacity drain naturally on exit. | Stop-the-world fleet drains halt all new launches for 45–60 minutes on every share or membership tweak and stall if any host is temporarily offline. |
+| Release 1 local trust boundary | Use the host's trusted single-operator boundary with one cross-process lock between `jig dispatch` and `jig worker`. Works for both API-key provider accounts and subscription accounts today. | Requiring an operating-system separate-identity launcher, per-session sandboxes, and credential-injecting forwarders blocks Release 1 across platforms and excludes subscription clients. Kept as optional future hardening for hostile-session confinement. |
+
+## Validation approach
+
+The architecture is selected for its invariants, not an untracked economics
+replay. Before implementation proceeds, a checked-in simulator and deterministic
+trace inputs must compare pooled, strict, and static admission under load caps,
+shifting demand, worker reservations, outages, and host loss. The acceptance
+gates below define the required scenarios and the implementation PR records the
+seed, parameters, and results. Until then, this design makes no quantitative
+throughput, wait-time, utilization, or overbooking-duration claim.
 
 ## How it works
 
 ### What counts
 
-A [slot pool](../GLOSSARY.md#slot-pool) represents the part of one account's
-concurrency limit assigned exclusively to participating hosts. One
-[slot lease](../GLOSSARY.md#slot-lease) covers one potentially running
-dispatch session or one concurrent worker brief. A batch running four briefs
-at once takes four places. A waiting brief takes none. An agent running
-a worker on the same account takes two places together with that worker.
+A [slot pool](../GLOSSARY.md#slot-pool) represents the shared concurrency
+ceiling of one account across participating hosts. One
+[slot lease](../GLOSSARY.md#slot-lease) covers one live or pending dispatch
+session or one concurrent worker brief. A batch running four briefs at once
+takes four places; a waiting brief takes none. An agent running a worker on the
+same account takes two places together with that worker.
 
-Count pending, live and uncertain starts. The host chooses the account,
-checks local policy, launches and establishes exit. The hub can refuse a
-place. It cannot certify an exit, steer a session, grant repository access
-or override a local refusal. The guarantee assumes one authoritative hub,
-trusted cooperating launchers and one durable admission record per host.
-It covers simultaneous sessions. A faulty or dishonest allocator can
-overbook the pool, even with signed answers. A provider can separately
-limit requests, tokens, spend or agents inside a session.
+The host chooses the account, checks local policy (including local load gauges,
+walls, spend caps, and stage caps), launches the runtime, and establishes exit.
+The hub arbitrates online capacity grants and tracks active leases with
+expiration deadlines.
+It never steers or cancels a running session, grants repository access, or
+overrides a local refusal. A provider can separately limit requests, tokens,
+spend, or sub-agents inside a session.
 
-Use a separate pool for each independent ceiling. Deduct the **maximum**
-outside use before choosing capacity, including manual sessions, hosts
-without enrollment, old clients and independent tools. For example, reserve
-two of 16 for those callers and configure 14. An outside consumer with
-unbounded use defeats an account-wide guarantee. Jig cannot discover that
-two names on different machines bill the same subscription without sharing
-identity. The operator verifies the mapping and prevents bypass.
-
-**Admission test for a profile.** From an admitted session try to open
-another client, copy the login for later use and leave a child running
-after exit. Require evidence that the trusted harness confines account
-access to the counted execution, or an independently enforced upper
-bound on every bypass charged to outside headroom. Exclude a profile
-with reusable session-accessible secrets and no such bound. This can
-exclude subscription clients. Pooling alone cannot make them safe.
+Use a separate pool for each independent account ceiling. Deduct expected
+outside use (manual sessions, non-enrolled hosts, or independent tools) when
+choosing `capacity`. Jig cannot infer that two local account names on different
+machines bill the same vendor account; the operator verifies the mapping and
+configures an opaque pool name.
 
 ### Settings and activation
 
 The [hub settings](../plugin/hub/process/settings.ts) gain an optional
-top-level mapping. Keys under `hosts` are enrolled host IDs, shown as A and B
-in the examples that follow.
+top-level `slot_pools` mapping. Keys under `hosts` are enrolled host IDs:
 
 ```yaml
 slot_pools:
@@ -73,32 +90,26 @@ slot_pools:
     capacity: 14
     reserve_for_workers: 2
     hosts:
-      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {max_share: 10}
-      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {max_share: 8}
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": { max_share: 12 }
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": { max_share: 12 }
 ```
 
-- A pool name matches `^[a-z][a-z0-9_-]{0,62}$`. It is opaque, chosen
-  independently of any login, key, account name or digest. No provider
-  metadata goes to the hub. Reject duplicate or unknown keys and nulls.
-- Require integer `capacity` from 1 to 500, integer `reserve_for_workers`
-  from 0 to capacity (default 0), and a nonempty `hosts` mapping keyed by
-  the [host protocol's ID](../plugin/hub/core/host-wire.ts). Each value
-  is a mapping with optional integer `max_share` from 1 to capacity
-  (default capacity). For the first release bound renewal work to four
-  pool partitions and 500 combined places per host. Validate encoded
-  sizes too. Confirm both bounds under load before release.
-- Listing a host requires administrator approval of its current enrollment
-  and dispatcher incarnation. Bind that approval in the pool. Reusing an
-  ID, joining a repository, self-enrolling or becoming its owner grants no
-  pool rights. Credential rotation preserves the enrollment. Verify normal
-  repository scope separately on each new start. Bind each reservation
-  to its repository and approved scope revision. Recheck both at
-  `slot-start`, including for restored reservations. Reject a mismatch.
-  Narrow scope through the same disable and drain as a policy change
-  when it affects offline rights.
+- A pool name matches `^[a-z][a-z0-9_-]{0,62}$`. It is opaque and independent
+  of any login, key, account name, or digest. No provider metadata or
+  credential reaches the hub. Reject duplicate or unknown keys and nulls.
+- Require integer `capacity` from 1 to 500, integer `reserve_for_workers` from
+  0 to `capacity` (default 0), and a nonempty `hosts` mapping keyed by the
+  [host protocol's ID](../plugin/hub/core/host-wire.ts). Each host entry has an
+  optional integer `max_share` from 1 to `capacity` (default `capacity`).
+- Bound hub work to at most four pool memberships and 500 combined active
+  leases per host, and validate encoded payload sizes on every route.
+- Listing a host in `slot_pools` requires an approved host enrollment in the
+  directory partition. Reusing a host ID, self-enrolling, or holding a
+  repository owner lease grants no pool rights. Verify repository scope on
+  every new `slot-acquire` and `slot-sync`.
 
-A host adds `shared_pool` to an existing subscription or provider in
-`dispatch.yaml`. Here is the relevant part of A's entry.
+A host binds an existing subscription or provider account in `dispatch.yaml` by
+adding `shared_pool`:
 
 ```yaml
 accounts:
@@ -107,610 +118,408 @@ accounts:
     config_dir: /home/me/.claude-blue
     identity: me@example.com
     shared_pool: blue
-    max_per_account: 6
-    stage_caps: {rearm: 4}
+    max_per_account: 7
+    stage_caps: { rearm: 6 }
 ```
 
-Require an explicit non-negative safe integer `max_per_account` for bound
-accounts. Require one binding per pool per host across all roles and state
-roots. Reject local `reserve_for_workers` on a bound account, including an
-overlay. The existing usage-window `reserve` and `outside_consumers` retain
-their separate meanings. An absent `shared_pool` keeps today's behavior.
-Extend [the common fields](../plugin/dispatch/lib/account-fields.ts) and
-both account key lists. No repository may supply these fields.
+Require an explicit non-negative safe integer `max_per_account` on every bound
+account (this sets the host's offline fallback cap). Allow at most one account
+binding per pool per host across all roles and state roots. Reject local
+`reserve_for_workers` on a bound account (the pool's `reserve_for_workers`
+holds the fleet-wide worker headroom instead). Keep existing usage-window
+`reserve` and `outside_consumers` meanings unchanged. Extend
+[the common account fields](../plugin/dispatch/lib/account-fields.ts) and
+machine-local overlays; no repository configuration may supply `shared_pool`.
 
-- **Connected.** A positive base maximum sets the fallback cap. The
-  approved share replaces it for online capacity calculations, including
-  account weighting, full-account waits and worker candidate selection.
-  Zero always closes admission. A host that needs a lower hard ceiling
-  sets it in the local file.
+- **Connected.** The hub-approved `max_share` replaces `max_per_account` as the
+  host's online ceiling (for account weighting, full-account waits, and worker
+  candidate selection), bounded by any stricter local override in
+  `dispatch.local.yaml`. Zero always closes admission immediately.
 - **Local control.** In `dispatch.local.yaml`,
-  `accounts: {local-blue: {max_per_account: 3}}` caps both modes at 3,
-  even with free hub capacity. A positive override can only narrow the
-  online share and base fallback. Removing it restores the base rules.
-  No local rebinding. Retain the [overlay](../plugin/dispatch/lib/machine-local.ts)
-  rules for replacing stage maps and clamping inherited caps. For pooled
-  accounts a local settings problem closes starts even if a saved overlay
-  exists. Read again before committing each start. A zero base or local
-  maximum stops **all** new starts, including workers, takeovers and
-  pending replays. Keep accounting, renewing and settling running work.
+  `accounts: { local-blue: { max_per_account: 3 } }` caps both online and
+  offline admission at 3 even when the hub has free capacity. A positive local
+  override can only narrow admission; removing it restores normal limits. No
+  local rebinding to another pool. A zero base or local maximum stops all new
+  starts (dispatch, workers, takeovers, and pending replays) while continuing
+  to renew and end running work. Retain the
+  [overlay](../plugin/dispatch/lib/machine-local.ts) rules for stage maps.
 - **Stages.** Keep [stage caps](../plugin/dispatch/lib/account-stage-caps.ts)
-  absolute per host, validated against the base fallback as today. A
-  missing stage cap allows bursting. Zero bars even a shared-slot replay
-  of that stage. Use `pickup`, `rearm`, `followup`, `steward` and normalize
-  `drive` to `rearm`. Setting rearm to 4 on A and 3 on B bounds it to 7
-  fleet-wide. Without caps a stage can consume the whole dispatch allowance.
-  Show that exposure at setup. Add fleet stage policy only if local bounds
-  demonstrably strand work.
+  absolute per host. Setting `rearm: 6` on each host bounds re-drives locally
+  without preventing another stage from bursting into spare pool capacity.
+  Normalize `drive` to `rearm`.
 
-### Limits and the outage proof
+### Online admission and offline fallback rules
 
-Write `C` for capacity, `R` for the worker reservation, `S[h]` for a host's
-share and `P[h]` for the sum of **all other** hosts' shares. Check the
-following independently. Workers may fill any free place. Dispatch cannot
-use more than `C - R` even if workers are idle.
+Write `C` for pool `capacity`, `R` for `reserve_for_workers`, and `S[h]` for
+host `h`'s `max_share`. Let `T[h]` count host `h`'s live (non-ended,
+non-lapsed) leases in the pool and `D[h]` count its `dispatch` subset.
 
-| Limit | A | B | Rule |
-| --- | ---: | ---: | --- |
-| Online total on host | 10 | 8 | `S[h]`, subject to pool and local checks |
-| Safe offline total | 6 | 4 | `F[h] = min(base, S[h], max(0, C - P[h]))` |
-| Safe offline dispatch | 4 | 2 | `G[h] = min(F[h], max(0, C - R - P[h]))` |
-
-The hub computes the upper bounds without `base` and signs them for the
-host. The host applies its base and local limits. Show clipping explicitly,
-including 8/6 reduced to 6/4 if an operator keeps the old settings. Check
-the sum of base maxima at activation against capacity. No first-use
-fallback without a verified binding. A member can have zero offline
-capacity. A zero derived dispatch bound still permits eligible workers.
-
-**Why this holds.** At the instant of an offline start, every peer can
-already be at its maximum. The resulting total is at most `F[h] + P[h]`
-and dispatch at most `G[h] + P[h]` for a dispatch start. When the difference
-is negative, that kind cannot start. A host above a bound drains naturally.
-Check both counts under the same local lock, including outstanding starts.
-No clock or failure detector establishes free capacity.
-
-For online grants, let `T[h]` and `D[h]` count the host's distinct charged
-slots and its dispatch subset, including uncertain occupancy. Use the hub's
-upper bounds for F and G. Grant only if the **post-grant** counts pass
+- **Online grants.** Workers may fill any free place up to `S[h]` and `C`.
+  Dispatch cannot exceed `C - R` even when workers are idle. Grant a request
+  from host `h` only if the post-grant counts satisfy:
 
 ```text
 T[h] <= S[h]
-sum over h of max(T[h], F[h]) <= C
-sum over h of max(D[h], G[h]) <= C - R
+sum over all hosts of T[i] <= C
+sum over all hosts of D[i] <= C - R    (for kind = dispatch)
 ```
 
-Each maximum covers work the hub knows about or the most that host can
-reach on its own. A host can grow beyond those offline limits only after
-reporting its full inventory again. A new offline start dirties the
-inventory before spawn and invalidates outstanding online start decisions.
-Thus a reconnecting host cannot stack a fresh grant on invisible work.
-For 10/8 the protected places are exactly those peers cannot consume
-anyway. Check both sums on policy creation. Reject an impossible policy.
-
-**Fairness.** Serve eligible requests in transaction order. The share
-ceilings leave A six total places and B four even under sustained peer
-load. For dispatch alone those bounds shrink to four and two, and workers
-on the same host may fill its share. No guarantee of service order or
-worker placement. With more hosts, peer sums may leave no protected
-capacity. Show each bound, warn on zero and on shares summing below C.
-Require positive bounds for hosts that must make independent progress.
-Defer minimum shares, queues, priority and aging until measured waits
-justify sacrificing burst capacity.
-
-**Failure example.** A holds eight dispatches and two workers, B holds
-four dispatches. A three-minute outage leaves A at ten if nothing exits.
-Allowing B to reach six by starting two workers gives 16/14, two over
-(14.3%). Even a healthy B cannot tell whether A stopped. After expiry
-a naive hub could let B reach eight, giving 18/14 (28.6% over). Neither
-interval is bounded by the outage or the lease. With the limits above B
-stays at four and A starts nothing. If A falls to eight and reports it,
-B can reach six online. Static 8/6 offline with strict safety would
-require A never to exceed eight and B never to exceed six unless hosts
-first give up offline rights durably.
+- **Offline fallback.** When the hub is unreachable or returns a signed
+  startup quarantine (`503`), each host admits independently up to its local
+  `max_per_account` (and any `dispatch.local.yaml` cap), applying local
+  `stage_caps`, load gauges, spend caps, and walls as usual. No pool grant is
+  implied, and no reduced offline ceiling clips a host to zero at 3+ hosts.
+  Once the hub answers again, the host reconciles its active local leases with
+  `slot-sync` before requesting new online grants.
+- **Fairness.** Serve eligible requests in transaction order. Defer explicit
+  wait queues, priority aging, and minimum-share reservations until measured
+  multi-host wait traces show starvation under generous shares.
+- **Transient partition overlap.** If Host A holds 10 places online and contact
+  fails while Host B falls back to its local cap of 7, total concurrent
+  sessions can briefly reach 16–17/14 until sessions exit or contact resumes.
+  The hub never cancels running sessions; provider backoff and local
+  [walls](../GLOSSARY.md) absorb any brief throttling. Operators requiring
+  lower offline overlap simply set a smaller local `max_per_account` (for
+  example `6` and `4` on two hosts).
 
 ### One transaction per pool
 
 Extend [partition parsing](../plugin/hub/core/partitions.ts) with
-`pool:<name>`. One account spans repositories, hosts and workers. A single
-writer per pool serializes only competing admissions. The process adapter
-uses the shared SQLite database. A future adapter can give each pool its
-own Durable Object. Keep all decisions behind named [storage operations](../plugin/hub/core/storage.ts)
-in the portable core.
+`pool:<name>`. One pool spans repositories, hosts, and workers, so one
+partition per pool serializes only competing admissions for that pool. The
+process adapter stores pool tables in its shared write-ahead-log SQLite database (with
+chunked trims and short write transactions so webhook intake and other
+partitions stay within latency budgets). A future Cloudflare adapter gives each
+pool its own Durable Object. Keep all pool logic behind named
+[storage operations](../plugin/hub/core/storage.ts) in the portable core
+(`plugin/hub/core/`).
 
-Declare these tables in [the Drizzle SQLite schema](../plugin/hub/storage/schema.ts).
-Every key and index starts with `partition`. Times are integer milliseconds
-from the hub clock. Use generated, checked-in migrations and register
-each table in [the records registry](../plugin/shared/records/registry-hub.ts).
+Declare these tables in
+[the Drizzle SQLite schema](../plugin/hub/storage/schema.ts). Every primary key
+and index starts with `partition`. Times are integer milliseconds from the hub
+clock. Ship generated `drizzle-kit` migrations and register each table in
+[the records registry](../plugin/shared/records/registry-hub.ts).
 
-| Table | Primary key after partition | Fields and constraints |
+| Table | Primary key after `partition` | Fields and constraints |
 | --- | --- | --- |
-| `slot_pools` | none | Unique random generation, policy digest, capacity, worker reserve, state (`recovering`, `open`, `draining`) |
-| `slot_members` | host | Enrollment revision, incarnation, share, approved base, offline bounds, enabled flag, inventory confirmed flag, last command number, request digest and last result |
-| `slot_leases` | host, incarnation, lease ID | Generation, repository, scope revision, kind, canonical stage or null, grant time, lease expiry, start authorized flag, end time or null, expiry observed time or null |
+| `slot_pools` | none | Policy generation, policy digest, `capacity`, `reserve_for_workers`, `updated_at` |
+| `slot_members` | `host` | Enrollment revision, mutation `revision`, current incarnation, `max_share`, `enabled`, `heartbeat_at`, `lease_until`, `last_sync_at`, and whether re-enablement requires a successor incarnation |
+| `slot_member_incarnations` | `host`, `incarnation` | Every incarnation ever accepted for the member, its successor fence, and whether it is retired; the live database indexes this history, but it is not the restore authority |
+| `slot_leases` | `host`, `lease_id` | `generation`, `repository`, `kind` (`dispatch` or `worker`), `stage` (canonical stage or null), `granted_at`, original grant `revision`, `lease_until`, and `server_at`, `ended_at` (or null), `expiry_observed_at` (or null) |
+| `slot_sync_receipts` | `host` | Current `sync_id`, immutable request digest, accepted incarnation and revision, and the original `lease_until` and `server_at` reply fields. Keep at most one receipt per member: replace it atomically on the next successful sync and delete it when its inventory ceases to be live, so a lost current response remains retryable without unbounded receipt growth. |
 
-Index unended rows by host and kind and by expiry within the pool.
-Index ended rows by end time. Trim at most 500 indexed rows per
-resumable job step under the existing job lease.
-Constrain kind, stage pairing, positive shares and valid time ranges.
-A random lease ID identifies a single holding lifetime. A new lifetime
-gets a new ID. Keep ended and expired unused rows for one day for diagnosis,
-then trim them. Preserve command numbers across trimming. Never age out
-uncertain starts. Keep disabled memberships until safely retired.
-
-Read authentication and the common [quarantine](../plugin/hub/core/claims.ts)
-before granting. No cross-partition join, remote call inside a transaction
-or read-count-then-write across an await. Use a conditional insert with
-indexed counts in its predicate, or a prepared atomic batch whose changes
-all depend on the same successful guard. Include policy generation, member
-revision, incarnation and command number in the guard. Update the command
-result atomically. Read denials from that transaction. Close membership
-in the pool before completing revocation in the directory. Enabling does
-the reverse. Partial changes withhold permission. Credential revocation
-immediately blocks authenticated calls and cannot recall offline rights.
+- **Per-host liveness without lease resurrection.** Store the host's renewable
+  deadline (`lease_until`) on `slot_members` rather than updating every
+  individual `slot_leases` row every minute. A row in `slot_leases` is active
+  only when `slot_leases.ended_at IS NULL` and `slot_members.lease_until +
+  DRAIN_MS > now`. Disabling stops new admission but does not erase occupancy.
+  This cuts steady-state renewal
+  writes from `O(active_slots)` to `O(active_hosts)` per minute (one row update
+  per active host per pool) and keeps SQLite write-ahead-log and Durable Object
+  write costs flat as slot counts grow. To prevent resurrecting pre-lapse rows:
+  `renew` advances `slot_members.lease_until` only while `enabled = 1`, the
+  member's `incarnation` matches, and `lease_until + DRAIN_MS > now`, otherwise
+  leaving `lease_until` unchanged and returning `sync-required`; `slot-acquire`
+  returns `sync-required` on an `incarnation` mismatch or atomically closes any
+  pre-lapse `ended_at IS NULL` rows (stamping `ended_at` and `expiry_observed_at`)
+  inside the grant transaction before checking bounds and advancing
+  `lease_until`.
+- **Covering index, lapse observation and trimming.** Keep a single covering
+  index on `slot_leases` over `(partition, ended_at, host, kind)`, which serves
+  active-count aggregation, lapsed-row lookup, and ended-row trimming without a
+  redundant leftmost-prefix index. Stamp `expiry_observed_at` conditionally
+  once on first lapse observation (during `slot-acquire`, `slot-sync`, or trim)
+  to emit `slot.lapsed` and increment `slot_lapses_total` at most once per
+  lapsed lease. The same observation sets `ended_at` for a permanently lapsed
+  row, so the retention job can delete it after 24 hours. Delete ended rows in
+  resumable chunks of at most 500 rows per scheduled job step, scheduled
+  frequently enough to outpace peak churn.
+- **Atomic guards and revocation.** Read authentication, repository scope, and
+  common [quarantine](../plugin/hub/core/claims.ts) before granting. No
+  cross-partition join or read-then-write across an `await`: enforce `T[h] <=
+  S[h]`, `sum(T) <= C`, and `sum(D) <= C - R` inside one atomic storage
+  transaction. Directory credential revocation takes effect immediately at
+  request authentication and rejects every authenticated pool route (`hello`,
+  `slot-acquire`, `renew`, `slot-end`, and `slot-sync`); any already-held
+  leases for a revoked host expire after `LEASE_MS + DRAIN_MS`. Repository
+  scope narrowing takes effect immediately on `slot-acquire` and `slot-sync`
+  for removed repositories. An administrator pool-member disable rejects new
+  grants and renewals but preserves the member's current charged leases until
+  they end or lapse; it does not reclaim capacity from sessions the hub cannot
+  stop. Re-enabling requires a fresh, never-before-accepted incarnation and
+  `slot-sync` before admission resumes, so an old inventory cannot become live
+  again. Record every accepted incarnation atomically with the member mutation;
+  while the re-enablement transition is pending, reject the current or any
+  retired incarnation rather than allowing a stale host to supply a matching
+  revision.
+- **Restore-safe incarnation fences and recovery.** Give every accepted
+  incarnation a monotonically increasing, per-member successor fence. Write
+  each transition through a portable fence-record operation outside the
+  point-in-time hub backup: the process adapter uses an append-only companion
+  record beside its machine file, and a Cloudflare adapter uses its own
+  durable key-value store. On startup and restore, take the highest valid
+  fence from that record and the restored partition; a restored database with
+  an older fence admits no acquire or renew until a full sync has re-established
+  the fenced successor. A dispatcher database recreated on a live host gets
+  the current fence from `hello` and submits a full-inventory `slot-sync`
+  naming the current incarnation and fence it succeeds. That transaction
+  consumes that exact fence, records the new incarnation and its retirement
+  of the predecessor, replaces the inventory, and advances the revision.
+  Concurrent or delayed successors lose the compare-and-swap and must read
+  the new fence before retrying. A current or retired incarnation can never
+  become a successor again, even after restore; an old host or retry receives
+  `sync-required` and cannot recover an old grant. This is the ordinary
+  fenced recovery path, not an administrator disable/re-enable procedure.
 
 ### Host protocol
 
-Use the private [host protocol](control-plane.md#the-host-protocol),
-`slot-pools-v1` negotiated in `hello` and the existing signed response
-bound to the request nonce and pinned key. Only the host credential may
-use pool fields or routes. Reject watch credentials, viewer cookies and
-unapproved hosts before reading counts. Derive host from authentication.
-All routes below are HTTPS `POST /v1/` calls with JSON bodies.
+Extend the private [host protocol](control-plane.md#the-host-protocol) behind
+capability `slot-pools-v1` negotiated in `hello`, using the existing signed
+responses bound to the request nonce and pinned hub key. Only the host
+credential may call pool routes; reject watch credentials, viewer cookies, and
+non-member hosts with identical opaque refusals before reading pool counts.
+Derive host identity from authentication. All routes are HTTPS `POST /v1/` JSON
+calls.
 
 | Call | Added request and reply |
 | --- | --- |
-| `hello` | `slotPools: [{pool, base}]` alongside incarnation. Return approved entries with generation, member revision, own share, offline limits, state and quarantine end. No peer identities. Existing `slots` remains the host's free **target claims** declaration. |
-| `slot-acquire` | One `{leaseId, repository, kind, stage}` with the command fields below. Validate repository scope, `kind: dispatch` and canonical stage or `kind: worker` and null stage. Return `{leaseId, leaseUntil, serverAt}` after reserving one place. |
-| `slot-start` | One lease ID. While live, switch the reservation to a possible start before authorizing spawn. Return the ID, expiry and server time. Reject under quarantine or a closed policy. |
-| `renew` | Add optional `slotLeases` grouped by pool, each group with command fields and up to 500 IDs in total across groups, alongside existing claim and owner fields. Return ordered per-ID outcomes `renewed` with expiry, `lost`, `outside-scope`, `busy` or `unavailable`. One batch per partition. A partial failure changes no other result. |
-| `slot-end` | List of up to 500 IDs in one pool. End only this member's matching holds. Answer each with `ended` or `absent`. Repetition frees nothing extra. |
-| `slot-sync` | Read the last command number and this host's outstanding IDs with state, or submit a complete replacement inventory of `{leaseId, repository, scopeRevision, kind, stage, phase}` where phase is `reserved` or `possible-start`. Reply with accepted command number and per-ID disposition. |
-
-For each mutation send `{pool, generation, memberRevision, incarnation, seq}`
-with the route fields. Use random 128-bit IDs as lowercase hex, positive
-safe integer sequence numbers and strict, bounded decoders. Never send
-brief text, run paths or account identifiers. The host privately maps
-IDs to launch records or run and brief IDs. Never treat an ID as a bearer
-credential.
-
-On activation use `hello` to validate all declared bases against the
-approved membership. Enable only after every member has confirmed a
-drained inventory. A fresh generation starts at sequence one after
-the host verifies its binding. On restore the administrator revalidates
-each enrollment against the preserved policy before accepting a new
-sequence. Only a full inventory can establish the first command of a
-recovered generation. Never reset a sequence within a generation.
-
-Serialize commands per host and pool through a durable pending command.
-Accept the next sequence only. A matching repeat returns the recorded
-result without extending permission. Reject changed repeats and older
-commands. A cached result cannot authorize a second spawn. On an uncertain
-write stop sending this turn. Read back on the next healthy turn. If it
-never arrived, an inventory at the same next number can supersede it.
-If the late request wins, read back and resubmit the inventory at the next
-number. Never substitute a second acquire for an uncertain one. The
-read-only form of `slot-sync` has no sequence. Fail closed on a reset
-counter or lost host state.
+| `hello` | `slotPools: [poolName, ...]` (bounded to at most 4 pools). Return approved pool entries with `generation`, `capacity`, `reserveForWorkers`, `maxShare`, `incarnation`, `successorFence`, and `quarantineUntil` (no peer identities). Existing `slots` stays the host's free target-claims declaration. |
+| `slot-acquire` | `{ pool, incarnation, revision, leaseId, repository, kind, stage }`. First rejects a disabled member or a pending incarnation transition with `outside-scope`, then validates the repository against the member's current directory scope before checking a duplicate `leaseId`. A live row with identical immutable request fields returns its stored original grant reply even when the caller lost that response; an ended or conflicting ID is rejected. The duplicate exception bypasses only revision freshness, never current scope, enabled state, or incarnation-transition fencing. For a new `leaseId`, validate `incarnation` and the member's current revision (returning `sync-required` with the current revision when either is stale), then validate `kind: dispatch` + canonical stage or `kind: worker` + null stage, and atomically close and require sync for any pre-lapse rows before a new grant. Each successful mutation advances the revision. Returns `{ granted: true, leaseId, leaseUntil, revision, serverAt }` or a closed denial code. |
+| `renew` | Add optional `slotPools: [{ pool, incarnation, revision, activeLeaseIds? }]` beside existing claim and owner renewals. A disabled member receives `outside-scope`; otherwise this is a sequence-checked per-host heartbeat updating `slot_members.lease_until` only while the incarnation and revision match and `lease_until + DRAIN_MS > now`. A restored database requires `slot-sync` before renewal can extend liveness. Returns per-pool `{ status: "renewed" | "sync-required" | "outside-scope" | "busy" | "unavailable", leaseUntil?, revision? }`. |
+| `slot-end` | `{ pool, leaseIds: [...] }` (up to 500 IDs). Marks only this host's matching leases ended (`ended_at = now`). Idempotent: repeating an ID returns `absent` and frees nothing extra. |
+| `slot-sync` | `{ pool, incarnation, revision, syncId, leases: [{ leaseId, repository, kind, stage }], successorOf?, successorFence? }` (capped at 500 and the host-wide configured maximum, not the current share). `syncId` identifies one attempted replacement. A repeated `syncId` with identical immutable fields returns the original reply from `slot_sync_receipts` only while that receipt's accepted incarnation and revision are still current, its inventory digest still represents the live rows, and its member liveness has not lapsed; otherwise it returns `sync-required` and never reports a stale inventory as reconciled. A new `syncId` validates every `repository` against the host's approved directory scope and requires the current member revision before replacing the set; a stale revision returns `sync-required` with the current incarnation and revision and changes nothing. `slot-sync` is the only authorized incarnation-transition operation: routine sync requires the current incarnation, while a pending re-enablement or recreated dispatcher may install only a fresh incarnation absent from the restore-safe fence record. The latter supplies the current `successorOf` and `successorFence` from `hello`; the transaction compare-and-swaps that fence before recording the successor, retiring its predecessor, and replacing the inventory. On success it records valid existing work even above a reduced share, blocks new grants until it drains below that share, stores the receipt atomically, advances `last_sync_at` and the revision, and sets `lease_until = now + LEASE_MS`. It returns `{ status: "synced", incarnation, revision, successorFence, leaseUntil, serverAt }`. Used on reconnect after offline fallback, after re-enabling a member, after recreated dispatcher state, or whenever `renew` or `slot-acquire` answers `sync-required`. |
 
 Use [the host client](../plugin/hub/host/client.ts) exclusively under
-[ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md). Coalesce
-identical reads per turn, batch renewals and releases, never cache a
-permission for another use. Apply the shared budget, one MiB body limit
-each way, two seconds per ordinary call and ten seconds total per tick
-including claims. For workers share one ten-second allowance per
-minute across launchers, refreshed even during a long batch. Prioritize
-renewal and queued ends over new acquisitions. A host caches a capacity
-or share denial across callers for the rest of the minute, a reserve
-denial for dispatch alone. Do not retry a refused pool in the same
-turn. Consider other eligible accounts immediately. Defer
-new work when there is no time for the next step. Track requests, bytes,
-elapsed time and caller per operation on the cost ledger. No inline
-write retry. Stop after the first transport failure, honor signed
-`retryMs` and spread reconnects over 0–60 seconds. Keep the change
-poll's deadline separate.
+[ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md):
 
-### From reservation to exit
+- Coalesce identical reads per turn, batch `slot-end` calls, and never cache a
+  grant for a second launch.
+- Enforce the shared 1 MiB body limit, 2-second ordinary call deadline, and
+  10-second tick budget (plus a shared 10-second per-minute worker allowance).
+  Because admission takes a single `slot-acquire` RPC (rather than two-phase
+  acquire + start), a tick can acquire up to ten slots comfortably within
+  budget.
+- Run `renew` strictly before `slot-end` and `slot-acquire` on each turn so a
+  transient end failure cannot skip live-lease heartbeats.
+- Cache a `pool-capacity` or `pool-share` denial locally with short jittered
+  expiry (10–20 seconds, cleared immediately on a local `slot-end`) rather than
+  aligning all hosts to a wall-clock minute boundary, preventing thundering
+  herds while keeping waits short.
+- Preserve `signature-invalid` as a distinct typed detail in `client.ts` rather
+  than classifying it as `unreachable`: signature failures, expired
+  credentials, and explicit denials close the pooled path instead of silently
+  entering offline fallback.
 
-Reuse [the claim constants](../plugin/hub/core/claim-operations.ts),
-clock, quarantine row, batched renewal path and silent-host notice.
-Derive state on every read and grant. No cleanup timer decides capacity.
+### Lease lifecycle and quarantine
 
-| State | What the hub counts and what the host may do |
+Reuse [the claim constants](../plugin/hub/core/claim-operations.ts):
+`LEASE_MS = 300_000` (5 minutes), `DRAIN_MS = 60_000` (60 seconds), and
+`QUARANTINE_MS = 360_000` (6 minutes). Derive occupancy from storage on every
+grant and health read; no background timer decides capacity.
+
+| State | What the hub counts and what the host does |
 | --- | --- |
-| Reserved | Charge immediately on grant. Valid for five minutes. May prepare a workspace. No spawn yet. |
-| Start authorized | Charge continuously. Only a verified start answer permits the host to consume its local one-use start record. |
-| Draining | At expiry, stop new starts under the lease. Count for another 60 seconds. Renewal of the same unended hold before lapse can restore it. |
-| Lapsed | At expiry plus 60 seconds, an unused reservation is free. A possible start becomes uncertain occupancy, still charged. No late renewal can resurrect a lapsed lease. |
-| Ended | An explicit end after definite non-start or last exit frees it immediately. Ignore stale renewals and duplicate ends. |
+| Active | Charged immediately on `slot-acquire`. A signed grant is one-use and the host launches only while its `leaseUntil` is fresh against the original monotonic request start; after suspend or an expired grant it re-requests admission. The host refreshes the pool heartbeat on each tick or probe (~once a minute). |
+| Draining | Between `lease_until` and `lease_until + DRAIN_MS` (60 seconds). Still counted toward `C` and `C - R`; a heartbeat before `lease_until + DRAIN_MS` restores Active cleanly. |
+| Lapsed | Past `lease_until + DRAIN_MS` with no heartbeat. Automatically excluded from active counts so a crashed or silent host frees its slots within six minutes. On reconnect, the host calls `slot-sync` to re-register any still-running sessions. |
+| Ended | Host sends `slot-end` after definite non-start, failed open, or session exit. Freed immediately. |
 
-The distinction at `slot-start` costs a second write. It bounds a stranded
-workspace reservation to six minutes after its last grant or renewal,
-while avoiding the assumption that a missed heartbeat proves process
-death. A lost start answer can strand capacity longer. Renew on each tick
-and change probe, about once a minute. Only renew a reservation with a
-live opener within its local deadline. Worker-only hosts use the trusted
-parent's heartbeat while work runs. Coalesce with a recent tick. Mark
-silent after [three tick intervals](control-plane.md#a-stopped-host-noticed)
-independently of lease expiry. Report unresolved occupancy to the operator.
+**Startup and restore quarantine.** Reuse
+[startup quarantine](../plugin/hub/README.md#claims-and-leases) (6 minutes on a
+new or restored database). During quarantine, the hub accepts `slot-sync` and
+`slot-end` so live hosts re-establish occupancy, but requires a completed sync
+before a renewal can extend liveness. It refuses new `slot-acquire` grants with
+`503 quarantine` (hosts use their normal local `max_per_account` fallback
+during the 6-minute window). The host serializes its local lease inventory with
+the admission lock. Every fallback start marks that inventory dirty; before a
+renewal can extend liveness or the host can resume online admission, it takes a
+fresh snapshot under that lock and receives a successful `slot-sync` reply for
+that snapshot. A sync earlier in quarantine does not clear dirtiness created by
+later fallback starts.
 
-### One local decision for both callers
+### Unified local admission for dispatch and workers
 
 Today [dispatch](../plugin/dispatch/lib/accounts.ts) counts
-[holds and live drivers](../plugin/dispatch/lib/slot-holds.ts).
-[Worker policy](../plugin/worker/policy.ts) reads dispatcher state and
-[worker leases](../plugin/worker/leases.ts) serialize worker acquisition.
-The dispatch snapshot precedes the worker lock. Even counting workers
-in both directions leaves a race for the last slot. Local worker
-headroom is proposed in [#3266](https://github.com/jig-harness/jig/pull/3266).
-Stage caps are already present.
+[holds, live drivers](../plugin/dispatch/lib/slot-holds.ts), and active worker
+leases (including local `reserve_for_workers`), while
+[worker leases](../plugin/worker/leases.ts) inspect dispatcher state read-only
+and both sides run a publish-then-verify guard
+([launch-worker-guard.ts](../plugin/dispatch/lib/actions/launch-worker-guard.ts),
+[pool.ts](../plugin/worker/pool.ts)).
 
-Add a host-owned admission journal beside dispatcher state, accessible
-through one local interface. Record pool binding, active generation,
-pending command, dirty inventory, launch or brief to lease mapping, holder
-identities, phase and queued ends. Protect the check and durable insert
-with one cross-process lock. Use a single lock order (dispatch act lock
-when needed, admission lock, worker lease lock). Never acquire the act
-lock from the worker or hold a local lock across a network or runtime
-call. Serialize outgoing changes with the pending command, rechecking
-the journal revision on return. A contender waits or defers. Account for
-host and role limits across pooled and ordinary workers under the worker
-lock. Keep dispatch's view of worker files read-only and worker reads of
-dispatcher state read-only.
+Add a lightweight cross-process local admission lock beside dispatcher state
+shared by `jig dispatch` and `jig worker` so checking local counts, recording a
+provisional intent, and tracking a `leaseId` serialize cleanly for the last
+slot:
 
-1. Reconcile journal entries with pending, live and unknown launches,
-   driver identities and worker files, counting each holding once.
-   Unreadable state closes admission. A driver already covered by a
-   reservation inherits its mapping. An unexpected unmanaged driver
-   closes starts and triggers inventory repair. Require all paths that
-   launch on the account, including a pickup arming a driver, to use
-   this interface or use separately budgeted capacity.
-2. Apply local eligibility, provider allow list, identity, weight, stage
-   and tier rules, load, walls, usage checks and worker policy. Record
-   the local intent before releasing the lock. Reserve spend before
-   spawn and unwind definite failures. Include provisional intents in
-   subsequent checks. Failure between local writes leaves a counted
-   intent until reconciled.
-3. Acquire before the workspace opens. Integrate with
-   [holdRecord, openWithinBudget and launchHeld](../plugin/dispatch/lib/actions/launch.ts)
-   so no pending record can replay without its slot check. Obtain
-   applicable hub target claim, then the existing forge or tracker fence
-   at its usual point. A refusal unwinds in reverse order. A lost slot
-   does not release a forge claim. A slot never substitutes for an owner
-   lease, claim or fence.
-4. After open, recheck local state and time, send `slot-start`, then under
-   lock check settings, binding, revision and lease freshness again.
-   Record the original request's monotonic start time with its pending
-   command. On any retry, calculate freshness from that original start,
-   not from the retry's round-trip time: a replayed answer cannot extend
-   its signed `leaseUntil`. Require a drain margin left. On suspend,
-   uncertain time, or a missing original start time, obtain a new,
-   independently validated authorization. Persist possible spawn and
-   consume the local start once before calling the runtime. Never infer
-   non-start from a timeout, lost lock or missing receipt.
-5. On a definite refusal, failed open, abandoned preparation or proven
-   final exit, durably close local start authority and enqueue the end.
-   Send it promptly if a host caller is present, otherwise on its next
-   turn. Retry from the journal after read-back. On uncertain spawn keep
-   counting until the host proves the outcome. Settle provider spend
-   independently, retaining unknown cost under the [provider rules](outbound-calls.md#model-providers).
+1. Never hold the local lock across a network call or runtime spawn. Lock order
+   is fixed: dispatch act lock (when held by dispatch), local admission lock,
+   worker lease lock. Workers never acquire the dispatch act lock.
+2. Track worker child process-group liveness (not only the parent `jig worker`
+   PID) so a killed parent cannot cause the reaper to free a lease while a
+   detached harness child still runs.
+3. On a publish-then-verify or contention tie, retry once after a short bounded
+   backoff instead of immediately refusing a worker brief when `inFlight === 0`.
+4. Before calling `slot-acquire`, check local eligibility, provider allow list,
+   walls, spend caps, load gauges, stage caps, and local overrides (`max_per_account: 0`
+   bars every start).
+5. Integrate with
+   [launch.ts](../plugin/dispatch/lib/actions/launch.ts): acquire the slot
+   lease before opening or launching (or immediately before spawn once local
+   workspace readiness is checked), then obtain hub target claim and
+   forge/tracker fence. Unwind in reverse order on refusal; a lost slot never
+   releases a forge claim.
+6. Attach a same-account takeover (`sharesAnySlot`) to the replaced record's
+   existing `leaseId` so takeovers never double-charge a slot; release only
+   when the final holder exits.
+7. On definite refusal, failed launch, or proven exit, remove the local holding
+   and enqueue `slot-end` (sent promptly when a host caller is present,
+   otherwise on the next tick).
 
-**Takeovers and replays.** Under the same lock attach a same-account
-successor to the original lease when `sharesAnySlot` holds. Keep the
-original stage while both records hold, then transfer local stage
-accounting to the successor. Only the final holder can release. Recheck
-zero caps even for this path. A replay resumes the same intent and
-runtime token. Require proof the old execution cannot run concurrently
-before reusing a place, otherwise wait or take a separate slot. A released
-slot, different host or different account requires fresh admission.
-An unrecorded driver without a known lease must be reconciled first.
-
-### Worker trust boundary
-
-A session may itself invoke `jig worker`. A private file owned by the
-same user as the session is insufficient isolation. The current
-[credential file](../plugin/hub/host/credentials.ts) contains both host
-and watch secrets. Neither a filtered environment nor a role name proves
-a caller is trusted.
-
-Use a short-lived host launcher behind a local port. A trusted operator
-can run it directly. For session callers an operating-system policy must
-allow only a fixed, host-installed entry point under a separate identity.
-It accepts a bounded worker request, authenticates the local caller,
-resolves the registered checkout and role from trusted settings and
-applies the usual repository, mode, tool, profile and spend restrictions.
-It owns the [brief pool](../plugin/worker/pool.ts), slot calls, liveness
-and cancellation. It hands execution to the isolated session identity.
-No arbitrary command, module, environment, state root, credential path,
-hub address, claimed exit or lease ID from the caller is trusted.
-Open inputs safely under the caller's authority. Never run checkout
-code, hooks or harnesses with the launcher's privileges.
-
-Only the launcher, tick and probe access host credentials and the
-journal. Keep agent processes out of their files, process inspection,
-inherited descriptors and environment. Pass a watch credential separately
-only where already permitted. A worker child gets no hub grant. A
-trusted launcher records child identity and descendants before releasing
-the child to execute. A dead parent alone cannot free the place. Reap
-only after proving the whole execution ended. Keep unknown holders
-charged through signal cleanup and the worker reaper.
-
-Authorize a session using a distinct sandbox identity assigned by the
-trusted parent at launch. Bind it in protected state to exactly its
-checkout, repository, allowed roles, modes and output directory. Verify
-the invoking principal through the operating system on every request.
-Never infer it from a working directory, environment or submitted session
-ID. Deny an indistinguishable caller, including shared-user sessions
-without isolation. Expire the binding on exit. A person acting directly
-uses the host operator's own permissions.
-
-No resident broker, inbound listener or new session token. If isolation,
-the trusted launcher or authoritative local state is unavailable,
-refuse pooled launches even offline. Do not silently downgrade an agent
-invocation to ordinary worker admission. Prove the isolation on the first
-supported host platform before enabling it.
-
-### Outages, recovery and policy changes
-
-- **Before going offline.** The trusted launcher keeps a protected
-  activation record outside host backups. Tie it to the current boot,
-  journal revision and approved generation. Update it on each journal
-  commit and invalidate it before acknowledging a drain. A crash
-  between writes, rollback, cold boot, restored image or missing record
-  requires online inventory agreement before starting again. Exclude
-  systems where a snapshot can clone or roll back both records together.
-  A restored copy of a pre-drain image must fail the offline start test.
-- **Offline starts.** Persist the verified policy with the hub pin,
-  incarnation, approved repositories, enrollment and credential expiry.
-  Check scope and expiry locally and require reliable elapsed time.
-  Only loss of reachability or a signed quarantine permits the local path
-  on a previously activated binding. Count every existing holding. Check
-  F and G, record a fresh local ID and dirty inventory atomically, then
-  follow all local and direct claim checks. No new grant is implied.
-  Never convert an uncertain
-  online command into an offline spawn. Keep that intent counted and
-  bar its start until settled. A lost renewal reply leaves unrelated
-  offline admissions available within both bounds. Mark any pending
-  reply from before the mode change ineligible to authorize a start.
-  Expired credentials, invalid signatures, scope errors, missing
-  capability, policy mismatch and explicit denials close the affected
-  path. Preserve signature failure as a typed detail even where the
-  client currently classifies it as `unreachable`.
-- **Reconnect.** Before bursting, freeze new local admissions, read back
-  pending operations and submit the full inventory under a stable journal
-  revision. Include offline, pending, uncertain and live IDs. Prove an
-  omitted possible start ended before removing it. Never interpret a
-  partial list, read failure or fresh empty state directory as zero.
-  Replace that member's charges atomically, matching IDs once, preserving
-  possible starts and recording offline runs even at capacity. Do not
-  promote an unconfirmed reservation by sync. End unused reservations
-  missing on the hub and require fresh admission. A reconciled possible
-  start retains its ID for accounting and renewal only. Refresh
-  live permissions only outside quarantine. Clear dirty state only on
-  matching acknowledgement. If facts exceed a bound, retain them, block
-  growth and raise a need until reconciled. Renewal alone cannot clear
-  dirty state.
-- **Restart and restore.** Reuse [startup quarantine](../plugin/hub/README.md#claims-and-leases)
-  exactly. An intact database keeps its recorded window. A fresh or
-  restored database waits six minutes. Accept inventory and ends during
-  the wait. Grant nothing. Fence the old instance before restore. Use
-  a fresh generation and the latest approved policy and membership
-  kept outside rollback, following the [owner disable precedent](control-plane.md#owner-duties).
-  Until each member confirms inventory, charge its full share as possible
-  dispatch and total. Those conservative counts may exceed capacity.
-  Do not admit above bounds when the timer ends. Missing policy history
-  closes the pool until every prior participant is accounted for.
-- **Change or leave.** Drain before changing policy, rebinding, switching
-  hubs or returning to ordinary static use. Block online grants, have
-  each member durably disable fallback and new starts, finish pending
-  calls, drain sessions and acknowledge zero. Only then install the new
-  generation and reactivate. The trusted launcher owns the binding
-  independently of the editable account file. Do not let a removed
-  setting, restored backup or older binary bypass a binding. Require
-  compatible launchers and prevent downgrade while enrolled.
-  For an unreachable or revoked
-  host retain its possible use until an administrator verifies its
-  executions ended and disables further access to the account. Audit
-  retirement. Merely revoking its hub key cannot do either. Before
-  activation the account administrator rehearses loss of a host.
-  Accept a provider-confirmed end of active sessions plus revocation
-  of the lost profile, or verified machine decommissioning with no
-  surviving remote sessions. If neither can be shown, keep its share
-  charged indefinitely. Stay static if that loss is unacceptable.
+**Release 1 trust boundary and optional future hardening.** Release 1 operates
+within the host's existing single-operator trust boundary (consistent with
+today's dispatcher and `jig worker`), keeping deployment simple on both Linux
+and macOS and supporting both API-key provider accounts and subscription
+accounts. Split host and watch hub credentials into separate permissioned files
+so read-only drive passes never read the host credential. If a future
+deployment requires confining untrusted agent sessions from copying API keys or
+forging worker slot calls, layer that orthogonally via (a) credential
+injection inside the per-launch loopback forwarder
+([provider-forwarder.ts](../plugin/dispatch/lib/provider-forwarder.ts)) and
+(b) OS-level separate-user and Linux control group (cgroup) session confinement.
 
 ### Walls, costs and a possible gateway
 
-Keep [walls](../GLOSSARY.md), account parks, daily reservations and
-settlement local. A 429 on A waits for its reset on A. B may encounter
-the same limit. A 402 parks the affected account. A slot never clears
-either. Partition any shared monetary allowance separately. Later,
-consider a bounded advisory reset only for a verified account-wide
-signal, with expiry, provenance and protection against one member
-blocking everyone.
+Keep [walls](../GLOSSARY.md), account parks, daily spend reservations, and
+settlement local. A 429 on Host A pauses Host A until reset; a 402 parks the
+account locally. A slot lease never clears a wall or spend cap. Later versions
+may add a short-lived advisory wall/reset hint on `hello` and `slot-acquire`
+replies so peers avoid launching straight into an already-walled account.
 
-A compatible provider harness could use a host-configured gateway such
-as [LiteLLM](https://www.litellm.ai/). Its [virtual keys](https://docs.litellm.ai/docs/proxy/virtual_keys)
-can constrain parallel requests and spend. A session can make many
-requests or sit idle between them. Request counts cannot establish
-session exit, and a subscription client may never use the gateway.
-Keep gateway credentials and routing on the provider path. Before any
-integration, test downstream provider allow lists, metering, retries and
-wall classification under [ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md).
-No gateway dependency or hub access to prompts in this proposal.
+A compatible API-key harness can also route through a host-configured gateway
+such as [LiteLLM](../GLOSSARY.md#litellm). Its virtual keys constrain parallel
+requests and spend at the request layer, whereas a slot pool governs concurrent
+agent sessions across hosts. No gateway dependency or hub access to prompts is
+required.
 
 ### What operators see
 
-- `jig dispatch line` extends [the worker counts](../plugin/dispatch/lib/line-worker-slots.ts).
-  Show mode, effective limits and their sources, held by kind and stage,
-  uncertain count, last sync age, fallback since and exact wait code.
-  For example, `blue  leased  8 dispatch + 2 worker / 10  offline 6
-  (dispatch 4)` becomes `fallback  10 held / 6  draining  hub unreachable`.
-- `jig worker check --role review --json` stays read-only. Report
-  `mode`, `share`, `fallback_total`, `fallback_dispatch`, `held`,
-  `as_of` and `reason_code` beside existing candidate fields.
-  Label availability an estimate based on a sanitized local snapshot.
-  Keep the existing `capacity-exhausted` refusal and add `pool_code`
-  for its specific cause. A stale snapshot cannot promise a grant.
-  The launcher checks again for each brief and records mode,
-  outcome and local correlation ID in its manifest.
-- Tick receipts and dashboard Health show leased, fallback, reconciling
-  or closed, last successful renewal, oldest uncertainty and the action
-  needed. Fleet-authorized viewers see total charged versus capacity,
-  dispatch versus `C - R`, workers, protected offline headroom and
-  reporting coverage separately. Label stale counts with age. Owned-host
-  views get only their own limits and outcomes. Scrub peers and fleet
-  counts from all [feed paths](hub-enterprise-auth.md), logs and receipts
-  served to narrower viewers. Public repository views get no pool data.
+- `jig dispatch line` extends
+  [worker slot reporting](../plugin/dispatch/lib/line-worker-slots.ts) to show
+  pool mode (`leased`, `fallback`, `syncing`, `closed`), effective share and
+  local fallback cap, held counts by kind and stage, last heartbeat age, and
+  wait reason code (for example `blue  leased  10 dispatch + 2 worker / 12  pool 14`).
+- `jig worker check --role <role> --json` stays read-only and reports `mode`,
+  `share`, `fallback_cap`, `held`, `as_of`, and `pool_code` beside existing
+  `capacity-exhausted` refusals.
+- Tick receipts and dashboard Health show pool mode, last heartbeat, and active
+  vs. capacity totals. Fleet-authorized viewers see total charged versus `C`,
+  dispatch versus `C - R`, workers, and reporting host count. Owned-host
+  viewers see only their own host's limits and outcomes; scrub peer counts from
+  narrower [feed paths](hub-enterprise-auth.md) and omit pool data from public
+  repository views.
 
 ### Failures and measurements
 
-Use [Outcome](../docs/adr/ADR-0012-failures-as-values.md) with closed
-codes. A signed admission decision is an answer. Return a successful
-protocol envelope with a discriminated denial for normal waits so they
-never trigger transport backoff. Preserve the existing transport class
-and signed protocol code for failed calls.
+Use [Outcome](../docs/adr/ADR-0012-failures-as-values.md) with closed codes.
+Normal capacity denials return a signed protocol envelope with a discriminated
+denial code so they never trigger transport backoff.
 
 | Code | Response |
 | --- | --- |
-| `pool-capacity`, `pool-share`, `worker-reserve` | Check share, total, then dispatch. Wait or consider another eligible account. No fallback on denial. |
-| `quarantine`, verified transport `unreachable` without an answer | Apply offline rules. Honor the existing signed 503 quarantine window. |
-| `slot-lost`, `slot-conflict`, `inventory-required` | Hold starts and reconcile. Never drop uncertain occupancy. |
-| `outside-scope`, `unauthorized`, `pool-policy`, `isolation-required`, `slot-state-unreadable`, `signature-invalid` | Close admission and identify the repair to the operator. |
-| `local-contention`, `busy`, `unavailable`, remaining [transport classes](outbound-calls.md#failure-classes-and-their-policies) | Defer according to the shared policy. No new offline authority. |
+| `pool-capacity`, `pool-share`, `worker-reserve` | Wait with jittered local denial cache (10–20s, cleared on local `slot-end`) or try another eligible account. Do not fall back offline on an explicit denial. |
+| `quarantine`, verified transport `unreachable` | Apply local `max_per_account` offline fallback and mark host inventory dirty for reconnect `slot-sync`. |
+| `sync-required` | Serialize a fresh local inventory and complete `slot-sync` before a renewal can extend liveness or the host requests new online grants. |
+| `outside-scope`, `unauthorized`, `pool-policy`, `slot-state-unreadable`, `signature-invalid` | Close pooled admission and report the repair to the operator. |
+| `local-contention`, `busy`, `unavailable`, remaining [transport classes](outbound-calls.md#failure-classes-and-their-policies) | Defer under the shared retry/backoff policy. |
 
 Wire [M11](../modules/M11-process-observability/README.md) through the
-observability port. Register typed events `slot.granted`, `slot.denied`,
-`slot.started`, `slot.renewed`, `slot.expired`, `slot.ended`,
-`slot.reconciled` and host-side `slot.fallback-admitted`. Record expiry
-once per lease lifetime on first observation using a conditional marker,
-including on trim. Count transitions separately from requests and retries.
-Derive `slot_decisions_total` by kind, mode and closed outcome,
-`slot_expiries_total` by possible start, `slot_renewals_total` by result
-and `slot_fallback_admissions_total` from host starts. Sample charged,
-uncertain and oldest uncertainty age from storage on health reads.
-Summarize successful renewals once per batch with exact counts and
-record failures individually. Use host-protocol latency by operation
-and spans with outcome codes.
-No IDs as metric labels, no secrets, request bodies, account names or
-brief text in exports. Show stale sources past cadence. Raise the existing
-host need within 30 minutes of unreachability and surface uncertain holds
-on lapse.
+observability port:
+
+- Emit structured events and spans on state transitions only: `slot.granted`,
+  `slot.denied`, `slot.ended`, `slot.lapsed`, `slot.reconciled`, and host-side
+  `slot.fallback-admitted`. Record routine successful heartbeats as metrics
+  only (no per-minute events or spans), and summarize partial renewal failures
+  once per batch by reason code.
+- Derive counters `slot_decisions_total` (by kind, mode, outcome),
+  `slot_lapses_total`, `slot_heartbeats_total` (by result), and
+  `slot_fallback_admissions_total`, plus gauges/histograms for admission wait
+  latency, budget deferrals, host lock wait, and untrimmed `slot_leases` rows.
+- Emit no lease IDs as metric labels, and no secrets, account names, or brief
+  text in exports. Raise the existing silent-host notice past cadence.
 
 ## Build order
 
-**Before building**, replay representative admission and duration traces
-with shifting demand, workers, local constraints and outages. Compare
-with the best fixed split using the same total worker headroom. Include
-the cost of grants, lost replies and drains. A can gain only two places
-over eight. If A alone is always busy, static 10/4 achieves the same peak.
-Proceed only if the replay improves completed work at equal demand and
-cost, or reduces the 95th percentile wait without reducing completions,
-and the measured saving exceeds the team's launcher and recovery costs.
-Record the break-even point and first supported profile before rollout.
+Each step ships independently after Wave 2 host claims (`#3218`). Keep pool
+activation opt-in via `slot_pools` and `shared_pool`:
 
-### First release
-
-Each step is a separate shippable change. Keep pool activation unavailable
-until the safety checks pass. The first release needs one supported
-isolation mechanism and the process adapter only.
-
-1. Complete symmetric local counting and the common locked journal.
-   Exercise all dispatch and worker start paths against one remaining
-   place, including local overrides, crash recovery and reapers.
-2. After the claims client and renewal loop, add the pool partition,
-   policy, storage operations, wire contract and observability with a
-   simulated host. Include restore and generation handling.
-3. Add the trusted launcher and host client, dispatch and worker binding,
-   fallback and reconciliation together. Require isolation and full
-   inventory on every participating host. Exercise activation in tests.
-4. Ship operator setup checks, receipts, fleet views and the acceptance
-   exercise. Upgrade hub first, then all callers. Drain existing static
-   use, verify membership and outside headroom, activate together.
-   Reverse through the same drain to roll back.
+1. **Local admission serialization (`#3410`):** Add the lightweight local
+   cross-process admission lock between `jig dispatch` and `jig worker`, track
+   worker child process-group liveness, and add one bounded retry on last-slot
+   ties. Preserve existing ordinary-account and `reserve_for_workers` behavior.
+2. **Hub pool partition and host protocol (`#3411`):** Add `pool:<name>` in
+   `partitions.ts`, Drizzle SQLite tables/migrations and registry entries,
+   portable storage operations with per-host heartbeat renewal and covering
+   indexes, `/v1/slot-acquire`, `/v1/slot-end`, `/v1/slot-sync`, and `hello` /
+   `renew` extensions, plus M11 observability.
+3. **Host binding, fallback and reconciliation (`#3412`):** Add `shared_pool`
+   settings, split host/watch credential files, preserve `signature-invalid` in
+   `client.ts`, bind dispatch and worker launches to `slot-acquire` / `slot-end`
+   with local fallback and reconnect `slot-sync`, and attach same-account
+   takeovers to existing leases.
+4. **Operator views, load and rollback verification (`#3413`):** Extend
+   `jig dispatch line`, `jig worker check`, tick receipts, and dashboard Health
+   with feed-scope redaction; run the acceptance suite and document enabling
+   and removing `shared_pool`. Binding or removal first closes local new starts,
+   synchronizes the live inventory, and waits for every locally tracked session
+   to exit definitively; a lease lapse alone is not evidence that a session
+   ended. Until exit is confirmed, the account remains in its existing admission
+   mode and the operator sees the blocking sessions. Only then may the account
+   change between pooled and ordinary local admission.
 
 ### Acceptance gates
 
-- Run storage contracts with injected time against process SQLite and
-  later Durable Object SQLite. Assert indexed plans, partition rejection
-  and atomic conditional writes. Race grants, releases and renewals at
-  five and six minutes. Prove no double grants and no late resurrection.
-- Model arbitrary interleavings against an independent count of actual
-  sessions. Check total, dispatch and host limits after **each** start.
-  Include asymmetric partitions, 10/4, 8/6, zero offline allowance,
-  partial renewals, restart, old backup, revoked host, changed policy,
-  delayed replies and a child surviving its parent. Demonstrate that
-  dropping uncertain charges or skipping reconciliation breaks the test.
-- Inject failure before and after each durable transition, workspace
-  open, claim, spawn and settlement. Race a worker brief and a takeover
-  with a zero override. Verify no duplicate charges or spend refunds,
-  correct final release, and eventual recovery after confirmed exit.
-- Prove a watch caller, unrelated enrollment, session child and hostile
-  checkout cannot mutate slots or read credentials. Test feed scope,
-  redaction, event schemas, metric wiring and emission, portability,
-  records registration, outbound budget and compatibility with ordinary
-  accounts and older hubs.
-- Repeat the [second-wave load](control-plane.md#the-size-it-is-built-for)
-  with 50 hosts contending on one pool, 30 repositories, 500 targets
-  and 10,000 deliveries a day. Mix workers, ticks and probe renewals,
-  then reconnect everyone. Verify about 50 batched renewals per minute
-  at minute cadence, ordinary call 95th percentile below 500 ms over
-  ten minutes, two-second deadline and ten-second tick budget. Compare
-  completed work and idle capacity with a static split under skewed
-  demand. Demonstrate 10/4, 6/8 and 12 dispatch plus two workers with
-  zero over-admissions.
-- At 490 ms per ordinary call, measure time to first and last spawn,
-  including claims, against the replay. Require the first eligible
-  start in the first tick and all ten by the second with ten ready
-  candidates, sufficient local limits and immediate workspace opens.
-  Record budget deferrals. Present ten candidates per host against a
-  full pool for a minute. Allow at most 50 capacity denials, preserve
-  renewal and alternative-account progress, and refill within one
-  eligible turn after the denial cache clears.
-- Repeat with four pools per host, 500 slots per host, claim and owner
-  renewals, long worker-only runs and an indexed trim over a day's
-  churn. Require no healthy partial failures or lapses, renewal gaps
-  below two minutes and confirmed ends sent within one minute. Check
-  latency during trim. Project changed rows and exported bytes per day
-  against the operator's storage and telemetry budgets. One full
-  500-place pool at minute cadence already renews 720,000 rows a day.
+- **Storage contracts:** Run with injected time against process SQLite (and
+  later Durable Object SQLite). Assert covering index plans, partition
+  rejection, atomic capacity/share/worker-reserve enforcement, idempotent
+  `slot-acquire`/`slot-end`, and automatic expiry at `LEASE_MS + DRAIN_MS`.
+- **Interleaving and failure injection:** Test 2-host and 5-host pools across
+  load-capped asymmetry (one host capped at 3 while peer bursts to 11–12),
+  asymmetric partitions, hub restart/restore during 6-minute quarantine (live
+  heartbeats survive without lapsing), lost replies, revoked host scope,
+  `max_per_account: 0` overrides, takeovers, and crashed worker parents with
+  live detached children.
+- **Security and portability:** Prove watch credentials, viewer cookies, and
+  unapproved hosts receive identical opaque refusals; prove `slot-sync`
+  enforces per-member caps and directory repository scope; verify feed
+  redaction, M11 metric emission, records registry, and
+  [`scripts/check-portability.ts`](../scripts/check-portability.ts).
+- **Load and scale:** Verify 50 hosts contending on a pool (30 repositories,
+  500 targets, 10,000 deliveries/day) with 50 per-host heartbeats/minute,
+  ordinary call 95th percentile below 500 ms, webhook ack 99th percentile
+  below 1 second, jittered denial caching without minute-boundary thundering
+  herds, and chunked 500-row trimming keeping `slot_leases` bounded under
+  24-hour churn.
 
 ## Left out
 
-Later versions can evaluate transferable offline rights, fleet stage
-limits, waiting order, shared reset hints and gateway support using wait
-and utilization traces. Automatic recovery of uncertain capacity requires
-proof of execution fencing. There is no global spend ledger, new resident
-host service or hub-controlled cancellation.
+- Hard zero-overbooking guarantees during network partitions (operators who
+  want lower offline overlap configure lower local `max_per_account` caps).
+- Mandatory OS-level separate-identity sandboxing or credential-injecting
+  forwarders in Release 1 (deferred as optional orthogonal hardening).
+- Fleet-wide stage caps, priority wait queues, shared monetary spend pooling,
+  advisory cross-host wall hints, gateway integration, and hub-controlled
+  session cancellation.
 
-## Draft amendment to ADR-0016
+## Adopted ADR-0016 amendment
 
-**Amendment required.** [ADR-0016 v1.10](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
-enumerates repository, host and directory partitions and makes owner
-duties the sole exception to independent dispatch during outages. Pooling
-changes both rules and adds an explicit trust dependency for concurrency.
-The following text is proposed for the next dated amendment on approval.
-Keep the original decision date and update the version and last-updated
-date then.
+This design is governed by
+[ADR-0016 v1.11](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--optional-soft-expiring-slot-pools-across-hosts-v111),
+which adds the optional `pool:<name>` hub partition for online concurrency
+sharing while preserving ADR-0016's independent offline dispatch, host
+credential ownership, and automatic lease expiry rules.
 
-> **Optional shared account capacity.** A host may bind an account to an
-> administrator-approved pool. The hub keeps one additional partition per
-> pool and arbitrates admission across dispatch and workers. A host trusts
-> the configured hub to allocate capacity correctly. The hub learns no
-> vendor identity or credential. Only trusted host code holds the host
-> credential and consumes start permissions. Watch credentials remain
-> read-only. The hub gains no authority over a running session.
->
-> Pooled starts are an additional exception to independent dispatch.
-> During loss of contact or claim quarantine, a previously activated host
-> may start only within its protected offline limits, which may be zero.
-> Slot leases use the claim lifetime, renewal cadence, drain margin and
-> startup quarantine. Expiry ends permission. A possible live execution
-> continues to consume capacity until the host establishes its end or an
-> administrator verifies retirement. Restore and membership changes
-> preserve outstanding obligations. Unbound accounts, repository fences
-> and owner duties keep their existing rules.
->
-> Extend the partition, portability, host authentication, records and
-> telemetry checks. Hold the capacity invariant through concurrent starts,
-> loss of replies, isolation and restore in the storage and host contracts.
-> Review the launcher's privilege boundary on each supported platform.
+## Review
+
+On 2026-12-16 independent fresh-context reviewers examined the design,
+ADR-0016 v1.11 amendment, and build order at commit `b4eaf304cbb96ed54a0f1b86da1e4e0ddda30e97`.

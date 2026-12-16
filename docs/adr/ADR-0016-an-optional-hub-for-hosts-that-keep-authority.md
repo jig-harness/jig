@@ -2,10 +2,10 @@
 title: "ADR-0016: An optional hub serves hosts that keep authority"
 type: adr
 status: amended
-description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) with a Cloudflare adapter planned after the claims and owner-leases wave, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; its first wave is built after the week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; optional hub-native human sign-in behind a portable HumanAuthPort (GitHub OAuth first, OIDC second) coexists with private-network fronts and enables IdP-verified host self-enrollment, contributor-only dispatcher mode and host-owner-scoped /feed visibility; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
+description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository, per host, per optional slot pool and one directory, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) with a Cloudflare adapter planned after the claims and owner-leases wave, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; its first wave is built after the week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, optionally leases shared account concurrency slots online with automatic lease expiry and normal local offline fallback, notices a stopped host, serves one view of every host and may offer work; optional hub-native human sign-in behind a portable HumanAuthPort (GitHub OAuth first, OIDC second) coexists with private-network fronts and enables IdP-verified host self-enrollment, contributor-only dispatcher mode and host-owner-scoped /feed visibility; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
-version: "1.10"
-last_updated: 2026-12-15
+version: "1.11"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -91,11 +91,13 @@ correctness tails open
 One hub is sized for about 50 hosts, 30 repositories, 500 open pull
 requests and items and 10,000 webhook deliveries a day; the first wave
 proves about 5 hosts in use, and the claims wave's load test proves 50.
-Its state is partitioned per repository and per host, with one small
-directory partition, so no one process or object serializes every host:
-on the Cloudflare adapter each partition is one Durable Object, and the
-process adapter keeps the partitions in one SQLite database with its long
-units off the webhook listener's event loop.
+Its state is partitioned per repository, per host and per optional
+[slot pool](../../GLOSSARY.md#slot-pool) (`pool:<name>`,
+[2026-12-16](#2026-12-16--optional-soft-expiring-slot-pools-across-hosts-v111)),
+with one small directory partition, so no one process or object serializes
+every host: on the Cloudflare adapter each partition is one Durable Object,
+and the process adapter keeps the partitions in one SQLite database with its
+long units off the webhook listener's event loop.
 
 ### A portable core with adapters
 
@@ -439,10 +441,69 @@ it reads and claims by itself; the records registry's gate holds the hub
 medium's kinds; a test fails when an exported log line or span carries a
 token or comment text; the change feed's contract suite holds its cursor
 and resync rules; and the storage contract suite holds every adapter's
-implementation of the storage port. That no hub code path edits a host's record or ends a
+implementation of the storage port; and for optional slot pools, partition
+parsing, portability, host authentication (opaque refusals for non-members and
+watch credentials), `slot-sync` scope and size bounds, records registration,
+and M11 telemetry checks hold the pool partition and host protocol. That no hub code path edits a host's record or ends a
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-16 · Optional soft expiring slot pools across hosts (v1.11)
+
+Touches the Decision's partition set (`§ Sized for 50 hosts, partitioned`) and
+extraction checks to allow enrolled hosts to share one account's concurrency
+ceiling across dispatch sessions and workers without changing ADR-0016's core
+offline-independence, host-credential, or automatic-lease-expiry rules. When
+two or more hosts share a concurrency-capped account and one host becomes
+locally compute-bound, load-capped or idle, static per-host splits leave paid
+capacity unused while peer hosts starve. The full design and replay validation
+are in [design/hub-slot-pools.md](../../design/hub-slot-pools.md):
+
+- **One additional partition per optional slot pool (`pool:<name>`), opt-in per
+  account.** An administrator may configure optional `slot_pools` in hub
+  settings, each with an opaque pool name independent of any vendor login, key
+  or account name, a total `capacity`, an optional fleet-wide
+  `reserve_for_workers`, and approved host enrollments with optional per-host
+  `max_share`. Participation applies only to accounts explicitly opted in via
+  `shared_pool`; unbound accounts keep their existing local behavior unchanged
+  with zero slot-pool calls. All pool logic sits in the portable core
+  (`plugin/hub/core/`) behind single-partition Drizzle SQLite storage
+  operations, held to
+  [`scripts/check-portability.ts`](../../scripts/check-portability.ts) and
+  registered in `plugin/shared/records/registry-hub.ts`.
+- **Soft expiring-lease online sharing; independent offline fallback preserved.**
+  While the hub answers, enrolled hosts acquire single-RPC
+  [slot leases](../../GLOSSARY.md#slot-lease) from the pool up to their
+  approved `max_share`, `capacity`, and dispatch ceiling
+  (`capacity - reserve_for_workers`) and renew active occupancy with a
+  revision-fenced per-host heartbeat. When the hub is unreachable or in
+  startup quarantine, hosts fall back independently to their local
+  `max_per_account` limits (and local `dispatch.local.yaml` overrides) and
+  reconcile via `slot-sync` on reconnect. A partition or lost host can leave
+  sessions running beyond lease expiry, so fallback can overbook for the
+  remainder of those sessions and by the participating hosts' fallback caps.
+  Provider backoff and local [walls](../../GLOSSARY.md) limit the operational
+  consequence but do not fence those sessions, preserving ADR-0016's
+  independent offline dispatch across 2–50 hosts without a stop-the-world
+  fleet drain on policy changes.
+- **Automatic lease expiry, matching hub claims.** Slot leases reuse the claim
+  lifetime (`LEASE_MS = 5 minutes`), drain margin (`DRAIN_MS = 60 seconds`) and
+  startup quarantine (`QUARANTINE_MS = 6 minutes`). A silent or crashed host's
+  leases expire automatically after six minutes without manual retirement
+  drills. A restored database requires each host to sync its inventory before a
+  renewal can extend liveness, so a stale restore cannot retain incomplete
+  occupancy.
+- **Host authority and credentials stay intact.** The hub learns no vendor
+  identity or credential, never cancels or steers a session, and never
+  overrides local refusals (`max_per_account: 0`, walls, spend caps, stage
+  caps, load gauges). Only the host credential may call pool routes (host and
+  watch credentials split into separate permissioned files); watch credentials,
+  viewer cookies and unapproved hosts receive identical opaque refusals.
+  Release 1 operates under the host's trusted single-operator boundary with a
+  shared local cross-process lock between `jig dispatch` and `jig worker`;
+  optional credential-injecting forwarders or OS-level session sandboxing stay
+  orthogonal future hardening.
 
 ### 2026-12-15 · Hub-native human sign-in, self-enrollment, contributor mode and host-owner feed scope (v1.10)
 

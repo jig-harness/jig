@@ -3147,14 +3147,16 @@ make, use the entry's term instead.
 - **Slot** — one session the *dispatcher* may hold on a subscription
   account at once. Each account has a cap of slots (two by default); a
   *launch record* that is pending, running or unknown holds one.
-- <a id="slot-pool"></a>**Slot pool** — a proposed limit on how many
-  sessions participating hosts can run together on one account. The
-  *hub* knows the pool by a name independent of the account's credentials.
-  See [sharing slots across hosts](design/hub-slot-pools.md).
-- <a id="slot-lease"></a>**Slot lease** — a proposed renewable reservation
-  in a *slot pool* for one dispatch session or worker brief. When the
-  lease expires the host loses permission to start. A session that may
-  still be running keeps its place until its exit is established.
+- <a id="slot-pool"></a>**Slot pool** — an optional shared concurrency limit
+  across participating hosts for one account, arbitrated online by the *hub*
+  under an opaque name independent of the account's credentials while keeping
+  local fallback offline. See
+  [sharing slots across hosts](design/hub-slot-pools.md) and
+  [ADR-0016 v1.11](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--optional-soft-expiring-slot-pools-across-hosts-v111).
+- <a id="slot-lease"></a>**Slot lease** — a renewable online reservation in a
+  *slot pool* for one dispatch session or concurrent worker brief. Active
+  leases stay live via a per-host heartbeat and expire automatically after the
+  lease lifetime plus drain margin if a host goes silent.
 - **Wall** — a subscription account's usage limit, as the *dispatcher*
   records it once a session it started stops on it: the account is left
   out of every launch until the wall's reset. A later write never moves the
