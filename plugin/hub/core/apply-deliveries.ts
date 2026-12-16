@@ -403,7 +403,18 @@ async function reviewCommentWrites(
         (!Object.hasOwn(existing.facts, fact.fact) &&
           Object.keys(existing.facts).length >= MOST)
       )
-        return markPull(target, "pull_request_review_comment");
+        return existing !== undefined && fact !== null
+          ? {
+              ...markPull(target, "pull_request_review_comment"),
+              facts: [
+                {
+                  fact: "reviewCommentsHeld",
+                  value: false,
+                  version: fact.version,
+                },
+              ],
+            }
+          : markPull(target, "pull_request_review_comment");
       return {
         target,
         kind: "pull",
