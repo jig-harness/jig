@@ -18,7 +18,11 @@ import {
   branchesWithPrefix,
   findGitWorktree,
 } from "./git.ts";
-import { attachWorkspace, openWorkspace } from "../workspace-open.ts";
+import {
+  attachWorkspace,
+  openWorkspace,
+  type WorkspaceOpenOptions,
+} from "../workspace-open.ts";
 import { type DetachedHolder, releaseHiddenHolder } from "./holder.ts";
 import { type OpenPort, orcaResult } from "./port.ts";
 import { output } from "./runner.ts";
@@ -255,6 +259,7 @@ export interface CreateOptions {
   createFlags?: string[];
   /** A PR checkout must match this commit before its create hook runs. */
   expectedHead?: string;
+  onAttached?: NonNullable<WorkspaceOpenOptions["onAttached"]>;
 }
 
 /** `orca worktree create`'s arguments: the repository's own setup is skipped, since the hook runs once the branch has its name. */

@@ -250,6 +250,8 @@ const DECISION_FIELDS: Fields = {
     hasFields(value, {
       option: isString,
       author: isString,
+      authenticatedBy: (v) =>
+        v === undefined || v === "forge" || v === "tracker" || v === "tailnet",
       answer: (v) => v === undefined || isString(v),
       outcome: (v) =>
         v === null || v === "done" || v === "refused" || v === "held",

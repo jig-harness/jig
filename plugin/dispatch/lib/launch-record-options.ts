@@ -113,6 +113,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       "sessionId",
       "mark",
       "rearmLabel",
+      "replacementActor",
       "noReplay",
       "servedPerson",
       "ancestorEpic",

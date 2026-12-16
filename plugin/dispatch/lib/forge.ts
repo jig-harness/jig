@@ -41,6 +41,7 @@ import { ghCall, ghRepoEnv } from "../../skills/drive-pr/scripts/lib/proc.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { checksFail, checksState } from "./automation.ts";
+import { SIZE_FIELDS, sizeOf } from "./pull-size.ts";
 import {
   assigneeLogins,
   authorOf,
@@ -255,6 +256,10 @@ export interface ListedPr {
   unresolvedThreads?: number;
   /** The issues this pull request closes, when a listing explicitly reads them. */
   closingIssuesReferences?: ClosingIssueReference[];
+  /** Its added and removed lines and its changed files, as the forge counts them. */
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
   /** The state of its head's checks (`checksState`), which a kept readiness reading is reused under; absent when they do not read. */
   checksState?: string;
 }
@@ -285,6 +290,7 @@ const OPEN_FIELDS = [
   "assignees",
   "isDraft",
   "updatedAt",
+  ...SIZE_FIELDS,
   CHECKS,
 ];
 
@@ -376,6 +382,7 @@ function listedPr(
     ...text("updatedAt"),
     ...(read.labels ? text("body") : {}),
     ...troubleFacts(p),
+    ...sizeOf(p),
     ...authorOf(p.author),
     ...assigneeLogins(p.assignees),
     ...(typeof p.isDraft === "boolean" ? { isDraft: p.isDraft } : {}),

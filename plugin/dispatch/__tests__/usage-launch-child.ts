@@ -22,9 +22,9 @@ import {
   newRecordId,
   type ReadRecord,
   readEnded,
-  unrecordedWalls,
   writeRecord,
 } from "../lib/launches.ts";
+import { unrecordedWalls } from "../lib/launch-exits.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
 import { launchCredential, stampProvider } from "../lib/provider-launch.ts";
 import { reserveLaunch } from "../lib/provider-spend.ts";

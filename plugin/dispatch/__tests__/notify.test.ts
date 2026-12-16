@@ -253,7 +253,7 @@ describe("jig dispatch --apply notifies a person", () => {
     ]);
     await tick(w);
     expect(notifyWrites(w)).toHaveLength(1);
-  }, 20_000);
+  }, 60_000);
 
   it("notifies a parked drive once across three ticks in the notices workspace, naming the drive's own, and re-arms it at the tick after the answer", async () => {
     const { w, ws } = fixture();

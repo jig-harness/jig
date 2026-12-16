@@ -20,6 +20,15 @@ import {
   type Context,
   localRunner,
 } from "../../shared/orca-workspace/runner.ts";
+import {
+  replacementSetup,
+  sameReplacement,
+} from "../lib/runtime/replacement-setup.ts";
+import { failed } from "../../shared/outcome.ts";
+import { OrcaError } from "../../shared/orca-workspace/envelope.ts";
+import { openWorkspace } from "../../shared/workspace-open.ts";
+import { prepareReplacement } from "../lib/runtime/superseded-head.ts";
+import { cloneKey } from "../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { proveWorkspace } from "../lib/runtime/orca-pr-workspace.ts";
 import { workspaceHeadReader } from "../lib/runtime/orca-workspace-head.ts";
 import {
@@ -216,6 +225,289 @@ describe("a workspace's proof against its pull request's head", () => {
     expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(r.head);
   });
 
+  for (const condition of [
+    "clean",
+    "dirty",
+    "untracked",
+    "unrecorded",
+    "busy",
+    "unknown",
+    "merge",
+    "hidden",
+  ]) {
+    it(`recovers a recorded superseded head only when idle and clean (${condition})`, async () => {
+      const r = repos();
+      const old = git("-C", r.ws, "commit-tree", "HEAD^{tree}", "-m", "old");
+      git("-C", r.ws, "reset", "--keep", old);
+      if (condition === "dirty")
+        writeFileSync(join(r.ws, "change.txt"), "saved");
+      if (condition === "untracked")
+        writeFileSync(join(r.ws, "notes"), "saved");
+      if (condition === "merge")
+        writeFileSync(
+          git("-C", r.ws, "rev-parse", "--git-path", "MERGE_HEAD"),
+          `${r.head}\n`,
+        );
+      if (condition === "hidden")
+        git("-C", r.ws, "update-index", "--assume-unchanged", "change.txt");
+      const ctx = context(r.origin);
+      const why = await proveWorkspace(
+        ctx,
+        r.clone,
+        r.ws,
+        7,
+        BRANCH,
+        "example-org/example-repo",
+        undefined,
+        condition === "unrecorded" ? [r.head] : [r.head, old],
+        () =>
+          condition === "unknown"
+            ? { unknown: "failed" }
+            : { pids: condition === "busy" ? ["123"] : [] },
+      );
+      if (condition === "clean") expect(why).toBeNull();
+      else expect(why).toContain("neither the pull request head");
+      expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(
+        condition === "clean" ? r.head : old,
+      );
+      if (condition === "dirty" || condition === "untracked")
+        expect(
+          readFileSync(
+            join(r.ws, condition === "dirty" ? "change.txt" : "notes"),
+            "utf8",
+          ),
+        ).toBe("saved");
+    });
+  }
+
+  it("refuses a reset that would overwrite an ignored file", async () => {
+    const r = repos();
+    const old = git("-C", r.ws, "commit-tree", "main^{tree}", "-m", "old");
+    git("-C", r.ws, "reset", "--keep", old);
+    writeFileSync(join(r.clone, ".git/info/exclude"), "change.txt\n");
+    writeFileSync(join(r.ws, "change.txt"), "saved");
+    const why = await proveWorkspace(
+      context(r.origin),
+      r.clone,
+      r.ws,
+      7,
+      BRANCH,
+      "example-org/example-repo",
+      undefined,
+      [old],
+      () => ({ pids: [] }),
+    );
+    expect(why).toContain("checkout");
+    expect(readFileSync(join(r.ws, "change.txt"), "utf8")).toBe("saved");
+    expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(old);
+  });
+  it("retries the same replacement after setup failed, rejecting a different request and dirty work", () => {
+    const r = repos();
+    const ctx = context(r.origin);
+    const clone = cloneKey(join(r.clone, ".git"));
+    const removed = {
+      actor: "wt-0123456789abcdef",
+      previous: [r.head],
+      clone,
+      request: 12,
+      pr: 7,
+    };
+    git("-C", r.clone, "worktree", "remove", r.ws);
+    const retry = (request = 12) =>
+      prepareReplacement(
+        ctx,
+        r.clone,
+        BRANCH,
+        r.head,
+        { ...removed, request },
+        () => [],
+        () => ({ pids: [] }),
+      );
+    expect(retry()).toBeNull();
+    const run = ctx.run;
+    ctx.run = (argv, options) =>
+      argv.includes("--set-upstream-to")
+        ? { status: 1, stdout: "", stderr: "fixture setup failed" }
+        : run(argv, options);
+    const checkout = { path: r.ws, branch: BRANCH, id: "replacement" };
+    expect(() =>
+      openWorkspace(
+        { host: ctx, runHook: () => undefined },
+        r.clone,
+        {
+          branch: BRANCH,
+          expectedHead: r.head,
+          ...replacementSetup(ctx, BRANCH, r.head, removed),
+        },
+        {
+          existing: () => null,
+          create: () => {
+            git("-C", r.clone, "worktree", "add", r.ws, BRANCH);
+            return checkout;
+          },
+        },
+      ),
+    ).toThrow("fixture setup failed");
+    ctx.run = run;
+    expect(retry(13)).not.toBeNull();
+    expect(retry()).toBeNull();
+    writeFileSync(join(r.ws, "notes"), "local");
+    expect(retry()).not.toBeNull();
+    expect(readFileSync(join(r.ws, "notes"), "utf8")).toBe("local");
+  });
+
+  for (const fail of ["ownership", "upstream"]) {
+    it(`retries a replacement after ${fail} fails and the published head changes again`, () => {
+      const r = repos();
+      const ctx = context(r.origin);
+      const removed = {
+        actor: "wt-0123456789abcdef",
+        previous: ["b".repeat(40)],
+        clone: cloneKey(join(r.clone, ".git")),
+        request: 12,
+        pr: 7,
+      };
+      git("-C", r.clone, "worktree", "remove", r.ws);
+      const run = ctx.run;
+      ctx.run = (argv, options) =>
+        argv.includes("--set-upstream-to")
+          ? { status: 1, stdout: "", stderr: "upstream failed" }
+          : run(argv, options);
+      expect(() =>
+        openWorkspace(
+          { host: ctx, runHook: () => undefined },
+          r.clone,
+          {
+            branch: BRANCH,
+            expectedHead: r.head,
+            ...replacementSetup(ctx, BRANCH, r.head, removed),
+          },
+          {
+            existing: () => null,
+            create: () => {
+              git("-C", r.clone, "worktree", "add", r.ws, BRANCH);
+              return { path: r.ws, id: "replacement", branch: BRANCH };
+            },
+            prepare: () => {
+              if (fail === "ownership") throw new OrcaError("ownership failed");
+            },
+          },
+        ),
+      ).toThrow(`${fail} failed`);
+      ctx.run = run;
+      const next = git(
+        "-C",
+        r.origin,
+        "commit-tree",
+        `${BRANCH}^{tree}`,
+        "-m",
+        "next",
+      );
+      git("-C", r.origin, "update-ref", `refs/heads/${BRANCH}`, next);
+      const retry = () =>
+        prepareReplacement(
+          ctx,
+          r.clone,
+          BRANCH,
+          next,
+          removed,
+          () => [],
+          () => ({ pids: [] }),
+        );
+      ctx.run = (argv, options) =>
+        argv.includes("checkout")
+          ? { status: 1, stdout: "", stderr: "checkout interrupted" }
+          : run(argv, options);
+      expect(retry()?.reason).toContain("checkout interrupted");
+      expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(r.head);
+      ctx.run = run;
+      expect(retry()).toBeNull();
+      expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(next);
+      expect(retry()).toBeNull();
+    });
+  }
+  it("reads only an absent binding as another request's, and reports any other read failure", () => {
+    const r = repos();
+    const ctx = context(r.origin);
+    const removed = {
+      actor: "wt-0123456789abcdef",
+      previous: [r.head],
+      clone: cloneKey(join(r.clone, ".git")),
+      request: 12,
+      pr: 7,
+    };
+    const same = () => sameReplacement(ctx, r.ws, BRANCH, r.head, removed);
+    expect(same()).toBe(false);
+    mkdirSync(
+      join(
+        git("-C", r.ws, "rev-parse", "--absolute-git-dir"),
+        `jig-rearm-request-${r.head}`,
+      ),
+    );
+    expect(same).toThrow("EISDIR");
+  });
+  it("keeps both causes when a binding failure and ownership publication both fail", () => {
+    const r = repos();
+    const ownership = new OrcaError("ownership failed");
+    const open = () =>
+      openWorkspace(
+        { host: context(r.origin), runHook: () => undefined },
+        r.clone,
+        {
+          branch: BRANCH,
+          onAttached: () => failed("unwritable", "binding failed"),
+        },
+        {
+          existing: () => ({ path: r.ws, id: "replacement", branch: BRANCH }),
+          create: () => {
+            throw new Error("unexpected create");
+          },
+          prepare: () => {
+            throw ownership;
+          },
+        },
+      );
+    expect(open).toThrow(
+      "binding failed; ownership publication: ownership failed",
+    );
+    let thrown: unknown;
+    try {
+      open();
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as Error).cause).toMatchObject({
+      errors: [
+        { code: "unwritable", reason: "binding failed" },
+        { code: "unpublished", cause: ownership },
+      ],
+    });
+  });
+  it("advances only an unheld branch in the original clone at its recorded head", () => {
+    const r = repos();
+    const ctx = context(r.origin);
+    const clone = cloneKey(join(r.clone, ".git"));
+    const old = git("-C", r.ws, "commit-tree", "HEAD^{tree}", "-m", "old");
+    git("-C", r.ws, "reset", "--keep", old);
+    const prepare = (key: string, previous: string[]) =>
+      prepareReplacement(ctx, r.clone, BRANCH, r.head, {
+        actor: "wt-0123456789abcdef",
+        previous,
+        request: 12,
+        pr: 7,
+        clone: key,
+      });
+    const branch = () => git("-C", r.clone, "rev-parse", BRANCH);
+    expect(prepare(clone, [old])).not.toBeNull();
+    expect(branch()).toBe(old);
+    git("-C", r.clone, "worktree", "remove", r.ws);
+    expect(prepare(clone, [r.head])?.structural).toBe(true);
+    expect(branch()).toBe(old);
+    expect(prepare("another-clone", [old])?.structural).toBe(false);
+    expect(branch()).toBe(old);
+    expect(prepare(clone, [old])).toBeNull();
+    expect(branch()).toBe(r.head);
+  });
   it("refuses a stale checkout of an earlier branch of the same name, and leaves its work", async () => {
     const r = repos();
     // The branch was replaced on the forge by one of another history.

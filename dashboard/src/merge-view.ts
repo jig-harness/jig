@@ -7,6 +7,7 @@ import type {
   LineLinks,
   LineReady,
   LineSnapshot,
+  MergeRankingEvidence,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import {
   ACT_WORDS,
@@ -14,6 +15,8 @@ import {
   LANES,
 } from "../../plugin/skills/drive-pr/scripts/lib/merge-ready.ts";
 import { ago } from "./format.ts";
+import { observationMs } from "./relay-model.ts";
+export { mergeImpact, mergeReadiness } from "./merge-ranking.ts";
 
 const LANE_TITLE: Record<Lane, string> = {
   "merge-now": "Merge now",
@@ -55,6 +58,8 @@ export interface MergeCardView {
   /** The work the line links it to; absent when the line does not say. */
   links?: LineLinks;
   host?: string;
+  head: string;
+  evidence?: MergeRankingEvidence | undefined;
 }
 
 export interface MergeLaneView {
@@ -69,8 +74,10 @@ function askLine(repo: string, pr: number): string {
   return `jig ask drive@${repo}#${pr}`;
 }
 
-function cardOf(r: LineReady, nowMs: number): MergeCardView {
+export function mergeCardView(r: LineReady, nowMs: number): MergeCardView {
   const host = r.hostName ?? r.host;
+  const since = observationMs(r.since);
+  const pinned = r.lane === "merge-now" ? r.command : null;
   return {
     rowKey: host
       ? `${host} ${r.repo} ${r.pr} ${r.head}`
@@ -81,13 +88,13 @@ function cardOf(r: LineReady, nowMs: number): MergeCardView {
     title: r.title,
     says: r.says,
     act: r.act === null ? null : ACT_WORDS[r.act],
-    command: r.command ?? askLine(r.repo, r.pr),
-    merges: r.command !== null,
+    command: pinned ?? askLine(r.repo, r.pr),
+    merges: pinned !== null,
     withheld: r.withheld,
     failing: r.failing,
     conditions: r.conditions,
     unblocks: r.unblocks,
-    age: ago(Date.parse(r.since), nowMs),
+    age: since === null ? "since an unknown time" : ago(since, nowMs),
     route:
       r.route === "drive"
         ? "Drive converged"
@@ -95,6 +102,8 @@ function cardOf(r: LineReady, nowMs: number): MergeCardView {
           ? "Finished by hand"
           : null,
     held: r.held === true,
+    head: r.head,
+    evidence: r.mergeEvidence,
     ...(r.links === undefined ? {} : { links: r.links }),
     ...(host === undefined ? {} : { host }),
   };
@@ -109,7 +118,7 @@ export function mergeLanes(
   return LANES.flatMap((lane) => {
     const cards = ready
       .filter((r) => r.lane === lane)
-      .map((r) => cardOf(r, nowMs));
+      .map((r) => mergeCardView(r, nowMs));
     return cards.length === 0
       ? []
       : [{ lane, title: LANE_TITLE[lane], note: LANE_NOTE[lane], cards }];

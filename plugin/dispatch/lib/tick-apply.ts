@@ -108,6 +108,7 @@ import type {
   RepoTarget,
 } from "./types.ts";
 import { currentMs } from "../../shared/time.ts";
+import { defaultWorkerStateRoot } from "../../shared/worker-leases.ts";
 import { redriveAllowanceOf } from "./redrive-config.ts";
 import { tagPrefixOf } from "./release-needs.ts";
 import { type OwnerPermit, runOwnerEffect } from "./owner-effects.ts";
@@ -144,6 +145,8 @@ export function applyState(
   const tick = nextTickIndex();
   if (typeof tick !== "number")
     return { withheld: `the rotation cursor cannot be kept: ${tick.failed}` };
+  // The worker leases the table counts, re-read before each launch decision.
+  const workerRoot = defaultWorkerStateRoot();
   return {
     machine,
     runtime,
@@ -156,7 +159,9 @@ export function applyState(
       weights,
       driversOf(drivers),
       machine.wallBackoffMs,
+      workerRoot,
     ),
+    workerRoot,
     weights,
     last: lastAccount(records),
     rotationCursors: readRotationCursors(stateDb()),

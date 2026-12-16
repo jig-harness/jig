@@ -29,7 +29,6 @@
  */
 import { FORGE_BODY_LIMIT } from "../../../../../shared/records/comment-limit.ts";
 export { FORGE_BODY_LIMIT } from "../../../../../shared/records/comment-limit.ts";
-import { isFixDependentOutcome } from "../outcome.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { redact, redactStrings } from "../../../../../shared/redact.ts";
 export { redact, redactStrings } from "../../../../../shared/redact.ts";
@@ -57,6 +56,14 @@ import {
   type VerifiedAuthor,
 } from "../../../../../shared/trusted-authors.ts";
 import { stallThresholdMs } from "../doctor.ts";
+import { heldFromLedger } from "./ledger-held.ts";
+export { heldFromLedger } from "./ledger-held.ts";
+import {
+  dropUnreadableRounds,
+  ledgerRoundFields,
+  type RoundRecordFields,
+  seedRoundRecords,
+} from "./ledger-rounds.ts";
 import {
   type DriveState,
   type HeldItem,
@@ -78,14 +85,12 @@ import {
   lastStopEvent,
   redactedFinish,
   stopSummaries,
-  withOlderFinishesCut,
 } from "./events.ts";
 import { probeStopOf } from "../status/probe-stop.ts";
 import {
   type CiAction,
   boundedCiDetail,
   isOptionalCiActions,
-  withTelemetryCut,
 } from "./ci-actions.ts";
 import { type ArbiterRuling, isOptionalRulings } from "./rulings.ts";
 import * as retries from "./deadline-retries.ts";
@@ -95,16 +100,21 @@ import {
   type ResolutionReceipt,
 } from "./resolution-receipt.ts";
 import {
-  cutRoundPathsToFit,
   isOptionalChurnAckRound,
   isOptionalLedgerRoundPaths,
-  isRoundHistoryCut,
   ledgerChurnFields,
   OLDER_ROUND_PATHS_CUT,
   seedChurnFields,
 } from "./ledger-churn.ts";
 import {
-  cutRoundEvidenceToFit,
+  cutToFit,
+  OLDER_PARKS_CUT,
+  PARKED_LIST_CUT,
+  type RenderedLedger,
+  RESOLVED_PARKS_CUT,
+} from "./ledger-cut.ts";
+export { OLDER_PARKS_CUT, RESOLVED_PARKS_CUT } from "./ledger-cut.ts";
+import {
   isOptionalLedgerRoundEvidence,
   type LedgerRoundObservation,
 } from "./ledger-round-evidence.ts";
@@ -156,7 +166,11 @@ import {
   TAKEOVER_PAYLOAD_SHAPE,
 } from "../../../../../shared/records/forge-claim-shapes.ts";
 
-export interface Ledger extends circuit.LedgerCircuit, retries.RetryCounts {
+/** Its round records are telemetry for the dashboard (`ledger-rounds.ts`), and its bounded transport retry counts (`deadline-retries.ts`). */
+export interface Ledger
+  extends circuit.LedgerCircuit,
+    RoundRecordFields,
+    retries.RetryCounts {
   ledgerVersion: number;
   /** Monotonic: every write is one past the highest the writer has seen. */
   generation: number;
@@ -276,6 +290,7 @@ export function ledgerFromState(
         : receipt;
     }),
     ...ledgerChurnFields(s),
+    ...ledgerRoundFields(s),
     driver: ledgerDriverWithProbe(s, opts.driver),
     narrative: opts.narrative.slice(-NARRATIVE_LINES).map(redact),
     cut: [
@@ -395,7 +410,7 @@ function closingLines(l: Ledger, writer: Writer): string[] {
   return lines;
 }
 
-function ledgerBody(l: Ledger, parkedList: boolean, writer: Writer): string {
+function ledgerBody(l: Ledger, writer: Writer): string {
   const d = l.driver;
   const lines = [
     LEDGER_MARKER,
@@ -407,7 +422,7 @@ function ledgerBody(l: Ledger, parkedList: boolean, writer: Writer): string {
     lines.push("", stopSummary(d.personStop, d.state));
   for (const s of stopSummaries(l.events, d)) lines.push("", summaryText(s));
   lines.push(...ciEventLines(l.ciActions));
-  if (parkedList && l.parked.length > 0) {
+  if (!l.cut.includes(PARKED_LIST_CUT) && l.parked.length > 0) {
     lines.push("", "Parked, awaiting a person:");
     lines.push(...parkedLines(l.parked));
   }
@@ -415,90 +430,22 @@ function ledgerBody(l: Ledger, parkedList: boolean, writer: Writer): string {
   return `${lines.join("\n")}\n`;
 }
 
-function bytes(text: string): number {
-  return Buffer.byteLength(text, "utf8");
-}
-
-/** What `cut` names when the size cut dropped receipts: all of them, or the older ones. Readers treat either as an incomplete read of the receipts. */
-export const RESOLVED_PARKS_CUT = "the resolved parks";
-export const OLDER_PARKS_CUT = "the older resolved parks";
-
 /**
- * The comment body for `ledger`, cut to `limit`: CI telemetry and older stops'
- * finish details go first, the resolved parks' receipts, held items' outcomes
- * and the narrative then, and last the visible list of parked decisions
- * (the data keeps every one). A parked decision is never dropped, so a body
- * that still does not fit is an error, not a smaller ledger. `writer` is the
- * envelope's: this process, with the forge login where the caller knows it.
+ * The comment body for `ledger`, cut to `limit` (`ledger-cut.ts`). A parked
+ * decision is never dropped, so a body that still does not fit is an error,
+ * not a smaller ledger. `writer` is the envelope's: this process, with the
+ * forge login where the caller knows it.
  */
 export function renderLedger(
   ledger: Ledger,
   limit = FORGE_BODY_LIMIT,
   writer: Writer = localWriter("forge"),
-): { body: string; ledger: Ledger } | { error: string } {
-  let l: Ledger = {
-    ...ledger,
-    ledgerVersion: writtenVersion(ledger),
-    // A receipt or churn-evidence loss the state already carries stays named, whatever this render drops.
-    cut: ledger.cut.filter(
-      (c) =>
-        c === RESOLVED_PARKS_CUT ||
-        c === OLDER_PARKS_CUT ||
-        isRoundHistoryCut(c),
-    ),
-  };
-  let body = ledgerBody(l, true, writer);
-  if (bytes(body) <= limit) return { body, ledger: l };
-  // This is optional telemetry. It must not prevent the resumable control
-  // record, its decisions, or the visible summary from fitting on the forge.
-  l = withTelemetryCut(l);
-  body = ledgerBody(l, true, writer);
-  if (bytes(body) <= limit) return { body, ledger: l };
-  l = withOlderFinishesCut(l);
-  body = ledgerBody(l, true, writer);
-  if (bytes(body) <= limit) return { body, ledger: l };
-  const receipts = l.resolvedParks ?? [];
-  const cutBeforeReceipts = l.cut;
-  // The oldest receipts go first: the newest are the ones no tick has read.
-  for (let keep = receipts.length - 1; keep >= 0; keep--) {
-    l = {
-      ...l,
-      resolvedParks: receipts.slice(receipts.length - keep),
-      cut: [
-        ...cutBeforeReceipts,
-        keep === 0 ? RESOLVED_PARKS_CUT : OLDER_PARKS_CUT,
-      ],
-    };
-    body = ledgerBody(l, true, writer);
-    if (bytes(body) <= limit) return { body, ledger: l };
-  }
-  l = {
-    ...l,
-    held: l.held.map(({ outcome: _dropped, reason: _answer, ...rest }) => rest),
-    cut: [...l.cut, "held items' outcomes"],
-  };
-  body = ledgerBody(l, true, writer);
-  if (bytes(body) <= limit) return { body, ledger: l };
-  l = { ...l, narrative: [], cut: [...l.cut, "the narrative"] };
-  body = ledgerBody(l, true, writer);
-  if (bytes(body) <= limit) return { body, ledger: l };
-  const measure = (candidate: Ledger) => {
-    const rendered = ledgerBody(candidate, true, writer);
-    return { body: rendered, bytes: bytes(rendered) };
-  };
-  const trimmedPaths = cutRoundPathsToFit(l, limit, measure);
-  l = trimmedPaths.ledger;
-  if ("body" in trimmedPaths) return { body: trimmedPaths.body, ledger: l };
-  const trimmedEvidence = cutRoundEvidenceToFit(l, limit, measure);
-  l = trimmedEvidence.ledger;
-  if ("body" in trimmedEvidence)
-    return { body: trimmedEvidence.body, ledger: l };
-  l = { ...l, cut: [...l.cut, "the visible list of parked decisions"] };
-  body = ledgerBody(l, false, writer);
-  if (bytes(body) <= limit) return { body, ledger: l };
-  return {
-    error: `the parked decisions alone need ${bytes(body)} bytes, exceeding the forge's ${limit}-byte comment limit; the ledger was not written`,
-  };
+): RenderedLedger | { error: string } {
+  return cutToFit(
+    { ...ledger, ledgerVersion: writtenVersion(ledger) },
+    limit,
+    (l) => ledgerBody(l, writer),
+  );
 }
 
 function ledgerFault(v: Record<string, unknown>): string {
@@ -633,6 +580,7 @@ export function parseLedger(body: string): ParsedLedger | null {
     !/^[a-f0-9]{40}$/.test(ledger.reviewCarriedFrom)
   )
     delete ledger.reviewCarriedFrom;
+  dropUnreadableRounds(ledger);
   const refused = dropMalformedCircuit(ledger, read.fields);
   if (refused !== null) return refused;
   const { probe, ...driver } = ledger.driver;
@@ -974,37 +922,6 @@ export function claimFloor(claims: readonly ClaimComment[]): number {
   return effectiveClaims(claims).reduce((max, c) => Math.max(max, c.id), 0);
 }
 
-/** A ledger's held items that carry what a held item needs. */
-export function heldFromLedger(held: readonly LedgerHeld[]): {
-  held: HeldItem[];
-  dropped: string[];
-} {
-  const out: HeldItem[] = [];
-  const dropped: string[] = [];
-  for (const h of held) {
-    const answerless = h.kind === "finding" && (h.reason ?? "") === "";
-    if (
-      h.outcome === undefined ||
-      answerless ||
-      (h.kind === "thread" && !isFixDependentOutcome(h.outcome))
-    ) {
-      dropped.push(h.key);
-      continue;
-    }
-    out.push({
-      key: h.key,
-      kind: h.kind,
-      outcome: h.outcome,
-      round: h.round,
-      actor: h.actor,
-      ...(h.commentUrl === undefined ? {} : { commentUrl: h.commentUrl }),
-      ...(h.reason === undefined ? {} : { reason: h.reason }),
-      ...(h.verifiedSha === undefined ? {} : { verifiedSha: h.verifiedSha }),
-    });
-  }
-  return { held: out, dropped };
-}
-
 /**
  * `local` with the ledger's resumable subset laid over it. The quota park
  * stays this clone's own: the ledger carries no account, and a wall another
@@ -1042,12 +959,14 @@ export function seedFromLedger(
   const {
     churnAckRound: _churnAck,
     churnEvidenceLost: _churnLost,
+    roundRecordsLost: _roundsLost,
     ...base
   } = local;
   const state: DriveState = {
     ...base,
     ...rewound,
     ...seedChurnFields(local, l),
+    ...seedRoundRecords(local, l),
     rounds: l.round,
     attempts: l.attempts,
     attemptsHead: l.attemptsHead,

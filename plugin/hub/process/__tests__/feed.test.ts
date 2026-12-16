@@ -520,11 +520,21 @@ describe("hub source feed (/feed), projections, grants and performance", () => {
       { run: "run-a1" },
       { [VIEWER_HEADER]: "bob@example.com" },
     );
-    expect(bobReceipt.status).toBe(200);
+    // A receipt says how a host ran: the fleet's viewer reads it, Bob does not.
+    expect(bobReceipt.status).toBe(403);
+    const aliceReceipt = await callFeed(
+      "receipt.get",
+      { run: "run-a1" },
+      { [VIEWER_HEADER]: "alice@example.com" },
+    );
+    expect(aliceReceipt.status).toBe(200);
     const receiptRepos = (
-      bobReceipt.body.value as { repos: Array<{ slug: string }> }
+      aliceReceipt.body.value as { repos: Array<{ slug: string }> }
     ).repos;
-    expect(receiptRepos.map((r) => r.slug)).toEqual(["acme/alpha"]);
+    expect(receiptRepos.map((r) => r.slug).sort()).toEqual([
+      "acme/alpha",
+      "acme/secret",
+    ]);
 
     const bobSecretThread = await callFeed(
       "thread.get",

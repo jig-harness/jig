@@ -722,7 +722,7 @@ function threadCommentNodes(
     url:
       t.comments === undefined
         ? `https://example.invalid/${t.id}`
-        : `https://example.invalid/${t.id}/comment-${i}`,
+        : `https://example.invalid/${t.id}/comment-${i}${c.id === undefined ? "" : `#discussion_r${c.id}`}`,
     author: {
       login:
         c.author ??

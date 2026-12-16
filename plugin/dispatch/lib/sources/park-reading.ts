@@ -21,13 +21,16 @@ import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal
 import { CUT_AT_BOUND, ended, secondsLeft, type TickBound } from "./bounded.ts";
 import { keptParkThreads } from "./park-threads.ts";
 import { combinedFailure, readFailureOf } from "../read-failures.ts";
-import type { ReadFailure, WaitingPark } from "../types.ts";
+import type { AnsweredPark, ReadFailure, WaitingPark } from "../types.ts";
+import { answerView } from "../../../shared/decision-card.ts";
 import type { Classified } from "./ledgers.ts";
 
 /** What answers a park's items, when the ledger stopped `HITL_PARKED`; where they did not read, the failed calls' class. */
 export type ParkReading =
   | {
       answered: number;
+      /** The answered items, with the answers that settled each. */
+      answeredParks?: AnsweredPark[];
       waiting: string[];
       parks?: WaitingPark[];
       disputed?: string[];
@@ -117,6 +120,11 @@ export async function readPark(
       : { circuitStop: { key: stop.key, choice: answeredChoice(stop) } }),
     ...(observedReceipts.length === 0 ? {} : { observedReceipts }),
     answered: found.answered.length,
+    ...(found.answered.length === 0
+      ? {}
+      : {
+          answeredParks: found.answered.map((v) => answeredPark(ledger, v)),
+        }),
     disputed: found.disputed.map((d) => `${d.item.kind} ${d.item.key}`),
     waiting: found.waiting.map((p) => `${p.kind} ${p.key}`),
     parks: found.waiting.map((p) => waitingPark(found, p)),
@@ -127,6 +135,20 @@ type Found = Exclude<
   Awaited<ReturnType<typeof parkAnswers>>,
   { unreadable: string }
 >;
+
+/** An answered item as the line keeps it: its occurrence from the ledger's park, and its answers without their bodies. */
+function answeredPark(
+  ledger: Ledger,
+  verdict: Found["answered"][number],
+): AnsweredPark {
+  const park = ledger.parked.find((p) => p.key === verdict.key);
+  return {
+    key: verdict.key,
+    ...(park?.digest === undefined ? {} : { digest: park.digest }),
+    ...(park?.at === undefined ? {} : { parkedAt: park.at }),
+    answers: verdict.answers.map(answerView),
+  };
+}
 
 function unreadReading(
   unread: Found["unread"],

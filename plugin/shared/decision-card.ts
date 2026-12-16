@@ -233,6 +233,8 @@ export interface ShownAnswer {
   author: string;
   at: string;
   url: string;
+  /** The system that named `author`, when the dashboard's own send vouched for it. */
+  authenticatedBy?: "forge" | "tracker" | "tailnet";
   choice?: {
     option: string;
     recommended: boolean;

@@ -17,6 +17,7 @@
  * data.
  */
 import type {
+  HostCapacity,
   HubHealth,
   LineAnsweredHold,
   LineCarried,
@@ -29,8 +30,13 @@ import type {
   LineSession,
   LineSettled,
   LineSnapshot,
+  LineWork,
 } from "../../dispatch/lib/dashboard-contract.ts";
-import { aggregateHealthSummary } from "../../dispatch/lib/dashboard-health.ts";
+import { withReadableEvidence } from "../../dispatch/lib/line-evidence-fields.ts";
+import {
+  aggregateHealthSummary,
+  type HealthHostInput,
+} from "../../dispatch/lib/dashboard-health.ts";
 import { withNeedInboxMetadata } from "../../dispatch/lib/dashboard-inbox.ts";
 import {
   filterLineSnapshotForViewer,
@@ -52,7 +58,7 @@ import { asObject, LINE_PART_KIND } from "./host-wire.ts";
  * or its derivation changes so stored projections rebuild automatically
  * from `hub_reports`.
  */
-export const FOLD_VERSION = 2;
+export const FOLD_VERSION = 3;
 
 /**
  * How many of the newest rows (by `revision`) a projection keeps for each
@@ -100,8 +106,10 @@ export interface ReportedRepoLine {
   readonly runId: string;
   readonly startedAt: string;
   readonly finishedAt: string;
+  /** The host's Jig release; `null` when it names none, and for a viewer who may not see the whole fleet. */
   readonly plugin: string | null;
-  readonly exitStatus: number;
+  /** How the host's whole tick ended; `null` when it does not say, and for a viewer who may not see the whole fleet. */
+  readonly exitStatus: number | null;
   readonly repo: LineRepo;
   readonly sessions: readonly LineSession[];
   readonly needs: readonly LineNeed[];
@@ -111,6 +119,10 @@ export interface ReportedRepoLine {
   readonly parks: readonly LinePark[];
   readonly settled: readonly LineSettled[];
   readonly answeredHolds: readonly LineAnsweredHold[];
+  /** Absent from the report of a host that does not keep work evidence. */
+  readonly work?: readonly LineWork[];
+  /** The whole host's slots, as its tick counted them; absent from the report of a host that does not send them. */
+  readonly capacity?: HostCapacity;
 }
 
 export interface ProjectedLedger {
@@ -189,9 +201,7 @@ export interface FeedHostInfo {
   readonly lastReportAt: number | null;
   readonly health: "green" | "stale";
   /** Current slot capacity, when the host reported one. */
-  readonly capacity?:
-    | import("../../dispatch/lib/dashboard-relay-contract.ts").HostHealthCapacity
-    | null;
+  readonly capacity?: HostCapacity | null;
   /** Machine load resources, when the host reported them. */
   readonly resources?:
     | import("../../dispatch/lib/dashboard-relay-contract.ts").HostHealthResources
@@ -240,11 +250,23 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+/** A host's reported slots; `null` when it reported none that read. */
+function capacityOf(value: unknown): HostCapacity | null {
+  const capacity = asObject(value);
+  return capacity === null
+    ? null
+    : {
+        busy: numberOrNull(capacity.busy),
+        slots: numberOrNull(capacity.slots),
+      };
+}
+
 /** Extracts a typed `ReportedRepoLine` from an assembled line report object. */
 export function normalizeReportedLine(
-  raw: Record<string, unknown> | null,
+  reported: Record<string, unknown> | null,
 ): ReportedRepoLine | null {
-  if (raw === null) return null;
+  if (reported === null) return null;
+  const raw = withReadableEvidence(reported);
   const repo = asObject(raw.repo);
   if (
     repo === null ||
@@ -259,12 +281,13 @@ export function normalizeReportedLine(
       : Object.fromEntries(
           Object.entries(repo).filter(([key]) => key !== "icon"),
         );
+  const capacity = capacityOf(raw.capacity);
   return {
     runId: raw.runId,
     startedAt: raw.startedAt,
     finishedAt: raw.finishedAt,
     plugin: stringOrNull(raw.plugin),
-    exitStatus: typeof raw.exitStatus === "number" ? raw.exitStatus : 0,
+    exitStatus: numberOrNull(raw.exitStatus),
     repo: sanitizedRepo as unknown as LineRepo,
     sessions: arrayOf<LineSession>(raw.sessions),
     needs: arrayOf<LineNeed>(raw.needs),
@@ -274,6 +297,8 @@ export function normalizeReportedLine(
     parks: arrayOf<LinePark>(raw.parks),
     settled: arrayOf<LineSettled>(raw.settled),
     answeredHolds: arrayOf<LineAnsweredHold>(raw.answeredHolds),
+    ...(raw.work === undefined ? {} : { work: arrayOf<LineWork>(raw.work) }),
+    ...(capacity === null ? {} : { capacity }),
   };
 }
 
@@ -444,6 +469,7 @@ function toHubHealth(report: HealthReport): HubHealth {
       wakeups: report.changes.wakeups,
       cursorsExpired: report.changes.cursorsExpired,
     },
+    ...(report.withheld === undefined ? {} : { withheld: report.withheld }),
   };
 }
 
@@ -513,11 +539,17 @@ interface SnapshotAccum {
   readonly settled: LineSettled[];
   readonly answeredHolds: LineAnsweredHold[];
   readonly repos: LineRepo[];
+  readonly work: LineWork[];
+  /** The hosts with a line in view, each with whether every one of its lines carried work evidence. */
+  readonly keepsWork: Map<string, boolean>;
+  /** Each host's slots, from the newest of its repositories' lines. */
+  readonly capacity: Map<string, { finishedMs: number; slots?: HostCapacity }>;
   newestRunId: string;
   newestStartedAtMs: number;
   newestFinishedAtMs: number;
   newestPlugin: string | null;
-  exitStatus: number;
+  /** The first failure among the hosts' ticks, else `0`; `null` while none says how it ended. */
+  exitStatus: number | null;
 }
 
 function pushStamped<T extends { host?: string; hostName?: string }>(
@@ -526,6 +558,29 @@ function pushStamped<T extends { host?: string; hostName?: string }>(
   stamp: { readonly host: string; readonly hostName: string },
 ): void {
   for (const item of items) target.push({ ...item, ...stamp });
+}
+
+/** Adds the facts only some releases report: a line's work, and its host's slots from the newest line that has them. */
+function appendEvidence(
+  accum: SnapshotAccum,
+  line: ReportedRepoLine,
+  stamp: { readonly host: string; readonly hostName: string },
+  finishedMs: number,
+): void {
+  const { host } = stamp;
+  pushStamped(accum.work, line.work ?? [], stamp);
+  accum.keepsWork.set(
+    host,
+    line.work !== undefined && accum.keepsWork.get(host) !== false,
+  );
+  const counted = accum.capacity.get(host);
+  if (line.capacity !== undefined) {
+    if (counted === undefined || finishedMs >= counted.finishedMs)
+      accum.capacity.set(host, { finishedMs, slots: line.capacity });
+  } else if (counted === undefined || finishedMs > counted.finishedMs) {
+    // The newest line reports no slots: an older line's numbers are not current.
+    accum.capacity.set(host, { finishedMs });
+  }
 }
 
 function appendProjectionLine(
@@ -547,7 +602,7 @@ function appendProjectionLine(
     accum.newestRunId = `${proj.host}:${line.runId}`;
     accum.newestPlugin = line.plugin ?? accum.newestPlugin;
   }
-  if (line.exitStatus !== 0 && accum.exitStatus === 0)
+  if (line.exitStatus !== null && !accum.exitStatus)
     accum.exitStatus = line.exitStatus;
 
   accum.repos.push({ ...line.repo, ...stamp });
@@ -560,6 +615,7 @@ function appendProjectionLine(
   pushStamped(accum.carried, line.carried, stamp);
   accum.parks.push(...line.parks);
   pushStamped(accum.settled, line.settled, stamp);
+  appendEvidence(accum, line, stamp, finishedMs);
   for (const ah of line.answeredHolds) {
     accum.answeredHolds.push({
       ...ah,
@@ -567,6 +623,112 @@ function appendProjectionLine(
       ...stamp,
     });
   }
+}
+
+/** Why a host's work is missing from `LineSnapshot.work` or not whole; nothing for a host whose every line carries it. */
+function workGap(keepsWork: boolean | undefined): Pick<LineHost, "gaps"> {
+  if (keepsWork === true) return {};
+  const reason =
+    keepsWork === undefined
+      ? "this host has reported no line yet"
+      : "this host's Jig release does not report its work's evidence";
+  return { gaps: [{ field: "work", reason }] };
+}
+
+function lineHostsOf(hosts: readonly FeedHostInfo[]): LineHost[] {
+  return hosts.map((h) => ({
+    host: h.host,
+    name: h.name,
+    incarnation: h.incarnation,
+    version: h.version,
+    repositories: [...h.repositories],
+    lastReportAt: h.lastReportAt === null ? null : isoFromMs(h.lastReportAt),
+    health: h.health,
+    ...(h.capacity == null ? {} : { capacity: h.capacity }),
+    ...(h.resources == null ? {} : { resources: h.resources }),
+  }));
+}
+
+/** One host as main's health aggregation reads it, with its slots and occupancy. */
+function healthHostOf(h: LineHost): HealthHostInput {
+  const capacity = h.capacity;
+  return {
+    host: h.host,
+    name: h.name,
+    health: h.health,
+    lastReportAt: h.lastReportAt,
+    repositories: h.repositories,
+    capacity:
+      capacity == null
+        ? null
+        : {
+            busySlots: capacity.busy,
+            totalSlots: capacity.slots,
+            occupancy:
+              capacity.busy !== null &&
+              capacity.slots !== null &&
+              capacity.slots > 0
+                ? capacity.busy / capacity.slots
+                : null,
+          },
+    resources: h.resources ?? null,
+  };
+}
+
+function outcomesFor(
+  outcomes: readonly LogRow[] | undefined,
+  viewerScope: ViewerScope | undefined,
+): readonly LogRow[] | undefined {
+  return viewerScope === undefined || outcomes === undefined
+    ? outcomes
+    : outcomes.filter((row) => viewerAllowsRepo(viewerScope, row.repo));
+}
+
+function healthSummaryOf(
+  input: {
+    readonly nowMs: number;
+    readonly viewerScope?: ViewerScope;
+    readonly outcomes?: readonly LogRow[];
+  },
+  lineHosts: readonly LineHost[],
+) {
+  const outcomes = outcomesFor(input.outcomes, input.viewerScope);
+  return aggregateHealthSummary({
+    nowMs: input.nowMs,
+    fleetResourcesVisible:
+      input.viewerScope === undefined
+        ? true
+        : viewerSeesFleetResources(input.viewerScope),
+    hosts: lineHosts.map(healthHostOf),
+    ...(outcomes === undefined ? {} : { outcomes }),
+  });
+}
+
+function snapshotHosts(
+  lineHosts: readonly LineHost[],
+  accum: SnapshotAccum,
+): LineHost[] {
+  return lineHosts.map((host) => {
+    const capacity = accum.capacity.get(host.host)?.slots;
+    return {
+      ...host,
+      ...workGap(accum.keepsWork.get(host.host)),
+      ...(capacity === undefined ? {} : { capacity }),
+    };
+  });
+}
+
+function scopeSnapshot(
+  assembled: LineSnapshot,
+  viewerScope: ViewerScope | undefined,
+): LineSnapshot {
+  return viewerScope === undefined
+    ? { ...assembled, summary: summarizeLine(assembled) }
+    : {
+        ...filterLineSnapshotForViewer(assembled, viewerScope, {
+          healthScoped: true,
+        }),
+      };
 }
 
 /**
@@ -585,17 +747,7 @@ export function foldHubSnapshot(input: {
   readonly outcomes?: readonly LogRow[];
 }): LineSnapshot | null {
   const hostNames = new Map(input.hosts.map((h) => [h.host, h.name]));
-  const lineHosts: LineHost[] = input.hosts.map((h) => ({
-    host: h.host,
-    name: h.name,
-    incarnation: h.incarnation,
-    version: h.version,
-    repositories: [...h.repositories],
-    lastReportAt: h.lastReportAt === null ? null : isoFromMs(h.lastReportAt),
-    health: h.health,
-    ...(h.capacity == null ? {} : { capacity: h.capacity }),
-    ...(h.resources == null ? {} : { resources: h.resources }),
-  }));
+  const lineHosts = lineHostsOf(input.hosts);
 
   const hubHealth =
     input.health === null ? undefined : toHubHealth(input.health);
@@ -618,11 +770,14 @@ export function foldHubSnapshot(input: {
     settled: [],
     answeredHolds: [],
     repos: [],
+    work: [],
+    keepsWork: new Map(),
+    capacity: new Map(),
     newestRunId: "hub",
     newestStartedAtMs: 0,
     newestFinishedAtMs: 0,
     newestPlugin: null,
-    exitStatus: 0,
+    exitStatus: null,
   };
 
   const sorted = [...input.projections].sort(
@@ -644,29 +799,7 @@ export function foldHubSnapshot(input: {
   accum.settled.sort((a, b) => b.at.localeCompare(a.at));
 
   const fallbackIso = isoFromMs(input.nowMs);
-  const fleetResourcesVisible =
-    input.viewerScope === undefined
-      ? true
-      : viewerSeesFleetResources(input.viewerScope);
-  const viewerScope = input.viewerScope;
-  const outcomes =
-    viewerScope === undefined || input.outcomes === undefined
-      ? input.outcomes
-      : input.outcomes.filter((row) => viewerAllowsRepo(viewerScope, row.repo));
-  const healthSummary = aggregateHealthSummary({
-    nowMs: input.nowMs,
-    fleetResourcesVisible,
-    hosts: lineHosts.map((h) => ({
-      host: h.host,
-      name: h.name,
-      health: h.health,
-      lastReportAt: h.lastReportAt,
-      repositories: h.repositories,
-      capacity: h.capacity ?? null,
-      resources: h.resources ?? null,
-    })),
-    ...(outcomes === undefined ? {} : { outcomes }),
-  });
+  const healthSummary = healthSummaryOf(input, lineHosts);
 
   const assembled: LineSnapshot = {
     version: 1,
@@ -697,17 +830,15 @@ export function foldHubSnapshot(input: {
     ready: accum.ready,
     repos: accum.repos,
     parks: accum.parks,
-    hosts: lineHosts,
+    // With no host that reports work, the list is not known rather than empty.
+    ...([...accum.keepsWork.values()].includes(true) || accum.work.length > 0
+      ? { work: accum.work }
+      : {}),
+    hosts: snapshotHosts(lineHosts, accum),
     ...(hubHealth === undefined ? {} : { hubHealth }),
     health: healthSummary,
   };
-  return input.viewerScope === undefined
-    ? { ...assembled, summary: summarizeLine(assembled) }
-    : {
-        ...filterLineSnapshotForViewer(assembled, input.viewerScope, {
-          healthScoped: true,
-        }),
-      };
+  return scopeSnapshot(assembled, input.viewerScope);
 }
 
 /** One raw row with its reporting host, used by `foldThreadEntries`. */
@@ -795,16 +926,15 @@ function outcomeThreadEntry(
   atDefault: string,
 ): FeedThreadEntry | null {
   const target = stringOrNull(obj.target);
-  const matchesPr = prTarget !== null && target === prTarget;
-  const matchesItem = filter.item != null && target === filter.item;
-  if (!matchesPr && !matchesItem) return null;
+  if (target === null || ![prTarget, filter.item].includes(target)) return null;
   const cls = stringOrNull(obj.class) ?? stringOrNull(obj.event) ?? "outcome";
   return {
     at: stringOrNull(obj.at) ?? atDefault,
     kind: "outcome",
     host: row.host,
     hostName: row.hostName,
-    author: stringOrNull(obj.account),
+    // A run's row whose account this viewer may not read holds an empty one.
+    author: stringOrNull(obj.account) || null,
     summary: `${stringOrNull(obj.stage) ?? "dispatch"}: ${cls}`,
     body: stringOrNull(obj.reason),
     url: stringOrNull(obj.url),

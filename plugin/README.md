@@ -410,7 +410,7 @@ recorded usage-limit wall. A slot is held by each launch record still
 running and by each live driver on the host that no such record accounts
 for, whoever started it (a drive a pickup armed, which keeps its pickup's
 slot when the pickup ends, or one a person or a repair session started
-by hand), on the account whose identity its lock says its passes bill; before the launch the dispatcher checks that the
+by hand), on the account whose identity its lock says its passes bill; dispatch admission also counts the live slots `jig worker` holds on the account and stops at `max_per_account - reserve_for_workers`. Before the launch the dispatcher checks that the
 directory resolves to the account's identity, and starts nothing when it
 does not. Every launch begins with a launch record in the state database,
 so a launch whose answer is lost
@@ -2200,7 +2200,7 @@ jig send <station>@<owner>/<name>#<key> <verb> [arguments] [--dry-run] [--as <lo
 | --- | --- | --- | --- |
 | `assign` | `pickup` | the item assigned to the factory identity (`dispatch.identity`), moved into the first dispatch state (`dispatch.states`) when it is in none | the dispatcher's next tick, which starts the pick-up when the person who made the assignment can write to the repository |
 | `drive` | `drive` | the `drive` [dispatch label](CONFIGURATION.md#dispatch) | the dispatcher's next tick, which arms a drive |
-| `rearm` | `drive` | a rearm request naming the stopped drive, plus its dispatch label | the dispatcher, which re-arms it on an admitted account in the original worktree |
+| `rearm` | `drive` | a rearm request naming the stopped drive, plus its dispatch label | the dispatcher, which re-arms it on an admitted account |
 | `withdraw-rearm` | `drive` | withdrawal of the pending request and removal of its dispatch label | the dispatcher, which drops the pending request |
 | `hold`, `release` | `drive`, `followup` | the `hold` dispatch label, added or removed | the dispatcher's next tick, which keeps every stage off a held pull request |
 | `hold`, `release` | `pickup` | an item hold on the dispatching host, added or withdrawn | the dispatcher, which keeps a held item out of pickups, batches and epic-child starts |
@@ -2224,7 +2224,7 @@ ask`'s readers, and refuses (exit `1`) a request the station cannot take:
   closed, or in a repository that names no factory identity;
 - `drive` on a pull request that is not open, already has a drive ledger, or
   already carries the label; a second `hold`; a `release` with no `hold`;
-- `rearm` without a stopped ledger or an existing worktree on this machine,
+- `rearm` without an eligible stopped ledger,
   while a driver or launch still holds it, after a person's recorded stop,
   or while a re-arm request is already pending. `withdraw-rearm` requires
   a pending request label;
@@ -2261,10 +2261,15 @@ ask`'s readers, and refuses (exit `1`) a request the station cannot take:
 For `rearm`, the drive listing or a drive launch supplies its tree first.
 When neither names an existing tree, a successful dispatched pickup's
 handoff and Git's worktrees on the pull request's head branch are searched
-across known local clones. That fallback must find exactly one existing
-tree: several candidates are named and refused, and an incomplete search
-is refused too. Nothing opens a replacement tree; the tick checks ownership
-again before launching.
+across known local clones. An incomplete search or several matching trees block recovery.
+The dispatcher checks ownership again before launching.
+
+After a force-push, the dispatcher can move a clean, idle checkout to the
+current pull request head when its commit matches a previous head recorded
+for that drive. Local edits, untracked files outside ignored caches, a
+live process or an unrecognized diverging commit block that move. If the
+original worktree was removed, an explicit re-arm can open a fresh checkout
+in the same clone. A stop that left work behind still needs its original tree.
 
 The text of an `answer` is one line of at most 500 characters, with no
 control character (no line break, no mark that reorders text) and no hidden
@@ -2634,6 +2639,8 @@ Slot caps enforce `workers.max_concurrency`, optional per-role
 against live dispatcher launches (reading `state.sqlite` read-only when
 present) and liveness-backed slot leases under
 `~/.local/state/jig/workers/leases/` so crashed workers never leak slots.
+Dispatch keeps `accounts[].reserve_for_workers` free for those leases, so a
+worker burst finds slots even when dispatch sits at its own ceiling.
 Workers spawn detached in their own process group. Where the Portable
 Operating System Interface (POSIX) `timeout` utility is on `PATH`, it wraps
 each worker as a backstop that ends it even when the `jig` process itself is

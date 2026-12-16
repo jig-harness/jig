@@ -58,6 +58,7 @@ function need(fields: Partial<LineNeed> = {}): LineNeed {
 const nothing: LeaveEvidence = {
   answers: () => [],
   parks: [],
+  answered: [],
   actions: [],
   open: new Map(),
 };
@@ -163,10 +164,12 @@ describe("how a need left", () => {
             repo: REPO,
             target: "PR #7",
             key: "k",
+            kind: "finding",
             digest: null,
             parkedAt: null,
             outcome: "answered",
             at: "2026-11-23T09:59:00.000Z",
+            answers: [],
             people: ["maintainer-b"],
             option: "Keep the cache",
             recommended: true,

@@ -27,6 +27,7 @@ import {
 } from "../lib/actions/launch.ts";
 import { exitedPid, holdLock } from "./host-driver-fixtures.ts";
 import {
+  probeCloneKey,
   readCloneKey,
   readHostDrivers,
   type HostDriver,
@@ -399,6 +400,22 @@ describe("a checkout's clone key", () => {
     expect(own).not.toBe("null");
     expect(read(b, {})).not.toBe(own);
     expect(read(a, { GIT_DIR: join(b, ".git") })).toBe(own);
+  });
+
+  it("tells a failed read apart from a clone with no identity", () => {
+    const root = tempDir("host-drivers-");
+    expectSpawnExit(Bun.spawnSync(["git", "-C", root, "init", "-q"]), 0);
+    expect(probeCloneKey(root)).toEqual({ ok: true, value: null });
+    writeFileSync(join(root, ".git", "drive-pr-clone-id"), "not an id\n");
+    expect(probeCloneKey(root)).toMatchObject({
+      ok: false,
+      failure: {
+        reason: expect.stringMatching(
+          /clone identity at .*drive-pr-clone-id is corrupted/,
+        ),
+      },
+    });
+    expect(probeCloneKey(join(root, "absent")).ok).toBe(false);
   });
 
   it("is the clone's own key from a linked worktree, whose .git is a file", () => {
