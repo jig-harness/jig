@@ -380,11 +380,14 @@ dispatcher state read-only.
    lease, claim or fence.
 4. After open, recheck local state and time, send `slot-start`, then under
    lock check settings, binding, revision and lease freshness again.
-   Subtract request round-trip time from the signed remaining lifetime
-   using a monotonic clock. Require a drain margin left. On suspend or
-   uncertain time revalidate. Persist possible spawn and consume the
-   local start once before calling the runtime. Never infer non-start
-   from a timeout, lost lock or missing receipt.
+   Record the original request's monotonic start time with its pending
+   command. On any retry, calculate freshness from that original start,
+   not from the retry's round-trip time: a replayed answer cannot extend
+   its signed `leaseUntil`. Require a drain margin left. On suspend,
+   uncertain time, or a missing original start time, obtain a new,
+   independently validated authorization. Persist possible spawn and
+   consume the local start once before calling the runtime. Never infer
+   non-start from a timeout, lost lock or missing receipt.
 5. On a definite refusal, failed open, abandoned preparation or proven
    final exit, durably close local start authority and enqueue the end.
    Send it promptly if a host caller is present, otherwise on its next
