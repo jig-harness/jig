@@ -259,10 +259,10 @@ calls.
 | Call | Added request and reply |
 | --- | --- |
 | `hello` | `slotPools: [poolName, ...]` (bounded to at most 4 pools). Return approved pool entries with `generation`, `capacity`, `reserveForWorkers`, `maxShare`, and `quarantineUntil` (no peer identities). Existing `slots` stays the host's free target-claims declaration. |
-| `slot-acquire` | `{ pool, incarnation, revision, leaseId, repository, kind, stage }`. First rejects a disabled member with `outside-scope`, then validates repository scope, `incarnation` and the member's current revision (returning `sync-required` when either is stale), `kind: dispatch` + canonical stage or `kind: worker` + null stage, and then atomically closes and requires sync for any pre-lapse rows before a new grant. A duplicate `leaseId` returns a grant only when its live row and immutable request fields match; ended or conflicting IDs are rejected. Each successful mutation advances the revision. Returns `{ granted: true, leaseId, leaseUntil, revision, serverAt }` or a closed denial code. |
+| `slot-acquire` | `{ pool, incarnation, revision, leaseId, repository, kind, stage }`. First rejects a disabled member with `outside-scope`, then checks a duplicate `leaseId`: a live row with identical immutable request fields returns its original grant and revision even when the caller lost that response; an ended or conflicting ID is rejected. For a new `leaseId`, validate repository scope, `incarnation` and the member's current revision (returning `sync-required` with the current revision when either is stale), then validate `kind: dispatch` + canonical stage or `kind: worker` + null stage, and atomically close and require sync for any pre-lapse rows before a new grant. Each successful mutation advances the revision. Returns `{ granted: true, leaseId, leaseUntil, revision, serverAt }` or a closed denial code. |
 | `renew` | Add optional `slotPools: [{ pool, incarnation, revision, activeLeaseIds? }]` beside existing claim and owner renewals. A disabled member receives `outside-scope`; otherwise this is a sequence-checked per-host heartbeat updating `slot_members.lease_until` only while the incarnation and revision match and `lease_until + DRAIN_MS > now`. A restored database requires `slot-sync` before renewal can extend liveness. Returns per-pool `{ status: "renewed" | "sync-required" | "outside-scope" | "busy" | "unavailable", leaseUntil?, revision? }`. |
 | `slot-end` | `{ pool, leaseIds: [...] }` (up to 500 IDs). Marks only this host's matching leases ended (`ended_at = now`). Idempotent: repeating an ID returns `absent` and frees nothing extra. |
-| `slot-sync` | `{ pool, incarnation, revision, leases: [{ leaseId, repository, kind, stage }] }` (capped at 500 and the host-wide configured maximum, not the current share). Replaces this host's active lease set atomically after validating every `repository` against the host's approved directory scope. It records valid existing work even above a reduced share, blocks new grants until it drains below that share, installs the supplied incarnation, advances `last_sync_at` and the revision, and sets `lease_until = now + LEASE_MS`. Used on reconnect after offline fallback or whenever `renew` or `slot-acquire` answers `sync-required`. |
+| `slot-sync` | `{ pool, incarnation, revision, syncId, leases: [{ leaseId, repository, kind, stage }] }` (capped at 500 and the host-wide configured maximum, not the current share). `syncId` identifies one attempted replacement. A repeated `syncId` with identical immutable fields returns the original reply, so a lost response is safe to retry. A new `syncId` validates every `repository` against the host's approved directory scope and checks the supplied incarnation and current member revision before replacing the set; a stale value returns `sync-required` with the current incarnation and revision and changes nothing. On success it records valid existing work even above a reduced share, blocks new grants until it drains below that share, installs the supplied incarnation, advances `last_sync_at` and the revision, and sets `lease_until = now + LEASE_MS`. It returns `{ status: "synced", incarnation, revision, leaseUntil, serverAt }`. Used on reconnect after offline fallback or whenever `renew` or `slot-acquire` answers `sync-required`. |
 
 Use [the host client](../plugin/hub/host/client.ts) exclusively under
 [ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md):
@@ -305,7 +305,12 @@ new or restored database). During quarantine, the hub accepts `slot-sync` and
 `slot-end` so live hosts re-establish occupancy, but requires a completed sync
 before a renewal can extend liveness. It refuses new `slot-acquire` grants with
 `503 quarantine` (hosts use their normal local `max_per_account` fallback
-during the 6-minute window).
+during the 6-minute window). The host serializes its local lease inventory with
+the admission lock. Every fallback start marks that inventory dirty; before a
+renewal can extend liveness or the host can resume online admission, it takes a
+fresh snapshot under that lock and receives a successful `slot-sync` reply for
+that snapshot. A sync earlier in quarantine does not clear dirtiness created by
+later fallback starts.
 
 ### Unified local admission for dispatch and workers
 
@@ -399,7 +404,7 @@ denial code so they never trigger transport backoff.
 | --- | --- |
 | `pool-capacity`, `pool-share`, `worker-reserve` | Wait with jittered local denial cache (10–20s, cleared on local `slot-end`) or try another eligible account. Do not fall back offline on an explicit denial. |
 | `quarantine`, verified transport `unreachable` | Apply local `max_per_account` offline fallback and mark host inventory dirty for reconnect `slot-sync`. |
-| `sync-required` | Run `slot-sync` before requesting new online grants. |
+| `sync-required` | Serialize a fresh local inventory and complete `slot-sync` before a renewal can extend liveness or the host requests new online grants. |
 | `outside-scope`, `unauthorized`, `pool-policy`, `slot-state-unreadable`, `signature-invalid` | Close pooled admission and report the repair to the operator. |
 | `local-contention`, `busy`, `unavailable`, remaining [transport classes](outbound-calls.md#failure-classes-and-their-policies) | Defer under the shared retry/backoff policy. |
 
@@ -441,8 +446,11 @@ activation opt-in via `slot_pools` and `shared_pool`:
    `jig dispatch line`, `jig worker check`, tick receipts, and dashboard Health
    with feed-scope redaction; run the acceptance suite and document enabling
    and removing `shared_pool`. Binding or removal first closes local new starts,
-   synchronizes the live inventory, and waits for its leases to end or lapse;
-   only then may the account change between pooled and ordinary local admission.
+   synchronizes the live inventory, and waits for every locally tracked session
+   to exit definitively; a lease lapse alone is not evidence that a session
+   ended. Until exit is confirmed, the account remains in its existing admission
+   mode and the operator sees the blocking sessions. Only then may the account
+   change between pooled and ordinary local admission.
 
 ### Acceptance gates
 
