@@ -231,6 +231,37 @@ function modelProblem(edits: Edit[], config: MachineConfig): string | null {
   return null;
 }
 
+/**
+ * The accounts whose ceiling the local file sets while their stage caps come
+ * from the machine file: a lower local ceiling bounds those caps rather than
+ * refusing the file, so shedding load never drops the other overrides.
+ */
+function loweredCeilings(edits: Edit[], base: MachineConfig): number[] {
+  const caps = new Set(
+    edits.filter((e) => e.key === "stage_caps").map((e) => e.account),
+  );
+  return edits
+    .filter((e) => e.key === "max_per_account" && !caps.has(e.account))
+    .map((e) => base.accounts.findIndex((entry) => entry.name === e.account))
+    .filter((index) => index >= 0);
+}
+
+/** An account entry whose stage caps above its ceiling are lowered to it. */
+function capsWithinCeiling(entry: Mapping): Mapping {
+  const max = entry.max_per_account;
+  const caps = entry.stage_caps;
+  if (typeof max !== "number" || max <= 0 || !isMapping(caps)) return entry;
+  return {
+    ...entry,
+    stage_caps: Object.fromEntries(
+      Object.entries(caps).map(([stage, cap]) => [
+        stage,
+        typeof cap === "number" && cap > max ? max : cap,
+      ]),
+    ),
+  };
+}
+
 function applyEdits(
   values: unknown,
   edits: Edit[],
@@ -254,6 +285,8 @@ function applyEdits(
     accounts[index] = { ...accounts[index], [edit.key]: edit.value };
     result.accounts = accounts;
   }
+  for (const index of loweredCeilings(edits, base))
+    accounts[index] = capsWithinCeiling(accounts[index] ?? {});
   const parsed = parse(result);
   if (!parsed.ok) return invalid(accountLabels(parsed.failure.reason, base));
   const problem = modelProblem(edits, parsed.value);

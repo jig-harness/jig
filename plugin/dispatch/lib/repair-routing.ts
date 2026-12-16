@@ -6,8 +6,8 @@
  * A repair re-drive is a `rearm`-stage launch for a conflict stop or a spent
  * CI-repair budget. While some account that does not escalate repairs could
  * take it (it serves `rearm`, the repository's allow list and the host's
- * opt-in admit it, its weight is positive and its `max_per_account` is above
- * 0, no preflight or identity check set it aside, and no wall it ended on
+ * opt-in admit it, its weight is positive, its `max_per_account` is above
+ * 0 and no stage cap holds `rearm` at 0, no preflight or identity check set it aside, and no wall it ended on
  * went unrecorded, which keeps it closed until a person clears it), the
  * accounts that do
  * escalate are passed over, and the re-drive waits for a non-escalating
@@ -48,7 +48,8 @@ export function hasNonEscalatingSeat(
       serves(slots.account, "rearm") &&
       accountRefusal(slots.account, rearm) === null &&
       (slots.weight.configured ?? 0) > 0 &&
-      slots.account.maxPerAccount > 0,
+      slots.account.maxPerAccount > 0 &&
+      slots.account.stageCaps?.rearm !== 0,
   );
 }
 

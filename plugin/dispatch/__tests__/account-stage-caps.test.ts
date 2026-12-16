@@ -36,8 +36,11 @@ import { readHostDrivers } from "../lib/host-drivers.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import {
   type MachineAccount,
+  parseMachineConfigText,
   readMachineConfig,
 } from "../lib/machine-config.ts";
+import { hasNonEscalatingSeat } from "../lib/repair-routing.ts";
+import { takesPickup } from "../lib/tick-trackers.ts";
 import { shiftRecordHeld } from "../lib/slot-holds.ts";
 import type { Action } from "../lib/types.ts";
 import { currentMs } from "../../shared/time.ts";
@@ -117,9 +120,26 @@ describe("an account's stage_caps in the machine file", () => {
     it(`refuses ${value}, naming the account and the value`, () =>
       expectRefused("stage_caps", value, says));
 
-  it("lists stage_caps among a provider account's keys", () => {
-    const read = parsed(", stage_caps: {rearm: 1}, unknown_key: 1");
-    expect(read.ok).toBe(false);
+  it("accepts stage_caps on a provider account", () => {
+    const read = parseMachineConfigText(
+      [
+        "credential_command: [op, read, --no-newline]",
+        "accounts:",
+        "  - name: cheap",
+        "    kind: provider",
+        "    harness: claude-code",
+        "    provider: openrouter",
+        "    base_url: https://openrouter.ai/api",
+        "    credential: op://Jig/cheap/credential",
+        "    billing: flat-rate",
+        "    max_per_account: 4",
+        "    stage_caps: {rearm: 2}",
+      ].join("\n"),
+      "dispatch.yaml",
+    );
+    expect(read.ok).toBe(true);
+    if (read.ok)
+      expect(read.value.accounts[0]?.stageCaps).toEqual({ rearm: 2 });
   });
 });
 
@@ -183,6 +203,41 @@ describe("stage_caps in the host's live overrides", () => {
         "above the account's max_per_account of 4",
       );
       expect(read.value.accounts[0]?.stageCaps).toEqual({ rearm: 1 });
+    },
+  );
+});
+
+describe("a lower local ceiling under the machine file's caps", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0))
+      rmSync(dir, { recursive: true, force: true });
+  });
+  const localTest = process.platform === "win32" ? test.skip : test;
+
+  localTest(
+    "bounds the caps by the new ceiling and keeps every other override",
+    () => {
+      const dir = mkdtempSync(join(homedir(), ".jig-stage-caps-ceiling-"));
+      dirs.push(dir);
+      const file = join(dir, "dispatch.yaml");
+      writeFileSync(
+        file,
+        "accounts:\n  - {name: account-a, vendor: claude, config_dir: /home/account-a, identity: account-a, max_per_account: 14, stage_caps: {rearm: 8, pickup: 2}}\n",
+      );
+      writeFileSync(
+        join(dir, "dispatch.local.yaml"),
+        "accounts: {account-a: {max_per_account: 4, stages: [rearm, pickup]}}\n",
+        { mode: 0o600 },
+      );
+      const read = readMachineConfig(file);
+      expect(read.ok).toBe(true);
+      if (!read.ok || !read.value) return;
+      expect(read.value.localProblem).toBeUndefined();
+      const [work] = read.value.accounts;
+      expect(work?.maxPerAccount).toBe(4);
+      expect(work?.stages).toEqual(["rearm", "pickup"]);
+      expect(work?.stageCaps).toEqual({ rearm: 4, pickup: 2 });
     },
   );
 });
@@ -426,5 +481,54 @@ describe("a tick's own launches under a stage cap", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("other stages' checks under a stage cap", () => {
+  it("lets a repair re-drive fall back to an escalating account when the non-escalating one holds rearm at zero", () => {
+    const accounts = [
+      account("seat", { maxPerAccount: 2, stageCaps: { rearm: 0 } }),
+      account("router", { maxPerAccount: 2, escalateRepairs: true }),
+    ];
+    const s = state(accounts);
+    const launch = { kind: "pass" as const, deadlineSec: 5400, codex: CODEX };
+    expect(hasNonEscalatingSeat(s.table, launch)).toBe(false);
+    const conflict = act("rearm", {
+      redrive: { cause: "it conflicts", change: "def", conflictStop: true },
+    });
+    expect(admitted(s, conflict)).toBe("router");
+  });
+
+  it("finds no pickup headroom on an account whose pickup cap is full or zero", () => {
+    const [full] = slotTable(
+      [wide({ pickup: 1 })],
+      many(1, "wide", "pickup"),
+      currentMs(),
+      ROOT,
+    );
+    const [zero] = slotTable([wide({ pickup: 0 })], [], currentMs(), ROOT);
+    const [open] = slotTable(
+      [wide({ pickup: 2 })],
+      many(1, "wide", "pickup"),
+      currentMs(),
+      ROOT,
+    );
+    expect(full && takesPickup(full)).toBe(false);
+    expect(zero && takesPickup(zero)).toBe(false);
+    expect(open && takesPickup(open)).toBe(true);
+  });
+
+  it("names the local file that set the caps in the wait's slot line", () => {
+    const capped = {
+      ...wide({ rearm: 1 }),
+      stageCapsSource: "/home/me/.jig/dispatch.local.yaml",
+    };
+    expect(
+      admitted(state([capped], many(1, "wide", "rearm")), act("rearm")),
+    ).toEqual({
+      waits: expect.stringContaining(
+        "rearm 1/1 stage cap (stage_caps from /home/me/.jig/dispatch.local.yaml)",
+      ),
+    });
   });
 });
