@@ -19,6 +19,9 @@ import {
 } from "./listeners.ts";
 import type { HubSettings } from "./settings.ts";
 
+/** Longest a held `/feed` `changes` request unit may run before answering 503. */
+const FEED_LONG_CALL_MS = 35_000;
+
 /** The listeners the settings name, without their handlers yet. */
 function listenerBinds(
   settings: Pick<HubSettings, "host" | "webhooks" | "feed">,
@@ -74,7 +77,9 @@ export function processServing(
             handler: handlers[bind.name],
             ...(bind.name === "host"
               ? { longCalls: { "/v1/changes": CHANGES_DEADLINE_MS } }
-              : {}),
+              : bind.name === "feed"
+                ? { longCalls: { "/feed": FEED_LONG_CALL_MS } }
+                : {}),
             ...(bind.name === "host" && hostIdentity ? { hostIdentity } : {}),
           },
           context.signal,

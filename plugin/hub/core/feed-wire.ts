@@ -12,12 +12,19 @@ import { asObject } from "./host-wire.ts";
 import { codedResponse } from "./routes.ts";
 import type { HubRequest, HubResponse } from "./serving.ts";
 
+export interface WorldCursorHead {
+  readonly log: string;
+  readonly seq: number;
+}
+
 export interface FeedCursorData {
   readonly v: 1;
   readonly foldVersion: number;
   readonly hosts: Readonly<
     Record<string, { readonly incarnation: string; readonly revision: number }>
   >;
+  /** Change-log head positions per visible world partition (`repo:<slug>`, `directory`), when included. */
+  readonly world?: Readonly<Record<string, WorldCursorHead>>;
 }
 
 /** Portable base64url encoder (no `Buffer`). */
@@ -50,6 +57,48 @@ export function encodeFeedCursor(data: FeedCursorData): string {
   return encodeBase64Url(JSON.stringify(data));
 }
 
+function decodeHostHeads(
+  raw: unknown,
+): Record<string, { incarnation: string; revision: number }> | null {
+  const hostsObj = asObject(raw);
+  if (hostsObj === null) return null;
+  const hosts: Record<string, { incarnation: string; revision: number }> = {};
+  for (const [host, entry] of Object.entries(hostsObj)) {
+    const e = asObject(entry);
+    if (
+      e === null ||
+      typeof e.incarnation !== "string" ||
+      typeof e.revision !== "number" ||
+      !Number.isSafeInteger(e.revision) ||
+      e.revision < 0
+    )
+      return null;
+    hosts[host] = { incarnation: e.incarnation, revision: e.revision };
+  }
+  return hosts;
+}
+
+function decodeWorldHeads(
+  raw: unknown,
+): Record<string, WorldCursorHead> | null {
+  const worldObj = asObject(raw);
+  if (worldObj === null) return null;
+  const world: Record<string, WorldCursorHead> = {};
+  for (const [partition, entry] of Object.entries(worldObj)) {
+    const e = asObject(entry);
+    if (
+      e === null ||
+      typeof e.log !== "string" ||
+      typeof e.seq !== "number" ||
+      !Number.isSafeInteger(e.seq) ||
+      e.seq < 0
+    )
+      return null;
+    world[partition] = { log: e.log, seq: e.seq };
+  }
+  return world;
+}
+
 export function decodeFeedCursor(raw: string): FeedCursorData | null {
   const text = decodeBase64Url(raw);
   if (text === null) return null;
@@ -65,22 +114,17 @@ export function decodeFeedCursor(raw: string): FeedCursorData | null {
     !Number.isSafeInteger(obj.foldVersion)
   )
     return null;
-  const hostsObj = asObject(obj.hosts);
-  if (hostsObj === null) return null;
-  const hosts: Record<string, { incarnation: string; revision: number }> = {};
-  for (const [host, entry] of Object.entries(hostsObj)) {
-    const e = asObject(entry);
-    if (
-      e === null ||
-      typeof e.incarnation !== "string" ||
-      typeof e.revision !== "number" ||
-      !Number.isSafeInteger(e.revision) ||
-      e.revision < 0
-    )
-      return null;
-    hosts[host] = { incarnation: e.incarnation, revision: e.revision };
-  }
-  return { v: 1, foldVersion: obj.foldVersion, hosts };
+  const hosts = decodeHostHeads(obj.hosts);
+  if (hosts === null) return null;
+  const world =
+    obj.world === undefined ? undefined : decodeWorldHeads(obj.world);
+  if (obj.world !== undefined && world === null) return null;
+  return {
+    v: 1,
+    foldVersion: obj.foldVersion,
+    hosts,
+    ...(world === undefined || world === null ? {} : { world }),
+  };
 }
 
 export function okFeed(value: unknown): HubResponse {
