@@ -281,8 +281,12 @@ function combineScopes(
         cache,
       ),
     );
-    const unreadable = unreadableKeys(keys);
-    if (unreadable !== null) return unreadable;
+    // Keep the unreadable saved queue to its own repository: the other
+    // repositories and Jira projects still get probed this tick.
+    if (keys.some((result) => !result.ok)) {
+      dropped.push(path);
+      continue;
+    }
     const watched = watchedKeys(keys);
     if (!watched.every((key) => KEY.test(key))) {
       dropped.push(path);
@@ -338,13 +342,6 @@ function scopeIdentities(
     ...(stages.includes("pickup") ? people : []),
     ...(identity === null ? [] : [identity]),
   ];
-}
-
-function unreadableKeys(
-  keys: Outcome<string[], "unreadable">[],
-): Extract<Outcome<string[], "unreadable">, { ok: false }> | null {
-  for (const result of keys) if (!result.ok) return result;
-  return null;
 }
 
 function watchedKeys(keys: Outcome<string[], "unreadable">[]): string[] {

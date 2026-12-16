@@ -1,8 +1,12 @@
 /** The queue reading a tick keeps between runs, validated before it serves again. */
+import { swallow } from "../../../shared/errors.ts";
 import { isRecord, isString, isStringArray } from "../../../shared/guards.ts";
-import { parseMs } from "../../../shared/time.ts";
 import { RELATION_TYPES } from "../../../skills/do-item/scripts/lib/tracker/relation-port.ts";
 import type { DispatchRawIssue } from "../../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
+import {
+  parseIssue,
+  stateInputOf,
+} from "../../../skills/do-item/scripts/lib/tracker/jira/read.ts";
 import type {
   PoolIssue,
   QueueParent,
@@ -36,12 +40,18 @@ export interface Snapshot {
   itemFacts?: Record<string, Record<string, unknown>>;
 }
 
-function poolIssue(value: unknown, adapter?: string): value is PoolIssue {
+function poolIssue(
+  value: unknown,
+  adapter?: string,
+  native = false,
+): value is PoolIssue {
   return (
     isRecord(value) &&
     validIssueCore(value) &&
     validIssueOptions(value) &&
-    (value.nativeRow === undefined || nativeRow(value.nativeRow, adapter))
+    (native
+      ? value.nativeRow !== undefined && nativeRow(value.nativeRow, adapter)
+      : value.nativeRow === undefined || nativeRow(value.nativeRow, adapter))
   );
 }
 
@@ -164,8 +174,7 @@ function jiraDispatchIssue(value: unknown): boolean {
   return (
     jiraIssueCore(value) &&
     isString(value.fields.summary) &&
-    jiraTimestamp(value.fields.created) &&
-    jiraTimestamp(value.fields.updated)
+    parses(() => parseIssue(value, ""))
   );
 }
 
@@ -174,15 +183,19 @@ function jiraDispatchChild(value: unknown): boolean {
   return (
     jiraIssueCore(value) &&
     isRecord(value.fields.parent) &&
-    isString(value.fields.parent.key)
+    isString(value.fields.parent.key) &&
+    parses(() => stateInputOf(value))
   );
 }
 
-function jiraTimestamp(value: unknown): boolean {
-  return (
-    isString(value) &&
-    Number.isFinite(parseMs(value.replace(/([+-]\d\d)(\d\d)$/, "$1:$2")))
-  );
+function parses(read: () => unknown): boolean {
+  try {
+    read();
+    return true;
+  } catch (error) {
+    swallow(error, "validate a saved Jira carrier");
+    return false;
+  }
 }
 
 function jiraIssueCore(
@@ -242,21 +255,29 @@ function queueRelation(value: unknown): boolean {
   );
 }
 
-function queueParent(value: unknown, adapter?: string): value is QueueParent {
+function queueParent(
+  value: unknown,
+  adapter?: string,
+  native = false,
+): value is QueueParent {
   return (
     isRecord(value) &&
-    poolIssue(value.issue, adapter) &&
+    poolIssue(value.issue, adapter, native) &&
     isString(value.description) &&
     (value.parent === null || isString(value.parent))
   );
 }
 
-function heldIssue(value: unknown, adapter?: string): value is HeldIssue {
+function heldIssue(
+  value: unknown,
+  adapter?: string,
+  native = false,
+): value is HeldIssue {
   return (
     isRecord(value) &&
-    poolIssue(value.issue, adapter) &&
+    poolIssue(value.issue, adapter, native) &&
     validHeldRelations(value.relations) &&
-    validHeldParent(value.parent, adapter)
+    validHeldParent(value.parent, adapter, native)
   );
 }
 
@@ -268,8 +289,14 @@ function validHeldRelations(value: unknown): boolean {
   );
 }
 
-function validHeldParent(value: unknown, adapter?: string): boolean {
-  return value === null || value === undefined || queueParent(value, adapter);
+function validHeldParent(
+  value: unknown,
+  adapter?: string,
+  native = false,
+): boolean {
+  return (
+    value === null || value === undefined || queueParent(value, adapter, native)
+  );
 }
 
 const optional = (value: unknown, valid: (value: unknown) => boolean) =>
@@ -296,14 +323,17 @@ const numberMap = (value: unknown): boolean =>
 const factsMap = (value: unknown): boolean =>
   isRecord(value) && Object.values(value).every(isRecord);
 
-function poolEntry(value: unknown, adapter?: string): boolean {
-  return value === null || poolIssue(value, adapter);
+function poolEntry(value: unknown, adapter?: string, native = false): boolean {
+  return value === null || poolIssue(value, adapter, native);
 }
 
 /** The saved reading, or `null` for one that does not hold the shape the queue reads. */
 export function snapshotOf(value: unknown, adapter?: string): Snapshot | null {
   if (!isRecord(value)) return null;
   const s = value;
+  // A native view saves its snapshot with its shape; every row it serves is
+  // projected through its carrier, while an ordinary projected snapshot has none.
+  const native = s.shape !== undefined;
   return s.version === 1 &&
     typeof s.readAt === "number" &&
     Number.isFinite(s.readAt) &&
@@ -311,11 +341,11 @@ export function snapshotOf(value: unknown, adapter?: string): Snapshot | null {
     Number.isFinite(s.fullAt) &&
     isString(s.since) &&
     Array.isArray(s.open) &&
-    s.open.every((held) => heldIssue(held, adapter)) &&
+    s.open.every((held) => heldIssue(held, adapter, native)) &&
     Array.isArray(s.progress) &&
-    s.progress.every((issue) => poolIssue(issue, adapter)) &&
+    s.progress.every((issue) => poolIssue(issue, adapter, native)) &&
     isRecord(s.pool) &&
-    Object.values(s.pool).every((entry) => poolEntry(entry, adapter)) &&
+    Object.values(s.pool).every((entry) => poolEntry(entry, adapter, native)) &&
     optional(s.watermarks, stringMap) &&
     optional(s.boundaryRows, rowsMap) &&
     optional(

@@ -50,13 +50,41 @@ function migrateLegacyAppQuota(keys: JiraBudgetKeys): void {
   budget.update(keys.app, (existing) => mergeLegacyQuota(existing, prior));
 }
 
+const EMPTY_WINDOW: BudgetWindow = {
+  limit: null,
+  remaining: null,
+  resetAt: null,
+};
+
+/** The legacy state that can still constrain a request: active windows and a live hold. */
+function activeLegacyQuota(prior: BudgetRecord): BudgetRecord | null {
+  const now = currentMs();
+  const complexity = activeWindow(prior.complexity);
+  const requests = activeWindow(prior.requests);
+  const limitedUntil =
+    prior.limitedUntil !== null && prior.limitedUntil > now
+      ? prior.limitedUntil
+      : null;
+  if (!complexity && !requests && limitedUntil === null) return null;
+  return {
+    requests: requests ? prior.requests : EMPTY_WINDOW,
+    complexity: complexity ? prior.complexity : EMPTY_WINDOW,
+    limitedUntil,
+    why: limitedUntil === null ? null : prior.why,
+    observedAt: prior.observedAt,
+  };
+}
+
 function legacyQuotaAlreadyMigrated(
   current: BudgetRecord | null,
   prior: BudgetRecord,
 ): boolean {
-  if (current === null || !coversLegacyHold(current, prior)) return false;
-  // An expired legacy window can no longer constrain a new identity. Avoid a
-  // no-op write on every owner lookup after an upgrade left that row behind.
+  const active = activeLegacyQuota(prior);
+  // An expired legacy window and hold can no longer constrain a new identity.
+  // Avoid a no-op write on every owner lookup after an upgrade left that row behind.
+  if (active === null) return true;
+  if (current === null) return false;
+  if (!coversLegacyHold(current, active)) return false;
   return (
     !activeWindow(prior.complexity) ||
     (current.complexity.remaining ?? Infinity) <=
@@ -64,21 +92,29 @@ function legacyQuotaAlreadyMigrated(
   );
 }
 
-function coversLegacyHold(current: BudgetRecord, prior: BudgetRecord): boolean {
-  return (current.limitedUntil ?? 0) >= (prior.limitedUntil ?? 0);
+function coversLegacyHold(
+  current: BudgetRecord,
+  active: BudgetRecord,
+): boolean {
+  return (
+    active.limitedUntil === null ||
+    (current.limitedUntil ?? 0) >= active.limitedUntil
+  );
 }
 
 /** Keep a legacy hold while old and new plugin processes overlap during an upgrade. */
 function mergeLegacyQuota(
   current: BudgetRecord | null,
   legacy: BudgetRecord,
-): BudgetRecord {
-  if (current === null) return legacy;
+): BudgetRecord | null {
+  const active = activeLegacyQuota(legacy);
+  if (active === null) return current;
+  if (current === null) return active;
   return {
     ...current,
     complexity: restrictiveWindow(current.complexity, legacy.complexity),
     limitedUntil:
-      Math.max(current.limitedUntil ?? 0, legacy.limitedUntil ?? 0) || null,
+      Math.max(current.limitedUntil ?? 0, active.limitedUntil ?? 0) || null,
   };
 }
 

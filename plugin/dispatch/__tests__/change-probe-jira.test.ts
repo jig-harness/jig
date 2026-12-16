@@ -205,6 +205,19 @@ describe("the Jira change probe", () => {
         "jira",
       ),
     ).not.toBeNull();
+    const nativeShape = JSON.stringify(["queue-state:Open"]);
+    expect(
+      snapshotOf(
+        {
+          ...savedSnapshot({ ...savedIssue, nativeRow: undefined }),
+          shape: nativeShape,
+        },
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf({ ...savedSnapshot(), shape: nativeShape }, "jira"),
+    ).not.toBeNull();
     expect(
       snapshotOf(
         savedSnapshot({
@@ -304,6 +317,34 @@ describe("the Jira change probe", () => {
         "jira",
       ),
     ).not.toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: {
+            ...savedIssue.nativeRow,
+            value: {
+              ...savedIssue.nativeRow.value,
+              children: [
+                {
+                  key: "APP-8",
+                  fields: {
+                    parent: { key: "APP-7" },
+                    status: {
+                      name: "Open",
+                      statusCategory: { key: "indeterminate" },
+                    },
+                    issuetype: { name: "Task" },
+                    resolution: { name: 7 },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+        "jira",
+      ),
+    ).toBeNull();
   });
 
   it("retains only unreadable repository paths, not ones removed from the configuration", async () => {
@@ -726,6 +767,82 @@ serve:
       expect(report.dropped).toEqual([corrupt]);
       expect(report.scopes).toHaveLength(1);
       expect(report.scopes[0]?.paths).toEqual([valid]);
+    });
+  });
+
+  it("drops a repository with an unreadable saved queue while probing another project", async () => {
+    const broken = "/repos/broken";
+    const valid = "/repos/app";
+    const configured = parseMachineConfigText(
+      `repositories:
+  - path: ${broken}
+    stages: [pickup]
+  - path: ${valid}
+    stages: [pickup]
+serve:
+  - name: Example
+    forge: []
+    tracker: { jira: served }
+`,
+      "test.yaml",
+    );
+    if (!configured.ok) throw new Error(configured.failure.reason);
+    const site = "https://example.atlassian.net";
+    const app = readSection(
+      `issue_tracker: { adapter: jira, team: APP, jira: { site: ${site} } }`,
+      "main:.config/jig.yaml",
+    );
+    const ops = readSection(
+      `issue_tracker: { adapter: jira, team: OPS, jira: { site: ${site} } }`,
+      "main:.config/jig.yaml",
+    );
+    if (!app.ok) throw new Error(app.failure.reason);
+    if (!ops.ok) throw new Error(ops.failure.reason);
+    const entries = new Map<string, unknown>();
+    const cache: PickupReads = {
+      get: <T>(key: string) => (entries.get(key) as T | undefined) ?? null,
+      set: (key, value) => {
+        entries.set(key, value);
+      },
+    };
+    rememberJiraRepository(
+      {
+        ...app.value,
+        repo: { path: valid, slug: "test/app", defaultBranch: "main" },
+      },
+      cache,
+    );
+    rememberJiraRepository(
+      {
+        ...ops.value,
+        repo: { path: broken, slug: "test/broken", defaultBranch: "main" },
+      },
+      cache,
+    );
+    const env = {
+      JIRA_EMAIL: "operator@example.com",
+      JIRA_API_TOKEN: "mock-token",
+    };
+    const header = `Basic ${Buffer.from("operator@example.com:mock-token").toString("base64")}`;
+    const credential = credentialKey("jira", header);
+    entries.set(`jira:OPS:queue:served:${site}|#native-v1:${credential}`, {
+      version: 1,
+      readAt: 1000,
+      fullAt: 1000,
+      since: isoFromMs(0),
+      open: [{ issue: {} }],
+      progress: [],
+      pool: {},
+    });
+    const found = await jiraProbeScopes(configured.value, cache, env);
+    expect(found.ok).toBe(true);
+    if (!found.ok) return;
+    expect(found.value.dropped).toEqual([broken]);
+    expect(found.value.scopes).toHaveLength(1);
+    expect(found.value.scopes[0]).toMatchObject({
+      paths: [valid],
+      project: "APP",
+      identities: ["served"],
     });
   });
 });
