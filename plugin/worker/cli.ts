@@ -55,6 +55,10 @@ async function handleRunCli(
     ...(args.maxTurns === undefined ? {} : { maxTurns: args.maxTurns }),
     ...(args.dir === undefined ? {} : { dir: args.dir }),
     ...(args.tools === undefined ? {} : { tools: args.tools }),
+    ...(args.contextFile === undefined
+      ? {}
+      : { contextFile: args.contextFile }),
+    ...(args.sessionKey === undefined ? {} : { sessionKey: args.sessionKey }),
     briefs: args.briefs,
     keep: args.keep,
     ...(args.tag === undefined ? {} : { tag: args.tag }),

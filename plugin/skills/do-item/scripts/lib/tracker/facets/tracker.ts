@@ -170,6 +170,7 @@ export interface CoreTracker
     states: ReadonlyArray<CanonicalState>,
     signal?: AbortSignal,
     query?: PoolQuery,
+    warn?: (message: string) => void,
   ): Promise<CorePoolIssue[]>;
   unassignedCount?(
     states: ReadonlyArray<CanonicalState>,
@@ -762,6 +763,7 @@ export function withFacets(
               query === undefined || aliases.length === 0
                 ? query
                 : { ...query, withSomeOf: [...query.withSomeOf, aliases] },
+              options?.onWarning,
             );
             return read.map(withValues);
           },

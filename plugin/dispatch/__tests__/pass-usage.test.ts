@@ -556,4 +556,16 @@ describe("a pass-usage row", () => {
     expect(passOutcome({ code: null, timedOut: true })).toBe("timed-out");
     expect(passOutcome({ code: 0, interrupted: true })).toBe("interrupted");
   });
+
+  it("classes a pass the wrapper stopped at its deadline as timed out, though stopping it also marks it interrupted", () => {
+    // The deadline's stop runs through the same path as a forwarded signal, so a pass stopped at its deadline carries both marks.
+    expect(
+      passOutcome({
+        code: 143,
+        signal: null,
+        interrupted: true,
+        timedOut: true,
+      }),
+    ).toBe("timed-out");
+  });
 });

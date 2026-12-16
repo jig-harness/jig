@@ -60,5 +60,51 @@ console.log(JSON.stringify({ code: ran.code, unconfirmed: ran.unconfirmed ?? fal
         rmSync(dir, { recursive: true, force: true });
       }
     });
+
+    it("keeps a host stop as interrupted when the stopped stage outlives it past the deadline", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "jig-run-stage-host-stop-"));
+      const marker = join(dir, "started");
+      try {
+        const wrapper = Bun.spawn(
+          [
+            process.execPath,
+            "-e",
+            `
+import { runStage } from ${JSON.stringify(resolve("plugin/dispatch/lib/run-stage.ts"))};
+const stage = ${JSON.stringify("require('node:fs').writeFileSync(process.env.MARKER, 'started'); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);")};
+const ran = await runStage(
+  [process.execPath, "-e", stage],
+  process.cwd(),
+  { ...process.env, MARKER: ${JSON.stringify(marker)} },
+  { keepOutput: true, deadlineSec: 1 },
+);
+console.log(JSON.stringify({
+  interrupted: ran.interrupted === true,
+  timedOut: ran.timedOut === true,
+  signal: ran.signal,
+}));
+`,
+          ],
+          { stdout: "pipe", stderr: "pipe" },
+        );
+        const until = Date.now() + 10_000;
+        while (!existsSync(marker) && Date.now() < until) await Bun.sleep(20);
+        expect(existsSync(marker)).toBe(true);
+        // A host stop begins during the deadline's grace: the deadline it
+        // cancelled must not also record the pass as timed out.
+        process.kill(wrapper.pid, "SIGTERM");
+        const [stdout] = await Promise.all([
+          new Response(wrapper.stdout).text(),
+          wrapper.exited,
+        ]);
+        expect(JSON.parse(stdout.trim())).toEqual({
+          interrupted: true,
+          timedOut: false,
+          signal: "SIGKILL",
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }, 60_000);
   },
 );

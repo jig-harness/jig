@@ -25,7 +25,9 @@ import { openSecretScope } from "../shared/credentials.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../shared/time.ts";
 import { redactWorkerText } from "./env.ts";
+import { readContextFile } from "./context-file.ts";
 import { parentSessionOf } from "./parent-session.ts";
+import { promptBudgetProblem } from "./prompt-budget.ts";
 import {
   type AdmittedRolePlan,
   evaluateRoleAdmission,
@@ -38,12 +40,9 @@ import {
   type WorkerRunContext,
 } from "./pool.ts";
 import { KEEP_MARKER, reapExpiredRuns } from "./reaper.ts";
+import { validateSessionRequest } from "./session-reuse.ts";
 import { appendWorkerTelemetry, buildTelemetryRecord } from "./telemetry.ts";
-import {
-  promptBudgetProblem,
-  resolveWorkerMode,
-  resolveWorkerTools,
-} from "./tools.ts";
+import { resolveWorkerMode, resolveWorkerTools } from "./tools.ts";
 import { snapshotTree } from "./tree.ts";
 import {
   defaultModeForRole,
@@ -76,6 +75,8 @@ export interface WorkerRunOptions {
   maxTurns?: string;
   dir?: string;
   tools?: string;
+  contextFile?: string;
+  sessionKey?: string;
   briefs: readonly string[];
   keep?: boolean;
   tag?: string;
@@ -324,6 +325,27 @@ interface ValidatedRunInputs extends WorkerSettings {
   cliMaxTurns: number | undefined;
   briefPaths: string[];
   targetDir: string;
+  /** The redacted `--context-file` text, or null. */
+  context: string | null;
+  sessionKey: string | null;
+}
+
+/** Check `--session-key` and `--context-file`. */
+function validateRunExtras(
+  options: WorkerRunOptions,
+  briefCount: number,
+): Outcome<{ context: string | null; sessionKey: string | null }, "usage"> {
+  const keyed =
+    options.sessionKey === undefined
+      ? ok(null)
+      : validateSessionRequest(options.sessionKey, briefCount);
+  if (!keyed.ok) return keyed;
+  const read =
+    options.contextFile === undefined
+      ? ok(null)
+      : readContextFile(options.contextFile, process.cwd());
+  if (!read.ok) return read;
+  return ok({ context: read.value, sessionKey: keyed.value });
 }
 
 function validateRunInputs(
@@ -356,6 +378,9 @@ function validateRunInputs(
     );
   }
 
+  const extras = validateRunExtras(options, briefsOutcome.value.length);
+  if (!extras.ok) return extras;
+
   const dirCheck = validateTargetDirectory(options.dir);
   if (!dirCheck.ok) return dirCheck;
 
@@ -363,6 +388,7 @@ function validateRunInputs(
   if (!settings.ok) return settings;
 
   return ok({
+    ...extras.value,
     mode: modeOutcome.value,
     tools: toolsOutcome.value,
     cliTimeoutMs,
@@ -440,6 +466,7 @@ function unspawnedBriefs(params: {
       parentSession: params.ctx.parentSession,
       maxTurns: params.ctx.maxTurns ?? null,
       error: params.error,
+      sessionKey: params.ctx.sessionKey,
     }),
   );
 }
@@ -851,6 +878,8 @@ export async function runWorkerCommand(
     briefPaths,
     targetDir,
     machine,
+    context,
+    sessionKey,
   } = validated.value;
 
   const ttlMs = machine?.workers?.ttlMs ?? WORKERS_DEFAULTS.ttlMs;
@@ -878,6 +907,8 @@ export async function runWorkerCommand(
       maxTurns: cliMaxTurns,
       briefIds: briefPaths.map((path, index) => deriveBriefId(index, path)),
       briefPaths,
+      context,
+      sessionKey,
     };
 
     const admitted = await admitWorkerRun(ctx, machine);
@@ -897,6 +928,7 @@ export async function runWorkerCommand(
       mode,
       tools,
       timeoutMs: cliTimeoutMs ?? plan.timeoutMs,
+      context,
       maxTurns: effectiveMaxTurns,
     });
     if (overBudget !== null)
@@ -904,7 +936,6 @@ export async function runWorkerCommand(
     mkdirSync(ctx.inboxDir, { recursive: true, mode: 0o700 });
     mkdirSync(ctx.outboxDir, { recursive: true, mode: 0o700 });
     if (ctx.keep) writeFileSync(join(runDir, KEEP_MARKER), "", { mode: 0o600 });
-
     const inboxPaths = ctx.briefIds.map((id, i) => {
       const dest = join(ctx.inboxDir, `${id}.md`);
       copyFileSync(briefPaths[i] as string, dest);

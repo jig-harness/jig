@@ -14,8 +14,14 @@ import { trackerCommentTrust } from "./lib/tracker/comment-author.ts";
  *   the adapter's nearest equivalent, `UNKNOWN` when it cannot say); both are
  *   the tracker's own words. `trustedAuthor` comes from the author check.
  *
+ * `--verified` prints instead the port's write-verified comment facts
+ *   (`issueComments`: `trusted`, `unverifiedAuthority`,
+ *   `authorRepositoryWriter`, `editedAt`, `url`, ...), the form
+ *   `reconcile_parent_status.ts` reads an epic's acceptance verdict and
+ *   waiver from (`comments` in its answers input).
+ *
  * Usage:
- *     bun list_comments.ts <issue-key>
+ *     bun list_comments.ts [--verified] <issue-key>
  *
  * Exit codes: 0 fetched (an empty array is a legitimate result), 2 usage,
  * 1 the tracker unavailable or its answer unusable. A partial comment list is
@@ -26,7 +32,7 @@ import { trackerCommentTrust } from "./lib/tracker/comment-author.ts";
 import { parseArgs, runEntry } from "./lib/cli.ts";
 import { openTracker } from "./lib/tracker/index.ts";
 import { issueKeysOrNull } from "./lib/tracker/keys.ts";
-import type { IssueComment, Tracker } from "./lib/tracker/port.ts";
+import type { CommentFact, IssueComment, Tracker } from "./lib/tracker/port.ts";
 
 /** Every comment, or `null` (with the reason on stderr) when it cannot be read in full. */
 export async function listComments(
@@ -57,6 +63,21 @@ export async function listComments(
   }
 }
 
+/** Every comment as the port's write-verified facts, or `null` (with the reason on stderr) when it cannot be read in full. */
+export async function listVerifiedComments(
+  issueId: string,
+  tracker: Tracker = openTracker(),
+): Promise<CommentFact[] | null> {
+  try {
+    return (await tracker.issueComments(issueId)).comments;
+  } catch (err) {
+    console.error(
+      `could not read the comments of ${issueId}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return null;
+  }
+}
+
 /** The key as a person may give it, canonical when the key shape reads it. */
 function keyOf(input: string): string {
   return issueKeysOrNull()?.normalize(input) ?? input;
@@ -64,9 +85,9 @@ function keyOf(input: string): string {
 
 async function main(): Promise<number> {
   const parsed = parseArgs(process.argv.slice(2), {
-    flags: [],
+    flags: ["verified"],
     values: [],
-    usage: "usage: list_comments.ts <issue-key>",
+    usage: "usage: list_comments.ts [--verified] <issue-key>",
   });
   if (!parsed.ok) {
     console.error(parsed.message);
@@ -79,7 +100,10 @@ async function main(): Promise<number> {
     console.error(`ERROR: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   }
-  const comments = await listComments(keyOf(parsed.args.positional), tracker);
+  const key = keyOf(parsed.args.positional);
+  const comments = parsed.args.flags.has("verified")
+    ? await listVerifiedComments(key, tracker)
+    : await listComments(key, tracker);
   if (comments === null) return 1;
   console.log(JSON.stringify(comments));
   return 0;

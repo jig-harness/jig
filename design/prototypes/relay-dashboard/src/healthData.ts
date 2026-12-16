@@ -38,6 +38,23 @@ export function time(minutes: number) {
   const n = Math.round(minutes);
   return `${Math.floor(n / 60)}h ${n % 60}m`;
 }
+// One entry per agent slot, marking where each next host's group begins.
+export function capacitySlots(
+  reports: Pick<Sample, "host" | "busy" | "slots">[],
+) {
+  return reports
+    .flatMap((h) =>
+      Array.from({ length: h.slots ?? 0 }, (_, i) => ({
+        key: h.host + i,
+        host: h.host,
+        used: (h.busy ?? 0) > i,
+      })),
+    )
+    .map((slot, i, all) => ({
+      ...slot,
+      groupStart: i > 0 && all[i - 1].host !== slot.host,
+    }));
+}
 // Synthetic history. Each host in the sample has a distinct set of merges.
 export function healthData(scope: Scope, days: 7 | 14) {
   const reports = hosts.filter((h) => scope === "All" || h.host === scope);

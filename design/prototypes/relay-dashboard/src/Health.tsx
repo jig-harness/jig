@@ -7,7 +7,7 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import type { PageProps } from "./shared";
-import { healthData, time, sum } from "./healthData";
+import { healthData, time, sum, capacitySlots } from "./healthData";
 function Trend({
   values,
   color,
@@ -46,9 +46,7 @@ function Trend({
           r={i === values.length - 1 ? 3.5 : 2.2}
           fill={color}
         >
-          <title>
-            Dec {15 - values.length + i} · {values[i]} {unit}
-          </title>
+          <title>{`Dec ${15 - values.length + i} · ${values[i]} ${unit}`}</title>
         </circle>
       ))}
     </svg>
@@ -69,6 +67,7 @@ export default function Health({ scope, setScope }: PageProps) {
     slots,
   } = healthData(scope, days);
   const max = Math.max(...series.map((d) => d.records.length));
+  const meterSlots = capacitySlots(included);
   const selected =
     series.find((d) => d.day === cursor) ?? series[series.length - 1];
   const metrics = [
@@ -207,14 +206,17 @@ export default function Health({ scope, setScope }: PageProps) {
             )}
           </div>
           <div className="fh-meter">
-            {included.map((h) =>
-              Array.from({ length: h.slots ?? 0 }, (_, i) => (
-                <i
-                  key={h.host + i}
-                  className={(h.busy ?? 0) > i ? "used" : ""}
-                />
-              )),
-            )}
+            {meterSlots.map((slot) => (
+              <i
+                key={slot.key}
+                className={[
+                  slot.used ? "used" : "",
+                  slot.groupStart ? "group-start" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              />
+            ))}
           </div>
           <div className="fh-report eyebrow">
             <Layers3 size={15} /> Dispatch reports

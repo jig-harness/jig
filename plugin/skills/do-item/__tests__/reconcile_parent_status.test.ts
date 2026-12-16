@@ -124,6 +124,7 @@ describe("reconcileParentStatus", () => {
   describe("all sub-issues Done (or Canceled/Duplicate)", () => {
     it("sets Done when the parent has no manual-ops label", () => {
       const r = reconcileParentStatus({
+        acceptance: { verdict: "ACCEPT", waived: false },
         parentLabels: ["chore"],
         children: [
           child("Done", { type: "completed" }),
@@ -140,6 +141,7 @@ describe("reconcileParentStatus", () => {
 
     it("caps at Ops Pending when the parent carries manual-ops", () => {
       const r = reconcileParentStatus({
+        acceptance: { verdict: "ACCEPT", waived: false },
         parentLabels: ["manual-ops"],
         children: [child("Done", { type: "completed" })],
       });
@@ -149,6 +151,7 @@ describe("reconcileParentStatus", () => {
 
     it("treats Canceled/Duplicate children as terminal, not incomplete — still resolves to Done", () => {
       const r = reconcileParentStatus({
+        acceptance: { verdict: "ACCEPT", waived: false },
         parentLabels: [],
         children: [
           child("Done", { type: "completed" }),
@@ -160,12 +163,17 @@ describe("reconcileParentStatus", () => {
     });
 
     it("an empty children array (no sub-issues) is vacuously all-done", () => {
-      const r = reconcileParentStatus({ parentLabels: [], children: [] });
+      const r = reconcileParentStatus({
+        acceptance: { verdict: "ACCEPT", waived: false },
+        parentLabels: [],
+        children: [],
+      });
       expect(r).toMatchObject({ verdict: "set_status", parentState: "done" });
     });
 
     it("accepts parent/child labels as {name} objects, not just strings", () => {
       const r = reconcileParentStatus({
+        acceptance: { verdict: "ACCEPT", waived: false },
         parentLabels: [{ name: "manual-ops" }],
         children: [child("Done", { type: "completed" })],
       });
@@ -258,7 +266,7 @@ describe("reconcileParentStatus", () => {
         verdict: "extract_and_close_eligible",
         parentState: null,
         parentStateName: null,
-        reason: expect.stringContaining("epic-acceptance-review"),
+        reason: expect.stringContaining("/jig:accept-epic"),
       });
     });
 
@@ -317,6 +325,7 @@ describe("reconcileParentStatus", () => {
 
     it("is NOT eligible when there are no incomplete children at all (vacuous guard)", () => {
       const r = reconcileParentStatus({
+        acceptance: { verdict: "ACCEPT", waived: false },
         parentLabels: [],
         children: [child("Done", { type: "completed" })],
       });
@@ -387,6 +396,7 @@ describe("reconcileParentStatus", () => {
   describe("state classification falls back to name-matching when type is absent (linear-cli transport)", () => {
     it('classifies an untyped "Done"-ish name as completed', () => {
       const r = reconcileParentStatus({
+        acceptance: { verdict: "ACCEPT", waived: false },
         parentLabels: [],
         children: [{ state: { name: "Done" } }],
       });
@@ -395,6 +405,7 @@ describe("reconcileParentStatus", () => {
 
     it('classifies an untyped "Canceled" name as abandoned, not incomplete', () => {
       const r = reconcileParentStatus({
+        acceptance: { verdict: "ACCEPT", waived: false },
         parentLabels: [],
         children: [{ state: { name: "Canceled" } }],
       });
@@ -410,6 +421,7 @@ describe("reconcileParentStatus", () => {
       // make `allMergedOrParked` false for a child `allDone` already
       // considers done.
       const r = reconcileParentStatus({
+        acceptance: { verdict: "ACCEPT", waived: false },
         parentLabels: [],
         children: [{ state: { name: "Closed" } }],
       });
@@ -726,6 +738,7 @@ describe("reconcile_parent_status.ts (CLI entrypoint)", () => {
   it("decides from stdin JSON and exits 0", () => {
     const r = run(
       JSON.stringify({
+        acceptance: { verdict: "ACCEPT", waived: false },
         parentLabels: [],
         children: [{ state: { name: "Done", type: "completed" } }],
       }),

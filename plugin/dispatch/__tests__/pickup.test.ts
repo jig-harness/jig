@@ -16,6 +16,7 @@ import { existingStateDb } from "../lib/state.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { readRows } from "../lib/log.ts";
 import { updateIdle } from "../lib/idle.ts";
+import { passUsageOf } from "../lib/pass-usage.ts";
 import { assignedIssue, openPr, SLUG, type World, world } from "./fixtures.ts";
 import {
   account,
@@ -238,7 +239,32 @@ describe("jig dispatch --apply picks up assigned items", () => {
       ?.query("SELECT exit FROM launches WHERE id = ?")
       .get(id) as { exit: string };
     expect(JSON.parse(row.exit)).toMatchObject({ signal: "SIGKILL" });
+    // The wrapper stop at the deadline also marks the pass interrupted, so
+    // its stored per-pass usage row records it as timed out, not interrupted.
+    expect(passUsageOf(id, dispatchState(w))?.outcome).toBe("timed-out");
   }, 60_000);
+
+  it.skipIf(process.platform === "win32")(
+    "records a pass the host interrupted as interrupted, not timed out",
+    async () => {
+      const w = fixture();
+      const id = String(launches(await applyTick(w, false))[0]?.record);
+      await waitFor("the pass", () => claudeRuns(w).length === 1);
+      const claimRow = () =>
+        existingStateDb(dispatchState(w))
+          ?.query("SELECT claim FROM launches WHERE id = ?")
+          .get(id) as { claim: string | null } | null | undefined;
+      await waitFor(
+        "the wrapper claim",
+        () => typeof claimRow()?.claim === "string",
+      );
+      const claim = JSON.parse(claimRow()?.claim ?? "null") as { pid: number };
+      process.kill(claim.pid, "SIGTERM");
+      await waitFor("the exit", () => exitWritten(w, id), 40_000);
+      expect(passUsageOf(id, dispatchState(w))?.outcome).toBe("interrupted");
+    },
+    60_000,
+  );
 
   it("notifies a pass that stopped on a question, with the question, as a need, and starts nothing again", async () => {
     const w = fixture();
