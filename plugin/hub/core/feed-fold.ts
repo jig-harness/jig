@@ -278,9 +278,7 @@ export function normalizeReportedLine(
   const sanitizedRepo =
     repo.icon === undefined || isRepoIconDataUrl(repo.icon)
       ? repo
-      : Object.fromEntries(
-          Object.entries(repo).filter(([key]) => key !== "icon"),
-        );
+      : Object.fromEntries(Object.entries(repo).filter(([k]) => k !== "icon"));
   const capacity = capacityOf(raw.capacity);
   return {
     runId: raw.runId,
@@ -756,9 +754,8 @@ export function foldHubSnapshot(input: {
     input.projections.length === 0 &&
     lineHosts.length === 0 &&
     hubHealth === undefined
-  ) {
+  )
     return null;
-  }
 
   const accum: SnapshotAccum = {
     sessions: [],
@@ -784,9 +781,8 @@ export function foldHubSnapshot(input: {
     (a, b) =>
       a.host.localeCompare(b.host) || a.repository.localeCompare(b.repository),
   );
-  for (const proj of sorted) {
+  for (const proj of sorted)
     appendProjectionLine(accum, proj, hostNames.get(proj.host) ?? proj.host);
-  }
 
   // Sort needs oldest first, then repo, target, host for deterministic multi-host display.
   accum.needs.sort(
@@ -799,8 +795,10 @@ export function foldHubSnapshot(input: {
   accum.settled.sort((a, b) => b.at.localeCompare(a.at));
 
   const fallbackIso = isoFromMs(input.nowMs);
-  const healthSummary = healthSummaryOf(input, lineHosts);
-
+  const newestWorldMs = accum.repos.reduce(
+    (m, r) => Math.max(m, parseMs(r.worldObservedAt ?? "") || 0),
+    0,
+  );
   const assembled: LineSnapshot = {
     version: 1,
     runId: accum.newestRunId,
@@ -836,7 +834,8 @@ export function foldHubSnapshot(input: {
       : {}),
     hosts: snapshotHosts(lineHosts, accum),
     ...(hubHealth === undefined ? {} : { hubHealth }),
-    health: healthSummary,
+    ...(newestWorldMs > 0 ? { worldObservedAt: isoFromMs(newestWorldMs) } : {}),
+    health: healthSummaryOf(input, lineHosts),
   };
   return scopeSnapshot(assembled, input.viewerScope);
 }

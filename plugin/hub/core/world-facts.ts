@@ -304,6 +304,37 @@ export function statusFact(value: unknown, head?: string): FactWrite | null {
   };
 }
 
+function linearAssigneeName(obj: Record<string, unknown>): string | null {
+  if (typeof obj.displayName === "string" && obj.displayName !== "")
+    return obj.displayName;
+  if (typeof obj.name === "string" && obj.name !== "") return obj.name;
+  return null;
+}
+
+function applyLinearRelation(
+  details: Record<string, JsonValue>,
+  issue: Record<string, unknown>,
+  field: "state" | "assignee",
+): void {
+  const nested = issue[field];
+  const obj = record(nested);
+  const id = obj?.id;
+  if (typeof id === "string" || nested === null)
+    details[`${field}Id`] = typeof id === "string" ? id : null;
+  if (field === "state" && obj !== null) {
+    if (typeof obj.name === "string") details.stateName = obj.name;
+    if (typeof obj.type === "string") details.stateType = obj.type;
+    return;
+  }
+  if (field !== "assignee") return;
+  if (nested === null) {
+    details.assigneeName = null;
+    return;
+  }
+  const name = obj === null ? null : linearAssigneeName(obj);
+  if (name !== null) details.assigneeName = name;
+}
+
 function linearDetails(
   issue: Record<string, unknown>,
   scope: string,
@@ -328,12 +359,8 @@ function linearDetails(
   }
   const canonicalId = linearIssueId(issue.id);
   if (canonicalId !== null) details.id = canonicalId;
-  for (const field of ["state", "assignee"]) {
-    const nested = issue[field];
-    const id = record(nested)?.id;
-    if (typeof id === "string" || nested === null)
-      details[`${field}Id`] = typeof id === "string" ? id : null;
-  }
+  applyLinearRelation(details, issue, "state");
+  applyLinearRelation(details, issue, "assignee");
   return details;
 }
 

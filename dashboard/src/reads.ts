@@ -16,9 +16,11 @@ import {
   type ReadFailure,
   ReadRejected,
   readCapacity,
+  readChanges,
   readRows,
   readState,
 } from "./api.ts";
+import { CHANGES_WAIT_MS, startChangesWatch } from "./changes-watch.ts";
 import { ALL_HOSTS, type HostScope } from "./host-filter.ts";
 import {
   answerReadInterval,
@@ -90,6 +92,22 @@ export function useStateRead(token: string): Read<StateRead> {
       readAtMono: performance.now(),
     }),
   });
+  const cursor = query.data?.answer.cursor;
+  useEffect(() => {
+    if (!cursor) return;
+    return startChangesWatch({
+      cursor,
+      waitMs: CHANGES_WAIT_MS,
+      readChanges: (since, waitMs, signal) =>
+        readChanges(token, since, waitMs, signal),
+      onChange: async () => {
+        await queryClient.refetchQueries({ queryKey: ["state"] });
+      },
+      onRefused: async () => {
+        await queryClient.invalidateQueries({ queryKey: ["state"] });
+      },
+    });
+  }, [cursor, token]);
   return {
     data: query.data ?? null,
     failure: failureOf(query.error),

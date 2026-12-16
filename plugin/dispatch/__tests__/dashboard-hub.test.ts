@@ -5,6 +5,7 @@
  * with per-viewer grant enforcement and multi-host stamping.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHmac } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -34,6 +35,7 @@ import { DATABASE_FILE } from "../../hub/process/backup.ts";
 import { startHub, type RunningHub } from "../../hub/process/serve.ts";
 import { parseHubSettings } from "../../hub/process/settings.ts";
 import { openHubSqlite } from "../../hub/process/sqlite.ts";
+import { APPLY_JOB } from "../../hub/core/webhooks.ts";
 import { createStorage } from "../../hub/storage/storage.ts";
 import { serveDashboard, type Dashboard } from "../dashboard.ts";
 import { readerSettings } from "../dashboard-reader.ts";
@@ -662,4 +664,253 @@ describe("hub dashboard source requests", () => {
       }
     },
   );
+});
+
+describe("hub dashboard live webhook world overlay and change-driven refresh", () => {
+  test("removes a merged PR from Merge tab and wakes GET /changes as soon as GitHub webhook applies without any dispatcher tick", async () => {
+    const dir = makeTempDir("jig-dash-live-");
+    const dbDir = join(dir, "hub-data");
+    const secretsDir = join(dir, "secrets");
+    const hubSock = join(dir, "hub-feed.sock");
+    const emptyStateDir = join(dir, "no-local-dispatch");
+    const settingsPath = join(dir, "settings.yaml");
+    mkdirSync(dbDir, { mode: 0o700 });
+    mkdirSync(secretsDir, { mode: 0o700 });
+    mkdirSync(emptyStateDir, { mode: 0o700 });
+    writeFileSync(
+      join(secretsDir, "webhook-github"),
+      "test-github-webhook-secret\n",
+      {
+        mode: 0o600,
+      },
+    );
+    writeFileSync(
+      settingsPath,
+      [
+        "user: jig-hub",
+        `database: ${dbDir}`,
+        "host:",
+        "  listen: [127.0.0.1:0]",
+        "webhooks:",
+        "  listen: 127.0.0.1:0",
+        "  github: {}",
+        "feed:",
+        `  socket: ${hubSock}`,
+        "  grants:",
+        "    alice@example.com: all",
+      ].join("\n"),
+      { mode: 0o600 },
+    );
+    chmodSync(settingsPath, 0o600);
+    const settings = parseHubSettings(
+      await Bun.file(settingsPath).text(),
+      settingsPath,
+    );
+    expect(settings.ok).toBe(true);
+    if (!settings.ok) return;
+
+    const now = systemClock.now();
+    const headSha = "c".repeat(40);
+    const sqlite = openHubSqlite(join(dbDir, DATABASE_FILE));
+    expect(sqlite.ok).toBe(true);
+    if (!sqlite.ok) return;
+    const storage = createStorage(sqlite.value.db, sqlite.value);
+    const ports = { ...fakePorts(), storage, clock: { now: () => now } };
+    const host1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    await runUnit(
+      ports,
+      { name: "seed:live", timeoutMs: 5_000 },
+      async (ctx) => {
+        const id = await loadIdentity(storage, ctx);
+        if (!id.ok) return id;
+        const req = {
+          name: "worker-live",
+          user: "runner",
+          machineId: "m-live",
+          version: "0.437.0",
+          releaseAt: now,
+          publicKey: "pk-live",
+          repositories: ["acme/one"],
+          queues: [],
+        };
+        await storage.run(ctx, DIRECTORY_PARTITION, openJoin, {
+          code: "LIV12345",
+          pollHash: "poll-live",
+          address: "127.0.0.1",
+          request: req,
+          expiresAt: now + 600_000,
+        });
+        await storage.run(ctx, DIRECTORY_PARTITION, approveJoin, {
+          code: "LIV12345",
+          now,
+          actor: "admin",
+          grant: "g-live",
+          refused: false,
+          scope: { repositories: ["acme/one"], queues: [] },
+          fingerprint: id.value.fingerprint,
+        });
+        await storage.run(ctx, DIRECTORY_PARTITION, redeemJoin, {
+          code: "LIV12345",
+          now,
+          grant: "g-live",
+          host: host1,
+          request: req,
+          scope: { repositories: ["acme/one"], queues: [] },
+          credentialHash: "c-live",
+          watchHash: "w-live",
+          expiresAt: now + 90 * 86_400_000,
+        });
+        return storage.run(ctx, hostPartition(host1), writeReport, {
+          incarnation: "inc-live",
+          now,
+          records: [
+            {
+              repository: "acme/one",
+              kind: "line",
+              key: "latest",
+              generation: 0,
+              revision: 1,
+              body: {
+                ...linePayload("acme/one", "run-live", 11, "Mergeable PR"),
+                startedAt: isoFromMs(now - 5_000),
+                finishedAt: isoFromMs(now - 1_000),
+                ready: [
+                  {
+                    repo: "acme/one",
+                    pr: 11,
+                    url: "https://github.com/acme/one/pull/11",
+                    title: "Mergeable PR",
+                    head: headSha,
+                    place: "ready",
+                    route: "drive",
+                    held: false,
+                    lane: "merge-now",
+                    says: "converged, witnessed and mergeable at the verified head",
+                    act: "merge",
+                    waitingFor: null,
+                    command: `gh pr merge 11 --repo acme/one --match-head-commit ${headSha} --squash`,
+                    withheld: null,
+                    requested: [],
+                    failing: [],
+                    failingOmitted: 0,
+                    conditions: [],
+                    unblocks: [],
+                    since: isoFromMs(now - 60_000),
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      },
+    );
+    sqlite.value.close();
+
+    const stop = new AbortController();
+    const started = await startHub({
+      settings: { ...settings.value, secrets: secretsDir },
+      identity: { uid: process.getuid?.() ?? 0 },
+      stop: stop.signal,
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    hubs.push({ stop, hub: started.value });
+
+    const dash = serveDashboard({
+      listen: { host: "127.0.0.1", port: 0 },
+      root: emptyStateDir,
+      hub: { socket: hubSock, viewer: "alice@example.com" },
+    });
+    dashboards.push(dash);
+    const dashUrl = new URL(dash.url);
+    const token = dashUrl.searchParams.get("token") ?? "";
+
+    // 1. Initial GET /state shows PR #11 in Merge tab and supplies a feed cursor.
+    const initialRes = await fetch(
+      `${dashUrl.origin}/state?token=${encodeURIComponent(token)}`,
+    );
+    expect(initialRes.status).toBe(200);
+    const initial = (await initialRes.json()) as Answer<StateAnswer>;
+    expect(initial.ok).toBe(true);
+    if (!initial.ok) return;
+    expect(initial.value.line?.ready?.map((r) => r.pr)).toEqual([11]);
+    expect(typeof initial.value.cursor).toBe("string");
+    const cursor = initial.value.cursor ?? "";
+
+    // 2. Start long-poll GET /changes before delivering the GitHub merge webhook.
+    const waitPromise = fetch(
+      `${dashUrl.origin}/changes?token=${encodeURIComponent(token)}&since=${encodeURIComponent(cursor)}&waitMs=5000`,
+    );
+
+    // 3. Deliver a signed GitHub `pull_request` `closed` (`merged: true`) webhook.
+    const webhookListener = started.value.listeners.find(
+      (l) => l.name === "webhook",
+    );
+    expect(webhookListener).toBeDefined();
+    const mergedIso = isoFromMs(systemClock.now() + 2_000);
+    const payload = JSON.stringify({
+      action: "closed",
+      number: 11,
+      repository: { full_name: "acme/one" },
+      pull_request: {
+        number: 11,
+        title: "Mergeable PR",
+        state: "closed",
+        merged: true,
+        merged_at: mergedIso,
+        updated_at: mergedIso,
+        html_url: "https://github.com/acme/one/pull/11",
+        head: { sha: headSha },
+        labels: [],
+      },
+    });
+    const sig = `sha256=${createHmac("sha256", "test-github-webhook-secret").update(payload).digest("hex")}`;
+    const hookRes = await fetch(
+      `${webhookListener?.address ?? ""}/webhooks/github`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "pull_request",
+          "x-github-delivery": "delivery-merge-11",
+          "x-hub-signature-256": sig,
+        },
+        body: payload,
+      },
+    );
+    expect(hookRes.status).toBe(202);
+
+    // Trigger immediate apply (normally scheduled right after intake).
+    await started.value.scheduling.runSoon(
+      {
+        unit: "test:apply",
+        signal: stop.signal,
+        deadlineAt: systemClock.now() + 5_000,
+      },
+      APPLY_JOB,
+    );
+
+    // 4. GET /changes wakes promptly with changed: true.
+    const changeRes = await waitPromise;
+    expect(changeRes.status).toBe(200);
+    const changeBody = (await changeRes.json()) as Answer<{
+      changed: boolean;
+      reset: boolean;
+      cursor: string;
+    }>;
+    expect(changeBody.ok && changeBody.value.changed).toBe(true);
+
+    // 5. Immediately refetching GET /state removes PR #11 from Merge tab with zero dispatcher tick!
+    const afterRes = await fetch(
+      `${dashUrl.origin}/state?token=${encodeURIComponent(token)}`,
+    );
+    expect(afterRes.status).toBe(200);
+    const after = (await afterRes.json()) as Answer<StateAnswer>;
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    expect(after.value.line?.ready).toEqual([]);
+    expect(after.value.line?.needs).toEqual([]);
+    expect(after.value.line?.worldObservedAt).toBe(mergedIso);
+  });
 });

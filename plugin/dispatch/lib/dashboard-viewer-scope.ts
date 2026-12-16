@@ -12,6 +12,7 @@
  *   internals, and host capacity/resources) are omitted for viewers without
  *   fleet-resource visibility.
  */
+import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type {
   HubHealth,
   LineAnsweredHold,
@@ -365,10 +366,15 @@ export function filterLineSnapshotForViewer(
     work: _work,
     hosts: _hosts,
     hubHealth: _hubHealth,
+    worldObservedAt: _worldObservedAt,
     health: _health,
     ...publicBase
   } = line;
   const repos = filterReposForViewer(line.repos, scope, fleet);
+  const newestWorldMs = repos.reduce(
+    (best, repo) => Math.max(best, parseMs(repo.worldObservedAt ?? "") || 0),
+    0,
+  );
   const sessions = filterSessionsForViewer(line.sessions, scope, fleet);
   const needs = filterNeedsForViewer(line.needs, scope, fleet);
   const queue = line.queue.filter((item) => viewerAllowsRepo(scope, item.repo));
@@ -404,6 +410,7 @@ export function filterLineSnapshotForViewer(
     ...(work === undefined ? {} : { work }),
     ...(hosts === undefined ? {} : { hosts }),
     ...(hubHealth === undefined ? {} : { hubHealth }),
+    ...(newestWorldMs > 0 ? { worldObservedAt: isoFromMs(newestWorldMs) } : {}),
     ...(health === undefined ? {} : { health }),
   };
 
@@ -453,7 +460,12 @@ export function filterStateAnswerForViewer(
   scope: ViewerScope,
 ): StateAnswer {
   const fleet = viewerSeesFleetResources(scope);
-  const { local: _local, localUnread: _localUnread, ...base } = answer;
+  const {
+    local: _local,
+    localUnread: _localUnread,
+    cursor: _cursor,
+    ...base
+  } = answer;
   return {
     ...base,
     line:
@@ -465,6 +477,9 @@ export function filterStateAnswerForViewer(
       : { local: filterLocalViewForViewer(answer.local, scope) }),
     ...(fleet && answer.localUnread !== undefined
       ? { localUnread: answer.localUnread }
+      : {}),
+    ...(scope.repositories === "all" && answer.cursor !== undefined
+      ? { cursor: answer.cursor }
       : {}),
   };
 }

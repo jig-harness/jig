@@ -406,6 +406,21 @@ export const readEmbeddedIssues = operation<
   { readonly held: readonly string[]; readonly owed: readonly string[] }
 >("readEmbeddedIssues", "read");
 
+/** One Linear issue target matched by its human identifier (`ENG-42`). */
+export interface MatchedLinearTarget {
+  readonly identifier: string;
+  readonly target: HeldTarget;
+}
+
+/**
+ * Reads the held `world_targets` + `issue`/`row` facts of the directory's
+ * Linear issues matching `keys` (at most 500 human identifiers like `ENG-42`).
+ */
+export const readLinearTargetsByKeys = operation<
+  { readonly keys: readonly string[] },
+  readonly MatchedLinearTarget[]
+>("readLinearTargetsByKeys", "read");
+
 /**
  * The queue rows of team `scope` whose assignee is one of `assignees` (user
  * ids) and whose state is one of `states` (names), with what says whether
