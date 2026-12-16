@@ -174,6 +174,60 @@ describe("scenarios and grading", () => {
     expect(input.graded.verdicts.ignoredIncomplete).toBeGreaterThan(0);
   });
 
+  it("withholds judgement when ordinary comprehension has no paired baseline and simplified readings", () => {
+    const data = buildTrialWarrantedData();
+    const sample = selectSample(data.rawCases);
+    const cases = new Map(sample.cases.map((c) => [c.id, c]));
+    const packets = new Map(
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
+    );
+    const findings = readFindings(data.rawFindings, cases, packets);
+    const explanations = readExplanations(
+      data.rawExplanations.filter((row) => row.variant === "baseline"),
+      cases,
+      packets,
+    );
+    const packet = buildGradingPacket(
+      findings.findings,
+      explanations.explanations,
+      cases,
+      1,
+    );
+    const verdicts = [
+      ...packet.simplifications.map((entry) => ({
+        id: entry.id,
+        verdict: "valid-simplification",
+        evidence: "Graded.",
+      })),
+      ...packet.comprehensions.map((entry) => ({
+        id: entry.id,
+        verdict: "accurate",
+        evidence: "Matches established fact.",
+      })),
+    ];
+    const { attempts, onExcluded } = readAttempts(
+      data.rawAttempts,
+      cases,
+      new Set(),
+    );
+    const graded = gradeStudy(
+      sample,
+      explanations.explanations,
+      packet,
+      verdicts,
+      attempts,
+      onExcluded,
+      readLimits(data.limits),
+    );
+
+    expect(graded.comprehension.modelProxy.ordinary.paired.pairedKeys).toBe(0);
+    expect(graded.comprehension.human.ordinary.paired.pairedKeys).toBe(0);
+    expect(graded.outcome).toBe("withhold-judgement");
+    expect(graded.reasons).toContain(
+      "no paired ordinary-case comprehension evidence compares baseline and simplified readings",
+    );
+  });
+
   it("does not let control-case comprehension improvements mask ordinary-case regressions and handles between-subject fresh readers", () => {
     const data = buildTrialWarrantedData();
     const sample = selectSample(data.rawCases);

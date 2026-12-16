@@ -308,6 +308,14 @@ interface DecisionInput {
   limits: Limits;
 }
 
+function hasPairedOrdinaryComprehension(input: DecisionInput): boolean {
+  return (
+    input.comprehension.modelProxy.ordinary.paired.pairedKeys +
+      input.comprehension.human.ordinary.paired.pairedKeys >
+    0
+  );
+}
+
 function collectWithholdReasons(input: DecisionInput): string[] {
   const reasons: string[] = [];
   if (input.ordinaryComplete < input.limits.minCompleteOrdinarySample) {
@@ -415,6 +423,15 @@ function decideOutcome(input: DecisionInput): {
     return {
       outcome: "leave-ordinary-review-alone",
       reasons: negative,
+      humanTrialNote: null,
+    };
+  }
+  if (!hasPairedOrdinaryComprehension(input)) {
+    return {
+      outcome: "withhold-judgement",
+      reasons: [
+        "no paired ordinary-case comprehension evidence compares baseline and simplified readings",
+      ],
       humanTrialNote: null,
     };
   }
