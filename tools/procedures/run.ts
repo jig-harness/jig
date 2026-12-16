@@ -385,7 +385,7 @@ function attemptDigest(
   { input, binding }: PreparedRun,
   snapshot: CaseSnapshot,
 ): string {
-  const { program, instructions, parameters } = input.instance;
+  const { program, instructions, parameters, selection } = input.instance;
   const recorded = ({ path, sha256: digest }: StagedFile) => ({ path, digest });
   return digestOf({
     version: 1,
@@ -393,10 +393,14 @@ function attemptDigest(
     program: program.map(recorded),
     instructions: recorded(instructions),
     parameters,
+    selection: selection ?? null,
     runner: input.runner,
     binding,
   });
 }
+
+const selectionDigest = ({ input }: PreparedRun): string =>
+  digestOf(input.instance.selection ?? null);
 
 /** What a stored attempt came to: its frozen response, read under the same rules again, or why there is none. */
 function storedOutcome<T extends FrozenResponse>(
@@ -523,9 +527,10 @@ const storedAttempt = (
   { attempts }: Run,
   { manifest }: CaseSnapshot,
   arm: Arm,
+  selection: string,
 ): Outcome<Attempt | null, "unaffordable"> =>
   attempt("unaffordable", "the attempts could not be read", () =>
-    findAttempt(attempts, manifest, arm),
+    findAttempt(attempts, manifest, arm, selection),
   );
 
 /** Why a run ends that its deadline or its caller stopped. */
@@ -551,9 +556,10 @@ async function checkArm(
   const { prepared, attempts, runner } = run;
   const { manifest } = snapshot;
   const digest = attemptDigest(prepared, snapshot);
+  const selection = selectionDigest(prepared);
   const authority = authorityNow(run);
   if (!authority.ok) return fresh(authority);
-  const stored = storedAttempt(run, snapshot, "check");
+  const stored = storedAttempt(run, snapshot, "check", selection);
   if (!stored.ok) return fresh(stored);
   if (stored.value !== null)
     return {
@@ -566,7 +572,13 @@ async function checkArm(
     return fresh(
       failed("not-confined", "the runner is not the one that was verified"),
     );
-  const begun = beginCheck(attempts, manifest, digest, prepared.limits);
+  const begun = beginCheck(
+    attempts,
+    manifest,
+    digest,
+    prepared.limits,
+    selection,
+  );
   if (!begun.ok)
     return fresh(failed(beginReason(begun.failure.code), begun.failure.reason));
   const refusal = startRefusal(run);
@@ -590,7 +602,8 @@ async function judgeArm(
   const { instance, policy } = prepared.input;
   const { manifest } = snapshot;
   const digest = attemptDigest(prepared, snapshot);
-  const stored = storedAttempt(run, snapshot, "judge");
+  const selection = selectionDigest(prepared);
+  const stored = storedAttempt(run, snapshot, "judge", selection);
   if (!stored.ok) return fresh(stored);
   if (stored.value !== null)
     return {
@@ -601,7 +614,13 @@ async function judgeArm(
     };
   return fresh(
     await runJudge(
-      { instructions: instance.instructions, snapshot, check, attempt: digest },
+      {
+        instructions: instance.instructions,
+        snapshot,
+        check,
+        attempt: digest,
+        selection,
+      },
       {
         authority: () => authorityNow(run),
         attempts,
@@ -690,7 +709,7 @@ function resultOf(
     check,
     judge,
     reason: reasonOf(check) ?? reasonOf(judge),
-    charge: chargeFor(attempts, manifest),
+    charge: chargeFor(attempts, manifest, selectionDigest(prepared)),
     elapsedMs,
   };
 }

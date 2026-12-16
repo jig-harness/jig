@@ -762,6 +762,28 @@ describe("a resumed run", () => {
     expect(server.requests).toHaveLength(2);
   });
 
+  test("reruns cases when literal selection paths change", async () => {
+    const { instance } = input();
+    await run(
+      prepared({
+        instance: {
+          ...instance,
+          selection: { source: "changes", paths: ["services/**"] },
+        },
+      }),
+    );
+    await run(
+      prepared({
+        instance: {
+          ...instance,
+          selection: { source: "changes", paths: ["docs/**"] },
+        },
+      }),
+    );
+    expect(runner.launches).toHaveLength(4);
+    expect(server.requests).toHaveLength(4);
+  });
+
   test("judges the report a stopped run had stored, without another check", async () => {
     const caller = new AbortController();
     runner.respond = (name) => {

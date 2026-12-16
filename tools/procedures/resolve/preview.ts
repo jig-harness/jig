@@ -409,30 +409,17 @@ function descriptiveSection(
 
 function resolveProfileDigestForEvidence(
   hostBinding: string | null,
-  callerExpected: string | null,
-  hostGrantsEvaluated: boolean,
 ): string | null {
-  if (hostBinding !== null) {
-    // Never let a caller override the real host grant's binding; if caller passed a different one, treat as mismatch (null).
-    return callerExpected === null || callerExpected === hostBinding
-      ? hostBinding
-      : null;
-  }
-  // When host grants were evaluated and denied, never fall back to a caller-supplied profile digest.
-  return hostGrantsEvaluated ? null : callerExpected;
+  return hostBinding;
 }
 
 function previewFromResolved(
   resolved: ResolvedProcedure,
   evidenceCandidates: readonly EvaluationEvidenceRecord[],
-  expectedProfileDigest: string | null,
-  hostGrantsEvaluated: boolean,
 ): ExchangePreview {
   const settings = resolved.requested.executableSettings;
   const effectiveProfileDigest = resolveProfileDigestForEvidence(
     resolved.capabilities.granted.hostBinding,
-    expectedProfileDigest,
-    hostGrantsEvaluated,
   );
   const expectedRevision =
     resolved.provenance.revision ?? resolved.provenance.definitionDigest;
@@ -765,14 +752,7 @@ export async function previewCatalogProcedure(
       enforceCeilings: false,
     });
     return resolved.ok
-      ? ok(
-          previewFromResolved(
-            resolved.value,
-            validEvidence.value,
-            input.expectedProfileDigest ?? null,
-            input.policy?.grants !== undefined,
-          ),
-        )
+      ? ok(previewFromResolved(resolved.value, validEvidence.value))
       : resolved;
   }
 
@@ -824,14 +804,7 @@ export async function previewStudyInstance(input: {
       { field: "instance", location: "study.yaml" },
     );
   }
-  return ok(
-    previewFromResolved(
-      target,
-      validEvidence.value,
-      input.expectedProfileDigest ?? null,
-      input.policy?.grants !== undefined,
-    ),
-  );
+  return ok(previewFromResolved(target, validEvidence.value));
 }
 
 /** Escape Markdown structural characters in untrusted author-supplied inline text. */
