@@ -794,7 +794,7 @@ hub serves the copies the hosts reported.
 
 - **The hub serves enrolled dispatchers.** The observe phase and change
   probe use the hub for what its world view holds. The host keeps the
-  direct reads named in [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16).
+  direct reads named in [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--remaining-app-covered-tick-reads-served-from-the-hub-v111).
   Drive passes read their own pull request through `read` under their
   host's watch credential when the [change feed](#the-change-feed) says it
   moved, and with their host's credentials where the hub cannot serve it.
@@ -803,12 +803,14 @@ hub serves the copies the hosts reported.
   hub's application's signed webhook. The hub turns each delivery into a
   change to its world view and the `changes` it serves.
 - **A delivery's own facts are used when they suffice.** A label, a pull
-  request's state, head commit or draft flag, one check run's conclusion
-  and a review's verdict arrive in the payload, carry their source's
-  version, and are applied with no read. Only where a payload does not
-  carry the fact the tick needs (a pull request's unresolved threads, the
-  roll-up of its checks after a suite ends) does the delivery mark its
-  target to be read.
+  request's state, head commit or draft flag, one check run's conclusion,
+  a review's verdict, and a review-comment reply or edit on an active or
+  thread-parked open pull request (`reviewCommentsHeld` true) arrive in the
+  payload, carry their source's version, and are applied with no read. Only
+  where a payload does not carry the fact the tick needs (a new review
+  thread's node id on a root review comment, a review-comment deletion, a
+  pull request's unresolved threads, the roll-up of its checks after a suite
+  ends) does the delivery mark its target to be read.
 - **Deliveries for one target collapse into one read.** A target marked to
   be read is read 10 seconds after the first mark, once, whatever else
   arrived for it meanwhile, and at most 3 times a minute; a mark that
@@ -867,11 +869,14 @@ hub serves the copies the hosts reported.
   comments carry its follow-up markers (a pull request closed without a
   merge, which no host reads, is not read again). On GitHub it reads each target's REST resources (the pull
   request, its labels, its reviews, its head commit's check runs and
-  statuses) with conditional requests that name the version the hub holds,
+  statuses, its conversation comments, review comments for active or
+  thread-parked open pull requests, and changed files for open pull
+  requests and once for merged ones) with
+  conditional requests that name the version the hub holds,
   which cost nothing against GitHub's hourly limit when nothing changed.
   GraphQL has no such request, and a review thread's state (resolved or
-  not) is a GraphQL-only fact, so the sweep reads thread state only for
-  active targets, the open pull requests with a drive; every other
+  not) is a GraphQL-only fact, so the sweep reads thread state on every read
+  of active and thread-parked open pull requests; every other
   target's thread state rests on its webhooks (review, review comment and
   review thread deliveries) and on the conditional REST part of the sweep,
   which sees the pull request change when a review or comment lands. On
@@ -880,7 +885,7 @@ hub serves the copies the hosts reported.
   last sweep, so an issue that has gone is seen as a deletion and its copy
   removed. One sweep of 100 open targets therefore costs about 100 to 500
   REST requests, nearly all answered "not modified" and so free; GraphQL
-  points for the thread state of the active targets alone, a few points
+  points for the thread state of the active and thread-parked targets alone, a few points
   each; and a tracker inventory of a few paged requests per served queue,
   which spends the tracker application's own budget every hour whether or
   not anything changed. The sweep rotates between repositories and tracker

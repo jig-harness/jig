@@ -121,6 +121,9 @@ export type {
 } from "../../hub/host/held.ts";
 export { readSlots } from "../../hub/host/held.ts";
 
+/** Secondary read parts that ask with their own per-call budget instead of the open-pulls round deadline. */
+export type HubReadPart = "merges" | "plan-merge" | "pickup-condition";
+
 export interface HubTick extends OwnerAuthority {
   status(): HubStatus | undefined;
   observe<T>(work: () => Promise<T>): Promise<T>;
@@ -143,7 +146,7 @@ export interface HubTick extends OwnerAuthority {
     targets: readonly HubReadTarget[],
     notOlderThan: number,
     activeNotOlderThan?: number,
-    part?: "merges",
+    part?: HubReadPart,
     bound?: TickBound,
     continuation?: boolean,
   ): Promise<HubReadSlot[] | null>;
@@ -158,7 +161,7 @@ export interface HubTick extends OwnerAuthority {
   unheld?(
     repository: string,
     target: string,
-    part?: "merges",
+    part?: HubReadPart,
   ): string | undefined;
   /**
    * Send the host's report queue, and put how it moved on `receipt`. A drain
@@ -326,7 +329,7 @@ function failureText({ code, cause = "", marked }: FailureNote): string {
 export function unheldBook() {
   const reasons = new Map<string, string>();
   const key = (
-    part: "merges" | undefined,
+    part: HubReadPart | undefined,
     repository: string,
     target: string,
   ) => `${part ?? "open"} ${repository.toLowerCase()} ${target}`;
@@ -337,7 +340,7 @@ export function unheldBook() {
       targets: readonly HubReadTarget[],
       body: unknown,
       notOlderThan: number,
-      part: "merges" | undefined,
+      part: HubReadPart | undefined,
     ): void {
       const found = unheldReasons(body, targets, notOlderThan);
       for (const name of targetNames(targets)) {
@@ -352,7 +355,7 @@ export function unheldBook() {
       repository: string,
       targets: readonly HubReadTarget[],
       reason: string,
-      part: "merges" | undefined,
+      part: HubReadPart | undefined,
     ): void {
       for (const name of targetNames(targets))
         reasons.set(key(part, repository, name), reason);
@@ -360,7 +363,7 @@ export function unheldBook() {
     get(
       repository: string,
       target: string,
-      part?: "merges",
+      part?: HubReadPart,
     ): string | undefined {
       return reasons.get(key(part, repository, target));
     },
@@ -714,13 +717,13 @@ export async function beginHubTick(
     targets: readonly HubReadTarget[],
     began: number,
     { protocolCode, code, reason }: OutboundFailure & { protocolCode?: string },
-    part: "merges" | undefined,
+    part: HubReadPart | undefined,
   ): null {
     const status = {
       since: isoFromMs(currentMs()),
       code: protocolCode ?? code,
     };
-    if (part === undefined && code !== "local-contention") {
+    if (part !== "merges" && code !== "local-contention") {
       if (code === "too-costly") sizeFailure ??= status;
       else firstReadFailure ??= status;
     }
@@ -736,9 +739,9 @@ export async function beginHubTick(
 
   function recordSlots(
     slots: HubReadSlot[] | null,
-    part: "merges" | undefined,
+    part: HubReadPart | undefined,
   ): HubReadSlot[] | null {
-    if (part !== undefined) return slots;
+    if (part === "merges") return slots;
     if (slots === null)
       firstReadFailure ??= {
         since: isoFromMs(currentMs()),
@@ -794,7 +797,7 @@ export async function beginHubTick(
     targets: readonly HubReadTarget[],
     notOlderThan: number,
     activeNotOlderThan?: number,
-    part?: "merges",
+    part?: HubReadPart,
     bound?: TickBound,
     continuation?: boolean,
   ): Promise<HubReadSlot[] | null> {
@@ -812,12 +815,12 @@ export async function beginHubTick(
     )
       return targets.map(() => null);
     const began = performance.now();
-    // Merge pages queue behind the merges' pool (`hub-forge.ts`), so a page's
-    // call budget starts when it runs: the round's shared deadline would
-    // expire while a page still waits for a slot and leave it answered null.
+    // Secondary parts (`merges`, `plan-merge`, `pickup-condition`) run after or
+    // in a pool beside the open pulls' round, so each call takes its own budget
+    // from when it runs rather than sharing the open-pulls round deadline.
     // The tick's bound still caps every call.
     const timeoutMs = Math.min(
-      part === "merges"
+      part !== undefined
         ? continuation
           ? CONTINUATION_MS
           : CALL_MS

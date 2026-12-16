@@ -25,7 +25,18 @@ import {
   threadInventory,
   wantsDetails,
 } from "./world-details.ts";
-import { filesFact, sameComparison } from "./world-files.ts";
+import {
+  filesFact,
+  isMergedHeader,
+  keptMergedFiles,
+  type ListedAt,
+  sameComparison,
+} from "./world-files.ts";
+import {
+  THREADS,
+  threadPage,
+  withReviewComments,
+} from "./world-review-comments.ts";
 import { readGitHubIssue, repositoryExtras } from "./world-repository.ts";
 import {
   connection,
@@ -103,23 +114,6 @@ const LINEAR_INVENTORY = `query HubWorldInventory($team: String!, $after: String
     nodes { ${LINEAR_FIELDS} }
   }
 }`;
-/** The most closing references a details read takes; a pull request that closes more holds them as incomplete. */
-const CLOSING = 100;
-const THREADS = `query HubWorldThreads($owner: String!, $repo: String!, $number: Int!, $after: String, $first: Boolean!) {
-  rateLimit { cost }
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      reviewThreads(first: ${PAGE}, after: $after) {
-        pageInfo { hasNextPage endCursor }
-        nodes { id isResolved }
-      }
-      closingIssuesReferences(first: ${CLOSING}) @include(if: $first) {
-        pageInfo { hasNextPage }
-        nodes { number repository { nameWithOwner } }
-      }
-    }
-  }
-}`;
 
 export function pullReadHold(held: HeldTarget | undefined): string | null {
   const reason = held?.facts[PULL_READ_INCOMPLETE]?.value;
@@ -147,63 +141,6 @@ function pageCap(
     : tooMany("the hub's REST read exceeded its page cap");
 }
 
-/**
- * The issues a pull request closes, as `closing`: each issue's number and
- * repository, and whether one page held them all; null when they do not
- * read.
- */
-function closingFact(value: unknown): Omit<FactWrite, "version"> | null {
-  const page = record(value);
-  const more = record(page?.pageInfo)?.hasNextPage;
-  if (!Array.isArray(page?.nodes) || typeof more !== "boolean") return null;
-  const refs: { number: number; repository: string }[] = [];
-  for (const node of page.nodes) {
-    const number = record(node)?.number;
-    const repository = record(record(node)?.repository)?.nameWithOwner;
-    if (
-      typeof number !== "number" ||
-      typeof repository !== "string" ||
-      repository === ""
-    )
-      return null;
-    refs.push({ number, repository });
-  }
-  return { fact: "closing", value: { refs, complete: !more } };
-}
-
-/**
- * One page of a details read: each review thread with whether it is
- * resolved, the issues the pull request closes when it is the `first`,
- * and the next page's cursor.
- */
-function threadPage(
-  body: unknown,
-  first: boolean,
-  version: number,
-): OutboundOutcome<{ facts: FactWrite[]; next: string | null }> {
-  const pullRequest = record(record(record(body)?.repository)?.pullRequest);
-  const facts: FactWrite[] = [];
-  if (first) {
-    const closing = closingFact(pullRequest?.closingIssuesReferences);
-    if (closing === null)
-      return invalid("the hub's closing references do not read");
-    facts.push({ ...closing, version });
-  }
-  const result = connection(pullRequest?.reviewThreads);
-  if (!result.ok) return result;
-  for (const value of result.value.nodes) {
-    const node = record(value);
-    if (typeof node?.id !== "string" || typeof node.isResolved !== "boolean")
-      return invalid("the hub's thread page contains an unreadable thread");
-    facts.push({
-      fact: `thread:${node.id}`,
-      value: { resolved: node.isResolved },
-      version,
-    });
-  }
-  return ok({ facts, next: result.value.next });
-}
-
 type PullResource =
   | "checks"
   | "labels"
@@ -223,6 +160,8 @@ interface PullReading {
     readonly notModified: boolean;
     /** Why the changed files were not read, which fails no other fact. */
     readonly filesUnread?: string | undefined;
+    /** A complete files fact carried forward for an already-merged pull request. */
+    readonly keptFiles?: FactWrite | null;
   };
 }
 
@@ -277,9 +216,9 @@ function withComments(
   replaces: string[],
   version: number,
 ): OutboundOutcome<void> {
-  // Reserve the marker before accepting the other facts: every pull write
-  // carries it, even when no conversation comment fits in the copy.
-  if (facts.size >= MAX_TARGET_FACTS)
+  // Reserve both markers (`commentsHeld` and `reviewCommentsHeld`) before
+  // accepting the other facts: every pull write carries both.
+  if (facts.size + 1 >= MAX_TARGET_FACTS)
     return tooMany("the hub's pull request read exceeded its fact cap");
   const comments: FactWrite[] = [];
   for (const row of reading.family.items.issueComments) {
@@ -290,27 +229,34 @@ function withComments(
       );
     comments.push(fact);
   }
-  const fits = facts.size + comments.length + 1 <= MAX_TARGET_FACTS;
+  const fits = facts.size + comments.length + 2 <= MAX_TARGET_FACTS;
   facts.set("commentsHeld", { fact: "commentsHeld", value: fits, version });
   replaces.push("comment:");
   if (fits) for (const fact of comments) keepNewest(facts, fact);
   return ok(undefined);
 }
 
-/** Adds an open pull request's changed files, listed at its head and base. */
+/** The comparison a pull request's header names: its head, base branch and base commit. */
+function listedAt(header: TargetWrite, head: string): ListedAt {
+  const byName = (name: string) =>
+    header.facts.find((fact) => fact.fact === name)?.value ?? null;
+  return { head, baseRef: byName("baseRef"), baseHead: byName("baseHead") };
+}
+
+/** Adds an open or merged pull request's changed files, listed at its head and base. */
 function addFilesFact(
   facts: Map<string, FactWrite>,
   { header, family, head, startedAt }: PullReading,
 ): void {
-  if (header.open?.value !== true) return;
+  if (family.keptFiles != null) {
+    facts.set(family.keptFiles.fact, family.keptFiles);
+    return;
+  }
+  if (header.open?.value !== true && !isMergedHeader(header)) return;
   const unread = family.filesUnread;
   const files = filesFact(
     unread === undefined ? family.items.files : { unread },
-    {
-      head,
-      baseRef: facts.get("baseRef")?.value ?? null,
-      baseHead: facts.get("baseHead")?.value ?? null,
-    },
+    listedAt(header, head),
     startedAt,
   );
   facts.set(files.fact, files);
@@ -379,6 +325,7 @@ export function worldReader(
   ports: Pick<HubPorts, "outbound" | "clock">,
   queues: readonly string[],
   ledgerMayBeActive = (body: string) => opensWith(body, LEDGER_MARKER),
+  ledgerNeedsReviewComments = ledgerMayBeActive,
 ): WorldReader {
   const graphql = (
     context: UnitContext,
@@ -544,6 +491,8 @@ export function worldReader(
       head,
       header,
       answer.value.body,
+      input.held,
+      startedAt,
     );
     const read = resources.ok
       ? await completePull(context, repository, number, input, {
@@ -587,11 +536,20 @@ export function worldReader(
       const body = record(row)?.body;
       return typeof body === "string" && ledgerMayBeActive(body);
     });
+    const open = reading.header.open?.value === true;
     const active =
-      input.active ||
-      ledgerActive ||
-      items.labels.some((row) => record(row)?.name === "drive");
-    if (active) {
+      open &&
+      (input.active ||
+        ledgerActive ||
+        items.labels.some((row) => record(row)?.name === "drive"));
+    const keepReviewComments =
+      open &&
+      (active ||
+        items.issueComments.some((row) => {
+          const body = record(row)?.body;
+          return typeof body === "string" && ledgerNeedsReviewComments(body);
+        }));
+    if (keepReviewComments) {
       const comments = await pages(
         context,
         repository,
@@ -614,6 +572,7 @@ export function worldReader(
       { ...input, active },
       reading,
       ledgerActive,
+      keepReviewComments,
     );
   }
 
@@ -624,9 +583,17 @@ export function worldReader(
     head: string,
     header: TargetWrite,
     document: unknown,
+    held: HeldTarget | null | undefined,
+    startedAt: number,
   ) {
     const api = `/repos/${repository}`;
     const route = `${api}/pulls/${number}`;
+    const open = header.open?.value === true;
+    const merged = !open && isMergedHeader(header);
+    const keptFiles = merged
+      ? keptMergedFiles(held, listedAt(header, head), startedAt)
+      : null;
+    const listFiles = open || (merged && keptFiles === null);
     const items = {
       checks: [],
       labels: [],
@@ -655,8 +622,8 @@ export function worldReader(
         key: "issueComments",
         path: `${api}/issues/${number}/comments?per_page=100`,
       },
-      // An open one's changed files, which a dispatcher's serialization reads.
-      ...(header.open?.value === true
+      // An open or merged pull request's changed files, for serialization and plan merge proofs.
+      ...(listFiles
         ? [{ key: "files" as const, path: `${route}/files?per_page=100` }]
         : []),
     ];
@@ -677,7 +644,7 @@ export function worldReader(
         notModified = false;
       } else return result;
     }
-    if (header.open?.value === true && filesUnread === undefined) {
+    if (open && filesUnread === undefined) {
       const moved = await movedWhileListed(
         context,
         repository,
@@ -688,7 +655,7 @@ export function worldReader(
       filesUnread = moved.value;
       notModified &&= filesUnread === undefined;
     }
-    return ok({ items, notModified, filesUnread });
+    return ok({ items, notModified, filesUnread, keptFiles });
   }
 
   /**
@@ -702,10 +669,11 @@ export function worldReader(
     input: WorldReadTarget,
     { answer, family, startedAt }: PullReading,
     facts: Map<string, FactWrite>,
+    keepReviewComments: boolean,
   ): Promise<OutboundOutcome<boolean>> {
     const inventory = threadInventory(answer.body, family.items);
     const wanted = wantsDetails(input.held, {
-      active: input.active,
+      active: input.active || keepReviewComments,
       incomplete: pullReadHold(input.held ?? undefined) !== null,
       inventory,
       at: startedAt,
@@ -714,7 +682,7 @@ export function worldReader(
     const threads = await readThreads(context, repository, number);
     if (!threads.ok) return threads;
     for (const thread of threads.value) keepNewest(facts, thread);
-    const comments = input.active ? family.items.comments : null;
+    const comments = keepReviewComments ? family.items.comments : null;
     for (const fact of inventoryFacts(inventory, comments, ports.clock.now()))
       facts.set(fact.fact, fact);
     return ok(true);
@@ -727,6 +695,7 @@ export function worldReader(
     input: WorldReadTarget,
     reading: PullReading,
     ledgerActive: boolean,
+    keepReviewComments: boolean,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
     const { answer, header, family } = reading;
     const labelVersion = header.open?.version;
@@ -766,7 +735,7 @@ export function worldReader(
       value: false,
       version: reading.startedAt,
     });
-    if (facts.size >= MAX_TARGET_FACTS)
+    if (facts.size + 1 >= MAX_TARGET_FACTS)
       return tooMany("the hub's pull request read exceeded its fact cap");
     const replaces = ["check:", "status:", "review:"];
     const detailed = await addDetails(
@@ -776,11 +745,23 @@ export function worldReader(
       input,
       reading,
       facts,
+      keepReviewComments,
     );
     if (!detailed.ok) return detailed;
     if (detailed.value) replaces.push("thread:");
-    const commented = withComments(facts, reading, replaces, ports.clock.now());
+    const now = ports.clock.now();
+    const commented = withComments(facts, reading, replaces, now);
     if (!commented.ok) return commented;
+    const reviewed = withReviewComments(
+      facts,
+      reading.family.items.comments,
+      keepReviewComments,
+      MAX_TARGET_FACTS,
+      replaces,
+      now,
+      keepNewest,
+    );
+    if (!reviewed.ok) return reviewed;
     return ok({
       writes: [{ ...header, driveLabel, facts: [...facts.values()], replaces }],
       notModified: answer.notModified && family.notModified,

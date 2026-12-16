@@ -48,6 +48,7 @@ import {
   limitedRow,
 } from "./served-failures.ts";
 import { openBlockers } from "./served-pull.ts";
+import { freshParentHold } from "./served-walk-inputs.ts";
 import {
   readServedPickups,
   freshServedPickup,
@@ -555,6 +556,33 @@ async function scopedClaims(
   return { items: marks.claimed, unplaced: marks.unplaced };
 }
 
+async function directPickupHold(
+  tracker: Tracker,
+  key: string,
+  issue: PoolIssue,
+  policy?: ServedPolicy,
+): Promise<string | null> {
+  // The launch's live blocker and parent-plan re-checks run for every direct
+  // factory pickup (ADR-0016 check at use): a `blockedBy` relation emits no
+  // webhook, and observe may have cleared a conflict edge from the hub copy.
+  try {
+    const blockers = await openBlockers(
+      (blockerKey) => tracker.poolIssue(blockerKey),
+      await tracker.listRelations(key),
+    );
+    if (blockers.length > 0)
+      return `blocked by ${blockers.map((b) => b.key).join(", ")}`;
+  } catch (error) {
+    return `its blockers cannot be read again: ${failureText(error)}`;
+  }
+  if (policy === undefined) return null;
+  try {
+    return await freshParentHold(tracker, issue, policy);
+  } catch (error) {
+    return `its parent plan cannot be read again: ${failureText(error)}`;
+  }
+}
+
 /**
  * The fresh read just before a pickup's launch: the item as the tracker
  * holds it while it is still assigned to the identity in a dispatch state,
@@ -610,20 +638,8 @@ export async function freshPickup(
   } catch (error) {
     return `who assigned it cannot be read again: ${failureText(error)}`;
   }
-  // The launch's live blocker re-check runs for every direct factory pickup,
-  // not only those whose served policy was read: a `blockedBy` relation added
-  // after the observe phase emits no webhook, and this is where it is caught.
-  try {
-    const blockers = await openBlockers(
-      (blockerKey) => tracker.poolIssue(blockerKey),
-      await tracker.listRelations(key),
-    );
-    if (blockers.length > 0)
-      return `blocked by ${blockers.map((b) => b.key).join(", ")}`;
-  } catch (error) {
-    return `its blockers cannot be read again: ${failureText(error)}`;
-  }
-  return issue;
+  const held = await directPickupHold(tracker, key, issue, policy);
+  return held ?? issue;
 }
 
 /** The tick's served input as the options a served read takes: everything but the people. */

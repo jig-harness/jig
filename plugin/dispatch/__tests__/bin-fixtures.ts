@@ -76,6 +76,11 @@ if (ci && fs.existsSync(F + "/ci-" + ci[1] + ".json")) {
   const response = { "check-runs": { total_count: evidence.length, check_runs: evidence }, status: { statuses: [] }, statuses: [] }[ci[2]];
   out(args.includes("--slurp") ? [response] : response);
 }
+const pullReviews = args[0] === "api" && /\\/pulls\\/(\\d+)\\/reviews\\?/.exec(args.find((a) => a.includes("/reviews?")) ?? "");
+if (pullReviews && fs.existsSync(F + "/pull-reviews-" + pullReviews[1] + ".json")) {
+  const reviews = JSON.parse(fs.readFileSync(F + "/pull-reviews-" + pullReviews[1] + ".json", "utf8"));
+  out(args.includes("--slurp") ? [reviews] : reviews);
+}
 // The repository's labels as labels-repo.json lists them: a name alone is a label with no description and the forge's gray.
 const repoLabels = () => (fs.existsSync(F + "/labels-repo.json") ? JSON.parse(fs.readFileSync(F + "/labels-repo.json", "utf8")) : [])
   .map((l) => (typeof l === "string" ? { name: l, description: "", color: "ededed" } : l));
@@ -111,7 +116,20 @@ if (args[0] === "pr" && args[1] === "list") {
   const state = args[args.indexOf("--state") + 1];
   // A listing that fails while prs-<state>-fail exists.
   if (fs.existsSync(F + "/prs-" + state + "-fail")) { process.stderr.write("gh: HTTP 422\\n"); process.exit(1); }
+  if (state === "all") {
+    const search = args.includes("--search") ? args[args.indexOf("--search") + 1] : "";
+    const term = /^"([^"]+)"/.exec(search)?.[1] ?? "";
+    const withState = (s) => JSON.parse(fs.readFileSync(F + "/prs-" + s + ".json", "utf8")).map((p) => ({ ...p, state: s.toUpperCase() }));
+    const all = ["open", "merged", "closed"].flatMap(withState);
+    out(term === "" ? all : all.filter((p) => typeof p.body === "string" && p.body.includes(term)));
+  }
   out(fs.readFileSync(F + "/prs-" + state + ".json", "utf8"));
+}
+if (args[0] === "pr" && args[1] === "view" && args.some((a) => a === "mergedAt,baseRefName" || a === "number,url,state,baseRefName,body")) {
+  const withState = (s) => JSON.parse(fs.readFileSync(F + "/prs-" + s + ".json", "utf8")).map((p) => ({ ...p, state: s.toUpperCase() }));
+  const found = ["open", "merged", "closed"].flatMap(withState).find((p) => p.number === Number(args[2]));
+  if (found === undefined) { process.stderr.write("gh: no pull requests found\\n"); process.exit(1); }
+  out(found);
 }
 if (args[0] === "pr" && args[1] === "view" && args.some((a) => a.includes("headRefOid") || a === "baseRefName,url")) {
   if (args.some((a) => a.includes("labels")) && fs.existsSync(F + "/pr-labels-fail")) { process.stderr.write("gh: labels unavailable\\n"); process.exit(1); }

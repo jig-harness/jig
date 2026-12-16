@@ -98,6 +98,8 @@ import {
   servedFiles,
   servedThreads,
 } from "./hub-forge-facts.ts";
+import { servedParkThreads } from "./hub-park-threads.ts";
+import { servedCheckRuns, servedReviews } from "./hub-pull-reads.ts";
 import {
   HUB_READ_TARGETS,
   type HubHeld,
@@ -811,6 +813,37 @@ export async function hubForgeReads(
   // Counted before the pull requests read on their own join the copy's.
   const threadsHeld = servedThreads(nodes);
   const filesHeld = servedFiles(copy.pulls);
+  const noteMalformed = (pull: number, reason: string) => {
+    log.warn(
+      "a pull request's hub copy facts did not read, so that read falls back to the forge",
+      { repository: slug, pull, reason },
+    );
+    request.report.hubNotServed ??= [];
+    request.report.hubNotServed.push({
+      part: "pull",
+      code: "malformed",
+      reason,
+      pull,
+    });
+  };
+  const lookup = <T>(
+    extract: (
+      pulls: ReadonlyMap<number, HubHeld>,
+      onMalformed: (pull: number, reason: string) => void,
+    ) => Map<number, T>,
+  ) => ({
+    get: (pr: number) => {
+      const held = copy.pulls.get(pr);
+      return held === undefined
+        ? undefined
+        : extract(new Map([[pr, held]]), noteMalformed).get(pr);
+    },
+  });
+  const driveHub = {
+    parkThreads: lookup(servedParkThreads),
+    checkRuns: lookup(servedCheckRuns),
+    reviews: lookup(servedReviews),
+  };
   nodes.push(...single.value.nodes);
   const merges = servedMerges(copies.merges, request, now);
   if (merges !== null && !merges.ok)
@@ -832,6 +865,7 @@ export async function hubForgeReads(
     baseHead: reads.baseHead,
     threadsHeld,
     filesHeld,
+    driveHub,
     ...(reads.bound === undefined ? {} : { bound: reads.bound }),
     ...(merges?.ok === true ? mergeReads(merges.value, slug, reads) : {}),
   });

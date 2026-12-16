@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) with a Cloudflare adapter planned after the claims and owner-leases wave, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; its first wave is built after the week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; optional hub-native human sign-in behind a portable HumanAuthPort (GitHub OAuth first, OIDC second) coexists with private-network fronts and enables IdP-verified host self-enrollment, contributor-only dispatcher mode and host-owner-scoped /feed visibility; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
-version: "1.10"
-last_updated: 2026-12-15
+version: "1.11"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -183,8 +183,10 @@ units off the webhook listener's event loop.
   ([Amendments](#amendments)).
 - While its hub answers, an enrolled dispatcher reads the hub's world view
   and keeps the direct reads named in the amendments of
-  [2026-12-07](#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16) and
-  [2026-12-08](#2026-12-08--routes-of-the-reads-outside-the-world-view-v17).
+  [2026-12-07](#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16),
+  [2026-12-08](#2026-12-08--routes-of-the-reads-outside-the-world-view-v17),
+  and
+  [2026-12-16](#2026-12-16--remaining-app-covered-tick-reads-served-from-the-hub-v111).
 - Only `/webhooks/` is published through the webhook tunnel. On the process
   adapter a [tunnel](../../GLOSSARY.md) the hub's machine opens outward
   (Cloudflare Tunnel or Tailscale Funnel, for two) publishes that path and
@@ -443,6 +445,77 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-16 · Remaining App-covered tick reads served from the hub (v1.11)
+
+Completes the move of tick reads outside the world view settled in
+[v1.7](#2026-12-08--routes-of-the-reads-outside-the-world-view-v17), under
+the hub GitHub App's existing read-only permissions (still no Contents or
+Organization Projects permission):
+
+- **Park threads.** An active or thread-parked open pull request keeps its
+  diff review comments (`reviewComment:<id>`, guarded by `reviewCommentsHeld`
+  under the per-target fact cap) and each `thread:<id>` fact carries its first
+  comment's REST database id (`rootCommentId`), read inside `HubWorldThreads`
+  at 1 GraphQL point per page. `pull_request_review_comment` replies and edits
+  apply directly when `reviewCommentsHeld` is true; new root comments and
+  deletions apply and mark the pull request for reconciliation; and
+  `pull_request_review_thread` deliveries preserve `rootCommentId`. An
+  enrolled tick reads parked review threads from the hub's copy without
+  calling `/pulls/{n}/comments` or `node(id:)`, while still verifying
+  candidate answer authors' repository write permissions under the host's own
+  credential. Any thread holding a non-bot comment whose author association
+  in the hub's copy is not vouched (`OWNER`, `MEMBER`, `COLLABORATOR`) is
+  omitted and read directly on the forge.
+- **Reviewer-failure check runs and reviews.** In `review_object` mode,
+  reviewer-failure recovery reads the head's check runs and submitted reviews
+  from the hub's copy (already kept since
+  [v1.8](#2026-12-09--drive-passes-read-their-pull-request-through-the-hub-v18))
+  before falling back to `/commits/{sha}/check-runs` and `/pulls/{n}/reviews`.
+- **Plan merge proofs.** The hub lists changed files (`files`) for merged
+  pull requests as well as open ones, without re-reading the header after the
+  listing (a merged pull request is immutable) and reusing a previously held
+  complete listing on later reads of the same merge. During observe,
+  execution-plan conflict edges read linked pull-request views and merge
+  proofs (`mergedAt`, `baseRef`, complete `files`) from already-fetched copies
+  or an on-demand `read` before falling back to `gh pr view` and
+  `/pulls/{n}/files`, without persisting hub-served proofs into local
+  `merge_facts`. Launch-time `freshParentHold` reads live on the forge and
+  caches only directly verified proofs.
+- **Pickup-condition liveness.** `pr-merged` pickup holds read pull-request
+  liveness (`open`, `cleared`, `closed-unmerged`) from already-fetched copies
+  or an on-demand `read` before falling back to
+  `GET /repos/{owner}/{repo}/pulls/{n}`. On `--apply`, terminal states
+  (`cleared`, `closed-unmerged`) are confirmed live on the forge at use before
+  a hold is settled or removed.
+
+Every read an enrolled dispatcher still keeps direct while the hub answers:
+
+- **Checks at use and fence read-backs:** launch-time fresh reads (`drive`,
+  `followup`, `pickup`), claim writes and read-backs, label-projection
+  freshness re-reads, the board read (which grants or withdraws the readiness
+  label beside reading `.config/jig.yaml`), release pre-write tag checks
+  (hand-off before opening a tracker item, steward before re-running failed
+  release jobs), and an explicit `jig:rearm` request's fresh thread-resolution
+  check.
+- **Clone Git reads (zero API quota, no App Contents permission):**
+  `.config/jig.yaml`, the change-area catalog, base branch heads, and release
+  tags read through the checkout's clone (`git fetch` and `git ls-remote`).
+- **Host-credential identity and author permission checks:** the host's own
+  forge login ([ADR-0028](ADR-0028-a-person-profile-stays-on-the-host.md))
+  and repository collaborator write-permission verification for candidate
+  coordination or park-answer authors under the host's credential.
+- **Tracker queues outside the hub's scope:** GitHub Issues queues that name
+  a project board (no Organization Projects permission) and Jira queues
+  (until a service account is provisioned).
+- **Historical pull-request body search:** execution-plan conflict edges'
+  `gh pr list --state all --search` across full repository history beyond the
+  hub's 7-day closed-work retention, and tracker issue-comment reads for
+  linked-PR discovery.
+- **Untrusted-association park threads and fallback:** any park thread
+  holding a non-bot comment with an untrusted author association in the hub's
+  copy, and any read the hub does not answer or cannot serve whole and
+  current (within the host's fallback share).
 
 ### 2026-12-15 · Hub-native human sign-in, self-enrollment, contributor mode and host-owner feed scope (v1.10)
 

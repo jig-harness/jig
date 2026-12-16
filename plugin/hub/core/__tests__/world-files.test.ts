@@ -36,6 +36,10 @@ function reader(
   state: "open" | "closed",
   files: unknown[] | FailureClass,
   after: object = {},
+  extra: {
+    merged?: boolean;
+    held?: Parameters<ReturnType<typeof worldReader>["read"]>[1]["held"];
+  } = {},
 ) {
   const calls: OutboundRequest[] = [];
   const pull = {
@@ -43,6 +47,7 @@ function reader(
     updated_at: at,
     title: "Work",
     state,
+    merged: extra.merged ?? false,
     draft: false,
     head: { sha: head },
     base,
@@ -80,6 +85,7 @@ function reader(
         target: "pull:7",
         kind: "pull",
         active: false,
+        ...(extra.held === undefined ? {} : { held: extra.held }),
       }),
   };
 }
@@ -115,6 +121,86 @@ test("a closed pull request's read lists no files", async () => {
     answer.value.writes[0]?.facts.some((fact) => fact.fact === "files"),
   ).toBe(false);
   expect(calls.some((call) => call.path.includes("/files?"))).toBe(false);
+});
+
+test("a merged pull request's read keeps its changed files without re-reading the header, and reuses them once held complete", async () => {
+  const { calls, read } = reader(
+    "closed",
+    [
+      { filename: "src/a.ts" },
+      { filename: "src/b.ts", previous_filename: "src/old-b.ts" },
+    ],
+    {},
+    { merged: true },
+  );
+  const answer = await read();
+  expect(answer.ok).toBe(true);
+  if (!answer.ok) return;
+  expect(answer.value.writes[0]?.facts).toContainEqual({
+    fact: "files",
+    value: {
+      ...comparison,
+      names: ["src/a.ts", "src/b.ts", "src/old-b.ts"],
+      complete: true,
+    },
+    version: now,
+  });
+  expect(
+    calls.filter((call) => call.path.includes("/pulls/7/files?")),
+  ).toHaveLength(1);
+  // A merged PR is immutable: the header is read once, not re-read after files.
+  expect(calls.filter((call) => call.path.endsWith("/pulls/7"))).toHaveLength(
+    1,
+  );
+
+  // Re-reading an already-merged PR whose copy holds complete files skips /files.
+  const held = {
+    target: "pull:7",
+    kind: "pull" as const,
+    open: false,
+    departed: false,
+    copiedAt: now - 10_000,
+    confirmedAt: now - 10_000,
+    facts: {
+      merged: {
+        value: true,
+        version: now - 10_000,
+        copiedAt: now - 10_000,
+        confirmedAt: now - 10_000,
+      },
+      files: {
+        value: {
+          ...comparison,
+          names: ["src/a.ts", "src/b.ts", "src/old-b.ts"],
+          complete: true,
+        },
+        version: now - 10_000,
+        copiedAt: now - 10_000,
+        confirmedAt: now - 10_000,
+      },
+    },
+  };
+  const again = reader(
+    "closed",
+    [{ filename: "ignored.ts" }],
+    {},
+    { merged: true, held },
+  );
+  const reread = await again.read();
+  expect(reread.ok).toBe(true);
+  if (!reread.ok) return;
+  expect(
+    again.calls.some((call) => call.path.includes("/pulls/7/files?")),
+  ).toBe(false);
+  expect(reread.value.writes[0]?.facts).toContainEqual({
+    fact: "files",
+    value: {
+      ...comparison,
+      names: ["src/a.ts", "src/b.ts", "src/old-b.ts"],
+      complete: true,
+    },
+    version: now,
+  });
 });
 
 test("a failed or unreadable listing is kept as not complete, the rest of the read standing", async () => {

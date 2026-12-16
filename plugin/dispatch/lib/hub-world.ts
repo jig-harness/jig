@@ -53,6 +53,10 @@
  * read leaves the other repositories' reads in flight and the receipt notes
  * the failure.
  */
+import {
+  READ_DEFERRED,
+  READ_OVERSIZED,
+} from "../../hub/core/host-read-size.ts";
 import type { Held } from "./hub-forge-facts.ts";
 import { forgeBranchFile } from "../../shared/clone-file.ts";
 import { cloneReadSeconds } from "./clone-reads.ts";
@@ -74,6 +78,7 @@ import {
   readHubPulls,
 } from "./hub-forge.ts";
 import { wrapGitHubTracker } from "./hub-github-tracker.ts";
+import type { HubPullLookup } from "./hub-pull-reads.ts";
 import { serveLinearQueues } from "./hub-tracker.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { pool } from "./pool.ts";
@@ -264,6 +269,59 @@ export interface HubViewReads {
   bound?: TickBound | undefined;
 }
 
+function takePullSlot(
+  slug: string,
+  pr: number,
+  part: "plan-merge" | "pickup-condition",
+  slot:
+    | HubHeld
+    | typeof READ_DEFERRED
+    | typeof READ_OVERSIZED
+    | null
+    | undefined,
+  unheld: string | undefined,
+  onNotServed: (entry: HubNotServed) => void,
+): HubHeld | null {
+  const expected = `pull:${pr}`;
+  if (slot === READ_DEFERRED) {
+    const reason = "single-target pull read was unexpectedly deferred";
+    log.warn(
+      "the hub deferred a single-target pull read, so it is read on the forge",
+      { repository: slug, pr, part },
+    );
+    onNotServed({ part: "pull", code: "malformed", reason, pull: pr });
+    return null;
+  }
+  if (slot === READ_OVERSIZED) {
+    const reason = "pull request copy exceeds the hub's size bound";
+    log.info(
+      "the hub copy of a pull request is oversized, so it is read on the forge",
+      { repository: slug, pr, part },
+    );
+    onNotServed({ part: "pull", code: "not-held", reason, pull: pr });
+    return null;
+  }
+  if (slot === null || slot === undefined) {
+    const reason = unheld ?? "the hub did not hold the pull request";
+    log.info(
+      "the hub did not serve a pull request, so it is read on the forge",
+      { repository: slug, pr, part, reason },
+    );
+    onNotServed({ part: "pull", code: "not-held", reason, pull: pr });
+    return null;
+  }
+  if (slot.target !== expected) {
+    const reason = `hub returned ${slot.target} for ${expected}`;
+    log.warn(
+      "the hub answered a pull read with another target, so it is read on the forge",
+      { repository: slug, pr, part, target: slot.target },
+    );
+    onNotServed({ part: "pull", code: "malformed", reason, pull: pr });
+    return null;
+  }
+  return slot;
+}
+
 /**
  * The hub's world view over `hub`, the direct view `direct` making every
  * read the hub does not answer; `slugOf` names the repository a checkout
@@ -289,6 +347,7 @@ export function hubWorldView(
     string,
     Promise<Held<Map<number, HubHeld>> | null>
   >();
+  const singlePulls = new Map<string, Promise<HubHeld | null>>();
   const mergePages = pool(MERGE_READ_CONCURRENCY);
   const trackerSessions = new Map<string, () => HubNotServed[]>();
   const lookup = (name: string) => {
@@ -363,6 +422,59 @@ export function hubWorldView(
       since === null ? null : windowMerges(name, since, tickMs),
     ]);
     return open === null ? null : { pulls: open, merges };
+  }
+  async function prefetchedPull(
+    name: string,
+    pr: number,
+    boundMs: number,
+  ): Promise<HubHeld | null> {
+    const fresh = (held: HubHeld | undefined) =>
+      held !== undefined && (held.confirmedAt ?? 0) >= boundMs ? held : null;
+    const open = await pulls.get(name);
+    const fromOpen = fresh(
+      open?.ok === true ? open.value.held.get(pr) : undefined,
+    );
+    if (fromOpen !== null) return fromOpen;
+    for (const [key, pending] of mergeCopies) {
+      if (!key.startsWith(`${name} `)) continue;
+      const merges = await pending;
+      const fromMerge = fresh(
+        merges?.ok === true ? merges.value.get(pr) : undefined,
+      );
+      if (fromMerge !== null) return fromMerge;
+    }
+    return null;
+  }
+  // Reuse already-fetched open or merged copies before asking the hub for one
+  // pull request (`plan-merge`, `pickup-condition`), memoized per PR per tick.
+  function hubPullFor(
+    slug: string,
+    onNotServed: (entry: HubNotServed) => void,
+  ): HubPullLookup {
+    const name = slug.toLowerCase();
+    return (pr, part) =>
+      once(singlePulls, `${name}#${pr}`, async () => {
+        const boundMs = currentMs() - FRESHNESS_BOUND_MS.background;
+        const cached = await prefetchedPull(name, pr, boundMs);
+        if (cached !== null) return cached;
+        if ((await repository(name)) === null) return null;
+        const answer = await hub.read(
+          [{ kind: "pull", repository: name, pull: pr }],
+          boundMs,
+          undefined,
+          part,
+          own?.bound,
+        );
+        if (answer === null) return null;
+        return takePullSlot(
+          slug,
+          pr,
+          part,
+          answer[0],
+          hub.unheld?.(name, `pull:${pr}`, part),
+          onNotServed,
+        );
+      });
   }
   return {
     async target(path) {
@@ -447,10 +559,19 @@ export function hubWorldView(
       ]);
     },
     async tracker(request) {
+      const pullNotes: HubNotServed[] = [];
       try {
-        return await direct.tracker(request);
+        return await direct.tracker({
+          ...request,
+          hubPull: hubPullFor(request.repo.slug, (entry) => {
+            pullNotes.push(entry);
+          }),
+        });
       } finally {
-        const notes = trackerSessions.get(request.repo.path)?.() ?? [];
+        const notes = [
+          ...(trackerSessions.get(request.repo.path)?.() ?? []),
+          ...pullNotes,
+        ];
         if (notes.length > 0) {
           request.report.hubNotServed ??= [];
           request.report.hubNotServed.push(...notes);

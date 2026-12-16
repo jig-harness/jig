@@ -42,6 +42,15 @@ export interface ReviewObject {
   body: string;
 }
 
+/** The newest review `login` submitted among `items`; `null` when one of that login's is malformed. */
+export function latestReviewIn(
+  items: readonly unknown[],
+  login: string,
+): { review: ReviewObject | null } | null {
+  const reviews = reviewsIn(items, login);
+  return reviews === null ? null : { review: reviews.at(-1) ?? null };
+}
+
 /**
  * The newest review `login` submitted on PR `pr`: `{ review: null }` when it
  * submitted none, `null` when the reviews cannot be read or one of that
@@ -55,6 +64,19 @@ export async function latestReviewBy(
 ): Promise<{ review: ReviewObject | null } | null> {
   const reviews = await reviewsBy(owner, repo, pr, login);
   return reviews === null ? null : { review: reviews.at(-1) ?? null };
+}
+
+function reviewsIn(
+  items: readonly unknown[],
+  login: string,
+): ReviewObject[] | null {
+  const reviews: ReviewObject[] = [];
+  for (const raw of items) {
+    const review = reviewOf(raw, login);
+    if (review === "malformed") return null;
+    if (review !== null) reviews.push(review);
+  }
+  return reviews.sort((a, b) => a.id - b.id);
 }
 
 /**
@@ -78,13 +100,7 @@ export async function reviewsBy(
       "observed",
     ));
   if (items === null) return null;
-  const reviews: ReviewObject[] = [];
-  for (const raw of items) {
-    const review = reviewOf(raw, login);
-    if (review === "malformed") return null;
-    if (review !== null) reviews.push(review);
-  }
-  return reviews.sort((a, b) => a.id - b.id);
+  return reviewsIn(items, login);
 }
 
 /**

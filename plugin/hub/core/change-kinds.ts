@@ -54,7 +54,9 @@ function factKind(fact: string): ChangeKind {
   if (
     fact.startsWith("review:") ||
     fact.startsWith("thread:") ||
+    fact.startsWith("reviewComment:") ||
     fact === "reviewComments" ||
+    fact === "reviewCommentsHeld" ||
     fact === INVENTORY
   )
     return "reviews";
