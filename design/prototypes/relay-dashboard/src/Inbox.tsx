@@ -106,6 +106,7 @@ const questions: Question[] = [
       "The earlier request expired. Review the latest evidence before acting.",
   },
 ];
+export const questionIssues = questions.map((q) => q.issue);
 type Answers = Record<number, { choice: number; status: "Answered" | "Acted" }>;
 let answers: Answers = {};
 const listeners = new Set<() => void>();
