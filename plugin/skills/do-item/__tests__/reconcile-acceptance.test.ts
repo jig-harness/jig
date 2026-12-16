@@ -512,7 +512,7 @@ describe("withEpicFact", () => {
   });
 
   it("stays unknown where epics are told by type and no type was read", () => {
-    for (const parentNativeType of [null, undefined])
+    for (const parentNativeType of [null, undefined, "", " "])
       expect(
         listing({
           parentLabels: ["feature"],
@@ -775,9 +775,13 @@ describe("reconcile_parent_status.ts end to end", () => {
     const dir = mkdtempSync(join(tmpdir(), "jig-reconcile-epic-type-"));
     try {
       const overlay = join(dir, "jig.yaml");
-      writeFileSync(
-        overlay,
-        "issue_tracker:\n  adapter: linear\n  team: ENG\n  labels:\n    epic_types: [Epic]\n",
+      const tracker = (lines: string) =>
+        writeFileSync(
+          overlay,
+          `issue_tracker:\n${lines}  team: ENG\n  labels:\n    epic_types: [Epic]\n`,
+        );
+      tracker(
+        "  adapter: jira\n  jira:\n    site: https://example.atlassian.net\n",
       );
       const input = answers();
       const verdictFor = (nativeType: unknown) =>
@@ -789,6 +793,9 @@ describe("reconcile_parent_status.ts end to end", () => {
       expect(verdictFor(null)).toBe("acceptance_required");
       expect(verdictFor({ name: "Epic" })).toBe("acceptance_required");
       expect(verdictFor("Story")).toBe("set_status");
+      // Linear has no issue types, so the label alone tells.
+      tracker("  adapter: linear\n");
+      expect(verdictFor(null)).toBe("set_status");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -764,8 +764,11 @@ async function main(): Promise<number> {
   // wrong directory, defaults would silently miss the consumer's own
   // manual-operations label and could set a parent to done.
   let vocabulary: ReconcileVocabulary;
+  let typed: boolean;
   try {
     const config = ownTrackerConfig();
+    // Linear has no issue types: there `epic_types` marks nothing.
+    typed = config.adapter !== "linear";
     vocabulary = {
       labels: config.labels,
       states: config.states,
@@ -777,7 +780,7 @@ async function main(): Promise<number> {
     return 1;
   }
   const listing = isAnswersInput(raw)
-    ? withEpicFact(input, vocabulary.labels)
+    ? withEpicFact(input, vocabulary.labels, typed)
     : input;
   console.log(JSON.stringify(reconcileParentStatus(listing, vocabulary)));
   return 0;

@@ -259,19 +259,22 @@ export function listingFromAnswers(input: AnswersInput): ReconcileInput {
  * (a harness's own integration): read from the parent's labels and native type
  * by the one epic test. Where the repository recognizes epics by type and the
  * answer carries none, the type may not have been read, so the fact stays
- * unknown and the parent is held to an epic's acceptance.
+ * unknown and the parent is held to an epic's acceptance. A tracker without
+ * issue types (`typed` false) tells epics by label alone.
  */
 export function withEpicFact(
   listing: ReconcileInput,
   labels: TrackerLabels,
+  typed = true,
 ): ReconcileInput {
   if (listing.parentIsEpic !== undefined) return listing;
-  const nativeType = listing.parentNativeType ?? null;
+  const nativeType = listing.parentNativeType?.trim() || null;
   const names = listing.parentLabels.map((l) =>
     typeof l === "string" ? l : (l.name ?? ""),
   );
   const parentIsEpic = isEpic({ labels: names, nativeType }, labels);
-  if (!parentIsEpic && nativeType === null && labels.epicTypes.length > 0)
-    return listing;
+  const typeUnread =
+    typed && nativeType === null && labels.epicTypes.length > 0;
+  if (!parentIsEpic && typeUnread) return listing;
   return { ...listing, parentIsEpic };
 }

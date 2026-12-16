@@ -268,8 +268,8 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
        answers = {
          issue: issue.identifier,
          // No `isEpic`: the reconciler reads it from the labels and native
-         // type. Where `epic_types` is set and no type was read, it cannot
-         // tell, so it holds the parent open as an epic.
+         // type. On a tracker with issue types, where `epic_types` is set
+         // and no type was read, it holds the parent open as an epic.
          parent: asAnswer(parent),
          children: Object.fromEntries(children.map((c) => [c.identifier, asAnswer(c)])),
          // Complete only on an explicit final `hasNextPage === false` and no stuck cursor.
