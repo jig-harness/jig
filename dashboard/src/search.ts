@@ -72,7 +72,6 @@ export function relayTabOf(view: ViewId): RelayTabId | null {
 
 /** The views whose cards the view's own filter narrows; History's log has its own filters. */
 export const FILTERED_VIEWS: ReadonlySet<ViewId> = new Set([
-  "work",
   "merge",
   "needs",
   "running",
@@ -240,13 +239,35 @@ function resolveViewName(name: string | null): ViewId | null {
 export function hashRouteOf(hash: string): {
   view: ViewId | null;
   selected: string | null;
+  invalidDetail?: true;
 } {
   const cleaned = hash.replace(/^#/, "").trim();
   if (cleaned === "") return { view: null, selected: null };
-  const [segment = "", selected] = cleaned.split("/");
+  const slash = cleaned.indexOf("/");
+  const segment = slash < 0 ? cleaned : cleaned.slice(0, slash);
+  const selected = slash < 0 ? "" : cleaned.slice(slash + 1);
   const view = resolveViewName(segment);
   if (view === null) return { view: null, selected: null };
-  return { view, selected: selected && selected !== "" ? selected : null };
+  if (!selected) return { view, selected: null };
+  try {
+    return { view, selected: decodeURIComponent(selected) };
+  } catch (cause) {
+    if (!(cause instanceof URIError)) throw cause;
+    return { view, selected: null, invalidDetail: true };
+  }
+}
+
+/** An explicit detail address stays on its own record as filters and evidence change. */
+export function relaySelection<T>(
+  rows: readonly T[],
+  selected: string | null,
+  keyOf: (row: T) => string,
+  invalid: boolean,
+) {
+  if (invalid) return { item: undefined, opened: false };
+  if (selected === null) return { item: rows[0], opened: false };
+  const item = rows.find((row) => keyOf(row) === selected);
+  return { item, opened: item !== undefined };
 }
 
 /** The view the address names (`?view=` first, then `#hash`); `null` when it names none, and the page picks one from the line. */
@@ -295,19 +316,25 @@ export function replaceParam(name: string, value: string | null): void {
  */
 export function useView(
   opening: ViewId | null,
-): [ViewId, (view: ViewId) => void] {
-  const [named, setNamed] = useState(() =>
-    viewOf(location.search, location.hash),
-  );
+): [ViewId, (view: ViewId) => void, string | null, boolean] {
+  const [route, setRoute] = useState(() => {
+    const view = viewOf(location.search, location.hash);
+    const hash = hashRouteOf(location.hash);
+    return view === hash.view ? hash : { view, selected: null };
+  });
   const [settled, setSettled] = useState<ViewId | null>(null);
-  if (named === null && settled === null && opening !== null)
+  if (route.view === null && settled === null && opening !== null)
     setSettled(opening);
 
   useEffect(() => {
     const onHash = () => {
-      const fromHash = hashRouteOf(location.hash).view;
-      if (fromHash === null) return;
-      setNamed(fromHash);
+      const current = hashRouteOf(location.hash);
+      const fromHash = current.view;
+      if (fromHash === null) {
+        setRoute({ view: viewOf(location.search), selected: null });
+        return;
+      }
+      setRoute(current);
       try {
         history.replaceState(
           null,
@@ -325,7 +352,7 @@ export function useView(
   }, []);
 
   const change = useCallback((next: ViewId) => {
-    setNamed(next);
+    setRoute({ view: next, selected: null });
     const nextHash =
       hashRouteOf(location.hash).view !== null ? "" : location.hash;
     try {
@@ -340,7 +367,12 @@ export function useView(
     }
     window.scrollTo({ top: 0 });
   }, []);
-  return [named ?? settled ?? "needs", change];
+  return [
+    route.view ?? settled ?? "needs",
+    change,
+    route.selected,
+    route.invalidDetail === true,
+  ];
 }
 
 /** The filter in the address, and how to change it. */
