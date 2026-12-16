@@ -249,7 +249,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     typeof input.maxTurns === "number" &&
     Number.isSafeInteger(input.maxTurns) &&
     input.maxTurns > 0
-      ? `This worker runs under a soft turn budget of ${input.maxTurns} agentic turn${input.maxTurns === 1 ? "" : "s"}: wrap up as turns run low and send your structured findings with file:line citations before the turn cap cuts the session off.`
+      ? `This worker runs under a soft turn budget of ${input.maxTurns} agentic turn${input.maxTurns === 1 ? "" : "s"}: wrap up as turns run low and send your structured findings with file:line citations before the turn cap or deadline cuts the session off.`
       : null;
   return [
     "This is a one-shot run: nobody will answer a follow-up.",
@@ -361,6 +361,7 @@ export interface ClaudeJsonParsed {
   subtype: string | null;
   numTurns: number | null;
   usage: PassUsage | null;
+  errors: string[];
 }
 
 function nonNegNumber(value: unknown): number | null {
@@ -392,24 +393,106 @@ function parseClaudeUsage(
   };
 }
 
-/** Parse Claude Code `--output-format json` stdout into text, error flag, turns, and usage. */
+/** The text blocks of one Claude Code stream-json `assistant` event, or `""`. */
+function claudeAssistantText(raw: Record<string, unknown>): string {
+  const message = isMapping(raw.message) ? raw.message : null;
+  if (message === null || !Array.isArray(message.content)) return "";
+  const parts: string[] = [];
+  for (const block of message.content) {
+    if (!isMapping(block) || block.type !== "text") continue;
+    if (typeof block.text === "string" && block.text.trim() !== "")
+      parts.push(block.text);
+  }
+  return parts.join("");
+}
+
+function claudeErrorList(raw: Record<string, unknown>): string[] {
+  if (!Array.isArray(raw.errors)) return [];
+  return raw.errors.filter(
+    (error): error is string => typeof error === "string" && error !== "",
+  );
+}
+
+function claudeResultParsed(
+  event: Record<string, unknown>,
+  lastAssistant: string | null,
+): ClaudeJsonParsed {
+  const result =
+    typeof event.result === "string" && event.result !== ""
+      ? event.result
+      : (lastAssistant ?? "");
+  return {
+    result,
+    isError: event.is_error === true,
+    subtype: typeof event.subtype === "string" ? event.subtype : null,
+    numTurns: nonNegNumber(event.num_turns),
+    usage: parseClaudeUsage(event, nonNegNumber(event.total_cost_usd)),
+    errors: claudeErrorList(event),
+  };
+}
+
+function parseClaudeEvents(
+  events: readonly Record<string, unknown>[],
+): ClaudeJsonParsed | null {
+  let lastResult: Record<string, unknown> | null = null;
+  let lastAssistant: string | null = null;
+  for (const event of events) {
+    if (event.type === "assistant") {
+      const text = claudeAssistantText(event);
+      if (text !== "") lastAssistant = text;
+    } else if (event.type === "result" || event.type === undefined) {
+      lastResult = event;
+    }
+  }
+  if (lastResult !== null) return claudeResultParsed(lastResult, lastAssistant);
+  if (lastAssistant === null) return null;
+  return {
+    result: lastAssistant,
+    isError: false,
+    subtype: null,
+    numTurns: null,
+    usage: null,
+    errors: [],
+  };
+}
+
+function parseJsonLine(line: string): Record<string, unknown> | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return isMapping(parsed) ? parsed : null;
+  } catch (error) {
+    swallow(error, "stdout line did not parse as Claude JSON");
+    return null;
+  }
+}
+
+/** The failure detail a Claude result reports, preferring its `errors` list. */
+export function claudeFailureDetail(
+  parsed: ClaudeJsonParsed | null,
+): string | null {
+  if (parsed?.isError !== true) return null;
+  const errors = parsed.errors.join("; ");
+  return errors !== "" ? errors : parsed.result || parsed.subtype || "error";
+}
+
+/** Parse Claude Code `--output-format json` or `stream-json` NDJSON into text, error flag, turns, usage and errors. */
 export function parseClaudeJsonOutput(stdout: string): ClaudeJsonParsed | null {
   const trimmed = stdout.trim();
   if (!trimmed.startsWith("{")) return null;
-  let raw: unknown;
   try {
-    raw = JSON.parse(trimmed);
+    const whole: unknown = JSON.parse(trimmed);
+    if (isMapping(whole)) return parseClaudeEvents([whole]);
   } catch (error) {
-    swallow(error, "stdout did not parse as Claude JSON");
-    return null;
+    swallow(error, "stdout is not one Claude JSON object; reading events");
   }
-  if (!isMapping(raw)) return null;
-  const result = typeof raw.result === "string" ? raw.result : "";
-  const isError = raw.is_error === true;
-  const subtype = typeof raw.subtype === "string" ? raw.subtype : null;
-  const numTurns = nonNegNumber(raw.num_turns);
-  const usage = parseClaudeUsage(raw, nonNegNumber(raw.total_cost_usd));
-  return { result, isError, subtype, numTurns, usage };
+  const events: Record<string, unknown>[] = [];
+  for (const line of trimmed.split("\n")) {
+    const event = parseJsonLine(line);
+    if (event !== null) events.push(event);
+  }
+  return parseClaudeEvents(events);
 }
 
 type OpenCodeEvent =
@@ -575,12 +658,18 @@ function buildClaudeCommand(input: HarnessCommandInput): HarnessCommandSpec {
   const argv = [claudeCode.program, "-p"];
   if (input.model !== null) argv.push("--model", input.model);
   if (input.effort !== null) argv.push("--effort", input.effort);
-  if (claudeCode.capabilities.turnCap && input.maxTurns != null)
+  if (
+    claudeCode.capabilities.turnCap &&
+    typeof input.maxTurns === "number" &&
+    Number.isSafeInteger(input.maxTurns) &&
+    input.maxTurns > 0
+  )
     argv.push("--max-turns", String(input.maxTurns));
   argv.push(
     ...buildClaudeToolFlags(input.mode, input.tools),
     "--output-format",
-    "json",
+    "stream-json",
+    "--verbose",
     "--no-session-persistence",
     "--strict-mcp-config",
     "--setting-sources",

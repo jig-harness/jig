@@ -29,6 +29,7 @@ import {
 import {
   buildHarnessCommand,
   buildWorkerPrompt,
+  parseClaudeJsonOutput,
   WORKER_BRIEF_END,
 } from "../tools.ts";
 import {
@@ -264,7 +265,7 @@ describe("prompt turn budget and harness argv", () => {
     expect(turnLine).toContain("soft turn budget of 3 agentic turns");
     expect(turnLine).toContain("wrap up as turns run low");
     expect(turnLine).toContain("file:line citations");
-    expect(turnLine).toContain("turn cap cuts the session off");
+    expect(turnLine).toContain("turn cap or deadline cuts the session off");
     expect(prompt.indexOf("soft turn budget")).toBeGreaterThan(
       prompt.indexOf(WORKER_BRIEF_END),
     );
@@ -311,6 +312,108 @@ describe("prompt turn budget and harness argv", () => {
     expect(codex.argv).not.toContain("--max-turns");
     const opencode = buildHarnessCommand({ ...input, vendor: "opencode" });
     expect(opencode.argv).not.toContain("--max-turns");
+  });
+});
+
+describe("Claude stream-json parsing", () => {
+  const line = (value: unknown): string => JSON.stringify(value);
+
+  test("parses a success result event", () => {
+    const parsed = parseClaudeJsonOutput(
+      line({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        num_turns: 2,
+        result: "Found a.ts:1",
+        total_cost_usd: 0.02,
+        usage: {
+          input_tokens: 100,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+          output_tokens: 40,
+        },
+      }),
+    );
+    expect(parsed?.result).toBe("Found a.ts:1");
+    expect(parsed?.isError).toBe(false);
+    expect(parsed?.subtype).toBe("success");
+    expect(parsed?.numTurns).toBe(2);
+    expect(parsed?.usage?.costUsd).toBe(0.02);
+    expect(parsed?.errors).toEqual([]);
+  });
+
+  test("keeps the last assistant text when the result event has no result", () => {
+    const parsed = parseClaudeJsonOutput(
+      [
+        line({ type: "system", subtype: "init" }),
+        line({
+          type: "assistant",
+          message: {
+            content: [{ type: "text", text: "early narration" }],
+          },
+        }),
+        line({
+          type: "assistant",
+          message: {
+            content: [{ type: "tool_use", name: "Read", input: {} }],
+          },
+        }),
+        line({
+          type: "assistant",
+          message: {
+            content: [{ type: "text", text: "wrap-up answer a.ts:1" }],
+          },
+        }),
+        line({
+          type: "result",
+          subtype: "error_max_turns",
+          is_error: true,
+          num_turns: 4,
+          errors: ["Reached maximum number of turns (3)"],
+          terminal_reason: "max_turns",
+        }),
+      ].join("\n"),
+    );
+    expect(parsed?.result).toBe("wrap-up answer a.ts:1");
+    expect(parsed?.isError).toBe(true);
+    expect(parsed?.subtype).toBe("error_max_turns");
+    expect(parsed?.numTurns).toBe(4);
+    expect(parsed?.errors).toEqual(["Reached maximum number of turns (3)"]);
+  });
+
+  test("returns assistant text when no result event arrived", () => {
+    const parsed = parseClaudeJsonOutput(
+      line({
+        type: "assistant",
+        message: { content: [{ type: "text", text: "partial a.ts:1" }] },
+      }),
+    );
+    expect(parsed).toEqual({
+      result: "partial a.ts:1",
+      isError: false,
+      subtype: null,
+      numTurns: null,
+      usage: null,
+      errors: [],
+    });
+    expect(parseClaudeJsonOutput("")).toBeNull();
+    expect(parseClaudeJsonOutput(line({ type: "system" }))).toBeNull();
+  });
+
+  test("reads a failure event's errors array", () => {
+    const parsed = parseClaudeJsonOutput(
+      line({
+        type: "result",
+        subtype: "error_during_execution",
+        is_error: true,
+        num_turns: 1,
+        errors: ["quota exceeded", "tool failed"],
+      }),
+    );
+    expect(parsed?.errors).toEqual(["quota exceeded", "tool failed"]);
+    expect(parsed?.result).toBe("");
+    expect(parsed?.isError).toBe(true);
   });
 });
 
@@ -516,7 +619,7 @@ describe("max-turns CLI and integration", () => {
     expect(result.status).toBe("timeout");
     expect(result.hit_turn_cap).toBe(true);
     expect(result.max_turns).toBe(3);
-    expect(result.num_turns).toBe(3);
+    expect(result.num_turns).toBe(4);
     expect(result.error).toBe(
       "worker hit its turn cap (3 turns); the harness stopped the session",
     );
@@ -526,6 +629,7 @@ describe("max-turns CLI and integration", () => {
       "Worker timed out: worker hit its turn cap (3 turns); the harness stopped the session",
     );
     expect(outbox).toContain("wrap-up answer in a.ts:1 (token <redacted>)");
+    expect(outbox).not.toContain('{"type":');
     expect(outbox).not.toContain(SECRET_KEY);
 
     const { prompt, argv } = promptAndArgv(fx);
@@ -591,6 +695,35 @@ describe("max-turns CLI and integration", () => {
     expect(failed.status).toBe("failed");
     expect(failed.hit_turn_cap).toBe(false);
     expect(failed.max_turns).toBe(3);
+  });
+
+  test("a hard timeout after an assistant event preserves streamed text", () => {
+    const fx = createFixture();
+    const brief = writeBrief(fx.dir, "stream.md", "Inspect a.ts");
+    const res = runJig(
+      fx,
+      [
+        "worker",
+        "run",
+        "--role",
+        "scout",
+        "--timeout",
+        "400ms",
+        "--brief",
+        brief,
+      ],
+      { FAKE_MODE: "assistant-hang" },
+    );
+    expectSpawnExit(res, 1, "streamed assistant timeout");
+    const result = must(
+      (JSON.parse(res.stdout.toString()) as WorkerManifest).briefs[0],
+      "streamed brief",
+    );
+    expect(result.status).toBe("timeout");
+    const outbox = readFileSync(result.outbox_md, "utf8");
+    expect(outbox).toContain("streamed partial answer a.ts:1");
+    expect(outbox).not.toContain('{"type":');
+    expect(result.cited_paths).toEqual(["a.ts"]);
   });
 
   test("a long failure result lands whole in the outbox", () => {

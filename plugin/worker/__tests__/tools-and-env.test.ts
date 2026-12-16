@@ -152,7 +152,10 @@ describe("per-harness command and policy builders", () => {
     expect(spec.argv).toContain("--strict-mcp-config");
     expect(spec.argv[spec.argv.indexOf("--setting-sources") + 1]).toBe("");
     expect(spec.argv).toContain("--output-format");
-    expect(spec.argv[spec.argv.indexOf("--output-format") + 1]).toBe("json");
+    expect(spec.argv[spec.argv.indexOf("--output-format") + 1]).toBe(
+      "stream-json",
+    );
+    expect(spec.argv).toContain("--verbose");
     expect(spec.argv).not.toContain("--dangerously-skip-permissions");
   });
 

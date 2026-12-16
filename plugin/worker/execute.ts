@@ -43,6 +43,7 @@ import {
 import {
   buildHarnessCommand,
   buildWorkerPrompt,
+  claudeFailureDetail,
   deadlinePrefix,
   extractCitedPaths,
   hasReadOnlyShell,
@@ -291,11 +292,8 @@ function extractReadableOutput(
   claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
   openCodeParsed: OpenCodeParsed | null,
 ): string {
-  if (vendor === claudeCode.name) {
-    return claudeParsed !== null && claudeParsed.result !== ""
-      ? claudeParsed.result
-      : stdout.trim();
-  }
+  if (vendor === claudeCode.name)
+    return claudeParsed !== null ? claudeParsed.result : stdout.trim();
   if (vendor === opencode.name) return openCodeParsed?.text ?? stdout;
   return stdout;
 }
@@ -343,8 +341,8 @@ function failureDetailSource(
   claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
   openCodeParsed: OpenCodeParsed | null,
 ): string {
-  if (claudeParsed?.isError === true)
-    return claudeParsed.result || claudeParsed.subtype || "error";
+  const claude = claudeFailureDetail(claudeParsed);
+  if (claude !== null) return claude;
   if (openCodeParsed?.isError === true)
     return openCodeParsed.errors.join("; ") || ran.stderrTail;
   return ran.stderrTail || ran.stderr.trim().split("\n").slice(-3).join(" ");

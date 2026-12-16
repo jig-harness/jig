@@ -10,6 +10,9 @@ import { load } from "../../../shared/yaml.ts";
 import { checkConfig, loadSchema } from "../scripts/lib/schema.ts";
 
 const schema = loadSchema();
+const defaultMaxTurns = schema.machineFields?.find(
+  ({ path }) => path === "workers.default_max_turns",
+);
 const families = schema.machineFields?.find(
   ({ path }) => path === "workers.model_families",
 );
@@ -20,6 +23,7 @@ const roles = schema.machineFields?.find(
 type NestedField = {
   type?: string;
   pattern?: string;
+  min?: number;
   nullable?: boolean;
   nonempty?: boolean;
   distinct?: boolean;
@@ -53,14 +57,18 @@ accounts:
 
 /** What the audit reports and what the worker parser reads of the same `workers` text. */
 function both(workers: string): { audited: boolean; parsed: boolean } {
-  if (families === undefined || roles === undefined)
+  if (
+    defaultMaxTurns === undefined ||
+    families === undefined ||
+    roles === undefined
+  )
     throw new Error("the audit schema does not declare the workers fields");
   const document = load(`workers:\n${workers}`) as { workers: unknown };
   return {
     audited:
       checkConfig(
         { workers: document.workers },
-        { ...schema, fields: [families, roles] },
+        { ...schema, fields: [defaultMaxTurns, families, roles] },
       ).length === 0,
     parsed: parseMachineConfigText(
       `${ACCOUNTS}\nworkers:\n${workers}`,
@@ -96,8 +104,24 @@ test("declares the brief profile fields the worker parser reads", () => {
   expect(roles?.read_by).toEqual(["dispatch"]);
 });
 
+test("declares the workers max_turns fields the parser reads", () => {
+  expect(defaultMaxTurns?.type).toBe("integer");
+  expect(defaultMaxTurns?.min).toBe(1);
+  expect(defaultMaxTurns?.nullable).toBe(true);
+  expect(defaultMaxTurns?.read_by).toEqual(["dispatch"]);
+  expect(defaultMaxTurns?.since).toMatch(/^(next|\d+\.\d+\.\d+)$/);
+  const maxTurns = nestedFields(roles).max_turns;
+  expect(maxTurns?.type).toBe("integer");
+  expect(maxTurns?.min).toBe(1);
+  expect(maxTurns?.nullable).toBe(true);
+});
+
 test("the schema and the worker parser agree on invalid and valid values", () => {
   for (const workers of [
+    "  default_max_turns: 12\n",
+    "  default_max_turns: null\n",
+    "  roles:\n    scout: { account: router, max_turns: 4 }\n",
+    "  roles:\n    scout: { account: router, max_turns: null }\n",
     "  model_families:\n    small: { models: [small-a], profile: /opt/jig/small.md }\n",
     "  model_families:\n    small: { models: [small-a], profile: ~/.jig/small.md }\n",
     "  roles:\n    scout: { account: router, model: small-a, profile: /opt/jig/scout.md }\n",
@@ -110,6 +134,12 @@ test("the schema and the worker parser agree on invalid and valid values", () =>
     });
 
   for (const workers of [
+    "  default_max_turns: 0\n",
+    "  default_max_turns: -1\n",
+    "  default_max_turns: 1.5\n",
+    "  roles:\n    scout: { account: router, max_turns: 0 }\n",
+    "  roles:\n    scout: { account: router, max_turns: -2 }\n",
+    "  roles:\n    scout: { account: router, max_turns: 1.5 }\n",
     "  model_families:\n    small: { models: [small-a], profile: relative.md }\n",
     "  model_families:\n    small: { models: [small-a, small-a], profile: /opt/jig/small.md }\n",
     "  model_families:\n    small: { models: [], profile: /opt/jig/small.md }\n",
