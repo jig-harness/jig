@@ -4,26 +4,33 @@
  *
  * Three input forms: repeated `--path`, newline-delimited paths on stdin
  * (`--stdin`), or one JSON object on stdin (`--stdin-json`:
- * `{"paths": [...], "severe"?: bool, "blobs"?: {path: id}, "round"?: n}`,
- * `churn-facts.ts`). A `round` binds the write to that round: when a later
- * round was counted, the entry is kept and the judged round's facts are
- * stripped (exit 3) so evidence the recheck rejected cannot be judged later.
+ * `{"paths": [...], "severe"?: bool, "blobs"?: {path: id}, "round"?: n,
+ * "evidence"?: {…}}`, `churn-facts.ts`). `evidence` is what the gate observed
+ * of the round, kept beside the paths for the dashboard (`round-records.ts`).
+ * A `round` binds the write to that round: when a later round was counted, the
+ * entry is kept and the judged round's facts are stripped (exit 3) so evidence
+ * the recheck rejected cannot be judged later.
  * The first two record paths alone, as they always have; only the JSON form
  * records the facts.
  */
+import { currentIso } from "../../../../../shared/time.ts";
 import { fail, printCliErr, readStdinAll, writeCliStdout } from "../cli.ts";
 import {
   parseRoundInput,
   type RecordedRoundEvidence,
   type RoundFacts,
 } from "./churn-facts.ts";
-import { ROUND_EVIDENCE_WINDOW } from "./ledger-round-evidence.ts";
+import {
+  ROUND_EVIDENCE_WINDOW,
+  type LedgerRoundObservation,
+} from "./ledger-round-evidence.ts";
 import {
   foldRoundPaths,
   normalizeRoundPathsUncapped,
   ROUND_PATHS_MAX_PER_ROUND,
 } from "./round-paths.ts";
 import type { RoundPaths } from "./round-paths.ts";
+import { type RoundObservation, withObservedRound } from "./round-records.ts";
 import type { StateStore } from "./store.ts";
 
 interface RecordPathsArgs {
@@ -37,7 +44,8 @@ async function readInput(a: RecordPathsArgs): Promise<{
   facts: RoundFacts;
   round?: number;
   judged?: RoundFacts;
-  evidence?: RecordedRoundEvidence;
+  evidence?: RoundObservation;
+  roundEvidence?: RecordedRoundEvidence;
 }> {
   if (!a.stdinJson)
     return {
@@ -50,12 +58,10 @@ async function readInput(a: RecordPathsArgs): Promise<{
 }
 
 function foldRoundEvidence(
-  existing:
-    | readonly import("./ledger-round-evidence.ts").LedgerRoundObservation[]
-    | undefined,
+  existing: readonly LedgerRoundObservation[] | undefined,
   evidence: RecordedRoundEvidence,
   round: number,
-): import("./ledger-round-evidence.ts").LedgerRoundObservation[] {
+): LedgerRoundObservation[] {
   const next = [
     ...(existing ?? []).filter((entry) => entry.round !== round),
     { round, ...evidence },
@@ -111,6 +117,7 @@ export async function recordPathsCommand(
     round: expectedRound,
     judged,
     evidence,
+    roundEvidence,
   } = await readInput(a);
   // The cap `foldRoundPaths` applies is silent by construction — sort,
   // then slice — so a round with genuinely more distinct anchor paths
@@ -192,12 +199,13 @@ export async function recordPathsCommand(
         s.lastEscalatedRound,
         facts,
       ),
-      ...(evidence === undefined
+      ...withObservedRound(s, evidence, currentIso()),
+      ...(roundEvidence === undefined
         ? {}
         : {
             roundEvidence: foldRoundEvidence(
               s.roundEvidence,
-              evidence,
+              roundEvidence,
               s.rounds,
             ),
           }),

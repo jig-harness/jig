@@ -7,6 +7,7 @@ import {
   admitAccount,
   dropRecord,
   holdRecord,
+  workerOverfill,
   launchHeld,
   readRoomMs,
   RESERVATION_NOT_KEPT,
@@ -46,6 +47,7 @@ import {
 import {
   claimStewardRecord,
   markStewardEffect,
+  replaceStewardEffect,
   stewardRecords,
   type StewardRecord,
   STEWARD_REFUSED,
@@ -547,16 +549,30 @@ function resumeRecord(
   return record;
 }
 
+/** A resume that started nothing returns its decision to the queue: its effect names a record that no longer exists. */
+function requeueResume(state: ApplyState, id: number, recordId: string): void {
+  replaceStewardEffect(id, recordId, null, state.root);
+}
+
 async function startFollowup(
   state: ApplyState,
   observation: RepoObservation,
+  id: number,
   source: Source,
   record: LaunchRecord,
   slots: import("./accounts.ts").Slots,
 ): Promise<void> {
   record.marker = null;
   if (!holdRecord(state, record, slots)) {
+    requeueResume(state, id, record.id);
     unavailable(observation, targetOf(record), RESERVATION_NOT_KEPT);
+    return;
+  }
+  const overfull = workerOverfill(state, slots);
+  if (overfull !== null) {
+    dropRecord(state, record);
+    requeueResume(state, id, record.id);
+    unavailable(observation, targetOf(record), overfull);
     return;
   }
   if (
@@ -601,10 +617,17 @@ async function startResume(
   const record = resumeRecord(source, admitted.slots);
   markStewardEffect(id, record.id, state.root);
   if (record.action === "followup")
-    return startFollowup(state, observation, source, record, admitted.slots);
-  observation.opened.report.launches.push(
-    await startRecord(state, record, admitted.slots),
-  );
+    return startFollowup(
+      state,
+      observation,
+      id,
+      source,
+      record,
+      admitted.slots,
+    );
+  const started = await startRecord(state, record, admitted.slots);
+  if (started.record === null) requeueResume(state, id, record.id);
+  observation.opened.report.launches.push(started);
 }
 
 /** A resume that can never apply is settled once, with its reason, so it is not checked again. */

@@ -4,7 +4,8 @@
  * from `dashboard/`) reads the line
  * the newest tick wrote (`GET /state`, `lib/line-store.ts`) and the outcome log
  * (`GET /rows`, `lib/dashboard-log.ts`), a scoreboard by release over that
- * log (`GET /scoreboard`, `lib/scoreboard.ts`) and the live checks
+ * log (`GET /scoreboard`, `lib/scoreboard.ts`), the Health view's figures
+ * over it (`GET /health`, `lib/dashboard-health.ts`) and the live checks
  * (`GET /checks`). `GET /capacity` reads local dispatch and worker consumption.
  * Current PR state is read separately
  * through `GET /pr`, cached for a minute with bounded forge concurrency.
@@ -61,6 +62,7 @@ import {
   localDashboardSource,
 } from "./lib/dashboard-source.ts";
 import {
+  filterLineHealthForViewer,
   filterStateAnswerForViewer,
   findViewerScope,
   publicLogRow,
@@ -165,6 +167,7 @@ function readsOf(
     "/rows": (url, viewer) => source.rows(url.searchParams, now(), viewer),
     "/scoreboard": (url, viewer) =>
       source.scoreboard(url.searchParams, now(), viewer),
+    "/health": (url, viewer) => source.health(url.searchParams, now(), viewer),
     "/checks": () => readChecks(),
     "/capacity": (_url, viewer) => enforceCapacity(viewer),
   };
@@ -336,18 +339,21 @@ function answered<T>(
   return jsonResponse(JSON.stringify(wire), request, status);
 }
 
+/** The HTTP status of a refused read, by its code; any other failure is a 503. */
+const REFUSAL_STATUS: ReadonlyMap<string, number> = new Map([
+  ["viewer-required", 401],
+  ["viewer-refused", 403],
+  ["viewer-ambiguous", 403],
+  ["receipt-refused", 403],
+  ["repository-refused", 403],
+  ["scoreboard-refused", 403],
+]);
+
 /** A read's answer: 200 with its value, 401/403 on viewer refusal, or 503 with its code and reason, which the server logs with what was thrown. */
 function readAnswer<T>(outcome: Outcome<T>, request: Request): Response {
   if (outcome.ok) return answered(outcome, request, 200);
   const code = outcome.failure.code;
-  const status =
-    code === "viewer-required"
-      ? 401
-      : code === "viewer-refused" ||
-          code === "viewer-ambiguous" ||
-          code === "repository-refused"
-        ? 403
-        : 503;
+  const status = REFUSAL_STATUS.get(code) ?? 503;
   if (status === 503) {
     console.error(
       `jig dispatch dashboard: ${code}: ${outcome.failure.reason}`,
@@ -483,12 +489,27 @@ function wrapSourceWithGrants(
     async scoreboard(params, nowMs, viewer) {
       const scope = check(viewer);
       if (!scope.ok) return scope;
+      if (!viewerSeesFleetResources(scope.value))
+        return failed(
+          "viewer-refused",
+          "scoreboards from a supplied source require fleet visibility",
+        );
+      return inner.scoreboard(params, nowMs, viewer);
+    },
+    async health(params, nowMs, viewer) {
+      const scope = check(viewer);
+      if (!scope.ok) return scope;
       if (scope.value.repositories !== "all")
         return failed(
           "viewer-refused",
-          "scoreboards from a supplied source require an all-repositories grant",
+          "health answers from a supplied source cannot be scoped to a partial grant after limiting",
         );
-      return inner.scoreboard(params, nowMs, viewer);
+      const res = await inner.health(params, nowMs, viewer);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        value: filterLineHealthForViewer(res.value, scope.value),
+      };
     },
     async receipt(run, host, viewer) {
       const scope = check(viewer);

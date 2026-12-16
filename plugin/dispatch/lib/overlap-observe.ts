@@ -25,7 +25,7 @@ import type {
   FootprintReading,
 } from "../../skills/do-item/scripts/lib/tracker/footprint-port.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import { attempt } from "../../shared/outcome.ts";
+import { attempt, failed } from "../../shared/outcome.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import { holds, type ReadRecord } from "./launches.ts";
 import { holdsItem, pickupItems } from "./launch-pickups.ts";
@@ -45,6 +45,8 @@ export interface OverlapFacts {
   readings: ReadonlyMap<string, FootprintReading>;
   /** The catalog, where it was read and is valid; `null` otherwise. */
   catalog: ChangeAreaCatalog | null;
+  /** Why `catalog` is `null`; absent when it read. */
+  catalogMissing?: string;
   /** Facts read short: why the catalog or the footprints are missing. */
   notes: string[];
 }
@@ -61,26 +63,39 @@ function cacheOf(tracker: object): Map<string, FootprintCacheEntry> {
   return cache;
 }
 
-/** The catalog serialization read, parsed; a note when it does not read. */
-function catalogOf(
-  text: string | null | undefined,
-  where: string,
-): { catalog: ChangeAreaCatalog | null; note: string | null } {
-  if (text === undefined) return { catalog: null, note: null };
-  if (text === null)
+/** The catalog serialization read, parsed, or why there is none; a note where its text is missing or does not parse. */
+function catalogOf({
+  catalogText: text,
+  catalogUnread,
+  where,
+}: Pick<OverlapObserveInput, "catalogText" | "catalogUnread" | "where">): Pick<
+  OverlapFacts,
+  "catalog" | "catalogMissing" | "notes"
+> {
+  if (text === undefined)
     return {
       catalog: null,
-      note: `the change-area catalog is missing from the default branch, so area labels give no footprint and no path is generated`,
+      catalogMissing: catalogUnread ?? "no change-area catalog was read",
+      notes: [],
     };
-  const parsed = attempt("invalid", "the change-area catalog", () =>
-    loadCatalogText(text, where),
-  );
-  return parsed.ok
-    ? { catalog: parsed.value, note: null }
-    : {
-        catalog: null,
-        note: `${parsed.failure.reason}, so area labels give no footprint and no path is generated`,
-      };
+  const parsed =
+    text === null
+      ? failed(
+          "missing",
+          "the change-area catalog is missing from the default branch",
+        )
+      : attempt("invalid", "the change-area catalog", () =>
+          loadCatalogText(text, where),
+        );
+  if (parsed.ok) return { catalog: parsed.value, notes: [] };
+  const { reason } = parsed.failure;
+  return {
+    catalog: null,
+    catalogMissing: reason,
+    notes: [
+      `${reason}, so area labels give no footprint and no path is generated`,
+    ],
+  };
 }
 
 /** Labels the item carries, where the tracker's read took them. */
@@ -116,6 +131,8 @@ export interface OverlapObserveInput {
   /** This host's launch records. */
   records: readonly ReadRecord[];
   catalogText: string | null | undefined;
+  /** Why serialization read no catalog text. */
+  catalogUnread?: string | undefined;
   /** Where the catalog was read, for its error. */
   where: string;
   nowMs: number;
@@ -162,14 +179,14 @@ export function footprintItems(input: OverlapObserveInput): FootprintItem[] {
 export async function readOverlapFacts(
   input: OverlapObserveInput,
 ): Promise<OverlapFacts> {
-  const { catalog, note } = catalogOf(input.catalogText, input.where);
-  const notes = note === null ? [] : [note];
-  if (input.wanted.length === 0) return { readings: new Map(), catalog, notes };
+  const read = catalogOf(input);
+  const { catalog, notes } = read;
+  if (input.wanted.length === 0) return { ...read, readings: new Map() };
   const tracker = input.tracker;
   if (tracker === null || typeof tracker.footprints !== "function")
     return {
+      ...read,
       readings: new Map(),
-      catalog,
       notes: [
         ...notes,
         "the tracker was not opened, so every footprint is unknown",
@@ -189,11 +206,11 @@ export async function readOverlapFacts(
         ? {}
         : { deadline: input.bound.deadline, signal: input.bound.signal }),
     });
-    return { readings, catalog, notes };
+    return { ...read, readings };
   } catch (error) {
     return {
+      ...read,
       readings: new Map(),
-      catalog,
       notes: [
         ...notes,
         `the footprints could not be read, so every footprint is unknown: ${failureText(error)}`,

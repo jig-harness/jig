@@ -208,7 +208,20 @@ function fallbackHostsOf(line: LineSnapshot | null): HostHealthSummary[] {
     lastReportAt: h.lastReportAt,
     repositories: h.repositories,
     includedInCapacity: h.health !== "stale" && h.capacity !== undefined,
-    ...(h.capacity === undefined ? {} : { capacity: h.capacity }),
+    ...(h.capacity === undefined
+      ? {}
+      : {
+          capacity: {
+            busySlots: h.capacity.busy,
+            totalSlots: h.capacity.slots,
+            occupancy:
+              h.capacity.busy !== null &&
+              h.capacity.slots !== null &&
+              h.capacity.slots > 0
+                ? h.capacity.busy / h.capacity.slots
+                : null,
+          },
+        }),
   }));
 }
 

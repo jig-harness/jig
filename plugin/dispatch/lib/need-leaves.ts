@@ -12,6 +12,12 @@
  * | another action of the tick on its target | the tick | the rule's stage and reason |
  * | its pull request is no longer open, or nothing else is known | no one | what changed |
  *
+ * Each entry also holds the record of every question its need asked, settled
+ * from that question's own evidence (`question-end.ts`). A question a person
+ * answered while its need goes on with others leaves in a row of its own, and
+ * a park's receipt that a later tick ingests is written onto the row its
+ * question left in.
+ *
  * A need that returns is a new need, so it leaves in a new row. The rows come
  * from the tick's own reads and records: no forge or tracker call is made. The
  * line's `settled` list is those rows of the last day, with the answers a
@@ -24,7 +30,21 @@ import { isMapping } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { LineNeed, LineSettled } from "./dashboard-contract.ts";
+import type { QuestionRecord } from "./line-evidence-contract.ts";
+import { continues } from "./need-identity.ts";
 import type { ParkLeft } from "./park-events.ts";
+import {
+  type AnswerEvidence,
+  type AnswerSeen,
+  answersDecision,
+  endOf,
+  parksDecision,
+  parkStages,
+  settledQuestions,
+  stationStages,
+  unansweredPark,
+} from "./question-end.ts";
+import { questionId } from "./question-record.ts";
 
 /** How far back the line's settled list reaches. */
 export const SETTLED_WINDOW_MS = 24 * 3_600_000;
@@ -34,28 +54,6 @@ const SETTLED_LIMIT = 100;
 const UNSETTLED_PAGE = 200;
 /** How long a leave row is kept. */
 const LEAVES_KEPT_MS = 7 * 24 * 3_600_000;
-
-/** A person's answer a station took, as `station_answers` holds it. */
-export interface AnswerSeen {
-  /** The decision it answers. */
-  key: string;
-  /** The framing it answers: a key can be framed again with another digest. */
-  digest: string;
-  author: string;
-  option: string;
-  answer: string;
-  claimedAt: string;
-  outcome: "done" | "refused" | "held" | null;
-  detail: string | null;
-}
-
-/** Whether the answer is to this occurrence of the decision: its key, and its digest when the framing carries one. */
-function answersDecision(
-  a: { key: string; digest: string },
-  d: LineNeed["decisions"][number],
-): boolean {
-  return d.key === a.key && (d.digest === undefined || d.digest === a.digest);
-}
 
 /** What the tick did to one target this tick, besides notifying. */
 export interface ActionSeen {
@@ -68,37 +66,10 @@ export interface ActionSeen {
 }
 
 /** What the tick holds that says how a need left. */
-export interface LeaveEvidence {
-  /** The answers taken for a target since a time, newest first. */
-  answers: (repo: string, target: string, since: string) => AnswerSeen[];
-  /** The parks that left the ledgers this tick. */
-  parks: readonly ParkLeft[];
+export interface LeaveEvidence extends AnswerEvidence {
   actions: readonly ActionSeen[];
   /** The open pull requests the forge listed by repository; absent or `null` when its listing did not read. */
   open: ReadonlyMap<string, readonly number[] | null>;
-}
-
-/** What identifies a need across ticks. */
-export type NeedIdentity = Pick<
-  LineNeed,
-  "repo" | "target" | "cause" | "covers"
->;
-
-const keyOf = (n: Pick<LineNeed, "repo" | "target" | "cause">): string =>
-  `${n.repo}\u0000${n.target}\u0000${n.cause}`;
-
-/** The items a need is about: its target, and for a group of releases every item it lists. */
-const itemsOf = (n: NeedIdentity): string[] => [n.target, ...(n.covers ?? [])];
-
-/** Whether `later` is `earlier` still: the same repository, target and cause, or (a group of releases whose target moved on) the same cause listing an item it did before. */
-export function continues(earlier: NeedIdentity, later: NeedIdentity): boolean {
-  if (keyOf(earlier) === keyOf(later)) return true;
-  return (
-    later.repo === earlier.repo &&
-    later.cause === earlier.cause &&
-    (earlier.covers ?? []).length > 0 &&
-    itemsOf(later).some((item) => itemsOf(earlier).includes(item))
-  );
 }
 
 /** The needs of `before` that `after` no longer holds. A group of releases whose target moved on but still lists an item it did before is the same need. */
@@ -166,12 +137,7 @@ function parkLeft(need: LineNeed, park: ParkLeft): Why {
     ...NO_ONE,
     by: "tick",
     who: "park rule",
-    how:
-      park.outcome === "provisional"
-        ? "handed on unanswered, to be decided provisionally"
-        : park.outcome === "resolved-thread"
-          ? "the thread was already resolved on the forge, without a human answer"
-          : "the park left its ledger: it was withdrawn or framed again",
+    how: unansweredPark(park.outcome),
   };
 }
 
@@ -233,24 +199,9 @@ export function leaveOf(
         a.outcome === "done" &&
         need.decisions.some((d) => answersDecision(a, d)),
     );
-  const park =
-    need.cause === "parked"
-      ? ev.parks.find(
-          (p) =>
-            p.repo === need.repo &&
-            p.target === need.target &&
-            need.decisions.some(
-              (d) =>
-                d.key === p.key &&
-                (d.digest === undefined ||
-                  p.digest === null ||
-                  d.digest === p.digest) &&
-                (d.parkedAt === undefined ||
-                  p.parkedAt === null ||
-                  d.parkedAt === p.parkedAt),
-            ),
-        )
-      : undefined;
+  const park = ev.parks.find((p) =>
+    need.decisions.some((d) => parksDecision(p, need, d)),
+  );
   const open = ev.open.get(need.repo);
   const gone = need.pr !== null && open != null && !open.includes(need.pr);
   const acted = ev.actions.filter(
@@ -263,6 +214,16 @@ export function leaveOf(
     tickActed(acted.filter((a) => a.steward !== undefined)) ??
     (gone ? null : tickActed(acted)) ??
     factsChanged(need, after, open);
+  const settled = { outcome: "left" as const, ...why, at: why.at ?? at };
+  // The entry's own words are one question's answer: they say nothing of another's.
+  const questions = settledQuestions(
+    need,
+    ev,
+    settled.at,
+    settled.by === "person"
+      ? "its need left the line, and nothing says this answer was carried out"
+      : settled.how,
+  );
   return {
     repo: need.repo,
     targets: [need.target],
@@ -271,10 +232,119 @@ export function leaveOf(
     title: need.title,
     url: need.url,
     question: questionOf(need),
-    outcome: "left",
-    ...why,
-    at: why.at ?? at,
+    ...settled,
+    ...(questions.length === 0 ? {} : { questions }),
   };
+}
+
+/** The entry of one question a person answered while its need goes on with others; `null` while the question is still asked, or where nothing says that anyone answered it. */
+function answeredAlone(
+  need: LineNeed,
+  decision: LineNeed["decisions"][number],
+  goesOn: LineNeed,
+  ev: AnswerEvidence,
+  at: string,
+): LineSettled | null {
+  const record = decision.questionRecord;
+  const asked = goesOn.decisions.some(
+    (d) =>
+      d.key === decision.key &&
+      d.kind === decision.kind &&
+      d.parkedAt === decision.parkedAt,
+  );
+  if (record === undefined || asked) return null;
+  const end = endOf(need, decision, record, ev);
+  const stages = { ...record, ...(end ?? {}) };
+  if (end === null || end.sent === null)
+    return {
+      repo: need.repo,
+      targets: [need.target],
+      cause: need.cause,
+      act: actOfLineNeed(need),
+      title: need.title,
+      url: need.url,
+      question: decision.question,
+      at,
+      outcome: "left",
+      by: "facts",
+      who: null,
+      via: null,
+      option: null,
+      recommended: null,
+      how: "its facts changed: the question left the need",
+      answer: null,
+      questions: [stages],
+    };
+  const { actor, option, url } = end.sent;
+  return {
+    repo: need.repo,
+    targets: [need.target],
+    cause: need.cause,
+    act: actOfLineNeed(need),
+    title: need.title,
+    url: need.url,
+    question: decision.question,
+    at,
+    outcome: "left",
+    by: "person",
+    who: actor,
+    via: where(need.target),
+    option,
+    recommended: null,
+    how: `${option === null ? "answered" : `chose ${option}`}; its card stays open for what is still unanswered`,
+    answer: url,
+    occurrence: `question ${record.id} ${url ?? ""}`,
+    questions: [stages],
+  };
+}
+
+/** The questions that left between `before` and `after` while their need stayed, each with the answer that took it off: without an entry of its own the answer would leave no record. */
+export function leftQuestions(
+  before: readonly LineNeed[],
+  after: readonly LineNeed[],
+  ev: AnswerEvidence,
+  at: string,
+): LineSettled[] {
+  return before.flatMap((need) => {
+    const goesOn = after.find((n) => continues(need, n));
+    return goesOn === undefined
+      ? []
+      : need.decisions.flatMap(
+          (decision) => answeredAlone(need, decision, goesOn, ev, at) ?? [],
+        );
+  });
+}
+
+/**
+ * Write each park's receipt onto the questions that left before it was
+ * ingested: a tick that reads an answer takes the question off the line as
+ * sent, and the re-arm that carries it out leaves its receipt later.
+ */
+export function settleReceipts(db: Database, parks: readonly ParkLeft[]): void {
+  const held = db.query(
+    "SELECT id, value FROM need_leaves WHERE repo = ? AND target = ?",
+  );
+  const save = db.query("UPDATE need_leaves SET value = ? WHERE id = ?");
+  for (const park of parks) {
+    if (park.parkedAt === null) continue;
+    const id = questionId(park, park, park.parkedAt);
+    const rows = held.all(park.repo, park.target) as Array<{
+      id: number;
+      value: string;
+    }>;
+    for (const row of rows) {
+      const entry = parsed(row.value);
+      const questions = entry?.questions?.map((q) =>
+        q.id === id &&
+        q.version === park.digest &&
+        (q.receipt === null || q.receipt.outcome === "expired")
+          ? { ...q, ...parkStages(q, park) }
+          : q,
+      );
+      if (entry?.questions?.some((q, i) => q !== questions?.[i]))
+        save.run(JSON.stringify({ ...entry, questions }), row.id);
+    }
+  }
 }
 
 /** One row per need that left, written in the tick's transaction. */
@@ -310,7 +380,7 @@ export function answersFrom(
     (
       db
         .query(
-          `SELECT key, digest, author, option, answer, claimed_at AS claimedAt, outcome, detail
+          `SELECT key, digest, author, authenticated_by AS authenticatedBy, option, answer, claimed_at AS claimedAt, outcome, detail
            FROM station_answers
            WHERE repo = ? AND target = ? AND claimed_at >= ?
            ORDER BY claimed_at DESC, rowid DESC`,
@@ -341,6 +411,39 @@ function parsed(value: string): LineSettled | null {
   }
 }
 
+/** The question record that knows more of the same occurrence: its send and receipt, when either knows them. */
+function strongerQuestion(
+  a: QuestionRecord,
+  b: QuestionRecord,
+): QuestionRecord {
+  return {
+    ...a,
+    version: a.version ?? b.version,
+    receiver: a.receiver ?? b.receiver,
+    evidence: a.evidence.length >= b.evidence.length ? a.evidence : b.evidence,
+    sent: a.sent ?? b.sent,
+    receipt: a.receipt ?? b.receipt,
+  };
+}
+
+/** Adds `e`'s targets and questions to the entry of the same answer, combining duplicate occurrences by identity. */
+function join(same: LineSettled, e: LineSettled): void {
+  same.targets.push(...e.targets.filter((t) => !same.targets.includes(t)));
+  if (e.questions !== undefined) {
+    const byId = new Map(
+      (same.questions ?? []).map((question) => [question.id, question]),
+    );
+    for (const question of e.questions) {
+      const held = byId.get(question.id);
+      byId.set(
+        question.id,
+        held === undefined ? question : strongerQuestion(held, question),
+      );
+    }
+    same.questions = [...byId.values()];
+  }
+}
+
 /** One answer that settled several needs is one entry listing every target. */
 function grouped(entries: readonly LineSettled[]): LineSettled[] {
   const out: LineSettled[] = [];
@@ -356,8 +459,7 @@ function grouped(entries: readonly LineSettled[]): LineSettled[] {
       const copy = { ...e, targets: [...e.targets] };
       out.push(copy);
       if (key !== null) byAnswer.set(key, copy);
-    } else
-      same.targets.push(...e.targets.filter((t) => !same.targets.includes(t)));
+    } else join(same, e);
   }
   return out;
 }
@@ -381,6 +483,20 @@ function unsettledEntry(
   need: LineNeed,
 ): LineSettled {
   const outcome = a.outcome === "refused" ? "refused" : "held";
+  const settled = {
+    at: a.claimedAt,
+    outcome,
+    by: "person",
+    who: a.author,
+    option: a.option,
+    how: `chose ${a.option}, ${outcome}${a.detail === null ? "" : `: ${a.detail}`}; its card stays open`,
+    answer: linkOf(a.answer),
+  } as const;
+  const questions = need.decisions.flatMap((d) =>
+    d.questionRecord === undefined || !answersDecision(a, d)
+      ? []
+      : [{ ...d.questionRecord, ...stationStages(a, d) }],
+  );
   return {
     repo: a.repo,
     targets: [a.target],
@@ -389,16 +505,11 @@ function unsettledEntry(
     title: need.title,
     url: need.url,
     question: questionOf(need),
-    at: a.claimedAt,
-    outcome,
-    by: "person",
-    who: a.author,
+    ...settled,
     via: where(a.target),
-    option: a.option,
     recommended: null,
-    how: `chose ${a.option}, ${outcome}${a.detail === null ? "" : `: ${a.detail}`}; its card stays open`,
-    answer: linkOf(a.answer),
     occurrence: a.answer,
+    ...(questions.length === 0 ? {} : { questions }),
   };
 }
 
@@ -456,7 +567,7 @@ export function readSettled(
   const unsettledPages = pagedRows((offset) => {
     const page = db
       .query(
-        `SELECT repo, target, key, digest, author, option, answer, claimed_at AS claimedAt, outcome, detail
+        `SELECT repo, target, key, digest, author, authenticated_by AS authenticatedBy, option, answer, claimed_at AS claimedAt, outcome, detail
          FROM station_answers a
          WHERE claimed_at >= ? AND outcome IN ('held', 'refused')
            AND NOT EXISTS (
@@ -522,7 +633,7 @@ export function readSettled(
   });
   const answered = db
     .query(
-      `SELECT repo, target, key, digest, author, option, answer, claimed_at AS claimedAt, outcome, detail
+      `SELECT repo, target, key, digest, author, authenticated_by AS authenticatedBy, option, answer, claimed_at AS claimedAt, outcome, detail
        FROM station_answers a
        WHERE claimed_at >= ? AND outcome IN ('held', 'refused') AND answer IN (${marks})
          AND NOT EXISTS (

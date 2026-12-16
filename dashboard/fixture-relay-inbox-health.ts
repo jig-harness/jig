@@ -233,7 +233,14 @@ export function relayInboxHealthLine(options?: {
     repositories: h.repositories,
     lastReportAt: h.lastReportAt,
     health: h.health,
-    ...(h.capacity === undefined ? {} : { capacity: h.capacity }),
+    ...(h.capacity === undefined
+      ? {}
+      : {
+          capacity: {
+            busy: h.capacity.busySlots,
+            slots: h.capacity.totalSlots,
+          },
+        }),
   }));
 
   const ready = (base.ready ?? []).map((r) => ({

@@ -258,6 +258,9 @@ async function startViewerGrantHarness(mode: "hub" | "local") {
       scoreboard() {
         return failed("scoreboard-unavailable", "not configured");
       },
+      health() {
+        return failed("health-unavailable", "not configured");
+      },
       receipt() {
         return failed("receipt-unavailable", "not configured");
       },

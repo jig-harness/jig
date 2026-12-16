@@ -1,8 +1,4 @@
-/**
- * A confirmation is valid only for the destination, the token that sends to it
- * (`credentialOf`), the exact answers the person saw, and each decision's
- * durable Inbox binding (`questionId`, `optionVersion`, and target `receiver`).
- */
+/** A confirmation is valid only for the destination, the token that sends to it (`credentialOf`), the questions as they were asked (each one's identity, framing and receiver) and the exact answers the person saw. Durable Inbox bindings (`questionId`, `optionVersion`, and target `receiver`) also guard each decision. */
 import type {
   InboxActorMetadata,
   InboxReceiver,
@@ -22,21 +18,21 @@ export interface ConfirmationBinding {
   evidence: string[];
 }
 
-function rowSignature(row: DecisionRow) {
-  return {
-    key: row.key,
-    framing: row.framing,
-    questionId: row.inbox?.questionId ?? null,
-    optionVersion: row.inbox?.optionVersion ?? null,
-    receiver: row.inbox?.receiver
-      ? {
-          station: row.inbox.receiver.station,
-          address: row.inbox.receiver.address,
-          host: row.inbox.receiver.host ?? null,
-        }
-      : null,
-  };
-}
+/** What of a question was confirmed. */
+const confirmed = ({ key, framing, asked, inbox }: DecisionRow) => ({
+  key,
+  framing,
+  asked,
+  questionId: inbox?.questionId ?? null,
+  optionVersion: inbox?.optionVersion ?? null,
+  receiver: inbox?.receiver
+    ? {
+        station: inbox.receiver.station,
+        address: inbox.receiver.address,
+        host: inbox.receiver.host ?? null,
+      }
+    : null,
+});
 
 function bindingOf(
   repo: string,
@@ -105,14 +101,14 @@ export function confirmationSignature(
         card: m.rowKey,
         url: m.url,
         to: m.send,
-        rows: m.rows.map(rowSignature),
+        rows: m.rows.map(confirmed),
       })),
     repo: need.repo,
     target: need.target,
     url: need.url,
     to: need.send,
     credential,
-    rows: need.rows.map(rowSignature),
+    rows: need.rows.map(confirmed),
     answers: answers.map((a) => ({
       active: a.active,
       pick: a.pick?.name,

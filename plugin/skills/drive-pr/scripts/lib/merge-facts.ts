@@ -8,7 +8,8 @@
  * requests and the reviewers' latest reviews; and the repository's merge
  * methods. The dispatcher's board read, the merge-ready announcement and
  * `jig ask` read through it, so all three place a pull request on the same
- * facts.
+ * facts. The board alone also asks for the size of each diff and its changed
+ * files (`pull-diff.ts`).
  *
  * Each connection that continues is followed by cursor across bounded
  * pages under the same deadline: the head's check contexts on the head
@@ -28,6 +29,7 @@ import {
 import type { ForgeFacts, HeadCheck, HeadReview } from "./merge-ready.ts";
 import { ghRepoEnvFor } from "../../../../shared/gh-repo-env.ts";
 import { ghCall } from "./proc.ts";
+import { DIFF_FIELDS, diffOf } from "./pull-diff.ts";
 import { authorLogin } from "./trusted-automation.ts";
 import { currentMs } from "../../../../shared/time.ts";
 
@@ -113,10 +115,10 @@ function connectionFields(
 }
 
 /** One pull request's part of the query, aliased by its number. */
-function pullFields(n: number, delegated: boolean): string {
+function pullFields(n: number, delegated: boolean, diff: boolean): string {
   return `pr${n}: pullRequest(number: ${n}) {
       number headRefOid baseRefOid isDraft mergeable mergeStateStatus reviewDecision authorAssociation isMergeQueueEnabled
-      author { __typename login } isCrossRepository
+      author { __typename login } isCrossRepository${diff ? `\n      ${DIFF_FIELDS}` : ""}
       ${
         delegated
           ? `id state baseRefName headRefName changedFiles body
@@ -151,13 +153,14 @@ function checkPageQuery(number: number): string {
 export function factsQuery(
   numbers: readonly number[],
   delegated = false,
+  diff = false,
 ): string {
   return `query ${BOARD_QUERY_NAME}($owner: String!, $name: String!) {
   rateLimit { cost remaining limit }
   repository(owner: $owner, name: $name) {
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
     defaultBranchRef { name target { ... on Commit { oid file(path: "${OVERLAY_RELPATH}") { object { ... on Blob { text isTruncated } } } } } }
-    ${numbers.map((n) => pullFields(n, delegated)).join("\n    ")}
+    ${numbers.map((n) => pullFields(n, delegated, diff)).join("\n    ")}
   }
 }`;
 }
@@ -268,6 +271,7 @@ export function parsePull(
     number: node.number,
     head,
     ...(typeof node.baseRefOid === "string" ? { base: node.baseRefOid } : {}),
+    ...diffOf(node),
     ...states(node),
     labels: nodes(at(node, "labels"))
       .map((l) => str(at(l, "name")))
@@ -803,13 +807,14 @@ async function readFactsPage(
   numbers: readonly number[],
   deadline: number,
   delegated: boolean,
+  diff: boolean,
 ): Promise<Outcome<FactsPage, "unreadable">> {
   const leftSec = secondsLeft(deadline);
   if (leftSec <= 0)
     return failed("unreadable", "the merge facts deadline expired");
   const answer = await queryGraphql(
     slug,
-    factsQuery(numbers, delegated),
+    factsQuery(numbers, delegated, diff),
     leftSec,
   );
   if (!answer.ok) return answer;
@@ -831,12 +836,41 @@ async function readFactsPage(
  * one shared `timeoutSec` deadline, or why a query did not read (ADR-0012). With `slug`
  * `null` the repository is the one the forge client's own view of the
  * working directory names (its `{owner}` and `{repo}` placeholders).
+ * `delegated` adds what binds a direct merge to its pull request, and `diff`
+ * the size and files of its diff.
  */
+/** Reads one chunk of pull requests, retrying once without the diff when the diff makes the query fail. */
+async function readFactsChunk(
+  slug: string | null,
+  chunk: readonly number[],
+  deadline: number,
+  delegated: boolean,
+  askDiff: boolean,
+): Promise<Outcome<{ page: FactsPage; askDiff: boolean }, "unreadable">> {
+  const first = await readFactsPage(slug, chunk, deadline, delegated, askDiff);
+  if (first.ok || !askDiff)
+    return first.ok ? ok({ page: first.value, askDiff }) : first;
+  const fallback = await readFactsPage(slug, chunk, deadline, delegated, false);
+  return fallback.ok ? ok({ page: fallback.value, askDiff: false }) : fallback;
+}
+
+/** Records each partial pull request's raw node for continuation. */
+function recordPartials(
+  partialPulls: Map<number, unknown>,
+  page: FactsPage,
+): void {
+  for (const [n, facts] of page.facts.pulls) {
+    if (facts.partial !== null)
+      partialPulls.set(n, at(page.answer, "data", "repository", `pr${n}`));
+  }
+}
+
 export async function readMergeFacts(
   slug: string | null,
   numbers: readonly number[],
   timeoutSec: number,
   delegated = false,
+  diff = false,
 ): Promise<Outcome<FactsRead, "unreadable">> {
   if (numbers.some((n) => !Number.isSafeInteger(n) || n <= 0))
     throw new Defect("a pull request number is not a whole number");
@@ -848,19 +882,20 @@ export async function readMergeFacts(
   };
   const deadline = currentMs() + timeoutSec * 1000;
   const partialPulls = new Map<number, unknown>();
+  let askDiff = diff;
   for (let i = 0; i < numbers.length; i += FACTS_PAGE) {
     const chunk = numbers.slice(i, i + FACTS_PAGE);
-    const next = await readFactsPage(slug, chunk, deadline, delegated);
+    const next = await readFactsChunk(
+      slug,
+      chunk,
+      deadline,
+      delegated,
+      askDiff,
+    );
     if (!next.ok) return next;
-    const part = next.value.facts;
-    addPart(read, part);
-    for (const [n, facts] of part.pulls) {
-      if (facts.partial !== null)
-        partialPulls.set(
-          n,
-          at(next.value.answer, "data", "repository", `pr${n}`),
-        );
-    }
+    askDiff = next.value.askDiff;
+    addPart(read, next.value.page.facts);
+    recordPartials(partialPulls, next.value.page);
   }
   for (const [n, pull] of partialPulls) {
     const facts = read.pulls.get(n);
