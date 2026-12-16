@@ -313,7 +313,9 @@ describe("hook-running commands carry a deadline", () => {
     // A hook run before a required validation counts as one of its two runs
     // but never satisfies it; the final push's hook runs after those
     // validations, never substitutes for one, and reserves one of the two
-    // runs, with one retry after a failed final hook.
+    // runs, so a failed first full run leaves no second run and a failed
+    // final hook stops without pushing again unless its repair returns
+    // through validation and the pre-PR review.
     const bound = doc("skills/do-item/references/dispatched-passes.md");
     expect(bound).toContain(
       "a hook run before it counts as one of its two runs, and the full gate command itself still runs for it when the hook has spent one",
@@ -322,7 +324,13 @@ describe("hook-running commands carry a deadline", () => {
       "the final push's pre-push hook runs after those validations, is never a substitute for one, and reserves one of that validation's two runs",
     );
     expect(bound).toContain(
-      "retries the final push at most once; a second final-hook failure stops retrying",
+      "a failed first direct run leaves no second run before the final push where that hook will run the full gates",
+    );
+    expect(bound).toContain(
+      "a fix that changes nothing committed, an unrelated failure, or a second final-hook failure stops without pushing again, pushes nothing, records failed",
+    );
+    expect(bound).toContain(
+      "a fix that changes committed content is committed and returns through the required validation plan and the pre-PR review",
     );
   });
 });

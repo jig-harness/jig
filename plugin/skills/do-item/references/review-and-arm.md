@@ -212,12 +212,12 @@ the host's machine-wide test lock waits for that lock first; when the wait
 runs out, the lock's own refusal is in the hook's output,
 `ERROR: could not acquire lock '<name>' within <N>s (held by …)`, and no check
 ran; where the hook's output shows the lock command's exit,
-`with-resource-lock` exits `3` for it. Nothing failed, so nothing is related
-or unrelated to fix: push again after a bounded backoff (a few minutes, longer
-each time, a few tries at most) while the session has time left, the hook
-running every time. When the retries do not get through and the session cannot
-wait longer, stop and report the lock and its holder; a dispatched pass
-records the test-lock wait instead
+`with-resource-lock` exits `3` for it. Nothing failed and no check ran, so it
+is not a full gate run and nothing is related or unrelated to fix: push again
+after a bounded backoff (a few minutes, longer each time, a few tries at most)
+while the session has time left, the hook running every time. When the retries
+do not get through and the session cannot wait longer, stop and report the
+lock and its holder; a dispatched pass records the test-lock wait instead
 ([dispatched-passes.md](dispatched-passes.md)). Never get past the lock by
 bypassing the hook: no `--no-verify`, no `RESOURCE_LOCK_BYPASS`, no `CI=1`.
 
@@ -241,7 +241,13 @@ acting:
    with [`/jig:reflect`](../../reflect/SKILL.md) so the class of failure gets
    a systematic fix.
 4. **judgment** — If any error is related, fix it. When delegating a
-   mechanical repair, use the `ci_repair` role.
+   mechanical repair, use the `ci_repair` role. A repair that changes
+   committed content is committed, then returns through the required
+   validation plan and the pre-PR review before another push; a repair that
+   changes no committed content, an unrelated failure, and a second
+   final-hook failure stop without pushing again. A dispatched pass records
+   `failed` under its validation bound
+   ([dispatched-passes.md](dispatched-passes.md)).
 5. **judgment** — If you cannot tell, assume related and investigate.
 
 Repository hooks are mandatory: a failing hook means the branch is not ready

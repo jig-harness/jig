@@ -4,6 +4,8 @@
  * its own record's token, keeping the `Question:` line that ends its output.
  */
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { LaunchRecord } from "../lib/launches.ts";
 import {
   followupPassArgv,
@@ -162,19 +164,19 @@ describe("a pickup's validation retries", () => {
         "two thirds of it have passed",
         "cause gates-failed",
         "its gate_failure only when the base commit and the failing check are both known",
-        "a pre-push hook that runs the full gates counts as a run",
-        "where the pre-push hook runs the full gates and both runs are spent before a required validation has passed",
+        "a pre-push hook that runs the full gates counts as a run, and a failed run counts too",
+        "the pre-push hook will not run the full gates again; otherwise push nothing, since that push would launch another full run or break the repository's validation rule",
         "A validation required before a commit or the pre-PR review runs and passes before it, and no pre-push hook run can satisfy it",
         "a hook run before it counts as one of its two runs, and the full gate command itself still runs for it when the hook has spent one",
         "Where the final push's hook will run the full gates, the pass makes no push before that validation, so no early hook run spends one of its two runs",
         "the final push's pre-push hook runs after those validations, is never a substitute for one, and reserves one of that validation's two runs",
-        "runs the full gate command itself at most once for that validation before the final push, and a successful validation's first full run leaves the final hook's run as its second",
-        "start the second full run for that validation only once those pass",
-        "that second full run may run before the final push only when the first failed and the commit or pre-PR review requires the validation to pass before it",
+        "runs the full gate command itself at most once for that validation before the final push, and a successful first full run leaves the final hook's run as its second",
+        "a second full run for that validation runs only once those pass and when a run remains that the final push's hook has not reserved",
+        "a failed first direct run leaves no second run before the final push where that hook will run the full gates",
         "When the final push's hook fails, fix what it named and rerun only the checks it named",
-        "then retry the final push at most once; a second final-hook failure stops retrying",
-        "A second final-hook failure records failed the same way and gives the same closing report",
-        "where the repository requires validation before every push, push nothing",
+        "a fix that changes committed content is committed and returns through the required validation plan and the pre-PR review (a new validation with its own two runs) before another push",
+        "a fix that changes nothing committed, an unrelated failure, or a second final-hook failure stops without pushing again, pushes nothing, records failed",
+        "the repository does not require validation before every push",
         "run every full run and targeted check under a timeout that ends before the deadline",
         "start no full run or targeted rerun that cannot finish before it",
         "run every push whose pre-push hook may run the full gates",
@@ -215,6 +217,32 @@ describe("a pickup's validation retries", () => {
       "the repository's validation plan on each member's staged work before its commit and once over the whole batch diff before the pull request are each a required validation of its own, never a retry",
     );
     expect(line).toContain("never drop the whole-batch validation");
+  });
+
+  it("states one canonical validation bound in the prompt and the dispatched-pass reference", () => {
+    const prompt =
+      pickupPassArgv(
+        {
+          ...record,
+          batchItems: [
+            { key: "#1", person: "factory" },
+            { key: "#2", person: "factory" },
+          ],
+        } as unknown as LaunchRecord,
+        [],
+      ).at(-1) ?? "";
+    const line = prompt
+      .split("\n")
+      .find((l) => l.startsWith("Bound validation retries"));
+    expect(line).toBeDefined();
+    const doc = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../skills/do-item/references/dispatched-passes.md",
+      ),
+      "utf8",
+    ).replace(/\s+/g, " ");
+    expect(doc).toContain((line ?? "").replace(/\s+/g, " "));
   });
 
   it("leaves follow-up and steward passes without the pickup's validation bound", () => {
