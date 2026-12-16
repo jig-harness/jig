@@ -53,7 +53,7 @@ import {
   handleReceiptGet,
   handleThreadGet,
 } from "./feed-records.ts";
-import { scopeRecord, seesFleet } from "./feed-scope.ts";
+import { scopeProjection, scopeRecord, seesFleet } from "./feed-scope.ts";
 import {
   decodeFeedCursor,
   encodeFeedCursor,
@@ -73,7 +73,7 @@ import {
   visibleWorldPartitions,
   type WorldDelta,
 } from "./feed-world-load.ts";
-import { DIRECTORY_PARTITION, hostPartition } from "./partitions.ts";
+import { hostPartition } from "./partitions.ts";
 import type { HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 
@@ -238,6 +238,15 @@ async function handleSnapshot(
     }
   }
 
+  const worldHeads = await snapshotWorldHeads(
+    options,
+    context,
+    grant,
+    hosts,
+    rawProjections,
+  );
+  if (!worldHeads.ok) return worldHeads;
+
   const overlaid = await overlayProjectionsForViewer(
     options.ports,
     context,
@@ -253,19 +262,6 @@ async function handleSnapshot(
     );
   }
 
-  const fleetHasLinear =
-    seesFleet(grant) &&
-    hosts.some((host) => host.enrollment.scope.queues.length > 0);
-  const worldPlan = visibleWorldPartitions(hosts, {
-    includeLinear: fleetHasLinear || projectionsHaveLinearRefs(projections),
-  });
-  const worldHeads = await readWorldHeads(
-    options.ports,
-    context,
-    worldPlan.partitions,
-  );
-  if (!worldHeads.ok) return worldHeads;
-
   return ok(
     okFeed({
       at: nowMs,
@@ -278,6 +274,30 @@ async function handleSnapshot(
       health: filterHealthForGrant(health, visibleIds, grant),
     }),
   );
+}
+
+/** Captures the visible world cursor before the snapshot reads its facts. */
+async function snapshotWorldHeads(
+  options: FeedRouteOptions,
+  context: UnitContext,
+  grant: ViewerGrant,
+  hosts: readonly ResolvedHost[],
+  rawProjections: readonly HostRepoProjection[],
+): Promise<Outcome<Readonly<Record<string, WorldCursorHead>>>> {
+  // A later webhook may make this snapshot newer than its cursor, but cannot
+  // make an update disappear between the snapshot and its following changes
+  // request.
+  const visibleProjections = seesFleet(grant)
+    ? rawProjections
+    : rawProjections.map((projection) => scopeProjection(grant, projection));
+  const fleetHasLinear =
+    seesFleet(grant) &&
+    hosts.some((host) => host.enrollment.scope.queues.length > 0);
+  const worldPlan = visibleWorldPartitions(hosts, {
+    includeLinear:
+      fleetHasLinear || projectionsHaveLinearRefs(visibleProjections),
+  });
+  return readWorldHeads(options.ports, context, worldPlan.partitions);
 }
 
 /** A host's slots from its newest repository line; `undefined` when that line carries none. */
@@ -510,18 +530,12 @@ async function includeLinearForChanges(
   context: UnitContext,
   grant: ViewerGrant,
   hosts: readonly ResolvedHost[],
-  decodedWorld: FeedCursorData["world"],
   nowMs: number,
 ): Promise<Outcome<boolean>> {
   const anyQueues = hosts.some(
     (host) => host.enrollment.scope.queues.length > 0,
   );
   if (seesFleet(grant) && anyQueues) return ok(true);
-  if (
-    decodedWorld === undefined ||
-    !Object.hasOwn(decodedWorld, DIRECTORY_PARTITION)
-  )
-    return ok(false);
   for (const host of hosts) {
     const loaded = await loadHostProjections(
       options.ports,
@@ -683,7 +697,6 @@ async function evaluateChangesPass(
     context,
     grant,
     hosts,
-    decoded.world,
     nowMs,
   );
   if (!includeLinear.ok) return includeLinear;

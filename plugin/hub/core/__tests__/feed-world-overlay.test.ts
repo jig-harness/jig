@@ -700,6 +700,19 @@ describe("feed world-state overlay", () => {
       by: "facts",
       how: "closed on tracker (observed by hub)",
     });
+
+    const followup = overlayProjectionWithWorld(
+      makeProjection({
+        ready: [],
+        needs: [sampleNeed({ pr: null, stage: "followup" })],
+        queue: [sampleQueued({ pr: null, stage: "followup" })],
+      }),
+      emptyWorld({
+        linearIssues: new Map([["ENG-42", targetFromWrite(doneWrite)]]),
+      }),
+    );
+    expect(followup.line?.needs).toHaveLength(1);
+    expect(followup.line?.queue).toHaveLength(1);
   });
 
   test("periodic sweep confirmedAt on old checks/reviews does not demote ready cards, and post-merge followups keep merged world state", () => {

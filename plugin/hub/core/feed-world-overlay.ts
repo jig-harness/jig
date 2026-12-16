@@ -500,7 +500,7 @@ function overlayOneQueued(
   );
   if (issueOverlay === null) return queued;
   ctx.note(issueOverlay.observedMs);
-  if (issueOverlay.closed) {
+  if (queued.stage !== "followup" && issueOverlay.closed) {
     ctx.recordSettled(
       settledEntryFor({
         repo: queued.repo,
