@@ -239,6 +239,59 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    [mappings.md](mappings.md#the-post-merge-stage) says how each class is
    checked per forge and tracker.
 
+## Checking a description against the diff: a study
+
+A pull request description is how a reviewer learns what a change intends.
+When it omits a side effect, claims more than the diff does, or calls
+unfinished work done, a reviewer who reads the description first tends to
+review what it says rather than what the diff does. An intent-aware
+reviewer that also sees the issue and its acceptance criteria is better at
+checking completeness, but those same inputs can lead it to repeat an
+inaccurate account.
+
+A [blind reading](../../GLOSSARY.md#blind-reading) of the diff is an
+independent account of its observable behaviour, written from only the
+relevant diff and bounded code context, before the reader sees the
+description. Title, commit messages, issue text, prior reviews, check
+results and future fixes are excluded, and a changed description alone
+cannot change the reader's input. Freeze the account before a separate
+comparison sees the description:
+
+1. **Freeze the sample.** Take delegated-merge candidates whose eligibility
+   is known, and match each diff, description version and review to the
+   same head and time. Report missing evidence; never substitute a later
+   edited description.
+2. **Read the diff blind.** Write the account from the diff and bounded
+   code context alone, and freeze it against the packet's digest.
+3. **Compare the description with the frozen account.** Record each claim
+   as an accurate summary, a harmless wording difference, an omitted side
+   effect, scope creep or a claim of unfinished behaviour. Ground each
+   material discrepancy (the last three) in a path and line in the diff.
+   Keep known examples apart from ordinary cases.
+4. **Compare the same review with and without the account.** Shuffle the
+   claims without arm labels for an independent grader, and map its
+   confirmed, refuted and unknown verdicts back after grading. Count
+   confirmed additions, misses, false alarms introduced and avoided, and
+   unknowns, with sample size by change size and latency and cost against
+   predeclared limits.
+
+This is **not [checking intent](../../GLOSSARY.md#checking-intent)**:
+whether the change does what the issue and its acceptance criteria asked
+is a different question. An accurate description can still be the wrong
+change. Whether the account earns a place in review is marginal value,
+and M8's [parity report](../M8-learning-loop/README.md#status) measures
+it; a study's counts are the evidence a larger trial would need.
+
+Ordinary semantic review is preserved: the account adds beside it and
+never replaces it, and this is no mandatory review, comment or merge gate.
+Jig builds no blind reader profile and no model runner; the proposed
+Procedures pilot judge sees the baseline, so it cannot serve as the blind
+reader unchanged. An experimental, read-only study
+([tools/blind-reading/](../../tools/blind-reading/README.md)) freezes the
+sample and packets, shuffles the claims and grades them; its
+[design](../../design/blind-reading-study.md) names the result that would
+justify a larger trial ([Future](#future)).
+
 ## Maturity levels
 
 - **Lite** — PRs open as drafts (or Ready, where the repository declares
@@ -435,3 +488,12 @@ merge request. The concrete GitHub wiring
 is in [mappings.md](mappings.md#delegated-merge-on-github), beside the other
 forge implementations. See also the [configuration](../../plugin/CONFIGURATION.md#delegated-merge)
 and [decision](../../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
+
+### Future
+
+- **A review lens for description accuracy.** Comparing a description
+  with a blind reading of the diff waits on the study
+  ([the practice](#checking-a-description-against-the-diff-a-study),
+  [its design](../../design/blind-reading-study.md)) and on M8's measurement
+  of marginal value. Until a result supports it, the practice stays
+  advisory, and no maturity level asks for it.

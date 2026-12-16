@@ -31,6 +31,9 @@ also open and remove worktree workspaces by hand. `protocol/` generates the
 [Jig Protocol](../GLOSSARY.md)'s chapters in `plugin/protocol/` from the
 code's own tables and checks them
 ([Protocol maintainer reference](protocol/README.md)).
+[blind-reading/](blind-reading/README.md) is an experimental, read-only
+study of pull request review: whether a blind reading of the diff catches
+misleading pull request descriptions.
 
 ## Runtime choice
 
