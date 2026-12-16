@@ -595,6 +595,14 @@ function zeroCapBlock(slots: Slots): string | null {
   return `${slots.account.name}: max_per_account is 0${source === undefined ? "" : ` (from ${source})`}`;
 }
 
+/** A zero cap on the account, or on the stage of its reserved launch, closes even that launch's slot. */
+function zeroReplayBlock(
+  slots: Slots,
+  record: { action?: LaunchRecord["action"] },
+): string | null {
+  return zeroCapBlock(slots) ?? zeroReplayStageBlock(slots, record);
+}
+
 /** Whether an account still satisfies the local conditions on its reserved launch. */
 export function replaySlotBlock(
   slots: Slots,
@@ -625,7 +633,7 @@ export function replaySlotBlock(
   if (refused !== null) return `${slots.account.name}: ${refused}`;
   const weightBlock = accountWeightBlock(slots);
   if (weightBlock !== null) return `${slots.account.name}: ${weightBlock}`;
-  const zeroCap = zeroCapBlock(slots) ?? zeroReplayStageBlock(slots, record);
+  const zeroCap = zeroReplayBlock(slots, record);
   if (zeroCap !== null) return zeroCap;
   if (
     harnessNamed(record.vendor)?.capabilities.bypassOptIn === true &&
