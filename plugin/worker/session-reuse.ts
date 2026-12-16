@@ -208,8 +208,14 @@ type LockResult =
   | { state: "busy" }
   | { state: "failed"; reason: string };
 
-/** Locks this process holds, so a signal teardown can release them. */
-const heldLocks = new Set<string>();
+/**
+ * Locks this process holds, so a signal teardown can release them, each with
+ * the fresh session it started (and whose transcript no record names yet).
+ */
+const heldLocks = new Map<
+  string,
+  { configDir: string; freshSession: string } | null
+>();
 
 /** Create the lock file holding this process's identity; only `EEXIST` means held. */
 function createLock(path: string): LockResult {
@@ -221,7 +227,7 @@ function createLock(path: string): LockResult {
     });
   });
   if (made.ok) {
-    heldLocks.add(path);
+    heldLocks.set(path, null);
     return { state: "taken" };
   }
   if (errnoCode(made.failure.cause) === "EEXIST") return { state: "busy" };
@@ -260,9 +266,13 @@ function takeLock(path: string, ttlMs: number, nowMs: number): LockResult {
   return createLock(path);
 }
 
-/** Release every session lock this process holds (signal teardown). */
+/**
+ * Release every session lock this process holds (signal teardown), removing
+ * the transcript of each fresh session no record names yet.
+ */
 export function releaseAllSessionLocks(): void {
-  for (const path of [...heldLocks]) {
+  for (const [path, fresh] of [...heldLocks]) {
+    if (fresh !== null) removeTranscripts(fresh.configDir, fresh.freshSession);
     removeQuietly(path);
     heldLocks.delete(path);
   }
@@ -414,9 +424,15 @@ export function planSession(params: {
     params.ttlMs,
   );
   const resume = prior !== null && note === null;
+  const id = resume ? prior.session_id : randomUUID();
+  if (!resume)
+    heldLocks.set(lockPath, {
+      configDir: identity.config_dir,
+      freshSession: id,
+    });
   return {
     key,
-    argv: { id: resume ? prior.session_id : randomUUID(), resume },
+    argv: { id, resume },
     note,
     lockPath,
     recordPath,
@@ -442,9 +458,9 @@ export function planBriefSession(params: {
   return planSession({ ...rest, key, stateDir: stateDir ?? workerStateRoot() });
 }
 
-/** Give back the per-key lock. */
+/** Give back the per-key lock, unless a signal teardown already did. */
 export function releaseSession(plan: SessionPlan | null): void {
-  if (plan?.lockPath == null) return;
+  if (plan?.lockPath == null || !heldLocks.has(plan.lockPath)) return;
   removeQuietly(plan.lockPath);
   heldLocks.delete(plan.lockPath);
 }
@@ -466,6 +482,9 @@ export function finishSession(
     note: plan.note,
   };
   if (plan.argv === null) return base;
+  // The run is settled here, so a later teardown leaves its transcript alone.
+  if (plan.lockPath !== null && heldLocks.has(plan.lockPath))
+    heldLocks.set(plan.lockPath, null);
   const { id, resume } = plan.argv;
   const answered = status === "ok" || status === "blocked";
   if (answered) {

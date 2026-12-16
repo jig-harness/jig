@@ -21,6 +21,7 @@ import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { reapExpiredRuns } from "../reaper.ts";
 import {
   planSession,
+  releaseAllSessionLocks,
   releaseSession,
   type SessionRecord,
   sessionRecordPath,
@@ -171,6 +172,23 @@ describe("planSession", () => {
     const second = planSession(common(root, join(root, "cfg")));
     expect(second.argv).toBeNull();
     expect(second.note).toBe("session busy");
+  });
+
+  test("signal teardown removes an unsettled fresh session's transcript and lock", () => {
+    const root = scratch();
+    const configDir = join(root, "cfg");
+    const plan = planSession(common(root, configDir));
+    expect(plan.argv?.resume).toBe(false);
+    const id = plan.argv?.id ?? "";
+    const transcript = writeTranscript(configDir, id);
+    releaseAllSessionLocks();
+    expect(existsSync(transcript)).toBe(false);
+    const lockPath = plan.lockPath ?? "";
+    expect(existsSync(lockPath)).toBe(false);
+    // The run's own release afterwards leaves a lock another process took alone.
+    writeFileSync(lockPath, "{}");
+    releaseSession(plan);
+    expect(existsSync(lockPath)).toBe(true);
   });
 
   test("a lock older than the ttl is replaced", () => {

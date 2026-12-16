@@ -2531,9 +2531,11 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   exactly one `--brief`. Reuse works for Claude Code workers in `--mode ro` and
   `--mode inplace`; other harnesses and `--mode patch` run fresh. A session
   record under `~/.local/state/jig/workers/sessions/` is scoped to the parent
-  session and key, so a run with no parent session (no `--parent-session`
-  and no harness or dispatcher session variable) always runs fresh, and the next run resumes it only when the account, mode,
-  role, directory and model match and the harness transcript is still there.
+  session and key: a run with no parent session (no `--parent-session` and
+  no harness or dispatcher session variable) always runs fresh. The next run
+  resumes the recorded session only when the account, mode, role, directory,
+  model and configuration directory match and the harness transcript is still
+  there.
   Records expire with `workers.ttl`, and the expiry removes the transcript
   too; one run at a time may hold a key, and a lock left by a run that died
   is replaced once its holder is gone. Whenever a run cannot reuse a
