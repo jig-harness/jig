@@ -8,6 +8,7 @@
  */
 
 import { isRecord } from "../../../../../shared/guards.ts";
+import { observationProblem, type RoundObservation } from "./round-records.ts";
 import {
   isRoundObservation,
   type LedgerRoundObservation,
@@ -76,7 +77,7 @@ export function roundFactsFor(
  * not mean, and storing the rest would hide that.
  */
 function inputProblem(value: Record<string, unknown>): string | null {
-  const { paths, severe, blobs, round, evidence } = value;
+  const { paths, severe, blobs, round } = value;
   if (
     round !== undefined &&
     !(typeof round === "number" && Number.isInteger(round) && round >= 1)
@@ -86,11 +87,6 @@ function inputProblem(value: Record<string, unknown>): string | null {
     return "paths must be a list of strings";
   if (severe !== undefined && typeof severe !== "boolean")
     return "severe must be true or false";
-  if (
-    evidence !== undefined &&
-    (!isRecord(evidence) || !isRoundObservation({ ...evidence, round: 1 }))
-  )
-    return "evidence must be a well-formed round observation";
   return blobs === undefined ? null : blobsProblem(blobs, paths as string[]);
 }
 
@@ -120,8 +116,10 @@ function judgedProblem(judged: unknown): string | null {
 
 /**
  * Read the JSON form of `record-paths --stdin-json`: `{"paths": [...],
- * "severe"?: bool, "blobs"?: {path: id}, "round"?: n}`, or the problem that makes the
- * text not one, so the command refuses it rather than storing a guess.
+ * "severe"?: bool, "blobs"?: {path: id}, "round"?: n, "evidence"?: {…}}`
+ * (`evidence` is the gate's reading of the round, `round-records.ts`), or the
+ * problem that makes the text not one, so the command refuses it rather than
+ * storing a guess.
  */
 export function parseRoundInput(text: string):
   | {
@@ -129,7 +127,8 @@ export function parseRoundInput(text: string):
       facts: RoundFacts;
       round?: number;
       judged?: RoundFacts;
-      evidence?: RecordedRoundEvidence;
+      evidence?: RoundObservation;
+      roundEvidence?: RecordedRoundEvidence;
     }
   | { problem: string } {
   let value: unknown;
@@ -141,9 +140,17 @@ export function parseRoundInput(text: string):
     };
   }
   if (!isRecord(value)) return { problem: "not a JSON object" };
-  const problem = inputProblem(value) ?? judgedProblem(value.judged);
+  const problem =
+    inputProblem(value) ??
+    judgedProblem(value.judged) ??
+    observationProblem(value.evidence) ??
+    (value.roundEvidence !== undefined &&
+    (!isRecord(value.roundEvidence) ||
+      !isRoundObservation({ ...value.roundEvidence, round: 1 }))
+      ? "roundEvidence must be a well-formed round observation"
+      : null);
   if (problem !== null) return { problem };
-  const { severe, blobs, evidence } = value as RoundFacts & {
+  const { severe, blobs } = value as RoundFacts & {
     evidence?: RecordedRoundEvidence;
   };
   const judged = value.judged;
@@ -151,7 +158,14 @@ export function parseRoundInput(text: string):
     paths: value.paths as string[],
     ...(judged === undefined ? {} : { judged: judged as RoundFacts }),
     ...(value.round === undefined ? {} : { round: value.round as number }),
-    ...(evidence === undefined ? {} : { evidence }),
+    ...(value.evidence === undefined
+      ? {}
+      : { evidence: value.evidence as RoundObservation }),
+    ...(value.roundEvidence === undefined
+      ? {}
+      : {
+          roundEvidence: value.roundEvidence as RecordedRoundEvidence,
+        }),
     facts: {
       ...(severe === undefined ? {} : { severe }),
       ...(blobs === undefined ? {} : { blobs }),

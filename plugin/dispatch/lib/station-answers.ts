@@ -83,6 +83,8 @@ import {
 } from "./station-answer-store.ts";
 import type { Action, RepoReport } from "./types.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
+import { stateRoot } from "../receipts.ts";
+import { tailnetSenders } from "./dashboard-act-log.ts";
 
 /** Before any park: a decision the tick framed has no park time, and its digest binds an answer. */
 const EPOCH = "1970-01-01T00:00:00.000Z";
@@ -796,6 +798,9 @@ async function actedOn(
     digest,
     answer: `${counted.url} ${counted.at}`,
     author: counted.author,
+    ...(counted.authenticatedBy === undefined
+      ? {}
+      : { authenticatedBy: counted.authenticatedBy }),
     option: counted.choice?.option ?? "",
   };
   const prior = actedAnswer(row, root);
@@ -874,6 +879,21 @@ async function settleOne(
   }
   const { comments, own, sent } = listed.value;
   const read = readStationAnswers(decision, comments, sent);
+  const senders = tailnetSenders(root ?? stateRoot());
+  const withSender = <
+    T extends {
+      author: string;
+      url: string;
+      authenticatedBy?: "forge" | "tracker" | "tailnet";
+    },
+  >(
+    answer: T,
+  ): T => {
+    const login = senders.get(answer.url);
+    return login === undefined
+      ? answer
+      : { ...answer, author: login, authenticatedBy: "tailnet" as const };
+  };
   const unverified = comments.some((c) =>
     unverifiedAuthority(c, (as) => answerOf(decision, as)),
   );
@@ -888,12 +908,18 @@ async function settleOne(
   }
   const answered: StationAnswered = {
     digest,
-    answers: read.answers.map(answerView),
+    answers: read.answers.map((a) => withSender(answerView(a))),
     ...(read.state === undefined ? {} : { state: read.state }),
   };
   action.answered = answered;
   if (read.counted === undefined) return false;
-  const acted = await actedOn(framed, read.counted, slug, ports, root);
+  const acted = await actedOn(
+    framed,
+    withSender(read.counted),
+    slug,
+    ports,
+    root,
+  );
   if (acted !== null) answered.acted = acted;
   return acted?.outcome === "held";
 }

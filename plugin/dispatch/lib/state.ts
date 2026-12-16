@@ -775,6 +775,11 @@ export const MIGRATIONS: readonly Migration[] = [
     additive: false,
     sql: "ALTER TABLE release_needs ADD COLUMN closed INTEGER NOT NULL DEFAULT 0;",
   },
+  {
+    // The system that named an answer's author, when the dashboard's own send vouched for it (`station-answer-store.ts`).
+    additive: true,
+    sql: "ALTER TABLE station_answers ADD COLUMN authenticated_by TEXT;",
+  },
 ];
 
 /**

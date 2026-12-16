@@ -123,6 +123,8 @@ export interface Fixture {
       authorRepositoryWriter?: boolean;
       body: string;
       bot?: boolean;
+      /** The forge's comment id, which its permalink then ends in. Default: a permalink without one. */
+      id?: number;
     }>;
   }>;
   addressed?: string[];

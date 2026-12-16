@@ -7,13 +7,10 @@ machine settings. These are study instructions and synthetic examples.
 [ADR-0032](adr/ADR-0032-procedure-permissions.md) governs both sources.
 
 The [Procedures](../design/procedures.md#review) and
-[Exchange](../design/exchange.md#review) records agree. On 2026-12-15 the
-independent Codex reviewer `fresh_critique` reviewed both designs and their
-build order at `eba985beb69b3a04bbbad188ae3ca3d2f60df064`. That review covers
-the designs at that commit. Both were edited before they merged, including
-the build rows for isolation and Exchange evaluation contributions. Those
-edits need an independent review, or a recorded disposition, before the
-work they touch is cleared. After this protocol,
+[Exchange](../design/exchange.md#review) records hold the reviews of both
+designs. The build row for Exchange evaluation contributions needs an
+independent review, or a recorded disposition, before the work it touches is
+cleared. After this protocol,
 resolution with offline preview, isolation and local storage can proceed
 independently. The checks need resolution and isolation. The study needs
 all of them. Directory experiments remain separate.
@@ -28,10 +25,10 @@ override. The examples below use short labels for full identifiers. The
 table, pin and responses are illustrative. Concrete assets, reader versions,
 revisions and digests are frozen when the fixtures exist.
 
-| Instance | Source and assets | What the host resolves |
-| --- | --- | --- |
-| `machine-defaults` | Inline `docs/defaults` in trusted `study.yaml`, with adjacent `defaults.ts` and `defaults.md` | Manual version 1 check, named snapshot readers, Bun runtime, `investigator` instructions, local report. No listing needed. |
-| `service-tests` | `engineering/ci/efficiency` at fixture `example/maintenance` commit `0123456789abcdef0123456789abcdef01234567` | Verify the local tree, `catalog.yaml` mapping and [definition](../design/procedures.md#a-procedure-an-organization-maintains), including `check.ts` and `judge.md`. Bind the typed path list and only the declared `budget.timeout` override. |
+| Instance           | Source and assets                                                                                              | What the host resolves                                                                                                                                                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `machine-defaults` | Inline `docs/defaults` in trusted `study.yaml`, with adjacent `defaults.ts` and `defaults.md`                  | Manual version 1 check, named snapshot readers, Bun runtime, `investigator` instructions, local report. No listing needed.                                                                                                                    |
+| `service-tests`    | `engineering/ci/efficiency` at fixture `example/maintenance` commit `0123456789abcdef0123456789abcdef01234567` | Verify the local tree, `catalog.yaml` mapping and [definition](../design/procedures.md#a-procedure-an-organization-maintains), including `check.ts` and `judge.md`. Bind the typed path list and only the declared `budget.timeout` override. |
 
 Record canonical source, pin, supplied and resolved values, grants and
 SHA-256 digests of the definition and **every consumed asset** by relative
@@ -98,22 +95,33 @@ these rows share the Jig repository and observation time 2026-12-16T00:00Z.
 Each letter after a reader identifies an evidence record with a distinct
 content digest.
 
-| Case and scope | Version 1 manifest inputs at the head of the comparison | Coverage |
-| --- | --- | --- |
-| D, d0 to d1, `progress_review.enabled` | changed_paths P, configuration_reference R, setting_behavior S | Complete |
-| T, t0 to t1, `services/example` | changed_paths F, test_ownership O, validation_plan V, workflow_scope W | Complete for simulated selection |
-| U, u0 to u1, same service | changed_paths G, test_ownership H, validation_plan I, workflow_scope unavailable | Missing historical workflow. Preserve U as incomplete and skip inference. |
+| Case and scope                         | Version 1 manifest inputs at the head of the comparison                          | Coverage                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| D, d0 to d1, `progress_review.enabled` | changed_paths P, configuration_reference R, setting_behavior S                   | Complete                                                                  |
+| T, t0 to t1, `services/example`        | changed_paths F, test_ownership O, validation_plan V, workflow_scope W           | Complete for simulated selection                                          |
+| U, u0 to u1, same service              | changed_paths G, test_ownership H, validation_plan I, workflow_scope unavailable | Missing historical workflow. Preserve U as incomplete and skip inference. |
 
 Freeze the validated, sanitized check response first. For example, D uses
 an intentionally altered reference and probes both omission and explicit
 enablement through the reader and the behavior it controls.
 
 ```json
-{"version":1,"case":"D","status":"complete","findings":[
-  {"id":"A","kind":"default","scope":"progress_review.enabled",
-   "cause":"stale-default","evidence":["R","S"],
-   "claim":"The reference says on. Omission disables review.",
-   "recommendation":"Document the default as off."}]}
+{
+  "version": 1,
+  "case": "D",
+  "status": "complete",
+  "findings": [
+    {
+      "id": "A",
+      "kind": "default",
+      "scope": "progress_review.enabled",
+      "cause": "stale-default",
+      "evidence": ["R", "S"],
+      "claim": "The reference says on. Omission disables review.",
+      "recommendation": "Document the default as off."
+    }
+  ]
+}
 ```
 
 Give the judge the same snapshot and frozen response as untrusted data,
@@ -127,13 +135,30 @@ that to missing ownership (B). Its frozen response is
 The judge returns
 
 ```json
-{"version":1,"case":"T","status":"complete","dispositions":[
-  {"id":"B","decision":"dismiss","evidence":["F","V","W"],
-   "reason":"A shared dependency independently requires every test."}],
- "additions":[{"id":"C","kind":"coverage","scope":"services/example",
-   "cause":"missing-test","evidence":["F","O","V"],
-   "claim":"A required test for another changed path is absent from the suite.",
-   "recommendation":"Restore the missing test to the suite."}]}
+{
+  "version": 1,
+  "case": "T",
+  "status": "complete",
+  "dispositions": [
+    {
+      "id": "B",
+      "decision": "dismiss",
+      "evidence": ["F", "V", "W"],
+      "reason": "A shared dependency independently requires every test."
+    }
+  ],
+  "additions": [
+    {
+      "id": "C",
+      "kind": "coverage",
+      "scope": "services/example",
+      "cause": "missing-test",
+      "evidence": ["F", "O", "V"],
+      "claim": "A required test for another changed path is absent from the suite.",
+      "recommendation": "Restore the missing test to the suite."
+    }
+  ]
+}
 ```
 
 Additions use the check finding shape. Reject malformed, duplicate,
@@ -197,13 +222,13 @@ to assign an owner for the same gap yields one confirmed gain and one
 avoided alarm in a single paired group. Count that gain once toward the
 additions threshold.
 
-| Synthetic finding | Judge | Independent grade | Paired effect |
-| --- | --- | --- | --- |
-| D/A, wrong documented default | Uncertain | Confirmed by R and S | Valid retained |
-| T/B, missing owner, recommend narrowing | Dismiss | Ownership gap confirmed by O, narrowing refuted by V and W | One false alarm avoided, zero valid losses |
-| T/C, another path lacks a required test | Add | Confirmed by plan and ownership | Valid addition |
-| Separate control E, wording may mislead | Confirm | Unknown, ambiguous promise | Unknown retained |
-| Separate control F, disputed recommendation | Dismiss | Unknown | Unknown removed, no credit |
+| Synthetic finding                           | Judge     | Independent grade                                          | Paired effect                              |
+| ------------------------------------------- | --------- | ---------------------------------------------------------- | ------------------------------------------ |
+| D/A, wrong documented default               | Uncertain | Confirmed by R and S                                       | Valid retained                             |
+| T/B, missing owner, recommend narrowing     | Dismiss   | Ownership gap confirmed by O, narrowing refuted by V and W | One false alarm avoided, zero valid losses |
+| T/C, another path lacks a required test     | Add       | Confirmed by plan and ownership                            | Valid addition                             |
+| Separate control E, wording may mislead     | Confirm   | Unknown, ambiguous promise                                 | Unknown retained                           |
+| Separate control F, disputed recommendation | Dismiss   | Unknown                                                    | Unknown removed, no credit                 |
 
 A, B and C illustrate retention, dismissal and addition. D tallies one
 valid retention. T tallies one avoided alarm and one gain, with no loss and
