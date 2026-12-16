@@ -5,17 +5,12 @@
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { rmSync } from "node:fs";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { listVerifiedComments } from "../scripts/list_comments.ts";
 import type { Tracker } from "../scripts/lib/tracker/port.ts";
-import { gitCleanEnv, linearApiStub, SCRIPTS } from "./scripts-harness.ts";
+import { runListComments } from "./scripts-harness.ts";
 
-const OP = "query TrackerComments";
 const comments = (nodes: string, pageInfo = '{"hasNextPage":false}') =>
   `{"data":{"issue":{"id":"uuid-1","comments":{"pageInfo":${pageInfo},"nodes":${nodes}}}}}`;
 
@@ -31,33 +26,8 @@ describe("list_comments.ts --verified", () => {
   const run = (
     args: string[],
     payload: string,
-    more: Array<{ variables: string; payload: string }> = [],
-  ) => {
-    const bin = mkdtempSync(join(tmpdir(), "do-item-verified-comments-"));
-    dirs.push(bin);
-    writeFakeProgram(
-      join(bin, "linear"),
-      linearApiStub([
-        {
-          operation: OP,
-          variables: '{"id":"ENG-1","team":"ENG","after":null}',
-          payload,
-        },
-        ...more.map((m) => ({ operation: OP, ...m })),
-      ]),
-    );
-    return spawnSync(
-      process.execPath,
-      [join(SCRIPTS, "list_comments.ts"), ...args],
-      {
-        encoding: "utf8",
-        env: {
-          ...gitCleanEnv(),
-          PATH: `${bin}${delimiter}${process.env.PATH}`,
-        },
-      },
-    );
-  };
+    more?: Array<{ variables: string; payload: string }>,
+  ) => runListComments(dirs, args, payload, more);
 
   const page = (user: string, id = "c1", body = "hello") =>
     `{"id":"${id}","url":"https://tracker.example/${id}","body":"${body}","createdAt":"2026-09-01T00:00:00.000Z","editedAt":null,"user":${user}}`;

@@ -85,50 +85,45 @@ describe.each(EPIC_FORMS)(
       });
     });
 
-    it.each([false, true])(
-      "requires acceptance after a REJECT, waived: %p, and says a waiver cannot override it",
-      (waived) => {
-        const r = decide(fact("REJECT", waived));
-        expect(r).toMatchObject({
-          verdict: "acceptance_required",
-          parentState: null,
-          parentStateName: null,
-        });
-        expect(r.reason).toContain("REJECT");
-        expect(r.reason).toContain("a waiver cannot override it");
-        expect(r.reason).toContain("/jig:accept-epic");
-      },
-    );
-
-    it.each([false, true])(
-      "requires acceptance after an invalid newest verdict, waived: %p, and trusts no older one",
-      (waived) => {
-        const r = decide(fact("invalid", waived));
-        expect(r).toMatchObject({
-          verdict: "acceptance_required",
-          parentState: null,
-        });
-        expect(r.reason).toContain("newest acceptance verdict is invalid");
-        expect(r.reason).toContain("no older verdict is trusted");
-        expect(r.reason).toContain("/jig:accept-epic");
-      },
-    );
-
-    it.each([false, true])(
-      "requires follow-ups settled after an ACCEPT-WITH-FOLLOWUPS, waived: %p, and never sets a status",
-      (waived) => {
-        const r = decide(fact("ACCEPT-WITH-FOLLOWUPS", waived));
-        expect(r).toMatchObject({
-          verdict: "followups_required",
-          parentState: null,
-          parentStateName: null,
-        });
-        expect(r.reason).toContain("epic-sweep.ts --settle-followups");
-        expect(r.reason).toContain("status-page entries");
-        expect(r.reason).toContain("fresh /jig:accept-epic");
-        expect(r.reason).toContain("epic-sweep.ts --close-accepted");
-      },
-    );
+    describe.each([
+      [
+        "REJECT",
+        "acceptance_required",
+        ["REJECT", "a waiver cannot override it", "/jig:accept-epic"],
+      ],
+      [
+        "invalid",
+        "acceptance_required",
+        [
+          "newest acceptance verdict is invalid",
+          "no older verdict is trusted",
+          "/jig:accept-epic",
+        ],
+      ],
+      [
+        "ACCEPT-WITH-FOLLOWUPS",
+        "followups_required",
+        [
+          "epic-sweep.ts --settle-followups",
+          "status-page entries",
+          "fresh /jig:accept-epic",
+          "epic-sweep.ts --close-accepted",
+        ],
+      ],
+    ] as const)("after a newest verdict of %s", (newest, outcome, says) => {
+      it.each([false, true])(
+        "never sets a status and says what is owed, waived: %p",
+        (waived) => {
+          const r = decide(fact(newest, waived));
+          expect(r).toMatchObject({
+            verdict: outcome,
+            parentState: null,
+            parentStateName: null,
+          });
+          for (const text of says) expect(r.reason).toContain(text);
+        },
+      );
+    });
 
     it.each([false, true])(
       "sets done on a clean ACCEPT, waived: %p",
