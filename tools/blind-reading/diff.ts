@@ -45,11 +45,40 @@ function nameWith(raw: string, prefix: "a/" | "b/"): string | null {
   return name.slice(prefix.length);
 }
 
-/** The two paths `diff --git` names, for a binary file with no `+++` line. */
-function headerPaths(rest: string): {
+interface PathPair {
   oldPath: string | null;
   newPath: string | null;
-} {
+}
+
+function pathPairAt(rest: string, at: number): PathPair | null {
+  const oldRaw = rest.slice(0, at);
+  if (!oldRaw.startsWith("a/")) return null;
+  try {
+    return {
+      oldPath: nameWith(oldRaw, "a/"),
+      newPath: nameWith(rest.slice(at + 1), "b/"),
+    };
+  } catch {
+    // A quoted prefix still needs its unquoted pair; keep looking.
+    return null;
+  }
+}
+
+function headerPairs(rest: string): PathPair[] {
+  const pairs: PathPair[] = [];
+  for (
+    let at = rest.indexOf(" b/");
+    at !== -1;
+    at = rest.indexOf(" b/", at + 1)
+  ) {
+    const pair = pathPairAt(rest, at);
+    if (pair !== null) pairs.push(pair);
+  }
+  return pairs;
+}
+
+/** The two paths `diff --git` names, for a binary file with no `+++` line. */
+function headerPaths(rest: string): PathPair {
   const tokens = rest.match(/"(?:\\.|[^"\\])*"|\S+/g) ?? [];
   if (tokens.length === 2) {
     return {
@@ -57,26 +86,12 @@ function headerPaths(rest: string): {
       newPath: nameWith(tokens[1] ?? "", "b/"),
     };
   }
-  if (tokens.length > 2) {
-    for (
-      let at = rest.indexOf(" b/");
-      at !== -1;
-      at = rest.indexOf(" b/", at + 1)
-    ) {
-      const oldRaw = rest.slice(0, at);
-      const newRaw = rest.slice(at + 1);
-      if (!oldRaw.startsWith("a/")) continue;
-      try {
-        return {
-          oldPath: nameWith(oldRaw, "a/"),
-          newPath: nameWith(newRaw, "b/"),
-        };
-      } catch {
-        // A quoted prefix still needs its unquoted pair; keep looking.
-      }
-    }
-  }
-  return { oldPath: null, newPath: null };
+  if (tokens.length <= 2) return { oldPath: null, newPath: null };
+  const pairs = headerPairs(rest);
+  const same = pairs.find(
+    (pair) => pair.oldPath !== null && pair.oldPath === pair.newPath,
+  );
+  return same ?? pairs[0] ?? { oldPath: null, newPath: null };
 }
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;

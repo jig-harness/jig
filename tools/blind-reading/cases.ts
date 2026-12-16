@@ -350,10 +350,10 @@ interface DetailsRead {
 function readDetails(
   item: Field,
   basics: Basics,
+  eligibility: "eligible" | "ineligible" | null,
   add: (code: string, detail: string) => void,
 ): DetailsRead {
-  const unknownEligibility = typeof item.delegatedMerge !== "boolean";
-  const eligibility = readEligibility(item, add);
+  const unknownEligibility = eligibility === null;
   const diff = readDiffFile(item, add);
   const issue = parseIssue(item.issue);
   if (issue === null) {
@@ -436,21 +436,17 @@ function readCandidate(raw: unknown, index: number): CandidateRead {
     reasons.push({ case: id, code, detail });
   };
   const basics = readBasics(item, add);
-  const details = basics === null ? null : readDetails(item, basics, add);
+  const eligibility = readEligibility(item, add);
+  const details =
+    basics === null ? null : readDetails(item, basics, eligibility, add);
   const value = details?.value ?? null;
-  const eligibility =
-    typeof item.delegatedMerge === "boolean"
-      ? item.delegatedMerge
-        ? "eligible"
-        : "ineligible"
-      : null;
   if (basics === null || value === null || reasons.length > 0) {
     return {
       id,
       candidate: null,
       reasons,
       editedLater: details?.carriedLater ?? false,
-      unknownEligibility: details?.unknownEligibility ?? false,
+      unknownEligibility: eligibility === null,
       eligibility,
     };
   }
@@ -476,7 +472,7 @@ function readCandidate(raw: unknown, index: number): CandidateRead {
     },
     reasons,
     editedLater: details?.carriedLater ?? false,
-    unknownEligibility: details?.unknownEligibility ?? false,
+    unknownEligibility: eligibility === null,
     eligibility,
   };
 }

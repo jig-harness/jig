@@ -40,7 +40,7 @@ export interface BlindPacket {
   head: string;
   diff: string;
   context: ContextChunk[];
-  /** Changed paths whose context was absent, outside the supplied text or truncated. */
+  /** Changed paths whose context was absent, started past the text or was truncated. */
   missing: string[];
   /** SHA-256 over the packet's content, excluding this field. */
   id: string;

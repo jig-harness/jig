@@ -125,6 +125,15 @@ describe("diff.ts", () => {
     expect(() => parseDiff(diff)).toThrow(DiffError);
   });
 
+  it("prefers the split where an unquoted binary header's paths agree", () => {
+    const diff = [
+      "diff --git a/assets/old b/logo.png b/assets/old b/logo.png",
+      "Binary files a/assets/old b/logo.png and b/assets/old b/logo.png differ",
+    ].join("\n");
+    const files = parseDiff(diff);
+    expect(files[0]?.path).toBe("assets/old b/logo.png");
+  });
+
   it("reads paths with spaces git quoted", () => {
     const diff = [
       'diff --git "a/src/a b.ts" "b/src/a b.ts"',

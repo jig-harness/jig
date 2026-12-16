@@ -105,6 +105,7 @@ function readText(path: string, label: string): string {
     throw new ExitError(
       USAGE_EXIT,
       `cannot read the ${label} file ${path}: ${errorDetail(error)}`,
+      { cause: error },
     );
   }
 }
@@ -120,6 +121,7 @@ function jsonLines(path: string, label: string): unknown[] {
       throw new ExitError(
         USAGE_EXIT,
         `${label} file ${path} line ${index + 1} is not JSON: ${errorDetail(error)}`,
+        { cause: error },
       );
     }
   });
@@ -135,6 +137,7 @@ function jsonFile(path: string, label: string): unknown {
     throw new ExitError(
       USAGE_EXIT,
       `${label} file ${path} is not JSON: ${errorDetail(error)}`,
+      { cause: error },
     );
   }
 }
@@ -281,6 +284,9 @@ function printGradingPacket(
     cases,
     packets,
   );
+  for (const problem of accounts.problems) {
+    process.stderr.write(`${problem}\n`);
+  }
   const claims = readClaims(
     jsonLines(claimsFile, "claims"),
     cases,
