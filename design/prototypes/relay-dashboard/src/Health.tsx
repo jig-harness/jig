@@ -46,9 +46,7 @@ function Trend({
           r={i === values.length - 1 ? 3.5 : 2.2}
           fill={color}
         >
-          <title>
-            Dec {15 - values.length + i} · {values[i]} {unit}
-          </title>
+          <title>{`Dec ${15 - values.length + i} · ${values[i]} ${unit}`}</title>
         </circle>
       ))}
     </svg>
@@ -69,6 +67,13 @@ export default function Health({ scope, setScope }: PageProps) {
     slots,
   } = healthData(scope, days);
   const max = Math.max(...series.map((d) => d.records.length));
+  const meterSlots = included.flatMap((h) =>
+    Array.from({ length: h.slots ?? 0 }, (_, i) => ({
+      key: h.host + i,
+      host: h.host,
+      used: (h.busy ?? 0) > i,
+    })),
+  );
   const selected =
     series.find((d) => d.day === cursor) ?? series[series.length - 1];
   const metrics = [
@@ -207,14 +212,19 @@ export default function Health({ scope, setScope }: PageProps) {
             )}
           </div>
           <div className="fh-meter">
-            {included.map((h) =>
-              Array.from({ length: h.slots ?? 0 }, (_, i) => (
-                <i
-                  key={h.host + i}
-                  className={(h.busy ?? 0) > i ? "used" : ""}
-                />
-              )),
-            )}
+            {meterSlots.map((slot, index) => (
+              <i
+                key={slot.key}
+                className={[
+                  slot.used ? "used" : "",
+                  index > 0 && meterSlots[index - 1].host !== slot.host
+                    ? "group-start"
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              />
+            ))}
           </div>
           <div className="fh-report eyebrow">
             <Layers3 size={15} /> Dispatch reports

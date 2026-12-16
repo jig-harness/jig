@@ -8,5 +8,10 @@ test("the standalone page embeds its script, styles, images, font and licences",
   expect(page).toContain("data:font/ttf;base64,");
   expect(page).toContain("Manrope Project Authors");
   expect(page).toContain("lucide-LICENSE.txt");
+  for (const name of ["react", "react-dom", "scheduler"]) {
+    expect(page).toContain(
+      `${name}-LICENSE.txt\nMIT License\n\nCopyright (c) Meta Platforms, Inc. and affiliates.`,
+    );
+  }
   expect(page).not.toMatch(/<(script|link) [^>]*(src|href)="https?:/);
 });

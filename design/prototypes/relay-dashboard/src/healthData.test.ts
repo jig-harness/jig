@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import Health from "./Health";
 import { healthData, median } from "./healthData";
 
 test("the aggregate ignores stale capacity without losing the last known history", () => {
@@ -19,4 +22,21 @@ test("cycle time combines individual observations across hosts", () => {
     );
     expect(combined.series).toHaveLength(period);
   }
+});
+test("capacity slot gaps follow host boundaries", () => {
+  const page = (scope: "All" | "Elm") =>
+    renderToStaticMarkup(
+      createElement(Health, {
+        items: [],
+        scope,
+        setScope: () => undefined,
+        selected: undefined,
+        order: [],
+        setOrder: () => undefined,
+      }),
+    );
+  const all = page("All");
+  const elm = page("Elm");
+  expect(all.match(/group-start/g)).toHaveLength(1);
+  expect(elm.match(/group-start/g)).toBeNull();
 });
