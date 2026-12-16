@@ -41,6 +41,62 @@ describe("scenarios and grading", () => {
     expect(input.graded.humanTrialNote).toBeNull();
   });
 
+  it("withholds a case with an invalid finding from the study result", () => {
+    const data = buildTrialWarrantedData();
+    const sample = selectSample(data.rawCases);
+    const cases = new Map(sample.cases.map((c) => [c.id, c]));
+    const packets = new Map(
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
+    );
+    const findings = readFindings(
+      data.rawFindings.map((row, index) =>
+        index === 0 ? { ...row, severity: "INVALID" } : row,
+      ),
+      cases,
+      packets,
+    );
+    const explanations = readExplanations(data.rawExplanations, cases, packets);
+    const packet = buildGradingPacket(
+      findings.findings,
+      explanations.explanations,
+      cases,
+      1,
+    );
+    const verdicts = [
+      ...packet.simplifications.map((entry) => ({
+        id: entry.id,
+        verdict: "valid-simplification",
+        evidence: "Graded.",
+      })),
+      ...packet.comprehensions.map((entry) => ({
+        id: entry.id,
+        verdict: "accurate",
+        evidence: "Matches established fact.",
+      })),
+    ];
+    const { attempts, onExcluded } = readAttempts(
+      data.rawAttempts,
+      cases,
+      new Set(),
+    );
+    const graded = gradeStudy(
+      sample,
+      explanations.explanations,
+      packet,
+      verdicts,
+      attempts,
+      onExcluded,
+      readLimits(data.limits),
+      findings.invalidCases,
+    );
+
+    expect(graded.incomplete).toContainEqual({
+      case: data.rawFindings[0]?.case,
+      reasons: ["invalid simplification finding"],
+    });
+    expect(graded.outcome).not.toBe("warrant-broader-trial");
+  });
+
   it("leaves ordinary review alone when self-review discards a guarantee or raises style-only false alarms", () => {
     const input = buildScenario("lost-guarantee");
     expect(input.graded.outcome).toBe("leave-ordinary-review-alone");

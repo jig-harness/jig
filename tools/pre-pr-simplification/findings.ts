@@ -83,6 +83,7 @@ export interface SimplificationFinding {
 export interface FindingsResult {
   findings: SimplificationFinding[];
   problems: string[];
+  invalidCases: string[];
 }
 
 export const READER_KINDS = ["model-proxy", "human"] as const;
@@ -424,12 +425,17 @@ export function readFindings(
 ): FindingsResult {
   const findings: SimplificationFinding[] = [];
   const problems: string[] = [];
+  const invalidCases = new Set<string>();
   raws.forEach((raw, index) => {
     const parsed = parseFindingRow(raw, index, cases, packets);
-    if ("problem" in parsed) problems.push(parsed.problem);
-    else findings.push(parsed.finding);
+    if ("problem" in parsed) {
+      problems.push(parsed.problem);
+      if (isRecord(raw) && isNonEmptyString(raw.case) && cases.has(raw.case)) {
+        invalidCases.add(raw.case);
+      }
+    } else findings.push(parsed.finding);
   });
-  return { findings, problems };
+  return { findings, problems, invalidCases: [...invalidCases] };
 }
 
 function parseAnswer(raw: unknown): QuestionAnswer | null {

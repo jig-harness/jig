@@ -297,6 +297,7 @@ function recordTally(
 interface DecisionInput {
   ordinaryComplete: number;
   gradeComplete: boolean;
+  invalidFindingCases: number;
   costWithin: boolean;
   latencyWithin: boolean;
   simplificationUnknownsBounded: boolean;
@@ -316,6 +317,11 @@ function collectWithholdReasons(input: DecisionInput): string[] {
   }
   if (!input.gradeComplete) {
     reasons.push("shared grading attempt did not complete");
+  }
+  if (input.invalidFindingCases > 0) {
+    reasons.push(
+      `${input.invalidFindingCases} case(s) had invalid simplification findings`,
+    );
   }
   if (!input.costWithin) {
     reasons.push(`total model cost exceeded limit ${input.limits.maxCost}`);
@@ -428,6 +434,7 @@ function partitionCases(
   sample: Sample,
   firstStatus: ReadonlyMap<string, "complete" | "failed">,
   casesWithExplanation: ReadonlySet<string>,
+  invalidFindingCases: ReadonlySet<string>,
 ): { completeCases: FrozenCase[]; incomplete: IncompleteCase[] } {
   const completeCases: FrozenCase[] = [];
   const incomplete: IncompleteCase[] = [];
@@ -447,6 +454,9 @@ function partitionCases(
       reasons.push(
         "no valid baseline fresh-reader explanation bound to packet digest",
       );
+    }
+    if (invalidFindingCases.has(c.id)) {
+      reasons.push("invalid simplification finding");
     }
     if (reasons.length > 0) incomplete.push({ case: c.id, reasons });
     else completeCases.push(c);
@@ -618,6 +628,7 @@ export function gradeStudy(
   attempts: readonly Attempt[],
   attemptsOnExcluded: number,
   limits: Limits,
+  invalidFindingCases: readonly string[] = [],
 ): GradedStudy {
   const { summary: cost, firstStatus } = summarizeCosts(attempts);
   const { completeCases, incomplete } = partitionCases(
@@ -626,6 +637,7 @@ export function gradeStudy(
     new Set(
       explanations.filter((e) => e.variant === "baseline").map((e) => e.case),
     ),
+    new Set(invalidFindingCases),
   );
   const completeIds = new Set(completeCases.map((c) => c.id));
   const caseById = new Map(completeCases.map((c) => [c.id, c]));
@@ -682,6 +694,7 @@ export function gradeStudy(
   const decision = decideOutcome({
     ordinaryComplete: counts.ordinaryComplete,
     gradeComplete: checks.gradeComplete,
+    invalidFindingCases: new Set(invalidFindingCases).size,
     costWithin: checks.costWithin,
     latencyWithin: checks.latencyWithin,
     simplificationUnknownsBounded,

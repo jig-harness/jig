@@ -213,6 +213,7 @@ describe("readFindings", () => {
     expect(result.problems).toContain(
       "finding row 2 (case-01): self-review findings require a lens",
     );
+    expect(result.invalidCases).toEqual([target.id]);
   });
 });
 

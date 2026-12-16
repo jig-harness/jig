@@ -239,6 +239,7 @@ function runObservation(
       attempts,
       onExcluded,
       limits,
+      findings.invalidCases,
     );
     return {
       kind,

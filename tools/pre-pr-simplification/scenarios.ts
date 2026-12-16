@@ -516,6 +516,7 @@ function assemble(payload: ScenarioPayload): ReportInput {
     attempts,
     onExcluded,
     readLimits(payload.limits),
+    findings.invalidCases,
   );
   return {
     kind: "demonstration",
