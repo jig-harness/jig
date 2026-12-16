@@ -41,6 +41,10 @@ study of one delivery goal's handoff to a later outcome check.
 study of a dispatcher's outcome log: whether holding new pickups while a
 person's review queue is deep would have helped.
 
+[blind-reading/](blind-reading/README.md) is an experimental, read-only
+study of pull request review: whether a blind reading of the diff catches
+misleading pull request descriptions.
+
 ## Runtime choice
 
 Use the exact Bun version in [mise.toml](../mise.toml), including when the target

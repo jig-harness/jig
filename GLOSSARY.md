@@ -1511,6 +1511,26 @@ make, use the entry's term instead.
   authors, access requirements and evaluation results. A listing grants
   no permission to run an extension.
 
+- <a id="blind-reading"></a>**Blind reading** — an independent account of
+  what a pull request diff's observable behaviour does, written from only
+  the relevant diff and bounded code context. It is frozen before a
+  separate comparison sees the description, and excludes the title, commit
+  messages, issue text, prior reviews, check results and future fixes.
+  The comparison checks the description against it, grounding each
+  material discrepancy — an omitted side effect, scope creep or a claim of
+  unfinished behaviour — in evidence. It checks whether a description
+  matches the diff, not whether the change does what the issue asked
+  (*checking intent*), and adds to ordinary semantic review rather than
+  replacing it
+  ([M7](modules/M7-pr-lifecycle-review/README.md#checking-a-description-against-the-diff-a-study),
+  [the study](design/blind-reading-study.md)).
+- <a id="checking-intent"></a>**Checking intent** — asking whether a
+  change does what its issue and acceptance criteria asked, which an
+  intent-aware reviewer's issue context helps answer. Distinct from a
+  *blind reading*, which asks whether the description matches the diff's
+  observable behaviour; an accurate description can still be the wrong
+  change.
+
 - **Shadow reviewer** — an in-house automated PR reviewer that runs alongside
   commercial review bots in comment-only mode, so its quality can be measured
   against them before it's ever allowed to block anything.

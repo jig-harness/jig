@@ -91,6 +91,7 @@ with the review.
 | [Carrying a delivery goal to an outcome check, a study for a change with a measurable goal](outcome-check-study.md) | Backlog: #3317 |
 | [Review capacity and new pickups, a study before any start limit](review-capacity-study.md) | Backlog: #3315 |
 | [Provider accounts and an agent-harness interface, a host's own model providers and a choice of agent program](provider-accounts.md) | 59 |
+| [Blind reading of the diff, and misleading pull request descriptions](blind-reading-study.md) | Backlog: #3316 |
 
 ## Starting a design
 
