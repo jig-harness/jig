@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { cli, strictOptions } from "../../../lib/cli.ts";
 import { ExitError, USAGE_EXIT } from "../../../plugin/shared/cli.ts";
 import { currentMs, parseMs } from "../../../plugin/shared/time.ts";
+import { MAX_RETENTION_DAYS } from "./expiry.ts";
 import { openStore, type Store } from "./store.ts";
 
 const USAGE =
@@ -73,11 +74,12 @@ function run(argv: string[], env: Record<string, string | undefined>): number {
   if (values.repository === undefined)
     throw new ExitError(USAGE_EXIT, `--repository is required\n${USAGE}`);
   const asOfMs = instantOf(values["as-of"]);
-  const days = Number(values["retention-days"]);
-  if (command === "expire" && !(Number.isInteger(days) && days >= 0))
+  const retention = values["retention-days"] ?? "";
+  const days = /^\d+$/.test(retention) ? Number(retention) : Number.NaN;
+  if (command === "expire" && !(days <= MAX_RETENTION_DAYS))
     throw new ExitError(
       USAGE_EXIT,
-      `expire needs --retention-days, a whole number\n${USAGE}`,
+      `expire needs --retention-days, a whole number up to ${MAX_RETENTION_DAYS}\n${USAGE}`,
     );
   const opened = openStore(values.repository, env);
   if (!opened.ok) return refuse(opened.failure.code, opened.failure.reason);

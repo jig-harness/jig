@@ -18,10 +18,20 @@ describe("normalization", () => {
       "Example/App",
       "example/app.git",
       "https://github.com/example/app/",
+      "http://github.com/Example/App.git",
+      "git@github.com:example/app.git",
+      "ssh://git@github.com/example/app.git",
       "  example/app  ",
     ];
     for (const spelling of spellings)
       expect(normalizeRepository(spelling)).toBe("example/app");
+    // Another host's repository of the same name is another repository.
+    expect(normalizeRepository("git@git.example.com:example/app.git")).toBe(
+      "git.example.com/example/app",
+    );
+    expect(normalizeRepository("https://git.example.com/example/app")).toBe(
+      "git.example.com/example/app",
+    );
   });
 
   it("reads one scope however its path is spelled", () => {

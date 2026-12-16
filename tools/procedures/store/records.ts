@@ -195,6 +195,25 @@ const revisitShape = closed({
   evidence: list(text(), 32, 1),
 });
 
+const windowShape = closed({ from: instant(), to: instant() });
+
+/** The delivery goal `parseHandoff` reads, held to the store's own bounds. */
+const goalShape = closed({
+  effect: text(),
+  scope: text(),
+  baseline: closed({
+    value: s.number(),
+    unit: text(100),
+    window: windowShape,
+  }),
+  direction: s.enum(["increase", "decrease"] as const),
+  regressionTolerance: s.number(),
+  comparisonWindow: windowShape,
+  owner: text(200),
+  dueDate: instant(),
+  reconsider: list(text(), 32, 1),
+});
+
 const interventionShape = closed({
   version: s.literal(1),
   type: s.literal("intervention"),
@@ -204,7 +223,7 @@ const interventionShape = closed({
     change: text(200),
     at: instant(),
   }),
-  goal: s.object({}),
+  goal: goalShape,
   correctedRevision: label(),
   requiredProbes: list(label(), 32, 1),
   reopening: text(),
@@ -232,7 +251,7 @@ const recheckShape = closed({
     closed({
       value: s.number(),
       unit: text(100),
-      window: closed({ from: instant(), to: instant() }),
+      window: windowShape,
       comparable: s.boolean(),
       reason: s.optional(text()),
     }),

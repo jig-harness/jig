@@ -8,7 +8,8 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Defect } from "../../../plugin/shared/outcome.ts";
-import { canonicalJson } from "./identity.ts";
+import { parseMs } from "../../../plugin/shared/time.ts";
+import { canonicalJson, findingId } from "./identity.ts";
 import type { RecordResult } from "./ingest.ts";
 import { openStore, type Store } from "./store.ts";
 
@@ -126,6 +127,18 @@ export function disposition(id: string, decision = "confirm"): Overrides {
   };
 }
 
+/** When each arm runs in the default study: after the seal, the check first. */
+const TIMES = {
+  check: {
+    startedAt: "2026-12-16T01:00:00.000Z",
+    finishedAt: "2026-12-16T01:02:00.000Z",
+  },
+  judge: {
+    startedAt: "2026-12-16T01:02:00.000Z",
+    finishedAt: "2026-12-16T01:04:00.000Z",
+  },
+};
+
 export function reservation(
   studyId: string,
   arm: "check" | "judge",
@@ -139,7 +152,7 @@ export function reservation(
     case: "D",
     arm,
     number: 1,
-    startedAt: "2026-12-16T01:00:00.000Z",
+    startedAt: TIMES[arm].startedAt,
     reservedMicroUsd: 500_000,
     ...extra,
   };
@@ -161,7 +174,7 @@ export function settlement(
     number: 1,
     outcome: "complete",
     reason: null,
-    finishedAt: "2026-12-16T01:02:00.000Z",
+    finishedAt: TIMES[arm].finishedAt,
     elapsedMs: 120_000,
     chargeMicroUsd: 120_000,
     report,
@@ -322,16 +335,29 @@ export function put(store: Store, raw: unknown): RecordResult {
   return recorded.value;
 }
 
-/** Reserve the attempt a settlement is for, then settle it. */
+/** The same time of day in a study sealed on another day. */
+function onSealDay(store: Store, studyId: unknown, time: unknown): string {
+  const sealedAt = store
+    .model(parseMs("2100-01-01T00:00:00.000Z"))
+    .studies.find((item) => item.id === studyId)?.sealedAt;
+  return `${sealedAt?.slice(0, 10)}${String(time).slice(10)}`;
+}
+
+/** Reserve the attempt a settlement is for, then settle it, on the day its study was sealed. */
 export function settle(store: Store, raw: Overrides): RecordResult {
+  const arm = raw.arm as "check" | "judge";
   put(
     store,
-    reservation(String(raw.study), raw.arm as "check" | "judge", {
+    reservation(String(raw.study), arm, {
       case: raw.case,
       number: raw.number,
+      startedAt: onSealDay(store, raw.study, TIMES[arm].startedAt),
     }),
   );
-  return put(store, raw);
+  return put(store, {
+    ...raw,
+    finishedAt: onSealDay(store, raw.study, raw.finishedAt),
+  });
 }
 
 /** The code a fact is refused with. */
@@ -339,4 +365,41 @@ export function refusal(store: Store, raw: unknown): string {
   const recorded = store.record(raw);
   if (recorded.ok) throw new Defect("expected a refusal");
   return recorded.failure.code;
+}
+
+/** The finding every builder describes, and the key of its first intervention. */
+export const FID = findingId(
+  REPOSITORY,
+  "machine-defaults",
+  "progress_review.enabled",
+  "stale-default",
+);
+export const KEY = `${FID}|example/app#pr-12`;
+export const AS_OF = parseMs("2026-12-31T00:00:00.000Z");
+
+/** A complete check on case D with finding A, and a judge that is unsure of A. */
+export function runPair(store: Store, studyId: string): Overrides {
+  const check = checkReport("D", [finding("A")]);
+  settle(store, settlement(studyId, "check", check));
+  settle(
+    store,
+    judgeSettlement(
+      studyId,
+      check,
+      judgeReport("D", [disposition("A", "uncertain")]),
+    ),
+  );
+  return check;
+}
+
+/** A store with one study whose first pair ran. */
+export function seeded(): { store: Store; studyId: string } {
+  const store = openExample();
+  const { id } = put(store, study());
+  runPair(store, id);
+  return { store, studyId: id };
+}
+
+export function statusOf(store: Store, asOf = AS_OF): string | undefined {
+  return store.model(asOf).findings.find((row) => row.id === FID)?.status;
 }

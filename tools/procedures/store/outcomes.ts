@@ -27,6 +27,8 @@ export interface OutcomeRow {
   finding: string;
   change: string;
   at: string;
+  /** What the goal measured before the change, and over which time. */
+  baseline: { value: number; unit: string; from: string; to: string };
   dueDate: string;
   owner: string;
   scope: string;
@@ -51,16 +53,26 @@ function sameScope(
   );
 }
 
-function completeLive(
+/** Whether the recheck is about this intervention's finding as it is now. */
+function applies(
   fact: InterventionFact,
   recheck: RecheckRecord,
   findingScope: string | null,
 ): boolean {
   return (
     recheck.source === "live" &&
-    recheck.coverage === "complete" &&
     parseMs(recheck.at) >= fact.intervention.atMs &&
     sameScope(fact, recheck, findingScope)
+  );
+}
+
+/** Whether the recheck ran every required probe on all its evidence at the corrected revision. */
+function complete(fact: InterventionFact, recheck: RecheckRecord): boolean {
+  const ran = new Set(recheck.probes.map((probe) => probe.probe));
+  return (
+    recheck.coverage === "complete" &&
+    recheck.revision === fact.record.correctedRevision &&
+    fact.record.requiredProbes.every((probe) => ran.has(probe))
   );
 }
 
@@ -70,25 +82,11 @@ export function recheckEffect(
   recheck: RecheckRecord,
   findingScope: string | null,
 ): RecheckEffect {
-  if (
-    recheck.source !== "live" ||
-    parseMs(recheck.at) < fact.intervention.atMs ||
-    !sameScope(fact, recheck, findingScope)
-  )
-    return "none";
+  if (!applies(fact, recheck, findingScope)) return "none";
   if (recheck.probes.some((probe) => probe.result === "cause-found"))
     return "finds-cause";
-  const passing = new Set(
-    recheck.probes
-      .filter((probe) => probe.result === "pass")
-      .map((probe) => probe.probe),
-  );
-  const allPass =
-    recheck.probes.every((probe) => probe.result === "pass") &&
-    fact.record.requiredProbes.every((probe) => passing.has(probe));
-  return recheck.coverage === "complete" &&
-    recheck.revision === fact.record.correctedRevision &&
-    allPass
+  return complete(fact, recheck) &&
+    recheck.probes.every((probe) => probe.result === "pass")
     ? "resolves"
     : "none";
 }
@@ -148,7 +146,9 @@ export function deriveOutcomes(
       const qualifying = mine
         .filter(
           (item) =>
-            item.measurement !== undefined && completeLive(fact, item, scope),
+            item.measurement !== undefined &&
+            applies(fact, item, scope) &&
+            complete(fact, item),
         )
         .sort((a, b) =>
           a.at === b.at ? (a.id < b.id ? -1 : 1) : a.at < b.at ? -1 : 1,
@@ -170,6 +170,12 @@ export function deriveOutcomes(
         finding: fact.record.finding,
         change: fact.intervention.change,
         at: isoFromMs(fact.intervention.atMs),
+        baseline: {
+          value: fact.goal.baseline.value,
+          unit: fact.goal.baseline.unit,
+          from: isoFromMs(fact.goal.baseline.window.fromMs),
+          to: isoFromMs(fact.goal.baseline.window.toMs),
+        },
         dueDate: isoFromMs(fact.goal.dueDateMs),
         owner: fact.goal.owner,
         scope: normalizeScope(fact.goal.scope),

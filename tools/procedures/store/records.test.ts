@@ -8,6 +8,8 @@ import {
   bundle,
   checkReport,
   finding,
+  GOAL,
+  intervention,
   recheck,
   reservation,
   settlement,
@@ -103,6 +105,16 @@ describe("parseRecord", () => {
         }),
       ),
     ).toBe("invalid-record");
+  });
+
+  it("holds a goal to a closed, bounded shape", () => {
+    const aim = (goal: unknown) => code(intervention("f1:x", { goal }));
+    expect(aim(GOAL)).toBeNull();
+    expect(aim({ ...GOAL, rawLog: "x" })).toBe("invalid-record");
+    expect(aim({ ...GOAL, effect: "x".repeat(3_000) })).toBe("invalid-record");
+    expect(aim({ ...GOAL, baseline: { ...GOAL.baseline, note: "x" } })).toBe(
+      "invalid-record",
+    );
   });
 
   it("bounds sizes", () => {

@@ -172,7 +172,6 @@ export function prepareStoreDirectory(
     () => {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       chmodSync(dir, 0o700);
-      chmodSync(dirname(dir), 0o700);
     },
   );
   if (!made.ok) return made;
@@ -212,7 +211,11 @@ export function writeAtomically(
     try {
       renameSync(temporary, join(dir, name));
     } catch (error) {
-      unlinkSync(temporary);
+      try {
+        unlinkSync(temporary);
+      } catch (cleanup) {
+        swallow(cleanup, "the next report sweeps the temporary file");
+      }
       throw error;
     }
   });

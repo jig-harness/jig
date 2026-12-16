@@ -22,7 +22,13 @@ import {
   openDatabase,
 } from "../../../plugin/shared/records/db.ts";
 import { loadFacts } from "./facts.ts";
-import { clearExpired, type ExpiryResult, truncateLog } from "./expiry.ts";
+import {
+  clearExpired,
+  type ExpiryResult,
+  MAX_RETENTION_DAYS,
+  retentionCutoff,
+  truncateLog,
+} from "./expiry.ts";
 import { normalizeRepository } from "./identity.ts";
 import { type IngestCode, ingest, type RecordResult } from "./ingest.ts";
 import {
@@ -45,6 +51,7 @@ export type StoreCode =
   | IngestCode
   | "unopenable"
   | "storage-failed"
+  | "invalid-retention"
   | "write-failed";
 
 type Env = Record<string, string | undefined>;
@@ -85,11 +92,14 @@ function locked<T>(
     return inTransaction(db, () => {
       const result = work();
       if (!result.ok)
-        throw new Refused(result.failure.code, result.failure.reason);
+        throw new Refused(result.failure.code, result.failure.reason, {
+          cause: result.failure.cause,
+        });
       return result;
     });
   } catch (error) {
-    if (error instanceof Refused) return failed(error.code, error.message);
+    if (error instanceof Refused)
+      return failed(error.code, error.message, error.cause);
     return failed(
       "storage-failed",
       `the store could not be written: ${error instanceof Error ? error.message : String(error)}`,
@@ -157,6 +167,9 @@ export function openStore(
   if (!opened.ok)
     return failed("unopenable", opened.failure.reason, opened.failure.cause);
   const db = opened.value;
+  // On from the first write: SQLite also leaves old bytes in free space when
+  // it moves rows between pages, where no later deletion reaches them.
+  db.run("PRAGMA secure_delete = ON");
   const claimed = claimRepository(db, normalized);
   restrictFiles(directory);
   if (!claimed.ok) return claimed;
@@ -182,12 +195,17 @@ export function openStore(
       db.transaction(() => buildModel(loadFacts(db, asOfMs))).deferred(),
     report,
     expire(asOfMs, retentionDays) {
-      db.run("PRAGMA secure_delete = ON");
+      const cutoff = retentionCutoff(asOfMs, retentionDays);
+      if (cutoff === null)
+        return failed(
+          "invalid-retention",
+          `the retention is a whole number of days from 0 to ${MAX_RETENTION_DAYS}`,
+        );
       const cleared = locked(db, () => {
         sweepTemporaries(directory);
         removeFile(join(directory, "report.json"));
         removeFile(join(directory, "report.md"));
-        return ok(clearExpired(db, asOfMs, retentionDays));
+        return ok(clearExpired(db, asOfMs, cutoff));
       });
       if (!cleared.ok) return cleared;
       const walTruncated = truncateLog(db, directory);

@@ -23,6 +23,7 @@ import {
   digestOf,
   findingId,
   normalizeRepository,
+  normalizeScope,
   sha256Hex,
 } from "./identity.ts";
 import type {
@@ -44,6 +45,8 @@ export type IngestCode =
   | "unknown-case"
   | "unknown-evidence"
   | "unreserved-attempt"
+  | "impossible-time"
+  | "scope-mismatch"
   | "unknown-observation"
   | "unknown-finding"
   | "unknown-intervention"
@@ -97,11 +100,22 @@ function putStudy(
   return created("study", id, inserted(db));
 }
 
+/**
+ * Keep one text of a study. Records that share a text share its row, retained
+ * for the latest of them whichever arrived first. Only a later record brings
+ * back bytes that expired, never a replay.
+ */
 function putBundle(db: Database, record: BundleRecord): Result {
-  if (studyOf(db, record.study) === null)
+  const known = db
+    .query("SELECT 1 FROM studies WHERE id = ?")
+    .get(record.study);
+  if (known === null)
     return failed("unknown-study", `no study ${record.study}`);
   db.query(
-    "INSERT OR IGNORE INTO bundles (study, digest, at, size, content) VALUES (?, ?, ?, ?, ?)",
+    `INSERT INTO bundles (study, digest, at, size, content) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (study, digest) DO UPDATE
+     SET at = excluded.at, content = excluded.content, expired_at = NULL
+     WHERE excluded.at > bundles.at`,
   ).run(
     record.study,
     record.digest,
@@ -205,17 +219,29 @@ function reservedInputs(
   record: SettlementRecord | ReconciliationRecord,
 ): Outcome<Set<string>, IngestCode> {
   const inputs = caseInputs(db, record);
-  if (!inputs.ok || attemptRow(db, "reservations", record) !== null)
-    return inputs;
-  return failed(
-    "unreserved-attempt",
-    `${record.arm} attempt ${record.number} of ${record.instance}/${record.case} was never reserved`,
-  );
+  if (!inputs.ok) return inputs;
+  const row = attemptRow(db, "reservations", record);
+  const name = `${record.arm} attempt ${record.number} of ${record.instance}/${record.case}`;
+  if (row === null)
+    return failed("unreserved-attempt", `${name} was never reserved`);
+  const { startedAt } = stored<ReservationRecord>(row.body);
+  const at = record.type === "settlement" ? record.finishedAt : record.at;
+  return at < startedAt
+    ? failed("impossible-time", `${name} started later, at ${startedAt}`)
+    : inputs;
 }
 
 function putReservation(db: Database, record: ReservationRecord): Result {
   const inputs = caseInputs(db, record);
   if (!inputs.ok) return inputs;
+  const study = db
+    .query("SELECT sealed_at FROM studies WHERE id = ?")
+    .get(record.study) as { sealed_at: string };
+  if (record.startedAt < study.sealed_at)
+    return failed(
+      "impossible-time",
+      `the attempt starts before its study was sealed at ${study.sealed_at}`,
+    );
   return putAttemptRow(db, "reservations", record, record, digestOf(record));
 }
 
@@ -354,29 +380,36 @@ function putEvent(
   return created(type, id, true);
 }
 
-/** The identity of each finding a settlement reported, by its local id. */
-function identities(
+/** Each finding a settlement reported, by its local id, with its identity. */
+function reportedBy(
   repository: string,
-  settlement: StoredSettlement,
-): Map<string, string> {
+  body: string,
+): Map<string, { id: string; scope: string }> {
+  const settlement = stored<StoredSettlement>(body);
   return new Map(
     settlement.findings.map((item) => [
       item.id,
-      findingId(repository, settlement.instance, item.scope, item.cause),
+      {
+        id: findingId(repository, settlement.instance, item.scope, item.cause),
+        scope: normalizeScope(item.scope),
+      },
     ]),
   );
 }
 
-/** Whether any settled attempt reported the finding. */
-function observed(db: Database, repository: string, finding: string): boolean {
+/** The normalized scope of a finding a settled attempt reported, or null. */
+function observedScope(
+  db: Database,
+  repository: string,
+  finding: string,
+): string | null {
   const rows = db.query("SELECT body FROM settlements").all() as {
     body: string;
   }[];
-  return rows.some((row) =>
-    [
-      ...identities(repository, stored<StoredSettlement>(row.body)).values(),
-    ].includes(finding),
-  );
+  for (const row of rows)
+    for (const item of reportedBy(repository, row.body).values())
+      if (item.id === finding) return item.scope;
+  return null;
 }
 
 function putDisposition(
@@ -388,10 +421,8 @@ function putDisposition(
   const reported =
     row === null
       ? undefined
-      : identities(repository, stored<StoredSettlement>(row.body)).get(
-          record.observation.finding,
-        );
-  return reported === record.finding
+      : reportedBy(repository, row.body).get(record.observation.finding);
+  return reported?.id === record.finding
     ? putEvent(db, record.type, digestOf(record), record)
     : failed(
         "unknown-observation",
@@ -405,12 +436,22 @@ function aboutFinding(
   repository: string,
   id: string,
 ): Result {
-  return observed(db, repository, record.finding)
-    ? putEvent(db, record.type, id, record)
-    : failed(
-        "unknown-finding",
-        `no settled attempt reported ${record.finding}`,
-      );
+  const scope = observedScope(db, repository, record.finding);
+  if (scope === null)
+    return failed(
+      "unknown-finding",
+      `no settled attempt reported ${record.finding}`,
+    );
+  // No recheck could match both scopes, and an intervention is never edited.
+  if (
+    record.type === "intervention" &&
+    normalizeScope(record.goal.scope) !== scope
+  )
+    return failed(
+      "scope-mismatch",
+      `the goal's scope is not the finding's, ${scope}`,
+    );
+  return putEvent(db, record.type, id, record);
 }
 
 function putRecheck(db: Database, record: RecheckRecord): Result {

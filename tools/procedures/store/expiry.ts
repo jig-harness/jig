@@ -7,10 +7,11 @@
  * Order matters. Under the write lock, which every report is written under
  * too, the report files and any temporary copy go first, so no copy of the
  * text outlives the database's. The bytes are cleared in the same transaction
- * with `secure_delete` on, so freed pages are overwritten, and the write-ahead
- * log is then truncated, so no older page image keeps them. When the log cannot
- * be truncated (another connection holds it) the result says so. A replayed
- * bundle or settlement never restores expired bytes: the row stays, empty.
+ * and overwritten, since the store keeps `secure_delete` on from its first
+ * write. The write-ahead log is then truncated, so no older page image keeps
+ * them. When the log cannot be truncated (another connection holds it) the
+ * result says so. A replayed bundle or settlement never restores expired
+ * bytes: the row stays, empty.
  */
 import type { Database } from "bun:sqlite";
 import { swallow } from "../../../plugin/shared/errors.ts";
@@ -27,16 +28,30 @@ export interface ExpiryResult {
 
 const DAY_MS = 86_400_000;
 
+/** A hundred years: past it a number is a mistake. */
+export const MAX_RETENTION_DAYS = 36_500;
+
+/** The instant at or before which bytes expire, or null for an unusable retention. */
+export function retentionCutoff(
+  asOfMs: number,
+  retentionDays: number,
+): string | null {
+  return Number.isInteger(retentionDays) &&
+    retentionDays >= 0 &&
+    retentionDays <= MAX_RETENTION_DAYS
+    ? isoFromMs(asOfMs - retentionDays * DAY_MS)
+    : null;
+}
+
 /**
  * Clear the bytes of bundles older than the retention; returns how many. The
- * caller holds the write transaction, with `secure_delete` on.
+ * caller holds the write transaction.
  */
 export function clearExpired(
   db: Database,
   asOfMs: number,
-  retentionDays: number,
+  cutoff: string,
 ): number {
-  const cutoff = isoFromMs(asOfMs - retentionDays * DAY_MS);
   const cleared = db
     .query(
       "UPDATE bundles SET content = NULL, expired_at = ? WHERE content IS NOT NULL AND at <= ?",

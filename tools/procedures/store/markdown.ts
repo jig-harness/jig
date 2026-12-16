@@ -7,15 +7,22 @@ import type { FindingRow } from "./findings.ts";
 import type { OutcomeRow } from "./outcomes.ts";
 import type { ReportModel } from "./report.ts";
 
-/** Escape text for one Markdown line or table cell. */
+/**
+ * Escape text for one Markdown line or table cell: every line ending and
+ * control character becomes a space, and no character starts markup, ends a
+ * cell or makes a bare address a link.
+ */
 export function escapeMarkdown(text: string): string {
   return text
-    .replace(/\s*\n\s*/g, " ")
-    .replace(/[\\`*_{}[\]<>()#+!|~&-]/g, (char) => `\\${char}`);
+    .replace(/[\s\p{Cc}\u2028\u2029]+/gu, " ")
+    .replace(/[\\`*_{}[\]<>()#+!|~&@-]/g, (char) => `\\${char}`)
+    .replaceAll("://", ":\\/\\/")
+    .replace(/(www)\./gi, "$1\\.");
 }
 
 const usd = (micro: number): string => `US$${(micro / 1_000_000).toFixed(4)}`;
-const code = (text: string): string => `\`${text.replaceAll("`", "'")}\``;
+/** A digest or identity this store made, never text a record brought. */
+const code = (digest: string): string => `\`${digest}\``;
 const cell = escapeMarkdown;
 
 function table(header: string[], rows: string[][]): string[] {
@@ -31,7 +38,10 @@ function table(header: string[], rows: string[][]): string[] {
 function findingLine(row: FindingRow): string {
   const place = `${row.instance ?? "unobserved"} / ${row.scope ?? "?"} / ${row.cause ?? "?"}`;
   const claim =
-    row.claim ?? (row.claimDigest === null ? "no observation" : "expired");
+    row.claim ??
+    (row.claimDigest === null
+      ? "no observation"
+      : "text not held (see Missing evidence)");
   return `${code(row.id.slice(0, 11))} ${cell(place)}: ${row.status}, ${row.novelty ?? "unseen"}; ${cell(claim)}`;
 }
 
@@ -103,32 +113,46 @@ function allFindings(model: ReportModel): string[] {
   ];
 }
 
-function interventionRows(model: ReportModel): string[][] {
-  const byKey = new Map(model.interventions.map((row) => [row.key, row]));
-  return model.sections.awaitingMeasurement.flatMap((key) => {
-    const row: OutcomeRow | undefined = byKey.get(key);
-    return row === undefined
-      ? []
-      : [
-          [
-            code(row.change),
-            row.verdict,
-            row.dueDate,
-            cell(row.owner),
-            cell(row.reason),
-          ],
-        ];
-  });
+const INTERVENTION_HEADER = [
+  "Change",
+  "Verdict",
+  "Baseline",
+  "Follow-up",
+  "Due",
+  "Owner",
+  "Reopen when",
+  "Why",
+];
+
+function interventionRow(row: OutcomeRow): string[] {
+  const value = (item: { value: number; unit: string }) =>
+    cell(`${item.value} ${item.unit}`);
+  return [
+    cell(row.change),
+    row.verdict,
+    value(row.baseline),
+    row.measured === null ? "none" : value(row.measured),
+    row.dueDate,
+    cell(row.owner),
+    cell(row.reopening),
+    cell(row.reason),
+  ];
 }
 
-function measuredSection(model: ReportModel): string[] {
-  const rows = model.interventions
-    .filter((row) => !["pending", "overdue"].includes(row.verdict))
-    .map((row) => [code(row.change), row.verdict, cell(row.reason)]);
+function interventionSections(model: ReportModel): string[] {
+  const { awaitingMeasurement } = model.sections;
+  const byKey = new Map(model.interventions.map((row) => [row.key, row]));
+  const waiting = awaitingMeasurement.flatMap((key) => byKey.get(key) ?? []);
+  const measured = model.interventions.filter(
+    (row) => !awaitingMeasurement.includes(row.key),
+  );
   return [
+    "## Interventions awaiting measurement",
+    "",
+    ...table(INTERVENTION_HEADER, waiting.map(interventionRow)),
     "## Measured outcomes",
     "",
-    ...table(["Change", "Verdict", "Why"], rows),
+    ...table(INTERVENTION_HEADER, measured.map(interventionRow)),
   ];
 }
 
@@ -238,13 +262,7 @@ export function renderMarkdown(model: ReportModel): string {
       "Outstanding decisions",
       sections.outstandingDecisions,
     ),
-    "## Interventions awaiting measurement",
-    "",
-    ...table(
-      ["Change", "Verdict", "Due", "Owner", "Why"],
-      interventionRows(model),
-    ),
-    ...measuredSection(model),
+    ...interventionSections(model),
     ...findingSection(model, "Reopened", sections.reopened),
     ...rejectedSection(model),
     ...findingSection(model, "Resolved", sections.resolved),

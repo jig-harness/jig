@@ -15,14 +15,14 @@ import {
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { parseMs } from "../../../plugin/shared/time.ts";
 import { openDatabase } from "../../../plugin/shared/records/db.ts";
-import { findingId } from "./identity.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { storeSlug } from "./location.ts";
 import { MIGRATIONS } from "./schema.ts";
 import {
+  AS_OF,
   bundle,
+  FID,
   checkReport,
   disp,
   finding,
@@ -38,16 +38,12 @@ import {
   settlement,
   disposition,
   study,
+  GOAL,
+  seeded,
+  studyCase,
 } from "./test-data.ts";
 
 const CLI = join(import.meta.dir, "cli.ts");
-const AS_OF = parseMs("2026-12-31T00:00:00.000Z");
-const FID = findingId(
-  REPOSITORY,
-  "machine-defaults",
-  "progress_review.enabled",
-  "stale-default",
-);
 
 function filesText(dir: string): Buffer {
   return Buffer.concat(
@@ -116,6 +112,53 @@ describe("report files", () => {
       expect(mode(join(store.directory, "state.sqlite"))).toBe(0o600);
     });
     store.close();
+  });
+});
+
+describe("stored text in the Markdown", () => {
+  it("adds no heading, table cell, list or link, wherever it came from", () => {
+    const hostile = [
+      "x` | improved | 2099 | a | b |",
+      "# Forged heading",
+      "- forged item",
+      "[link](http://evil.example) https://evil.example www.evil.example",
+    ];
+    const render = (text: string) => {
+      const { store, studyId } = seeded();
+      put(
+        store,
+        intervention(FID, {
+          intervention: {
+            repository: REPOSITORY,
+            change: text.slice(0, 200),
+            at: "2026-12-17T00:00:00.000Z",
+          },
+          reopening: text,
+          goal: { ...GOAL, owner: text },
+        }),
+      );
+      put(store, disp(studyId, FID, "accepted", { reason: text }));
+      const second = put(
+        store,
+        study({ sources: [], sealedAt: "2026-12-18T00:00:00.000Z" }),
+      );
+      settle(
+        store,
+        settlement(
+          second.id,
+          "check",
+          checkReport("D", [finding("A", { claim: text })]),
+        ),
+      );
+      const html = Bun.markdown.html(renderMarkdown(store.model(AS_OF)), {
+        autolinks: true,
+        tables: true,
+      });
+      return (html.match(/<(h\d|td|li|a|tr)\b/g) ?? []).sort().join(" ");
+    };
+    const plain = render("plain words");
+    for (const end of ["\n\n", "\r\r", "\r\n", "\u2028", " "])
+      expect(render(hostile.join(end))).toBe(plain);
   });
 });
 
@@ -193,6 +236,83 @@ describe("expiry", () => {
     expect(filesText(store.directory).includes(secret)).toBe(true);
     expect(store.expire(AS_OF, 7).ok).toBe(true);
     expect(filesText(store.directory).includes(secret)).toBe(false);
+    store.close();
+  });
+
+  it("leaves no excerpt behind however many pages they were spread over", () => {
+    const store = openExample();
+    const cases = Array.from({ length: 30 }, (_, index) => `C${index}`);
+    const { id } = put(
+      store,
+      study({ cases: cases.map((name) => studyCase(name)) }),
+    );
+    for (const name of cases)
+      settle(
+        store,
+        settlement(
+          id,
+          "check",
+          checkReport(name, [
+            finding("A", { claim: `SPREAD-${name} ${"a".repeat(180)}` }),
+            finding("B", {
+              cause: "other",
+              claim: `SPREAD-${name}-B ${"b".repeat(180)}`,
+            }),
+          ]),
+          { case: name },
+        ),
+      );
+    expect(store.expire(AS_OF, 7).ok).toBe(true);
+    expect(filesText(store.directory).includes("SPREAD-")).toBe(false);
+    store.close();
+  });
+
+  it("retains shared text for the latest fact that uses it, whatever the order", () => {
+    const early = { finishedAt: "2026-12-16T01:02:00.000Z" };
+    const late = { case: "E", finishedAt: "2026-12-30T00:00:00.000Z" };
+    for (const order of [
+      [early, late],
+      [late, early],
+    ]) {
+      const store = openExample();
+      const { id } = put(store, study());
+      for (const extra of order) {
+        const name = "case" in extra ? "E" : "D";
+        put(store, reservation(id, "check", { case: name }));
+        put(
+          store,
+          settlement(id, "check", checkReport(name, [finding("A")]), extra),
+        );
+      }
+      expect(store.expire(AS_OF, 7).ok).toBe(true);
+      expect(store.model(AS_OF).findings[0]?.claim).toContain("Omission");
+      store.close();
+    }
+  });
+
+  it("changes nothing when the retention is not a usable number of days", async () => {
+    const home = scratch();
+    const store = openExample(home);
+    const { id } = put(store, study());
+    put(store, bundle(id, "kept"));
+    expect(store.report(AS_OF).ok).toBe(true);
+    const before = readdirSync(store.directory).sort();
+    for (const days of ["", " ", "1.5", "-1", "1e3", "99999999999"])
+      expectSpawnExit(
+        await run(
+          ["expire", "--repository", REPOSITORY, `--retention-days=${days}`],
+          home,
+        ),
+        2,
+      );
+    for (const days of [-1, 1.5, Number.NaN, 36_501, 99_999_999_999]) {
+      const refused = store.expire(AS_OF, days);
+      expect(refused.ok ? null : refused.failure.code).toBe(
+        "invalid-retention",
+      );
+    }
+    expect(store.model(AS_OF).storeRevision).toBe(2);
+    expect(readdirSync(store.directory).sort()).toEqual(before);
     store.close();
   });
 

@@ -31,6 +31,8 @@ export interface Observation {
   number: number;
   local: string;
   timeMs: number;
+  sealedAtMs: number;
+  finishedAt: string;
   scope: string;
   cause: string;
   signature: string;
@@ -97,12 +99,15 @@ function reopen(state: State): void {
 
 export function observationsOf(facts: Facts): Observation[] {
   const headTime = new Map<string, number>();
-  for (const study of facts.studies)
+  const sealed = new Map<string, number>();
+  for (const study of facts.studies) {
+    sealed.set(study.id, study.sealedAtMs);
     for (const item of study.record.cases)
       headTime.set(
         `${study.id}|${item.instance}|${item.case}`,
         parseMs(item.headCommitTime),
       );
+  }
   const out: Observation[] = [];
   for (const settlement of facts.settlements) {
     const timeMs = headTime.get(
@@ -124,6 +129,8 @@ export function observationsOf(facts: Facts): Observation[] {
         number: settlement.number,
         local: raw.id,
         timeMs,
+        sealedAtMs: sealed.get(settlement.study) ?? 0,
+        finishedAt: settlement.finishedAt,
         scope: normalizeScope(raw.scope),
         cause: normalizeCause(raw.cause),
         signature: [raw.kind, raw.claimDigest, raw.recommendationDigest].join(
@@ -281,10 +288,35 @@ function noveltyOf(
   return signatures(previous) === signatures(latest) ? "recurring" : "changed";
 }
 
+/** Compare two lists of the same shape, the first difference deciding. */
+function compareKeys(
+  a: readonly (string | number)[],
+  b: readonly (string | number)[],
+): number {
+  for (const [index, left] of a.entries()) {
+    const right = b[index] ?? "";
+    if (left !== right) return left < right ? -1 : 1;
+  }
+  return 0;
+}
+
+/**
+ * The observation a finding is shown by: the latest study's, as novelty reads
+ * it, then the latest evidence. The rest of the key only makes the choice the
+ * same on every read.
+ */
 function latestOf(seen: readonly Observation[]): Observation | undefined {
-  return [...seen]
-    .sort((a, b) => a.timeMs - b.timeMs || (a.local < b.local ? -1 : 1))
-    .at(-1);
+  const key = (obs: Observation) => [
+    obs.sealedAtMs,
+    obs.study,
+    obs.timeMs,
+    obs.finishedAt,
+    obs.case,
+    obs.arm,
+    obs.number,
+    obs.local,
+  ];
+  return [...seen].sort((a, b) => compareKeys(key(a), key(b))).at(-1);
 }
 
 /** Every finding any fact mentions, with its status and novelty. */

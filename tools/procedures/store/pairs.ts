@@ -149,6 +149,7 @@ function inputProblems(item: StudyCase): string[] {
     .map((input) => `required input ${input.id} coverage is ${input.coverage}`);
 }
 
+/** Why the two first attempts' results do not make a pair, or null. */
 function coverageProblem(
   check: StoredSettlement,
   judge: StoredSettlement,
@@ -156,6 +157,8 @@ function coverageProblem(
   if (judge.checkReportDigest !== check.reportDigest)
     return "the judge was given a different check report than the one settled";
   const baseline = check.findings.map((finding) => finding.id).sort();
+  if (judge.findings.some((finding) => baseline.includes(finding.id)))
+    return "a judge's addition repeats a baseline finding's id";
   const answered = judge.dispositions.map((item) => item.id).sort();
   return JSON.stringify(baseline) === JSON.stringify(answered)
     ? null
@@ -189,6 +192,11 @@ function groupKey(finding: StoredFinding): string {
 
 const PRECEDENCE = ["dismissed", "uncertain", "retained"] as const;
 
+/**
+ * Count one pair's baseline advice by what the judge left of it, and the
+ * advice only the judge gave. Advice the judge dismissed and then gave itself
+ * is in both reports, so it is retained: neither a dismissal nor an addition.
+ */
 function countPair(
   check: StoredSettlement,
   judge: StoredSettlement,
@@ -214,8 +222,12 @@ function countPair(
     )
       groups.set(key, bucket);
   }
+  for (const key of new Set(judge.findings.map(groupKey))) {
+    const held = groups.get(key);
+    if (held === undefined) counts.added += 1;
+    else if (held === "dismissed") groups.set(key, "retained");
+  }
   for (const bucket of groups.values()) counts[bucket] += 1;
-  counts.added += new Set(judge.findings.map(groupKey)).size;
 }
 
 function pairReasons(
@@ -243,6 +255,10 @@ function pairReasons(
     armProblem("judge", first("judge")),
     ...inputProblems(item),
   ].filter((reason): reason is string => reason !== null);
+  const began = first("judge")?.startedAt;
+  const ended = first("check")?.finishedAt;
+  if (began != null && ended != null && began < ended)
+    reasons.push("the judge started before the check ended");
   const check = settlementOf(facts, item, study, "check");
   const judge = settlementOf(facts, item, study, "judge");
   if (reasons.length === 0 && check !== undefined && judge !== undefined) {

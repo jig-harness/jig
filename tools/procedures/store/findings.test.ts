@@ -1,0 +1,316 @@
+/**
+ * Finding status and novelty, derived on read: which events change them, and
+ * that the order the events arrive in does not.
+ */
+import { describe, expect, it } from "bun:test";
+import { parseMs } from "../../../plugin/shared/time.ts";
+import {
+  AS_OF,
+  checkReport,
+  disp,
+  disposition,
+  FID,
+  finding,
+  intervention,
+  judgeReport,
+  judgeSettlement,
+  KEY,
+  openExample,
+  put,
+  recheck,
+  reservation,
+  revisit,
+  runPair,
+  seeded,
+  settle,
+  settlement,
+  statusOf,
+  study,
+  studyCase,
+} from "./test-data.ts";
+
+describe("finding status", () => {
+  it("starts outstanding and stays one finding across repeats", () => {
+    const { store } = seeded();
+    const view = store.model(AS_OF);
+    expect(view.findings).toHaveLength(1);
+    expect(view.findings[0]).toMatchObject({
+      id: FID,
+      status: "outstanding",
+      novelty: "new",
+    });
+    expect(view.sections.outstandingDecisions).toEqual([FID]);
+  });
+
+  it("is rejected with its reason until the condition is revisited, and stays rejected on recurrence", () => {
+    const { store, studyId } = seeded();
+    put(
+      store,
+      disp(studyId, FID, "rejected", {
+        reason: "The reader is being replaced.",
+      }),
+    );
+    expect(statusOf(store)).toBe("rejected");
+    // A second study sees the same cause again.
+    const second = put(
+      store,
+      study({
+        protocol: {
+          reference: "docs/procedure-pilot.md",
+          digest: "b".repeat(64),
+        },
+        sealedAt: "2026-12-26T00:00:00.000Z",
+      }),
+    );
+    runPair(store, second.id);
+    const row = store.model(AS_OF).findings.find((r) => r.id === FID);
+    expect(row?.status).toBe("rejected");
+    expect(row?.novelty).toBe("recurring");
+    expect(row?.decision).toMatchObject({
+      decision: "rejected",
+      reason: "The reader is being replaced.",
+      revisit: "when the reader changes",
+    });
+    expect(store.model(AS_OF).sections.rejected).toEqual([FID]);
+    put(store, revisit(FID));
+    expect(statusOf(store)).toBe("outstanding");
+  });
+
+  it("awaits a recheck after an intervention and resolves only on a live, complete, same-scope pass", () => {
+    const { store } = seeded();
+    put(store, intervention(FID));
+    expect(statusOf(store)).toBe("awaiting-recheck");
+    const incomplete: Record<string, unknown>[] = [
+      { source: "historical-replay" },
+      { coverage: "partial", gap: "no workflow" },
+      { scope: "progress_review.other" },
+      { revision: "c0" },
+      { probes: [{ probe: "omission", result: "pass", evidence: ["R"] }] },
+      {
+        probes: [
+          { probe: "omission", result: "pass", evidence: ["R"] },
+          { probe: "explicit", result: "fail", evidence: ["S"] },
+        ],
+      },
+    ];
+    for (const [index, change] of incomplete.entries()) {
+      put(
+        store,
+        recheck(KEY, { at: `2026-12-20T00:00:0${index}.000Z`, ...change }),
+      );
+      expect(statusOf(store)).toBe("awaiting-recheck");
+    }
+    put(store, recheck(KEY, { at: "2026-12-21T00:00:00.000Z" }));
+    expect(statusOf(store)).toBe("resolved");
+    expect(store.model(AS_OF).sections.resolved).toEqual([FID]);
+  });
+
+  it("never resolves from a historical replay alone, however complete", () => {
+    const { store } = seeded();
+    put(store, intervention(FID));
+    put(store, recheck(KEY, { source: "historical-replay" }));
+    expect(statusOf(store)).toBe("awaiting-recheck");
+  });
+
+  it("reopens on a live recheck that finds the cause, and on a later observation", () => {
+    const { store } = seeded();
+    put(store, intervention(FID));
+    put(store, recheck(KEY, { at: "2026-12-20T00:00:00.000Z" }));
+    expect(statusOf(store)).toBe("resolved");
+    put(
+      store,
+      recheck(KEY, {
+        at: "2026-12-22T00:00:00.000Z",
+        probes: [{ probe: "omission", result: "cause-found", evidence: ["R"] }],
+      }),
+    );
+    expect(statusOf(store)).toBe("reopened");
+    expect(store.model(AS_OF).sections.reopened).toEqual([FID]);
+
+    const later = openExample();
+    const first = put(later, study());
+    runPair(later, first.id);
+    put(later, intervention(FID));
+    put(later, recheck(KEY));
+    expect(statusOf(later)).toBe("resolved");
+    // A later study observes the cause on a case whose head commit is later.
+    const second = put(
+      later,
+      study({
+        protocol: {
+          reference: "docs/procedure-pilot.md",
+          digest: "c".repeat(64),
+        },
+        sealedAt: "2026-12-27T00:00:00.000Z",
+        cases: [studyCase("D", { headCommitTime: "2026-12-25T00:00:00.000Z" })],
+        exclusions: [],
+      }),
+    );
+    runPair(later, second.id);
+    expect(statusOf(later)).toBe("reopened");
+  });
+
+  it("lets presence beat absence at equal times", () => {
+    const { store } = seeded();
+    put(store, intervention(FID));
+    put(store, recheck(KEY, { at: "2026-12-20T00:00:00.000Z" }));
+    put(
+      store,
+      recheck(KEY, {
+        at: "2026-12-20T00:00:00.000Z",
+        probes: [{ probe: "omission", result: "cause-found", evidence: ["R"] }],
+      }),
+    );
+    expect(statusOf(store)).toBe("reopened");
+  });
+
+  it("ignores events after the as-of instant", () => {
+    const { store } = seeded();
+    put(store, intervention(FID));
+    put(store, recheck(KEY, { at: "2026-12-20T00:00:00.000Z" }));
+    expect(statusOf(store, parseMs("2026-12-19T00:00:00.000Z"))).toBe(
+      "awaiting-recheck",
+    );
+    expect(statusOf(store, parseMs("2026-12-16T12:00:00.000Z"))).toBe(
+      "outstanding",
+    );
+    expect(statusOf(store, parseMs("2026-12-21T00:00:00.000Z"))).toBe(
+      "resolved",
+    );
+  });
+});
+
+describe("novelty", () => {
+  it("separates new, changed, recurring and carried", () => {
+    const store = openExample();
+    const protocol = (digit: string) => ({
+      reference: "docs/procedure-pilot.md",
+      digest: digit.repeat(64),
+    });
+    const one = put(store, study());
+    runPair(store, one.id);
+    expect(store.model(AS_OF).findings[0]?.novelty).toBe("new");
+    const two = put(
+      store,
+      study({ protocol: protocol("2"), sealedAt: "2026-12-17T00:00:00.000Z" }),
+    );
+    runPair(store, two.id);
+    expect(store.model(AS_OF).findings[0]?.novelty).toBe("recurring");
+    const three = put(
+      store,
+      study({ protocol: protocol("3"), sealedAt: "2026-12-18T00:00:00.000Z" }),
+    );
+    const check = checkReport("D", [
+      finding("A", { recommendation: "Remove the setting." }),
+    ]);
+    settle(store, settlement(three.id, "check", check));
+    expect(store.model(AS_OF).findings[0]?.novelty).toBe("changed");
+    const four = put(
+      store,
+      study({ protocol: protocol("4"), sealedAt: "2026-12-19T00:00:00.000Z" }),
+    );
+    settle(store, settlement(four.id, "check", checkReport("D", [])));
+    expect(store.model(AS_OF).findings[0]?.novelty).toBe("carried");
+    expect(store.model(AS_OF).sections.newOrChanged).toEqual([]);
+  });
+
+  it("shows the latest study's claim, whatever the studies' ids", () => {
+    for (let round = 0; round < 12; round++) {
+      const store = openExample();
+      const seal = (day: string, claim: string, head: string) => {
+        const { id } = put(
+          store,
+          study({
+            sealedAt: `2026-12-${day}T00:00:00.000Z`,
+            sources: [{ name: `${claim}-${round}`, revision: "r" }],
+            // The later study reads the older revision of the case.
+            cases: [
+              studyCase("D", { headCommitTime: `2026-12-${head}T00:00:00Z` }),
+            ],
+          }),
+        );
+        settle(
+          store,
+          settlement(id, "check", checkReport("D", [finding("A", { claim })])),
+        );
+      };
+      seal("16", "OLD", "12");
+      seal("18", "NEW", "10");
+      expect(store.model(AS_OF).findings[0]).toMatchObject({
+        claim: "NEW",
+        novelty: "changed",
+      });
+    }
+  });
+});
+
+describe("order independence", () => {
+  it("gives the same report however the facts are delivered", () => {
+    const build = (order: (facts: unknown[]) => unknown[]) => {
+      const store = openExample();
+      const { id } = put(store, study());
+      const check = checkReport("D", [finding("A")]);
+      const facts: unknown[] = [
+        reservation(id, "check"),
+        settlement(id, "check", check),
+        reservation(id, "judge"),
+        judgeSettlement(
+          id,
+          check,
+          judgeReport("D", [disposition("A", "uncertain")]),
+        ),
+        reservation(id, "check", { number: 2 }),
+        settlement(id, "check", check, {
+          number: 2,
+          chargeMicroUsd: null,
+          finishedAt: "2026-12-16T02:00:00.000Z",
+        }),
+        disp(id, FID, "accepted"),
+        intervention(FID),
+        recheck(KEY, { at: "2026-12-20T00:00:00.000Z" }),
+        recheck(KEY, {
+          at: "2026-12-26T00:00:00.000Z",
+          measurement: {
+            value: 1,
+            unit: "stale-settings",
+            window: {
+              from: "2026-12-18T00:00:00.000Z",
+              to: "2026-12-24T00:00:00.000Z",
+            },
+            comparable: true,
+          },
+        }),
+      ];
+      // A fact that arrives before the one it depends on is refused and
+      // delivered again, as a caller would.
+      let waiting = order(facts);
+      while (waiting.length > 0) {
+        const refused = waiting.filter((fact) => !store.record(fact).ok);
+        if (refused.length === waiting.length)
+          throw new Error("no fact was accepted");
+        waiting = refused;
+      }
+      return JSON.stringify(store.model(AS_OF));
+    };
+    const reference = build((facts) => facts);
+    expect(
+      JSON.parse(reference).pairs.find(
+        (p: { cohort: string }) => p.cohort === "ordinary",
+      ).complete,
+    ).toBe(1);
+    expect(build((facts) => [...facts].reverse())).toBe(reference);
+    let seed = 7;
+    for (let round = 0; round < 6; round++) {
+      const shuffled = build((facts) => {
+        const copy = [...facts];
+        for (let i = copy.length - 1; i > 0; i--) {
+          seed = (seed * 1103515245 + 12345) % 2147483648;
+          const j = seed % (i + 1);
+          [copy[i], copy[j]] = [copy[j], copy[i]];
+        }
+        return copy;
+      });
+      expect(shuffled).toBe(reference);
+    }
+  });
+});

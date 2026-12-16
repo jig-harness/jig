@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -102,6 +103,15 @@ describe("the store directory", () => {
     );
     expect(file.ok).toBe(false);
     if (!file.ok) expect(file.failure.code).toBe("unusable-location");
+  });
+
+  posixLinks("leaves the permissions of a directory it did not make", () => {
+    const home = scratch();
+    const shared = scratch();
+    chmodSync(shared, 0o755);
+    symlinkSync(shared, join(home, "procedures"));
+    expect(prepareStoreDirectory(env(home), "example/app").ok).toBe(true);
+    expect(statSync(shared).mode & 0o777).toBe(0o755);
   });
 
   posixLinks("refuses a symlinked store directory", () => {
