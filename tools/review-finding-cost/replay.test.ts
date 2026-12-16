@@ -296,12 +296,33 @@ describe("replayAdvisoryAlternative and evaluateDecision (AC-4)", () => {
     e1.findingIds = ["f-5-confirmed"];
     e2.id = "e-5-fix-false";
     e2.findingIds = ["f-5-false"];
-    e2.humanEffortMinutes = null;
     e3.id = "e-5-disp-false";
     e3.findingIds = ["f-5-false"];
     base.changes.push(extraChange);
     // Drop reviewer spend on Change 2 while leaving its verdicts intact.
     c2r0.spendUsd = null;
+
+    // On graded, refuted PR-701::proof-gap-false-alarm-1, make its fix missing human effort and add a
+    // second exclusive avoidable event with measured effort (5 min) to verify null latches and never coerces to 0.
+    const pr1FalseFix = base.changes[0]?.events.find(
+      (e) => e.id === "e-1-fix-false",
+    );
+    if (pr1FalseFix === undefined) throw new Error("missing PR-701 false fix");
+    pr1FalseFix.humanEffortMinutes = null;
+    base.changes[0]?.events.push({
+      id: "e-1-revert-false",
+      kind: "revert-or-undo",
+      revision: "r2",
+      round: 2,
+      at: "2026-12-01T10:50:00Z",
+      findingIds: ["f-1-false"],
+      commit: "rev-1-false",
+      unnecessaryChange: true,
+      respondingAgentSpendUsd: 0.4,
+      spendEstimated: false,
+      humanEffortMinutes: 5,
+      elapsedWaitMs: 10_000,
+    });
 
     const traced = traceDataset(base);
     const metrics = computeSampleMetrics(
@@ -337,10 +358,11 @@ describe("replayAdvisoryAlternative and evaluateDecision (AC-4)", () => {
     );
     expect(decision.outcome).toBe("withhold");
 
-    // Verify per-finding directAvoidableHumanMinutes stays null when an exclusive prevented fix lacks observed effort.
-    const pr5False = replay.findings.find(
-      (f) => f.changeId === "PR-705" && f.cause === "proof-gap-false-alarm-5",
+    const pr1False = replay.findings.find(
+      (f) => f.changeId === "PR-701" && f.cause === "proof-gap-false-alarm-1",
     );
-    expect(pr5False?.directAvoidableHumanMinutes).toBeNull();
+    expect(pr1False?.classification).toBe("false-alarm-patch-prevented");
+    expect(pr1False?.directAvoidableAgentSpendUsd).toBeCloseTo(1.9, 6);
+    expect(pr1False?.directAvoidableHumanMinutes).toBeNull();
   });
 });

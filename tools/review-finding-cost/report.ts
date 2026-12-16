@@ -310,7 +310,7 @@ function formatSeverityAndDispositions(
   const lines: string[] = [
     "## 2. Totals & Cost per Independently Confirmed Finding (Observed)",
     "",
-    `- Sample coverage: ${ord.gradedChangeCount}/${ord.changeCount} graded changes, ${ord.completeSpendChangeCount}/${ord.changeCount} complete spend changes`,
+    `- Sample coverage: ${ord.completeCoverageChangeCount}/${ord.changeCount} complete (both graded and complete spend); ${ord.gradedChangeCount}/${ord.changeCount} graded, ${ord.completeSpendChangeCount}/${ord.changeCount} complete spend`,
     `- Quality counts on the same graded sample (${ord.findingCount} findings): ${ord.confirmedFindings} independently confirmed (${ord.verifiedSevereFindings} verified severe), ${ord.falseAlarms} false alarms (refuted), ${ord.disputedClaims} disputed, ${ord.unknownOrUngradedClaims} unknown/ungraded, ${ord.unresolvedClaimsTotal} total unresolved; simulated advisory alternative valid findings lost: ${rep.simulatedEffects.validFindingsLost} (${rep.simulatedEffects.severeValidFindingsLost} verified severe)`,
     `- Overall reviewer spend / confirmed:        ${formatPerConfirmed(ord.overallCostPerConfirmed.reviewerSpendUsd, usd)}`,
     `- Overall responding spend / confirmed:      ${formatPerConfirmed(ord.overallCostPerConfirmed.respondingAgentSpendUsd, usd)}`,
