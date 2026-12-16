@@ -43,6 +43,7 @@ import { validateSessionRequest } from "./session-reuse.ts";
 import { appendWorkerTelemetry, buildTelemetryRecord } from "./telemetry.ts";
 import {
   buildWorkerPrompt,
+  MAX_PROMPT_BYTES,
   promptProblem,
   resolveWorkerMode,
   resolveWorkerTools,
@@ -847,7 +848,14 @@ function promptBudgetProblem(params: {
         context: params.context,
         ...(profile === undefined ? {} : { profile }),
       });
-      const problem = promptProblem(prompt);
+      const bytes = Buffer.byteLength(prompt);
+      // Exact-secret masking can replace any eight-byte run with the
+      // ten-byte marker. Budget its worst possible expansion before launch.
+      const problem =
+        promptProblem(prompt) ??
+        (bytes + Math.floor(bytes / 8) * 2 > MAX_PROMPT_BYTES
+          ? `the rendered prompt can grow beyond ${MAX_PROMPT_BYTES} bytes after secret redaction`
+          : null);
       if (problem !== null) return `--brief ${brief.path}: ${problem}`;
     }
   }
@@ -935,11 +943,6 @@ export async function runWorkerCommand(
     mkdirSync(ctx.inboxDir, { recursive: true, mode: 0o700 });
     mkdirSync(ctx.outboxDir, { recursive: true, mode: 0o700 });
     if (ctx.keep) writeFileSync(join(runDir, KEEP_MARKER), "", { mode: 0o600 });
-    if (context !== null)
-      writeFileSync(join(ctx.inboxDir, "context.md"), `${context}\n`, {
-        mode: 0o600,
-      });
-
     const inboxPaths = ctx.briefIds.map((id, i) => {
       const dest = join(ctx.inboxDir, `${id}.md`);
       copyFileSync(briefPaths[i] as string, dest);

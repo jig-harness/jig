@@ -149,6 +149,56 @@ export interface BriefExecutionOutcome {
   preSpawnRefusal?: { code: RefusalCode; reason: string };
 }
 
+function persistRedactedContext(
+  runDir: string,
+  context: string | null | undefined,
+  secrets: readonly string[],
+): void {
+  if (context == null) return;
+  writeFileSync(
+    join(runDir, "inbox", "context.md"),
+    `${redactWorkerText(context, secrets)}\n`,
+    { mode: 0o600 },
+  );
+}
+
+function settledSession(
+  plan: SessionPlan | null,
+  status: WorkerStatus,
+  fallback: WorkerBriefResult["session"],
+): WorkerBriefResult["session"] {
+  return plan === null ? fallback : finishSession(plan, status);
+}
+
+async function runWorkerProcess(params: {
+  argv: string[];
+  env: Record<string, string>;
+  prompt: string;
+  timeoutMs: number;
+  cwd: string;
+  signal: AbortSignal;
+  stderrRedactor: StageStream;
+}) {
+  const promptInArgv = params.argv.includes(WORKER_PROMPT_TOKEN);
+  const argv = promptInArgv
+    ? params.argv.map((arg) =>
+        arg === WORKER_PROMPT_TOKEN ? params.prompt : arg,
+      )
+    : params.argv;
+  return run([...deadlinePrefix(params.timeoutMs), ...argv], {
+    cwd: params.cwd,
+    env: params.env,
+    ...(promptInArgv ? {} : { stdin: params.prompt }),
+    timeoutSec: params.timeoutMs / 1000,
+    signal: params.signal,
+    reapGroup: true,
+    redactStderr: (chunk, final) => {
+      const took = params.stderrRedactor.take(Buffer.from(chunk)).text;
+      return final === true ? took + params.stderrRedactor.finish().text : took;
+    },
+  });
+}
+
 function writeOutboxMarkdown(
   path: string,
   content: string,
@@ -517,9 +567,11 @@ async function spawnAndCollectBrief(params: {
   wallStart: number;
   startedAtIso: string;
   sessionPlan: SessionPlan | null;
+  onSessionSettled(): void;
 }): Promise<BriefExecutionOutcome> {
   const {
     sessionPlan,
+    onSessionSettled,
     input,
     prepared,
     execCwd,
@@ -535,6 +587,8 @@ async function spawnAndCollectBrief(params: {
   const { account, mode, timeoutMs, abortSignal, outboxDir, briefId } = input;
   const secrets = prepared.secrets;
 
+  persistRedactedContext(input.runDir, input.context, secrets);
+
   const stderrRedactor = new StageStream([...secrets]);
   if (reservation !== null) reservation.spawned = true;
   const spawnStart = currentMs();
@@ -549,22 +603,14 @@ async function spawnAndCollectBrief(params: {
     context:
       input.context == null ? null : redactWorkerText(input.context, secrets),
   });
-  const promptInArgv = prepared.argv.includes(WORKER_PROMPT_TOKEN);
-  const argv = promptInArgv
-    ? prepared.argv.map((arg) => (arg === WORKER_PROMPT_TOKEN ? prompt : arg))
-    : prepared.argv;
-  const fullArgv = [...deadlinePrefix(timeoutMs), ...argv];
-  const ran = await run(fullArgv, {
-    cwd: execCwd,
+  const ran = await runWorkerProcess({
+    argv: prepared.argv,
     env: prepared.env,
-    ...(promptInArgv ? {} : { stdin: prompt }),
-    timeoutSec: timeoutMs / 1000,
+    prompt,
+    timeoutMs,
+    cwd: execCwd,
     signal: abortSignal,
-    reapGroup: true,
-    redactStderr: (chunk, final) => {
-      const took = stderrRedactor.take(Buffer.from(chunk)).text;
-      return final === true ? took + stderrRedactor.finish().text : took;
-    },
+    stderrRedactor,
   });
   const latencyMs = Math.max(0, currentMs() - spawnStart);
 
@@ -629,11 +675,9 @@ async function spawnAndCollectBrief(params: {
       classified.question === null
         ? null
         : redactWorkerText(classified.question, secrets),
-    session:
-      sessionPlan === null
-        ? baseResult.session
-        : finishSession(sessionPlan, patched.status),
+    session: settledSession(sessionPlan, patched.status, baseResult.session),
   };
+  onSessionSettled();
 
   settleBriefAccounting({
     input,
@@ -658,6 +702,7 @@ interface BriefTeardownState {
   secrets: readonly string[];
   stopForwarder: (() => Promise<void>) | null;
   sessionPlan: SessionPlan | null;
+  sessionSettled: boolean;
 }
 
 function makeAbortedOutcome(
@@ -884,6 +929,9 @@ async function runBriefLifecycle(
     wallStart,
     startedAtIso,
     sessionPlan: state.sessionPlan,
+    onSessionSettled: () => {
+      state.sessionSettled = true;
+    },
   });
 }
 
@@ -906,6 +954,7 @@ export async function executeBrief(
     secrets: [],
     stopForwarder: null,
     sessionPlan: null,
+    sessionSettled: false,
   };
   let worktreeRemoved = true;
   let outcome: BriefExecutionOutcome | undefined;
@@ -948,6 +997,8 @@ export async function executeBrief(
     if (state.worktree !== null) {
       worktreeRemoved = await input.removeWorktree(state.worktree.path);
     }
+    if (state.sessionPlan !== null && !state.sessionSettled)
+      finishSession(state.sessionPlan, "failed");
     input.lease.release();
     releaseSession(state.sessionPlan);
   }

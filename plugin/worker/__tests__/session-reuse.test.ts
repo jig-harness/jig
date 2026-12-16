@@ -191,7 +191,7 @@ describe("planSession", () => {
     expect(existsSync(lockPath)).toBe(true);
   });
 
-  test("a lock older than the ttl is replaced", () => {
+  test("a lock held by a live process stays busy after the ttl", () => {
     const root = scratch();
     const params = common(root, join(root, "cfg"));
     const first = planSession(params);
@@ -200,8 +200,9 @@ describe("planSession", () => {
       nowMs: currentMs() + 3_600_000,
     });
     expect(first.lockPath).not.toBeNull();
-    expect(later.argv?.resume).toBe(false);
-    expect(later.note).toBe("no prior session");
+    expect(later.argv).toBeNull();
+    expect(later.note).toBe("session busy");
+    releaseSession(first);
   });
 
   test("a record that cannot be used starts fresh with the reason", () => {

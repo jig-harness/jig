@@ -190,8 +190,10 @@ function transcriptsOf(configDir: string, sessionId: string): string[] | null {
       file: lstatSync(file).isFile(),
     }));
     if (stat.ok && stat.value.dir && stat.value.file) found.push(file);
-    else if (!stat.ok && errnoCode(stat.failure.cause) !== "ENOENT")
+    else if (!stat.ok && errnoCode(stat.failure.cause) !== "ENOENT") {
       swallow(stat.failure.cause, "worker session transcript did not stat");
+      return null;
+    }
   }
   return found;
 }
@@ -251,18 +253,28 @@ function holderIsDead(path: string): boolean {
   return verdict.ok && verdict.value.state === "dead";
 }
 
-/** A lock is stale when its holder is gone or it is older than `ttlMs`. */
-function lockIsStale(path: string, ttlMs: number, nowMs: number): boolean {
-  if (holderIsDead(path)) return true;
-  const stat = attempt("lock", "session lock", () => statSync(path));
-  return !stat.ok || nowMs - stat.value.mtimeMs > ttlMs;
+/** A lock is stale only when its holder is provably gone. */
+function lockIsStale(path: string): boolean {
+  return holderIsDead(path);
+}
+
+/** Remove a stale lock only if it still contains the identity we inspected. */
+function removeStaleLock(path: string): boolean {
+  const inspected = attempt("lock", "session lock", () =>
+    readFileSync(path, "utf8"),
+  );
+  if (!inspected.ok || !lockIsStale(path)) return false;
+  const current = attempt("lock", "session lock", () =>
+    readFileSync(path, "utf8"),
+  );
+  if (!current.ok || current.value !== inspected.value) return false;
+  return removeQuietly(path);
 }
 
 /** Take the per-key lock, replacing a stale one. */
-function takeLock(path: string, ttlMs: number, nowMs: number): LockResult {
+function takeLock(path: string): LockResult {
   const first = createLock(path);
-  if (first.state !== "busy" || !lockIsStale(path, ttlMs, nowMs)) return first;
-  removeQuietly(path);
+  if (first.state !== "busy" || !removeStaleLock(path)) return first;
   return createLock(path);
 }
 
@@ -413,7 +425,7 @@ export function planSession(params: {
   if (params.parentSession === null)
     return stateless("session reuse needs a parent session");
   const lockPath = `${recordPath}.lock`;
-  const lock = takeLock(lockPath, params.ttlMs, nowMs);
+  const lock = takeLock(lockPath);
   if (lock.state === "busy") return stateless("session busy");
   if (lock.state === "failed")
     return stateless(`session lock could not be taken: ${lock.reason}`);
@@ -496,8 +508,14 @@ export function finishSession(
       created_at: resume && plan.prior !== null ? plan.prior.created_at : now,
       last_used_at: now,
     });
-    if (!resume && plan.prior !== null && plan.prior.session_id !== id)
+    if (
+      recorded &&
+      !resume &&
+      plan.prior !== null &&
+      plan.prior.session_id !== id
+    )
       removeTranscripts(plan.prior.config_dir, plan.prior.session_id);
+    if (!recorded && !resume) removeTranscripts(plan.identity.config_dir, id);
     return {
       ...base,
       reused: resume,
@@ -514,9 +532,9 @@ export function finishSession(
   };
 }
 
-/** Remove a lock whose holder is gone or that is more than `ttlMs` old. */
-function reapStaleLock(path: string, ttlMs: number, nowMs: number): void {
-  if (lockIsStale(path, ttlMs, nowMs)) removeQuietly(path);
+/** Remove a lock whose holder is provably gone. */
+function reapStaleLock(path: string): void {
+  removeStaleLock(path);
 }
 
 /** When a record was last used; a record that does not read ages by its file time. */
@@ -526,20 +544,27 @@ function lastUsedMs(path: string, record: SessionRecord | null): number {
   return stat.ok ? stat.value.mtimeMs : Number.NaN;
 }
 
-/** Remove an unlocked record (and its transcript) last used more than `ttlMs` ago; whether it went. */
+/** Remove a locked record (and its transcript) last used more than `ttlMs` ago; whether it went. */
 function reapRecord(path: string, ttlMs: number, nowMs: number): boolean {
-  if (existsSync(`${path}.lock`)) return false;
-  const read = readRecord(path);
-  const record = read.ok ? read.value : null;
-  const last = lastUsedMs(path, record);
-  if (!Number.isFinite(last) || nowMs - last <= ttlMs) return false;
-  // A record whose transcript cannot be confirmed gone stays for a later reap.
-  if (
-    record !== null &&
-    !removeTranscripts(record.config_dir, record.session_id)
-  )
-    return false;
-  return removeQuietly(path);
+  const lockPath = `${path}.lock`;
+  const lock = takeLock(lockPath);
+  if (lock.state !== "taken") return false;
+  try {
+    const read = readRecord(path);
+    const record = read.ok ? read.value : null;
+    const last = lastUsedMs(path, record);
+    if (!Number.isFinite(last) || nowMs - last <= ttlMs) return false;
+    // A record whose transcript cannot be confirmed gone stays for a later reap.
+    if (
+      record !== null &&
+      !removeTranscripts(record.config_dir, record.session_id)
+    )
+      return false;
+    return removeQuietly(path);
+  } finally {
+    removeQuietly(lockPath);
+    heldLocks.delete(lockPath);
+  }
 }
 
 /** Expire records and orphaned locks last used more than `ttlMs` before `nowMs`, removing their transcripts. */
@@ -561,7 +586,7 @@ export function reapExpiredSessions(
   const reaped: string[] = [];
   for (const name of listed.value) {
     const path = join(dir, name);
-    if (name.endsWith(".lock")) reapStaleLock(path, ttlMs, nowMs);
+    if (name.endsWith(".lock")) reapStaleLock(path);
     else if (name.endsWith(".json") && reapRecord(path, ttlMs, nowMs))
       reaped.push(name);
   }
