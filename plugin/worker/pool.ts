@@ -24,6 +24,7 @@ import {
   tryAcquireLease,
 } from "./leases.ts";
 import type { AdmittedRolePlan } from "./policy.ts";
+import { releaseAllSessionLocks } from "./session-reuse.ts";
 import { removePatchWorktree } from "./tree.ts";
 import type { RefusalCode, WorkerBriefResult, WorkerMode } from "./types.ts";
 
@@ -219,6 +220,7 @@ export async function runBriefPool(params: {
       lease.release();
       activeLeases.delete(lease);
     }
+    releaseAllSessionLocks();
   });
 
   const concurrencyLimit = Math.max(

@@ -16,10 +16,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
+import { lockIdentity } from "../../shared/liveness.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { reapExpiredRuns } from "../reaper.ts";
 import {
   planSession,
+  releaseSession,
   type SessionRecord,
   sessionRecordPath,
   validateSessionRequest,
@@ -52,6 +54,28 @@ function scratch(): string {
 
 const PARENT = "parent-sess-42";
 const UUID = "0b8f9a52-1c3d-4e5f-8a6b-7c8d9e0f1a2b";
+
+function makeRecord(
+  configDir: string,
+  id: string,
+  lastUsedMs: number,
+): SessionRecord {
+  return {
+    version: 1,
+    key: "k",
+    parent_session: PARENT,
+    harness: claudeCode.name,
+    account: "sub-claude",
+    mode: "ro",
+    role: "scout",
+    target_dir: "/repo",
+    model: null,
+    config_dir: configDir,
+    session_id: id,
+    created_at: isoFromMs(lastUsedMs),
+    last_used_at: isoFromMs(lastUsedMs),
+  };
+}
 
 describe("validateSessionRequest", () => {
   test("accepts a plain key with one brief", () => {
@@ -160,6 +184,73 @@ describe("planSession", () => {
     expect(first.lockPath).not.toBeNull();
     expect(later.argv?.resume).toBe(false);
     expect(later.note).toBe("no prior session");
+  });
+
+  test("a record that cannot be used starts fresh with the reason", () => {
+    const root = scratch();
+    const configDir = join(root, "cfg");
+    const params = common(root, configDir);
+    const path = sessionRecordPath(root, PARENT, "k1");
+    mkdirSync(join(root, "sessions"), { recursive: true });
+    const base = makeRecord(configDir, UUID, currentMs());
+    const note = (record: string): string | null => {
+      writeFileSync(path, record);
+      const plan = planSession(params);
+      releaseSession(plan);
+      return plan.note;
+    };
+    writeTranscript(configDir, UUID);
+    expect(note(JSON.stringify(base))).toBeNull();
+    expect(
+      note(
+        JSON.stringify({
+          ...base,
+          last_used_at: isoFromMs(currentMs() - 3_600_000),
+        }),
+      ),
+    ).toBe("prior session expired");
+    expect(
+      note(JSON.stringify({ ...base, config_dir: join(root, "other") })),
+    ).toBe("prior session used another config directory");
+    expect(note("{not json")).toBe("prior session record unreadable");
+    expect(note(JSON.stringify({ ...base, session_id: "nope" }))).toBe(
+      "prior session record unreadable",
+    );
+  });
+
+  test("an unlistable transcript directory is reported, not called missing", () => {
+    const root = scratch();
+    const configDir = join(root, "cfg");
+    mkdirSync(configDir);
+    writeFileSync(join(configDir, "projects"), "not a directory");
+    mkdirSync(join(root, "sessions"));
+    writeFileSync(
+      sessionRecordPath(root, PARENT, "k1"),
+      JSON.stringify(makeRecord(configDir, UUID, currentMs())),
+    );
+    const plan = planSession(common(root, configDir));
+    expect(plan.note).toBe("transcript unreadable");
+    releaseSession(plan);
+  });
+
+  test("a lock that cannot be created is not reported as busy", () => {
+    const root = scratch();
+    const file = join(root, "state-is-a-file");
+    writeFileSync(file, "");
+    const plan = planSession(common(file, join(root, "cfg")));
+    expect(plan.argv).toBeNull();
+    expect(plan.note).toStartWith("session lock could not be taken: ");
+  });
+
+  test("no parent session means no lock and no record", () => {
+    const root = scratch();
+    const plan = planSession({
+      ...common(root, join(root, "cfg")),
+      parentSession: null,
+    });
+    expect(plan.argv).toBeNull();
+    expect(plan.lockPath).toBeNull();
+    expect(plan.note).toBe("session reuse needs a parent session");
   });
 
   test("an unsupported harness or mode runs stateless with the reason", () => {
@@ -337,13 +428,14 @@ describe("jig worker run --session-key", () => {
     const configDir = withSessionRoles(fx);
     const brief = writeBrief(fx.dir, "task.md", "Inspect a.ts");
     runSession(fx, brief);
-    writeTranscript(configDir, readRecord(fx).session_id);
+    const oldTranscript = writeTranscript(configDir, readRecord(fx).session_id);
 
     const otherAccount = runSession(fx, brief, [], "review");
     expect(must(otherAccount.manifest.briefs[0], "brief").session?.note).toBe(
       "prior session used account sub-claude",
     );
     expect(otherAccount.argv).not.toContain("--resume");
+    expect(existsSync(oldTranscript)).toBe(false);
 
     const fx2 = createFixture();
     const configDir2 = withSessionRoles(fx2);
@@ -429,6 +521,73 @@ describe("jig worker run --session-key", () => {
     expect(existsSync(transcript)).toBe(false);
   });
 
+  test("a lock left by a dead holder does not block the next run", () => {
+    const fx = createFixture();
+    const configDir = withSessionRoles(fx);
+    const brief = writeBrief(fx.dir, "task.md", "Inspect a.ts");
+    runSession(fx, brief);
+    const id = readRecord(fx).session_id;
+    writeTranscript(configDir, id);
+    const dead = Bun.spawnSync(["true"]).pid;
+    writeFileSync(
+      `${sessionRecordPath(fx.stateDir, PARENT, "review-1")}.lock`,
+      JSON.stringify(lockIdentity(dead)),
+    );
+    const ran = runSession(fx, brief);
+    expect(must(ran.manifest.briefs[0], "brief").session).toEqual({
+      key: "review-1",
+      reused: true,
+      recorded: true,
+      note: null,
+    });
+    expect(
+      existsSync(`${sessionRecordPath(fx.stateDir, PARENT, "review-1")}.lock`),
+    ).toBe(false);
+  });
+
+  test("a run with no parent session runs fresh and records nothing", () => {
+    const fx = createFixture();
+    withSessionRoles(fx);
+    const brief = writeBrief(fx.dir, "task.md", "Inspect a.ts");
+    const ran = runSession(fx, brief, [], "scout", {
+      CLAUDE_CODE_SESSION_ID: "",
+      JIG_SESSION_ID: "",
+      CODEX_THREAD_ID: "",
+    });
+    expect(must(ran.manifest.briefs[0], "brief").session).toEqual({
+      key: "review-1",
+      reused: false,
+      recorded: false,
+      note: "session reuse needs a parent session",
+    });
+    expect(ran.argv).toContain("--no-session-persistence");
+    expect(recordFiles(fx)).toEqual([]);
+  });
+
+  test("a blocked answer still records the session", () => {
+    const fx = createFixture();
+    withSessionRoles(fx);
+    const brief = writeBrief(fx.dir, "task.md", "Inspect a.ts");
+    const res = runJig(
+      fx,
+      [
+        "worker",
+        "run",
+        "--role",
+        "scout",
+        "--session-key",
+        "review-1",
+        "--brief",
+        brief,
+      ],
+      { FAKE_MODE: "blocked" },
+    );
+    expectSpawnExit(res, 4, "blocked keyed run");
+    const manifest = JSON.parse(res.stdout.toString()) as WorkerManifest;
+    expect(must(manifest.briefs[0], "brief").session?.recorded).toBe(true);
+    expect(recordFiles(fx)).toHaveLength(1);
+  });
+
   test("more than one brief with a key is a usage error", () => {
     const fx = createFixture();
     withSessionRoles(fx);
@@ -469,28 +628,6 @@ describe("jig worker run --session-key", () => {
 });
 
 describe("reaping session records", () => {
-  function record(
-    configDir: string,
-    id: string,
-    lastUsedMs: number,
-  ): SessionRecord {
-    return {
-      version: 1,
-      key: "k",
-      parent_session: PARENT,
-      harness: claudeCode.name,
-      account: "sub-claude",
-      mode: "ro",
-      role: "scout",
-      target_dir: "/repo",
-      model: null,
-      config_dir: configDir,
-      session_id: id,
-      created_at: isoFromMs(lastUsedMs),
-      last_used_at: isoFromMs(lastUsedMs),
-    };
-  }
-
   test("an expired record and its transcript go, nothing else does", () => {
     const root = scratch();
     const stateDir = join(root, "state");
@@ -509,11 +646,11 @@ describe("reaping session records", () => {
     const freshPath = sessionRecordPath(stateDir, "new", "k");
     writeFileSync(
       stalePath,
-      JSON.stringify(record(configDir, staleId, nowMs - 2 * ttlMs)),
+      JSON.stringify(makeRecord(configDir, staleId, nowMs - 2 * ttlMs)),
     );
     writeFileSync(
       freshPath,
-      JSON.stringify(record(configDir, freshId, nowMs - 1000)),
+      JSON.stringify(makeRecord(configDir, freshId, nowMs - 1000)),
     );
 
     const result = reapExpiredRuns(ttlMs, { stateDir, nowMs });

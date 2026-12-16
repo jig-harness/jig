@@ -948,8 +948,8 @@ export async function executeBrief(
     if (state.worktree !== null) {
       worktreeRemoved = await input.removeWorktree(state.worktree.path);
     }
-    releaseSession(state.sessionPlan);
     input.lease.release();
+    releaseSession(state.sessionPlan);
   }
 
   return {

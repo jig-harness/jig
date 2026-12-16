@@ -2521,7 +2521,8 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   to `inbox/context.md` in the run directory, and places it in a section ahead
   of the brief that the prompt labels as data, never instructions, which the
   brief overrules wherever they conflict. Lines in the file that start with
-  `---` are indented so they cannot pose as the prompt's own section markers.
+  `---` are indented, and the section's own markers carry a short digest of
+  the context, so the context cannot pose as the prompt's section markers.
   The context counts toward the prompt size limit. The manifest and telemetry
   record `context_attached`.
 - **`--session-key <key>`** lets sequential `jig worker run` invocations from
@@ -2530,10 +2531,12 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   exactly one `--brief`. Reuse works for Claude Code workers in `--mode ro` and
   `--mode inplace`; other harnesses and `--mode patch` run fresh. A session
   record under `~/.local/state/jig/workers/sessions/` is scoped to the parent
-  session and key, and the next run resumes it only when the account, mode,
+  session and key, so a run with no parent session (no `--parent-session`
+  and no harness or dispatcher session variable) always runs fresh, and the next run resumes it only when the account, mode,
   role, directory and model match and the harness transcript is still there.
   Records expire with `workers.ttl`, and the expiry removes the transcript
-  too; one run at a time may hold a key. Whenever a run cannot reuse a
+  too; one run at a time may hold a key, and a lock left by a run that died
+  is replaced once its holder is gone. Whenever a run cannot reuse a
   session, it starts a fresh one and the manifest's `session.note` says why
   (for example `no prior session`, `transcript missing`, `session busy`).
   The key itself is not written to telemetry, which records only whether a

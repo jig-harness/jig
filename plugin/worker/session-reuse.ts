@@ -12,11 +12,9 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
-  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -28,9 +26,11 @@ import { join } from "node:path";
 import type { MachineAccount } from "../dispatch/lib/machine-config.ts";
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { isMapping } from "../shared/config-layers.ts";
-import { swallow } from "../shared/errors.ts";
+import { errnoCode, swallow } from "../shared/errors.ts";
+import { isAliveSync, lockIdentity } from "../shared/liveness.ts";
 import { attempt, failed, ok, type Outcome } from "../shared/outcome.ts";
 import { currentMs, isoFromMs, parseMs } from "../shared/time.ts";
+import { isProcessIdentity } from "./leases.ts";
 import {
   type WorkerMode,
   type WorkerSessionResult,
@@ -107,20 +107,41 @@ const STRING_FIELDS = [
   "last_used_at",
 ] as const;
 
-function readRecord(path: string): SessionRecord | null {
+/** The record at `path`: `null` when there is none, a failure when it does not read. */
+function readRecord(path: string): Outcome<SessionRecord | null, "unreadable"> {
   const read = attempt(
     "unreadable",
     "session record",
     () => JSON.parse(readFileSync(path, "utf8")) as unknown,
   );
-  if (!read.ok) return null;
+  if (!read.ok) {
+    if (errnoCode(read.failure.cause) === "ENOENT") return ok(null);
+    swallow(read.failure.cause, "worker session record could not be read");
+    return read;
+  }
   const v = read.value;
-  if (!isMapping(v) || v.version !== 1) return null;
-  if (typeof v.session_id !== "string" || !SESSION_ID.test(v.session_id))
-    return null;
-  return STRING_FIELDS.every((field) => typeof v[field] === "string")
-    ? (v as unknown as SessionRecord)
-    : null;
+  const shaped =
+    isMapping(v) &&
+    v.version === 1 &&
+    typeof v.session_id === "string" &&
+    SESSION_ID.test(v.session_id) &&
+    STRING_FIELDS.every((field) => typeof v[field] === "string");
+  if (!shaped) {
+    const reason = "session record is malformed";
+    swallow(new Error(reason), "worker session record could not be read");
+    return failed("unreadable", reason);
+  }
+  return ok(v as unknown as SessionRecord);
+}
+
+/** Remove `path`, swallowing a failure: cleanup never stops a run. */
+function removeQuietly(path: string): boolean {
+  const removed = attempt("remove", "session file", () =>
+    rmSync(path, { force: true }),
+  );
+  if (!removed.ok)
+    swallow(removed.failure.cause, "worker session file could not be removed");
+  return removed.ok;
 }
 
 function writeRecord(path: string, record: SessionRecord): boolean {
@@ -138,18 +159,29 @@ function writeRecord(path: string, record: SessionRecord): boolean {
       wrote.failure.cause ?? new Error(wrote.failure.reason),
       "worker session record could not be written",
     );
-    rmSync(temp, { force: true });
+    removeQuietly(temp);
   }
   return wrote.ok;
 }
 
-/** The transcript files `<configDir>/projects/<dir>/<id>.jsonl`, never following a symlink. */
-function transcriptsOf(configDir: string, sessionId: string): string[] {
+/**
+ * The transcript files `<configDir>/projects/<dir>/<id>.jsonl`, never
+ * following a symlink; `null` when the projects directory cannot be listed
+ * (a missing one lists as empty).
+ */
+function transcriptsOf(configDir: string, sessionId: string): string[] | null {
   if (!SESSION_ID.test(sessionId)) return [];
   const root = join(configDir, "projects");
-  const found: string[] = [];
   const listed = attempt("read", "projects directory", () => readdirSync(root));
-  if (!listed.ok) return found;
+  if (!listed.ok) {
+    if (errnoCode(listed.failure.cause) === "ENOENT") return [];
+    swallow(
+      listed.failure.cause,
+      "worker session projects could not be listed",
+    );
+    return null;
+  }
+  const found: string[] = [];
   for (const name of listed.value) {
     const project = join(root, name);
     const file = join(project, `${sessionId}.jsonl`);
@@ -158,34 +190,82 @@ function transcriptsOf(configDir: string, sessionId: string): string[] {
       file: lstatSync(file).isFile(),
     }));
     if (stat.ok && stat.value.dir && stat.value.file) found.push(file);
+    else if (!stat.ok && errnoCode(stat.failure.cause) !== "ENOENT")
+      swallow(stat.failure.cause, "worker session transcript did not stat");
   }
   return found;
 }
 
-function removeTranscripts(configDir: string, sessionId: string): void {
-  for (const file of transcriptsOf(configDir, sessionId)) {
-    try {
-      rmSync(file, { force: true });
-    } catch (error) {
-      swallow(error, "worker session transcript could not be removed");
-    }
-  }
+/** Remove the session's transcripts; whether the removal is confirmed. */
+function removeTranscripts(configDir: string, sessionId: string): boolean {
+  const files = transcriptsOf(configDir, sessionId);
+  if (files === null) return false;
+  return files.map(removeQuietly).every(Boolean);
 }
 
-/** Take the per-key lock; a lock older than `ttlMs` is stale and replaced. */
-function takeLock(path: string, ttlMs: number, nowMs: number): boolean {
-  const tryCreate = (): boolean => {
-    const made = attempt("lock", "session lock", () => {
-      mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-      closeSync(openSync(path, "wx", 0o600));
+type LockResult =
+  | { state: "taken" }
+  | { state: "busy" }
+  | { state: "failed"; reason: string };
+
+/** Locks this process holds, so a signal teardown can release them. */
+const heldLocks = new Set<string>();
+
+/** Create the lock file holding this process's identity; only `EEXIST` means held. */
+function createLock(path: string): LockResult {
+  const made = attempt("lock", "session lock", () => {
+    mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+    writeFileSync(path, JSON.stringify(lockIdentity(process.pid)), {
+      flag: "wx",
+      mode: 0o600,
     });
-    return made.ok;
+  });
+  if (made.ok) {
+    heldLocks.add(path);
+    return { state: "taken" };
+  }
+  if (errnoCode(made.failure.cause) === "EEXIST") return { state: "busy" };
+  swallow(made.failure.cause, "worker session lock could not be taken");
+  const cause = made.failure.cause;
+  return {
+    state: "failed",
+    reason: cause instanceof Error ? cause.message : made.failure.reason,
   };
-  if (tryCreate()) return true;
+}
+
+/** Whether the lock's holder is provably gone. */
+function holderIsDead(path: string): boolean {
+  const raw = attempt(
+    "lock",
+    "session lock",
+    () => JSON.parse(readFileSync(path, "utf8")) as unknown,
+  );
+  if (!raw.ok || !isProcessIdentity(raw.value)) return false;
+  const verdict = isAliveSync(raw.value);
+  return verdict.ok && verdict.value.state === "dead";
+}
+
+/** A lock is stale when its holder is gone or it is older than `ttlMs`. */
+function lockIsStale(path: string, ttlMs: number, nowMs: number): boolean {
+  if (holderIsDead(path)) return true;
   const stat = attempt("lock", "session lock", () => statSync(path));
-  if (!stat.ok || nowMs - stat.value.mtimeMs <= ttlMs) return false;
-  rmSync(path, { force: true });
-  return tryCreate();
+  return !stat.ok || nowMs - stat.value.mtimeMs > ttlMs;
+}
+
+/** Take the per-key lock, replacing a stale one. */
+function takeLock(path: string, ttlMs: number, nowMs: number): LockResult {
+  const first = createLock(path);
+  if (first.state !== "busy" || !lockIsStale(path, ttlMs, nowMs)) return first;
+  removeQuietly(path);
+  return createLock(path);
+}
+
+/** Release every session lock this process holds (signal teardown). */
+export function releaseAllSessionLocks(): void {
+  for (const path of [...heldLocks]) {
+    removeQuietly(path);
+    heldLocks.delete(path);
+  }
 }
 
 /** The account fields a session record depends on. */
@@ -247,12 +327,32 @@ function mismatchReason(
       "prior session ran in another directory",
     ],
     [prior.model !== now.model, "prior session used another model"],
+    [
+      prior.config_dir !== now.config_dir,
+      "prior session used another config directory",
+    ],
   ];
   const found = differences.find(([different]) => different);
   if (found !== undefined) return found[1];
-  return transcriptsOf(prior.config_dir, prior.session_id).length === 0
-    ? "transcript missing"
-    : null;
+  const transcripts = transcriptsOf(prior.config_dir, prior.session_id);
+  if (transcripts === null) return "transcript unreadable";
+  return transcripts.length === 0 ? "transcript missing" : null;
+}
+
+/** The record a run may continue and why it does not, when it does not. */
+function priorDecision(
+  recordPath: string,
+  identity: SessionPlan["identity"],
+  nowMs: number,
+  ttlMs: number,
+): { prior: SessionRecord | null; note: string | null } {
+  const read = readRecord(recordPath);
+  if (!read.ok) return { prior: null, note: "prior session record unreadable" };
+  if (read.value === null) return { prior: null, note: "no prior session" };
+  return {
+    prior: read.value,
+    note: mismatchReason(read.value, identity, nowMs, ttlMs),
+  };
 }
 
 /**
@@ -300,28 +400,24 @@ export function planSession(params: {
   });
   const unsupported = unsupportedReason(account, params.mode);
   if (unsupported !== null) return stateless(unsupported);
+  if (params.parentSession === null)
+    return stateless("session reuse needs a parent session");
   const lockPath = `${recordPath}.lock`;
-  if (!takeLock(lockPath, params.ttlMs, nowMs))
-    return stateless("session busy");
-  const prior = readRecord(recordPath);
-  const reason =
-    prior === null
-      ? "no prior session"
-      : mismatchReason(prior, identity, nowMs, params.ttlMs);
-  if (prior !== null && reason === null)
-    return {
-      key,
-      argv: { id: prior.session_id, resume: true },
-      note: null,
-      lockPath,
-      recordPath,
-      prior,
-      identity,
-    };
+  const lock = takeLock(lockPath, params.ttlMs, nowMs);
+  if (lock.state === "busy") return stateless("session busy");
+  if (lock.state === "failed")
+    return stateless(`session lock could not be taken: ${lock.reason}`);
+  const { prior, note } = priorDecision(
+    recordPath,
+    identity,
+    nowMs,
+    params.ttlMs,
+  );
+  const resume = prior !== null && note === null;
   return {
     key,
-    argv: { id: randomUUID(), resume: false },
-    note: reason,
+    argv: { id: resume ? prior.session_id : randomUUID(), resume },
+    note,
     lockPath,
     recordPath,
     prior,
@@ -348,7 +444,9 @@ export function planBriefSession(params: {
 
 /** Give back the per-key lock. */
 export function releaseSession(plan: SessionPlan | null): void {
-  if (plan?.lockPath != null) rmSync(plan.lockPath, { force: true });
+  if (plan?.lockPath == null) return;
+  removeQuietly(plan.lockPath);
+  heldLocks.delete(plan.lockPath);
 }
 
 /**
@@ -388,9 +486,7 @@ export function finishSession(
       note: recorded ? plan.note : "session record could not be written",
     };
   }
-  if (resume) {
-    rmSync(plan.recordPath, { force: true });
-  }
+  if (resume) removeQuietly(plan.recordPath);
   removeTranscripts(plan.identity.config_dir, id);
   return {
     ...base,
@@ -399,11 +495,9 @@ export function finishSession(
   };
 }
 
-/** Remove a lock whose last touch is more than `ttlMs` before `nowMs`. */
+/** Remove a lock whose holder is gone or that is more than `ttlMs` old. */
 function reapStaleLock(path: string, ttlMs: number, nowMs: number): void {
-  const stat = attempt("read", "session lock", () => statSync(path));
-  if (stat.ok && nowMs - stat.value.mtimeMs > ttlMs)
-    rmSync(path, { force: true });
+  if (lockIsStale(path, ttlMs, nowMs)) removeQuietly(path);
 }
 
 /** When a record was last used; a record that does not read ages by its file time. */
@@ -416,12 +510,17 @@ function lastUsedMs(path: string, record: SessionRecord | null): number {
 /** Remove an unlocked record (and its transcript) last used more than `ttlMs` ago; whether it went. */
 function reapRecord(path: string, ttlMs: number, nowMs: number): boolean {
   if (existsSync(`${path}.lock`)) return false;
-  const record = readRecord(path);
+  const read = readRecord(path);
+  const record = read.ok ? read.value : null;
   const last = lastUsedMs(path, record);
   if (!Number.isFinite(last) || nowMs - last <= ttlMs) return false;
-  if (record !== null) removeTranscripts(record.config_dir, record.session_id);
-  rmSync(path, { force: true });
-  return true;
+  // A record whose transcript cannot be confirmed gone stays for a later reap.
+  if (
+    record !== null &&
+    !removeTranscripts(record.config_dir, record.session_id)
+  )
+    return false;
+  return removeQuietly(path);
 }
 
 /** Expire records and orphaned locks last used more than `ttlMs` before `nowMs`, removing their transcripts. */
@@ -433,7 +532,13 @@ export function reapExpiredSessions(
   const dir = join(stateDir, SESSIONS_DIR);
   if (!existsSync(dir)) return [];
   const listed = attempt("read", "sessions directory", () => readdirSync(dir));
-  if (!listed.ok) return [];
+  if (!listed.ok) {
+    swallow(
+      listed.failure.cause,
+      "worker sessions directory could not be listed",
+    );
+    return [];
+  }
   const reaped: string[] = [];
   for (const name of listed.value) {
     const path = join(dir, name);

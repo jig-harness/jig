@@ -92,7 +92,7 @@ const LEASE_STRING_FIELDS = [
   "acquired_at",
 ] as const;
 
-function isProcessIdentity(value: unknown): value is ProcessIdentity {
+export function isProcessIdentity(value: unknown): value is ProcessIdentity {
   if (!isMapping(value)) return false;
   return (
     typeof value.hostId === "string" &&
