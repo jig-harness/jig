@@ -338,6 +338,21 @@ async function collected(reading: Promise<Output>): Promise<Output | null> {
   }
 }
 
+/** Whether `child` ended in the time a launch has to end; one that did not is killed. */
+async function exitedWithin(child: Started["child"]): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((settle) => {
+    timer = setTimeout(() => settle(false), END_MS);
+  });
+  try {
+    const ended = await Promise.race([child.exited.then(() => true), late]);
+    if (!ended) child.kill("SIGKILL");
+    return ended;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * How the check ended: the exit bubblewrap reported for it, or the signal that
  * ended bubblewrap and the check together; `null` when the check never started.
@@ -398,7 +413,8 @@ async function resultOf(
     return notConfined(
       "something outside the sandbox holds the check's output",
     );
-  await started.child.exited;
+  if (!(await exitedWithin(started.child)))
+    return notConfined("the check's launcher did not end and was killed");
   const status = statusOf(started);
   if (end === "exited" && status === null)
     return notConfined(

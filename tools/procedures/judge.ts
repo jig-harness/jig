@@ -75,6 +75,8 @@ export interface JudgeSession {
   instructions: StagedFile;
   snapshot: CaseSnapshot;
   check: FrozenCheck;
+  /** The digest the attempt is stored under, when it binds more than the snapshot. */
+  attempt?: string;
 }
 
 export interface JudgeDeps {
@@ -173,6 +175,9 @@ async function makeReady(
   const worst = worstCharge(Buffer.byteLength(body.value), route, limits);
   if (!worst.ok) return worst;
   const until = Math.min(began + limits.judgeMs, deps.deadline);
+  // The work above takes time, and a command once started runs to its bound.
+  const overdue = tooLate(until, deps);
+  if (overdue !== null) return overdue;
   const credential = await credentialOf(authority.value, until);
   if (!credential.ok) return tooLate(until, deps) ?? credential;
   return ok({
@@ -252,16 +257,25 @@ function headersOf({ route, credential }: Ready): Record<string, string> {
   };
 }
 
-/** The platform's `fetch`, refused once the session is too late; `onLeave` is called as the request leaves. */
-function timelyFetch(
-  { until }: Ready,
+/** Why the request may not leave at this moment: admission may have waited since the last look, so the authority is read once more, and the clock after it. */
+function sendRefusal({ until }: Ready, deps: JudgeDeps): Refusal | null {
+  const authority = deps.authority();
+  return authority.ok ? tooLate(until, deps) : authority;
+}
+
+/** The platform's `fetch`, refused once the request may not leave. `onLeave` is called as it leaves, `onRefused` when it does not. */
+function guardedFetch(
+  ready: Ready,
   deps: JudgeDeps,
   onLeave: () => void,
+  onRefused: (refusal: Refusal) => void,
 ): typeof fetch {
   const timely = async (...asked: Parameters<typeof fetch>) => {
-    const late = tooLate(until, deps);
-    if (late !== null)
-      throw new JigError(late.failure.code, late.failure.reason);
+    const refusal = sendRefusal(ready, deps);
+    if (refusal !== null) {
+      onRefused(refusal);
+      throw new JigError(refusal.failure.code, refusal.failure.reason);
+    }
     onLeave();
     return fetch(...asked);
   };
@@ -274,6 +288,7 @@ async function send(ready: Ready, deps: JudgeDeps): Promise<Received> {
   const destination = `the judge's provider ${route.provider}`;
   let message: unknown;
   let left = false;
+  let refused: Refusal | null = null;
   const result = await readHttp<boolean>(
     {
       system: providerSystem(route.provider),
@@ -285,9 +300,16 @@ async function send(ready: Ready, deps: JudgeDeps): Promise<Received> {
       body,
       timeoutMs: Math.max(1, Math.floor(until - performance.now())),
       signal: deps.signal,
-      fetchImpl: timelyFetch(ready, deps, () => {
-        left = true;
-      }),
+      fetchImpl: guardedFetch(
+        ready,
+        deps,
+        () => {
+          left = true;
+        },
+        (refusal) => {
+          refused = refusal;
+        },
+      ),
     },
     route.identity,
     async (response, tookMs) => {
@@ -299,7 +321,9 @@ async function send(ready: Ready, deps: JudgeDeps): Promise<Received> {
   );
   if (!result.ok) {
     const { failure } = result;
-    const late = left ? null : tooLate(until, deps);
+    // Assigned in a callback, which narrowing does not see.
+    const stopped = refused as Refusal | null;
+    const late = left ? null : (stopped ?? tooLate(until, deps));
     return {
       message,
       unsent: !left,
@@ -342,13 +366,17 @@ function atApprovedPrice(usage: Record<string, unknown>): boolean {
   );
 }
 
+/** Whether `value` can be a number of tokens. */
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
 /** The usage an answer reports, where it is the approved model's and at the approved price; `null` otherwise. */
 function usageOf(message: unknown, model: string): Usage | null {
   if (!isRecord(message) || message.model !== model) return null;
   const usage = message.usage;
   if (!isRecord(usage) || !atApprovedPrice(usage)) return null;
   const { input_tokens: inputTokens, output_tokens: outputTokens } = usage;
-  return typeof inputTokens === "number" && typeof outputTokens === "number"
+  return isCount(inputTokens) && isCount(outputTokens)
     ? { inputTokens, outputTokens }
     : null;
 }
@@ -457,12 +485,17 @@ export async function runJudge(
   if (!ready.ok) return ready;
   const { route, limits, worstMicros } = ready.value;
   const { manifest, digest } = session.snapshot;
-  const reserved = reserveJudge(deps.attempts, manifest, digest, {
-    repository: manifest.repository,
-    route,
-    limits,
-    worstMicros,
-  });
+  const reserved = reserveJudge(
+    deps.attempts,
+    manifest,
+    session.attempt ?? digest,
+    {
+      repository: manifest.repository,
+      route,
+      limits,
+      worstMicros,
+    },
+  );
   if (!reserved.ok)
     return failed(beginReason(reserved.failure.code), reserved.failure.reason);
   const launch = reserved.value;

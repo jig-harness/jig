@@ -594,13 +594,46 @@ function routeOf(
   });
 }
 
-/** Why the machine file is not one this user alone decides; `null` when it is, or there is none. It may lie in a checkout, as a host's own configuration often does. */
-function unsafeMachineFile(file: string): string | null {
-  const stat = attempt("denied", "cannot be examined", () =>
-    statSync(file, { throwIfNoEntry: false }),
+/**
+ * The machine file as `readMachineConfig` reads it, when it is one this user
+ * alone decides. It may lie in a checkout, as a host's own configuration often
+ * does. The owner and mode are examined on a descriptor held over the read,
+ * and the path must name that same, unchanged file afterwards, so nothing that
+ * was put in its place in between is believed.
+ */
+function ownMachineConfig(file: string): Denied<MachineConfig> {
+  const read = attempt(
+    "denied",
+    `the machine file ${file} cannot be examined`,
+    () => {
+      if (statSync(file, { throwIfNoEntry: false }) === undefined)
+        return denied(`there is no machine file at ${file}`);
+      const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+      try {
+        const held = fstatSync(fd, { bigint: true });
+        const unsafe = unsafeFile(fstatSync(fd));
+        if (unsafe !== null)
+          return denied(`the machine file ${file} ${unsafe}`);
+        const config = readMachineConfig(file);
+        const after = statSync(file, { bigint: true });
+        const same = (
+          ["dev", "ino", "uid", "mode", "size", "mtimeNs", "ctimeNs"] as const
+        ).every((field) => held[field] === after[field]);
+        if (!same)
+          return denied(`the machine file ${file} changed while it was read`);
+        if (!config.ok)
+          return denied(
+            `the machine file does not read: ${config.failure.reason}`,
+          );
+        return config.value === null
+          ? denied(`there is no machine file at ${file}`)
+          : ok(config.value);
+      } finally {
+        closeSync(fd);
+      }
+    },
   );
-  if (!stat.ok) return stat.failure.reason;
-  return stat.value === undefined ? null : unsafeFile(stat.value);
+  return read.ok ? read.value : read;
 }
 
 /** The machine file's account of that name. The file names the price, the cap and the command that gives the credential, so it is held to the same owner and mode as the grants. */
@@ -608,13 +641,9 @@ function accountOf(
   name: string,
   file: string,
 ): Denied<{ machine: MachineConfig; account: MachineAccount }> {
-  const unsafe = unsafeMachineFile(file);
-  if (unsafe !== null) return denied(`the machine file ${file} ${unsafe}`);
-  const read = readMachineConfig(file);
-  if (!read.ok)
-    return denied(`the machine file does not read: ${read.failure.reason}`);
+  const read = ownMachineConfig(file);
+  if (!read.ok) return read;
   const machine = read.value;
-  if (machine === null) return denied(`there is no machine file at ${file}`);
   const account = machine.accounts.find((one) => one.name === name);
   return account === undefined
     ? denied(`the machine file has no account named ${name}`)

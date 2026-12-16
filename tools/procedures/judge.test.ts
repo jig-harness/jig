@@ -250,6 +250,23 @@ describe("nothing is sent", () => {
     nothingSent(await judge(), "denied");
   });
 
+  test("when the grant is revoked while the request waits for admission", async () => {
+    let reads = 0;
+    const revokedAtTheDoor = () => {
+      reads += 1;
+      if (reads === 3)
+        host.grant((doc) => {
+          doc.repositories = {};
+        });
+      return preparedAuthority(host.request, host.sources, binding);
+    };
+    const result = await judge(undefined, undefined, revokedAtTheDoor);
+    expect(code(result)).toBe("denied");
+    expect(result.charge).toEqual({ state: "none" });
+    expect(server.requests).toEqual([]);
+    expect(attempted()).toBeNull();
+  });
+
   test("when the price changes after the credential was resolved", async () => {
     const changed = join(host.dir, "changed.yaml");
     host.machine((doc) => {
@@ -499,6 +516,24 @@ describe("a request that left is charged or held", () => {
             output_tokens: 1,
             cache_read_input_tokens: 9,
           },
+        }),
+      "provider-failure",
+      null,
+    ],
+    [
+      "usage with a negative count",
+      () =>
+        answer(judgeText(), {
+          usage: { input_tokens: -1, output_tokens: 1 },
+        }),
+      "provider-failure",
+      null,
+    ],
+    [
+      "usage with a fractional count",
+      () =>
+        answer(judgeText(), {
+          usage: { input_tokens: 1, output_tokens: 0.5 },
         }),
       "provider-failure",
       null,

@@ -80,7 +80,7 @@ async function replay(
         observedAt: "2026-12-16T00:00:00Z",
         required: ["changed_paths"],
       },
-      { gitDir: repo.gitDir },
+      { gitDir: repo.gitDir, repository: REPOSITORY },
       [changedPathsReader],
       policy,
     ),

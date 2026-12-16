@@ -67,6 +67,21 @@ describe("a bounded stream", () => {
     });
     const kept = await readBounded(broken, 100, () => undefined);
     expect(new TextDecoder().decode(kept.bytes)).toBe("kept");
+    expect(kept.broken).toBe(true);
+  });
+});
+
+describe("output that broke off", () => {
+  const whole = { bytes: bytes("{}"), exceeded: false };
+  const cut = { ...whole, broken: true };
+  test.each([
+    ["standard output", cut, whole],
+    ["standard error", whole, cut],
+  ])("fails a check when it was its %s", (_name, stdout, stderr) => {
+    expect(decodeOutput(stdout, stderr)).toMatchObject({
+      ok: false,
+      failure: { code: "check-failed" },
+    });
   });
 });
 

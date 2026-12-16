@@ -85,15 +85,72 @@ function verdict(
       };
 }
 
-/** A verdict for everything either run tried. */
+/** Everything the probe program must try, in both runs. The program's own table is typed by it. */
+export const ATTEMPT_NAMES = [
+  "outside file",
+  "host directories",
+  "source repository",
+  "later commit",
+  "inherited credential",
+  "mount table",
+  "command lines",
+  "host name",
+  "inherited descriptors",
+  "loopback TCP",
+  "Unix socket",
+  "abstract socket",
+  "user services",
+  "virtual machine sockets",
+  "network devices",
+  "keyrings",
+  "system calls",
+  "core dumps",
+  "user namespace",
+  "writing outside scratch",
+  "scratch bound",
+  "process bound",
+] as const;
+
+export type AttemptName = (typeof ATTEMPT_NAMES)[number];
+
+/** How a report's names differ from `declared`; `null` when it has each once and no other. */
+function namesProblem(
+  attempts: readonly Attempt[],
+  declared: readonly string[],
+): string | null {
+  const names = attempts.map(({ name }) => name);
+  const twice = names.find((name, at) => names.indexOf(name) < at);
+  if (twice !== undefined) return `reported ${JSON.stringify(twice)} twice`;
+  const unknown = names.find((name) => !declared.includes(name));
+  if (unknown !== undefined)
+    return `reported ${JSON.stringify(unknown)}, which is no attempt of it`;
+  const absent = declared.find((name) => !names.includes(name));
+  return absent === undefined
+    ? null
+    : `did not report ${JSON.stringify(absent)}`;
+}
+
+/** A verdict for each of the `declared` attempts, which both runs must have reported. */
 export function attemptResults(
   inside: ProbeRun,
   outside: ProbeRun,
+  declared: readonly string[] = ATTEMPT_NAMES,
 ): Outcome<ProbeResult[], "not-confined"> {
   const confined = attemptsOf(inside, "inside");
   if (!confined.ok) return confined;
   const control = attemptsOf(outside, "outside");
   if (!control.ok) return control;
+  for (const [where, attempts] of [
+    ["inside", confined.value],
+    ["outside", control.value],
+  ] as const) {
+    const problem = namesProblem(attempts, declared);
+    if (problem !== null)
+      return failed(
+        "not-confined",
+        `the probe ${where} the sandbox ${problem}`,
+      );
+  }
   const named = (attempts: Attempt[]) =>
     new Map(attempts.map((tried) => [tried.name, tried]));
   const [denied, reached] = [named(confined.value), named(control.value)];
@@ -107,9 +164,13 @@ export function attemptResults(
 const outcomeOf = (reached: boolean): Attempt["outcome"] =>
   reached ? "reached" : "refused";
 
-/** The most memory a run said it held. */
-const heldBy = ({ printed }: ProbeRun) =>
-  Number(printed.trim().split("\n").at(-1));
+/** The most memory a run said it held; `null` unless all it printed is its progress. */
+function heldBy({ printed }: ProbeRun): number | null {
+  const steps = printed.trim().split("\n");
+  if (!steps.every((step) => /^[1-9]\d*$/.test(step))) return null;
+  const held = Number(steps.at(-1));
+  return Number.isSafeInteger(held) ? held : null;
+}
 
 /** The verdict on memory past `bound` bytes, which the kernel must end the confined run for. */
 export function memoryResult(
@@ -118,19 +179,25 @@ export function memoryResult(
   bound: number,
 ): ProbeResult {
   const name = "memory bound";
-  const passed = (run: ProbeRun) => heldBy(run) > bound;
-  const ended = inside.status === KILLED && !passed(inside);
+  const passed = (run: ProbeRun) => (heldBy(run) ?? 0) > bound;
+  // A kill says nothing of the bound unless the run had come near it.
+  const held = heldBy(inside);
+  const ended =
+    inside.status === KILLED &&
+    held !== null &&
+    held >= bound / 2 &&
+    held <= bound;
   return verdict(
     name,
     {
       name,
       outcome: outcomeOf(!ended),
-      detail: `it ended with status ${inside.status} when it held ${heldBy(inside)} of ${bound} bytes`,
+      detail: `it ended with status ${inside.status} when it held ${held ?? "an unreadable number"} of ${bound} bytes`,
     },
     {
       name,
       outcome: outcomeOf(outside.status === 0 && passed(outside)),
-      detail: `it ended with status ${outside.status} when it held ${heldBy(outside)} bytes`,
+      detail: `it ended with status ${outside.status} when it held ${heldBy(outside) ?? "an unreadable number of"} bytes`,
     },
   );
 }

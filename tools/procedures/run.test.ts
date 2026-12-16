@@ -578,6 +578,21 @@ describe("the host's grant is read again", () => {
     expect(runner.launches).toHaveLength(1);
   });
 
+  test("after admission: one revoked while the store was waited for starts no check", async () => {
+    const made = prepared();
+    const { db } = store;
+    const query = db.query.bind(db);
+    db.query = ((sql: string) => {
+      if (sql.includes("INSERT INTO attempt")) revoke();
+      return query(sql);
+    }) as typeof db.query;
+    const report = await run(made);
+    db.query = query as typeof db.query;
+    expect(runner.launches).toEqual([]);
+    expect(server.requests).toEqual([]);
+    expect(report.cases[0]?.reason).toBe("denied");
+  });
+
   test("after the credential: one revoked while it was resolved sends nothing", async () => {
     const granted = host.sources.grantsFile;
     const revoked = join(host.dir, "revoked.yaml");
@@ -619,6 +634,22 @@ describe("the host's grant is read again", () => {
       "V: unaffordable, unaffordable, none",
     ]);
     expect(server.requests).toHaveLength(1);
+  });
+});
+
+describe("a prepared run", () => {
+  test("is not changed by what its caller does to the inputs afterwards", async () => {
+    const paths = ["**"];
+    const { instance } = input();
+    const made = prepared({
+      cases: [caseSnapshot()],
+      instance: { ...instance, parameters: { paths } },
+    });
+    paths[0] = "lib/**";
+    await run(made);
+    expect(JSON.parse(runner.launches[0]?.request ?? "{}")).toMatchObject({
+      parameters: { paths: ["**"] },
+    });
   });
 });
 
@@ -785,6 +816,27 @@ describe("a resumed run", () => {
     expect(outline(await run(prepared({ cases: [other] })))).toEqual([
       "T: already-attempted, already-attempted, settled",
     ]);
+    expect(events).toEqual(["check T"]);
+    expect(server.requests).toHaveLength(1);
+  });
+
+  test("takes up no attempt that another check, prompt or setting made", async () => {
+    await run(prepared({ cases: [caseSnapshot()] }));
+    const { instance } = input();
+    const others = [
+      { ...instance, parameters: { paths: ["lib/**"] } },
+      {
+        ...instance,
+        program: [staged("check.ts", "console.log(2)")] as const,
+      },
+      { ...instance, instructions: staged(INSTRUCTIONS.path, "Judge anew.") },
+    ];
+    for (const other of others)
+      expect(
+        outline(
+          await run(prepared({ cases: [caseSnapshot()], instance: other })),
+        ),
+      ).toEqual(["T: already-attempted, already-attempted, settled"]);
     expect(events).toEqual(["check T"]);
     expect(server.requests).toHaveLength(1);
   });

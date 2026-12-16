@@ -295,8 +295,15 @@ function runDigest(
 
 /** Everything that can be settled about a run before it starts, or why it may not start. */
 export function prepareRun(
-  input: RunInput,
+  given: RunInput,
 ): Outcome<PreparedRun, "denied" | "invalid"> {
+  // Copies of its own: what the caller does to its objects afterwards is no part of the run.
+  const input: RunInput = {
+    ...given,
+    instance: structuredClone(given.instance),
+    cases: structuredClone(given.cases),
+    policy: structuredClone(given.policy),
+  };
   const sanitizer = policyDigest(input.policy);
   const problem = inputProblem(input) ?? casesProblem(input, sanitizer);
   if (problem !== null) return failed("invalid", problem);
@@ -361,16 +368,38 @@ const authorityNow = ({ prepared }: Run) =>
     prepared.binding,
   );
 
+/**
+ * What an attempt at the case is stored under: its evidence, and everything
+ * that decides what is made of it. A resumed run takes up only an attempt at
+ * the same, whichever other cases it has and however long it may take.
+ */
+function attemptDigest(
+  { input, binding }: PreparedRun,
+  snapshot: CaseSnapshot,
+): string {
+  const { program, instructions, parameters } = input.instance;
+  const recorded = ({ path, sha256: digest }: StagedFile) => ({ path, digest });
+  return digestOf({
+    version: 1,
+    manifest: snapshot.digest,
+    program: program.map(recorded),
+    instructions: recorded(instructions),
+    parameters,
+    runner: input.runner,
+    binding,
+  });
+}
+
 /** What a stored attempt came to: its frozen response, read under the same rules again, or why there is none. */
 function storedOutcome<T extends FrozenResponse>(
   { manifest, reason, response }: Attempt,
-  snapshot: CaseSnapshot,
+  expected: string,
   parse: (text: string) => Outcome<T, IncompleteReason>,
 ): Outcome<T, IncompleteReason> {
-  if (manifest !== snapshot.digest)
+  if (manifest !== expected)
     return failed(
       "already-attempted",
-      "the case was already attempted on other evidence",
+      "the case was already attempted on other evidence, or with another procedure, runner or route",
     );
   if (response === null)
     return reason === null || reason === INTERRUPTED
@@ -496,13 +525,23 @@ const STOPPED: Failure<IncompleteReason> = {
   reason: "its time passed, or its caller stopped it",
 };
 
+/** Why an admitted check may not start; `null` when it may. Admission waits for the store, which holds back the deadline's timer and gives a grant time to be withdrawn. */
+function startRefusal(run: Run): Refusal | null {
+  const authority = authorityNow(run);
+  if (!authority.ok) return authority;
+  return run.signal.aborted || performance.now() >= run.deadline
+    ? { ok: false, failure: STOPPED }
+    : null;
+}
+
 /** The case's check report: the stored one, or the one a first attempt gives now. */
 async function checkArm(
   run: Run,
   snapshot: CaseSnapshot,
 ): Promise<ArmResult<FrozenCheck>> {
   const { prepared, attempts, runner } = run;
-  const { manifest, digest } = snapshot;
+  const { manifest } = snapshot;
+  const digest = attemptDigest(prepared, snapshot);
   const authority = authorityNow(run);
   if (!authority.ok) return fresh(authority);
   const stored = storedAttempt(run, snapshot, "check");
@@ -510,7 +549,7 @@ async function checkArm(
   if (stored.value !== null)
     return {
       fresh: false,
-      outcome: storedOutcome(stored.value, snapshot, (text) =>
+      outcome: storedOutcome(stored.value, digest, (text) =>
         parseCheckResponse(text, manifest, prepared.input.policy),
       ),
     };
@@ -521,15 +560,13 @@ async function checkArm(
   const begun = beginCheck(attempts, manifest, digest, prepared.limits);
   if (!begun.ok)
     return fresh(failed(beginReason(begun.failure.code), begun.failure.reason));
-  // Waiting for the store holds back the timer that would have said so.
-  if (performance.now() >= run.deadline) {
-    const late: Refusal = { ok: false, failure: STOPPED };
+  const refusal = startRefusal(run);
+  if (refusal !== null)
     return fresh(
-      releaseAttempt(attempts, begun.value, STOPPED.code)
-        ? late
-        : recordOutcome(attempts, begun.value, late),
+      releaseAttempt(attempts, begun.value, refusal.failure.code)
+        ? refusal
+        : recordOutcome(attempts, begun.value, refusal),
     );
-  }
   const outcome = await checked(run, snapshot);
   return fresh(recordOutcome(attempts, begun.value, outcome));
 }
@@ -543,18 +580,19 @@ async function judgeArm(
   const { prepared, attempts, signal, deadline } = run;
   const { instance, policy } = prepared.input;
   const { manifest } = snapshot;
+  const digest = attemptDigest(prepared, snapshot);
   const stored = storedAttempt(run, snapshot, "judge");
   if (!stored.ok) return fresh(stored);
   if (stored.value !== null)
     return {
       fresh: false,
-      outcome: storedOutcome(stored.value, snapshot, (text) =>
+      outcome: storedOutcome(stored.value, digest, (text) =>
         parseJudgeResponse(text, manifest, check, policy),
       ),
     };
   return fresh(
     await runJudge(
-      { instructions: instance.instructions, snapshot, check },
+      { instructions: instance.instructions, snapshot, check, attempt: digest },
       {
         authority: () => authorityNow(run),
         attempts,

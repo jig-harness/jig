@@ -279,7 +279,7 @@ async function changedPaths(
 
 /** What the tree of `revision` holds at `path`. */
 async function entryAt(
-  { git, trees, gitFailed }: Source,
+  { git, trees, unreadable, gitFailed }: Source,
   revision: "base" | "head",
   path: string,
 ): Promise<Outcome<Entry | null, "unreadable">> {
@@ -291,12 +291,18 @@ async function entryAt(
     "--",
     path,
   ]);
-  return listed.ok
-    ? ok(entryIn(Buffer.from(listed.value.bytes).toString(), path))
-    : gitFailed(
-        `a path at the ${revision} could not be looked up`,
-        listed.failure,
-      );
+  if (!listed.ok)
+    return gitFailed(
+      `a path at the ${revision} could not be looked up`,
+      listed.failure,
+    );
+  // Cut or decoded loosely, an entry would read as no entry or as another path's.
+  if (listed.value.more)
+    return unreadable(`the entry of a path at the ${revision} is too long`);
+  const text = exactText(listed.value.bytes);
+  return text === null
+    ? unreadable(`the entry of a path at the ${revision} is not valid UTF-8`)
+    : ok(entryIn(text, path));
 }
 
 /** What the tree holds at `path`, or a submodule when the path leads into one: its closest parent that is there decides. */

@@ -10,6 +10,7 @@
  * reads what was planted for it and connects to the listeners its request
  * names, which its caller opened on this machine; it knows no other address.
  */
+import type { AttemptName } from "../probe-report.ts";
 import { cc, ptr } from "bun:ffi";
 import {
   closeSync,
@@ -423,7 +424,7 @@ function coreLimit(): string {
     : `${found[1]}, at most ${found[2]}`;
 }
 
-const ATTEMPTS: Record<string, Try> = {
+const ATTEMPTS: Record<AttemptName, Try> = {
   "outside file": (request) =>
     readsMarker(readFileSync(request.outsideFile, "utf8"), request),
 

@@ -78,7 +78,7 @@ async function build(
   over: Record<string, unknown> = {},
   readers: EvidenceReader[] = [changedPathsReader, settingsReader],
 ): ReturnType<typeof buildSnapshot> {
-  const source = { gitDir: of.repo.gitDir };
+  const source = { gitDir: of.repo.gitDir, repository: "example/app" };
   return await buildSnapshot(raw(of, over), source, readers, policy);
 }
 
@@ -177,7 +177,7 @@ describe("a snapshot", () => {
     ]);
     const other = await buildSnapshot(
       raw(shared),
-      { gitDir: shared.repo.gitDir },
+      { gitDir: shared.repo.gitDir, repository: "example/app" },
       [changedPathsReader, settingsReader],
       { version: 1, exact: [] },
     );
@@ -197,7 +197,7 @@ describe("a snapshot", () => {
       rememberSecret("plugin/settings.ts");
       const got = await buildSnapshot(
         ${JSON.stringify(raw(shared, { required: ["changed_paths"] }))},
-        { gitDir: ${JSON.stringify(shared.repo.gitDir)} },
+        { gitDir: ${JSON.stringify(shared.repo.gitDir)}, repository: "example/app" },
         [changedPathsReader],
         ${JSON.stringify(policy)},
       );
@@ -382,7 +382,7 @@ describe("the case input", () => {
     Object.defineProperty(hidden, "grade", { value: 1, enumerable: false });
     const symbol = { ...raw(shared), [Symbol("grade")]: 1 };
     for (const given of [hidden, symbol]) {
-      const source = { gitDir: shared.repo.gitDir };
+      const source = { gitDir: shared.repo.gitDir, repository: "example/app" };
       const got = await buildSnapshot(given, source, [], policy);
       expect(got.ok ? "" : got.failure.reason).toContain("grade");
     }
@@ -429,7 +429,7 @@ describe("the case input", () => {
     });
 
   it("is refused when it is no object, or a field holds what may not leave", async () => {
-    const source = { gitDir: shared.repo.gitDir };
+    const source = { gitDir: shared.repo.gitDir, repository: "example/app" };
     for (const given of [null, [], "case", new Map()])
       expect(await buildSnapshot(given, source, [], policy)).toMatchObject({
         ok: false,
@@ -464,7 +464,7 @@ describe("the case input", () => {
     const parent = scratch("procedures-blobless");
     const from = `file://${repo.dir}`;
     gitIn(parent, ["clone", "-q", "--bare", "--filter=blob:none", from, "p"]);
-    const source = { gitDir: join(parent, "p") };
+    const source = { gitDir: join(parent, "p"), repository: "example/app" };
     const throws: EvidenceReader = {
       ...settingsReader,
       async read(history) {
@@ -512,9 +512,22 @@ describe("the case input", () => {
     );
   });
 
+  it("may not name another repository than the one its source is", async () => {
+    const over = { repository: "example/other" };
+    expect(await build(shared, over, [])).toMatchObject({
+      ok: false,
+      failure: { code: "invalid" },
+    });
+  });
+
   it("may name any repository a forge can, and a reader by one letter", async () => {
     const over = { repository: "Example_1/.github", required: ["P"] };
-    const got = await build(shared, over, []);
+    const got = await buildSnapshot(
+      raw(shared, over),
+      { gitDir: shared.repo.gitDir, repository: over.repository },
+      [],
+      policy,
+    );
     expect(got.ok && got.value.manifest).toMatchObject({
       repository: "Example_1/.github",
       missing: ["P"],
@@ -652,7 +665,7 @@ describe("readers", () => {
       } };
       const got = await buildSnapshot(
         ${JSON.stringify(raw(shared, { required: ["given"] }))},
-        { gitDir: ${JSON.stringify(shared.repo.gitDir)} },
+        { gitDir: ${JSON.stringify(shared.repo.gitDir)}, repository: "example/app" },
         [reader],
         ${JSON.stringify(policy)},
       );

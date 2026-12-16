@@ -15,7 +15,7 @@ import { digestOf, sha256 } from "./canonical.ts";
 import type { CheckOutput, CheckRunner, RunnerCode } from "./contract.ts";
 import { hostIdentity } from "./host.ts";
 import { type ConfinedRun, launchConfined, type Profile } from "./launch.ts";
-import { decodeOutput } from "./output.ts";
+import { decodeOutput, DROPPED } from "./output.ts";
 import { PROFILE_VERSION, sandboxArguments, scopeCommand } from "./sandbox.ts";
 
 function identityOf({
@@ -73,7 +73,11 @@ function answerTo(
     return failed(
       "check-failed",
       unsuccessful(status),
-      new JigError("check-diagnostics", new TextDecoder().decode(stderr.bytes)),
+      new JigError(
+        "check-diagnostics",
+        new TextDecoder().decode(stderr.bytes) +
+          (stderr.exceeded ? DROPPED : ""),
+      ),
     );
   const texts = decodeOutput(stdout, stderr);
   return texts.ok ? ok({ ...texts.value, durationMs }) : texts;

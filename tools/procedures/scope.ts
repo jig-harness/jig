@@ -35,10 +35,15 @@ export const hasUnifiedGroups = (): boolean =>
  * the scope `unit`'s; `null` while the process is elsewhere.
  */
 export function scopeIn(listing: string, unit: string): string | null {
+  // The unified hierarchy's line: number 0, no controllers, then the path.
   const unified = listing
     .split("\n")
-    .find((line) => line.startsWith("0::/"))
-    ?.slice("0::".length);
+    .map((line) => line.split(":"))
+    .filter(
+      ([hierarchy, controllers]) => hierarchy === "0" && controllers === "",
+    )
+    .map(([, , ...path]) => path.join(":"))
+    .find((path) => path.startsWith("/"));
   return unified?.endsWith(`/${unit}`) ? join(CGROUPS, unified) : null;
 }
 

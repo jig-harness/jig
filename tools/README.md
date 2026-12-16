@@ -36,9 +36,11 @@ code's own tables and checks them
 ([Protocol maintainer reference](protocol/README.md)).
 [outcome-check/](outcome-check/README.md) is an experimental, read-only
 study of one delivery goal's handoff to a later outcome check.
-[procedures/](procedures/README.md) is an experimental replay of maintenance
-checks over past changes: it freezes the evidence of a change, runs a check
-in a sandbox and asks a model for a second opinion within a fixed budget.
+[procedures/](procedures/README.md) is an experimental library for replaying
+maintenance checks over past changes: it freezes the evidence of a change, runs
+a check in a sandbox and asks a model for a second opinion within a fixed
+budget. It has no replay command yet; `bun tools/procedures/verify-host.ts`
+says whether this machine can confine a check.
 
 [review-capacity/](review-capacity/README.md) is an experimental, read-only
 study of a dispatcher's outcome log: whether holding new pickups while a

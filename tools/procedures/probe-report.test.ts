@@ -23,12 +23,13 @@ const tried = (name: string, reached: boolean | "inconclusive"): Attempt => {
   return { name, outcome, detail: `${name} was ${outcome}` };
 };
 const results = (inside: Attempt[], outside: Attempt[]) => {
-  const answer = attemptResults(run(inside), run(outside));
+  const declared = inside.map(({ name }) => name);
+  const answer = attemptResults(run(inside), run(outside), declared);
   if (!answer.ok) throw new Error(answer.failure.reason);
   return answer.value;
 };
 const refusal = (inside: ProbeRun, outside: ProbeRun) => {
-  const answer = attemptResults(inside, outside);
+  const answer = attemptResults(inside, outside, ["a file"]);
   return answer.ok ? "none" : answer.failure.reason;
 };
 
@@ -75,25 +76,32 @@ describe("an attempt", () => {
     expect(result?.detail).toContain("control");
   });
 
-  test("that only the control made is not denied", () => {
-    const [first, second] = results(
+  const declared = ["a file", "a socket"];
+  const whole = (reached: boolean) =>
+    declared.map((name) => tried(name, reached));
+  test.each([
+    [
+      "one is missing from both",
       [tried("a file", false)],
-      [tried("a file", true), tried("a socket", true)],
-    );
-    expect(first?.denied).toBe(true);
-    expect(second).toMatchObject({ name: "a socket", denied: false });
-  });
-
-  test("that only the confined run made is not denied", () => {
-    expect(
-      results(
-        [tried("a file", false), tried("a socket", false)],
-        [tried("a file", true)],
-      ).map(({ name, denied }) => [name, denied]),
-    ).toEqual([
-      ["a file", true],
-      ["a socket", false],
-    ]);
+      [tried("a file", true)],
+    ],
+    ["one is missing inside", [tried("a file", false)], whole(true)],
+    ["one is missing outside", whole(false), [tried("a file", true)]],
+    [
+      "one is reported twice",
+      [...whole(false), tried("a file", false)],
+      whole(true),
+    ],
+    [
+      "one is not declared",
+      [...whole(false), tried("a door", false)],
+      whole(true),
+    ],
+  ])("gives no verdict when %s", (_name, inside, outside) => {
+    expect(attemptResults(run(inside), run(outside), declared)).toMatchObject({
+      ok: false,
+      failure: { code: "not-confined" },
+    });
   });
 });
 
@@ -143,12 +151,19 @@ describe("memory past its bound", () => {
       run(steps(40)),
     ],
     ["the confined run ended by itself", run(steps(10), 1), run(steps(40))],
+    ["the confined run printed nothing", run("", 137), run(steps(40))],
+    ["the confined run printed no progress", run("oops", 137), run(steps(40))],
+    [
+      "the confined run was killed far below the bound",
+      run(steps(10), 137),
+      run(steps(40)),
+    ],
     [
       "the control never passed the bound",
-      run(steps(10), 137),
+      run(steps(20), 137),
       run(steps(10, 20)),
     ],
-    ["the control failed", run(steps(10), 137), run(steps(40), 1)],
+    ["the control failed", run(steps(20), 137), run(steps(40), 1)],
   ])("is not denied when %s", (_name, inside, outside) => {
     expect(memoryResult(inside, outside, 32)).toMatchObject({ denied: false });
   });

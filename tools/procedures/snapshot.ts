@@ -355,14 +355,16 @@ async function freeze(
 
 /**
  * Freeze the case `raw` states from the repository whose git directory is
- * `source.gitDir`. Only the readers the case requires run, one after another
+ * `source.gitDir`, which the host says is `source.repository`'s: a case that
+ * names another repository is refused, since its label decides which
+ * provider policy its evidence may leave under. Only the readers the case requires run, one after another
  * in name order. A reader that is not installed, that fails or that lacks
  * something makes the snapshot incomplete; it is no failure. Git failing is
  * one, `unreadable`, whatever the reader made of it.
  */
 export async function buildSnapshot(
   raw: unknown,
-  source: { gitDir: string },
+  source: { gitDir: string; repository: string },
   readers: readonly EvidenceReader[],
   policy: SanitizePolicy,
 ): Promise<
@@ -375,6 +377,8 @@ export async function buildSnapshot(
   if (twice !== undefined)
     return failed("invalid", `two readers are named ${twice}`);
   const { repository, base, head } = input.value;
+  if (repository !== source.repository)
+    return failed("invalid", "$.repository is not the source's repository");
   const { gitDir } = source;
   const history = await openHistory({ gitDir, repository, base, head });
   if (!history.ok) return history;

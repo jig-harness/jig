@@ -19,6 +19,8 @@ export interface BoundedOutput {
   bytes: Uint8Array;
   /** Whether there were more. */
   exceeded: boolean;
+  /** Whether reading broke off before the stream's end. */
+  broken?: boolean;
 }
 
 /**
@@ -34,6 +36,7 @@ export async function readBounded(
   const kept = new Uint8Array(limit);
   let length = 0;
   let exceeded = false;
+  let broken = false;
   try {
     for await (const chunk of stream) {
       const part = chunk.subarray(0, limit - length);
@@ -45,9 +48,11 @@ export async function readBounded(
       }
     }
   } catch (error) {
-    swallow(error, "a killed check's stream may break; what it gave stands");
+    // A killed check's stream may break too: whoever knows how the check ended decides.
+    swallow(error, "a check's stream broke before its end");
+    broken = true;
   }
-  return { bytes: kept.slice(0, length), exceeded };
+  return { bytes: kept.slice(0, length), exceeded, ...(broken && { broken }) };
 }
 
 function decode(
@@ -70,6 +75,12 @@ export function decodeOutput(
   stdout: BoundedOutput,
   stderr: BoundedOutput,
 ): Outcome<{ stdout: string; stderr: string }, "check-failed"> {
+  // Asked only of a check that ended well: a prefix could read as a whole answer.
+  if (stdout.broken || stderr.broken)
+    return failed(
+      "check-failed",
+      "the check's output could not be read to its end",
+    );
   const output = decode("standard output", stdout);
   if (!output.ok) return output;
   const diagnostics = decode("standard error", stderr);
