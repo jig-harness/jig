@@ -25,6 +25,10 @@ import {
   newestEpicVerdict,
 } from "../../../../shared/epic-closure.ts";
 import { isRecord } from "../../../../shared/guards.ts";
+import {
+  isEpic,
+  type TrackerLabels,
+} from "../../../../shared/tracker-labels.ts";
 import type {
   EpicAcceptanceFact,
   LabelLike,
@@ -76,11 +80,12 @@ export function isAnswersInput(value: unknown): value is AnswersInput {
   );
 }
 
-const UNREAD_ACCEPTANCE: EpicAcceptanceFact = {
+const unreadAcceptance = (detail: string): EpicAcceptanceFact => ({
   verdict: "invalid",
   waived: false,
   unread: true,
-};
+  detail,
+});
 
 const isOptional = (v: unknown, ok: (x: unknown) => boolean): boolean =>
   v === undefined || ok(v);
@@ -103,6 +108,18 @@ function isCommentFact(value: unknown): value is DatedComment {
   );
 }
 
+/** Whether a waiver was posted by an author whose write permission could not be read. */
+function hasUnverifiedWaiver(comments: readonly DatedComment[]): boolean {
+  return hasEpicWaiver(
+    comments
+      .filter(
+        (c) =>
+          c.unverifiedAuthority === true || c.authorRepositoryWriter === null,
+      )
+      .map(({ body }) => ({ body, trusted: true })),
+  );
+}
+
 /**
  * The parent's acceptance from its comments. A verdict counts only with its
  * metadata envelope, as the sweep's `--close-accepted` requires, so an ACCEPT
@@ -115,15 +132,27 @@ export function acceptanceFromComments(
   parentKey: string,
 ): EpicAcceptanceFact {
   if (!Array.isArray(comments) || !comments.every(isCommentFact))
-    return UNREAD_ACCEPTANCE;
+    return unreadAcceptance(
+      comments === null
+        ? "the read of the comments failed"
+        : "the supplied comments are not the list `list_comments.ts --verified` prints",
+    );
   const waived = hasEpicWaiver(comments);
   const reading = newestEpicAcceptance(comments, parentKey);
-  if (reading.status === "none") return { verdict: null, waived };
+  if (reading.status === "none")
+    return waived || !hasUnverifiedWaiver(comments)
+      ? { verdict: null, waived }
+      : {
+          verdict: null,
+          waived,
+          detail:
+            "a waiver comment's author write permission could not be verified, so read the comments again",
+        };
   if (reading.status === "valid") return { verdict: reading.verdict, waived };
   const legacy = newestEpicVerdict(comments, parentKey);
   return legacy === "REJECT"
     ? { verdict: "REJECT", waived }
-    : { verdict: "invalid", waived, invalidReason: reading.reason };
+    : { verdict: "invalid", waived, detail: reading.reason };
 }
 
 const TRUNCATED: ReconcileInput = {
@@ -222,5 +251,28 @@ export function listingFromAnswers(input: AnswersInput): ReconcileInput {
     ...(input.comments === undefined
       ? {}
       : { acceptance: acceptanceFromComments(input.comments, input.issue) }),
+  };
+}
+
+/**
+ * The listing with whether its parent is an epic, for answers that do not say
+ * (a harness's own integration): read from the parent's labels and native type
+ * by the one epic test, so an ordinary parent keeps its own rules and an epic
+ * is never taken for one.
+ */
+export function withEpicFact(
+  listing: ReconcileInput,
+  labels: TrackerLabels,
+): ReconcileInput {
+  if (listing.parentIsEpic !== undefined) return listing;
+  const names = listing.parentLabels.map((l) =>
+    typeof l === "string" ? l : (l.name ?? ""),
+  );
+  return {
+    ...listing,
+    parentIsEpic: isEpic(
+      { labels: names, nativeType: listing.parentNativeType ?? null },
+      labels,
+    ),
   };
 }

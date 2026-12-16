@@ -45,7 +45,11 @@ import {
 } from "../../../shared/json-input.ts";
 import { parseArgs, runEntry } from "./lib/cli.ts";
 import { LINKED_PR_STATES, type LinkedPrState } from "./lib/linked-pr.ts";
-import { isAnswersInput, listingFromAnswers } from "./lib/reconcile-answers.ts";
+import {
+  isAnswersInput,
+  listingFromAnswers,
+  withEpicFact,
+} from "./lib/reconcile-answers.ts";
 
 /** A label as either transport supplies it: a flat string (MCP, get_issue.ts) or `{ name }`. */
 export type LabelLike = string | { name?: string };
@@ -74,8 +78,8 @@ export interface EpicAcceptanceFact {
   waived: boolean;
   /** True when the comments could not be read, so the verdict is unknown. */
   unread?: boolean;
-  /** Why the newest verdict is invalid, for the decision's reason. */
-  invalidReason?: string;
+  /** Why the reading is invalid, unread or without a waiver, for the decision's reason. */
+  detail?: string;
 }
 
 /** Every verdict reading the input may carry. */
@@ -314,12 +318,12 @@ interface AcceptanceBlock {
 
 /** What blocks the move to done, by the acceptance reading that blocks it. */
 const ACCEPTANCE_BLOCKS: Record<
-  "absent" | "unread" | "none" | "REJECT" | "ACCEPT-WITH-FOLLOWUPS",
+  "absent" | "unread" | "none" | "invalid" | "REJECT" | "ACCEPT-WITH-FOLLOWUPS",
   AcceptanceBlock
 > = {
   absent: {
     verdict: "acceptance_required",
-    reason: `All sub-issues are finished, but the epic's acceptance was not supplied, so a verdict or waiver it may carry is unknown. Supply its comments (list_comments.ts --verified). ${RUN_ACCEPT_EPIC.replace("Run", "Where it has no verdict, run")}`,
+    reason: `All sub-issues are finished, but the epic's acceptance was not supplied, so a verdict or waiver it may carry is unknown. Where the skill's scripts can run, supply its comments (list_comments.ts --verified). Where it has no verdict, run /jig:accept-epic. Leave the epic open.`,
   },
   unread: {
     verdict: "acceptance_required",
@@ -334,6 +338,10 @@ const ACCEPTANCE_BLOCKS: Record<
     verdict: "acceptance_required",
     reason: `All sub-issues are finished, but the epic's newest acceptance verdict is REJECT, and a waiver cannot override it. ${RUN_ACCEPT_EPIC}`,
   },
+  invalid: {
+    verdict: "acceptance_required",
+    reason: `All sub-issues are finished, but the epic's newest acceptance verdict is invalid, so no older verdict is trusted. An invalid comment may hide a REJECT, so a waiver does not apply. ${RUN_ACCEPT_EPIC}`,
+  },
   "ACCEPT-WITH-FOLLOWUPS": {
     verdict: "followups_required",
     reason:
@@ -341,12 +349,15 @@ const ACCEPTANCE_BLOCKS: Record<
   },
 };
 
-function invalidBlock(why: string | undefined): AcceptanceBlock {
-  const cause = why === undefined ? "" : ` (${why})`;
-  return {
-    verdict: "acceptance_required",
-    reason: `All sub-issues are finished, but the epic's newest acceptance verdict is invalid${cause}, so no older verdict is trusted. An invalid comment may hide a REJECT, so a waiver does not apply. ${RUN_ACCEPT_EPIC}`,
-  };
+/** The block for a reading, with what is known about its cause. */
+function detailed(
+  reading: keyof typeof ACCEPTANCE_BLOCKS,
+  detail: string | undefined,
+): AcceptanceBlock {
+  const block = ACCEPTANCE_BLOCKS[reading];
+  return detail === undefined
+    ? block
+    : { ...block, reason: `${block.reason} Cause: ${detail}.` };
 }
 
 /**
@@ -359,12 +370,10 @@ function acceptanceBlock(input: ReconcileInput): AcceptanceBlock | null {
   if (input.parentIsEpic === false) return null;
   const { acceptance } = input;
   if (acceptance === undefined) return ACCEPTANCE_BLOCKS.absent;
-  if (acceptance.unread === true) return ACCEPTANCE_BLOCKS.unread;
-  const { verdict, waived, invalidReason } = acceptance;
-  if (verdict === "ACCEPT") return null;
-  if (verdict === "invalid") return invalidBlock(invalidReason);
-  if (verdict === null) return waived ? null : ACCEPTANCE_BLOCKS.none;
-  return ACCEPTANCE_BLOCKS[verdict];
+  const { verdict, waived, unread, detail } = acceptance;
+  if (unread === true) return detailed("unread", detail);
+  if (verdict === "ACCEPT" || (verdict === null && waived)) return null;
+  return detailed(verdict ?? "none", detail);
 }
 
 function allDoneOutcome(
@@ -617,7 +626,7 @@ function isAcceptanceFact(value: unknown): value is EpicAcceptanceFact {
   return (
     typeof a.waived === "boolean" &&
     (a.unread === undefined || typeof a.unread === "boolean") &&
-    (a.invalidReason === undefined || typeof a.invalidReason === "string") &&
+    (a.detail === undefined || typeof a.detail === "string") &&
     (a.verdict === null ||
       (typeof a.verdict === "string" &&
         ACCEPTANCE_VERDICTS.includes(a.verdict)))
@@ -767,7 +776,10 @@ async function main(): Promise<number> {
     console.error(`ERROR: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   }
-  console.log(JSON.stringify(reconcileParentStatus(input, vocabulary)));
+  const listing = isAnswersInput(raw)
+    ? withEpicFact(input, vocabulary.labels)
+    : input;
+  console.log(JSON.stringify(reconcileParentStatus(listing, vocabulary)));
   return 0;
 }
 

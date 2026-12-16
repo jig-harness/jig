@@ -15,6 +15,7 @@ import {
   type AnswersInput,
   acceptanceFromComments,
   listingFromAnswers,
+  withEpicFact,
 } from "../scripts/lib/reconcile-answers.ts";
 import {
   DEFAULT_VOCABULARY,
@@ -333,10 +334,7 @@ describe("the acceptance in the input shape", () => {
     ["a string waived", { verdict: "ACCEPT", waived: "true" }],
     ["a null waived", { verdict: null, waived: null }],
     ["a string unread", { verdict: null, waived: false, unread: "no" }],
-    [
-      "a non-string invalidReason",
-      { verdict: "invalid", waived: false, invalidReason: 7 },
-    ],
+    ["a non-string detail", { verdict: "invalid", waived: false, detail: 7 }],
     ["a null acceptance", null],
     ["an array acceptance", []],
     ["a string acceptance", "ACCEPT"],
@@ -372,7 +370,7 @@ describe("acceptanceFromComments", () => {
   it("does not read an ACCEPT without the metadata envelope as clean", () => {
     expect(read([verdict("ACCEPT", 1, { withMeta: false })])).toMatchObject({
       ...fact("invalid"),
-      invalidReason: expect.any(String),
+      detail: expect.any(String),
     });
   });
 
@@ -388,7 +386,7 @@ describe("acceptanceFromComments", () => {
     });
     expect(read([edited])).toMatchObject({
       ...fact("invalid"),
-      invalidReason: expect.any(String),
+      detail: expect.any(String),
     });
   });
 
@@ -396,7 +394,7 @@ describe("acceptanceFromComments", () => {
     expect(read([verdictComment("ACCEPT", 1, { key: "ENG-2" })])).toMatchObject(
       {
         ...fact("invalid"),
-        invalidReason: expect.any(String),
+        detail: expect.any(String),
       },
     );
   });
@@ -419,7 +417,7 @@ describe("acceptanceFromComments", () => {
     });
     expect(read([verdict("ACCEPT", 1), unverified])).toMatchObject({
       ...fact("invalid"),
-      invalidReason: expect.any(String),
+      detail: expect.any(String),
     });
   });
 
@@ -451,15 +449,18 @@ describe("acceptanceFromComments", () => {
         waiverComment(1, { trusted: false, authorRepositoryWriter: false }),
       ]),
     ).toEqual(fact(null));
-    expect(
-      read([
-        waiverComment(1, {
-          trusted: false,
-          unverifiedAuthority: true,
-          authorRepositoryWriter: null,
-        }),
-      ]),
-    ).toEqual(fact(null));
+  });
+
+  it("says a waiver whose author cannot be verified was seen, without counting it", () => {
+    const unverified = waiverComment(1, {
+      trusted: false,
+      unverifiedAuthority: true,
+      authorRepositoryWriter: null,
+    });
+    const r = read([unverified]);
+    expect(r).toMatchObject(fact(null));
+    expect(r.detail).toContain("could not be verified");
+    expect(read([unverified, waiverComment(2)])).toEqual(fact(null, true));
   });
 
   const good = () => verdict("ACCEPT", 1);
@@ -486,14 +487,33 @@ describe("acceptanceFromComments", () => {
     ["a non-string editedAt", [{ ...good(), editedAt: 5 }]],
     ["a non-string url", [{ ...good(), url: 5 }]],
   ])("fails closed on %s", (_n, comments) => {
-    expect(read(comments)).toEqual({ ...fact("invalid"), unread: true });
+    expect(read(comments)).toMatchObject({ ...fact("invalid"), unread: true });
   });
 
   it("never counts a waiver beside malformed comments", () => {
-    expect(read([waiverComment(1), 7])).toEqual({
+    expect(read([waiverComment(1), 7])).toMatchObject({
       ...fact("invalid"),
       unread: true,
     });
+  });
+});
+
+describe("withEpicFact", () => {
+  const labels = { ...DEFAULT_VOCABULARY.labels, epicTypes: ["Epic"] };
+  const listing = (extra: Partial<ReconcileInput>) =>
+    withEpicFact(finished(extra), labels).parentIsEpic;
+
+  it("reads an epic from its label or native type, and an ordinary parent from neither", () => {
+    expect(listing({ parentLabels: ["EPIC"] })).toBe(true);
+    expect(listing({ parentNativeType: "epic" })).toBe(true);
+    expect(listing({ parentLabels: ["feature"] })).toBe(false);
+  });
+
+  it("keeps what the answers say", () => {
+    expect(listing({ parentIsEpic: true })).toBe(true);
+    expect(listing({ parentIsEpic: false, parentLabels: ["epic"] })).toBe(
+      false,
+    );
   });
 });
 
@@ -699,6 +719,27 @@ describe("reconcile_parent_status.ts end to end", () => {
       decided({ ...input, acceptance: fact("REJECT", true) }).verdict,
     ).toBe("acceptance_required");
     expect(decided(input).verdict).toBe("acceptance_required");
+  });
+
+  it.each([
+    ["the epic label", { labels: ["epic"] }],
+    ["the epic label in another case", { labels: ["Epic"] }],
+    ["the epic label as an object", { labels: [{ name: "epic" }] }],
+  ])(
+    "holds a parent that does not say it is an epic to its %s",
+    (_n, parent) => {
+      const input = answers();
+      expect(
+        decided({ ...input, parent: { ...input.parent, ...parent } }),
+      ).toMatchObject({ verdict: "acceptance_required", parentState: null });
+    },
+  );
+
+  it("rolls up an ordinary parent that does not say whether it is an epic", () => {
+    const input = answers();
+    expect(
+      decided({ ...input, parent: { ...input.parent, labels: ["feature"] } }),
+    ).toMatchObject({ verdict: "set_status", parentState: "done" });
   });
 
   it("refuses an acceptance of the wrong shape", () => {

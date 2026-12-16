@@ -17,7 +17,9 @@ An epic whose sub-issues are all finished now closes only on a clean acceptance 
   to read them again. An
   `ACCEPT-WITH-FOLLOWUPS` returns the new `followups_required` verdict, which
   names `epic-sweep.ts --settle-followups` and a fresh `/jig:accept-epic`.
-  Ordinary parents keep their rules. The tails' reason now names
+  Ordinary parents keep their rules; where the supplied answers do not say
+  whether the parent is an epic (the native transport), the script reads it
+  from the parent's labels and native type. The tails' reason now names
   `/jig:accept-epic` instead of a skill that does not exist.
   **Consumer action:** advised at instructions. Close an epic through
   `epic-sweep.ts --close-accepted`, not `tracker.ts transition <EPIC> done`,

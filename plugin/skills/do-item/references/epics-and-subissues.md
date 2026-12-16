@@ -245,9 +245,6 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
      })
      try {
        const parent = mcp__linear__get_issue({ id: issue.id })
-       // <epic label>: `issue_tracker.labels.epic`, which marks an epic here.
-       // Without `isEpic` an ordinary parent would be held to an epic's acceptance.
-       const isEpic = parent.labels.includes("<epic label>")
        const fields = ["status", "statusType", "labels"]
        // A missing or non-array `issues` reads like an empty page; if that
        // page also said `hasNextPage: false` the listing would look complete.
@@ -270,7 +267,8 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
        }
        answers = {
          issue: issue.identifier,
-         parent: { ...asAnswer(parent), isEpic },
+         // No `isEpic`: the reconciler reads it from the labels and native type.
+         parent: asAnswer(parent),
          children: Object.fromEntries(children.map((c) => [c.identifier, asAnswer(c)])),
          // Complete only on an explicit final `hasNextPage === false` and no stuck cursor.
          complete: !paginationStuck && page.hasNextPage === false,
