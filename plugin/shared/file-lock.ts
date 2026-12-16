@@ -18,7 +18,8 @@
  *
  * The lock is local to the machine. The Orca card lock (`orca-card-lock.ts`),
  * the scheduled upgrade's claim (`runtime/scheduled-upgrade.ts`) and the
- * resident hub's single instance (`hub/process/instance.ts`) take it.
+ * resident hub's single instance (`hub/process/instance.ts`) and a worker
+ * session key (`worker/session-reuse.ts`) take it.
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -229,6 +230,30 @@ function tryTake(lock: string, content: string): boolean {
   return publish(lock, content);
 }
 
+/** Removes the lock while it still holds `content`, so a successor's lock stands. */
+function release(lock: string, content: string): void {
+  try {
+    if (readFileSync(lock, "utf8") === content) rmSync(lock);
+  } catch (error) {
+    swallow(error, "reclaimed as stale already; nothing left to release");
+  }
+}
+
+/**
+ * Takes the lock file `lock` once, reclaiming it first when its owner is gone,
+ * and holds it until the returned release is called, for a holder whose work
+ * does not fit one callback; `null` when another live process holds it. The
+ * directory must exist.
+ */
+export function holdFileLockSync(lock: string): (() => void) | null {
+  const content = ownContent();
+  if (!tryTake(lock, content)) {
+    reclaim(lock, performance.now() + LOCK_WAIT_MS);
+    if (!tryTake(lock, content)) return null;
+  }
+  return () => release(lock, content);
+}
+
 /** The owner the lock for `key` records; `null` when no lock stands or it names none. */
 export function fileLockOwner(
   key: string,
@@ -257,11 +282,7 @@ export async function withFileLock<T>(
   try {
     return { value: await body() };
   } finally {
-    try {
-      if (readFileSync(lock, "utf8") === content) rmSync(lock);
-    } catch (error) {
-      swallow(error, "reclaimed as stale already; nothing left to release");
-    }
+    release(lock, content);
   }
 }
 
@@ -276,19 +297,11 @@ export function tryFileLockSync<T>(
   options: Pick<FileLockOptions, "root" | "name">,
 ): { value: T } | null {
   mkdirSync(options.root, { recursive: true, mode: 0o700 });
-  const lock = fileLockPath(key, options.root, options.name);
-  const content = ownContent();
-  if (!tryTake(lock, content)) {
-    reclaim(lock, performance.now() + LOCK_WAIT_MS);
-    if (!tryTake(lock, content)) return null;
-  }
+  const held = holdFileLockSync(fileLockPath(key, options.root, options.name));
+  if (held === null) return null;
   try {
     return { value: body() };
   } finally {
-    try {
-      if (readFileSync(lock, "utf8") === content) rmSync(lock);
-    } catch (error) {
-      swallow(error, "reclaimed as stale already; nothing left to release");
-    }
+    held();
   }
 }
