@@ -47,6 +47,13 @@ export interface ReceiptRecord {
   readonly receipt: string;
 }
 
+/** One long-poll change wake answer from a hub-backed dashboard source (`GET /changes`). */
+export interface ChangesAnswer {
+  readonly changed: boolean;
+  readonly reset: boolean;
+  readonly cursor: string;
+}
+
 /**
  * `viewer` scopes the answer by that viewer's grant when the source was given
  * grants; a source without grants answers for the whole database.
@@ -56,6 +63,13 @@ export interface DashboardSource {
     nowMs: number,
     viewer: string | null,
   ): Promise<Outcome<StateAnswer, string>> | Outcome<StateAnswer, string>;
+  /** Optional long-poll wake on hub `change_log` or host report advances (`GET /changes`). */
+  waitForChange?(
+    since: string,
+    waitMs: number,
+    viewer: string | null,
+    signal?: AbortSignal,
+  ): Promise<Outcome<ChangesAnswer, string>>;
   rows(
     params: URLSearchParams,
     nowMs: number,

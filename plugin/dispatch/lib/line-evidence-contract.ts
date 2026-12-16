@@ -97,6 +97,49 @@ export interface WorkInterval {
   to: string | null;
 }
 
+/** One reviewer's latest review observed by the hub's world view. */
+export interface LineWorldReview {
+  author: string;
+  state: string;
+  commit: string | null;
+}
+
+/**
+ * Live forge or tracker state overlaid onto a reported row from the hub's
+ * webhook-fed world view (`world_targets` / `world_facts`), carrying only
+ * public facts that obey the viewer's grant.
+ */
+export interface LineWorldState {
+  /** When the hub observed the newest overlaid fact (UTC ISO-8601). */
+  observedAt: string;
+  /** When an authoritative read last confirmed the target; `null` while webhook-only. */
+  confirmedAt: string | null;
+  /** Live PR or issue state (`open`, `closed`, `merged`, or a tracker workflow state name). */
+  state?: string;
+  /** Tracker workflow state category (`started`, `completed`, `canceled`, `unstarted`, `backlog`, `triage`). */
+  stateType?: string | null;
+  /** Live head commit SHA for a pull request. */
+  head?: string;
+  /** Live draft status for a pull request. */
+  draft?: boolean;
+  /** Live mergeability (`true`, `false`, or `null` while computing). */
+  mergeable?: boolean | null;
+  /** Live forge merge state (`clean`, `dirty`, `blocked`, `behind`, …). */
+  mergeStateStatus?: string | null;
+  /** Live labels on a pull request or GitHub issue. */
+  labels?: string[];
+  /** Whether a person's hold label (`jig:hold`) is present. */
+  held?: boolean;
+  /** Failing check names on the live head. */
+  failingChecks?: string[];
+  /** Pending check names on the live head. */
+  pendingChecks?: string[];
+  /** Latest review states by reviewer login. */
+  reviews?: LineWorldReview[];
+  /** Current assignees (GitHub logins or Linear assignee names/ids). */
+  assignees?: string[];
+}
+
 /**
  * One piece of work, keyed by its repository and its pull request, or its
  * item while no pull request is open for it.
@@ -125,6 +168,8 @@ export interface LineWork {
   /** Whether the list's bound left older intervals out. */
   intervalsOmitted: boolean;
   gaps: LineEvidenceGap[];
+  /** Live hub world state overlaid onto this work row when newer than the host report. */
+  world?: LineWorldState;
   host?: string;
   hostName?: string;
 }

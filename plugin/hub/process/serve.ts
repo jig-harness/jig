@@ -266,7 +266,7 @@ async function syncStartupGrants(
 }
 
 function buildFeedRoutes(
-  base: Pick<HubPorts, "storage" | "clock" | "observability">,
+  base: Pick<HubPorts, "storage" | "clock" | "observability" | "changes">,
   settings: HubSettings,
   version: string,
   observer: ReturnType<typeof hubObserver>,

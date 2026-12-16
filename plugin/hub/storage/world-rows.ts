@@ -6,14 +6,20 @@
  * selects it, or null while the issue is not open. Statements are prepared
  * as the rest of the world view's are (`world-operations.ts`).
  */
-import { ok } from "../../shared/outcome.ts";
+import { dropped } from "../../shared/dropped.ts";
+import { attempt, ok } from "../../shared/outcome.ts";
 import { and, eq, isNotNull, sql } from "../../shared/vendor/drizzle.mjs";
 import {
   clearUnseenRows,
+  type HeldFact,
+  type HeldTarget,
+  type MatchedLinearTarget,
   markRowDependents,
   readEmbeddedIssues,
+  readLinearTargetsByKeys,
   readQueueRows,
   ROW_FACT,
+  type TargetKind,
 } from "../core/world-operations.ts";
 import { bumpStatements } from "./change-log.ts";
 import { implement } from "./prepared.ts";
@@ -22,7 +28,7 @@ import { markWhere } from "./world-due.ts";
 import { isTime, MOST, refuse } from "./world-write.ts";
 
 /** A Linear issue's key, as a row names it; anything else is never searched for. */
-const KEY = /^[A-Za-z0-9]{1,32}-\d{1,9}$/;
+const KEY = /^[A-Za-z0-9_]{1,32}-\d{1,9}$/;
 
 /** The Linear issues of `scope` the directory holds, not departed. */
 const teamIssues = (partition: string, scope: string) =>
@@ -260,30 +266,33 @@ export const readQueueRowsImpl = implement(
   },
 );
 
+function linearIssueFactJoin() {
+  return and(
+    eq(worldFacts.partition, worldTargets.partition),
+    eq(worldFacts.target, worldTargets.target),
+    sql`${worldFacts.fact} = 'issue'`,
+    sql`${worldFacts.droppedAt} is null`,
+  );
+}
+
+function linearIssueKeyExpr() {
+  return sql<string | null>`json_extract(${worldFacts.value}, '$.identifier')`;
+}
+
 export const readEmbeddedIssuesImpl = implement(
   readEmbeddedIssues,
   (db, partition, { keys }) => {
     if (keys.length > MOST)
       return refuse(readEmbeddedIssues.name, `at most ${MOST} keys`);
     const named = keys.filter((key) => KEY.test(key));
-    const key = sql<
-      string | null
-    >`json_extract(${worldFacts.value}, '$.identifier')`;
+    const key = linearIssueKeyExpr();
     const found = db
       .select({
         key,
         owed: sql<number>`(${worldTargets.readDueAt} is not null or ${versionOf("issue")} > ${versionOf(ROW_FACT)})`,
       })
       .from(worldTargets)
-      .innerJoin(
-        worldFacts,
-        and(
-          eq(worldFacts.partition, worldTargets.partition),
-          eq(worldFacts.target, worldTargets.target),
-          sql`${worldFacts.fact} = 'issue'`,
-          sql`${worldFacts.droppedAt} is null`,
-        ),
-      )
+      .innerJoin(worldFacts, linearIssueFactJoin())
       .where(
         and(
           eq(worldTargets.partition, partition),
@@ -310,6 +319,162 @@ export const readEmbeddedIssuesImpl = implement(
           owed: rows.filter((row) => row.owed === 1).flatMap(keyed),
         };
       },
+    });
+  },
+);
+
+function parseFactJson(
+  raw: string,
+  note: string,
+):
+  | { readonly ok: true; readonly value: HeldFact["value"] }
+  | { readonly ok: false } {
+  const parsed = attempt("json", "unreadable world fact JSON", () =>
+    JSON.parse(raw),
+  );
+  if (!parsed.ok) {
+    dropped(parsed.failure.cause ?? parsed.failure, note);
+    return { ok: false };
+  }
+  return { ok: true, value: parsed.value as HeldFact["value"] };
+}
+
+function parseFactValue(raw: string | null): HeldFact["value"] {
+  if (raw === null) return null;
+  const parsed = parseFactJson(
+    raw,
+    "unreadable Linear world fact skipped while reading targets by key",
+  );
+  return parsed.ok ? parsed.value : null;
+}
+
+function parsePackedRowFact(raw: string | null): HeldFact | null {
+  if (raw === null) return null;
+  const parsed = attempt("json", "unreadable packed row fact", () =>
+    JSON.parse(raw),
+  );
+  if (!parsed.ok) {
+    dropped(
+      parsed.failure.cause ?? parsed.failure,
+      "unreadable packed Linear row fact skipped while reading targets by key",
+    );
+    return null;
+  }
+  if (typeof parsed.value !== "object" || parsed.value === null) return null;
+  const packed = parsed.value as {
+    value?: string | null;
+    version?: unknown;
+    copiedAt?: unknown;
+    confirmedAt?: unknown;
+  };
+  if (typeof packed.version !== "number" || typeof packed.copiedAt !== "number")
+    return null;
+  let value: HeldFact["value"] = null;
+  if (typeof packed.value === "string") {
+    const decoded = parseFactJson(
+      packed.value,
+      "unreadable Linear row fact value skipped while reading targets by key",
+    );
+    if (!decoded.ok) return null;
+    value = decoded.value;
+  }
+  return {
+    value,
+    version: packed.version,
+    copiedAt: packed.copiedAt,
+    confirmedAt:
+      typeof packed.confirmedAt === "number" ? packed.confirmedAt : null,
+  };
+}
+
+export const readLinearTargetsByKeysImpl = implement(
+  readLinearTargetsByKeys,
+  (db, partition, { keys }) => {
+    if (keys.length > MOST)
+      return refuse(readLinearTargetsByKeys.name, `at most ${MOST} keys`);
+    const named = [
+      ...new Set(
+        keys
+          .map((one) => one.trim().toUpperCase())
+          .filter((one) => KEY.test(one)),
+      ),
+    ];
+    const identifier = linearIssueKeyExpr();
+    const rowFactJson = sql<string | null>`(
+      select json_object(
+        'value', ${worldFacts.value},
+        'version', ${worldFacts.version},
+        'copiedAt', ${worldFacts.copiedAt},
+        'confirmedAt', ${worldFacts.confirmedAt}
+      )
+      from ${worldFacts}
+      where ${worldFacts.partition} = ${worldTargets.partition}
+        and ${worldFacts.target} = ${worldTargets.target}
+        and ${worldFacts.fact} = ${ROW_FACT}
+        and ${worldFacts.droppedAt} is null
+    )`;
+    const found = db
+      .select({
+        identifier,
+        target: worldTargets.target,
+        kind: worldTargets.kind,
+        scope: worldTargets.scope,
+        open: worldTargets.open,
+        departed: worldTargets.departed,
+        copiedAt: worldTargets.copiedAt,
+        confirmedAt: worldTargets.confirmedAt,
+        readDueAt: worldTargets.readDueAt,
+        issueValue: worldFacts.value,
+        issueVersion: worldFacts.version,
+        issueCopiedAt: worldFacts.copiedAt,
+        issueConfirmedAt: worldFacts.confirmedAt,
+        rowFactJson,
+      })
+      .from(worldTargets)
+      .innerJoin(worldFacts, linearIssueFactJoin())
+      .where(
+        and(
+          eq(worldTargets.partition, partition),
+          eq(worldTargets.kind, "linear"),
+          sql`${worldTargets.target} like 'linear:%'`,
+          named.length === 0
+            ? sql`0`
+            : sql`upper(${identifier}) in (${sql.join(
+                named.map((one) => sql`${one}`),
+                sql`, `,
+              )})`,
+        ),
+      )
+      .prepare();
+    return ok({
+      statements: [found],
+      run: (): readonly MatchedLinearTarget[] =>
+        found.all().flatMap((row) => {
+          if (typeof row.identifier !== "string" || row.identifier === "")
+            return [];
+          const facts: Record<string, HeldFact> = {
+            issue: {
+              value: parseFactValue(row.issueValue),
+              version: row.issueVersion,
+              copiedAt: row.issueCopiedAt,
+              confirmedAt: row.issueConfirmedAt,
+            },
+          };
+          const rowFact = parsePackedRowFact(row.rowFactJson);
+          if (rowFact !== null) facts[ROW_FACT] = rowFact;
+          const target: HeldTarget = {
+            target: row.target,
+            kind: row.kind as TargetKind,
+            ...(row.scope === null ? {} : { scope: row.scope }),
+            open: row.open === 1,
+            departed: row.departed === 1,
+            copiedAt: row.copiedAt,
+            confirmedAt: row.confirmedAt,
+            ...(row.readDueAt === null ? {} : { readDueAt: row.readDueAt }),
+            facts,
+          };
+          return [{ identifier: row.identifier.toUpperCase(), target }];
+        }),
     });
   },
 );
