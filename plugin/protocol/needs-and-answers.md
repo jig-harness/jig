@@ -174,6 +174,7 @@ they are compared, in this order, so a phone's typography still matches:
 | 5 | `marks` | Removes backticks and the bold marks `**` and `__`, which a pasted or formatted answer may carry. |
 | 6 | `white-space` | Reads every run of white space as one space, and drops white space at either end. |
 | 7 | `final-stop` | Drops one full stop or exclamation mark at the end, which a phone's keyboard may add, and the space before it. |
+| 8 | `emphasis` | Reads the emphasis mark `*` as `_`, since a tracker's rich text may write either for the other (Jira's turns `_strict_` into `*strict*`). |
 
 <!-- /protocol:generated -->
 

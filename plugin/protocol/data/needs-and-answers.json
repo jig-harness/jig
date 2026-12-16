@@ -749,6 +749,22 @@
       "meaning": "Drops one full stop or exclamation mark at the end, which a phone's keyboard may add, and the space before it."
     },
     {
+      "kind": "normalization",
+      "name": "emphasis",
+      "type": null,
+      "carried": null,
+      "written": null,
+      "step": 8,
+      "value": null,
+      "unit": null,
+      "act": null,
+      "class": null,
+      "options": null,
+      "option": null,
+      "reversible": null,
+      "meaning": "Reads the emphasis mark `*` as `_`, since a tracker's rich text may write either for the other (Jira's turns `_strict_` into `*strict*`)."
+    },
+    {
       "kind": "limit",
       "name": "answer-text",
       "type": null,

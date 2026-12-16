@@ -45,6 +45,11 @@ export const ANSWER_NORMALIZATION = {
       "Drops one full stop or exclamation mark at the end, which a phone's keyboard may add, and the space before it.",
     apply: (text) => text.replace(/[.!]$/, "").trimEnd(),
   },
+  emphasis: {
+    meaning:
+      "Reads the emphasis mark `*` as `_`, since a tracker's rich text may write either for the other (Jira's turns `_strict_` into `*strict*`).",
+    apply: (text) => text.replaceAll("*", "_"),
+  },
 } as const satisfies Readonly<Record<string, NormalizationStep>>;
 
 const STEPS: readonly NormalizationStep[] = Object.values(ANSWER_NORMALIZATION);
