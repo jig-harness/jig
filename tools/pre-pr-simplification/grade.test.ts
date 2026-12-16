@@ -217,14 +217,14 @@ describe("scenarios and grading", () => {
       verdicts,
       attempts,
       onExcluded,
-      readLimits(data.limits),
+      readLimits({ ...data.limits, minValidAdditions: 0 }),
     );
 
     expect(graded.comprehension.modelProxy.ordinary.paired.pairedKeys).toBe(0);
     expect(graded.comprehension.human.ordinary.paired.pairedKeys).toBe(0);
     expect(graded.outcome).toBe("withhold-judgement");
     expect(graded.reasons).toContain(
-      "paired ordinary-case comprehension coverage (0) is below the minimum valid-addition sample (2)",
+      "paired ordinary-case comprehension coverage requires at least one pair",
     );
   });
 

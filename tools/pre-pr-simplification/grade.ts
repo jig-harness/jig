@@ -310,6 +310,7 @@ interface DecisionInput {
 
 function hasPairedOrdinaryComprehension(input: DecisionInput): boolean {
   return (
+    input.comprehension.ordinaryPairedCases > 0 &&
     input.comprehension.ordinaryPairedCases >= input.limits.minValidAdditions
   );
 }
@@ -425,11 +426,14 @@ function decideOutcome(input: DecisionInput): {
     };
   }
   if (!hasPairedOrdinaryComprehension(input)) {
+    const pairedCoverage = input.comprehension.ordinaryPairedCases;
+    const pairedCoverageReason =
+      pairedCoverage === 0
+        ? "paired ordinary-case comprehension coverage requires at least one pair"
+        : `paired ordinary-case comprehension coverage (${pairedCoverage}) is below the minimum valid-addition sample (${input.limits.minValidAdditions})`;
     return {
       outcome: "withhold-judgement",
-      reasons: [
-        `paired ordinary-case comprehension coverage (${input.comprehension.ordinaryPairedCases}) is below the minimum valid-addition sample (${input.limits.minValidAdditions})`,
-      ],
+      reasons: [pairedCoverageReason],
       humanTrialNote: null,
     };
   }
