@@ -390,6 +390,41 @@ localTest(
   },
 );
 
+localTest(
+  "keeps a saved cap and ceiling together when another saved edit on the account turns invalid",
+  () => {
+    const { file, local } = providerFixture();
+    const base = readFileSync(file, "utf8").replace(
+      "    model:",
+      "    max_per_account: 4\n    model:",
+    );
+    writeFileSync(file, base);
+    writeFileSync(
+      local,
+      "accounts: {account-a: {stage_caps: {rearm: 6}, max_per_account: 8, model: openrouter/model-b}}",
+      { mode: 0o600 },
+    );
+    expect(readMachineConfig(file)).toMatchObject({
+      ok: true,
+      value: { accounts: [{ maxPerAccount: 8, stageCaps: { rearm: 6 } }] },
+    });
+    writeFileSync(file, base.replace("      - id: openrouter/model-b\n", ""));
+    writeFileSync(local, "accounts: [", { mode: 0o600 });
+    expect(readMachineConfig(file)).toMatchObject({
+      ok: true,
+      value: {
+        accounts: [
+          {
+            maxPerAccount: 8,
+            stageCaps: { rearm: 6 },
+            provider: { model: "openrouter/model-a" },
+          },
+        ],
+      },
+    });
+  },
+);
+
 for (const [model, rule] of [
   ["other/model-b", "provider prefix"],
   ["openrouter/missing", "models"],
