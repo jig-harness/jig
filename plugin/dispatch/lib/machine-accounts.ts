@@ -44,6 +44,7 @@ const ACCOUNT_KEYS = [
   "config_dir",
   "identity",
   "max_per_account",
+  "reserve_for_workers",
   "stages",
   "stage_caps",
   "tiers",

@@ -16,6 +16,9 @@ import { repoHome, withDerivedLinks } from "./links.ts";
 import { RepoIconImage, repoIconOf } from "./repo-icon.tsx";
 import type { DashboardPr } from "../../plugin/dispatch/lib/dashboard-pr.ts";
 import { prNumber } from "./pr-state.ts";
+import { clock as clockLabel } from "./format.ts";
+import { ageOf } from "./local-view.ts";
+import { observationMs } from "./relay-model.ts";
 
 class PrReadError extends Error {}
 
@@ -86,6 +89,34 @@ export function useCurrentLine(line: LineSnapshot | null) {
 /** A target's title under its key, as text its author wrote; nothing when no read gave one. */
 export function ItemTitle({ title }: { title: string | null }) {
   return title === null ? null : <q className="sm itemTitle">{title}</q>;
+}
+
+export function Revision({ head }: { head?: string | null | undefined }) {
+  return head ? (
+    <code className="relayRevision">{head}</code>
+  ) : (
+    <span className="relayMuted">Revision unknown</span>
+  );
+}
+
+export function Observation({
+  at,
+  clock,
+}: {
+  at?: string | null | undefined;
+  clock: Clock;
+}) {
+  const ms = observationMs(at);
+  if (ms === null)
+    return <span className="relayMuted">Observation time unknown</span>;
+  return (
+    <span className="relayMuted">
+      Observed{" "}
+      <time dateTime={at ?? undefined} title={at ?? undefined}>
+        {clockLabel(ms, clock.timeZone)} · {ageOf(ms, clock.nowMs)}
+      </time>
+    </span>
+  );
 }
 
 /**

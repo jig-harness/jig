@@ -460,6 +460,8 @@ for (const legacy of [false, true]) {
         };
         const state = {
           root,
+          workerRoot: join(root, "workers"),
+          machine: { wallBackoffMs: 3600000 },
           records: [],
           runtime: { name: "orca" },
           table: [slots],

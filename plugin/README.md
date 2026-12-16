@@ -410,7 +410,7 @@ recorded usage-limit wall. A slot is held by each launch record still
 running and by each live driver on the host that no such record accounts
 for, whoever started it (a drive a pickup armed, which keeps its pickup's
 slot when the pickup ends, or one a person or a repair session started
-by hand), on the account whose identity its lock says its passes bill; before the launch the dispatcher checks that the
+by hand), on the account whose identity its lock says its passes bill; dispatch admission also counts the live slots `jig worker` holds on the account and stops at `max_per_account - reserve_for_workers`. Before the launch the dispatcher checks that the
 directory resolves to the account's identity, and starts nothing when it
 does not. Every launch begins with a launch record in the state database,
 so a launch whose answer is lost
@@ -2671,6 +2671,8 @@ Slot caps enforce `workers.max_concurrency`, optional per-role
 against live dispatcher launches (reading `state.sqlite` read-only when
 present) and liveness-backed slot leases under
 `~/.local/state/jig/workers/leases/` so crashed workers never leak slots.
+Dispatch keeps `accounts[].reserve_for_workers` free for those leases, so a
+worker burst finds slots even when dispatch sits at its own ceiling.
 Workers spawn detached in their own process group. Where the Portable
 Operating System Interface (POSIX) `timeout` utility is on `PATH`, it wraps
 each worker as a backstop that ends it even when the `jig` process itself is

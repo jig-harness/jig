@@ -482,8 +482,10 @@ describe("the merge flash", () => {
         await page.route("**/state*", async (route) => {
           const response = await route.fetch();
           const body = await response.json();
-          body.value.line.ready[1].head =
-            "0123456789abcdef0123456789abcdef01234567";
+          const ready = body.value.line.ready[1];
+          const head = "0123456789abcdef0123456789abcdef01234567";
+          ready.command = ready.command.replace(ready.head, head);
+          ready.head = head;
           await route.fulfill({ response, json: body });
         });
         await page.evaluate(() => window.dispatchEvent(new Event("focus")));

@@ -68,10 +68,11 @@ const root = join(import.meta.dir, "..");
  * is Orca, which runs only on POSIX hosts; and the gates workflow's mirror
  * step's, which runs that step's script under bash as GitHub's Linux runner
  * does; the worker CLI's, which spawns POSIX shell stubs and process-group
- * signals; and the hub's process adapter's, which checks file modes and owners
- * and serves a Unix socket. Windows runs every other suite; a test
- * inside one that needs POSIX skips itself on win32 and names the work that
- * lifts the skip.
+ * signals; the hub's process adapter's, which checks file modes and owners
+ * and serves a Unix socket; and the procedure replay's, whose checks run in a
+ * Linux sandbox and whose grants file is held to its owner and mode. Windows
+ * runs every other suite; a test inside one that needs POSIX skips itself on
+ * win32 and names the work that lifts the skip.
  */
 export const POSIX_ONLY_SUITES = [
   "tools/launcher/**",
@@ -80,6 +81,7 @@ export const POSIX_ONLY_SUITES = [
   "plugin/dispatch/**",
   "plugin/worker/**",
   "plugin/hub/process/**",
+  "tools/procedures/**",
   "scripts/gates-mirror.test.ts",
 ];
 

@@ -64,6 +64,7 @@ import type { MachineConfig } from "./machine-config.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import type { FinalParks } from "./park-events.ts";
 import { stuckWhy, type UnclaimedClock } from "./stuck-launches.ts";
+import type { RepoEvidence } from "./repo-evidence.ts";
 import type { WorkLinks } from "./work-links.ts";
 import type {
   Action,
@@ -96,6 +97,8 @@ export interface RepoLineInput {
   icon?: string;
   /** What links its open pull requests to its items; `null` when the tick could not tell. */
   links?: WorkLinks | null;
+  /** What the observe phase read for the line's evidence (`line-evidence.ts`). */
+  evidence?: RepoEvidence;
   /** Governed change-area rules loaded from the default branch catalog, when read. */
   areaRules?: readonly AreaRule[] | null;
   /** Governed per-PR changed file line stats, when read. */

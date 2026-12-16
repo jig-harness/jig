@@ -1837,6 +1837,13 @@ make, use the entry's term instead.
 - **Option version** — the digest of a need's framing (question, options and
   recommended option). A change to any of these produces a new option version,
   and an answer to an older version is refused rather than applied.
+- **Evidence gap** — a fact that a record on the dispatcher's line does not
+  hold, named with the reason nobody observed it: the checks had no verdict
+  yet, a thread was too long for one read, no tick ran. The record's value is
+  `null`, never zero or "no", since those say that somebody looked; a view
+  shows the reason in its place. A gap beside a value says that an earlier tick
+  read it, or that a list is not whole
+  ([design](design/dispatch-dashboard.md#a-piece-of-work-and-its-views)).
 - **Heavier-first ranking** — the Merge view's order for ready pull requests:
   priority, pickups waiting for that merge, high-risk changed lines, total changed lines
   and time ready, so larger changes land first and smaller ones absorb the
@@ -2912,6 +2919,9 @@ make, use the entry's term instead.
   outside system is then bounded when the query is written, and a gate can
   check it.
   Planned ([ROADMAP.md](ROADMAP.md) item 55).
+- <a id="litellm"></a>**LiteLLM** — a [model gateway](https://www.litellm.ai/)
+  that can route requests to providers and limit parallel requests per
+  key. One agent session may send many requests.
 - **Provider account** — an account of the *dispatcher* that pays for model
   use with the host's own key with a model provider, where a subscription
   account pays the program's vendor a flat fee. It names a harness, a
@@ -3113,6 +3123,14 @@ make, use the entry's term instead.
 - **Slot** — one session the *dispatcher* may hold on a subscription
   account at once. Each account has a cap of slots (two by default); a
   *launch record* that is pending, running or unknown holds one.
+- <a id="slot-pool"></a>**Slot pool** — a proposed limit on how many
+  sessions participating hosts can run together on one account. The
+  *hub* knows the pool by a name independent of the account's credentials.
+  See [sharing slots across hosts](design/hub-slot-pools.md).
+- <a id="slot-lease"></a>**Slot lease** — a proposed renewable reservation
+  in a *slot pool* for one dispatch session or worker brief. When the
+  lease expires the host loses permission to start. A session that may
+  still be running keeps its place until its exit is established.
 - **Wall** — a subscription account's usage limit, as the *dispatcher*
   records it once a session it started stops on it: the account is left
   out of every launch until the wall's reset. A later write never moves the
@@ -3655,6 +3673,11 @@ make, use the entry's term instead.
   hosts report; without a hub a dashboard reads its own machine only. Not the
   *views API*, which a page uses to talk to its own server. See
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md#the-source-feed-from-a-host-to-a-dashboard).
+- **Fleet view** — what a viewer whose *hub* grant is `all` reads of the
+  *source feed*: every repository, and what each host runs (accounts, slots,
+  workspaces, paths, receipts). A viewer whose grant lists repositories reads
+  their public facts only, and counts made from those
+  ([configuration](plugin/CONFIGURATION.md#the-hubs-settings-file)).
 - **Views API** — the protocol between the *dispatch dashboard*'s page and the server that
   serves it: a `hello` that names the protocol version, the viewer and each
   source's state; the reads that draw each view, Needs you and Running

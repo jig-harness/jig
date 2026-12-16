@@ -5,6 +5,7 @@
  * receipt and makes the tick's exit `1`; what the tick launched stands, and
  * the next tick writes both again.
  */
+import { lineEvidence } from "./line-evidence.ts";
 import { accountStartupNeeds } from "./account-startup.ts";
 import { narrowing } from "./account-tiers.ts";
 import { stageCapPart } from "./account-stage-caps.ts";
@@ -18,6 +19,7 @@ import {
   lastAccount,
   notAdmitted,
   slotTable,
+  workerSlotsHeld,
 } from "./accounts.ts";
 import { readNudges } from "./actions/steer.ts";
 import type {
@@ -25,7 +27,6 @@ import type {
   LineDriver,
   LineNeed,
   LineSnapshot,
-  LineUsage,
 } from "./dashboard-contract.ts";
 import type { DependencyHoldRef } from "./dashboard-relay-contract.ts";
 import {
@@ -37,9 +38,11 @@ import {
   insertLeaves,
   leaveOf,
   leftNeeds,
+  leftQuestions,
   type LeaveEvidence,
   pruneLeaves,
   readSettled,
+  settleReceipts,
 } from "./need-leaves.ts";
 import { recordNeedRows } from "./need-rows.ts";
 import {
@@ -73,15 +76,13 @@ import {
 import { hostTimeZone } from "./host-time.ts";
 import { keepFollowupNeeds } from "./line-followup-kept.ts";
 import { keepTrackerPart } from "./line-keyless.ts";
-import { withWorkerSlots } from "./line-worker-slots.ts";
 import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
 import { raisedProbes } from "./probe-intervals.ts";
 import { accountHarness } from "./machine-accounts.ts";
-import type { MachineAccount, MachineConfig } from "./machine-config.ts";
+import type { MachineConfig } from "./machine-config.ts";
 import { lineSpendCap } from "./provider-spend.ts";
-import { lineUsage } from "./usage-windows.ts";
-import { swallow } from "../../shared/errors.ts";
+import { usagePart } from "./usage-windows.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { inTransaction, stateDb } from "./state.ts";
 import { insertRow } from "./log.ts";
@@ -357,6 +358,7 @@ export function accountsOf(
     weights,
     drivers,
     machine.wallBackoffMs,
+    workerRoot,
   ).map((slots): LineAccount => {
     const account = slots.account;
     const { name, provider, outsideConsumers, reserve } = account;
@@ -375,7 +377,16 @@ export function accountsOf(
         .map(([role]) => role),
       weight: weightReport(slots, refusal),
       cap: account.maxPerAccount,
+      ...(account.reserveForWorkers === undefined
+        ? {}
+        : { reserveForWorkers: account.reserveForWorkers }),
       held: slots.held,
+      dispatchHeld: slots.held,
+      // The one lease read the table made, not a second one: two could
+      // disagree within one line build.
+      ...(slots.workerLeasesUnread === undefined
+        ? { workerHeld: workerSlotsHeld(slots) }
+        : { workerLeasesUnread: slots.workerLeasesUnread }),
       ...narrowing(account),
       ...stageCapPart(slots),
       ...(outsideConsumers === undefined
@@ -391,22 +402,7 @@ export function accountsOf(
       ...usagePart(account, nowMs, root),
     };
   });
-  return withWorkerSlots(accounts, workerRoot);
-}
-
-/** An account's usage windows as last read, for a plan whose windows are read; nothing otherwise. */
-function usagePart(
-  account: MachineAccount,
-  nowMs: number,
-  root?: string,
-): { usage: LineUsage } | Record<never, never> {
-  try {
-    const usage = lineUsage(account, root, nowMs);
-    return usage === null ? {} : { usage };
-  } catch (error) {
-    swallow(error, `the usage windows of ${account.name} were not read`);
-    return {};
-  }
+  return accounts;
 }
 
 /** The line's drivers, or why they could not be read; nothing for a tick that did not read them. */
@@ -463,12 +459,14 @@ function writeWithParks(
     // Every need the line no longer holds leaves one row, whatever the notify stage did.
     if (before !== null) {
       const ev = { ...evidence, answers: answersFrom(db) };
+      settleReceipts(db, evidence.parks);
       insertLeaves(
         db,
         leftNeeds(before, line.needs).map((need) =>
           leaveOf(need, line.needs, ev, at),
         ),
       );
+      insertLeaves(db, leftQuestions(before, line.needs, ev, at));
     }
     pruneLeaves(db, nowMs);
     recordNeedRows(db, line.needs, at);
@@ -508,6 +506,17 @@ function leaveEvidence(
 ): Omit<LeaveEvidence, "answers"> {
   return {
     parks: parked.left,
+    answered: reports.flatMap(({ slug, path }) =>
+      slug === null
+        ? []
+        : (inputs.get(path)?.drives ?? []).flatMap((d) =>
+            (d.answeredParks ?? []).map((park) => ({
+              ...park,
+              repo: slug,
+              target: `PR #${d.number}`,
+            })),
+          ),
+    ),
     // Only what `--apply` did counts: a dry run plans actions it does not take, and a hold label withholds a target's.
     actions: reports.flatMap((r) =>
       r.slug === null || !apply
@@ -853,7 +862,7 @@ function writeKept(
     "line-unwritten",
     "the dashboard's line was not written, so it keeps showing the tick before",
     () => {
-      const fresh = readBy(
+      const built = readBy(
         buildLine({
           runId: receipt.runId,
           startedAt: receipt.startedAt,
@@ -885,7 +894,7 @@ function writeKept(
         receipt.runId,
         receipt.startedAt,
       );
-      fresh.needs.push(
+      built.needs.push(
         ...accountStartupNeeds(machine.accounts),
         ...creditNeeds(machine.accounts),
         ...sharedAccountQuotaNeeds(
@@ -896,16 +905,26 @@ function writeKept(
           sharedAccountNotified(reports, receipt.finishedAt),
         ),
       );
+      const fresh = lineEvidence(built, before, {
+        reports,
+        inputs: tick.inputs,
+        at: receipt.finishedAt,
+      });
+      if (fresh.defect !== undefined) {
+        receipt.defect ??= fresh.defect;
+        receipt.completed = false;
+        receipt.exitStatus = 1;
+      }
       // Even a whole tick merges: another tick may have written a newer part since this one read.
       // A first write leaves the part of a report that brought nothing out: there is no earlier part to keep.
       // A tracker the tick had no credential for leaves its repositories' tracker part as last read with one.
       const trackerKept = keepTrackerPart(
         withLastSlugs(
           before === null
-            ? withoutUnreadParts(fresh)
+            ? withoutUnreadParts(fresh.line)
             : mergeLine(
                 before,
-                fresh,
+                fresh.line,
                 machine.repositories,
                 receiptText === null ? "fresh" : "kept",
               ),

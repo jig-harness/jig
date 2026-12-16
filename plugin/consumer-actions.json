@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.434.0",
+    "version": "0.437.0",
     "date": "2026-12-16"
   },
   "releases": [
@@ -851,6 +851,20 @@
               "value": "reconcile_parent_status"
             }
           ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.437.0",
+      "actions": [
+        {
+          "id": "0.437.0#c59cc018",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** A hub viewer whose `feed.grants` entry lists repositories reads only the public facts of those repositories. Accounts, slots, workspaces, paths, receipts, releases, the scoreboard, needs about the host itself, the reasons a run wrote and the hub's own health go to a viewer granted `all`.",
+          "instruction": "In the hub's settings file, grant `all` to each viewer who runs the hosts, then restart the hub.",
+          "hints": []
         }
       ],
       "retracts": []

@@ -210,6 +210,38 @@ jobs:
           }
           EOF
           sudo apparmor_parser -r /etc/apparmor.d/jig-chrome
+      # The confined checks of tools/procedures/ run under bubblewrap, in a
+      # scope the user's service manager bounds, and their tests start real
+      # ones. Bubblewrap's executable gets one profile that allows user
+      # namespaces, Ubuntu's own where the image ships it, as Chrome's does
+      # above. The runner's user has no login session, so lingering keeps a
+      # service manager running for it. Only a leg that can run a test under
+      # `tools/` needs any of it.
+      - name: Allow confined checks
+        if: matrix.part == 'tests' && (!matrix.paths || contains(matrix.paths, './tools/'))
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends bubblewrap
+          profile=/etc/apparmor.d/bwrap-userns-restrict
+          if [ ! -e "$profile" ]; then
+            profile=/etc/apparmor.d/jig-bwrap
+            sudo tee "$profile" > /dev/null <<'EOF'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile jig-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          EOF
+          fi
+          sudo apparmor_parser -r "$profile"
+          uid=$(id -u)
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$uid.service"
+          {
+            echo "XDG_RUNTIME_DIR=/run/user/$uid"
+            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+          } >> "$GITHUB_ENV"
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
@@ -229,6 +261,10 @@ jobs:
           # otherwise prefer; the AppArmor profile above attaches to Chrome's
           # own executable alone, so they launch that one.
           JIG_TEST_CHROMIUM: /opt/google/chrome/chrome
+          # Confined checks are set up above, so their tests fail here when
+          # the runner cannot confine one instead of being skipped with a
+          # warning.
+          JIG_REQUIRE_CONFINEMENT: "1"
           # The checks leg fetches Claude Code above, so its plugin check
           # fails without the validator instead of skipping it.
           JIG_REQUIRE_CLAUDE: "1"

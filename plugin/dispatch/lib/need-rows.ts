@@ -29,7 +29,7 @@ import { swallow } from "../../shared/errors.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { LineNeed } from "./dashboard-contract.ts";
 import { insertRow } from "./log.ts";
-import { continues, type NeedIdentity } from "./need-leaves.ts";
+import { continues, type NeedIdentity } from "./need-identity.ts";
 
 /** The longest a row's reason is kept. */
 const REASON_LIMIT = 300;

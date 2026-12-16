@@ -8,10 +8,14 @@
  *   `jig send --dry-run <address> <verb> <args…>` and answers its plan, the
  *   plan's digest (`sha256:<hex>`) and a single-use nonce, good for five
  *   minutes, for the tailnet login that asked. A dry run that exits non-zero
- *   answers its output and exit, and no nonce.
+ *   answers its output and exit, and no nonce. An answer's plan also names
+ *   the question it answers, as this server's line does (`act-question.ts`),
+ *   or says why that line did not read.
  * - `POST /act/send` with `{nonce, digest}` consumes the nonce and, when
  *   the digest is the plan's, runs the same command without `--dry-run`,
- *   once, and answers its exit, its output and how to take it back.
+ *   once, and answers its exit, its output and how to take it back. An
+ *   answer that was sent names its question and its sender, and no receipt:
+ *   whether the station acted on it is on the line, once it has.
  * - `GET /acts` answers the act log's newest lines (`dashboard-act-log.ts`).
  *
  * Every request needs a granted login (`dashboard-act-guard.ts`); a POST
@@ -74,7 +78,9 @@ import {
   spawnSend,
   writesAsLogin,
 } from "./dashboard-act-send.ts";
+import { actQuestion, sentAnswer } from "./act-question.ts";
 import type { Answer } from "./dashboard-contract.ts";
+import type { ActAsked } from "./line-evidence-contract.ts";
 import type {
   InboxActorMetadata,
   InboxReceiptStatus,
@@ -139,6 +145,7 @@ interface Issued {
   digest: string;
   login: string;
   forgeLogin: string | null;
+  asked: ActAsked;
   issuedMs: number;
 }
 
@@ -548,6 +555,7 @@ class ActRoute {
       if (now - held.issuedMs >= NONCE_MS) this.issued.delete(nonce);
     const nonce = randomBytes(32).toString("base64url");
     const digest = planDigest(stdout);
+    const question = actQuestion(this.options.root, act);
     const forgeLogin = writesAsLogin(stdout);
     const actor: InboxActorMetadata = {
       viewerLogin: asker.login,
@@ -574,6 +582,7 @@ class ActRoute {
       digest,
       login: String(asker.login).toLowerCase(),
       forgeLogin,
+      asked: question,
       issuedMs: now,
     });
     return success({
@@ -582,6 +591,7 @@ class ActRoute {
       digest,
       nonce,
       exit,
+      ...question,
       ...(act.questionId === undefined ? {} : { questionId: act.questionId }),
       ...(act.optionVersion === undefined
         ? {}
@@ -629,7 +639,11 @@ class ActRoute {
           `nothing was sent: the act log cannot be written (${begun.failure.reason})`,
         ),
       );
-    const ran = await this.runConfirmed(spent.value, held?.digest ?? "");
+    const ran = await this.runConfirmed(
+      spent.value,
+      held?.digest ?? "",
+      held?.asked ?? {},
+    );
     if (!ran.ok && ran.failure.code === "plan-changed")
       return this.refuse(
         described,
@@ -638,10 +652,11 @@ class ActRoute {
     return this.sent(described, ran);
   }
 
-  /** Plan `request` again and, only when the plan is still `digest`, send it; the target is held throughout. */
+  /** Plan `request` again and, only when the plan and its question are still the confirmed ones, send it; the target is held throughout. */
   private async runConfirmed(
     request: ActRequest,
     digest: string,
+    expected: ActAsked,
   ): Promise<Awaited<ReturnType<ActRunner>>> {
     const { run = spawnSend, entry = JIG } = this.options;
     const environment = sendEnvironment(
@@ -660,6 +675,12 @@ class ActRoute {
         return failed(
           "plan-changed",
           "the plan changed since it was confirmed (its target or the forge login moved); plan the act again",
+        );
+      const asked = actQuestion(this.options.root, request);
+      if (!sameAsked(asked, expected))
+        return failed(
+          "plan-changed",
+          "the question this act answers changed since it was confirmed; plan the act again",
         );
       return await run(sendArgv(entry, request, false), environment, deadline);
     } finally {
@@ -721,15 +742,15 @@ class ActRoute {
   private sent(line: ActLine, ran: Awaited<ReturnType<ActRunner>>): ActReply {
     const exit = ran.ok ? ran.value.exit : null;
     const undo = ran.ok ? planRow(ran.value.stdout, "undo") : null;
+    const ended = { ...line, at: isoFromMs(this.options.now()) };
     const sentRef = ran.ok ? planRow(ran.value.stdout, "sent") : null;
-    const at = isoFromMs(this.options.now());
-    const status = sendStatusOf(exit, at, line, sentRef);
+    const status = sendStatusOf(exit, ended.at, ended, sentRef);
     const wrote = appendAct(this.logPath, {
-      ...line,
-      at,
+      ...ended,
       outcome: exit === 0 ? "sent" : "failed",
       exit,
       undo,
+      ...(sentRef === null ? {} : { sentUrl: sentRef }),
       submissionState: status.submission.state,
       receiptState: status.receipt.state,
       ...(ran.ok ? {} : { code: ran.failure.code, reason: ran.failure.reason }),
@@ -753,6 +774,8 @@ class ActRoute {
       exit,
       output,
       undo,
+      ...askedOf(ended),
+      ...sentAnswer(ended, ran.value),
       ...(line.questionId === undefined ? {} : { questionId: line.questionId }),
       ...(line.optionVersion === undefined
         ? {}
@@ -796,6 +819,21 @@ class ActRoute {
   }
 }
 
+/** Whether two readings of what an act answers name the same question and framing. */
+function sameAsked(a: ActAsked, b: ActAsked): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** The question a log line names, or why it names none. */
+function askedOf(line: ActLine): ActAsked {
+  return {
+    ...(line.question === undefined ? {} : { question: line.question }),
+    ...(line.questionUnread === undefined
+      ? {}
+      : { questionUnread: line.questionUnread }),
+  };
+}
+
 /** A send's log line: what the nonce's plan asked, or the digest sent when the nonce names none. */
 function sendLine(
   line: ActLine,
@@ -813,6 +851,7 @@ function sendLine(
     args,
     forgeLogin: held.forgeLogin,
     digest: held.digest,
+    ...held.asked,
     ...(questionId === undefined ? {} : { questionId }),
     ...(optionVersion === undefined ? {} : { optionVersion }),
     ...(receiver === undefined ? {} : { receiver }),

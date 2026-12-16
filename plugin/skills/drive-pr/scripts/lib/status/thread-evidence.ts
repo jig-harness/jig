@@ -88,6 +88,33 @@ export function asCommentRecord(v: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/**
+ * Whether a comment after a thread's opening one is the drive's own reply: a
+ * verified repository writer's, carrying an outcome or the marker of a
+ * clarifying question (`lib/outcome.ts`). A person who answers in the same
+ * grammar reads as the drive, as they do wherever a reply is looked for.
+ */
+export function isDriveReply(comment: Record<string, unknown>): boolean {
+  const body = typeof comment.body === "string" ? comment.body : "";
+  return (
+    comment.authorRepositoryWriter === true &&
+    (qualifyingOutcome(body) !== null || hasNoOutcomeMarker(body))
+  );
+}
+
+/** Whether a comment is a transparent follow-up (`lib/bot-confirmation.ts`). */
+export function isTransparentComment(
+  comment: Record<string, unknown>,
+): boolean {
+  return isTransparentFollowUp(
+    {
+      authorLogin: typeof comment.author === "string" ? comment.author : null,
+      body: typeof comment.body === "string" ? comment.body : null,
+    },
+    qualifyingOutcome,
+  );
+}
+
 /** Only a trusted, marked clarification pauses a confirmed human thread. */
 function isClarification(comment: Record<string, unknown> | null): boolean {
   if (comment === null) return false;
@@ -165,10 +192,7 @@ export function latestCommentUrl(t: UnresolvedThread): string | null {
   for (const raw of [...comments].reverse()) {
     const c = asCommentRecord(raw);
     if (c === null) return null;
-    const author = typeof c.author === "string" ? c.author : null;
-    const body = typeof c.body === "string" ? c.body : null;
-    if (isTransparentFollowUp({ authorLogin: author, body }, qualifyingOutcome))
-      continue;
+    if (isTransparentComment(c)) continue;
     return typeof c.url === "string" && c.url !== "" ? c.url : null;
   }
   return null;

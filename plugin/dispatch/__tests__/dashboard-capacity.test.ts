@@ -463,6 +463,7 @@ it("reports local capacity unavailable while serving a hub or database snapshot"
         state: () => failed("viewer-refused", "no viewer"),
         rows: () => failed("viewer-refused", "no viewer"),
         scoreboard: () => failed("viewer-refused", "no viewer"),
+        health: () => failed("viewer-refused", "no viewer"),
         receipt: () => failed("viewer-refused", "no viewer"),
         readPr: () => Promise.resolve(null),
       },

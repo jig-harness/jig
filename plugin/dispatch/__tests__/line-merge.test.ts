@@ -523,18 +523,26 @@ describe("mergeLine", () => {
     ]);
   });
 
-  test("a refusal keeps the retained Ready omission count", () => {
+  test("a refusal keeps the retained Ready and work omission counts", () => {
     const read = tickLine("2026-11-10T10:00:00.000Z", [
       { slug: "A", path: "/w/a", n: 0 },
     ]);
-    read.repos[0] = { ...read.repos[0], readyOmitted: 3 } as LineRepo;
-    const merged = mergeLine(
-      read,
-      unobservedTick("2026-11-10T10:02:00.000Z", "A", "/w/a"),
-      LISTED,
-      "fresh",
-    );
-    expect(merged.repos[0]?.readyOmitted).toBe(3);
+    read.repos[0] = {
+      ...read.repos[0],
+      readyOmitted: 3,
+      workOmitted: 4,
+    } as LineRepo;
+    const refused = unobservedTick("2026-11-10T10:02:00.000Z", "A", "/w/a");
+    refused.repos[0] = { ...refused.repos[0], workOmitted: 9 } as LineRepo;
+    const merged = mergeLine(read, refused, LISTED, "fresh");
+    expect(merged.repos[0]).toMatchObject({ readyOmitted: 3, workOmitted: 4 });
+    // The attempt's own count says nothing of a kept part that left none out.
+    const whole = tickLine("2026-11-10T10:00:00.000Z", [
+      { slug: "A", path: "/w/a", n: 0 },
+    ]);
+    expect(
+      mergeLine(whole, refused, LISTED, "fresh").repos[0],
+    ).not.toHaveProperty("workOmitted");
   });
 
   test("a refusal under a changed slug keeps the retained part across consecutive refusals", () => {

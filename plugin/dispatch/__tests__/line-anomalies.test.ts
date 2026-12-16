@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test";
 import type { LineNeed } from "../lib/dashboard-contract.ts";
 import { buildLine } from "../lib/line.ts";
 import { withIncidents } from "../lib/line-anomalies.ts";
-import { continues } from "../lib/need-leaves.ts";
+import { continues } from "../lib/need-identity.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import type { Action } from "../lib/types.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
