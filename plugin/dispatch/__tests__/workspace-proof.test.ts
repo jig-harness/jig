@@ -88,6 +88,12 @@ const launches = (r: TickReceipt) => r.repos[0]?.launches ?? [];
 it("refuses a joined workspace left on another history, runs nothing in it and keeps its work", async () => {
   const { w, ws } = fixture();
   machineFile(w, [account(w, "a", "a@example.com")]);
+  w.setComments(7, [
+    ledgerComment(
+      701,
+      stoppedLedger(7, 16, { lastCountedHead: "a".repeat(40) }),
+    ),
+  ]);
   staleWithWork(w, ws);
   const [refused] = launches(await tick(w));
   expect(refused?.outcome).toBe("refused");
@@ -95,6 +101,7 @@ it("refuses a joined workspace left on another history, runs nothing in it and k
     `the workspace ${ws} is not proven to be PR #7's checkout, so nothing runs in it and its work stays as it is`,
   );
   expect(refused?.detail).toContain("neither the pull request head");
+  expect(refused?.detail).toContain("its actor differs");
   expect(terminalCreates(w)).toEqual([]);
   expect(driveRuns(w)).toEqual([]);
   expect(recordIds(w)).toEqual([]);

@@ -115,6 +115,8 @@ export interface AuthorityRequest {
   instance: string;
   /** All of it is needed: one the host does not grant denies the request. */
   access: readonly Access[];
+  /** Optional logical profile name requested by the procedure; when supplied, must match the host's granted profile. */
+  profile?: string | undefined;
   /** Limits of the procedure's own, which may only lower the host's. */
   limits: Partial<Limits>;
 }
@@ -158,6 +160,8 @@ export interface JudgeRoute {
 
 /** What one reading of the host's files allows. */
 export interface Authority {
+  /** The host-granted logical profile name for this instance. */
+  profile: string;
   limits: Limits;
   route: JudgeRoute;
   /** The digest of where a request goes and what it may cost. */
@@ -503,6 +507,10 @@ function grantFor(
     return denied(
       `this host does not grant ${missing.join(", ")} to ${request.repository}'s ${request.instance}`,
     );
+  if (request.profile !== undefined && instance.profile !== request.profile)
+    return denied(
+      `this host grants profile ${instance.profile}, not ${request.profile}, to ${request.repository}'s ${request.instance}`,
+    );
   const stale = staleCopy(repository.recordedAt, sources.now());
   if (stale !== null)
     return denied(
@@ -696,6 +704,7 @@ export function currentAuthority(
   const { route, reference } = reached.value;
   const { account: _name, ...bound } = route;
   return ok({
+    profile: instance.profile,
     limits: limits.value,
     route,
     binding: digestOf({ ...bound, limits: limits.value, report: "local" }),

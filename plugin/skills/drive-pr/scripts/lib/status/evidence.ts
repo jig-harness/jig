@@ -25,7 +25,11 @@ import {
   slurpCheckRuns,
   slurpPages,
 } from "../paged-read.ts";
-import { type CheckRun, parsePages } from "./commit-observations.ts";
+import {
+  type CheckRun,
+  checkRunOf,
+  parsePages,
+} from "./commit-observations.ts";
 export type { CheckRun } from "./commit-observations.ts";
 import { hubCopy } from "./hub-copy.ts";
 import { parseSummaryReportLite } from "../../../../../shared/summary-compact.ts";
@@ -124,28 +128,7 @@ export async function checkRunListing(
       (
         ((page as { check_runs?: unknown[] } | null)?.check_runs ??
           []) as Array<Record<string, unknown>>
-      ).map((run) => ({
-        name: String(run.name ?? ""),
-        status: String(run.status ?? ""),
-        conclusion:
-          run.conclusion === null ? null : String(run.conclusion ?? ""),
-        app: String(
-          ((run.app as Record<string, unknown> | null)?.slug ?? "") || "",
-        ),
-        title: String(
-          ((run.output as Record<string, unknown> | null)?.title ?? "") || "",
-        ),
-        id: Number(run.id ?? 0),
-        started:
-          run.started_at === null ? null : String(run.started_at ?? "") || null,
-        completed:
-          typeof run.completed_at === "string" ? run.completed_at : null,
-        suiteId:
-          typeof (run.check_suite as Record<string, unknown> | null)?.id ===
-          "number"
-            ? ((run.check_suite as Record<string, unknown>).id as number)
-            : null,
-      })),
+      ).map(checkRunOf),
     ),
     cutShort: null,
   };

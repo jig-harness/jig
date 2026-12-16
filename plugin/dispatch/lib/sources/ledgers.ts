@@ -156,7 +156,7 @@ import { type Admit, type BaseHead, baseHeads, classed } from "./base-heads.ts";
 export type { Admit } from "./base-heads.ts";
 import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import type { LabelConfig } from "../labels.ts";
-import { classifyRearm } from "../rearm-binding.ts";
+import { classifyRearm, rearmableStop } from "../rearm-binding.ts";
 import { checkedCoordinationListing, type Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
 import { readPark, type ParkReading } from "./park-reading.ts";
@@ -273,6 +273,22 @@ export function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
       change: `head ${head}, mergeable`,
     },
   };
+}
+
+/** A card can re-arm a converged drive only after the forge confirms it is stale. */
+export async function stationRearmRefusal(
+  ledger: Ledger,
+  pull: Pick<OpenPr, "headRefOid" | "mergeable" | "baseRefName">,
+  baseHead: Reading["baseHead"],
+): Promise<string | null> {
+  if (!rearmableStop(ledger, true))
+    return "no eligible stopped drive to re-arm";
+  if (ledger.driver.exit !== DRIVE_EXIT.CONVERGED) return null;
+  const convergence = convergedClass(
+    ledger,
+    await factsOf(pull, ledger, { baseHead }),
+  );
+  return convergence.class === "stale" ? null : convergence.why;
 }
 
 /** A stop on a conflict, re-driven once for the pair of heads it was read at. */
@@ -712,9 +728,9 @@ interface Reading {
 
 /** What the forge reports of a pull request beside its ledger, its base branch's head for a ledger whose stop a conflict re-drives. */
 async function factsOf(
-  pr: OpenPr,
+  pr: Pick<OpenPr, "headRefOid" | "mergeable" | "baseRefName">,
   ledger: Ledger,
-  r: Reading,
+  r: Pick<Reading, "baseHead">,
 ): Promise<PrFacts> {
   const facts = {
     head: pr.headRefOid ?? null,

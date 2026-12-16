@@ -12,9 +12,9 @@
  * ```
  *
  * The services are `PROBE_SERVICES`; a name outside them is refused, naming
- * it. The forge's probe (`change-probe.ts`) and Linear's
- * (`change-probe-linear.ts`) run; `jira` is read and kept for its probe,
- * which runs nothing yet. A configured interval is what a person
+ * it. The forge's probe (`change-probe.ts`), Linear's
+ * (`change-probe-linear.ts`) and Jira's (`change-probe-jira.ts`) run, each
+ * on a timer of its own. A configured interval is what a person
  * asks for: install raises one under its floor (`probe-floor.ts`), never
  * refuses it.
  */

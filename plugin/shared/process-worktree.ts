@@ -40,6 +40,8 @@ export interface ProcessWorktreeOptions extends WorkspaceOpenOptions {
   launch: string;
   home?: string;
   reserve?: (worktree: WorkspaceCheckout) => Outcome<void>;
+  /** A request bound before reservation failed, checked at its own destination only. */
+  recoverUnowned?: (path: string) => Outcome<boolean>;
   protectCollision?: ProtectCollision;
   collisionBase?: () => string | undefined;
   retireCollision?: (path: string) => Outcome<void>;
@@ -73,10 +75,20 @@ function findOwnedCheckout(
   existing: string | null,
   branch: string,
   atDestination: boolean,
+  recover?: ProcessWorktreeOptions["recoverUnowned"],
 ): Outcome<WorkspaceCheckout | null> {
   if (existing === null) return ok(null);
   try {
-    return ok(ownedCheckout(port, repository, existing, branch));
+    const owned = ownedCheckout(port, repository, existing, branch);
+    if (owned || !atDestination || !recover) return ok(owned);
+    const retry = recover(existing);
+    if (!retry.ok) return retry;
+    if (!retry.value)
+      return worktreeCollision(
+        existing,
+        "the unowned checkout belongs to another request",
+      );
+    return ok({ id: existing, path: existing, branch });
   } catch (error) {
     if (!atDestination) throw error;
     return worktreeCollision(
@@ -179,6 +191,7 @@ export async function openProcessWorktree(
           existing,
           branch,
           existingAtDestination,
+          options.recoverUnowned,
         );
         if (!found.ok) return found;
         const retained = found.value;

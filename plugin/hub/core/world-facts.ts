@@ -1,5 +1,6 @@
 /** The same fact names and source versions for webhook and authoritative writes. */
 import { isRecord } from "../../shared/guards.ts";
+import { checkRunSummaryOf } from "../../shared/reviewer-profiles.ts";
 import { parseMs } from "../../shared/time.ts";
 import type { JsonValue } from "./operations.ts";
 import type { FactWrite, TargetWrite } from "./world-operations.ts";
@@ -216,6 +217,7 @@ export function checkFact(
   );
   if (check === null || id === null || version === null) return null;
   const suite = record(check.check_suite)?.id;
+  const summary = checkRunSummaryOf(check.output);
   return {
     fact: `check:${id}`,
     value: {
@@ -228,9 +230,12 @@ export function checkFact(
       url: text(check.details_url),
       suite: itemKey(suite),
       // What a drive pass judges its reviewer by: the app that published the
-      // run, its title, and when it started and ended.
+      // run, its title, its summary and whether the summary says it gave up,
+      // and when it started and ended.
       app: text(record(check.app)?.slug),
       title: text(record(check.output)?.title),
+      summary: summary.summary ?? null,
+      summaryGaveUp: summary.summaryGaveUp === true,
       startedAt: text(check.started_at),
       completedAt: text(check.completed_at),
     },

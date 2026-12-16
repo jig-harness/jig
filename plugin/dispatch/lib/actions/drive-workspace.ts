@@ -14,17 +14,18 @@ import {
 import type { Opened } from "./launch.ts";
 import { originalTree } from "./rearm-worktree.ts";
 import { workspaceOfTree } from "../stall-tree.ts";
-import type { Dispatched, SessionsReport } from "../runtime/port.ts";
+import type { Dispatched, SessionsReport, Workspace } from "../runtime/port.ts";
 import type { RepoTarget } from "../types.ts";
 import { failureText } from "../text.ts";
 
-/** Proof of a pull request's checkout leaves the worktree intact. */
+/** Only a recorded head permits the runtime to recover a superseded checkout. */
 export async function unproven(
   state: ApplyState,
   repo: RepoTarget,
   workspace: { id: string; path: string },
   pr: number,
   head: string,
+  previous?: readonly string[],
 ): Promise<{ why: string; structural: boolean } | null> {
   const late = outOfTime(state);
   if (late !== null) return { why: late, structural: false };
@@ -33,7 +34,7 @@ export async function unproven(
     why = await state.runtime.verifyWorkspace(
       repo,
       workspace,
-      { pr, head },
+      { pr, head, ...(previous ? { previous } : {}) },
       timeLeftMs(state) ?? undefined,
     );
   } catch (error) {
@@ -53,18 +54,29 @@ export async function unproven(
 }
 
 /** An existing workspace the launch runs in once it is proven, or its refusal. */
-export async function provenWorkspace(
+async function provenWorkspace(
   state: ApplyState,
   repo: RepoTarget,
   pr: number,
   head: string,
   found: { id: string; path: string },
+  recovery?: readonly string[] | string,
 ): Promise<Opened> {
   const workspace = { id: found.id, path: found.path };
-  const proof = await unproven(state, repo, workspace, pr, head);
-  return proof === null
-    ? { workspace }
-    : { refused: proof.why, structural: proof.structural };
+  const proof = await unproven(
+    state,
+    repo,
+    workspace,
+    pr,
+    head,
+    typeof recovery === "string" ? undefined : recovery,
+  );
+  if (proof === null) return { workspace };
+  return {
+    refused:
+      typeof recovery === "string" ? `${proof.why}; ${recovery}` : proof.why,
+    structural: proof.structural,
+  };
 }
 
 /** A stall or a deadline that left work runs where the work is, or not at all: a fresh tree would not carry it. */
@@ -103,6 +115,8 @@ export async function workspaceFor(
   originalActor: string | null,
   originalClone: string,
   verify = true,
+  previous?: readonly string[],
+  previousActor?: string,
 ): Promise<Opened & { missingOriginal?: true }> {
   if (tree !== undefined && originalActor === null)
     return workTree(state, repo, pr, head, sessions, tree);
@@ -122,10 +136,17 @@ export async function workspaceFor(
   const matched = candidates.filter((_, i) => verified[i] === null);
   const mismatched = verified.filter((v) => v !== null);
   const held = matched[0];
-  if (matched.length === 1 && held !== undefined)
-    return verify
-      ? provenWorkspace(state, repo, pr, head, held)
-      : { workspace: held };
+  if (matched.length === 1 && held !== undefined) {
+    if (!verify) return { workspace: held };
+    const recovery = await recoveryProof(
+      held,
+      previous,
+      previousActor,
+      originalActor,
+      originalClone,
+    );
+    return provenWorkspace(state, repo, pr, head, held, recovery);
+  }
   if (originalActor !== null)
     return {
       ...(sessions.ok && originalGone(candidates.length, mismatched)
@@ -145,4 +166,23 @@ function originalGone(
     candidates === 0 ||
     (mismatched.length === candidates && mismatched.every((v) => v.proven))
   );
+}
+
+/** The explicit re-arm has already checked identity. A joined workspace needs the same proof before it can move. */
+async function recoveryProof(
+  held: Workspace,
+  previous: readonly string[] | undefined,
+  previousActor: string | undefined,
+  originalActor: string | null,
+  originalClone: string,
+): Promise<readonly string[] | string | undefined> {
+  if (!previous || !previousActor) return undefined;
+  if (held.agents.length || held.unverifiableTerminals)
+    return "a session or an unverifiable terminal may still hold the tree";
+  if (originalActor !== null)
+    return originalActor === previousActor
+      ? previous
+      : "the original actor changed";
+  const mismatch = await originalTree(held.path, previousActor, originalClone);
+  return mismatch?.why ?? previous;
 }

@@ -48,6 +48,13 @@ interventions and measured outcomes. It lives under `$JIG_HOME/procedures/`,
 never inside a working tree, and writes `report.json` and `report.md` from
 one committed state.
 
+[procedures/resolve/](procedures/resolve/README.md) resolves inline and
+pinned local catalog procedures, validates typed parameters and explicitly
+overridable leaves, keeps requested settings, effective capabilities and
+provenance distinct, and builds offline
+[Jig Exchange](../GLOSSARY.md#jig-exchange) previews without executing checks
+or making network calls.
+
 [review-capacity/](review-capacity/README.md) is an experimental, read-only
 study of a dispatcher's outcome log: whether holding new pickups while a
 person's review queue is deep would have helped.
@@ -55,6 +62,12 @@ person's review queue is deep would have helped.
 [blind-reading/](blind-reading/README.md) is an experimental, read-only
 study of pull request review: whether a blind reading of the diff catches
 misleading pull request descriptions.
+
+[pre-pr-simplification/](pre-pr-simplification/README.md) is an experimental,
+advisory, read-only study of pre-pull-request self-review: whether challenging
+redundant state or avoidable abstractions preserves guarantees and whether a
+fresh reader can explain ownership, critical state transitions and failure
+recovery from the artifact and its local explanation alone.
 
 [review-finding-cost/](review-finding-cost/README.md) is an experimental,
 read-only study of downstream review costs: joining review findings to
