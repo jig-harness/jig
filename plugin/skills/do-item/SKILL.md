@@ -406,10 +406,18 @@ bun "${CLAUDE_SKILL_DIR}/scripts/reconcile_parent_status.ts" --input reconcile-i
 
 Never advance a parent past its least-advanced child (`in_progress` <
 `in_review` < `ops_pending` < `done`, capped by `manual-ops` and
-`do_item.post_merge_state`). For epics ready to close or transfer tails, use
-the [on-demand epic sweep procedure](references/epic-sweep.md). Full live
-re-fetch flow, verdict table, operator checklist handling, and completion
-format:
+`do_item.post_merge_state`). An epic whose children are all finished also
+needs its acceptance: on the script transport read its comments with
+`list_comments.ts` with `--verified` into `answers.comments`; on the native
+transport leave them out, and the epic stays open. `acceptance_required` and
+`followups_required` leave the epic open and name the next step. An epic closes
+only through the sweep's `--close-accepted` on a clean `ACCEPT` and a
+person's confirmation (a recorded waiver goes through the sweep's `--accept`),
+never `tracker.ts` `transition` to `done`; a target capped at `ops_pending` or
+`in_review` still uses the tracker transition. For epics ready to close or
+transfer tails, use the [on-demand epic sweep procedure](references/epic-sweep.md).
+Full live re-fetch flow, verdict table, operator checklist handling, and
+completion format:
 [references/epics-and-subissues.md § Step 5a](references/epics-and-subissues.md#step-5a-all-sub-issues-complete).
 
 ## Headless runners

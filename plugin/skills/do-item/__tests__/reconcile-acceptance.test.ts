@@ -1,0 +1,670 @@
+/**
+ * An epic whose sub-issues are all finished closes only on a clean ACCEPT
+ * verdict, or on a recorded waiver where no review judged it. Covers the
+ * decision (`reconcileParentStatus`), the input check, the acceptance read
+ * from the parent's write-verified comments, and the script end to end.
+ */
+
+import { describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  type AnswersInput,
+  acceptanceFromComments,
+  listingFromAnswers,
+} from "../scripts/lib/reconcile-answers.ts";
+import {
+  DEFAULT_VOCABULARY,
+  type EpicAcceptanceFact,
+  isReconcileInputShape,
+  type ReconcileChildInput,
+  type ReconcileInput,
+  reconcileParentStatus,
+} from "../scripts/reconcile_parent_status.ts";
+import {
+  comment,
+  verdictComment,
+  waiverComment,
+} from "./acceptance-comments.ts";
+import { gitCleanEnv, SCRIPTS } from "./scripts-harness.ts";
+
+const DONE: ReconcileChildInput = {
+  state: { name: "Done", type: "completed" },
+  labels: [],
+};
+
+const finished = (extra: Partial<ReconcileInput> = {}): ReconcileInput => ({
+  parentLabels: [],
+  children: [DONE],
+  ...extra,
+});
+
+const fact = (
+  verdict: EpicAcceptanceFact["verdict"],
+  waived = false,
+): EpicAcceptanceFact => ({ verdict, waived });
+
+/** The `parentIsEpic` spellings an epic can arrive with. */
+const EPIC_FORMS: Array<[string, Partial<ReconcileInput>]> = [
+  ["parentIsEpic: true", { parentIsEpic: true }],
+  ["parentIsEpic omitted", {}],
+];
+
+describe.each(EPIC_FORMS)(
+  "an epic with every child finished (%s)",
+  (_n, form) => {
+    const decide = (
+      acceptance: EpicAcceptanceFact | undefined,
+      extra: Partial<ReconcileInput> = {},
+    ) =>
+      reconcileParentStatus(
+        finished({
+          ...form,
+          ...extra,
+          ...(acceptance === undefined ? {} : { acceptance }),
+        }),
+      );
+
+    it("requires acceptance when none is supplied", () => {
+      expect(decide(undefined)).toEqual({
+        verdict: "acceptance_required",
+        parentState: null,
+        parentStateName: null,
+        reason: expect.stringContaining("/jig:accept-epic"),
+      });
+    });
+
+    it("requires acceptance when there is no verdict and no waiver", () => {
+      expect(decide(fact(null))).toMatchObject({
+        verdict: "acceptance_required",
+        parentState: null,
+      });
+    });
+
+    it.each([false, true])(
+      "requires acceptance after a REJECT, waived: %p, and says a waiver cannot override it",
+      (waived) => {
+        const r = decide(fact("REJECT", waived));
+        expect(r).toMatchObject({
+          verdict: "acceptance_required",
+          parentState: null,
+          parentStateName: null,
+        });
+        expect(r.reason).toContain("REJECT");
+        expect(r.reason).toContain("a waiver cannot override it");
+        expect(r.reason).toContain("/jig:accept-epic");
+      },
+    );
+
+    it.each([false, true])(
+      "requires acceptance after an invalid newest verdict, waived: %p, and trusts no older one",
+      (waived) => {
+        const r = decide(fact("invalid", waived));
+        expect(r).toMatchObject({
+          verdict: "acceptance_required",
+          parentState: null,
+        });
+        expect(r.reason).toContain("newest acceptance verdict is invalid");
+        expect(r.reason).toContain("no older verdict is trusted");
+        expect(r.reason).toContain("/jig:accept-epic");
+      },
+    );
+
+    it.each([false, true])(
+      "requires follow-ups settled after an ACCEPT-WITH-FOLLOWUPS, waived: %p, and never sets a status",
+      (waived) => {
+        const r = decide(fact("ACCEPT-WITH-FOLLOWUPS", waived));
+        expect(r).toMatchObject({
+          verdict: "followups_required",
+          parentState: null,
+          parentStateName: null,
+        });
+        expect(r.reason).toContain("epic-sweep.ts --settle-followups");
+        expect(r.reason).toContain("status-page entries");
+        expect(r.reason).toContain("fresh /jig:accept-epic");
+        expect(r.reason).toContain("epic-sweep.ts --close-accepted");
+      },
+    );
+
+    it.each([false, true])(
+      "sets done on a clean ACCEPT, waived: %p",
+      (waived) => {
+        expect(decide(fact("ACCEPT", waived))).toMatchObject({
+          verdict: "set_status",
+          parentState: "done",
+          parentStateName: "Done",
+        });
+      },
+    );
+
+    it("sets done on a waiver where no review judged the epic", () => {
+      expect(decide(fact(null, true))).toMatchObject({
+        verdict: "set_status",
+        parentState: "done",
+      });
+    });
+
+    it("still caps a clean ACCEPT at ops_pending when the parent carries manual-ops", () => {
+      for (const acceptance of [fact("ACCEPT"), fact(null, true)])
+        expect(
+          decide(acceptance, { parentLabels: ["manual-ops"] }),
+        ).toMatchObject({ verdict: "set_status", parentState: "ops_pending" });
+    });
+
+    it("still caps a clean ACCEPT at do_item.post_merge_state", () => {
+      for (const acceptance of [fact("ACCEPT"), fact(null, true)])
+        for (const postMergeState of ["in_review", "ops_pending"] as const) {
+          const r = reconcileParentStatus(finished({ ...form, acceptance }), {
+            ...DEFAULT_VOCABULARY,
+            postMergeState,
+          });
+          expect(r).toMatchObject({
+            verdict: "set_status",
+            parentState: postMergeState,
+          });
+          expect(r.reason).toContain("do_item.post_merge_state");
+        }
+    });
+
+    it("keeps manual-ops and the post-merge cap from loosening a refused acceptance", () => {
+      const r = reconcileParentStatus(
+        finished({
+          ...form,
+          parentLabels: ["manual-ops"],
+          acceptance: fact("REJECT"),
+        }),
+        { ...DEFAULT_VOCABULARY, postMergeState: "in_review" },
+      );
+      expect(r).toMatchObject({
+        verdict: "acceptance_required",
+        parentState: null,
+      });
+    });
+
+    it("treats a parent with no sub-issues like one whose sub-issues are all finished", () => {
+      expect(
+        reconcileParentStatus({ ...form, parentLabels: [], children: [] }),
+      ).toMatchObject({ verdict: "acceptance_required", parentState: null });
+      expect(
+        reconcileParentStatus({
+          ...form,
+          parentLabels: [],
+          children: [],
+          acceptance: fact("ACCEPT"),
+        }),
+      ).toMatchObject({ verdict: "set_status", parentState: "done" });
+    });
+
+    it("lets the listing failure win over any acceptance", () => {
+      for (const acceptance of [
+        fact("ACCEPT"),
+        fact("REJECT"),
+        fact(null, true),
+      ])
+        for (const failure of [{ found: false }, { truncated: true }])
+          expect(decide(acceptance, failure)).toMatchObject({
+            verdict: "listing_failed",
+            parentState: null,
+          });
+    });
+  },
+);
+
+describe("a parent that is not an epic", () => {
+  const acceptances: Array<EpicAcceptanceFact | undefined> = [
+    undefined,
+    fact(null),
+    fact(null, true),
+    fact("ACCEPT"),
+    fact("ACCEPT-WITH-FOLLOWUPS", true),
+    fact("REJECT", true),
+    fact("invalid"),
+  ];
+
+  it.each(acceptances)(
+    "keeps its own rules whatever the acceptance is (%p)",
+    (acceptance) => {
+      const input = finished({
+        parentIsEpic: false,
+        ...(acceptance === undefined ? {} : { acceptance }),
+      });
+      expect(reconcileParentStatus(input)).toMatchObject({
+        verdict: "set_status",
+        parentState: "done",
+      });
+      expect(
+        reconcileParentStatus({ ...input, parentLabels: ["manual-ops"] }),
+      ).toMatchObject({ verdict: "set_status", parentState: "ops_pending" });
+      expect(
+        reconcileParentStatus(input, {
+          ...DEFAULT_VOCABULARY,
+          postMergeState: "in_review",
+        }),
+      ).toMatchObject({ verdict: "set_status", parentState: "in_review" });
+    },
+  );
+});
+
+describe("the other outcomes ignore the acceptance", () => {
+  const tail: ReconcileChildInput = {
+    state: { name: "Todo", type: "unstarted" },
+    labels: ["pr-followup"],
+  };
+  const active: ReconcileChildInput = {
+    state: { name: "In Progress", type: "started" },
+    labels: [],
+  };
+  const parked: ReconcileChildInput = {
+    state: { name: "In Review", type: "started" },
+    labels: [],
+  };
+
+  it.each([
+    ["extractable tails", tail, "extract_and_close_eligible"],
+    ["active work", active, "keep_in_progress"],
+    ["parked work", parked, "set_status"],
+  ] as const)(
+    "%s keeps its verdict under any acceptance",
+    (_n, child, verdict) => {
+      for (const acceptance of [undefined, fact("REJECT"), fact("ACCEPT")]) {
+        const r = reconcileParentStatus(
+          finished({
+            children: [DONE, child],
+            ...(acceptance === undefined ? {} : { acceptance }),
+          }),
+        );
+        expect(r.verdict).toBe(verdict);
+      }
+    },
+  );
+
+  it("points the tails' reason at /jig:accept-epic and does not let ACCEPT-WITH-FOLLOWUPS close the epic", () => {
+    const r = reconcileParentStatus(finished({ children: [DONE, tail] }));
+    expect(r.reason).toContain("/jig:accept-epic");
+    expect(r.reason).toContain("epic-sweep.ts --settle-followups");
+    expect(r.reason).toContain("epic-sweep.ts --close-accepted");
+    expect(r.reason).toContain("--accept");
+    expect(r.reason).not.toContain("and close the epic");
+  });
+
+  it("keeps the manual-ops and post-merge sentences of the tails' reason", () => {
+    const manual = reconcileParentStatus(
+      finished({ children: [tail], parentLabels: ["manual-ops"] }),
+    );
+    expect(manual.reason).toContain("the PARENT itself carries manual-ops");
+    expect(manual.reason).toContain('transition it to "Ops Pending"');
+    const capped = reconcileParentStatus(finished({ children: [tail] }), {
+      ...DEFAULT_VOCABULARY,
+      postMergeState: "in_review",
+    });
+    expect(capped.reason).toContain('do_item.post_merge_state "In Review"');
+  });
+});
+
+describe("the acceptance in the input shape", () => {
+  const shaped = (acceptance: unknown) =>
+    isReconcileInputShape({ parentLabels: [], children: [], acceptance });
+
+  it("accepts an absent acceptance and every known verdict or null", () => {
+    expect(isReconcileInputShape({ parentLabels: [], children: [] })).toBe(
+      true,
+    );
+    for (const verdict of [
+      null,
+      "ACCEPT",
+      "ACCEPT-WITH-FOLLOWUPS",
+      "REJECT",
+      "invalid",
+    ])
+      for (const waived of [true, false])
+        expect(shaped({ verdict, waived })).toBe(true);
+  });
+
+  it.each([
+    ["an unknown verdict", { verdict: "MAYBE", waived: false }],
+    ["a lower-case verdict", { verdict: "accept", waived: false }],
+    ["a numeric verdict", { verdict: 1, waived: false }],
+    ["a missing verdict", { waived: false }],
+    ["an undefined verdict", { verdict: undefined, waived: false }],
+    ["a missing waived", { verdict: "ACCEPT" }],
+    ["a string waived", { verdict: "ACCEPT", waived: "true" }],
+    ["a null waived", { verdict: null, waived: null }],
+    ["a null acceptance", null],
+    ["an array acceptance", []],
+    ["a string acceptance", "ACCEPT"],
+  ])("refuses %s", (_n, acceptance) => {
+    expect(shaped(acceptance)).toBe(false);
+  });
+});
+
+describe("acceptanceFromComments", () => {
+  const read = (comments: unknown) => acceptanceFromComments(comments, "ENG-1");
+  const verdict = (
+    v: Parameters<typeof verdictComment>[0],
+    minute: number,
+    fields: Parameters<typeof verdictComment>[2] = {},
+  ) => verdictComment(v, minute, { key: "ENG-1", ...fields });
+
+  it("reads no comments as no verdict and no waiver", () => {
+    expect(read([])).toEqual(fact(null));
+    expect(read([comment("looks good", 1)])).toEqual(fact(null));
+  });
+
+  it("reads a clean ACCEPT with its metadata", () => {
+    expect(read([verdict("ACCEPT", 1)])).toEqual(fact("ACCEPT"));
+  });
+
+  it("reads an ACCEPT-WITH-FOLLOWUPS and a REJECT", () => {
+    expect(read([verdict("ACCEPT-WITH-FOLLOWUPS", 1)])).toEqual(
+      fact("ACCEPT-WITH-FOLLOWUPS"),
+    );
+    expect(read([verdict("REJECT", 1)])).toEqual(fact("REJECT"));
+  });
+
+  it("does not read an ACCEPT without the metadata envelope as clean", () => {
+    expect(read([verdict("ACCEPT", 1, { withMeta: false })])).toEqual(
+      fact("invalid"),
+    );
+  });
+
+  it("reports a REJECT without metadata as REJECT, not invalid", () => {
+    expect(read([verdict("REJECT", 1, { withMeta: false })])).toEqual(
+      fact("REJECT"),
+    );
+  });
+
+  it("does not read an edited ACCEPT as clean", () => {
+    const edited = verdict("ACCEPT", 1, {
+      editedAt: "2026-12-01T05:00:00.000Z",
+    });
+    expect(read([edited])).toEqual(fact("invalid"));
+  });
+
+  it("does not read a verdict recorded for another epic as clean", () => {
+    expect(read([verdictComment("ACCEPT", 1, { key: "ENG-2" })])).toEqual(
+      fact("invalid"),
+    );
+  });
+
+  it("reads the newest verdict whatever the list order", () => {
+    const older = verdict("ACCEPT", 1);
+    const newer = verdict("REJECT", 5);
+    expect(read([older, newer])).toEqual(fact("REJECT"));
+    expect(read([newer, older])).toEqual(fact("REJECT"));
+    expect(read([verdict("REJECT", 1), verdict("ACCEPT", 5)])).toEqual(
+      fact("ACCEPT"),
+    );
+  });
+
+  it("reads a newest verdict whose author cannot be verified as invalid, hiding an older ACCEPT", () => {
+    const unverified = verdict("ACCEPT", 5, {
+      trusted: false,
+      unverifiedAuthority: true,
+      authorRepositoryWriter: null,
+    });
+    expect(read([verdict("ACCEPT", 1), unverified])).toEqual(fact("invalid"));
+  });
+
+  it("ignores a verdict from a verified non-writer", () => {
+    const outsider = verdict("REJECT", 5, {
+      trusted: false,
+      authorRepositoryWriter: false,
+    });
+    expect(read([verdict("ACCEPT", 1), outsider])).toEqual(fact("ACCEPT"));
+    expect(read([outsider])).toEqual(fact(null));
+  });
+
+  it("reads a recorded waiver from a verified writer", () => {
+    expect(read([waiverComment(1)])).toEqual(fact(null, true));
+  });
+
+  it("keeps a waiver beside the verdict it cannot override", () => {
+    expect(read([verdict("REJECT", 1), waiverComment(2)])).toEqual(
+      fact("REJECT", true),
+    );
+    expect(read([verdict("ACCEPT", 1), waiverComment(2)])).toEqual(
+      fact("ACCEPT", true),
+    );
+  });
+
+  it("ignores a waiver from a non-writer", () => {
+    expect(
+      read([
+        waiverComment(1, { trusted: false, authorRepositoryWriter: false }),
+      ]),
+    ).toEqual(fact(null));
+    expect(
+      read([
+        waiverComment(1, {
+          trusted: false,
+          unverifiedAuthority: true,
+          authorRepositoryWriter: null,
+        }),
+      ]),
+    ).toEqual(fact(null));
+  });
+
+  const good = () => verdict("ACCEPT", 1);
+  it.each([
+    ["null", null],
+    ["a string", "[]"],
+    ["an object", {}],
+    ["an entry that is not an object", [good(), 7]],
+    ["an entry without a body", [{ ...good(), body: undefined }]],
+    ["a non-string body", [{ ...good(), body: 7 }]],
+    ["an entry without createdAt", [{ ...good(), createdAt: undefined }]],
+    ["a non-string createdAt", [{ ...good(), createdAt: 7 }]],
+    ["an entry without trusted", [{ ...good(), trusted: undefined }]],
+    ["a non-boolean trusted", [{ ...good(), trusted: "yes" }]],
+    [
+      "a non-boolean unverifiedAuthority",
+      [{ ...good(), unverifiedAuthority: "no" }],
+    ],
+    [
+      "a non-boolean authorRepositoryWriter",
+      [{ ...good(), authorRepositoryWriter: "yes" }],
+    ],
+    ["a non-boolean ownReadBack", [{ ...good(), ownReadBack: 1 }]],
+    ["a non-string editedAt", [{ ...good(), editedAt: 5 }]],
+    ["a non-string url", [{ ...good(), url: 5 }]],
+  ])("fails closed on %s", (_n, comments) => {
+    expect(read(comments)).toEqual(fact("invalid"));
+  });
+
+  it("never counts a waiver beside malformed comments", () => {
+    expect(read([waiverComment(1), 7])).toEqual(fact("invalid"));
+  });
+});
+
+describe("the acceptance carried by the tracker's answers", () => {
+  const answer = (identifier: string, name: string, type: string) => ({
+    found: true,
+    identifier,
+    state: { name, type },
+    labels: [] as string[],
+    nativeType: null,
+  });
+  const whole = (comments?: AnswersInput["comments"]): AnswersInput => ({
+    issue: "ENG-1",
+    parent: { ...answer("ENG-1", "In Progress", "started"), labels: ["epic"] },
+    children: { "ENG-2": answer("ENG-2", "Done", "completed") },
+    complete: true,
+    ...(comments === undefined ? {} : { comments }),
+  });
+  const decide = (comments?: AnswersInput["comments"]) =>
+    reconcileParentStatus(listingFromAnswers(whole(comments)));
+
+  it("leaves the acceptance out when no comments were supplied", () => {
+    expect(listingFromAnswers(whole())).not.toHaveProperty("acceptance");
+    expect(decide().verdict).toBe("acceptance_required");
+  });
+
+  it("populates it from supplied comments", () => {
+    expect(
+      listingFromAnswers(
+        whole([verdictComment("ACCEPT", 1, { key: "ENG-1" })]),
+      ),
+    ).toMatchObject({ acceptance: fact("ACCEPT") });
+    expect(listingFromAnswers(whole([]))).toMatchObject({
+      acceptance: fact(null),
+    });
+  });
+
+  it("closes an epic on a clean ACCEPT and refuses it on every other reading", () => {
+    const at = (v: Parameters<typeof verdictComment>[0], m = 1) =>
+      verdictComment(v, m, { key: "ENG-1" });
+    expect(decide([at("ACCEPT")])).toMatchObject({
+      verdict: "set_status",
+      parentState: "done",
+    });
+    expect(decide([waiverComment(1)])).toMatchObject({
+      verdict: "set_status",
+      parentState: "done",
+    });
+    expect(decide([at("ACCEPT-WITH-FOLLOWUPS")]).verdict).toBe(
+      "followups_required",
+    );
+    expect(decide([at("REJECT"), waiverComment(2)]).verdict).toBe(
+      "acceptance_required",
+    );
+    expect(decide([at("ACCEPT", 1), at("REJECT", 2)]).verdict).toBe(
+      "acceptance_required",
+    );
+    expect(
+      decide([verdictComment("ACCEPT", 1, { key: "ENG-1", withMeta: false })])
+        .verdict,
+    ).toBe("acceptance_required");
+    expect(decide([]).verdict).toBe("acceptance_required");
+  });
+
+  it("fails closed when the comments could not be read", () => {
+    const r = decide(null);
+    expect(r).toMatchObject({ verdict: "acceptance_required" });
+    expect(r.reason).toContain("invalid");
+  });
+
+  it("keeps a failed listing a failed listing", () => {
+    const input = whole([verdictComment("ACCEPT", 1, { key: "ENG-1" })]);
+    input.complete = false;
+    expect(reconcileParentStatus(listingFromAnswers(input)).verdict).toBe(
+      "listing_failed",
+    );
+  });
+});
+
+describe("reconcile_parent_status.ts end to end", () => {
+  const run = (input: unknown) => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-reconcile-acceptance-"));
+    try {
+      const file = join(dir, "reconcile-input.json");
+      writeFileSync(file, JSON.stringify(input));
+      return spawnSync(
+        process.execPath,
+        [join(SCRIPTS, "reconcile_parent_status.ts"), "--input", file],
+        { encoding: "utf8", timeout: 30_000, env: gitCleanEnv() },
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const answers = (comments?: unknown) => ({
+    issue: "ENG-1",
+    parent: {
+      found: true,
+      identifier: "ENG-1",
+      state: { name: "In Progress", type: "started" },
+      labels: ["epic"],
+      nativeType: null,
+    },
+    children: {
+      "ENG-2": {
+        found: true,
+        identifier: "ENG-2",
+        state: { name: "Done", type: "completed" },
+        labels: [],
+        nativeType: null,
+      },
+    },
+    complete: true,
+    ...(comments === undefined ? {} : { comments }),
+  });
+  const decided = (input: unknown) => {
+    const r = run(input);
+    expectSpawnExit(
+      { exitCode: r.status, stdout: r.stdout, stderr: r.stderr },
+      0,
+    );
+    return JSON.parse(r.stdout) as {
+      verdict: string;
+      parentState: string | null;
+      reason: string;
+    };
+  };
+
+  it("closes on a clean ACCEPT read from the comments", () => {
+    expect(
+      decided(answers([verdictComment("ACCEPT", 1, { key: "ENG-1" })])),
+    ).toMatchObject({ verdict: "set_status", parentState: "done" });
+  });
+
+  it("closes on a waiver where no review judged the epic", () => {
+    expect(decided(answers([waiverComment(1)]))).toMatchObject({
+      verdict: "set_status",
+      parentState: "done",
+    });
+  });
+
+  it("requires acceptance when the answers carry no comments", () => {
+    expect(decided(answers())).toMatchObject({
+      verdict: "acceptance_required",
+      parentState: null,
+    });
+  });
+
+  it("requires follow-ups settled after an ACCEPT-WITH-FOLLOWUPS", () => {
+    expect(
+      decided(
+        answers([verdictComment("ACCEPT-WITH-FOLLOWUPS", 1, { key: "ENG-1" })]),
+      ),
+    ).toMatchObject({ verdict: "followups_required", parentState: null });
+  });
+
+  it("fails closed on null or malformed comments", () => {
+    for (const comments of [null, "x", [{ body: 1 }]])
+      expect(decided(answers(comments))).toMatchObject({
+        verdict: "acceptance_required",
+        parentState: null,
+      });
+  });
+
+  it("takes an acceptance in a ReconcileInput", () => {
+    const input = {
+      parentLabels: [],
+      children: [{ state: { name: "Done", type: "completed" } }],
+    };
+    expect(decided({ ...input, acceptance: fact("ACCEPT") }).verdict).toBe(
+      "set_status",
+    );
+    expect(
+      decided({ ...input, acceptance: fact("REJECT", true) }).verdict,
+    ).toBe("acceptance_required");
+    expect(decided(input).verdict).toBe("acceptance_required");
+  });
+
+  it("refuses an acceptance of the wrong shape", () => {
+    const r = run({
+      parentLabels: [],
+      children: [],
+      acceptance: { verdict: "MAYBE", waived: false },
+    });
+    expectSpawnExit(
+      { exitCode: r.status, stdout: r.stdout, stderr: r.stderr },
+      1,
+    );
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("not a valid ReconcileInput");
+  });
+});

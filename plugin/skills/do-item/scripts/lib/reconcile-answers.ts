@@ -12,15 +12,27 @@
  *   child whose answer is missing, is for another key, or has an unreadable
  *   state: the listing is truncated. Where the parent's answer lists its
  *   children, the answers must name exactly those keys.
+ *
+ * The parent's comments, where supplied, become its acceptance
+ * (`acceptanceFromComments`); where absent, the listing carries none and an
+ * epic is not read as accepted.
  */
 
+import {
+  type DatedComment,
+  hasEpicWaiver,
+  newestEpicAcceptance,
+  newestEpicVerdict,
+} from "../../../../shared/epic-closure.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import type {
+  EpicAcceptanceFact,
   LabelLike,
   ReconcileChildInput,
   ReconcileInput,
 } from "../reconcile_parent_status.ts";
 import { LINKED_PR_STATES, type LinkedPrState } from "./linked-pr.ts";
+import type { CommentFact } from "./tracker/port.ts";
 
 /** One issue as the tracker port answers it; only these fields are read. */
 export interface IssueAnswer {
@@ -43,6 +55,12 @@ export interface AnswersInput {
   parent: IssueAnswer | null;
   children: Record<string, IssueAnswer | null>;
   complete: boolean;
+  /**
+   * The parent's comments as the port's `issueComments` gives them
+   * (`list_comments.ts --verified`): `null` when they could not be read.
+   * Absent where the transport has no write-verified comments.
+   */
+  comments?: CommentFact[] | null;
 }
 
 /** Whether `value` is the answers form rather than a `ReconcileInput`. */
@@ -56,6 +74,53 @@ export function isAnswersInput(value: unknown): value is AnswersInput {
     Object.values(value.children).every((c) => c === null || isRecord(c)) &&
     typeof value.complete === "boolean"
   );
+}
+
+const INVALID_ACCEPTANCE: EpicAcceptanceFact = {
+  verdict: "invalid",
+  waived: false,
+};
+
+const isOptional = (v: unknown, ok: (x: unknown) => boolean): boolean =>
+  v === undefined || ok(v);
+
+/** Whether `value` is a comment fact the verdict and waiver readers can trust the shape of. */
+function isCommentFact(value: unknown): value is DatedComment {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.body === "string" &&
+    typeof value.createdAt === "string" &&
+    typeof value.trusted === "boolean" &&
+    isOptional(value.unverifiedAuthority, (x) => typeof x === "boolean") &&
+    isOptional(value.ownReadBack, (x) => typeof x === "boolean") &&
+    isOptional(
+      value.authorRepositoryWriter,
+      (x) => x === null || typeof x === "boolean",
+    ) &&
+    isOptional(value.editedAt, (x) => x === null || typeof x === "string") &&
+    isOptional(value.url, (x) => typeof x === "string")
+  );
+}
+
+/**
+ * The parent's acceptance from its comments. A verdict counts only with its
+ * metadata envelope, as the sweep's `--close-accepted` requires, so an ACCEPT
+ * without one reads as invalid. An invalid newest verdict that still reads
+ * REJECT on its marker is reported as REJECT. Comments that are not a list of
+ * well-shaped facts fail closed as invalid.
+ */
+export function acceptanceFromComments(
+  comments: unknown,
+  parentKey: string,
+): EpicAcceptanceFact {
+  if (!Array.isArray(comments) || !comments.every(isCommentFact))
+    return INVALID_ACCEPTANCE;
+  const waived = hasEpicWaiver(comments);
+  const reading = newestEpicAcceptance(comments, parentKey);
+  if (reading.status === "none") return { verdict: null, waived };
+  if (reading.status === "valid") return { verdict: reading.verdict, waived };
+  const legacy = newestEpicVerdict(comments, parentKey);
+  return { verdict: legacy === "REJECT" ? "REJECT" : "invalid", waived };
 }
 
 const TRUNCATED: ReconcileInput = {
@@ -151,5 +216,8 @@ export function listingFromAnswers(input: AnswersInput): ReconcileInput {
       ? { parentIsEpic: parent.isEpic }
       : {}),
     children: children as ReconcileChildInput[],
+    ...(input.comments === undefined
+      ? {}
+      : { acceptance: acceptanceFromComments(input.comments, input.issue) }),
   };
 }

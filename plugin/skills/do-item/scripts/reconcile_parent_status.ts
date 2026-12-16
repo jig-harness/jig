@@ -37,6 +37,7 @@ import type { StatesByType } from "./lib/tracker/jira/state-maps.ts";
 import type { StateMap } from "./lib/tracker/port.ts";
 import { parsePostMerge, type PostMergeState } from "./lib/post-merge.ts";
 import { readOverlay } from "../../../shared/consumer.ts";
+import type { EpicVerdictReading } from "../../../shared/epic-closure.ts";
 import {
   readJsonInput,
   INVALID_JSON_INPUT,
@@ -62,6 +63,24 @@ export interface ReconcileChildInput {
   pullRequest?: LinkedPrState;
 }
 
+/**
+ * What the parent epic's comments say about its acceptance: the newest
+ * write-verified verdict (`null` when no verdict was posted, `"invalid"` when
+ * the newest cannot be trusted) and whether a person recorded a waiver.
+ */
+export interface EpicAcceptanceFact {
+  verdict: EpicVerdictReading | null;
+  waived: boolean;
+}
+
+/** Every verdict reading the input may carry. */
+const ACCEPTANCE_VERDICTS: readonly string[] = [
+  "ACCEPT",
+  "ACCEPT-WITH-FOLLOWUPS",
+  "REJECT",
+  "invalid",
+];
+
 export interface ReconcileInput {
   parentNativeType?: string | null;
   /** False for parents the tracker identified as ordinary issues. */
@@ -86,6 +105,13 @@ export interface ReconcileInput {
   parentLabels: LabelLike[];
   /** Every sub-issue, already paginated to completion by the caller. */
   children: ReconcileChildInput[];
+  /**
+   * The parent epic's acceptance, read from its write-verified comments.
+   * An epic whose sub-issues are all finished closes only on a clean
+   * `ACCEPT`, or on a waiver where no review judged it. Absent reads as
+   * unknown, and the epic stays open.
+   */
+  acceptance?: EpicAcceptanceFact;
 }
 
 export type ReconcileVerdict =
@@ -93,6 +119,8 @@ export type ReconcileVerdict =
   | "listing_failed"
   | "keep_in_progress"
   | "extract_and_close_eligible"
+  | "acceptance_required"
+  | "followups_required"
   | "set_status";
 
 /** The canonical states a parent can be set to; `issue_tracker.states` names them. */
@@ -264,12 +292,54 @@ function extractTailReason(
 ): string {
   const lead = "Every remaining incomplete sub-issue is an extractable tail — ";
   const extract =
-    "verify an ACCEPT/ACCEPT-WITH-FOLLOWUPS verdict from /epic-acceptance-review, or a recorded human waiver; then extract each tail, link and comment it back to this epic, and move it to its standing destination";
+    "verify an ACCEPT or ACCEPT-WITH-FOLLOWUPS verdict from /jig:accept-epic, or a recorded human waiver (the sweep's --accept); then extract each tail, link and comment it back to this epic, and move it to its standing destination. An ACCEPT-WITH-FOLLOWUPS does not close the epic: settle it with epic-sweep.ts --settle-followups and run a fresh /jig:accept-epic, whose clean ACCEPT closes via epic-sweep.ts --close-accepted";
   if (parentHasManualOps)
     return `${lead}but the PARENT itself carries ${labels.manualOps}. ${extract.replace("verify", "Verify")}. Leave the epic open and transition it to "${states.ops_pending}" until its own operator checklist clears.`;
   if (postMergeState !== "done")
     return `${lead}${extract}. Leave the epic open and transition it to do_item.post_merge_state "${states[postMergeState]}".`;
-  return `${lead}${extract}, and close the epic.`;
+  return `${lead}${extract}.`;
+}
+
+const RUN_ACCEPT_EPIC = "Run /jig:accept-epic, and leave the epic open.";
+
+/** What blocks the move to done, by the acceptance reading that blocks it. */
+const ACCEPTANCE_BLOCKS: Record<
+  "none" | "REJECT" | "invalid" | "ACCEPT-WITH-FOLLOWUPS",
+  { verdict: ReconcileVerdict; reason: string }
+> = {
+  none: {
+    verdict: "acceptance_required",
+    reason: `All sub-issues are finished, but the epic has no clean ACCEPT verdict and no recorded waiver. ${RUN_ACCEPT_EPIC}`,
+  },
+  REJECT: {
+    verdict: "acceptance_required",
+    reason: `All sub-issues are finished, but the epic's newest acceptance verdict is REJECT, and a waiver cannot override it. ${RUN_ACCEPT_EPIC}`,
+  },
+  invalid: {
+    verdict: "acceptance_required",
+    reason: `All sub-issues are finished, but the epic's newest acceptance verdict is invalid, so no older verdict is trusted (an invalid comment may hide a REJECT, so a waiver does not apply). ${RUN_ACCEPT_EPIC}`,
+  },
+  "ACCEPT-WITH-FOLLOWUPS": {
+    verdict: "followups_required",
+    reason:
+      "The epic's newest acceptance verdict is ACCEPT-WITH-FOLLOWUPS, which does not close it. Settle the follow-ups with epic-sweep.ts --settle-followups, remove the status-page entries, then run a fresh /jig:accept-epic: its clean ACCEPT closes the epic via epic-sweep.ts --close-accepted. Leave the epic open.",
+  },
+};
+
+/**
+ * What an epic whose sub-issues are all finished may do, given what its
+ * comments say about its acceptance. `null` means nothing blocks the move: the
+ * parent is an ordinary issue, or the epic has a clean `ACCEPT` or a waiver
+ * where no review judged it.
+ */
+function acceptanceBlock(
+  input: ReconcileInput,
+): { verdict: ReconcileVerdict; reason: string } | null {
+  if (input.parentIsEpic === false) return null;
+  const verdict = input.acceptance?.verdict ?? null;
+  if (verdict === "ACCEPT") return null;
+  if (verdict === null && input.acceptance?.waived === true) return null;
+  return ACCEPTANCE_BLOCKS[verdict ?? "none"];
 }
 
 function allDoneOutcome(
@@ -354,6 +424,8 @@ export function reconcileParentStatus(
   });
 
   if (remaining.length === 0) {
+    const block = acceptanceBlock(input);
+    if (block !== null) return decide(block.verdict, null, block.reason);
     const [parentState, reason] = allDoneOutcome(
       labels,
       states,
@@ -510,7 +582,19 @@ export function isReconcileInputShape(value: unknown): value is ReconcileInput {
     return false;
   if (!isLabelArray(v.parentLabels)) return false;
   if (!Array.isArray(v.children) || !v.children.every(isChild)) return false;
-  return true;
+  return v.acceptance === undefined || isAcceptanceFact(v.acceptance);
+}
+
+function isAcceptanceFact(value: unknown): value is EpicAcceptanceFact {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+  const a = value as Record<string, unknown>;
+  return (
+    typeof a.waived === "boolean" &&
+    (a.verdict === null ||
+      (typeof a.verdict === "string" &&
+        ACCEPTANCE_VERDICTS.includes(a.verdict)))
+  );
 }
 
 // Bounds on the stdin read below:
