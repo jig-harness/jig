@@ -921,7 +921,8 @@ pull request per step:
   `plugin/shared/ci-infra.ts` with at most one capped rerun on verified
   infrastructure faults, keep one creator-verified canonical tracker issue per
   cause with flood-breaker suppression after `N` consecutive failures, close
-  automatically on a complete passing run that covers the failing job, and
+  it through [recovery closure](../GLOSSARY.md#recovery-closure) on a
+  complete passing run that covers the failing job, and
   suspend on hub outage or lapsed owner lease. Add each host's own scheduled
   expiry job, which removes or redacts expired evidence in its local durable
   state (stored observations, launch and decision records); for launch records
@@ -950,17 +951,19 @@ pull request per step:
   `flake` (evidence plus capped rerun and flake-rate escalation), or
   `uncertain` (evidence-derived hypothesis ledger framed as `Investigate`,
   removed or redacted when its evidence expires).
-- **Host-health read-only ops framing** (after `#3220`): turn silent-host and
+- **[Host-health](../GLOSSARY.md#host-health) read-only ops framing**
+  (after `#3220`): turn silent-host and
   host-health hub telemetry into deduplicated framed `Do` or `Investigate` ops
   cards naming affected hosts, unfinished follow-ups and local recovery
   commands, with no cross-host SSH or remote mutation.
 
-Done when a watched non-PR workflow failure wakes an enrolled owner host
-through the hub's `changes` feed without adding App permissions or storing raw
-logs on the hub, and a missing, unreadable or failing consumer-defined
-sanitizer fails visibly without leaking output. Expiry removes or redacts
-stored observations and launch and decision records on each host and
-re-reports redacted launch records so the hub's report copy and
+Done when a non-PR failure of a
+[watched workflow](../GLOSSARY.md#watched-workflow) wakes an enrolled owner
+host through the hub's `changes` feed without adding App permissions or
+storing raw logs on the hub, and a missing, unreadable or failing
+consumer-defined sanitizer fails visibly without leaking output. Expiry
+removes or redacts stored observations and launch and decision records on
+each host and re-reports redacted launch records so the hub's report copy and
 `hub_feed_projections` fold are recomputed. Each host's own expiry job
 removes or redacts evidence-derived tracker text its passes or reconciler
 posted under that host's tracker identity, the owner-leased reconciler does
