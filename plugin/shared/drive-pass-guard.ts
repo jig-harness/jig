@@ -663,6 +663,24 @@ function inlineStdinText(input: CommandInput): string | null {
   return doc && !doc.quoted ? expandingHereDocText(text) : text;
 }
 
+/** `cmd <<EOF; next` reaches here before the body: check again once read. */
+function hookForgeRefusal(
+  name: string,
+  args: string[],
+  stdin: CommandInput,
+  recheck: () => string | null,
+): string | null {
+  let unread: HereDocRecord | undefined;
+  const readStdin = () => {
+    unread = stdin.heredocs.find((doc) => doc.body === undefined);
+    return inlineStdinText(stdin);
+  };
+  const refusal = forgeRefusal(name, args, readStdin, true);
+  if (refusal === null || unread === undefined) return refusal;
+  unread.whenRead = recheck;
+  return null;
+}
+
 function refusalForCommand(
   argv: string[],
   depth: number,
@@ -675,21 +693,9 @@ function refusalForCommand(
     const [program = "", ...args] = current;
     const name = programName(program);
     if (name === "git") return refuseGit(args);
-    let unread: HereDocRecord | undefined;
-    const direct = forgeRefusal(
-      name,
-      args,
-      () => {
-        unread = stdin.heredocs.find((doc) => doc.body === undefined);
-        return inlineStdinText(stdin);
-      },
-      true,
+    const direct = hookForgeRefusal(name, args, stdin, () =>
+      refusalForCommand(current, depth, stdin),
     );
-    // `cmd <<EOF; next` reaches here before the body: check again once read.
-    if (direct !== null && unread !== undefined) {
-      unread.whenRead = () => refusalForCommand(current, depth, stdin);
-      return null;
-    }
     if (direct !== null) return direct;
     if (name === "eval" || SHELL_EXECUTABLES.has(name))
       return inspectShell(name, args, depth, stdin);

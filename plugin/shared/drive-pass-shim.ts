@@ -855,6 +855,20 @@ function envDefinedAliasRefusal(
   return `drive pass guard: refusing a git alias the invocation's own environment defines (alias.${subcommand}); run the literal subcommand instead`;
 }
 
+/** Only a GraphQL stdin request consumes input. Replay the inspected bytes. */
+async function checkInvocation(tool: string, args: string[]) {
+  let wantsInput = false;
+  const check = (read: StdinReader) =>
+    refusalForArgv([tool, ...args], { [PASS_GUARD_ENV]: "1" }, read);
+  const refusal = check(() => {
+    wantsInput = true;
+    return null;
+  });
+  if (!wantsInput) return { refusal, input: undefined };
+  const input = await readRequestDocument(Bun.stdin.stream());
+  return { refusal: check(() => input?.toString("utf8") ?? null), input };
+}
+
 async function runShimMain(argv: string[]): Promise<number> {
   const [configPath = "", tool = "", ...args] = argv;
   const config = configPath === "" ? null : readConfig(configPath);
@@ -869,19 +883,7 @@ async function runShimMain(argv: string[]): Promise<number> {
     process.stderr.write(`${tool}: command not found\n`);
     return 127;
   }
-  // Only a GraphQL stdin request consumes input. Replay the inspected bytes.
-  let input: Buffer | undefined;
-  let wantsInput = false;
-  const check = (read: StdinReader) =>
-    refusalForArgv([tool, ...args], { [PASS_GUARD_ENV]: "1" }, read);
-  let refusal = check(() => {
-    wantsInput = true;
-    return null;
-  });
-  if (wantsInput) {
-    input = await readRequestDocument(Bun.stdin.stream());
-    refusal = check(() => input?.toString("utf8") ?? null);
-  }
+  const { refusal, input } = await checkInvocation(tool, args);
   if (refusal !== null) {
     if (tool === "git" && isIsolatedScratchGitOp(realBinary, args, config)) {
       return forwardToReal(realBinary, args);
@@ -900,6 +902,5 @@ async function runShimMain(argv: string[]): Promise<number> {
 }
 
 if (import.meta.main) {
-  // Exit outright: a cancelled read on a stalled pipe can hold the loop open.
-  process.exit(await runShimMain(process.argv.slice(2)));
+  process.exitCode = await runShimMain(process.argv.slice(2));
 }
