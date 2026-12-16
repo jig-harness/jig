@@ -11,7 +11,7 @@
  * drive ledger, no prior attempt holding the head and no `drive` label yet;
  * `rearm` on a held initial arm, or on a stopped drive (or a running one
  * whose driver this host shows gone, which no launch holds) with a known
- * local tree and no person's stop; `withdraw-rearm` only where a
+ * local tree or safe replacement and no person's stop; `withdraw-rearm` only where a
  * request label remains; `hold` only where no `hold` label
  * is; `release` only where one is.
  */
@@ -57,7 +57,7 @@ import { rearmTree } from "./rearm-tree.ts";
 interface PullFacts {
   labels: string[];
   url: string;
-  tree?: string;
+  tree?: string | null;
   stop?: RearmStop;
   armHead?: string;
   /** The stop spent the drive's round budget (`MAX_ROUNDS`), which the re-arm extends. */
@@ -300,7 +300,7 @@ const ACTS: Record<LabelVerb, string> = {
   drive:
     "which arms a drive on it where its dispatch file enables the rearm stage, and replaces the label with the drive's state label once the ledger exists",
   rearm:
-    "which re-arms the stopped drive on an admitted account in the existing worktree, and consumes the request once launched",
+    "which re-arms the stopped drive on an admitted account in a verified worktree, and consumes the request once launched",
   "withdraw-rearm": "which no longer sees a pending re-arm from this request",
   hold: "which keeps every stage off the pull request while the label is there",
   release: "which starts the stages the pull request wants again",
@@ -338,7 +338,9 @@ function labelUndo(name: string, verb: LabelVerb, label: string): string {
   return `jig send ${name} ${verb === "release" ? "hold" : "release"}`;
 }
 
-function treeNotice(tree: string | undefined): string | null {
+function treeNotice(tree: string | null | undefined): string | null {
+  if (tree === null)
+    return "The dispatcher will check the original clone and open a fresh worktree at the pull request head if the old tree is gone.";
   return tree === undefined
     ? null
     : `The drive will use the existing worktree ${tree}. Account admission and the tree are checked again by the tick before launch.`;

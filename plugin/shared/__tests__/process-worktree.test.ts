@@ -132,7 +132,7 @@ test("plain worktrees keep branch identity, upstream and shared admission throug
     import { localContext } from ${JSON.stringify(join(shared, "orca-workspace/runner.ts"))};
     import { boundedHook } from ${JSON.stringify(join(shared, "orca-workspace/port.ts"))};
     import { exclusiveGcLock } from ${JSON.stringify(join(shared, "gc-lock.ts"))};
-    import { ok } from ${JSON.stringify(join(shared, "outcome.ts"))};
+    import { failed, ok } from ${JSON.stringify(join(shared, "outcome.ts"))};
     import { readWorktreeOwner, processWorktreeRoot, withProcessOwnerLock } from ${JSON.stringify(join(shared, "process-worktree-owner.ts"))};
     const root = ${JSON.stringify(root)};
     const repo = join(root, "repo"), remote = join(root, "remote.git");
@@ -192,6 +192,19 @@ test("plain worktrees keep branch identity, upstream and shared admission throug
     for (const kind of ["dirty", "unmerged", "held", "unknown", "clean"])
       await collision("collision-" + kind, kind);
     const port = { host: ctx, runHook: boundedHook };
+    let bound = null;
+    const recovery = {
+      repository: repo, branch: "replacement", launch: "20261114T234947Z-470fe362", createHook: false,
+      onAttached: (path, old) => { if (!old) bound = path; return ok(undefined); },
+      recoverUnowned: (path) => ok(bound === path),
+    };
+    const pending = await openProcessWorktree(port, { ...recovery, reserve: () => failed("reservation", "fixture") }, () => ok(undefined));
+    if (pending.ok || !bound) throw Error("the reservation failed before binding the replacement");
+    const refused = await openProcessWorktree(port, { ...recovery, recoverUnowned: () => ok(false) }, () => ok(undefined));
+    if (refused.ok) throw Error("a different request adopted a missing owner");
+    const resumed = await openProcessWorktree(port, recovery, () => ok(undefined));
+    if (!resumed.ok || !resumed.value.reattached || resumed.value.worktree.path !== bound)
+      throw Error("the original request could not retry its failed reservation: " + JSON.stringify(resumed));
     const seen = [];
     const publish = async (tree) => {
       const admin = run("git", "-C", tree.path, "rev-parse", "--git-dir");

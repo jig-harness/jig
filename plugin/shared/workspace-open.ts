@@ -1,4 +1,5 @@
 /** Branch choice, upstream repair and create-hook ordering shared by workspace runtimes. */
+import { attempt, type Outcome } from "./outcome.ts";
 import { OrcaError } from "./orca-workspace/envelope.ts";
 import {
   assertBranchName,
@@ -22,6 +23,8 @@ export interface WorkspaceOpenOptions {
   base?: string;
   createHook?: boolean;
   expectedHead?: string;
+  /** Persist caller identity before backend ownership and setup can fail. */
+  onAttached?: (path: string, reattached: boolean) => Outcome<void>;
 }
 export interface WorkspaceBackend<T extends WorkspaceCheckout> {
   existing(branch: string): T | null;
@@ -41,6 +44,7 @@ export function attachWorkspace<T extends WorkspaceCheckout>(
   branch: string,
   backend: WorkspaceBackend<T>,
   base?: string,
+  onAttached?: WorkspaceOpenOptions["onAttached"],
 ): { worktree: T; reattached: boolean } {
   const found = backend.existing(branch);
   let worktree: T;
@@ -62,9 +66,27 @@ export function attachWorkspace<T extends WorkspaceCheckout>(
     }
     worktree = backend.create(branch, from, action.kind);
   }
-  // A process-backed checkout must be owned before upstream repair can make
-  // another opener observe and reuse it.  Keep this before every operation
-  // that can fail after the checkout exists, including expected-head checks.
+  // Bind the checkout before ownership publication can fail. The backend
+  // must still publish ownership even if the caller could not bind it.
+  const attached = onAttached?.(worktree.path, found !== null);
+  if (attached && !attached.ok) {
+    const published = attempt("unpublished", "ownership publication", () =>
+      backend.prepare?.(worktree),
+    );
+    throw new OrcaError(
+      published.ok
+        ? attached.failure.reason
+        : `${attached.failure.reason}; ${published.failure.reason}`,
+      {
+        cause: published.ok
+          ? attached.failure
+          : new AggregateError(
+              [attached.failure, published.failure],
+              "binding and ownership publication both failed",
+            ),
+      },
+    );
+  }
   backend.prepare?.(worktree);
   ensureUpstreamTracking(port.host, repository, branch);
   return { worktree, reattached: found !== null };
@@ -84,6 +106,7 @@ export function openWorkspace<T extends WorkspaceCheckout>(
     options.branch,
     backend,
     options.base,
+    options.onAttached,
   );
   if (options.expectedHead !== undefined) {
     const head = port.host.run([

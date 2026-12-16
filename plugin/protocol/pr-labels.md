@@ -143,7 +143,7 @@ requests a hold keeps off.
 | Label | Meaning |
 | --- | --- |
 | `jig:drive` | A person asks the dispatcher to drive this pull request |
-| `jig:rearm` | A person asks the dispatcher to re-arm a stopped drive in its existing tree |
+| `jig:rearm` | A person asks the dispatcher to re-arm a stopped drive |
 | `jig:hold` | A person stands the dispatcher and its follow-up down; its readiness still shows |
 
 <!-- /protocol:generated -->

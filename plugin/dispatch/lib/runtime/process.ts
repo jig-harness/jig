@@ -506,6 +506,7 @@ export function processRuntime(
           timeoutMs ?? machine.workspaceTimeoutMs,
         ),
         repo.slug,
+        target.previous,
       ),
     launch: (ws, stage, account, token, _sessionId, timeoutMs) =>
       launchProcess(
