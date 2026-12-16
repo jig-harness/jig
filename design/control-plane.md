@@ -1522,7 +1522,26 @@ People sign in to the hub's page through that front, which names the
 viewer, and see the repositories its grants give them. A viewer's grant is
 a line in the hub's settings: the identity the front names, and the
 repositories or the word `all` it may see; editing it is recorded in the
-audit trail. A host's reported records are shown only to viewers, and
+audit trail. `all` is the view of whoever runs the fleet, with the hosts'
+accounts, releases, receipts, paths and slots; a list gives the public facts
+of its repositories alone
+([dispatch-dashboard.md § A front on a private network](dispatch-dashboard.md#a-front-on-a-private-network)).
+The hub decides what is public by an allow-list: a record goes out when it is
+about a pull request or an item of a granted repository, with the fields,
+causes and events the hub knows to be public, and a link when it names a
+granted repository or a tracker's item. What it does not recognise, as from a
+host of a later release, it withholds. Every read follows the one rule,
+`thread.get` included, which refuses an item the grant does not cover.
+
+One exposure is accepted. The feed's cursor and each record name a host's
+replication revision, one counter over every repository the host reports, so a
+list viewer who polls can see that the host recorded something, and how
+many records, though never what or about which repository. Hiding it would
+need a counter per viewer, which the hub would have to store and advance for
+each grant; a viewer is a person the hub's owner named, and the count alone
+gives no fact of another repository.
+
+A host's reported records are shown only to viewers, and
 through `jig ask` to hosts, whose grant or scope covers their repository.
 What hosts report is untrusted text, as the forge's text is: the page
 renders it as text, never as markup, and `jig ask` hands it to an agent

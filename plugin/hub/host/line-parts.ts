@@ -1,6 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import type { LineSnapshot } from "../../dispatch/lib/dashboard-contract.ts";
+import type {
+  HostCapacity,
+  LineSnapshot,
+} from "../../dispatch/lib/dashboard-contract.ts";
 import { currentMs } from "../../shared/time.ts";
 import {
   LATEST_LINE_KEY,
@@ -13,8 +16,16 @@ import {
 
 type LineRecord = Omit<ReportRecord, "revision">;
 
+/** The host's sessions and slots across its accounts, for the hub's fleet viewers. */
+function hostCapacity(line: LineSnapshot): HostCapacity {
+  const sum = (figure: "held" | "cap") =>
+    line.accounts.reduce((total, account) => total + account[figure], 0);
+  return { busy: sum("held"), slots: sum("cap") };
+}
+
 export function* lineRecords(line: LineSnapshot): Iterable<LineRecord> {
   const { runId, startedAt, finishedAt, plugin, exitStatus } = line;
+  const capacity = hostCapacity(line);
   for (const repo of line.repos) {
     const repository = repo.slug ?? repo.lastSlug;
     if (repository === undefined) continue;
@@ -40,6 +51,8 @@ export function* lineRecords(line: LineSnapshot): Iterable<LineRecord> {
         parks: scoped(line.parks),
         settled: scoped(line.settled),
         answeredHolds: scoped(line.answeredHolds),
+        ...(line.work === undefined ? {} : { work: scoped(line.work) }),
+        capacity,
       },
     };
   }

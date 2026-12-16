@@ -226,9 +226,9 @@ export function receiptJson(receipt: TickReceipt): string {
   return JSON.stringify({ release: releaseOf(), ...receipt }, withoutParts, 2);
 }
 
-/** A batch's members' own pickups serve only the tick's ordering (`Action.batchParts`); the receipt keeps the batch as it launched. */
+/** The parts that serve only the tick itself: a batch's members' own pickups order it (`Action.batchParts`), and a Ready card's changed files rank it (`BoardCard.pullDiff`). The receipt keeps the batch as it launched and the card as it was placed. */
 function withoutParts(key: string, value: unknown): unknown {
-  return key === "batchParts" ? undefined : value;
+  return key === "batchParts" || key === "pullDiff" ? undefined : value;
 }
 
 /** Write the receipt atomically; returns its path. */

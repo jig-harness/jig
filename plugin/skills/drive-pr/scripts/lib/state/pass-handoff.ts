@@ -45,6 +45,8 @@ export interface PendingAnswer {
   author: string;
   at: string;
   url: string;
+  /** The system that named `author`, when the dashboard's own send vouched for it. */
+  authenticatedBy?: "forge" | "tracker" | "tailnet";
   body: string;
   bodyHash?: string;
   choice?: AnswerChoice;

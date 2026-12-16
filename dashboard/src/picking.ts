@@ -27,6 +27,7 @@ import {
   isGuardedPick,
   numberOptions,
 } from "../../plugin/shared/decision-card.ts";
+import type { ActQuestion } from "../../plugin/dispatch/lib/line-evidence-contract.ts";
 import { normalizeAnswerText } from "../../plugin/shared/decisions/answer-normalize.ts";
 import { answerTextFault } from "../../plugin/shared/decisions/answer-text.ts";
 import { digestClaims } from "../../plugin/shared/decisions/answer-digest.ts";
@@ -141,6 +142,8 @@ export interface DecisionRow {
   key: string;
   digest?: string;
   framing: Framing;
+  /** The question's durable identity, its framing and who receives its answer; absent where the line holds none. */
+  asked?: ActQuestion;
   /** Its place on the card, from 1. */
   place: number;
   question: string | null;
@@ -188,6 +191,12 @@ function interplayOf(decisions: LineDecision[]): Map<string, string[]> {
   return shown;
 }
 
+function askedOf({ questionRecord }: LineDecision): Pick<DecisionRow, "asked"> {
+  if (questionRecord === undefined) return {};
+  const { id, version, receiver } = questionRecord;
+  return { asked: { id, version, receiver } };
+}
+
 /** A card's decisions as rows, oldest first, one per key. */
 export function decisionRows(decisions: LineDecision[]): DecisionRow[] {
   const seen = new Set<string>();
@@ -201,6 +210,7 @@ export function decisionRows(decisions: LineDecision[]): DecisionRow[] {
     key: d.key,
     ...(d.digest === undefined ? {} : { digest: d.digest }),
     framing: framingOf(d),
+    ...askedOf(d),
     place: i + 1,
     structured:
       d.decision !== undefined ||

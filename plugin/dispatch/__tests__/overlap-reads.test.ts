@@ -197,6 +197,34 @@ describe("the footprint read", () => {
       "so area labels give no footprint and no path is generated",
     );
   });
+
+  it("says why there is no catalog, apart from what else did not read", async () => {
+    const missing = async (read: {
+      catalogText: string | null | undefined;
+      catalogUnread?: string;
+    }) =>
+      (
+        await readOverlapFacts({
+          ...base,
+          ...read,
+          tracker: null,
+          wanted: [wanted("#12")],
+        })
+      ).catalogMissing;
+    expect(await missing({ catalogText: CATALOG })).toBeUndefined();
+    expect(
+      await missing({
+        catalogText: undefined,
+        catalogUnread: "the forge refused the catalog",
+      }),
+    ).toBe("the forge refused the catalog");
+    expect(await missing({ catalogText: null })).toBe(
+      "the change-area catalog is missing from the default branch",
+    );
+    expect(await missing({ catalogText: "areas: [" })).toContain(
+      "the change-area catalog",
+    );
+  });
 });
 
 describe("the footprint note beside the rank", () => {

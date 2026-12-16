@@ -10,7 +10,11 @@ import { isOptionalResolvedParks } from "./resolution-receipt.ts";
 import { isOptionalCircuit } from "./circuit-breaker.ts";
 import { isOptionalLedgerRoundEvidence } from "./ledger-round-evidence.ts";
 
-/** The fields a stored state may lack: absent, or well-formed. */
+/**
+ * The fields a stored state may lack: absent, or well-formed. The round
+ * records are not among them: they are telemetry, which the store leaves out
+ * when it does not read (`round-records.ts`) and which refuses no state.
+ */
 export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
   return [
     isOptionalDrivenBranch(s.drivenBranch),

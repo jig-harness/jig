@@ -76,6 +76,7 @@ export const readHostChanges = operation<
 export interface HostOutcomeRow {
   readonly repository: string;
   readonly key: string;
+  readonly revision: number;
   readonly reportedAt: number;
   readonly body: string;
 }
@@ -90,6 +91,7 @@ export const readHostOutcomes = operation<
     readonly fromMs: number;
     readonly toMs: number;
     readonly limit: number;
+    readonly offset?: number;
     readonly repositories?: readonly string[];
   },
   readonly HostOutcomeRow[]
