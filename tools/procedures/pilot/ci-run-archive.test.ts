@@ -146,7 +146,7 @@ describe("recordedRun", () => {
     [
       "of a pull request merged as another commit",
       (record) => Object.assign(record.pull_request, { merged_as: other }),
-      "mismatch:pull_request.merged_as",
+      "missing:run",
     ],
     [
       "of a pull request against another base",
@@ -295,6 +295,26 @@ describe("recordedRun", () => {
       state: "unknown",
       because: ["missing:jobs.gate-set.legs"],
     });
+  });
+
+  it("ignores another change's run that left the same tree", () => {
+    const otherChange = (): Run => {
+      const record = run();
+      Object.assign(record.pull_request, { merged_as: sha("9") });
+      return record;
+    };
+    expect(
+      recordedRun({ version: 1, runs: [otherChange(), run()] }, EXPECTED),
+    ).toMatchObject({ state: "recorded" });
+    expect(
+      recordedRun({ version: 1, runs: [otherChange()] }, EXPECTED),
+    ).toEqual({ state: "unknown", because: ["missing:run"] });
+    expect(
+      recordedRun(
+        { version: 1, runs: [otherChange(), otherChange()] },
+        EXPECTED,
+      ),
+    ).toEqual({ state: "unknown", because: ["missing:run"] });
   });
 
   it("claims none of two runs of one change, nor one of another change", () => {

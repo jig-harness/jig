@@ -101,7 +101,11 @@ export async function pilotCase(
   { repo, base, head }: Comparison,
   { instance, required }: ResolvedPilot,
   readers: readonly EvidenceReader[],
-  { policy, scope }: { policy: SanitizePolicy; scope: string },
+  {
+    policy,
+    scope,
+    signal,
+  }: { policy: SanitizePolicy; scope: string; signal?: AbortSignal },
 ): Promise<CaseSnapshot> {
   return settled(
     await buildSnapshot(
@@ -119,6 +123,7 @@ export async function pilotCase(
       { gitDir: repo.gitDir, repository: REPOSITORY },
       readers,
       policy,
+      signal,
     ),
   );
 }

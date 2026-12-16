@@ -26,7 +26,11 @@ export interface EvidenceReader {
   /** The evidence identifier a case requires it by and a response cites. */
   name: string;
   version: string;
-  read(history: History, input: CaseInput): Promise<ReaderResult>;
+  read(
+    history: History,
+    input: CaseInput,
+    signal?: AbortSignal,
+  ): Promise<ReaderResult>;
 }
 
 /** Every path the change touched, each with its kind and, for a rename, its former name. */

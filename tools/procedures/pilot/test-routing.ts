@@ -81,6 +81,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: resolve
+        env:
+          EVENT: \${{ github.event_name }}
         run: |
           if [ "$EVENT" = pull_request ]; then
             bun scripts/change-areas.ts --base HEAD^1

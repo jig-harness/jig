@@ -42,7 +42,7 @@ a check in a sandbox and asks a model for a second opinion within a fixed
 budget. It has no replay command yet; `bun tools/procedures/verify-host.ts`
 says whether this machine can confine a check.
 
-[procedures/pilot/](procedures/pilot/README.md) holds the pilot's two
+[procedures/pilot/](procedures/pilot/README.md) holds the pilot's
 procedures. One explains why a past change selects the tests it does, and the
 other compares documented machine settings with what the code did.
 

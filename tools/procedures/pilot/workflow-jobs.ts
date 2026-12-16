@@ -12,6 +12,7 @@ import {
 } from "../../../plugin/shared/outcome.ts";
 import { load } from "../../../plugin/shared/yaml.ts";
 import {
+  envWritten,
   holdsNoFiles,
   linesOf,
   QUIET_ACTION,
@@ -69,14 +70,59 @@ const stepsOf = (job: unknown): Fields[] =>
 const needsOf = ({ needs }: Fields): string[] =>
   (typeof needs === "string" ? [needs] : listOf(needs)).map(String);
 
-/** The command that has the router choose a pull request's tests: from the merge's first parent, so for exactly its change. */
-const ROUTER = /^bun scripts\/change-areas\.ts --base HEAD\^1$/;
+/** The router's script: the command that chooses a pull request's tests from the merge's first parent, so for exactly its change. */
+const ROUTER_SCRIPT = [
+  'if [ "$EVENT" = pull_request ]; then',
+  "bun scripts/change-areas.ts --base HEAD^1",
+  "else",
+  "bun scripts/change-areas.ts --all",
+  "fi",
+];
 
-/** Whether `job` is the one that has the router resolve the change. */
-const isRouter = (job: unknown): boolean =>
-  stepsOf(job).some(({ run }) =>
-    linesOf(String(run ?? "")).some((line) => ROUTER.test(line)),
+/** Whether `value` is the output `name` of the step `id`. */
+function isOutput(value: unknown, id: string, name: string): boolean {
+  const found = /^\$\{\{\s*steps\.([\w-]+)\.outputs\.([\w-]+)\s*\}\}$/.exec(
+    String(value ?? "").trim(),
   );
+  return found?.[1] === id && found?.[2] === name;
+}
+
+/** The step of `job` that has the router resolve a pull request's change and whose outputs the job passes on; null when none does. */
+function routerIn(job: Fields, run: Fields): string | null {
+  const outputs = fieldsOf(job.outputs);
+  const settings = { ...run, ...fieldsOf(fieldsOf(job.defaults).run) };
+  for (const step of stepsOf(job)) {
+    const id = textOf(step.id);
+    if (id === null || step.uses !== undefined) continue;
+    if (readConditions(step.if).all.length > 0) continue;
+    const directory = textOf(
+      step["working-directory"] ?? settings["working-directory"],
+    );
+    const shell = textOf(step.shell ?? settings.shell);
+    if (
+      (directory !== null && !/^\.\/?$/.test(directory)) ||
+      (shell !== null && !["bash", "sh"].includes(shell))
+    )
+      continue;
+    if (
+      !/^\$\{\{\s*github\.event_name\s*\}\}$/.test(
+        String(fieldsOf(step.env).EVENT ?? ""),
+      )
+    )
+      continue;
+    const lines = linesOf(String(step.run ?? "")).filter(
+      (line) => !/^set -[eux]+(?:o pipefail)?$/.test(line),
+    );
+    const isScript =
+      lines.length === ROUTER_SCRIPT.length &&
+      lines.every((line, at) => line === ROUTER_SCRIPT[at]);
+    if (!isScript) continue;
+    if (!isOutput(outputs.areas, id, "areas")) continue;
+    if (!isOutput(outputs.matrix, id, "matrix")) continue;
+    return id;
+  }
+  return null;
+}
 
 /** A workflow's jobs, and what holds for all of them. */
 interface Context {
@@ -92,14 +138,17 @@ interface Context {
 const isComputed = ({ strategy }: Fields): boolean =>
   textOf(strategy) !== null && !isRecord(strategy);
 
-function legsFor(job: Fields, jobs: Fields): Legs {
+function legsFor(job: Fields, context: Context): Legs {
   if (isComputed(job)) return null;
   const { matrix } = fieldsOf(job.strategy);
   const from = /^\$\{\{\s*fromJSON\(needs\.([\w-]+)\.outputs\.matrix\)\s*\}\}$/;
   const router = from.exec(
     typeof matrix === "string" ? matrix.trim() : "",
   )?.[1];
-  return isRouter(jobs[router ?? ""]) ? "routed" : legsOf(matrix);
+  return router !== undefined &&
+    routerIn(fieldsOf(context.jobs[router]), context.run) !== null
+    ? "routed"
+    : legsOf(matrix);
 }
 
 /** What has to hold for the job `id` to run, with what the jobs it needs wait for. */
@@ -138,6 +187,7 @@ function stepRuns(
   job: Fields,
   legs: Legs,
   { env, run }: Context,
+  written: Fields | null,
 ): Runs | null {
   if (step.uses !== undefined)
     return QUIET_ACTION.test(String(step.uses)) ? null : UNFOLLOWED;
@@ -148,22 +198,33 @@ function stepRuns(
       step["working-directory"] ?? settings["working-directory"],
     ),
     shell: textOf(step.shell ?? settings.shell),
-    env: mergedEnv(env, job.env, step.env),
+    env: written === null ? null : mergedEnv(env, job.env, written, step.env),
     legs,
   });
+}
+
+/** What later steps know of GitHub's environment after `step`: the variables before, and those it writes. */
+function afterEnv(written: Fields | null, step: Fields): Fields | null {
+  if (written === null) return null;
+  if (step.uses !== undefined)
+    return QUIET_ACTION.test(String(step.uses)) ? written : null;
+  const more = envWritten(String(step.run ?? ""));
+  return more === null ? null : { ...written, ...more };
 }
 
 /** The steps of the job `id` that run tests or may, alike ones once. */
 function testSteps(id: string, context: Context): TestStep[] {
   const job = fieldsOf(context.jobs[id]);
-  const legs = legsFor(job, context.jobs);
+  const legs = legsFor(job, context);
   const waits = jobConditions(id, context);
   if (job.uses !== undefined)
     return [{ job: id, runs: UNFOLLOWED, when: distinct(waits), legs }];
   const steps = stepsOf(job);
   const isBare = holdsNoFiles(job, steps);
+  let written: Fields | null = {};
   const found = steps.flatMap((step) => {
-    const runs = stepRuns(step, job, legs, context);
+    const runs = stepRuns(step, job, legs, context, written);
+    written = afterEnv(written, step);
     if (runs === null || (isBare && runs === UNFOLLOWED)) return [];
     const own = readConditions(step.if, context.isTrusted).all;
     return [{ job: id, runs, when: distinct([...own, ...waits]), legs }];
@@ -216,12 +277,15 @@ export function readWorkflow(text: string): Outcome<Workflow, "unavailable"> {
   if (events === null || !isRecord(jobs))
     return unavailable("not one this reader knows the form of");
   const ids = Object.keys(jobs);
-  const routers = ids.filter((id) => isRouter(jobs[id]));
+  const run = fieldsOf(fieldsOf(document.defaults).run);
+  const routers = ids.filter(
+    (id) => routerIn(fieldsOf(jobs[id]), run) !== null,
+  );
   const hold = holdOf(jobs[routers[0] ?? ""]);
   const context: Context = {
     jobs,
     env: document.env,
-    run: fieldsOf(fieldsOf(document.defaults).run),
+    run,
     isTrusted: trustIn(routers, hold),
   };
   const jobOf = (id: string): WorkflowJob => {
@@ -229,7 +293,7 @@ export function readWorkflow(text: string): Outcome<Workflow, "unavailable"> {
     return {
       name: textOf(job.name),
       matrix: isComputed(job) || fieldsOf(job.strategy).matrix !== undefined,
-      legs: legsFor(job, jobs),
+      legs: legsFor(job, context),
       needs: needsOf(job),
     };
   };

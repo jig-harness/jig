@@ -118,7 +118,12 @@ function planFacts(routing: Routing) {
   const { legs, files, directories, dependents } = selectionOf(matrix, routing);
   const whole = runsWholeSuite(matrix);
   const some = legs === 0 ? "no-test" : "some-tests";
-  const rest = selectionOf(routing.narrowed(routing.dependents), routing);
+  const narrowed = routing.narrowed(routing.dependents);
+  const rest = selectionOf(narrowed, routing);
+  const causes = whole ? causesOf(routing) : [];
+  const fallback = causes.some(
+    ({ cause }) => cause === "list-too-long" || cause === "unlistable-test",
+  );
   return {
     kind: "simulated",
     selects: whole ? "every-test" : some,
@@ -133,8 +138,12 @@ function planFacts(routing: Routing) {
     ),
     ...(whole
       ? {
-          causes: causesOf(routing),
-          otherwise: { legs: rest.legs, test_files: rest.files },
+          causes,
+          otherwise: {
+            legs: rest.legs,
+            test_files: rest.files,
+            ...(fallback ? { fallback: "list" } : {}),
+          },
         }
       : {}),
   };

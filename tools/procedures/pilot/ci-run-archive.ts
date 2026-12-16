@@ -341,11 +341,12 @@ export function recordedRun(
 ): Execution {
   const runs = runsIn(archive);
   if (runs === null) return unknown("unreadable:archive");
-  const [run, ...others] = runs.filter(
-    ({ pull_request, merge }) =>
-      fieldsOf(pull_request).merged_as === expected.head ||
-      fieldsOf(merge).tree === expected.tree,
-  );
+  const [run, ...others] = runs.filter(({ pull_request, merge }) => {
+    const mergedAs = fieldsOf(pull_request).merged_as;
+    return mergedAs === undefined
+      ? fieldsOf(merge).tree === expected.tree
+      : mergedAs === expected.head;
+  });
   if (run === undefined) return unknown("missing:run");
   if (others.length > 0) return unknown("several:run");
   const { results, faults } = jobResults(

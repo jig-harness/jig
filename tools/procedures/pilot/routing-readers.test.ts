@@ -219,6 +219,7 @@ describe("validation_plan", () => {
     const facts = await plan({ "services/billing/bill.ts": EDIT }, files);
     expect(facts).toMatchObject({ selects: "every-test", legs: 4 });
     expect(facts.causes).toEqual([{ cause: "list-too-long", most: 65_536 }]);
+    expect(facts.otherwise).toMatchObject({ fallback: "list" });
     const both = await plan(
       { "services/billing/bill.ts": EDIT, "services/ledger/book.ts": EDIT },
       files,
@@ -237,6 +238,7 @@ describe("validation_plan", () => {
     );
     expect(facts).toMatchObject({ selects: "every-test" });
     expect(facts.causes).toEqual([{ cause: "unlistable-test", under: [odd] }]);
+    expect(facts.otherwise).toMatchObject({ fallback: "list" });
   });
 
   it("owes every test where code that every run loads cannot be scanned", async () => {
@@ -350,6 +352,15 @@ describe("a selection that cannot be reconstructed", () => {
     ]);
   });
 
+  it("is unavailable where code the rules import is another one", async () => {
+    const dependency = "lib/record.ts";
+    const change = routedChange({ [dependency]: EDIT });
+    expect((await gaps(change))[0]).toEqual([
+      "unavailable",
+      `the routing rules at the head are not the installed ones: ${dependency} differs`,
+    ]);
+  });
+
   it("says why a rule file could not be read, with the first failure as the cause", async () => {
     const change = routedChange({ "services/orders/main.ts": EDIT });
     const failure = {
@@ -359,17 +370,26 @@ describe("a selection that cannot be reconstructed", () => {
     const rules = await withHistory(change, (history) =>
       sameRules({
         ...history,
-        readFile: async (revision, path, most) =>
-          path === RULE_FILES[0]
-            ? history.readFile(revision, path, most)
-            : { ok: false, failure },
+        readFiles: async (revision, paths, most) => {
+          const read = await history.readFiles(revision, paths, most);
+          if (!read.ok) return read;
+          return {
+            ok: true,
+            value: new Map(
+              [...read.value].map(([path, file]) => [
+                path,
+                path === RULE_FILES[0] ? file : { ok: false, failure },
+              ]),
+            ),
+          };
+        },
       }),
     );
     expect(rules).toEqual({
       ok: false,
       failure: {
         code: "other-rules",
-        reason: `the routing rules at the head are not the installed ones: ${RULE_FILES[1]} is unreadable: ${failure.reason}, and 5 more`,
+        reason: `the routing rules at the head are not the installed ones: ${RULE_FILES[1]} is unreadable: ${failure.reason}, and 23 more`,
         cause: failure,
       },
     });
@@ -487,7 +507,7 @@ describe("a selection that cannot be reconstructed", () => {
     const change = { repo, base: repo.commit("one"), head: repo.commit("two") };
     expect((await gaps(change))[0]).toEqual([
       "unavailable",
-      `the routing rules at the head are not the installed ones: ${RULE_FILES[0]} is missing, and 6 more`,
+      `the routing rules at the head are not the installed ones: ${RULE_FILES[0]} is missing, and 24 more`,
     ]);
   });
 });

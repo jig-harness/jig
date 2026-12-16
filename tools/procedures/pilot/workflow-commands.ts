@@ -173,6 +173,48 @@ const runsNoTest = (script: string): boolean =>
     .flatMap((line) => line.split(/\$\(|[`;&|()]/))
     .every(isQuiet);
 
+/** The environment variables a step writes to GitHub's environment file; null when it writes some in a form not read here. */
+export function envWritten(script: string): Fields | null {
+  if (!script.includes("GITHUB_ENV")) return {};
+  const lines = linesOf(script);
+  const found: Fields = {};
+  const redirect = /\s*>>\s*(?:"\$\{?GITHUB_ENV\}?"|\$\{?GITHUB_ENV\}?)\s*$/;
+  const assignment =
+    /^(?:echo|printf)\s+(?:-[a-z]+\s+)?(?:"([^"]*)"|'([^']*)'|(\S+))\s*$/;
+  const isGate = (name: string): boolean =>
+    name === SKIPS_SEPARATE || Object.hasOwn(LEG_VARIABLES, name);
+  const parse = (command: string): boolean => {
+    const match = assignment.exec(command.trim());
+    if (match === null) return false;
+    const said = (match[1] ?? match[2] ?? match[3] ?? "").replace(/\\n$/, "");
+    const at = said.indexOf("=");
+    if (at <= 0) return false;
+    const [name, value] = [said.slice(0, at), said.slice(at + 1)];
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return false;
+    if (isGate(name) && value.includes("$") && !value.includes("${{"))
+      return false;
+    found[name] = value;
+    return true;
+  };
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at] ?? "";
+    if (!line.includes("GITHUB_ENV")) continue;
+    if (/^\}\s*>>/.test(line)) {
+      if (!redirect.test(line)) return null;
+      let open = at - 1;
+      while (open >= 0 && lines[open] !== "{") open--;
+      if (open < 0) return null;
+      for (const inside of lines.slice(open + 1, at))
+        if (!parse(inside)) return null;
+      continue;
+    }
+    const tail = redirect.exec(line);
+    if (tail === null) return null;
+    if (!parse(line.slice(0, tail.index))) return null;
+  }
+  return found;
+}
+
 /** What the script of a step runs of the tests; null when nothing. */
 export function runsOf(script: Script): Runs | null {
   const { text, legs } = script;

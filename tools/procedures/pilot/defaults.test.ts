@@ -368,6 +368,37 @@ describe("an option that is accepted", () => {
     ]);
   });
 
+  test("and is ignored, while its default is stale, keeps the default finding", () => {
+    const code = behavior({
+      runs: [
+        run("omitted", { enabled: false }, DOES_NOT),
+        run("supplied", { enabled: true }, DOES_NOT, { value: true }),
+        run("documented default", { enabled: true }, DOES_NOT, {
+          value: true,
+        }),
+      ],
+    });
+    expect(
+      causes(entry({ default: literal(true), ignored: "stated" }), code),
+    ).toEqual([["default", "stale-default"]]);
+  });
+
+  test("and is ignored, where only the missing section changes the consumer, is no ignored option", () => {
+    const code = behavior({
+      runs: [
+        run("no section", { enabled: false }, DOES),
+        run("omitted", { enabled: false }, DOES_NOT),
+        run("supplied", { enabled: true }, DOES_NOT, { value: true }),
+        run("documented default", { enabled: false }, DOES_NOT, {
+          value: false,
+        }),
+      ],
+    });
+    expect(causes(entry({ ignored: "stated" }), code)).toEqual([
+      ["default", "stale-default"],
+    ]);
+  });
+
   test("and has an effect, though the entry says it is ignored beside words that may limit that, is a question", () => {
     const reference = entry({ ignored: "stated", more: true });
     expect(causes(reference, behavior())).toEqual([

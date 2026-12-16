@@ -344,9 +344,13 @@ function suppliedOf({ setting, runs }: Observation): Run[] {
     : incomplete(`too few values of ${setting} were accepted`);
 }
 
-/** What the consumer did in the accepted runs, each thing once. */
+/** What the consumer did in the accepted runs with the setting's section there, each thing once. */
 const behaviorsOf = ({ runs }: Observation) => [
-  ...new Set(runs.filter(wasAccepted).map(({ behavior }) => behavior)),
+  ...new Set(
+    runs
+      .filter((run) => wasAccepted(run) && run.given !== "no section")
+      .map(({ behavior }) => behavior),
+  ),
 ];
 
 /**
@@ -463,8 +467,10 @@ const unsaidFinding = (entry: Entry, observed: Observation): Finding =>
 function findingsOn(entry: Entry, observed: Observation): Finding[] {
   const byDefault = defaultFinding(entry, observed);
   const ignored = hadNoEffect(observed);
-  // An entry that is right about this needs no default beside it.
-  if (ignored && entry.ignored === "stated") return [];
+  // The default is assessed on its own, so an entry that is right about the
+  // option being ignored keeps its default finding.
+  if (ignored && entry.ignored === "stated")
+    return byDefault?.kind === "default" ? [byDefault] : [];
   const byEffect = ignored
     ? unsaidFinding(entry, observed)
     : takenFinding(entry, observed);

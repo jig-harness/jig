@@ -503,6 +503,70 @@ describe("the runner", () => {
   ): CheckRunner => ({ identity: "fake", run: async () => answer });
   const head = entry("cadence", "`1h`; how often");
 
+  const withSignal = (
+    by: CheckRunner,
+    files: Files,
+    signal: AbortSignal,
+  ): Promise<ReaderResult> => {
+    const comparison = change({}, files);
+    const reader = settingBehaviorReader(by, MAP);
+    return withHistory(comparison, (history) =>
+      reader.read(history, caseInput(comparison), signal),
+    );
+  };
+
+  test("a signal already aborted starts no probe", async () => {
+    let calls = 0;
+    const by: CheckRunner = {
+      identity: "fake",
+      run: async () => {
+        calls += 1;
+        return ok({ stdout: "", stderr: "", durationMs: 1 });
+      },
+    };
+    const thrown = await withSignal(by, head, AbortSignal.abort()).catch(
+      (error: unknown) => error,
+    );
+    expect(thrown).toBeInstanceOf(Defect);
+    expect(calls).toBe(0);
+  });
+
+  test("a signal passed to a probe ends the collection without another group", async () => {
+    const controller = new AbortController();
+    const run = {
+      accepted: true,
+      refusal: null,
+      effective: { enabled: true },
+      behavior: "a tick reviews",
+    };
+    const runs = Array.from({ length: 5 }, () => run);
+    const stdout = JSON.stringify({
+      version: 1,
+      settings: [
+        { name: "review.enabled", runs },
+        { name: "review.every", runs },
+      ],
+    });
+    const calls: { signal?: AbortSignal; timeoutMs: number }[] = [];
+    const by: CheckRunner = {
+      identity: "fake",
+      run: async (launch) => {
+        calls.push(launch);
+        controller.abort();
+        return ok({ stdout, stderr: "", durationMs: 1 });
+      },
+    };
+    const thrown = await withSignal(
+      by,
+      { [READER]: `${READER_SOURCE}// more\n` },
+      controller.signal,
+    ).catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(Defect);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.signal).toBe(controller.signal);
+    expect(calls[0]?.timeoutMs).toBe(60_000);
+  });
+
   test.each<RunnerCode>(["not-confined", "cancelled", "digest-mismatch"])(
     "a host that answers %p makes no evidence at all",
     async (code) => {

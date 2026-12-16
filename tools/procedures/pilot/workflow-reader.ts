@@ -212,6 +212,7 @@ function selectedSuites({ matrix, areas, catalog }: Routing): Suite[] {
 
 /** Whether a path written with `./` holds the directory `dir`; null when it only reaches into it. */
 function holdsDir(path: string, dir: string): Holds {
+  if (path === dir) return true;
   if (dir.startsWith(path.endsWith("/") ? path : `${path}/`)) return true;
   return path.startsWith(dir) ? null : false;
 }
@@ -249,6 +250,30 @@ function coversAll(paths: string[], dirs: string[], tests: string[]): Holds {
   return covered.every((one) => one === false) ? false : null;
 }
 
+/** The test directories and files that the gate set's tests run; null when the selection does not say. */
+function gateSetTests({ catalog, matrix, tests }: Routing): string[] | null {
+  const legs = matrix.include.filter(({ part }) => part === "tests");
+  if (legs.length === 0) return null;
+  const listed = legs.map(({ paths }) => paths);
+  if (listed.every((paths) => paths === undefined)) {
+    const separate = Object.values(catalog.areas)
+      .filter((area) => area.validation?.separateSuite === true)
+      .flatMap(ownTestDirs);
+    return tests.filter(
+      (test) => !separate.some((dir) => test.startsWith(dir)),
+    );
+  }
+  if (!listed.every((paths): paths is string => typeof paths === "string"))
+    return null;
+  const [first] = listed;
+  if (first === undefined || listed.some((paths) => paths !== first))
+    return null;
+  return first
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((path) => path.replace(/^\.\//, ""));
+}
+
 /** Whether `step` runs all of `suite`; null when it runs a part, or when what it runs cannot be told. */
 function runsSuite(
   { runs }: TestStep,
@@ -256,8 +281,10 @@ function runsSuite(
   routing: Routing,
 ): Holds {
   if (runs.of === "unknown") return null;
-  if (runs.of === "paths")
-    return dirs === null ? false : coversAll(runs.paths, dirs, routing.tests);
+  if (runs.of === "paths") {
+    const tests = dirs ?? gateSetTests(routing);
+    return tests === null ? null : coversAll(runs.paths, tests, routing.tests);
+  }
   if (dirs === null) return true;
   // The gate set holds a separate suite only where it runs everything and leaves none out.
   const isWhole = runs.of === "every-gate" || runsWholeSuite(routing.matrix);

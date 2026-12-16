@@ -263,6 +263,131 @@ describe("workflow_scope", () => {
     });
   });
 
+  it("trusts the router's outputs only from a step that resolves the pull request", async () => {
+    const resolve = `          if [ "$EVENT" = pull_request ]; then
+            bun scripts/change-areas.ts --base HEAD^1
+          else
+            bun scripts/change-areas.ts --all
+          fi`;
+    const edits: [string, (text: string) => string][] = [
+      [
+        "with another source for its areas",
+        (text) =>
+          text.replace(
+            "      areas: ${{ steps.resolve.outputs.areas }}",
+            "      areas: ''",
+          ),
+      ],
+      [
+        "with another source for its matrix",
+        (text) =>
+          text.replace(
+            "      matrix: ${{ steps.resolve.outputs.matrix }}",
+            "      matrix: ${{ steps.other.outputs.matrix }}",
+          ),
+      ],
+      [
+        "without its step's id",
+        (text) =>
+          text.replace("      - id: resolve\n        env:", "      - env:"),
+      ],
+      [
+        "with its command behind another condition",
+        (text) =>
+          text.replace(
+            resolve,
+            `          if [ "$EVENT" = pull_request ]; then
+            if false; then
+              bun scripts/change-areas.ts --base HEAD^1
+            fi
+          else
+            bun scripts/change-areas.ts --all
+          fi`,
+          ),
+      ],
+      [
+        "with another event variable",
+        (text) =>
+          text.replace(
+            "          EVENT: ${{ github.event_name }}",
+            "          EVENT: ${{ github.event.action }}",
+          ),
+      ],
+      [
+        "when its step is switched off",
+        (text) =>
+          text.replace(
+            "      - id: resolve\n",
+            "      - id: resolve\n        if: false\n",
+          ),
+      ],
+    ];
+    for (const [what, edit] of edits) {
+      const facts = await under(edit, {
+        "services/orders/main.ts": EDIT,
+        "release/version.json": "{ }\n",
+      });
+      expect([what, facts.suites.map(({ state }) => state)]).toEqual([
+        what,
+        ["unknown", "unknown"],
+      ]);
+    }
+  });
+
+  it("counts a step's explicit tests against the tests the gate set selects", async () => {
+    const runs = (command: string) => (text: string) =>
+      text.replace("        run: bun run gates", `        run: ${command}`);
+    const narrow = { "services/orders/main.ts": EDIT };
+    const gateSet = (facts: Facts) =>
+      facts.suites.find(({ suite }) => suite === "gate-set");
+    expect(
+      gateSet(
+        await under(
+          runs("bun run test ./services/billing/ ./services/orders/"),
+          narrow,
+        ),
+      ),
+    ).toEqual({ suite: "gate-set", state: "runs", job: "gate-set" });
+    expect(
+      gateSet(
+        await under(
+          runs("bun run test ./services/orders/main.test.ts"),
+          narrow,
+        ),
+      ),
+    ).toMatchObject({ suite: "gate-set", state: "unknown" });
+    expect(gateSet(await under(runs("bun run test ./docs/"), narrow))).toEqual({
+      suite: "gate-set",
+      state: "no-job",
+    });
+  });
+
+  it("takes the environment an earlier step writes to GITHUB_ENV", async () => {
+    const edit = (line: string) => (text: string) =>
+      text
+        .replace(
+          "      - name: Run gate set",
+          `      - name: Export the environment\n        run: |\n          ${line}\n      - name: Run gate set`,
+        )
+        .replace('          JIG_GATES_SKIP_SEPARATE_SUITES: "1"\n', "")
+        .replace(BROWSER_JOB, "");
+    const browser = (facts: Facts) =>
+      facts.suites.find(({ suite }) => suite === "browser");
+    const literal = await under(
+      edit('echo "JIG_GATES_SKIP_SEPARATE_SUITES=1" >> "$GITHUB_ENV"'),
+    );
+    expect(browser(literal)).toEqual({ suite: "browser", state: "no-job" });
+    const dynamic = await under(
+      edit('echo "JIG_GATES_SKIP_SEPARATE_SUITES=$SKIP" >> "$GITHUB_ENV"'),
+    );
+    expect(browser(dynamic)).toMatchObject({
+      suite: "browser",
+      state: "unknown",
+      job: "gate-set",
+      because: "which tests the step runs",
+    });
+  });
+
   it("counts a step with a leg's condition as run only where every leg it needs meets it", async () => {
     const gates = (condition: string) => (text: string) =>
       text.replace(

@@ -107,12 +107,20 @@ const diagnosticsIn = (cause: unknown): string =>
     ? cause.message
     : "";
 
+/** Why the collection stopped before another probe. */
+const stopped = (): Defect =>
+  new Defect("no setting could be observed: the check was cancelled", {
+    cause: { code: "cancelled", reason: "the check was cancelled" },
+  });
+
 /** Run the code of `works`, which all need `modules`. */
 async function observe(
   runner: CheckRunner,
   works: readonly Work[],
   modules: Modules,
+  signal?: AbortSignal,
 ): Promise<Observed[]> {
+  if (signal?.aborted) throw stopped();
   const adapters = adaptersOf(works);
   const request: ProbeRequest = {
     settings: works.map((work) => asProbed(work, adapters)),
@@ -126,6 +134,7 @@ async function observe(
     inputs: [],
     request: canonicalJson(request),
     timeoutMs: PROBE_MS,
+    ...(signal === undefined ? {} : { signal }),
   });
   if (ran.ok) return readAnswer(ran.value, works);
   const { code, reason, cause } = ran.failure;
@@ -146,14 +155,17 @@ async function observeAll(
   runner: CheckRunner,
   history: History,
   works: readonly Work[],
+  signal?: AbortSignal,
 ): Promise<Map<string, Observed>> {
   const groups = Map.groupBy(works, (work) => entriesOf(work).join("\n"));
   const all = new Map<string, Observed>();
   for (const group of groups.values()) {
+    if (signal?.aborted) throw stopped();
     const entries = group.flatMap(entriesOf);
     const modules = await modulesFor(history, entries);
+    if (signal?.aborted) throw stopped();
     const observed = modules.ok
-      ? await observe(runner, group, modules.value)
+      ? await observe(runner, group, modules.value, signal)
       : group.map((): Observed => ({ problem: modules.failure.reason }));
     for (const [at, { setting }] of group.entries())
       all.set(setting.name, observed[at] as Observed);
@@ -209,7 +221,7 @@ export function settingBehaviorReader(
   return {
     name: "setting_behavior",
     version: "1",
-    async read(history) {
+    async read(history, _input, signal) {
       const covered = await coveredSettings(history, map);
       if (!covered.ok)
         return { coverage: "unavailable", gap: covered.failure.reason };
@@ -217,7 +229,7 @@ export function settingBehaviorReader(
         return { coverage: "unavailable", gap: NOT_COVERED };
       const works = await workFor(history, covered.value);
       return works.ok
-        ? resultOf(await observeAll(runner, history, works.value))
+        ? resultOf(await observeAll(runner, history, works.value, signal))
         : { coverage: "unavailable", gap: works.failure.reason };
     },
   };

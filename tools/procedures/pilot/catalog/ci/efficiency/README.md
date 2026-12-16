@@ -2,7 +2,7 @@
 
 A change should run the tests it can break. A test selection that cannot tell which tests those are runs every test instead. That is safe, and it is slow. One common reason is a missing owner: no area of the repository says which tests belong to a changed file.
 
-This procedure looks at one past change and reports two things:
+This procedure looks at one past change and reports:
 
 - **A changed path without a test owner.** Every test is selected for it. The report says whether anything else in the change asks for every test too. When something does, giving the path an owner is still worthwhile, and the report does not advise fewer tests for this change.
 - **A selected test suite that no job runs.** The plan asks for the suite, and the workflow skips it or has no job for it. Where the record of the real run is stored, a suite also counts as not run when that run skipped every job that could run it. A run that was held back, or that only repeated the result of another, does not count.
@@ -11,14 +11,14 @@ A full run with another reason, such as a file that every test loads, is explain
 
 ## What it needs
 
-It asks the host for two permissions:
+It asks the host for permissions:
 
 - `snapshot.read`: to read the evidence recorded for the change.
 - `judge.send`: to have the host send that evidence and the report to one model, the one the host approved, for a second opinion.
 
 Asking is not having: the host grants both or the procedure does not run. The procedure itself runs no test, changes no file and reaches no network.
 
-The evidence has four parts:
+The evidence has parts:
 
 | Name              | What it holds                                                    |
 | ----------------- | ---------------------------------------------------------------- |

@@ -15,13 +15,14 @@ import {
   ok,
   type Outcome,
 } from "../../../plugin/shared/outcome.ts";
+import type { FileContent } from "../history.ts";
 import { sha256 } from "../canonical.ts";
 import type { History } from "../history.ts";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const RESOLVER = "plugin/skills/change-areas/scripts/lib";
 
-/** The files that decide which tests a change selects. */
+/** The files that decide which tests a change selects, and the code they import. */
 export const RULE_FILES = [
   "scripts/area-validation.ts",
   "scripts/change-areas.ts",
@@ -30,6 +31,24 @@ export const RULE_FILES = [
   `${RESOLVER}/emit.ts`,
   `${RESOLVER}/resolve.ts`,
   "plugin/shared/glob.ts",
+  "lib/bounded-shell.ts",
+  "lib/cli.ts",
+  "lib/files.ts",
+  "lib/findings.ts",
+  "lib/record.ts",
+  "lib/tree-root.ts",
+  "modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts",
+  "plugin/shared/dropped.ts",
+  "plugin/shared/errors.ts",
+  "plugin/shared/forge-logins.ts",
+  "plugin/shared/guarded-git-spawn.ts",
+  "plugin/shared/guards.ts",
+  "plugin/shared/json-out.ts",
+  "plugin/shared/log.ts",
+  "plugin/shared/outcome.ts",
+  "plugin/shared/time.ts",
+  "plugin/shared/yaml.ts",
+  `${RESOLVER}/check.ts`,
 ] as const;
 
 /** One edition of a rule file that selects as the other ones listed for its path do. */
@@ -87,39 +106,30 @@ interface Fault {
   failure: Failure | null;
 }
 
-/** How the edition of `path` at the head keeps the installed one from standing in for it; null when it does not. */
-async function ruleFault(
-  history: History,
+/** How the edition of `path` at the head, read as `file`, keeps the installed one from standing in for it; null when it does not. */
+function ruleFault(
   path: Edition["path"],
+  file: FileContent | undefined,
   alike: readonly Edition[],
-): Promise<Fault | null> {
-  const then = await history.readFile("head", path, MOST_RULE_BYTES);
-  if (!then.ok) {
-    const { failure } = then;
+): Fault | null {
+  if (file === undefined || !file.ok) {
+    const failure = file?.ok === false ? file.failure : undefined;
+    if (failure?.code === "too-large")
+      return { what: `${path} is too large`, failure: null };
     const why =
-      failure.code === "not-found"
+      failure?.code === "not-found"
         ? "is missing"
-        : `is unreadable: ${failure.reason}`;
-    return { what: `${path} ${why}`, failure };
+        : `is unreadable: ${failure?.reason ?? "no file was read"}`;
+    return { what: `${path} ${why}`, failure: failure ?? null };
   }
-  if (then.value.truncated)
-    return { what: `${path} is too large`, failure: null };
   const now = sha256(readFileSync(join(ROOT, path)));
-  return selectAlike(path, sha256(then.value.bytes), now, alike)
+  return selectAlike(path, sha256(file.value), now, alike)
     ? null
     : { what: `${path} differs`, failure: null };
 }
 
-/** Nothing when the installed routing code selects as the head's does, or which rule files say it may not. */
-export async function sameRules(
-  history: History,
-  alike: readonly Edition[] = ALIKE,
-): Promise<Outcome<null, "other-rules">> {
-  const faults: Fault[] = [];
-  for (const path of RULE_FILES) {
-    const fault = await ruleFault(history, path, alike);
-    if (fault !== null) faults.push(fault);
-  }
+/** The failures the rule files make; null when none does. */
+function faulted(faults: Fault[]): Outcome<null, "other-rules"> {
   const [first, ...more] = faults;
   if (first === undefined) return ok(null);
   const others = more.length === 0 ? "" : `, and ${more.length} more`;
@@ -127,5 +137,38 @@ export async function sameRules(
     "other-rules",
     `the routing rules at the head are not the installed ones: ${first.what}${others}`,
     faults.find(({ failure }) => failure !== null)?.failure ?? undefined,
+  );
+}
+
+/** Nothing when the installed routing code selects as the head's does, or which rule files say it may not. */
+export async function sameRules(
+  history: History,
+  alike: readonly Edition[] = ALIKE,
+): Promise<Outcome<null, "other-rules">> {
+  const read = await history.readFiles("head", RULE_FILES, {
+    each: MOST_RULE_BYTES,
+    together: MOST_RULE_BYTES * RULE_FILES.length,
+  });
+  if (!read.ok) {
+    // A tree that holds a name it cannot read is read one file at a time,
+    // since only the routing rules decide whether that name can change them.
+    const faults: Fault[] = [];
+    for (const path of RULE_FILES) {
+      const file = await history.readFile("head", path, MOST_RULE_BYTES);
+      const content: FileContent = file.ok
+        ? file.value.truncated
+          ? failed("too-large", "the file is too large")
+          : ok(file.value.bytes)
+        : file;
+      const fault = ruleFault(path, content, alike);
+      if (fault !== null) faults.push(fault);
+    }
+    return faulted(faults);
+  }
+  return faulted(
+    RULE_FILES.flatMap((path) => {
+      const fault = ruleFault(path, read.value.get(path), alike);
+      return fault === null ? [] : [fault];
+    }),
   );
 }

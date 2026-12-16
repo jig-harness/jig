@@ -1,8 +1,8 @@
-# The pilot's two procedures
+# The pilot's procedures
 
 A change that edits one file can start every test, and a reference can go on
 naming a default the code gave up. Someone who looks into either once learns
-the answer for one change. These two [procedures](../../../GLOSSARY.md#jig-procedure)
+the answer for one change. These [procedures](../../../GLOSSARY.md#jig-procedure)
 ask the same questions of any past change, so a later study can see whether a
 model's second opinion adds anything to a repeatable check. They are examples
 for the manual pilot, run over past changes only, and are **experimental**. They
@@ -65,7 +65,7 @@ The past code runs only in the sandbox. Each setting is left out, supplied
 with fixed values and supplied with the default its entry states, all at the
 commit under review. Each of these runs is a process of its own, and the run
 without the setting is made twice: an answer that changes between the two says
-nothing of the setting. The evidence keeps two things apart: what the reader of
+nothing of the setting. The evidence keeps apart: what the reader of
 the setting passes on, and what the function that uses it then did. A value that
 is accepted is not yet one that works, and where no such function is mapped the
 check does not say that it does.
@@ -92,7 +92,7 @@ check does not say that it does.
   that asks for its own place is a gap. A module it imports is not checked for
   that, and neither is a path relative to the working directory.
 - **The reference is read by a few fixed rules.** The check contradicts an
-  entry in two cases only: its default opens with a value that the code does
+  entry only in these cases: its default opens with a value that the code does
   not have, or all it says beside a default is that a working setting is
   ignored. What an entry leaves out is always a question, since the reference
   may say it in other words or around the table, and the evidence quotes the
