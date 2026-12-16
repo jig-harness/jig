@@ -65,6 +65,14 @@ a missed base change must clear stale actions before showing fresh data.
 
 ## Measurement and comparison
 
+From [cutover](hosted-hub.md#what-to-review-before-planning-delivery),
+capture facts that later queries cannot recover. Include observed
+transitions, event and observation times, outcomes and available usage.
+Keep source, identity, revision and coverage with each fact. Apply
+permission, retention and deletion rules from intake. Mark missing
+history explicitly. Later comparisons and exports can use only the
+evidence still available to the viewer.
+
 At pickup, preserve the original forecast of elapsed time, effort and
 cost for the item or change, including the source, revision, time, units
 and any range. Capture type, area, size, expected complexity and the
@@ -150,8 +158,8 @@ Never expose a hidden contribution by subtracting visible counts from a
 fleet total. Offer a paged, versioned [JSON Lines](../GLOSSARY.md)
 download of the selection with definitions, units, window, coverage, approximation and
 source revisions. Bind the whole export to a retained immutable revision set
-and a fixed observation cutoff; if that view is pruned or corrected before a
-later page is served, cancel the export rather than mixing revisions. Bind pages to a
+and a fixed observation cutoff. If that view is pruned or corrected before a
+later page is served, cancel the export to avoid mixing revisions. Bind pages to a
 [grant revision](../GLOSSARY.md#grant-revision). Recheck each page and
 cancel on revocation. Exclude credentials, paths, prompts, diffs and
 comment bodies. A downloaded copy is under the recipient's control.
@@ -269,27 +277,36 @@ Neither alternative is assumed available. Require equivalent permission, replay,
 load tests before claiming parity. Refuse features requiring local programs
 on a serverless adapter.
 
+### Required at cutover
+
 At the [target load](control-plane.md#the-size-it-is-built-for), exercise
 50 hosts, 30 repositories, 500 open targets, 10,000 deliveries per day
-and bursts of 20 per second for a minute. Add ten live pages, usage reports,
-export and pruning together. With [30-second holds](hub-interfaces.md#http-and-reconnects)
+and bursts of 20 per second for a minute. Run ten live pages, usage
+reports and pruning together. With [30-second holds](hub-interfaces.md#http-and-reconnects)
 even idle clients average two requests a second before renewals.
 Check the 95th percentile for snapshots (300 milliseconds) and host reads
 (500 milliseconds), and the 99th for webhook acknowledgements (one second).
 Measure source delay separately from time between applying a change and
 painting it. Track upstream calls, storage growth and telemetry cost.
-Replay one billing receipt after reconnect. Retry costs in the example
-must remain six dollars. A corrected charge changes the total once.
-Narrow the grant during export and check that neither the next page nor
-an older summary discloses the removed repository.
-Start a multi-page export, then correct or prune a contributing row after its
-first page. Require later pages to use the pinned revision set or cancel the
-export; revocation and deletion must still invalidate it.
+Replay a usage receipt after reconnect. Record it once, including its
+source and time. Restrict its grant and verify that neither a row nor
+a total discloses the removed scope.
 
 Restore a backup taken before an access narrowing and an accepted
 retry. Verify the removed scope stays denied, one pending request
 returns the original receipt and the budget remains debited once.
 Remove its independent payload and repeat. Recovery must stay paused.
+
+### Before offering advanced comparisons and export
+
+Repeat the load test with a concurrent export. Replay the billing
+receipt in the [example](#seeing-where-the-work-went). Retry costs must
+remain six dollars. A corrected charge changes the total once.
+Narrow the grant during export and check that neither the next page nor
+an older summary discloses the removed repository. Correct or prune a
+contributing row after the first page. Require later pages to use the
+pinned revision set or cancel the export. Revocation and deletion must
+still invalidate it.
 
 The detailed measurement schema, chart designs, retention sizing and
 statistical validation belong to a later data design. These comparisons

@@ -237,8 +237,8 @@ A newly free slot triggers selection from this inventory. Managed triggers
 also create and address the repository-scoped duties formerly reached by the
 dispatcher tick: steward and `jig send` work, epic acceptance, notices and
 board writes each have a durable target, identity and authorization check.
-The cutover retires only the timer-based discovery path, not those duties;
-local unmanaged work keeps its existing direct path.
+Those duties survive retirement of timer-based discovery. Local
+unmanaged work keeps its existing direct path.
 
 | One task | Stable identity within its source |
 | --- | --- |
@@ -401,6 +401,12 @@ the replacement. Keep human decisions on their existing paths.
 
 ### Proving parity before the cutover
 
+For the [cutover milestone](#what-to-review-before-planning-delivery),
+inventory the workflows supported by the last full release. For each,
+record the installed entry point, inputs, observable result, failure
+cases and acceptance evidence. Link it to the equivalent test on the
+new packages or an explicit retirement in this design.
+
 Keep the released plugin authoritative while the new packages mature.
 Build replacements alongside it with no production credentials, writable
 production paths or delivery routes. Reuse shared logic through a single
@@ -543,18 +549,47 @@ paused.
   reservation but before consumption. Verify refusal even when the
   source head is unchanged. Repeat with a shared tracker assignment.
 
-## Left out
+## What to review before planning delivery
 
-After architecture review, the next design step is a dedicated
+After architecture review, hold a dedicated
 [session to design and review the full protocol](hub-interfaces.md#reviewing-the-complete-protocol).
-Before breaking implementation into tasks, review all operations in both
-directions, their schemas, example messages, authority and recovery rules,
-and the tests and models that establish agreement between participants.
-The sketches here leave the exact contracts open.
+Settle both directions of every operation, its payloads, permissions,
+failures and recovery, and how to verify agreement between participants.
 
-A separate design session will explore [analytics](hub-data.md),
-including how people compare effort, cost and quality, drill into
-the evidence and export permitted data.
+Then conduct two focused reviews in parallel.
+
+- **Design the database schema.** Map each operation to its reads,
+  writes and transaction boundaries. Check the [storage and retention
+  rules](hub-data.md#storage-and-retention) against concrete keys,
+  indexes, migrations and restore examples.
+- **Review the dashboard app.** Walk through the [approved prototype](prototypes/relay-dashboard/README.md)
+  on desktop and phone against the [live inventory](hub-data.md#the-live-inventory).
+  Revisit Work, Merge, Inbox and Health against the [review scorecard](prototypes/relay-dashboard.scorecard.md).
+  Map each view and interaction to its [REST operation](hub-interfaces.md#http-and-reconnects)
+  and feed change. Check accuracy, keyboard use and contrast. Test what
+  a person can see and do with stale data, a reconnect, revoked access
+  or a stopped fleet. Distinguish required fixes from suggested usability
+  improvements.
+
+Bring gaps from either review back to the shared contract and its
+examples. Once both reviews agree with it, use their findings for one
+delivery plan that orders work by dependency and identifies what can
+proceed in parallel.
+
+The [cutover](#proving-parity-before-the-cutover) requires the
+[signed, tested package set](#what-each-installation-includes) to
+pass the recorded acceptance cases for every currently supported
+workflow across products except explicit retirements. It must also
+deliver the new dashboard working against live data on desktop and
+phone. Required safety, freshness and recovery checks apply from the
+first deployment.
+
+Keep [evidence that cannot be reconstructed](hub-data.md#measurement-and-comparison)
+from the start, within access and retention limits. Group additional
+capabilities in a separate post-cutover epic. Reserve a dedicated
+[analytics design session](hub-data.md#seeing-where-the-work-went)
+for comparing effort, cost and quality, exploring the underlying
+evidence and exporting permitted data.
 
 ## Review
 
