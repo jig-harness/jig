@@ -127,8 +127,8 @@ traffic on the private listener. The attached installer asks the operator
 to confirm both identities and the requested access as part of setup.
 It reads the hub fingerprint from trusted local installation state and
 connects over loopback. Keep administrator credentials off the dispatcher.
-Remote operators obtain it through a separate trusted channel and use
-private HTTPS. Require the pin before join and verify every reply.
+Remote operators obtain the fingerprint through a separate trusted
+channel and use private HTTPS. Require the pin before join and verify every reply.
 Being on the same machine confers no authority.
 
 1. Generate a persistent [host signing key](../GLOSSARY.md#host-signing-key)
@@ -152,8 +152,8 @@ Being on the same machine confers no authority.
    credentials to the approved temporary key.
 3. Require the credential and a fresh [signed request](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2)
    on each enrolled request, including reconnects. Cover destination,
-   method, path, query, verified
-   body digest, credential identifier, incarnation, creation time, short
+   method, path, query, verified body digest, credential identifier,
+   incarnation, creation time, short
    expiry and a one-use nonce. Check the signature against the enrolled
    key. Reject stale or reused proofs before admitting work. Keep consumed
    nonces through expiry across restarts. A retry uses a fresh proof and
@@ -169,12 +169,6 @@ Being on the same machine confers no authority.
 
 Record grants, rotation, scope changes, leave and revocation without
 secrets in the [durable history](hub-data.md#storage-and-retention).
-Revocation immediately invalidates current and staged credentials,
-pending grants, leases and delegated access, including watches. On any
-scope loss close affected requests and recheck authority before
-releasing a response or admitting an effect.
-Reconcile possibly started tasks and sends before transferring work.
-
 Persist leave requests and retry to confirmation. The sole exception to
 live credentials after revocation is a signed retry for that exact
 enrollment generation. Check the key in its durable revocation record.
@@ -183,6 +177,29 @@ Return only an acknowledgement. Leave any newer enrollment untouched.
 Test a key substitution at redemption, replay after restart and revocation
 during a held poll. Expect no grant, duplicate action or protected reply,
 including after restoring an older backup.
+
+### Changing access across partitions
+
+Follow the [proposed pool membership rule](hub-slot-pools.md#one-transaction-per-pool) for every
+grant. Keep the approved scope and revision in the directory and an
+enabled revision in each affected repository, tracker, host and pool
+partition. Compare the local enabled revision in the same transaction
+that grants work, renews a lease or [consumes permission](hosted-hub.md#who-may-publish).
+
+On revocation or narrowing, block new admissions in the directory
+first. Reject affected current and staged credentials, pending grants
+and delegated access, including watches. Close held requests and
+recheck scope before releasing replies. Disable the old revision and
+its leases in every affected partition before confirming revocation
+in the directory. Enabling goes in reverse. Approve a fresh revision
+in the directory before enabling it locally. Require both checks.
+Reject out-of-order updates. Keep incomplete changes closed and resume
+them from durable progress.
+
+Pause a launch after its directory check. Complete revocation, then
+resume it. Expect the work partition to refuse the stale revision.
+If permission consumption won the race before local closure, reconcile
+the possible start or send before transferring work.
 
 ### Private tools and work requests
 
@@ -298,3 +315,10 @@ or to a person's accounts.
    subscription and bound the chain. For systems that lose this information,
    restrict triggers to transitions the workflow cannot regenerate.
    Replaying a delivery preserves its identity.
+
+## Review
+
+On 2026-12-16 an independent Codex reviewer examined the data and
+integration contracts at `dd1c23b6ae8711755080ae4415d1893c2b1bfd05`.
+An independent Codex architecture reviewer examined the revised
+design, including enrollment, at `e985e886e365e469a349481667fbf0324c2591e2`.

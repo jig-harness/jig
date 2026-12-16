@@ -251,7 +251,9 @@ comments, labels and tracker updates.
    Reservation alone authorizes no start or send.
 3. At the final handoff to the process runtime or outbound transport,
    the trusted adapter revalidates the inputs and atomically consumes
-   one bounded, single-use permission at the hub. Record **possibly
+   one bounded, single-use permission at the hub. Compare the
+   [enabled grant revision](hub-interfaces.md#changing-access-across-partitions)
+   inside that same transaction. Record **possibly
    started** or **possibly sent** durably before releasing the operation.
    Bind permission to this exact operation and expire it no later than
    the lease or evidence deadline. Suspension before handoff invalidates
@@ -337,3 +339,11 @@ Implementation planning follows design review. A dedicated design session
 will explore [analytics](hub-data.md), including how people compare
 effort, cost and quality, drill into the evidence and export permitted
 data.
+
+## Review
+
+On 2026-12-16 independent Codex reviewers examined the architecture,
+data and integrations at `dd1c23b6ae8711755080ae4415d1893c2b1bfd05`.
+The architecture reviewer examined the revised design, including
+registration and reliability, at `e985e886e365e469a349481667fbf0324c2591e2`.
+Implementation planning remains outside this review.

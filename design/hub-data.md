@@ -157,7 +157,9 @@ comment bodies. A downloaded copy is under the recipient's control.
 
 Keep repository facts and pull request workflows in their repository
 partition, shared assignments in their tracker partition, host reports
-in their host partition and access grants in the directory.
+in their host partition and access grants in the directory. Enforce
+[grant revisions](hub-interfaces.md#changing-access-across-partitions)
+in each affected partition.
 Commit a change and the local record of what to refresh together.
 Background jobs consume these records in bounded batches, checkpoint
 progress and merge authorized results across partitions. Bound concurrent
@@ -216,9 +218,9 @@ cursors, apply subsequent deletions and revocations, rebuild from retained
 evidence and mark missing intervals. Follow the [recovery rules](hosted-hub.md#changing-mode-and-recovering-authority).
 Quarantine grants for at least six minutes, reconcile external effects
 and advance the durable authority generation.
-For one host, an independently retained append-only log can hold the
-sequence and replay entries. If that host loses its only copy, there
-is no automatic recovery. Keep execution paused pending independent
+For one host, an append-only log on independent storage can hold the
+sequence and replay entries. Loss of the only copy prevents automatic
+recovery. Keep execution paused pending independent
 proof of outstanding obligations and previous authority.
 
 ## Deployment and acceptance
@@ -259,3 +261,10 @@ The detailed measurement schema, chart designs, retention sizing and
 statistical validation belong to a later data design. These comparisons
 inform experiments. They grant no authority to change routing or retire
 checks.
+
+## Review
+
+On 2026-12-16 an independent Codex reviewer examined the data and
+integration contracts at `dd1c23b6ae8711755080ae4415d1893c2b1bfd05`.
+An independent Codex architecture reviewer examined the recovery
+contract at `e985e886e365e469a349481667fbf0324c2591e2`.

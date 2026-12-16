@@ -151,3 +151,8 @@ reply. Expect no cursor advance for the bad result and no second write.
 Let a child ignore cancellation past cleanup. Expect a timely caller
 timeout, forced termination, no capacity reuse until verified exit and
 no breaker failure from the local abort.
+
+## Review
+
+On 2026-12-16 an independent Codex architecture reviewer examined
+the reliability contract at `e985e886e365e469a349481667fbf0324c2591e2`.
