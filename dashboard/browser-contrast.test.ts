@@ -26,6 +26,13 @@ describe("WCAG AA contrast math", () => {
       b: 255,
       a: 1,
     });
+    expect(parseCssColor("color(srgb 0.5 0.25 1 / 0.5)")).toEqual({
+      r: 128,
+      g: 64,
+      b: 255,
+      a: 0.5,
+    });
+    expect(parseCssColor("oklch(0.6 0.1 200)")).toBeNull();
     expect(
       compositeOver(
         { r: 0, g: 0, b: 0, a: 0.5 },

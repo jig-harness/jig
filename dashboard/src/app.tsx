@@ -376,6 +376,8 @@ function HealthViews({
     (line.health !== undefined || (line.hosts?.length ?? 0) > 0);
   const capacityFailureCode =
     capacity.failure?.kind === "failed" ? capacity.failure.code : null;
+  const effectiveFleetVisible =
+    relay.fleetResourcesVisible && capacityFailureCode !== "viewer-refused";
   return (
     <>
       <PanelBoundary name="Factory health" className="relayHealth" reads={line}>
@@ -388,12 +390,16 @@ function HealthViews({
           capacityFailureCode={capacityFailureCode}
         />
       </PanelBoundary>
-      <HubHealthPanel line={line} clock={clock} />
+      <HubHealthPanel
+        line={line}
+        clock={clock}
+        fleetResourcesVisible={effectiveFleetVisible}
+      />
       <CapacityView
         line={line}
         clock={clock}
         capacity={capacity}
-        fleetResourcesVisible={relay.fleetResourcesVisible}
+        fleetResourcesVisible={effectiveFleetVisible}
         nestedUnderHealth={hasRelayHealth}
       />
     </>

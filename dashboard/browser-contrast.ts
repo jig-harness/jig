@@ -19,7 +19,7 @@ export interface RgbaColor {
 }
 
 export interface ContrastViolation {
-  kind: "text" | "control";
+  kind: "text" | "control" | "parse";
   selector: string;
   text: string;
   ratio: number;
@@ -92,14 +92,35 @@ function parseRgbFunction(inner: string): RgbaColor | null {
   };
 }
 
-/** Parses CSS `rgb()`, `rgba()`, hex (`#rgb`, `#rrggbb`, `#rrggbbaa`), and `transparent`. */
+function parseSrgbColorFunction(inner: string): RgbaColor | null {
+  const [spaceAndRgb = "", alphaPart] = inner.split("/");
+  const tokens = spaceAndRgb.trim().split(/\s+/).filter(Boolean);
+  if (tokens[0] !== "srgb" || tokens.length < 4) return null;
+  const r = Number.parseFloat(tokens[1] ?? "");
+  const g = Number.parseFloat(tokens[2] ?? "");
+  const b = Number.parseFloat(tokens[3] ?? "");
+  const a = alphaPart === undefined ? 1 : Number.parseFloat(alphaPart.trim());
+  if ([r, g, b, a].some((v) => !Number.isFinite(v))) return null;
+  return {
+    r: clampByte(r * 255),
+    g: clampByte(g * 255),
+    b: clampByte(b * 255),
+    a: Math.max(0, Math.min(1, a)),
+  };
+}
+
+/** Parses CSS `rgb()`, `rgba()`, `color(srgb ...)`, hex (`#rgb`, `#rrggbb`, `#rrggbbaa`), and `transparent`. */
 export function parseCssColor(raw: string): RgbaColor | null {
   const s = raw.trim().toLowerCase();
   if (s === "" || s === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
   if (s.startsWith("#")) return parseHexColor(s.slice(1));
-  const fnMatch = /^rgba?\(([^)]+)\)$/.exec(s);
-  const inner = fnMatch?.[1]?.trim();
-  return inner === undefined ? null : parseRgbFunction(inner);
+  const rgbMatch = /^rgba?\(([^)]+)\)$/.exec(s);
+  if (rgbMatch?.[1] !== undefined) return parseRgbFunction(rgbMatch[1].trim());
+  const colorMatch = /^color\(([^)]+)\)$/.exec(s);
+  if (colorMatch?.[1] !== undefined) {
+    return parseSrgbColorFunction(colorMatch[1].trim());
+  }
+  return null;
 }
 
 /** Composites `fg` over opaque or translucent `bg` using Porter-Duff source-over. */
@@ -164,15 +185,35 @@ interface RawControlSample {
   parentBgChain: string[];
 }
 
-function compositeChain(chain: readonly string[]): RgbaColor {
+function compositeChain(
+  chain: readonly string[],
+): { ok: true; color: RgbaColor } | { ok: false; raw: string } {
   let base: RgbaColor = { r: 255, g: 255, b: 255, a: 1 };
   for (let i = chain.length - 1; i >= 0; i -= 1) {
     const raw = chain[i];
-    if (raw === undefined) continue;
+    if (raw === undefined || raw.trim() === "") continue;
     const parsed = parseCssColor(raw);
-    if (parsed !== null && parsed.a > 0) base = compositeOver(parsed, base);
+    if (parsed === null) return { ok: false, raw };
+    if (parsed.a > 0) base = compositeOver(parsed, base);
   }
-  return base;
+  return { ok: true, color: base };
+}
+
+function parseViolation(
+  selector: string,
+  text: string,
+  fg: string,
+  bg: string,
+): ContrastViolation {
+  return {
+    kind: "parse",
+    selector,
+    text,
+    ratio: 0,
+    required: 0,
+    fg,
+    bg,
+  };
 }
 
 function formatRgb(c: RgbaColor): string {
@@ -181,8 +222,24 @@ function formatRgb(c: RgbaColor): string {
 
 function evaluateTextSample(sample: RawTextSample): ContrastViolation | null {
   const fgRaw = parseCssColor(sample.fg);
-  if (fgRaw === null) return null;
-  const bg = compositeChain(sample.bgChain);
+  if (fgRaw === null) {
+    return parseViolation(
+      sample.selector,
+      sample.text,
+      sample.fg,
+      "unparsed-fg",
+    );
+  }
+  const bgResult = compositeChain(sample.bgChain);
+  if (!bgResult.ok) {
+    return parseViolation(
+      sample.selector,
+      sample.text,
+      sample.fg,
+      `unparsed-bg:${bgResult.raw}`,
+    );
+  }
+  const bg = bgResult.color;
   const fg = compositeOver(fgRaw, bg);
   const required = wcagTextThreshold(sample.fontSize, sample.fontWeight);
   const ratio = contrastRatio(fg, bg);
@@ -198,22 +255,57 @@ function evaluateTextSample(sample: RawTextSample): ContrastViolation | null {
   };
 }
 
-function evaluateControlSample(
-  sample: RawControlSample,
-): ContrastViolation | null {
-  const parentBg = compositeChain(sample.parentBgChain);
+function evaluateControlSample(sample: RawControlSample): {
+  checked: boolean;
+  violation: ContrastViolation | null;
+} {
   const bgRaw = parseCssColor(sample.fill);
-  const hasDistinctFill = bgRaw !== null && bgRaw.a > 0.05;
-  if (!sample.hasVisibleBorder && !hasDistinctFill) return null;
-
-  const fill =
-    bgRaw !== null && bgRaw.a > 0 ? compositeOver(bgRaw, parentBg) : parentBg;
+  if (bgRaw === null) {
+    return {
+      checked: true,
+      violation: parseViolation(
+        sample.selector,
+        sample.text,
+        sample.fill,
+        "unparsed-fill",
+      ),
+    };
+  }
+  const hasDistinctFill = bgRaw.a > 0.05;
+  if (!sample.hasVisibleBorder && !hasDistinctFill) {
+    return { checked: false, violation: null };
+  }
+  const parentResult = compositeChain(sample.parentBgChain);
+  if (!parentResult.ok) {
+    return {
+      checked: true,
+      violation: parseViolation(
+        sample.selector,
+        sample.text,
+        sample.fill,
+        `unparsed-bg:${parentResult.raw}`,
+      ),
+    };
+  }
+  const parentBg = parentResult.color;
+  const fill = bgRaw.a > 0 ? compositeOver(bgRaw, parentBg) : parentBg;
   const fillContrast = contrastRatio(fill, parentBg);
   let borderContrast = 0;
   let borderColor = fill;
   if (sample.hasVisibleBorder) {
     const bRaw = parseCssColor(sample.borderColor);
-    if (bRaw !== null && bRaw.a > 0) {
+    if (bRaw === null) {
+      return {
+        checked: true,
+        violation: parseViolation(
+          sample.selector,
+          sample.text,
+          sample.borderColor,
+          "unparsed-border",
+        ),
+      };
+    }
+    if (bRaw.a > 0) {
       borderColor = compositeOver(bRaw, parentBg);
       borderContrast = Math.max(
         contrastRatio(borderColor, parentBg),
@@ -222,15 +314,18 @@ function evaluateControlSample(
     }
   }
   const best = Math.max(fillContrast, borderContrast);
-  if (best + 0.01 >= 3) return null;
+  if (best + 0.01 >= 3) return { checked: true, violation: null };
   return {
-    kind: "control",
-    selector: sample.selector,
-    text: sample.text,
-    ratio: Math.round(best * 100) / 100,
-    required: 3,
-    fg: formatRgb(sample.hasVisibleBorder ? borderColor : fill),
-    bg: formatRgb(parentBg),
+    checked: true,
+    violation: {
+      kind: "control",
+      selector: sample.selector,
+      text: sample.text,
+      ratio: Math.round(best * 100) / 100,
+      required: 3,
+      fg: formatRgb(sample.hasVisibleBorder ? borderColor : fill),
+      bg: formatRgb(parentBg),
+    },
   };
 }
 
@@ -357,13 +452,10 @@ export async function auditPageContrast(
   }
   let checkedControls = 0;
   for (const sample of controlSamples) {
-    const bgRaw = parseCssColor(sample.fill);
-    if (!sample.hasVisibleBorder && (bgRaw === null || bgRaw.a <= 0.05)) {
-      continue;
-    }
+    const res = evaluateControlSample(sample);
+    if (!res.checked) continue;
     checkedControls += 1;
-    const v = evaluateControlSample(sample);
-    if (v !== null) violations.push(v);
+    if (res.violation !== null) violations.push(res.violation);
   }
   return {
     checkedText: textSamples.length,

@@ -5,6 +5,7 @@ import type {
   LineSnapshot,
   StationReceiptState,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import { extractReferenceUrl } from "./sent.ts";
 
 export const ANSWER_POLL_MS = 3_000;
 export const ANSWER_WAIT_MS = 90_000;
@@ -90,6 +91,27 @@ function receiptSettled(decision: LineDecision, matchingUrl: boolean): boolean {
   return state === "expired" && matchingUrl;
 }
 
+function decisionMatchesUrl(decision: LineDecision, url: string): boolean {
+  const refUrl = extractReferenceUrl(decision.inbox?.submission.reference);
+  return refUrl !== null && refUrl === url;
+}
+
+function receiptMatchesWatchedSubmission(
+  decision: LineDecision,
+  watchUrls: readonly string[],
+): boolean {
+  const refUrl = extractReferenceUrl(decision.inbox?.submission.reference);
+  // If the server's terminal receipt is bound to a DIFFERENT comment URL,
+  // it belongs to an earlier answer and must not cancel polling for our new comment.
+  if (refUrl !== null && watchUrls.length > 0 && !watchUrls.includes(refUrl)) {
+    return false;
+  }
+  return receiptSettled(
+    decision,
+    refUrl !== null && watchUrls.includes(refUrl),
+  );
+}
+
 function watchSettled(
   watch: Watch,
   decisions: readonly LineDecision[] | undefined,
@@ -102,14 +124,16 @@ function watchSettled(
         (d) =>
           (d.acted?.outcome != null &&
             d.acted.answer?.startsWith(`${url} `) === true) ||
-          (d.inbox?.submission.reference === url && receiptSettled(d, true)),
+          (decisionMatchesUrl(d, url) && receiptSettled(d, true)),
       ),
     );
   if (settledByUrl) return true;
   if (watch.questionIds.length === 0) return false;
   return watch.questionIds.every((questionId) =>
     decisions.some(
-      (d) => d.inbox?.questionId === questionId && receiptSettled(d, false),
+      (d) =>
+        d.inbox?.questionId === questionId &&
+        receiptMatchesWatchedSubmission(d, watch.urls),
     ),
   );
 }

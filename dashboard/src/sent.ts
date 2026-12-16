@@ -1,16 +1,25 @@
 /**
- * What this browser sent for a card: the comment, its links and the login it
- * was sent as, kept in this browser alone under the card's repository and
- * target, so the card says "Sent here" with the link and the login until the
- * next tick reads the answer and the card goes. Forgotten after `KEPT_MS`, as the answers are.
+ * What this browser sent for a card: the comment, its links, per-decision
+ * durable bindings, and the login it was sent as, kept in this browser alone
+ * under the card's repository and target. Forgotten after `KEPT_MS`, as the
+ * answers are.
  */
 import { useSyncExternalStore } from "react";
+import { isRecord } from "../../plugin/shared/guards.ts";
 import { keptKeys, readKeptRecord, writeKept } from "./kept.ts";
 
 const PREFIX = "sent:";
 const KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** One comment this browser posted for a card. */
+/** One posted decision binding paired with its exact comment URL. */
+export interface SentDecision {
+  key: string;
+  questionId?: string;
+  optionVersion?: string;
+  url: string;
+}
+
+/** One comment (or card batch) this browser posted for a card. */
 export interface SentHere {
   /** The comment's text, as Copy would take it. */
   text: string;
@@ -23,6 +32,8 @@ export interface SentHere {
   questionIds?: string[];
   /** Durable Inbox option versions bound to this browser submission, when known. */
   optionVersions?: string[];
+  /** Per-decision paired bindings and exact comment URLs for multi-decision cards. */
+  decisions?: SentDecision[];
 }
 
 const held = new Map<string, SentHere>();
@@ -34,6 +45,17 @@ function changed(): void {
   for (const listener of listeners) listener();
 }
 
+/** Extracts the leading URL token from a reference that may carry a trailing timestamp (`"${url} ${at}"`). */
+export function extractReferenceUrl(
+  reference: string | null | undefined,
+): string | null {
+  if (reference == null) return null;
+  const trimmed = reference.trim();
+  if (trimmed === "") return null;
+  const token = trimmed.split(/\s+/, 1)[0];
+  return token && token !== "" ? token : null;
+}
+
 function stringList(value: unknown): string[] | undefined {
   return Array.isArray(value) &&
     value.every((entry) => typeof entry === "string" && entry !== "")
@@ -41,12 +63,44 @@ function stringList(value: unknown): string[] | undefined {
     : undefined;
 }
 
+function parseSentDecision(entry: unknown): SentDecision | null {
+  if (!isRecord(entry)) return null;
+  const { key, questionId, optionVersion, url } = entry;
+  if (
+    typeof key !== "string" ||
+    key === "" ||
+    typeof url !== "string" ||
+    !url.startsWith("https://github.com/")
+  ) {
+    return null;
+  }
+  return {
+    key,
+    url,
+    ...(typeof questionId === "string" && questionId !== ""
+      ? { questionId }
+      : {}),
+    ...(typeof optionVersion === "string" && optionVersion !== ""
+      ? { optionVersion }
+      : {}),
+  };
+}
+
+function decisionList(value: unknown): SentDecision[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const parsed = value.map(parseSentDecision);
+  return parsed.every((item): item is SentDecision => item !== null)
+    ? parsed
+    : undefined;
+}
+
 /** What is kept under `key`, when it is a send this page kept. */
 function storedSent(key: string): SentHere | null {
-  const { text, urls, at, login, questionIds, optionVersions } =
+  const { text, urls, at, login, questionIds, optionVersions, decisions } =
     readKeptRecord(key) ?? {};
   const qIds = stringList(questionIds);
   const optVers = stringList(optionVersions);
+  const decs = decisionList(decisions);
   return typeof text === "string" &&
     Array.isArray(urls) &&
     urls.length > 0 &&
@@ -61,6 +115,7 @@ function storedSent(key: string): SentHere | null {
         ...(typeof login === "string" && login !== "" ? { login } : {}),
         ...(qIds === undefined ? {} : { questionIds: qIds }),
         ...(optVers === undefined ? {} : { optionVersions: optVers }),
+        ...(decs === undefined ? {} : { decisions: decs }),
       }
     : null;
 }
@@ -79,23 +134,38 @@ function read(id: string, nowMs: number): SentHere | null {
   return fresh(sent, nowMs) ? sent : null;
 }
 
-/** Extracts durable `questionIds` and `optionVersions` for posted decision keys. */
+/** Pairs each posted decision answer with its exact `questionId`, `optionVersion`, and comment URL. */
 export function postedInboxBindings(
   rows: ReadonlyArray<{
     key: string;
     inbox?: { questionId: string; optionVersion: string } | undefined;
   }>,
-  postedKeys: ReadonlySet<string>,
-): { questionIds: string[]; optionVersions: string[] } {
-  const matched = rows.filter((row) => postedKeys.has(row.key));
-  return {
-    questionIds: matched.flatMap((row) =>
-      row.inbox?.questionId ? [row.inbox.questionId] : [],
-    ),
-    optionVersions: matched.flatMap((row) =>
-      row.inbox?.optionVersion ? [row.inbox.optionVersion] : [],
-    ),
-  };
+  postedAnswers: ReadonlyArray<{ key: string }>,
+  urls: readonly string[],
+): {
+  questionIds: string[];
+  optionVersions: string[];
+  decisions: SentDecision[];
+} {
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  const decisions: SentDecision[] = [];
+  const questionIds: string[] = [];
+  const optionVersions: string[] = [];
+  for (let i = 0; i < urls.length; i += 1) {
+    const answer = postedAnswers[i];
+    const url = urls[i];
+    if (answer === undefined || url === undefined) continue;
+    const inbox = byKey.get(answer.key)?.inbox;
+    decisions.push({
+      key: answer.key,
+      url,
+      ...(inbox?.questionId ? { questionId: inbox.questionId } : {}),
+      ...(inbox?.optionVersion ? { optionVersion: inbox.optionVersion } : {}),
+    });
+    if (inbox?.questionId) questionIds.push(inbox.questionId);
+    if (inbox?.optionVersion) optionVersions.push(inbox.optionVersion);
+  }
+  return { questionIds, optionVersions, decisions };
 }
 
 /** Keeps what was sent for a card; held for the page when storage refuses it. */

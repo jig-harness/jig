@@ -219,6 +219,49 @@ describe("Relay Health view model", () => {
     expect(model.capacity).toBeNull();
     expect(model.hosts.every((h) => h.capacityLabel === null)).toBe(true);
     expect(capacitySlots(model.hosts)).toEqual([]);
+    expect(model.coverage.detail).not.toContain("Combined capacity");
+    expect(model.coverage.detail).toContain("Cedar");
+    expect(model.coverage.detail).toContain("Pine");
+  });
+
+  it("never labels fresh green hosts without slot telemetry as stale", () => {
+    const source = lineWithHealth(true);
+    const noSlotsLine: LineSnapshot = {
+      ...source,
+      hosts: (source.hosts ?? [])
+        .filter((h) => h.health === "green")
+        .map(({ capacity: _cap, ...h }) => h),
+      health: {
+        ...(source.health as DashboardHealthSummary),
+        capacity: {
+          busySlots: null,
+          totalSlots: null,
+          occupancy: null,
+          includedHosts: [],
+          excludedStaleHosts: [],
+          partialCoverage: false,
+        },
+        hosts: (source.health as DashboardHealthSummary).hosts
+          .filter((h) => h.health === "green")
+          .map(({ capacity: _cap, ...h }) => ({
+            ...h,
+            includedInCapacity: false,
+          })),
+      },
+    };
+    const model = relayHealthView({
+      line: noSlotsLine,
+      sourceLine: noSlotsLine,
+      hostScope: ALL_HOSTS,
+      rangeDays: 14,
+      clock: CLOCK,
+      capacityFailureCode: null,
+    });
+
+    expect(model.coverage.kind).toBe("current");
+    expect(model.coverage.badge).toBe("Current");
+    expect(model.capacity?.occupancyLabel).toBe("No slot data");
+    expect(model.capacity?.excludedStaleHosts).toEqual([]);
   });
 
   it("formats cycle times clearly", () => {

@@ -162,6 +162,10 @@ describe("confirmation bindings and signature", () => {
     const leftOut = new Set([v2.rowKey]);
     expect(confirmationBindings(groupA, leftOut)).toHaveLength(1);
     expect(confirmationBindings(groupA, leftOut)[0]?.questionId).toBe("q_one");
+    // Shared group row strips single-target inbox metadata so member 1 never leaks onto the whole group.
+    expect(groupA.rows[0]?.inbox).toBeUndefined();
+    expect(groupA.group?.members[0]?.rows[0]?.inbox?.questionId).toBe("q_one");
+    expect(groupA.group?.members[1]?.rows[0]?.inbox?.questionId).toBe("q_two");
   });
 
   it("drops a kept pick when questionId or optionVersion changes even with the same digest", () => {

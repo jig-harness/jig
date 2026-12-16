@@ -22,7 +22,7 @@ import {
 } from "./relay-inbox-model.ts";
 import { RelayDetailLink, WorkRecordLink } from "./relay-links.tsx";
 import { useAnswerWatch } from "./send-watch.ts";
-import { useSentHere } from "./sent.ts";
+import { extractReferenceUrl, useSentHere } from "./sent.ts";
 
 /** Direct link from an Inbox card to its related Work item and linked forge/tracker records. */
 export function InboxWorkLinks({
@@ -132,7 +132,7 @@ function OutcomeEvents({
   rowKey: string;
 }) {
   const { submission, receipt } = outcome;
-  const submissionHref = safeHref(submission.reference);
+  const submissionHref = safeHref(extractReferenceUrl(submission.reference));
   const forgeLogin = submission.actor?.forgeLogin;
   return (
     <div
@@ -147,6 +147,7 @@ function OutcomeEvents({
         <span>
           <strong>Send:</strong> {submission.label}
           {forgeLogin ? ` as @${forgeLogin}` : ""}
+          {submission.detail ? ` — ${submission.detail}` : ""}
         </span>
         {submissionHref === null ? null : (
           <a
@@ -199,7 +200,7 @@ export function DecisionBindings({
   activeLogin,
 }: {
   row: DecisionRow;
-  need: NeedView;
+  need: Pick<NeedView, "repo" | "target" | "acted">;
   sendStatus: LocalSendStatus | null;
   activeLogin: string | null;
 }) {
@@ -306,11 +307,11 @@ function GuardBindingItem({
 export function GuardBindings({
   need,
   left,
-  activeLogin,
+  loginFor,
 }: {
   need: NeedView;
   left?: ReadonlySet<string> | undefined;
-  activeLogin: string | null;
+  loginFor: (binding: ConfirmationBinding) => string | null;
 }) {
   const bindings = confirmationBindings(need, left).filter(
     (b) =>
@@ -325,7 +326,7 @@ export function GuardBindings({
           <GuardBindingItem
             key={`${binding.repo}-${binding.target}-${binding.key}`}
             binding={binding}
-            activeLogin={activeLogin}
+            activeLogin={loginFor(binding)}
           />
         ))}
       </ul>

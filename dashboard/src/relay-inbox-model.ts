@@ -17,7 +17,7 @@ import { needCount, type NeedView } from "./needs-view.ts";
 import type { DecisionRow } from "./picking.ts";
 import { prNumber } from "./pr-state.ts";
 import type { RelayWorkItem } from "./relay-model.ts";
-import type { SentHere } from "./sent.ts";
+import { extractReferenceUrl, type SentHere } from "./sent.ts";
 import type { Clock } from "./view.ts";
 
 export interface LocalSendStatus {
@@ -66,6 +66,12 @@ export interface InboxSummaryCounts {
   heldOrSettled: number;
 }
 
+interface MatchedSent {
+  url: string | null;
+  at: number;
+  login: string | undefined;
+}
+
 const SUBMISSION_LABELS: Record<AnswerSubmissionState, string> = {
   "not-sent": "Not sent",
   pending: "Sending answer",
@@ -91,6 +97,12 @@ const TERMINAL_RECEIPT_STATES = new Set<StationReceiptState>([
   "expired",
 ]);
 
+const RESENDABLE_RECEIPT_STATES = new Set<StationReceiptState>([
+  "expired",
+  "refused",
+  "held",
+]);
+
 function mergeActor(
   primary: InboxActorMetadata | null | undefined,
   secondary: InboxActorMetadata | null | undefined,
@@ -112,26 +124,44 @@ function presentActor(actor: InboxActorMetadata): InboxActorMetadata | null {
   return hasViewer || hasForge || hasDevice ? actor : null;
 }
 
-function listIncludes(
-  list: readonly string[] | undefined,
-  value: string,
-): boolean {
-  return list === undefined || list.length === 0 || list.includes(value);
-}
-
 /**
- * Checks whether a locally recorded `SentHere` applies to the decision row's
- * current `questionId` and `optionVersion`. An earlier browser submission for
- * a superseded `optionVersion` is never attributed to a reframed question.
+ * Matches a locally recorded `SentHere` strictly against this decision row's
+ * `key`, `questionId`, and `optionVersion`. Paired per-decision entries prevent
+ * cross-decision misattribution on multi-decision cards, and pre-Relay records
+ * without durable bindings never match a durable `InboxDecisionMetadata` row.
  */
-function sentMatchesRow(row: DecisionRow, sent: SentHere | null): boolean {
-  if (sent === null) return false;
+function matchSentForRow(
+  row: DecisionRow,
+  sent: SentHere | null,
+): MatchedSent | null {
+  if (sent === null) return null;
   const inbox = row.inbox;
-  if (inbox === undefined) return true;
-  return (
-    listIncludes(sent.questionIds, inbox.questionId) &&
-    listIncludes(sent.optionVersions, inbox.optionVersion)
-  );
+  if (sent.decisions !== undefined && sent.decisions.length > 0) {
+    const entry = sent.decisions.find((d) => {
+      if (d.key !== row.key) return false;
+      if (inbox === undefined) return true;
+      return (
+        d.questionId === inbox.questionId &&
+        d.optionVersion === inbox.optionVersion
+      );
+    });
+    return entry === undefined
+      ? null
+      : { url: entry.url, at: sent.at, login: sent.login };
+  }
+  if (inbox === undefined) {
+    return { url: sent.urls[0] ?? null, at: sent.at, login: sent.login };
+  }
+  const hasIds = sent.questionIds !== undefined && sent.questionIds.length > 0;
+  const hasVers =
+    sent.optionVersions !== undefined && sent.optionVersions.length > 0;
+  if (!hasIds || !hasVers) return null;
+  const matched =
+    sent.questionIds?.includes(inbox.questionId) === true &&
+    sent.optionVersions?.includes(inbox.optionVersion) === true;
+  return matched
+    ? { url: sent.urls[0] ?? null, at: sent.at, login: sent.login }
+    : null;
 }
 
 function isoFromMs(ms: number | null | undefined): string | null {
@@ -147,6 +177,23 @@ function serverSubmissionMatches(
     server.optionVersion == null ||
     server.optionVersion === inbox?.optionVersion;
   return versionOk ? server : null;
+}
+
+function isNewerLocalSubmission(
+  matched: MatchedSent | null,
+  server: InboxSubmissionStatus | null,
+  watching: boolean,
+): boolean {
+  if (matched === null) return false;
+  if (server === null) return true;
+  const localUrl = extractReferenceUrl(matched.url);
+  const serverUrl = extractReferenceUrl(server.reference);
+  if (localUrl !== null && serverUrl !== null) {
+    if (localUrl === serverUrl) return false;
+    const serverMs = server.at === null ? Number.NaN : Date.parse(server.at);
+    return watching || !Number.isFinite(serverMs) || matched.at > serverMs;
+  }
+  return watching;
 }
 
 function submissionFromLocalStatus(
@@ -172,7 +219,7 @@ function submissionFromLocalStatus(
     optionName: null,
     optionVersion: inbox?.optionVersion ?? null,
     actor: presentActor(merged),
-    reference: sendState.url ?? null,
+    reference: extractReferenceUrl(sendState.url),
     detail: sendState.detail ?? null,
   };
 }
@@ -194,13 +241,13 @@ function submissionFromServer(
     optionName: server.optionName ?? null,
     optionVersion: server.optionVersion ?? inbox?.optionVersion ?? null,
     actor: presentActor(merged),
-    reference: server.reference ?? null,
+    reference: extractReferenceUrl(server.reference),
     detail: server.detail ?? null,
   };
 }
 
-function submissionFromSentHere(
-  sent: SentHere,
+function submissionFromMatchedSent(
+  sent: MatchedSent,
   inbox: InboxDecisionMetadata | undefined,
   actor: InboxActorMetadata,
 ): ResolvedSubmission {
@@ -216,24 +263,33 @@ function submissionFromSentHere(
     optionName: null,
     optionVersion: inbox?.optionVersion ?? null,
     actor: presentActor(merged),
-    reference: sent.urls[0] ?? null,
+    reference: extractReferenceUrl(sent.url),
     detail: null,
   };
 }
 
-function resolveSubmission(
-  row: DecisionRow,
-  sent: SentHere | null,
-  sendState: LocalSendStatus | null,
-  actor: InboxActorMetadata,
-): ResolvedSubmission {
-  const inbox = row.inbox;
+function resolveSubmission(input: {
+  inbox: InboxDecisionMetadata | undefined;
+  matchedSent: MatchedSent | null;
+  server: InboxSubmissionStatus | null;
+  newerLocal: boolean;
+  sendState: LocalSendStatus | null;
+  actor: InboxActorMetadata;
+}): ResolvedSubmission {
+  const { inbox, matchedSent, server, newerLocal, sendState, actor } = input;
+  if (sendState?.kind === "sending") {
+    return submissionFromLocalStatus(sendState, inbox, actor);
+  }
+  if (newerLocal && matchedSent !== null) {
+    return submissionFromMatchedSent(matchedSent, inbox, actor);
+  }
   if (sendState !== null && sendState.kind !== "sent") {
     return submissionFromLocalStatus(sendState, inbox, actor);
   }
-  const server = serverSubmissionMatches(inbox);
   if (server !== null) return submissionFromServer(server, inbox, actor);
-  if (sent !== null) return submissionFromSentHere(sent, inbox, actor);
+  if (matchedSent !== null) {
+    return submissionFromMatchedSent(matchedSent, inbox, actor);
+  }
   if (sendState !== null) {
     return submissionFromLocalStatus(sendState, inbox, actor);
   }
@@ -308,30 +364,34 @@ function resolveReceipt(
   row: DecisionRow,
   acted: NeedView["acted"][number] | undefined,
   watching: boolean,
-  hasFreshLocalSubmission: boolean,
+  hasNewerSubmission: boolean,
 ): ResolvedReceipt {
   const server = row.inbox?.receipt;
-  const supersededExpired =
-    server?.state === "expired" && hasFreshLocalSubmission;
+  const supersededPrior =
+    hasNewerSubmission &&
+    server !== undefined &&
+    RESENDABLE_RECEIPT_STATES.has(server.state);
   if (
     server !== undefined &&
     server.state !== "awaiting-receipt" &&
-    !supersededExpired
+    !supersededPrior
   ) {
     return receiptFromServer(server, watching);
   }
-  if (acted !== undefined) return receiptFromActed(acted, watching);
-  return receiptAwaiting(supersededExpired ? undefined : server, watching);
+  if (acted !== undefined && !supersededPrior) {
+    return receiptFromActed(acted, watching);
+  }
+  return receiptAwaiting(supersededPrior ? undefined : server, watching);
 }
 
 function forgeLoginFor(
-  matchingSent: SentHere | null,
+  matchedSent: MatchedSent | null,
   sendState: LocalSendStatus | null,
   inbox: InboxDecisionMetadata | undefined,
   activeLogin: string | null,
 ): string | null {
   return (
-    matchingSent?.login ??
+    matchedSent?.login ??
     sendState?.login ??
     inbox?.submission.actor?.forgeLogin ??
     inbox?.actor?.forgeLogin ??
@@ -354,12 +414,12 @@ export function resolveDecisionOutcome(input: {
 }): ResolvedDecisionOutcome {
   const { row, sent, sendState, watching, acted, activeLogin } = input;
   const inbox = row.inbox;
-  const matchingSent = sent !== null && sentMatchesRow(row, sent) ? sent : null;
-  const hasFreshLocal =
-    matchingSent !== null ||
-    sendState?.kind === "sending" ||
-    sendState?.kind === "sent";
-  const forgeLogin = forgeLoginFor(matchingSent, sendState, inbox, activeLogin);
+  const matchedSent = matchSentForRow(row, sent);
+  const serverSub = serverSubmissionMatches(inbox);
+  const newerLocal = isNewerLocalSubmission(matchedSent, serverSub, watching);
+  const hasNewerSubmission =
+    newerLocal || sendState?.kind === "sending" || sendState?.kind === "sent";
+  const forgeLogin = forgeLoginFor(matchedSent, sendState, inbox, activeLogin);
   const actor = mergeActor(inbox?.actor, inbox?.submission.actor, forgeLogin);
   return {
     questionId: inbox?.questionId ?? null,
@@ -367,8 +427,15 @@ export function resolveDecisionOutcome(input: {
     receiver: inbox?.receiver ?? null,
     actor,
     evidence: inbox?.evidence ?? [],
-    submission: resolveSubmission(row, matchingSent, sendState, actor),
-    receipt: resolveReceipt(row, acted, watching, hasFreshLocal),
+    submission: resolveSubmission({
+      inbox,
+      matchedSent,
+      server: serverSub,
+      newerLocal,
+      sendState,
+      actor,
+    }),
+    receipt: resolveReceipt(row, acted, watching, hasNewerSubmission),
   };
 }
 

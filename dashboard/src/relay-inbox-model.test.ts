@@ -17,6 +17,7 @@ import {
 } from "./relay-inbox-model.ts";
 import {
   ANSWER_POLL_MS,
+  ANSWER_WAIT_MS,
   answerReadInterval,
   isWatchingAnswer,
   watchAnswer,
@@ -254,5 +255,163 @@ describe("Relay Inbox model", () => {
     expect(afterResend.submission.state).toBe("submitted");
     expect(afterResend.receipt.state).toBe("awaiting-receipt");
     expect(afterResend.receipt.watching).toBe(true);
+  });
+
+  it("resending after a station refused/held receipt supersedes the old receipt and keeps send-watch polling", () => {
+    const oldUrl =
+      "https://github.com/example-org/web/pull/501#issuecomment-100";
+    const newUrl =
+      "https://github.com/example-org/web/pull/501#issuecomment-200";
+    const need = makeNeed({
+      questionId: "q_resend_refused",
+      optionVersion: "opt_v1",
+      submission: {
+        state: "submitted",
+        at: "2026-12-15T14:30:00.000Z",
+        optionVersion: "opt_v1",
+        reference: `${oldUrl} 2026-12-15T14:30:00.000Z`,
+        actor: { viewerLogin: null, forgeLogin: "maintainer-a" },
+      },
+      receipt: {
+        state: "refused",
+        at: "2026-12-15T14:30:30.000Z",
+        outcome: "refused",
+        detail: "Earlier answer was refused by policy.",
+      },
+    });
+    const view = needView(need, CLOCK);
+    const row = view.rows[0];
+    if (row === undefined) throw new Error("missing row");
+
+    // Before resending, normalized URL strips trailing timestamp.
+    const before = resolveDecisionOutcome({
+      row,
+      sent: null,
+      sendState: null,
+      watching: false,
+      acted: undefined,
+      activeLogin: "maintainer-a",
+    });
+    expect(before.submission.reference).toBe(oldUrl);
+    expect(before.receipt.state).toBe("refused");
+
+    // After resending a newer comment, UI shows new comment + awaiting-receipt, and send-watch keeps polling.
+    const line = fixture("picks").line as LineSnapshot;
+    watchAnswer(need.repo, need.target, [newUrl], 2_000, ["q_resend_refused"]);
+    try {
+      expect(answerReadInterval({ ...line, needs: [need] }, 2_001)).toBe(
+        ANSWER_POLL_MS,
+      );
+    } finally {
+      answerReadInterval(null, 2_000 + ANSWER_WAIT_MS);
+    }
+
+    const after = resolveDecisionOutcome({
+      row,
+      sent: {
+        text: "answer PRRT_one: keep",
+        urls: [newUrl],
+        at: CLOCK.nowMs,
+        login: "maintainer-b",
+        decisions: [
+          {
+            key: row.key,
+            questionId: "q_resend_refused",
+            optionVersion: "opt_v1",
+            url: newUrl,
+          },
+        ],
+      },
+      sendState: null,
+      watching: true,
+      acted: undefined,
+      activeLogin: "maintainer-b",
+    });
+    expect(after.submission.state).toBe("submitted");
+    expect(after.submission.reference).toBe(newUrl);
+    expect(after.submission.actor?.forgeLogin).toBe("maintainer-b");
+    expect(after.receipt.state).toBe("awaiting-receipt");
+    expect(after.receipt.watching).toBe(true);
+  });
+
+  it("pairs per-decision bindings on multi-decision cards and rejects pre-Relay legacy SentHere without bindings", () => {
+    const need1 = makeNeed({ questionId: "q_1", optionVersion: "opt_v2" });
+    const row1 = needView(need1, CLOCK).rows[0];
+    if (row1 === undefined) throw new Error("missing row1");
+
+    // Pre-Relay SentHere with no questionIds/optionVersions/decisions never matches a durable Inbox row.
+    const legacy = resolveDecisionOutcome({
+      row: row1,
+      sent: {
+        text: "old comment",
+        urls: ["https://github.com/example-org/web/pull/501#issuecomment-1"],
+        at: CLOCK.nowMs - 10_000,
+      },
+      sendState: null,
+      watching: false,
+      acted: undefined,
+      activeLogin: null,
+    });
+    expect(legacy.submission.state).toBe("not-sent");
+
+    // Paired decisions: q_1 was sent at opt_v1 (now reframed to opt_v2), while q_2 was sent at opt_v2.
+    // q_1 must NOT falsely match q_2's opt_v2!
+    const multiSent = {
+      text: "two answers",
+      urls: [
+        "https://github.com/example-org/web/pull/501#issuecomment-10",
+        "https://github.com/example-org/web/pull/501#issuecomment-20",
+      ],
+      at: CLOCK.nowMs,
+      login: "maintainer-a",
+      questionIds: ["q_1", "q_2"],
+      optionVersions: ["opt_v1", "opt_v2"],
+      decisions: [
+        {
+          key: row1.key,
+          questionId: "q_1",
+          optionVersion: "opt_v1",
+          url: "https://github.com/example-org/web/pull/501#issuecomment-10",
+        },
+        {
+          key: "PRRT_two",
+          questionId: "q_2",
+          optionVersion: "opt_v2",
+          url: "https://github.com/example-org/web/pull/501#issuecomment-20",
+        },
+      ],
+    };
+    const reframed = resolveDecisionOutcome({
+      row: row1,
+      sent: multiSent,
+      sendState: null,
+      watching: false,
+      acted: undefined,
+      activeLogin: "maintainer-a",
+    });
+    expect(reframed.submission.state).toBe("not-sent");
+
+    // Partial failure on another decision preserves this row's succeeded submission and exact URL.
+    const row2 = {
+      ...row1,
+      key: "PRRT_two",
+      inbox: {
+        ...(row1.inbox as InboxDecisionMetadata),
+        questionId: "q_2",
+        optionVersion: "opt_v2",
+      },
+    };
+    const partial = resolveDecisionOutcome({
+      row: row2,
+      sent: multiSent,
+      sendState: { kind: "failed", detail: "Decision 3 was refused" },
+      watching: false,
+      acted: undefined,
+      activeLogin: "maintainer-a",
+    });
+    expect(partial.submission.state).toBe("submitted");
+    expect(partial.submission.reference).toBe(
+      "https://github.com/example-org/web/pull/501#issuecomment-20",
+    );
   });
 });

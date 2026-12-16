@@ -15,7 +15,7 @@ import { CopyButton } from "./copy.tsx";
 import { DecisionRows } from "./decision-rows.tsx";
 import { InlineDecisionText } from "./decision-text.tsx";
 import { Evidence } from "./fold.tsx";
-import { useKeptTokens } from "./forge-token.ts";
+import { tokenForRepo, useKeptTokens } from "./forge-token.ts";
 import { GutterCard } from "./gutter.tsx";
 import { HostStamp, safeHref } from "./host-stamp.tsx";
 import { ActPill, BareWord, Glyph } from "./icon-word.tsx";
@@ -32,13 +32,72 @@ import {
   useGroupSend,
 } from "./question-group-send.ts";
 import type { GroupMember, QuestionGroupView } from "./question-group-view.ts";
-import { GuardBindings, InboxWorkLinks } from "./relay-inbox.tsx";
+import {
+  DecisionBindings,
+  GuardBindings,
+  InboxWorkLinks,
+} from "./relay-inbox.tsx";
+import type { LocalSendStatus } from "./relay-inbox-model.ts";
 import { relatedWorkId } from "./relay-inbox-model.ts";
 import type { RelayWorkItem } from "./relay-model.ts";
 import { useSentHere } from "./sent.ts";
 import { finishSend, sendKeyOf, useSendState } from "./send-record.ts";
 import { targetWords } from "./question-group-words.ts";
 import { disarmOnLeave, type Picking, usePicking } from "./use-picking.ts";
+
+function memberSendStatus(
+  outcome: TargetOutcome | undefined,
+  state: ReturnType<typeof useSendState>,
+  login: string | null,
+): LocalSendStatus | null {
+  if (state === "sending") return { kind: "sending", login };
+  if (state !== null) {
+    return { kind: "indeterminate", detail: state.uncertain, login };
+  }
+  if (outcome?.kind === "refused") {
+    return {
+      kind: outcome.uncertain ? "indeterminate" : "refused",
+      detail: outcome.reason,
+      login,
+    };
+  }
+  if (outcome?.kind === "not attempted") {
+    return { kind: "failed", detail: outcome.reason, login };
+  }
+  return null;
+}
+
+function MemberInboxMeta({
+  member,
+  outcome,
+  state,
+}: {
+  member: GroupMember;
+  outcome: TargetOutcome | undefined;
+  state: ReturnType<typeof useSendState>;
+}) {
+  const rowsWithInbox = member.rows.filter((r) => r.inbox !== undefined);
+  if (rowsWithInbox.length === 0) return null;
+  const activeLogin = tokenForRepo(member.repo)?.login ?? null;
+  const sendStatus = memberSendStatus(outcome, state, activeLogin);
+  return (
+    <div className="groupTargetInbox">
+      {rowsWithInbox.map((row) => (
+        <DecisionBindings
+          key={row.key}
+          row={row}
+          need={{
+            repo: member.repo,
+            target: member.target,
+            acted: member.acted,
+          }}
+          sendStatus={sendStatus}
+          activeLogin={activeLogin}
+        />
+      ))}
+    </div>
+  );
+}
 
 /** What became of a target's answer, and whether it is left out. */
 function TargetState({
@@ -59,6 +118,7 @@ function TargetState({
   const said = targetWords(member, outcome, sent, current);
   return (
     <>
+      <MemberInboxMeta member={member} outcome={outcome} state={state} />
       {said === null ? null : (
         <span
           className={`sm ${said.fault ? "decFault" : "mut"} groupTargetState`}
@@ -211,7 +271,9 @@ function GroupGuard({
       <GuardBindings
         need={need}
         left={left}
-        activeLogin={send?.login ?? sending?.login ?? null}
+        loginFor={(binding) =>
+          send !== null ? (tokenForRepo(binding.repo)?.login ?? null) : null
+        }
       />
       <ul className="sm">
         {commit.guarded.map((g) => {

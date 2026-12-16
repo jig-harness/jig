@@ -144,6 +144,34 @@ export function uncheckedTargets(
   });
 }
 
+function recordTargetSent(
+  s: TargetSend,
+  urls: readonly string[],
+  login: string,
+): void {
+  const { questionIds, optionVersions, decisions } = postedInboxBindings(
+    s.member.rows,
+    s.answers,
+    urls,
+  );
+  watchAnswer(
+    s.member.repo,
+    s.member.target,
+    [...urls],
+    undefined,
+    questionIds,
+  );
+  keepSent(s.member.repo, s.member.target, {
+    text: postedText(s, urls.length),
+    urls: [...urls],
+    at: Date.now(),
+    login,
+    ...(questionIds.length > 0 ? { questionIds } : {}),
+    ...(optionVersions.length > 0 ? { optionVersions } : {}),
+    ...(decisions.length > 0 ? { decisions } : {}),
+  });
+}
+
 /**
  * Posts one target's comments as the person and keeps what happened in the
  * target's own record, as its own card's Send does: the uncertainty of a
@@ -194,21 +222,7 @@ export async function sendToTarget(
     uncertainKey,
     refused,
   );
-  if (urls.length > 0) {
-    const { questionIds, optionVersions } = postedInboxBindings(
-      s.member.rows,
-      new Set(s.answers.slice(0, urls.length).map((a) => a.key)),
-    );
-    watchAnswer(s.member.repo, s.member.target, urls, undefined, questionIds);
-    keepSent(s.member.repo, s.member.target, {
-      text: postedText(s, urls.length),
-      urls: [...urls],
-      at: Date.now(),
-      login: token.login,
-      ...(questionIds.length > 0 ? { questionIds } : {}),
-      ...(optionVersions.length > 0 ? { optionVersions } : {}),
-    });
-  }
+  if (urls.length > 0) recordTargetSent(s, urls, token.login);
   if (refused === null) return { kind: "sent", urls: [...urls] };
   return { kind: "refused", reason: refused, uncertain: uncertainKey !== null };
 }

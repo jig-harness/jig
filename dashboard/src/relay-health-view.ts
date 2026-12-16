@@ -227,7 +227,7 @@ function hostRowsOf(
 
 function emptyCapacitySummary(
   hosts: readonly RelayHealthHostRow[],
-  excludedStale: readonly RelayHealthHostRow[],
+  staleHosts: readonly RelayHealthHostRow[],
   health: DashboardHealthSummary | undefined,
 ): RelayHealthCapacitySummary {
   if (hosts.length === 0 && health?.capacity != null) {
@@ -251,12 +251,21 @@ function emptyCapacitySummary(
     totalSlots: null,
     occupancy: null,
     occupancyLabel:
-      excludedStale.length > 0 ? "Withheld (stale report)" : "No slot data",
+      staleHosts.length > 0 ? "Withheld (stale report)" : "No slot data",
     unknown: true,
     includedHosts: [],
-    excludedStaleHosts: excludedStale.map((h) => h.name),
-    partialCoverage: excludedStale.length > 0,
+    excludedStaleHosts: staleHosts.map((h) => h.name),
+    partialCoverage: staleHosts.length > 0,
   };
+}
+
+function hasHostSlots(host: RelayHealthHostRow): boolean {
+  return (
+    host.health !== "stale" &&
+    host.includedInCapacity &&
+    host.busySlots !== null &&
+    host.totalSlots !== null
+  );
 }
 
 function buildCapacitySummary(
@@ -265,15 +274,13 @@ function buildCapacitySummary(
   fleetResourcesVisible: boolean,
 ): RelayHealthCapacitySummary | null {
   if (!fleetResourcesVisible) return null;
-  const included = hosts.filter(
-    (h) =>
-      h.includedInCapacity && h.busySlots !== null && h.totalSlots !== null,
-  );
-  const excludedStale = hosts.filter(
-    (h) => h.health === "stale" || !h.includedInCapacity,
+  const included = hosts.filter(hasHostSlots);
+  const staleHosts = hosts.filter((h) => h.health === "stale");
+  const unreportedFresh = hosts.filter(
+    (h) => h.health !== "stale" && !hasHostSlots(h),
   );
   if (included.length === 0) {
-    return emptyCapacitySummary(hosts, excludedStale, health);
+    return emptyCapacitySummary(hosts, staleHosts, health);
   }
   const busySlots = included.reduce((sum, h) => sum + (h.busySlots ?? 0), 0);
   const totalSlots = included.reduce((sum, h) => sum + (h.totalSlots ?? 0), 0);
@@ -286,10 +293,51 @@ function buildCapacitySummary(
     occupancyLabel: `${busySlots} / ${totalSlots} slots${pct}`,
     unknown: false,
     includedHosts: included.map((h) => h.name),
-    excludedStaleHosts: excludedStale.map((h) => h.name),
+    excludedStaleHosts: staleHosts.map((h) => h.name),
     partialCoverage:
-      excludedStale.length > 0 || (health?.capacity?.partialCoverage ?? false),
+      staleHosts.length > 0 ||
+      unreportedFresh.length > 0 ||
+      (health?.capacity?.partialCoverage ?? false),
   };
+}
+
+function partialCoverageDetail(
+  fresh: readonly RelayHealthHostRow[],
+  stale: readonly RelayHealthHostRow[],
+  capacity: RelayHealthCapacitySummary | null,
+  fleetResourcesVisible: boolean,
+): string {
+  const freshNames = fresh.map((h) => h.name).join(", ");
+  const staleNames = stale.map((h) => h.name).join(", ");
+  if (stale.length === 0) {
+    const includedNames = capacity?.includedHosts.join(", ") ?? freshNames;
+    return `Combined capacity includes ${includedNames}; other fresh hosts have no slot readings.`;
+  }
+  if (
+    fleetResourcesVisible &&
+    capacity !== null &&
+    capacity.includedHosts.length > 0
+  ) {
+    return `Combined capacity includes ${capacity.includedHosts.join(", ")}; excluded stale: ${staleNames}.`;
+  }
+  return `Fresh reports from ${freshNames}; stale reports from ${staleNames}.`;
+}
+
+function hostScopeHistoryNote(
+  hosts: readonly RelayHealthHostRow[],
+  hostScope: HostScope,
+  sourceLine: LineSnapshot | null,
+  fleetResourcesVisible: boolean,
+): string | null {
+  if (hostScope === ALL_HOSTS) return null;
+  const name =
+    hosts[0]?.name ??
+    sourceLine?.hosts?.find((h) => h.host === hostScope)?.name ??
+    hostScope;
+  const scope = fleetResourcesVisible
+    ? "live status and capacity"
+    : "live status";
+  return `Host filter shows ${scope} for ${name}. Daily outcome history aggregates all visible repositories.`;
 }
 
 function buildCoverage(
@@ -297,18 +345,14 @@ function buildCoverage(
   capacity: RelayHealthCapacitySummary | null,
   hostScope: HostScope,
   sourceLine: LineSnapshot | null,
+  fleetResourcesVisible: boolean,
 ): RelayHealthCoverage {
-  const selectedHostName =
-    hostScope === ALL_HOSTS
-      ? null
-      : (hosts[0]?.name ??
-        sourceLine?.hosts?.find((h) => h.host === hostScope)?.name ??
-        hostScope);
-  const hostScopedHistoryNote =
-    selectedHostName === null
-      ? null
-      : `Host filter shows live status and capacity for ${selectedHostName}. Daily outcome history aggregates all visible repositories.`;
-
+  const hostScopedHistoryNote = hostScopeHistoryNote(
+    hosts,
+    hostScope,
+    sourceLine,
+    fleetResourcesVisible,
+  );
   if (hosts.length === 0) {
     return {
       kind: "none",
@@ -317,29 +361,37 @@ function buildCoverage(
       hostScopedHistoryNote,
     };
   }
-  const fresh = hosts.filter(
-    (h) => h.health !== "stale" && h.includedInCapacity,
-  );
-  const stale = hosts.filter(
-    (h) => h.health === "stale" || !h.includedInCapacity,
-  );
+  const fresh = hosts.filter((h) => h.health !== "stale");
+  const stale = hosts.filter((h) => h.health === "stale");
 
   if (fresh.length === 0 && stale.length > 0) {
     const names = stale.map((h) => h.name).join(", ");
+    const verb =
+      stale.length === 1 ? "has a stale report" : "have stale reports";
+    const suffix = fleetResourcesVisible
+      ? "; capacity is withheld until a fresh report arrives."
+      : "; waiting for a fresh report.";
     return {
       kind: "stale",
       badge: "Stale report",
-      detail: `${names} ${stale.length === 1 ? "has a stale report" : "have stale reports"}; capacity is withheld until a fresh report arrives.`,
+      detail: `${names} ${verb}${suffix}`,
       hostScopedHistoryNote,
     };
   }
-  if (stale.length > 0 || capacity?.partialCoverage) {
-    const freshNames = fresh.map((h) => h.name).join(", ");
-    const staleNames = stale.map((h) => h.name).join(", ");
+  const partialSlotCoverage =
+    fleetResourcesVisible &&
+    capacity?.partialCoverage === true &&
+    capacity.includedHosts.length > 0;
+  if (stale.length > 0 || partialSlotCoverage) {
     return {
       kind: "partial",
       badge: "Partial coverage",
-      detail: `Combined capacity includes ${freshNames}; excluded stale: ${staleNames}.`,
+      detail: partialCoverageDetail(
+        fresh,
+        stale,
+        capacity,
+        fleetResourcesVisible,
+      ),
       hostScopedHistoryNote,
     };
   }
@@ -481,7 +533,13 @@ export function relayHealthView(input: {
     clock.nowMs,
   );
   const capacity = buildCapacitySummary(hosts, health, fleetResourcesVisible);
-  const coverage = buildCoverage(hosts, capacity, hostScope, sourceLine);
+  const coverage = buildCoverage(
+    hosts,
+    capacity,
+    hostScope,
+    sourceLine,
+    fleetResourcesVisible,
+  );
   const cycleDisplay = buildCycleDisplay(health, series, isFullWindow);
   const maxDailyMerges = series.reduce(
     (max, bucket) => Math.max(max, bucket.merges),

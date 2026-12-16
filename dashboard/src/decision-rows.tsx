@@ -425,7 +425,7 @@ function GuardPanel({
       )}
       <GuardBindings
         need={need}
-        activeLogin={send?.login ?? (sending?.available ? sending.login : null)}
+        loginFor={() => (send !== null ? send.login : null)}
       />
       <ul className="sm">
         {commit.guarded.map((g) => {

@@ -152,7 +152,9 @@ function groupRow(
   framing: DecisionRow["framing"],
   words: (text: string) => string,
 ): DecisionRow {
-  const { digest: _own, ...rest } = row;
+  // Strip single-target digest and durable Inbox metadata: each target renders
+  // its own durable questionId, receiver, and submission/receipt state.
+  const { digest: _own, inbox: _inbox, ...rest } = row;
   const or = (text: string | null) => (text === null ? null : words(text));
   return {
     ...rest,

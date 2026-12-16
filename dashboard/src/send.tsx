@@ -185,9 +185,10 @@ export function useSend(need: NeedView, picking: Picking): Sending | null {
             .join("\n\n");
     const settle = (refused: string | null, uncertainKey: string | null) => {
       if (urls.length > 0) {
-        const { questionIds, optionVersions } = postedInboxBindings(
+        const { questionIds, optionVersions, decisions } = postedInboxBindings(
           need.rows,
-          new Set(commit.answers.slice(0, urls.length).map((a) => a.key)),
+          commit.answers,
+          urls,
         );
         watchAnswer(need.repo, need.target, urls, undefined, questionIds);
         keepSent(need.repo, need.target, {
@@ -197,6 +198,7 @@ export function useSend(need: NeedView, picking: Picking): Sending | null {
           login: token.login,
           ...(questionIds.length > 0 ? { questionIds } : {}),
           ...(optionVersions.length > 0 ? { optionVersions } : {}),
+          ...(decisions.length > 0 ? { decisions } : {}),
         });
       }
       settleSend(

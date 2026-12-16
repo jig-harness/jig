@@ -276,8 +276,7 @@ async function startViewerGrantHarness(mode: "hub" | "local") {
     now: () => nowMs,
     readPr: async () => null,
     readCapacity: () => ok(capacityReport(nowIso)),
-    viewerGrants: grants,
-    ...(source === undefined ? {} : { source }),
+    ...(source === undefined ? { viewerGrants: grants } : { source }),
   });
 
   let activeViewer = "guest@example.com";
@@ -479,22 +478,29 @@ describe("Relay step 4 acceptance: end-to-end viewer-grant enforcement", () => {
       page.on("pageerror", (error) => problems.push(error.message));
 
       try {
-        // 1. Server API enforcement for restricted viewer guest@example.com.
+        // 1. Server API enforcement: unknown viewer is refused; guest@example.com
+        // receives a hub-scoped health snapshot with fleetResourcesVisible: false
+        // and no ungranted repos or fleet capacity.
+        harness.setViewer("intruder@example.com");
+        const intruderRes = await fetch(`${harness.origin}/state`);
+        expect(intruderRes.status).toBe(403);
+
         harness.setViewer("guest@example.com");
         const stateRes = await fetch(`${harness.origin}/state`);
         expect(stateRes.status).toBe(200);
         const stateRaw = await stateRes.text();
+        expect(stateRaw).toContain('"fleetResourcesVisible":false');
         expect(stateRaw).not.toContain(SECRET_REPO);
         expect(stateRaw).not.toContain(SECRET_ACCOUNT);
         expect(stateRaw).not.toContain("busySlots");
 
         const capRes = await fetch(`${harness.origin}/capacity`);
-        expect(capRes.status).toBe(403);
+        expect(capRes.status).toBe(503);
         const capBody = (await capRes.json()) as {
           ok: false;
           failure: { code: string };
         };
-        expect(capBody.failure.code).toBe("viewer-refused");
+        expect(capBody.failure.code).toBe("capacity-unavailable");
 
         // 2. Browser UI across all 4 Relay views for guest@example.com.
         await page.goto(`${harness.origin}/?view=work`);
@@ -525,6 +531,9 @@ describe("Relay step 4 acceptance: end-to-end viewer-grant enforcement", () => {
             .locator(".relayHealth")
             .getAttribute("data-fleet-resources-visible"),
         ).toBe("false");
+        expect(
+          await page.locator('[data-health-metric="merges"]').count(),
+        ).toBe(1);
         expect(await page.locator("[data-health-fleet-hidden]").count()).toBe(
           1,
         );
@@ -581,16 +590,37 @@ describe("Relay step 4 acceptance: end-to-end viewer-grant enforcement", () => {
 
       try {
         harness.setViewer("guest@example.com");
+        const stateRes = await fetch(`${harness.origin}/state`);
+        expect(stateRes.status).toBe(200);
+        const stateRaw = await stateRes.text();
+        expect(stateRaw).not.toContain(SECRET_REPO);
+        expect(stateRaw).not.toContain(SECRET_ACCOUNT);
+        expect(stateRaw).not.toContain("busySlots");
+
+        const capRes = await fetch(`${harness.origin}/capacity`);
+        expect(capRes.status).toBe(403);
+        const capBody = (await capRes.json()) as {
+          ok: false;
+          failure: { code: string };
+        };
+        expect(capBody.failure.code).toBe("viewer-refused");
+
         await page.goto(`${harness.origin}/?view=capacity`);
         await shows(page, ".pCapacity");
         // Must NOT bounce to full-page Refused screen on 403 viewer-refused from /capacity.
         expect(await page.locator(".relayNav").isVisible()).toBe(true);
         await until(
-          "CapacityView marks fleet visibility restricted after viewer-refused",
+          "Health and Capacity views mark fleet visibility restricted after viewer-refused",
           async () =>
+            (await page
+              .locator(".relayHealth")
+              .getAttribute("data-fleet-resources-visible")) === "false" &&
             (await page
               .locator(".pCapacity")
               .getAttribute("data-fleet-visibility")) === "restricted",
+        );
+        expect(await page.locator("[data-health-fleet-hidden]").count()).toBe(
+          1,
         );
         expect(await page.locator(".capacityAccount").count()).toBe(0);
         await assertNoSecretLeakage(page);
@@ -601,6 +631,11 @@ describe("Relay step 4 acceptance: end-to-end viewer-grant enforcement", () => {
           "example-org/web",
         );
         await assertNoSecretLeakage(page);
+
+        // Owner viewer on the same local server can read /capacity cleanly.
+        harness.setViewer("owner@example.com");
+        const ownerCapRes = await fetch(`${harness.origin}/capacity`);
+        expect(ownerCapRes.status).toBe(200);
 
         expect(problems).toEqual([]);
       } finally {

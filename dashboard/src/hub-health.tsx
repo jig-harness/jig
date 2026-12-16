@@ -105,7 +105,7 @@ function HubDetails({
 }) {
   return (
     <div className="hubDetails">
-      {health.jobs.length === 0 ? null : (
+      {!fleetResourcesVisible || health.jobs.length === 0 ? null : (
         <div className="hubGroup">
           <h4 className="sm">Scheduled jobs</h4>
           <dl className="kv sm">
@@ -192,14 +192,19 @@ function HostRow({ host, clock }: { host: LineHost; clock: Clock }) {
 export function HubHealthPanel({
   line,
   clock,
+  fleetResourcesVisible: fleetOverride,
 }: {
   line: LineSnapshot | null;
   clock: Clock;
+  fleetResourcesVisible?: boolean | undefined;
 }) {
   if (line === null) return null;
   const health = line.hubHealth;
   const hosts = line.hosts ?? [];
-  const fleetResourcesVisible = line.health?.fleetResourcesVisible !== false;
+  const fleetResourcesVisible =
+    fleetOverride !== undefined
+      ? fleetOverride
+      : line.health?.fleetResourcesVisible !== false;
   if (health === undefined && hosts.length === 0) return null;
 
   return (
