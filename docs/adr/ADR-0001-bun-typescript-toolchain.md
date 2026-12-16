@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "Jig's runnable tooling, gates and skills are written in TypeScript and run with Bun"
 lifecycle: permanent
-version: "1.2"
-last_updated: 2026-11-03
+version: "1.3"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-10-04
 supersedes: ~
@@ -15,7 +15,7 @@ tags: [adr, toolchain]
 
 # ADR-0001: Bun and TypeScript for Jig's tooling and gates
 
-**Status:** Approved · **Date:** 2026-10-04 · **Deciders:** Jig's maintainers
+**Status:** Amended · **Date:** 2026-10-04 · **Deciders:** Jig's maintainers
 
 ## Context
 
@@ -104,3 +104,19 @@ packages, minified, and the generated-file check and
 `dashboard/build.test.ts` rebuild it and compare byte for byte,
 so it cannot drift or be edited by hand. Its licences are listed in one file beside
 it.
+
+### 2026-12-16 — Build the hosted components in one workspace (v1.3)
+
+For the [hosted hub](../../design/hosted-hub.md), a change to a shared
+message can require rebuilding several clients. Use Bun workspaces for
+the new packages. They share the root `bun.lock` and use only `bun install`.
+Use pinned [Turborepo](../../GLOSSARY.md#turborepo) to order their build
+and verification tasks. Keep the Bun commands runnable directly.
+Reconsider pnpm if a trial on the same builds shows a material gain
+in reliability, isolation or installed size.
+
+The [build checks](../../design/hub-verification.md#how-to-build-and-release)
+must reproduce the same artifacts from a clean checkout and a cached
+build. A cache hit cannot authorize a [release](ADR-0004-change-notes-released-after-the-merge.md).
+Keep build tools and [formal verification](../../GLOSSARY.md#formal-verification)
+tools out of installed packages.

@@ -1,11 +1,11 @@
 ---
 title: "ADR-0013: Components share records, not a daemon"
 type: adr
-status: draft
-description: "Jig's components share registered records on the machine, in the working tree and on the forge and tracker, and each derives what to do from records it does not own; no resident daemon or message bus coordinates them, one resident reader per machine may serve a person's view of them, a chat bridge may turn a person's click into one request, and the record names the conditions for reopening that"
+status: amended
+description: "Jig's components share registered records. Managed mode allows a resident dispatcher that calls out to the hub and resumes from those records."
 lifecycle: permanent
-version: "1.6"
-last_updated: 2026-11-30
+version: "1.7"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-11-04
 supersedes: ~
@@ -15,7 +15,7 @@ tags: [adr, records, dispatcher, drive, dark-factory, dashboard]
 
 # ADR-0013: Components share records, not a daemon
 
-**Status:** Draft · **Date:** 2026-11-04 · **Deciders:** Jig's maintainers through pull-request review
+**Status:** Amended · **Date:** 2026-11-04 · **Deciders:** Jig's maintainers through pull-request review
 
 ## Context
 
@@ -61,6 +61,9 @@ weigh against it.
   coordinator these constraints weigh against.
 
 ## Decision
+
+The [managed mode amendment](#2026-12-16--a-resident-dispatcher-in-managed-mode-v17)
+limits the rule against resident processes below.
 
 Jig's components share records through registered envelopes on three
 media: the machine, the working tree, and the forge and tracker. Every
@@ -173,6 +176,26 @@ the hub's where one runs, is not checked, nor that the dashboard listens only on
 loopback or on a front's socket; review holds both.
 
 ## Amendments
+
+### 2026-12-16 · A resident dispatcher in managed mode (v1.7)
+
+A decision on one host may unblock work on another within seconds. In
+[managed mode](../../GLOSSARY.md#managed-mode) a supervised dispatcher
+stays up to wait for changes and local deadlines. Both the
+[attached dispatcher](ADR-0011-the-dispatcher-targets-orca-first.md)
+and a remote one open their own connections to the
+[hosted hub](../../design/hosted-hub.md) and accept no inbound connection.
+The cutover retires independent timer dispatch. A person can still run
+the local harness directly without any service.
+
+The hub owns the workflow records defined by
+[ADR-0016](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md).
+The host records pending work before advancing its cursor and keeps
+results until acknowledged. A restart recovers from registered records.
+Each delivery, renewal and task runs with its own deadline and failure
+boundary under [ADR-0012](ADR-0012-failures-as-values.md). An idle wait
+or a failed task must leave unrelated renewals able to run. Test recovery
+on both sides of cursor advancement and a stalled task across renewal.
 
 ### 2026-11-30 · The dashboard's act route runs `jig send` (v1.6)
 

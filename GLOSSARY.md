@@ -61,11 +61,13 @@ make, use the entry's term instead.
 
 <a id="grant-revision"></a>
 
-- **Grant revision** — the monotonically increasing version of a viewer's
-  access grant. A protected response names the revision and expiry that
-  authorized it, allowing the browser to reject a late response from an older
-  or broader grant. Its policy authority assigns revisions in policy-update
-  order and persists that sequence across restart; a changed authority instance
+- **Grant revision** — the increasing version of one access grant.
+  A viewer and a host each have their own sequence. A protected response
+  names the revision and expiry that authorized it so the browser can
+  reject a late response from an older or broader grant. The hub checks
+  the host's revision when [granting work](design/hub-interfaces.md#changing-access-across-partitions).
+  The policy authority assigns revisions in policy-update order and
+  preserves that sequence across restarts. A changed authority instance
   requires a fresh authorization handshake.
 
 <a id="authorization-ledger"></a>
@@ -84,7 +86,8 @@ make, use the entry's term instead.
   hub-sealed credentials. The host keeps the private key locally and the
   *hub* records the public key on the enrollment and its revocation
   tombstone, so the host can sign `POST /v1/leave` and the hub can verify
-  it after revocation.
+  it after revocation. [Managed mode](design/hub-interfaces.md#registering-a-dispatcher)
+  also requires the host to prove possession on each enrolled request.
 
 <a id="scope-invalidation"></a>
 
@@ -449,6 +452,13 @@ make, use the entry's term instead.
   outcome can go either way: a success arm holding the value, or an error arm
   whose error carries a tag the caller branches on. One type per repository;
   a second shape for the same idea is a second channel.
+- <a id="effect"></a>**Effect** — a description of work that declares the
+  value it can produce, the failures a caller can handle and the services it
+  needs. The TypeScript library of the same name is a candidate for running
+  such work in the [hosted hub](design/hub-reliability.md).
+- <a id="circuit-breaker"></a>**Circuit breaker** — a rule that temporarily
+  refuses calls to a dependency after repeated failures, then admits a
+  bounded probe before resuming traffic.
 - **Domain error** — a typed error carrying a registered code and the
   metadata the code declares (severity, message key, recovery hint). It is
   what crosses a module boundary, and the only error the *error boundary*
@@ -691,6 +701,20 @@ make, use the entry's term instead.
 - **Cost per change** — the runner-minutes spent on CI per merged change,
   counting every run on the change's heads and its post-merge run; the
   number that makes a per-push leg comparable with CI.
+- <a id="formal-verification"></a>**Formal verification** — checking a
+  precise rule against a mathematical model or proving it under stated
+  assumptions. To test whether the running system follows the model,
+  [replay the same steps](design/hub-verification.md#how-to-replay-a-failure)
+  against the implementation and compare outcomes.
+- <a id="quint"></a>**Quint** — a language for modeling how a system
+  changes in steps. A model checker such as Apalache searches for steps
+  that break a rule within chosen bounds.
+- <a id="lean"></a>**Lean** — a proof assistant. Lean 4 checks that the
+  argument for a statement follows from its definitions and assumptions.
+- <a id="turborepo"></a>**Turborepo** (Turbo) — a tool that orders
+  build and test tasks by their dependencies and reuses matching
+  results. The [hub proposal](design/hub-verification.md#how-to-build-and-release)
+  uses it across packages managed together by Bun.
 - **Verification leg** — one of the places a check runs for one change: the
   editor, a pre-commit or pre-push hook, a remote sandbox, CI. CI is the
   *authoritative leg*, the only one a merge waits for; the others give
@@ -3384,9 +3408,52 @@ make, use the entry's term instead.
   See [the unlock design](design/priorities-and-overview.md#phone-unlock-and-browser-evidence).
 - **Hub** — Jig's *shared control plane*: one service that enrolled hosts
   call, a *portable core* run by an *adapter* (`jig hub serve`, a Bun
-  process with SQLite, first). Optional: a host that never enrolls, or
-  whose hub does not answer, dispatches alone. See
-  [design/control-plane.md](design/control-plane.md).
+  process with SQLite, first). Today a team can dispatch without one. See
+  [the control plane](design/control-plane.md) and
+  [the proposed hosted application](design/hosted-hub.md).
+- <a id="hub-instance"></a>**Hub instance** — one independently trusted
+  *hub* with a stable identity, its own keys, permissions and data.
+  A **deployment** is the infrastructure running it. Moving a hub to
+  another machine can preserve the instance. See the [proposed
+  boundary](design/hub-data.md#instance-boundaries).
+- <a id="managed-mode"></a>**Managed mode** — the proposed way to automate
+  dispatch. One *hub* schedules the work. The host decides whether
+  it can run each task. The host needs current authority to admit a new
+  launch or write. See [the hosted hub](design/hosted-hub.md).
+- <a id="attached-dispatcher"></a>**Attached dispatcher** — a dispatcher
+  installed alongside the [proposed hosted hub](design/hosted-hub.md)
+  on one machine. It runs under a separate account and follows the same
+  rules as a remote execution host.
+- <a id="integration-runtime"></a>**Integration runtime** — a separately
+  installed connector for a [private hub](design/hosted-hub.md#what-each-installation-includes).
+  It reads changes from approved sources and reports observations to the
+  hub. It has no authority to run tasks or change those sources.
+- <a id="authority-generation"></a>**Authority generation** — the increasing
+  number that identifies which coordinator may schedule a repository's
+  work in the [hosted hub proposal](design/hosted-hub.md). A handover or
+  restore must exclude attempts from earlier generations.
+- <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
+  worker for one task in [managed mode](design/hosted-hub.md). The work
+  identifier stays the same across retries. An **attempt** identifies one
+  grant to run it and report a result.
+- <a id="idempotency-key"></a>**Idempotency key** — a stable identifier for
+  one intended request or effect. A receiver can recognize a retry and
+  return the recorded result without repeating the action.
+- <a id="viewer-feed"></a>**Viewer feed** — the [hosted dashboard's](design/hosted-hub.md)
+  proposed stream of changed rows and removals a viewer may see. Each
+  batch updates the affected views together.
+- <a id="lower-camel-case"></a>**Lower camel case** — join words, starting
+  with a lowercase letter and capitalizing each later word, as in
+  `expectedRevision`. In **kebab case**, join lowercase words with
+  hyphens, as in `expected-revision`.
+- <a id="typebox"></a>**TypeBox** — a library for describing the shape of
+  data once and deriving both [JSON Schema](https://json-schema.org/draft/2020-12)
+  rules for checking values and TypeScript types for callers.
+  See the [proposed protocol workspace](design/hub-interfaces.md#one-definition-for-each-message).
+- <a id="elysia-and-eden-treaty"></a>**Elysia and Eden Treaty** — a web
+  framework and a client that derives TypeScript types from the server's
+  routes. The [proposed hub interfaces](design/hub-interfaces.md) use them
+  at the web boundary.
 - <a id="hub-enrollment"></a>**Hub enrollment** — the process of registering a
   dispatcher host with a *hub*. A hub administrator approves which repositories
   and tracker queues the host may access. The host saves the hub's verified
@@ -3406,8 +3473,9 @@ make, use the entry's term instead.
 - <a id="port-and-adapter"></a>**Port and adapter (hub)** — a port is one small interface through which
   the *hub*'s *portable core* asks for something its platform provides,
   such as storage or a timer; an adapter implements every port for one
-  platform and runs the core there: a Bun process with SQLite (also a
-  container image), or Cloudflare Workers with Durable Objects.
+  platform and runs the core there. The Bun process uses SQLite and
+  can run in a container. [Other deployments](design/hub-data.md#database-design)
+  are under consideration.
   Unrelated to a *tracker adapter*.
 - **Portability gate** — the check `bun run gates` runs
   (`scripts/check-portability.ts`) that keeps the *hub*'s *portable core*
@@ -3595,16 +3663,16 @@ make, use the entry's term instead.
   from the host's other users and files. `jig install hub` builds the
   *hub*'s image locally from the installed plugin copy and never pushes it
   to a registry.
-- **Drizzle** — an object-relational mapper (ORM) for TypeScript: a
+- <a id="drizzle"></a>**Drizzle** — an object-relational mapper (ORM) for TypeScript: a
   library that declares database tables in code and builds typed queries
   against them, with drivers for SQLite, PostgreSQL and serverless
   databases, and `drizzle-kit`, its tool that writes migrations. The *hub*
   keeps its tables through it.
-- **Partition (hub)** — the unit the *hub*'s storage keeps apart and
-  changes atomically: one per repository, one per host, and one directory
-  of what the hub knows. Every row sits in exactly one, every key starts
-  with it, and no change spans two, so an adapter may keep each partition
-  in a store of its own.
+- <a id="hub-partition"></a>**Partition (hub)** — the unit of data a
+  *hub* can change atomically. Repository facts, host reports and the
+  directory have separate partitions. The [hosted proposal](design/hub-data.md#storage-and-retention)
+  keeps all coordinated work for one instance in a shared work partition.
+  Each operation runs in one partition, even if several share a database.
 - **In-flight read** — the row that lets one unit of the *hub*'s work at a
   time read a target (a pull request, an issue) through from its source: a
   unit takes it before reading, with a deadline 30 seconds away, and

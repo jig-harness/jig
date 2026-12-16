@@ -1,0 +1,282 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img"
+           aria-labelledby="jig-hub-title jig-hub-desc" fill="#f4f9ff" font-family="Manrope, Segoe UI, Arial, sans-serif" id="jig-hub-root">
+        <title id="jig-hub-title">Jig · The hosted hub · Proposed architecture</title>
+        <desc id="jig-hub-desc">The hub tracks source changes for the live dashboard even when dispatchers are offline, schedules tasks for enrolled hosts and lets only the trusted host publisher apply a worker’s proposed changes.</desc>
+        <metadata>
+Manrope subset from the Relay website prototype.
+Copyright 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION &amp; CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+</metadata>
+        <style>
+          @font-face {
+            font-family: "Manrope";
+            font-weight: 200 800;
+            src: url("data:font/woff2;base64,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") format("woff2");
+          }
+        </style>
+        <defs>
+      <style>#jig-hub-root { color: #f4f9ff; font-family: Manrope, "Segoe UI", Arial, sans-serif; }
+      #jig-hub-root .heading { font-size: 44px; font-weight: 650; letter-spacing: -.045em; word-spacing: .045em; }
+      #jig-hub-root .topic { font-size: 22px; font-weight: 650; letter-spacing: -.03em; word-spacing: .04em; }
+      #jig-hub-root .caption { font-size: 16px; font-weight: 500; fill: #a9bdce; }
+      #jig-hub-root .technical { font: 500 12px "SFMono-Regular", Consolas, "Liberation Mono", monospace; letter-spacing: .075em; }
+      #jig-hub-root .symbol { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+</style>
+          <marker id="jig-hub-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M1 1L5 3.5L1 6" fill="none" stroke="#a9bdce" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.25"/>
+          </marker>
+          <marker id="jig-hub-arrow-accent" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M1 1L5 3.5L1 6" fill="none" stroke="#81ffe0" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.25"/>
+          </marker>
+          <marker id="jig-hub-arrow-link" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M1 1L5 3.5L1 6" fill="none" stroke="#8acaff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.25"/>
+          </marker>
+          <pattern id="jig-hub-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <circle cx="10" cy="10" r=".85" fill="#273d50"/>
+          </pattern>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#08111c"/>
+        <g aria-hidden="true" transform="translate(36 4) scale(1.0864)">
+          <path d="m18.67 26.33v4.99c0 0.23-0.19 0.41-0.42 0.41h-5.2c-0.6 0-1.07 0.42-1.07 0.99v5.21c0 0.29-0.22 0.51-0.51 0.51h-5.57c-0.25 0-0.43-0.18-0.43-0.43v-8.99c0-0.5 0.18-0.95 0.53-1.28l1.25-1.22c0.36-0.35 0.86-0.57 1.38-0.57h9.62c0.23 0 0.42 0.16 0.42 0.38z" fill="#f4f9ff"></path>
+              <path d="m21.03 26.33v4.99c0 0.23 0.19 0.41 0.42 0.41h5.16c0.6 0 1.09 0.42 1.09 0.99v5.15c0 0.32 0.23 0.57 0.55 0.57h5.55c0.24 0 0.41-0.15 0.41-0.39v-9.03c0-0.5-0.18-0.95-0.53-1.28l-1.25-1.22c-0.36-0.35-0.86-0.57-1.38-0.57h-9.6c-0.23 0-0.42 0.16-0.42 0.38z" fill="#f4f9ff"></path>
+              <path d="m18.67 53.29v-4.92c0-0.24-0.19-0.42-0.42-0.42h-5.17c-0.61 0-1.1-0.49-1.1-1.1v-5.07c0-0.26-0.2-0.44-0.45-0.44h-5.61c-0.25 0-0.45 0.18-0.45 0.44v8.76c0 0.52 0.21 1.02 0.58 1.39l1.2 1.18c0.38 0.37 0.93 0.6 1.48 0.6h9.52c0.23 0 0.42-0.19 0.42-0.42z" fill="#f4f9ff"></path>
+              <path d="m21.03 53.29v-4.92c0-0.24 0.19-0.42 0.42-0.42h5.16c0.62 0 1.11-0.46 1.11-1.07v-5.07c0-0.26 0.19-0.47 0.45-0.47h5.62c0.24 0 0.42 0.15 0.42 0.4v8.8c0 0.52-0.21 1.02-0.58 1.39l-1.2 1.21c-0.36 0.37-0.88 0.57-1.4 0.57h-9.58c-0.23 0-0.42-0.19-0.42-0.42z" fill="#f4f9ff"></path>
+              <rect x="14.16" y="34.07" width="11.42" height="11.52" rx=".6523" fill="#81ffe0"></rect>
+              <path d="m46.76 28.42v13.57c0 1.79-0.9 2.6-1.98 2.6-1.11 0-1.76-0.79-1.69-2.1h-4.37c-0.38 3.82 1.57 6.48 5.9 6.48 4.23 0 7.14-2.52 7.14-6.73v-13.82h-5z" fill="#f4f9ff"></path>
+              <circle cx="55.86" cy="29.63" r="2.683" fill="#f4f9ff"></circle>
+              <rect x="53.58" y="33.84" width="4.763" height="14.77" fill="#f4f9ff"></rect>
+              <path d="m70.71 33.84v1.33c-0.95-1.13-2.39-1.75-4.07-1.75-3.88 0-6.79 3.06-6.79 7.34 0 4.57 3.32 7.51 6.98 7.51 1.61 0 3.02-0.64 3.85-1.58v1.13c0 1.87-1.54 3.17-3.14 3.17-1.31 0-2.35-0.69-2.65-1.55l-4.56 0.7c0.43 2.61 3.58 4.81 7.14 4.81 4.34 0 7.9-2.64 7.9-7.28v-13.83h-4.66zm-3.11 10.2c-1.8 0-3.12-1.45-3.12-3.28 0-1.85 1.37-3.21 3.12-3.21 1.73 0 3.16 1.36 3.16 3.21 0 1.86-1.4 3.28-3.16 3.28z" fill="#f4f9ff"></path>
+        </g>
+        <path d="M144 36V60" stroke="#273d50" stroke-width="2"/>
+        <text x="164" y="52" class="technical" fill="#81ffe0">ARCHITECTURE / PROPOSAL</text>
+        <text x="40" y="116" class="heading">The hosted <tspan fill="#81ffe0">hub.</tspan></text>
+        <text x="1240" y="112" text-anchor="end" fill="#a9bdce" font-size="18" font-weight="500">A new pull request appears on your phone even when every dispatcher is offline.</text>
+
+        <!-- The private host boundary excludes the worker's isolated environment. -->
+        <rect x="40" y="152" width="1200" height="472" rx="18" fill="#0b1824" stroke="#273d50"/>
+        <rect x="40" y="152" width="1200" height="472" rx="18" fill="url(#jig-hub-grid)"/>
+        <rect x="64" y="424" width="772" height="176" rx="16" fill="#0e1e2b" stroke="#a9bdce" stroke-width="1.5" stroke-dasharray="6 6"/>
+        <rect x="244" y="412" width="300" height="24" rx="4" fill="#0b1824"/>
+        <text class="technical" x="260" y="428" fill="#a9bdce">ENROLLED HOST · ATTACHED OR REMOTE</text>
+
+        <!-- Traffic flows from each open circle in the direction of the arrow. -->
+        <g fill="none" stroke-width="2.25">
+          <path d="M336 264H476" stroke="#81ffe0" marker-end="url(#jig-hub-arrow-accent)"/>
+          <path d="M944 236H804" stroke="#a9bdce" marker-end="url(#jig-hub-arrow)"/>
+          <path d="M804 292H944" stroke="#8acaff" stroke-dasharray="6 4" marker-end="url(#jig-hub-arrow-link)"/>
+          <path d="M584 448V348" stroke="#a9bdce" marker-end="url(#jig-hub-arrow)"/>
+          <path d="M696 348V448" stroke="#8acaff" stroke-dasharray="6 4" marker-end="url(#jig-hub-arrow-link)"/>
+          <path d="M804 488H944" stroke="#a9bdce" marker-end="url(#jig-hub-arrow)"/>
+          <path d="M944 536H804" stroke="#8acaff" stroke-dasharray="6 4" marker-end="url(#jig-hub-arrow-link)"/>
+          <path d="M476 512H336" stroke="#a9bdce" marker-end="url(#jig-hub-arrow)"/>
+          <path d="M208 456V348" stroke="#81ffe0" marker-end="url(#jig-hub-arrow-accent)"/>
+        </g>
+        <g class="technical" text-anchor="middle" fill="#a9bdce">
+          <rect x="364" y="240" width="84" height="16" fill="#0b1824"/>
+          <text x="406" y="252" fill="#81ffe0">UPDATES</text>
+          <rect x="816" y="212" width="116" height="16" fill="#0b1824"/>
+          <text x="874" y="224">SCOPED READS</text>
+          <rect x="820" y="268" width="108" height="16" fill="#0b1824"/>
+          <text x="874" y="280" fill="#8acaff">VIEWER FEED</text>
+          <rect x="452" y="384" width="124" height="24" fill="#0b1824"/>
+          <text x="572" y="400" text-anchor="end">CLAIMS, HEALTH</text>
+          <rect x="704" y="384" width="128" height="24" fill="#0b1824"/>
+          <text x="708" y="400" text-anchor="start" fill="#8acaff">FEED + GRANTS</text>
+          <rect x="840" y="464" width="88" height="16" fill="#0b1824"/>
+          <text x="880" y="476">WORK ORDER</text>
+          <rect x="840" y="512" width="88" height="16" fill="#0b1824"/>
+          <text x="880" y="524" fill="#8acaff">PROPOSAL</text>
+          <rect x="348" y="488" width="116" height="16" fill="#0e1e2b"/>
+          <text x="406" y="500">WRITE REQUEST</text>
+          <rect x="216" y="376" width="84" height="24" fill="#0b1824"/>
+          <text x="220" y="392" text-anchor="start" fill="#81ffe0">PUBLISH</text>
+        </g>
+
+        <!-- Independent discovery and viewing. -->
+        <g text-anchor="middle">
+          <g class="symbol" stroke="#a9bdce" transform="translate(176 188)" aria-hidden="true">
+            <rect x="0" y="0" width="44" height="40" rx="6" fill="#0e1e2b" opacity=".45"/>
+            <rect x="8" y="8" width="44" height="40" rx="6" fill="#0e1e2b" opacity=".75"/>
+            <rect x="16" y="16" width="44" height="40" rx="6" fill="#142837" stroke="#f4f9ff"/>
+            <path d="M30 30V42M44 30Q44 36 38 36H30" stroke="#f4f9ff"/>
+            <circle cx="30" cy="28" r="3" fill="#142837" stroke="#f4f9ff"/>
+            <circle cx="30" cy="44" r="3" fill="#142837" stroke="#f4f9ff"/>
+            <circle cx="44" cy="28" r="3" fill="#142837" stroke="#f4f9ff"/>
+          </g>
+          <text x="208" y="281" class="topic">Code, issues and builds</text>
+          <text x="208" y="310" class="caption">Signed webhooks or a private</text>
+          <text x="208" y="333" class="caption">read-only poller report changes.</text>
+        </g>
+        <g>
+          <rect x="476" y="180" width="328" height="168" rx="16" fill="#0e282c" stroke="#81ffe0" stroke-width="2"/>
+          <g class="symbol" stroke="#81ffe0" transform="translate(504 204)" aria-hidden="true">
+            <ellipse cx="16" cy="6" rx="15" ry="5"/>
+            <path d="M1 6V25C1 32 31 32 31 25V6M1 15C1 22 31 22 31 15"/>
+          </g>
+          <text x="552" y="228" class="topic" fill="#81ffe0">Hosted hub</text>
+          <path d="M504 252H776" stroke="#81ffe0" stroke-opacity=".25"/>
+          <text x="504" y="279" font-size="16" font-weight="500">Stores facts and work history.</text>
+          <text x="504" y="303" font-size="16" font-weight="500">Schedules eligible tasks.</text>
+          <text x="504" y="327" font-size="16" font-weight="500">Records grants and results.</text>
+        </g>
+        <g text-anchor="middle">
+          <g class="symbol" transform="translate(1040 188)" stroke="#f4f9ff" aria-hidden="true">
+            <rect x="0" y="0" width="68" height="46" rx="6" fill="#142837"/>
+            <path d="M0 12H68M32 46V54M22 54H42M10 6H11M17 6H18"/>
+            <path d="M12 24H36M12 32H27" stroke="#8acaff"/>
+            <rect x="54" y="14" width="24" height="42" rx="5" fill="#0e1e2b"/>
+            <path d="M63 50H69M60 26H72M60 32H68" stroke="#8acaff"/>
+          </g>
+          <text x="1076" y="281" class="topic">Live dashboard</text>
+          <text x="1076" y="310" class="caption">A browser or phone loads a REST</text>
+          <text x="1076" y="333" class="caption">snapshot, then follows changes.</text>
+        </g>
+        <!-- The dispatcher retains the account and publisher credentials. -->
+        <g text-anchor="middle">
+          <g class="symbol" stroke="#f4f9ff" transform="translate(99 464)" aria-hidden="true">
+            <path d="M12 1L22 5V11C22 17 18 21 12 23C6 21 2 17 2 11V5Z"/>
+            <path d="M7.5 12L11 15.5L17 9"/>
+          </g>
+          <text x="224" y="484" class="topic">Trusted publisher</text>
+          <text x="208" y="523" class="caption">Rechecks the source and gets</text>
+          <text x="208" y="546" class="caption">permission from the hub</text>
+          <text x="208" y="569" class="caption">for each write.</text>
+          <g class="symbol" stroke="#f4f9ff" transform="translate(568 464)" aria-hidden="true">
+            <rect width="24" height="9" rx="2"/>
+            <rect y="14" width="24" height="9" rx="2"/>
+            <path d="M5 4.5H7M5 18.5H7"/>
+          </g>
+          <text x="656" y="484" class="topic">Dispatcher</text>
+          <text x="640" y="523" class="caption">Opens one feed per host.</text>
+          <text x="640" y="546" class="caption">Claims tasks, reports health</text>
+          <text x="640" y="569" class="caption">and holds the credentials.</text>
+          <rect x="944" y="424" width="272" height="176" rx="16" fill="#0e1e2b" stroke="#456075" stroke-width="1.5"/>
+          <g class="symbol" stroke="#f4f9ff" transform="translate(980 464)" aria-hidden="true">
+            <path d="M12 0L23 6V18L12 24L1 18V6ZM1 6L12 12L23 6M12 12V24"/>
+          </g>
+          <text x="1096" y="484" class="topic">Isolated worker</text>
+          <text x="1080" y="523" class="caption">Handles one leased task</text>
+          <text x="1080" y="546" class="caption">and proposes changes.</text>
+          <g stroke="#ff9e92" class="symbol" transform="translate(1010 571)" aria-hidden="true">
+            <circle r="7"/><path d="M-5 -5L5 5"/>
+          </g>
+          <text x="1090" y="576" font-size="16" font-weight="600" fill="#ff9e92">No direct writes</text>
+        </g>
+        <g stroke-width="2.25" fill="#0b1824">
+          <circle cx="336" cy="264" r="5" stroke="#81ffe0"/>
+          <circle cx="944" cy="236" r="5" stroke="#a9bdce"/>
+          <circle cx="804" cy="292" r="5" stroke="#8acaff"/>
+          <circle cx="584" cy="448" r="5" stroke="#a9bdce"/>
+          <circle cx="696" cy="348" r="5" stroke="#8acaff"/>
+          <circle cx="804" cy="488" r="5" stroke="#a9bdce"/>
+          <circle cx="944" cy="536" r="5" stroke="#8acaff"/>
+          <circle cx="476" cy="512" r="5" stroke="#a9bdce"/>
+          <circle cx="208" cy="456" r="5" stroke="#81ffe0"/>
+        </g>
+        <g class="symbol" stroke="#f4f9ff" transform="translate(44 660)" aria-hidden="true">
+          <path d="M1 4L9 12L1 20M13 20H23"/>
+        </g>
+        <text x="84" y="678" font-size="16" font-weight="700">Local harness</text>
+        <text x="208" y="678" class="caption">Unmanaged work runs without the hub.</text>
+        <g class="caption">
+          <path d="M736 672H772" fill="none" stroke="#81ffe0" stroke-width="2.25" marker-end="url(#jig-hub-arrow-accent)"/>
+          <text x="788" y="678">Source update</text>
+          <path d="M948 672H984" fill="none" stroke="#a9bdce" stroke-width="2.25" marker-end="url(#jig-hub-arrow)"/>
+          <text x="1000" y="678">Request</text>
+          <path d="M1140 672H1176" fill="none" stroke="#8acaff" stroke-width="2.25" stroke-dasharray="6 4" marker-end="url(#jig-hub-arrow-link)"/>
+          <text x="1192" y="678">Reply</text>
+        </g>
+      </svg>
