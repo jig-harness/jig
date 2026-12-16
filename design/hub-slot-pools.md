@@ -28,11 +28,12 @@ compute-bound or idle. During a hub outage or startup quarantine, each host fall
 back to its own local `max_per_account` limit. A silent host's leases expire
 automatically after the lease lifetime plus drain margin (six minutes), freeing
 its slots without manual intervention. A network partition or lost host can
-leave sessions running after expiry, so fallback can overbook the account for
-the rest of those sessions and by the sum of participating hosts' fallback
-caps. That is a soft guarantee, not a bound; provider backoff and Jig's
-existing local [walls](../GLOSSARY.md) limit the operational consequence but do
-not fence those sessions.
+leave sessions running after expiry, while any host may admit again up to its
+fallback cap. The resulting excess includes the still-running online grants as
+well as fallback starts; it is not bounded by the sum of fallback caps. That is
+a soft guarantee, not a bound; provider backoff and Jig's existing local
+[walls](../GLOSSARY.md) limit the operational consequence but do not fence those
+sessions.
 
 ## Settled decisions
 
@@ -203,7 +204,8 @@ clock. Ship generated `drizzle-kit` migrations and register each table in
 | --- | --- | --- |
 | `slot_pools` | none | Policy generation, policy digest, `capacity`, `reserve_for_workers`, `updated_at` |
 | `slot_members` | `host` | Enrollment revision, mutation `revision`, incarnation, `max_share`, `enabled`, `heartbeat_at`, `lease_until`, `last_sync_at` |
-| `slot_leases` | `host`, `lease_id` | `generation`, `repository`, `kind` (`dispatch` or `worker`), `stage` (canonical stage or null), `granted_at`, `ended_at` (or null), `expiry_observed_at` (or null) |
+| `slot_leases` | `host`, `lease_id` | `generation`, `repository`, `kind` (`dispatch` or `worker`), `stage` (canonical stage or null), `granted_at`, original grant `revision`, `lease_until`, and `server_at`, `ended_at` (or null), `expiry_observed_at` (or null) |
+| `slot_sync_receipts` | `host`, `sync_id` | Immutable request digest, accepted incarnation and revision, and the original `lease_until` and `server_at` reply fields. A receipt is retained with the member record long enough to make a lost sync response retryable. |
 
 - **Per-host liveness without lease resurrection.** Store the host's renewable
   deadline (`lease_until`) on `slot_members` rather than updating every
@@ -259,10 +261,10 @@ calls.
 | Call | Added request and reply |
 | --- | --- |
 | `hello` | `slotPools: [poolName, ...]` (bounded to at most 4 pools). Return approved pool entries with `generation`, `capacity`, `reserveForWorkers`, `maxShare`, and `quarantineUntil` (no peer identities). Existing `slots` stays the host's free target-claims declaration. |
-| `slot-acquire` | `{ pool, incarnation, revision, leaseId, repository, kind, stage }`. First rejects a disabled member with `outside-scope`, then checks a duplicate `leaseId`: a live row with identical immutable request fields returns its original grant and revision even when the caller lost that response; an ended or conflicting ID is rejected. For a new `leaseId`, validate repository scope, `incarnation` and the member's current revision (returning `sync-required` with the current revision when either is stale), then validate `kind: dispatch` + canonical stage or `kind: worker` + null stage, and atomically close and require sync for any pre-lapse rows before a new grant. Each successful mutation advances the revision. Returns `{ granted: true, leaseId, leaseUntil, revision, serverAt }` or a closed denial code. |
+| `slot-acquire` | `{ pool, incarnation, revision, leaseId, repository, kind, stage }`. First rejects a disabled member with `outside-scope`, then validates the repository against the member's current directory scope before checking a duplicate `leaseId`. A live row with identical immutable request fields returns its stored original grant reply even when the caller lost that response; an ended or conflicting ID is rejected. The duplicate exception bypasses only revision and incarnation freshness, never current scope. For a new `leaseId`, validate `incarnation` and the member's current revision (returning `sync-required` with the current revision when either is stale), then validate `kind: dispatch` + canonical stage or `kind: worker` + null stage, and atomically close and require sync for any pre-lapse rows before a new grant. Each successful mutation advances the revision. Returns `{ granted: true, leaseId, leaseUntil, revision, serverAt }` or a closed denial code. |
 | `renew` | Add optional `slotPools: [{ pool, incarnation, revision, activeLeaseIds? }]` beside existing claim and owner renewals. A disabled member receives `outside-scope`; otherwise this is a sequence-checked per-host heartbeat updating `slot_members.lease_until` only while the incarnation and revision match and `lease_until + DRAIN_MS > now`. A restored database requires `slot-sync` before renewal can extend liveness. Returns per-pool `{ status: "renewed" | "sync-required" | "outside-scope" | "busy" | "unavailable", leaseUntil?, revision? }`. |
 | `slot-end` | `{ pool, leaseIds: [...] }` (up to 500 IDs). Marks only this host's matching leases ended (`ended_at = now`). Idempotent: repeating an ID returns `absent` and frees nothing extra. |
-| `slot-sync` | `{ pool, incarnation, revision, syncId, leases: [{ leaseId, repository, kind, stage }] }` (capped at 500 and the host-wide configured maximum, not the current share). `syncId` identifies one attempted replacement. A repeated `syncId` with identical immutable fields returns the original reply, so a lost response is safe to retry. A new `syncId` validates every `repository` against the host's approved directory scope and checks the supplied incarnation and current member revision before replacing the set; a stale value returns `sync-required` with the current incarnation and revision and changes nothing. On success it records valid existing work even above a reduced share, blocks new grants until it drains below that share, installs the supplied incarnation, advances `last_sync_at` and the revision, and sets `lease_until = now + LEASE_MS`. It returns `{ status: "synced", incarnation, revision, leaseUntil, serverAt }`. Used on reconnect after offline fallback or whenever `renew` or `slot-acquire` answers `sync-required`. |
+| `slot-sync` | `{ pool, incarnation, revision, syncId, leases: [{ leaseId, repository, kind, stage }] }` (capped at 500 and the host-wide configured maximum, not the current share). `syncId` identifies one attempted replacement. A repeated `syncId` with identical immutable fields returns the original reply from `slot_sync_receipts`, so a lost response is safe to retry. A new `syncId` validates every `repository` against the host's approved directory scope and requires the current member revision before replacing the set; a stale revision returns `sync-required` with the current incarnation and revision and changes nothing. `slot-sync` is the only authorized incarnation-transition operation: once that revision fence and scope checks pass, it may install a supplied new incarnation while replacing the inventory. On success it records valid existing work even above a reduced share, blocks new grants until it drains below that share, stores the receipt atomically, advances `last_sync_at` and the revision, and sets `lease_until = now + LEASE_MS`. It returns `{ status: "synced", incarnation, revision, leaseUntil, serverAt }`. Used on reconnect after offline fallback, after re-enabling a member with a new incarnation, or whenever `renew` or `slot-acquire` answers `sync-required`. |
 
 Use [the host client](../plugin/hub/host/client.ts) exclusively under
 [ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md):
