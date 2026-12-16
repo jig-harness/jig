@@ -1,10 +1,4 @@
-/**
- * What a tick leaves behind for reading, once it has done its work: the
- * outcome log's text copy, and the line the dashboard shows
- * (`line.ts`, `line-store.ts`). Each that cannot be written is said on the
- * receipt and makes the tick's exit `1`; what the tick launched stands, and
- * the next tick writes both again.
- */
+/** What a tick leaves behind: an outcome-log copy and dashboard line; failed writes exit 1 and retry next tick. */
 import { lineEvidence } from "./line-evidence.ts";
 import { accountStartupNeeds } from "./account-startup.ts";
 import { narrowing } from "./account-tiers.ts";
@@ -105,6 +99,7 @@ import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 
 type VisibilityTracker = Pick<Tracker, "sharesVisibility">;
 import { parseMs } from "../../shared/time.ts";
+import { withIncidents } from "./line-anomalies.ts";
 
 /** Copy the outcome log's new rows into its month files; false, with the reason on the receipt, when the copy failed. */
 export function copyLog(receipt: TickReceipt): boolean {
@@ -944,6 +939,8 @@ function writeKept(
       );
       if (receiptText === null)
         updateHostHealthNeeds(line, before?.needs ?? [], storage, receipt);
+      // Categorize and fold the final snapshot, including late host-level producers.
+      line.needs = withIncidents(line.needs);
       const ticks = withTick(before?.ticks, tickHealthOf(receipt, whole));
       const listedSlugs = identifiedSlugs(line, before, machine.repositories);
       const slugsOf = (current: boolean): Set<string> =>

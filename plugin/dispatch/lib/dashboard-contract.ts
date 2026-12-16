@@ -192,9 +192,45 @@ export type NeedCause =
   | "state-storage"
   | "dispatch-local-settings";
 
+/** Whether a need is an infrastructure anomaly the dispatcher can name, or a person's decision (`line-anomalies.ts`). */
+export type NeedCategory = "anomaly" | "decision";
+
+/** Anomalies of one repository sharing a cause, a stage and a signature, folded into one card. */
+export interface LineIncidentMember {
+  /** The member's identity on the line. */
+  target: string;
+  /** When this member first appeared. */
+  since: string;
+  /**
+   * The member's own fields, retained when an incident card is expanded
+   * after a partial read. Older snapshots have no details and use the
+   * incident representative as their compatible fallback.
+   */
+  details?: Omit<LineNeed, "incident" | "covers">;
+}
+
+/** Anomalies of one repository sharing a cause, a stage and a signature, folded into one card. */
+export interface LineIncident {
+  /** The root cause's kebab-case name, as the need's `signature`. */
+  signature: string;
+  /** How many needs it folds. */
+  count: number;
+  /** Every target it folds, the earliest first, with its own retained line fields. */
+  members: LineIncidentMember[];
+  /** When the earliest and the latest of them began. */
+  firstSeen: string;
+  lastSeen: string;
+}
+
 /** One thing the line waits on a person for. */
 export interface LineNeed {
   cause: NeedCause;
+  /** An infrastructure anomaly or a person's decision. Absent from a line written before it was kept; a reader then takes it as a decision. */
+  category?: NeedCategory;
+  /** For an anomaly: its root cause's kebab-case name, such as `followup-rapid-exit` or `reviewer-failed`. */
+  signature?: string;
+  /** For anomalies folded into one card: how many, which, and since when. */
+  incident?: LineIncident;
   /** Set when the need requires urgent human attention (for example a shared account nearing or hitting its quota limit). */
   urgent?: true;
   /** What the person does about it (`shared/acts.ts`). Absent from a line written before it was kept; a reader then derives it the same way. */
@@ -227,7 +263,7 @@ export interface LineNeed {
   workspaces: string[];
   /** For a stuck launch record: its id, which `jig dispatch clear` takes. */
   stuckRecord?: string | null;
-  /** For a group of releases: the tracker item of every release it lists. */
+  /** For a group of releases: the tracker item of every release it lists; for an incident: every other target it folds. */
   covers?: string[];
   /** For a drive a launch nobody can show running holds: when the hold began, later of the launch and the stop. */
   heldSince?: string | null;
