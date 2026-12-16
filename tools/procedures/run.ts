@@ -522,11 +522,14 @@ async function checkArm(
   if (!begun.ok)
     return fresh(failed(beginReason(begun.failure.code), begun.failure.reason));
   // Waiting for the store holds back the timer that would have said so.
-  if (
-    performance.now() >= run.deadline &&
-    releaseAttempt(attempts, begun.value, STOPPED.code)
-  )
-    return fresh({ ok: false, failure: STOPPED });
+  if (performance.now() >= run.deadline) {
+    const late: Refusal = { ok: false, failure: STOPPED };
+    return fresh(
+      releaseAttempt(attempts, begun.value, STOPPED.code)
+        ? late
+        : recordOutcome(attempts, begun.value, late),
+    );
+  }
   const outcome = await checked(run, snapshot);
   return fresh(recordOutcome(attempts, begun.value, outcome));
 }

@@ -642,6 +642,21 @@ describe("a run that ends early", () => {
     ]);
   });
 
+  test("at its deadline starts no check either when the store will not take the attempt back", async () => {
+    const { db } = store;
+    const query = db.query.bind(db);
+    db.query = ((sql: string) => {
+      if (sql.includes("INSERT INTO attempt")) Bun.sleepSync(400);
+      if (sql.includes("'released', reason")) throw new Error("disk full");
+      return query(sql);
+    }) as typeof db.query;
+    expect(outline(await run(prepared({ runMs: 300 })))).toEqual([
+      "T: cancelled, cancelled, none",
+      "U: cancelled, cancelled, none",
+    ]);
+    expect(runner.launches).toEqual([]);
+  });
+
   test("at its deadline stops the check in flight, and begins no other", async () => {
     runner.respond = untilStopped;
     expect(outline(await run(prepared({ runMs: 200 })))).toEqual([

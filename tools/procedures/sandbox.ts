@@ -48,10 +48,10 @@ export const PROCEDURE = "/procedure";
 export const INPUTS = "/case";
 export const SCRATCH = "/scratch";
 
-/** The host's name as a check reads it. */
 /** The most files one process of a check may hold open. Pipes count towards a bound the host's user shares, so few are allowed. */
 const MOST_FILES = 1024;
 
+/** The host's name as a check reads it. */
 const HOST_NAME = "confined-check";
 
 /**

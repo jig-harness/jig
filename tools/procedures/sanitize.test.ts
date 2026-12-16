@@ -49,6 +49,7 @@ describe("sanitizeText", () => {
     const id = `AKIA${"Q2R7".repeat(4)}`;
     expect(sanitizeText(`id ${id}.`, none).text).toBe("id <redacted>.");
     expect(unsafeString(id, none)).not.toBeNull();
+    expect(sanitizeText(`key_${id}`, none).text).toBe("key_<redacted>");
   });
 
   it("reads a braced escape, and one past the last character as nothing", () => {

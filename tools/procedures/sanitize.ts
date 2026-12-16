@@ -62,7 +62,7 @@ export interface Sanitized {
 const MARK = "<redacted>";
 
 /** The version of the fixed patterns. Raise it when they mask something else: the policy's digest names it. */
-const RULES = 2;
+const RULES = 3;
 
 const CONTROL =
   /[[\p{Cc}--[\n\t]]\p{Cs}\p{Bidi_Control}\p{Default_Ignorable_Code_Point}]/gv;
@@ -147,7 +147,7 @@ function spellings(policy: SanitizePolicy): string[] {
 
 /** A private key's block, whole or cut off at its end, and an access key's identifier: shapes the shared masks leave. */
 const KEYS =
-  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)|\b(?:AKIA|ASIA)[A-Z2-7]{16}\b/g;
+  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)|(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z2-7]{16}(?![A-Z0-9])/g;
 
 const marksIn = (text: string): number => text.split(MARK).length - 1;
 
@@ -359,8 +359,8 @@ export function holdsSecret(text: string, policy: SanitizePolicy): boolean {
   return holdsRemembered(text) || sanitizeText(text, policy).exact;
 }
 
-/** The most characters an escape writes one character with. */
-const LONGEST_ESCAPE = 6;
+/** The most characters an escape writes one character with (`\u{10ffff}`), leading zeros aside. */
+const LONGEST_ESCAPE = 10;
 
 /**
  * A masked text whose end was cut off before it was masked, without what can
