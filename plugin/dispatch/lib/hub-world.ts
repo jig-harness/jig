@@ -455,6 +455,7 @@ export function hubWorldView(
     onNotServed: (entry: HubNotServed) => void,
   ): HubPullLookup {
     const name = slug.toLowerCase();
+    const reported = new Set<number>();
     return async (pr, part) => {
       const result = await once(singlePulls, `${name}#${pr}`, async () => {
         const boundMs = currentMs() - FRESHNESS_BOUND_MS.background;
@@ -481,7 +482,10 @@ export function hubWorldView(
         );
         return { pull, notServed };
       });
-      if (result.notServed !== null) onNotServed(result.notServed);
+      if (result.notServed !== null && !reported.has(pr)) {
+        reported.add(pr);
+        onNotServed(result.notServed);
+      }
       return result.pull;
     };
   }

@@ -385,11 +385,7 @@ async function reviewCommentWrites(
     targets: pulls,
   });
   if (!held.ok) return held;
-  const kept = new Map(
-    held.value
-      .filter((target) => target.facts.reviewCommentsHeld?.value === true)
-      .map((target) => [target.target, target]),
-  );
+  const stored = new Map(held.value.map((target) => [target.target, target]));
   const action = payload?.action;
   const isReplyOrEdit =
     fact !== null &&
@@ -397,9 +393,10 @@ async function reviewCommentWrites(
       (action === "created" && record(fact.value)?.inReplyToId !== null));
   return ok(
     pulls.map((target): TargetWrite => {
-      const existing = kept.get(target);
+      const existing = stored.get(target);
+      const keepsComments = existing?.facts.reviewCommentsHeld?.value === true;
       if (
-        existing === undefined ||
+        !keepsComments ||
         fact === null ||
         (!Object.hasOwn(existing.facts, fact.fact) &&
           Object.keys(existing.facts).length >= MOST)

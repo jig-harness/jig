@@ -498,7 +498,7 @@ test("pull_request_review_comment replies and edits apply directly when reviewCo
   );
 });
 
-test("pull_request_review_comment keeps no comment when reviewCommentsHeld is not true, and marks the pull", async () => {
+test("an unheld review comment advances the invalidation past an overlapping snapshot", async () => {
   harness = intakeHarness();
   const { ports } = harness;
   const t0 = ports.clock.now();
@@ -520,10 +520,46 @@ test("pull_request_review_comment keeps no comment when reviewCommentsHeld is no
     { event: "pull_request_review_comment" },
   );
   expect(await apply(harness)).toEqual(ok(undefined));
-  const target = await readTarget(harness);
+  let target = await readTarget(harness);
   expect(
     target.ok && target.value[0]?.facts["reviewComment:102"],
   ).toBeUndefined();
+  expect(target.ok && target.value[0]?.facts.reviewCommentsHeld).toMatchObject({
+    value: false,
+    version: ports.clock.now() + 1,
+  });
+
+  const snapshot = await runUnit(
+    ports,
+    { name: "test-overlapping-snapshot", timeoutMs: 1000 },
+    (ctx) =>
+      ports.storage.run(ctx, REPO, writeWorld, {
+        now: ports.clock.now(),
+        read: { at: ports.clock.now(), swept: false },
+        applied: [],
+        writes: [
+          {
+            target: "pull:7",
+            kind: "pull",
+            facts: [
+              {
+                fact: "reviewCommentsHeld",
+                value: true,
+                // The snapshot started after the old invalidation but before
+                // this delivery arrived.
+                version: ports.clock.now(),
+              },
+            ],
+          },
+        ],
+      }),
+  );
+  expect(snapshot.ok).toBe(true);
+  target = await readTarget(harness);
+  expect(target.ok && target.value[0]?.facts.reviewCommentsHeld).toMatchObject({
+    value: false,
+    version: ports.clock.now() + 1,
+  });
   ports.advance(10_000);
   expect(await dueRead(harness)).toEqual(
     ok({ target: "pull:7", kind: "pull" }),
