@@ -44,24 +44,29 @@ function parkedHeadEvidence(ledger: Ledger, forge: PrFacts): Evidence {
     : {};
 }
 
-/** Whether a missing tree of this stop may be replaced: nothing measured there, or owed to it by `boundToTree`, is work no push carries. */
+/**
+ * Whether a missing tree of this stop may be replaced: the driver recorded a
+ * head, no stop measured work left, and a stall, check-runs or probe-read stop
+ * has its own event measuring none. An earlier stop's event measures nothing
+ * of this one, so `boundToTree` answering false does not permit a replacement.
+ */
 export function replaceable(ledger: Ledger): boolean {
   const { driver } = ledger;
-  if (driver.state !== "stopped" || driver.exit === DRIVE_EXIT.WORKTREE_UNCLEAN)
+  if (
+    driver.state !== "stopped" ||
+    driver.exit === DRIVE_EXIT.WORKTREE_UNCLEAN ||
+    stoppedHeads(ledger).length === 0
+  )
     return false;
   const last = lastStopEvent(ledger.events ?? []);
   if (last?.leftWork === true) return false;
-  const kind = stoppedOnProbeRead(ledger)
-    ? ("probe-read" as const)
-    : driver.exit === DRIVE_EXIT.STALLED
-      ? ("stall" as const)
-      : driver.exit === DRIVE_EXIT.CHECK_RUNS_UNREADABLE
-        ? ("check-runs" as const)
-        : null;
+  const measures =
+    stoppedOnProbeRead(ledger) ||
+    driver.exit === DRIVE_EXIT.STALLED ||
+    driver.exit === DRIVE_EXIT.CHECK_RUNS_UNREADABLE;
   return (
-    kind === null ||
-    driver.exit === undefined ||
-    !boundToTree(kind, driver.exit, last)
+    !measures ||
+    (last?.leftWork === false && last.cause === String(driver.exit))
   );
 }
 
