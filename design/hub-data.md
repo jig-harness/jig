@@ -304,13 +304,14 @@ queries and [transactions](https://orm.drizzle.team/docs/transactions).
 Keep generic row edits out of the port. Design for [SQLite's single
 writer](https://sqlite.org/isolation.html). For PostgreSQL specify
 [isolation](https://www.postgresql.org/docs/current/transaction-iso.html),
-locking and bounded retries for a known rollback. Both adapters must
-respect [recovery log order](#storage-and-retention). Persist the
-independent entry before the local commit. If either outcome is unknown,
-pause conflicting work and compare the log and store by instance,
-partition, sequence and operation identity. Reconcile a recorded
-operation once before continuing. Never infer failure from a timeout
-or reissue authority on recovery.
+locking and retry limits. Both adapters must respect
+[recovery log order](#storage-and-retention). Persist the independent
+entry before the local commit. Even a confirmed database rollback
+after that append requires reconciliation before a fresh retry. On
+failure or uncertainty, pause conflicting work and compare the log and
+store by instance, partition, sequence and operation identity. Apply a
+missing recorded change once. Never infer failure from a timeout or
+reissue authority on recovery.
 
 Use a small PostgreSQL feasibility prototype in that review. Race two
 claims, a stop against admission and a grant narrowing against a writer.
@@ -319,11 +320,15 @@ Check these cases against the [same behavior](hub-verification.md#checking-stora
 on SQLite. Record gaps before settling the design. Keep the prototype
 out of releases.
 
-Specify a drained transfer between engines. Fence the old store, copy
-the instance at a verified sequence and check keys, revisions, counts,
-pending work and unresolved effects against the independent log.
+Specify a drained transfer between engines. Fence writers and verify
+the source against each partition's independent checkpoint and retained
+log. Copy the frozen instance. Compare the complete logical contents of
+authoritative records at both ends using one canonical encoding across
+engines. Include grants, stops, pending work, budgets, purge records and
+unresolved effects, even when their original log entries have expired.
+Verify every destination partition's checkpoint and retained log.
 Apply the [recovery rules](hosted-hub.md#changing-mode-and-recovering-authority)
-before activating the destination. A failed transfer stays paused.
+before activating the destination. Any mismatch keeps work paused.
 Returning to the original store requires the same checks.
 
 Assess these other options in stage 3a from their documented behavior.
@@ -426,3 +431,6 @@ An independent Codex architecture reviewer examined the recovery
 contract at `e985e886e365e469a349481667fbf0324c2591e2`.
 An independent Codex reviewer examined partitioning and replay at
 `ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.
+On 2026-12-16 an independent Codex reviewer examined instance isolation, storage
+operations and data transfer at
+`47c1ebea823d8a2d5eb3b4a33b732b4cf49ca7cb`.

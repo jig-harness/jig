@@ -210,6 +210,20 @@ read and a claim pending in one instance. The other must continue
 unaffected. Point both at the same real branch and verify only its
 [authorized coordinator](hosted-hub.md#who-may-publish) may admit a write.
 
+Give each instance its own destination repository linked to the same
+tracker assignment. Race first activation at the tracker. Require one
+binding and at most one launch. Pause the winner after its source
+check, transfer the binding and resume the stale admission. Expect
+refusal. Repeat with an admitted send whose result is unknown. The
+transfer must wait.
+
+Force a database rollback after a confirmed recovery log append.
+Recover the original sequence once before allowing a fresh attempt.
+Check that a duplicate cannot issue a second permission. During
+transfer, broaden one grant while preserving its key, revision and
+row count. Repeat by dropping a stop older than the retained log.
+Neither destination may activate.
+
 ## Which tests can go
 
 A proof and its replay may replace a table of unit tests for the same
@@ -282,3 +296,6 @@ bounds, checks and selected package digests. Promote only the
 On 2026-12-16 independent Codex reviewers examined proof and replay,
 the build checks and cutover comparisons at
 `ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.
+On 2026-12-16 an independent Codex reviewer examined the storage and
+instance isolation checks at
+`47c1ebea823d8a2d5eb3b4a33b732b4cf49ca7cb`.

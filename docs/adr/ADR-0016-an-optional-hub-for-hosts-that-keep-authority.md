@@ -471,8 +471,11 @@ across teams, forge organizations and tracker workspaces. Bind operations
 to the authenticated instance before selecting storage. Keep keys, grants,
 queues, cursors, receipts and recovery state separate. Test two instances
 with identical local identifiers. Neither may act on the other's work.
-A shared target still requires one authority. A future service could route
-each instance to its own database. Hosting unrelated instances together
+Each shared source repository or tracker item needs one owner-controlled
+[authority binding](../../design/hosted-hub.md#who-may-publish) across
+instances. Serialize first activation at that source, verify the binding
+before admission and require a fenced, drained transfer to change it.
+A future service could route each instance to its own database. Hosting unrelated instances together
 requires a separate decision.
 
 **Share storage behavior across databases.** Use embedded SQLite at

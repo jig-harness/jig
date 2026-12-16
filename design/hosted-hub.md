@@ -335,11 +335,34 @@ Only an owner-authorized removal after a drained transfer to a higher
 generation restores local publication. A reverted policy, missing local
 enrollment or uncertain history cannot do so.
 
-[Instance boundaries](hub-data.md#instance-boundaries) separate data,
-but they cannot make two writers safe on the same real source.
-Require one coordinator for interfering assignments, tracker items and
-source branches across instances. Refuse overlapping authority or a
-transfer without a verified drain and exclusion of the previous writer.
+Apply the same rule to every source that can be shared across
+[instances](hub-data.md#instance-boundaries). The real source repository
+controls its branch writers, even on a pull request opened elsewhere.
+The tracker owner controls the binding for a tracker instance,
+namespace and stable item ID. Choose one authoritative scope for
+each item. Repository links and assignment occurrences cannot create
+competing bindings.
+
+The source owner controls the binding. One entry in an existing
+protected registry can cover a whole tracker namespace. This needs
+neither a dedicated service nor a ledger per item. Serialize the first
+activation too. Record one hub instance and generation only if the
+last verified state, including absence, still holds.
+A losing contender must reread the binding. Before granting work and
+again before admitting a launch or write, verify that every affected
+binding is current and names this coordinator. Check the bound
+generations in the work transaction. Hold on missing, stale or
+disputed proof. Local entry points need the same proof of unmanaged
+status for every affected source. Where a source cannot be managed,
+standalone work requires no hub configuration.
+
+To transfer a binding, close admissions in the old work partition
+first. Keep it closed through restart. Drain admitted actions, reconcile
+uncertain sends and fence previous publishers at the sources. Only
+then may the owner advance the binding and the new instance verify
+all required generations before enabling work. A partial transfer or
+an unreachable writer whose exclusion cannot be proved keeps work
+paused.
 
 Initially each instance keeps one [work partition](hub-data.md#storage-and-retention)
 for all coordinated assignments. Keep eligibility, attempts, leases,
@@ -625,4 +648,7 @@ An independent Codex reviewer examined installation, release and
 upgrade boundaries at `348c9ec16bdc81f81a4f547c7c16f29941c8e672`.
 Independent Codex reviewers examined the cutover, authority boundaries
 and verification approach at `ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.
+An independent Codex reviewer examined instance boundaries,
+storage choices and the transition between engines at
+`47c1ebea823d8a2d5eb3b4a33b732b4cf49ca7cb` on 2026-12-16.
 Implementation planning remains outside this review.
