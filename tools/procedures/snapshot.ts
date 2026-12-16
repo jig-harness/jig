@@ -13,12 +13,17 @@
  *   was masked is no longer complete.
  * - What is lacking is recorded as a gap and leaves the case incomplete. It
  *   is never taken for "nothing was found".
+ * - A gap is a property of the case. When git itself fails a reader, by its
+ *   deadline or for want of an object in this clone, there is no snapshot:
+ *   another clone, or a second try, would give another one.
  */
 import { isMapping } from "../../plugin/shared/config-layers.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
 import {
   attempt,
   Defect,
   failed,
+  JigError,
   ok,
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
@@ -35,6 +40,7 @@ import { COMMIT_ID, type History, openHistory } from "./history.ts";
 import type { EvidenceReader } from "./readers.ts";
 import { NAME, SCOPE, type TextRule } from "./responses.ts";
 import {
+  maskForRecord,
   policyDigest,
   type SanitizePolicy,
   sanitizeText,
@@ -210,15 +216,29 @@ async function ask(
   throw new Defect("a reader's coverage is complete, partial or unavailable");
 }
 
-/** The answer of `reader`, whatever becomes of it. */
+/** Write to the debug log what `reader` threw, masked, since it can quote what was read. */
+function logFailure(reader: EvidenceReader, error: unknown, work: Work): void {
+  const thrown = error instanceof Error ? error.stack : undefined;
+  const said = maskForRecord(thrown ?? String(error), work.policy);
+  swallow(
+    new JigError("reader-failed", said),
+    `the ${reader.name} reader failed; its evidence is recorded as a gap`,
+  );
+}
+
+/** The answer of `reader`, or that it failed. A defect, such as facts JSON cannot hold, is thrown on: no manifest may pass it off as a gap. */
 async function answerOf(
   reader: EvidenceReader | undefined,
   work: Work,
 ): Promise<Answer> {
   if (reader === undefined) return NOT_INSTALLED;
-  // What a reader throws can quote what it read, so only that it failed is kept.
-  const [asked] = await Promise.allSettled([ask(reader, work)]);
-  return asked.status === "fulfilled" ? asked.value : READER_FAILED;
+  try {
+    return await ask(reader, work);
+  } catch (error) {
+    if (error instanceof Defect) throw error;
+    logFailure(reader, error, work);
+    return READER_FAILED;
+  }
 }
 
 /** What is kept of an answer. */
@@ -260,14 +280,17 @@ interface Evidence {
   content: string | null;
 }
 
-/** The evidence of the reader named `id`, or the place of a value the policy names. */
+/** The evidence of the reader named `id`; a failure when git failed it, or with the place of a value the policy names. */
 async function gather(
   id: string,
   readers: readonly EvidenceReader[],
   work: Work,
-): Promise<Outcome<Evidence, "unsafe-evidence">> {
+): Promise<Outcome<Evidence, "unreadable" | "unsafe-evidence">> {
   const reader = readers.find((one) => one.name === id);
-  const kept = keep(await answerOf(reader, work), work.policy);
+  const answer = await answerOf(reader, work);
+  const failure = work.history.gitFailure();
+  if (failure !== null) return { ok: false, failure };
+  const kept = keep(answer, work.policy);
   if (!kept.ok)
     return failed(
       "unsafe-evidence",
@@ -294,7 +317,7 @@ async function gather(
 async function freeze(
   work: Work,
   readers: readonly EvidenceReader[],
-): Promise<Outcome<CaseSnapshot, "unsafe-evidence">> {
+): Promise<Outcome<CaseSnapshot, "unreadable" | "unsafe-evidence">> {
   const { required, ...about } = work.input;
   const evidence: EvidenceRecord[] = [];
   const contents = new Map<string, string>();
@@ -323,7 +346,8 @@ async function freeze(
  * Freeze the case `raw` states from the repository whose git directory is
  * `source.gitDir`. Only the readers the case requires run, one after another
  * in name order. A reader that is not installed, that fails or that lacks
- * something makes the snapshot incomplete; it is no failure.
+ * something makes the snapshot incomplete; it is no failure. Git failing is
+ * one, `unreadable`, whatever the reader made of it.
  */
 export async function buildSnapshot(
   raw: unknown,

@@ -2,7 +2,7 @@
  * The system call filter of a confined check: a classic BPF program the
  * kernel runs on every call the check makes, whatever namespaces it is in. It
  * closes what namespaces leave open (virtual machine sockets, the host's
- * keyrings) and the calls that would build a way out (new namespaces, mounts,
+ * keyrings, the devices behind a socket made outside) and the calls that would build a way out (new namespaces, mounts,
  * tracing, loading code into the kernel).
  *
  * A refused call fails with `REFUSED_ERRNO`, an error none of these calls gives
@@ -19,10 +19,12 @@ export const REFUSED_ERRNO = 55;
 /** ENOSYS: the call does not exist. libc then makes threads and processes through `clone`, whose flags the filter can read. */
 const ENOSYS = 38;
 
-/** Calls refused whatever their arguments: the name, its number on x86-64 and on arm64. */
-const REFUSED: readonly (readonly [string, number, number])[] = [
-  // Every socket, so no protocol family is reachable: a pair made by
-  // `socketpair` serves a child's standard streams and can name no address.
+/** Calls refused whatever their arguments: the name, its number on x86-64 and on arm64, `null` where there is no such call. */
+const REFUSED: readonly (readonly [string, number, number | null])[] = [
+  // Every socket, so no protocol family is reachable. A pair made by
+  // `socketpair` serves a child's standard streams. One made for datagrams
+  // can still send to a Unix address: that nothing of the host listens at any
+  // is the mount and network namespaces' doing, not this filter's.
   ["socket", 41, 198],
   ["connect", 42, 203],
   ["bind", 49, 200],
@@ -74,6 +76,9 @@ const REFUSED: readonly (readonly [string, number, number])[] = [
   ["open_by_handle_at", 304, 265],
   // The kernel's log, which names the host.
   ["syslog", 103, 116],
+  // Watches on files, whose number is bounded for the user on the whole host.
+  ["inotify_init", 253, null],
+  ["inotify_init1", 294, 26],
 ];
 
 /** Calls the filter decides by an argument, and `clone3`, which keeps its flags in memory the filter cannot read. */
@@ -82,6 +87,8 @@ interface DecidedCalls {
   clone3: number;
   ioctl: number;
   socketpair: number;
+  setrlimit: number;
+  prlimit: number;
 }
 
 interface Architecture {
@@ -98,12 +105,18 @@ const ARCHITECTURES: Readonly<Record<string, Architecture>> = {
     audit: 0xc000003e,
     foreignFrom: 0x40000000,
     column: 1,
-    decided: { clone: 56, clone3: 435, ioctl: 16, socketpair: 53 },
+    decided: {
+      ...{ clone: 56, clone3: 435, ioctl: 16, socketpair: 53 },
+      ...{ setrlimit: 160, prlimit: 302 },
+    },
   },
   arm64: {
     audit: 0xc00000b7,
     column: 2,
-    decided: { clone: 220, clone3: 435, ioctl: 29, socketpair: 199 },
+    decided: {
+      ...{ clone: 220, clone3: 435, ioctl: 29, socketpair: 199 },
+      ...{ setrlimit: 164, prlimit: 261 },
+    },
   },
 };
 
@@ -112,6 +125,15 @@ const NAMESPACE_FLAGS = 0x7e020000;
 const AF_UNIX = 1;
 /** `TIOCSTI` and `TIOCLINUX`: type into a terminal as if a person had. */
 const TERMINAL_INPUT = [0x5412, 0x541c] as const;
+/**
+ * The second byte of a request names the kind of device it is for. These two
+ * are a socket's: its network's devices and routes, and the wireless ones.
+ * They answer for the network the socket was made in, whoever holds it.
+ */
+const REQUEST_KIND = 0xff00;
+const SOCKET_REQUESTS = [0x8900, 0x8b00] as const;
+/** `RLIMIT_CORE`. The launch sets the one value that keeps a crash from starting a program of the host, and a process may always lower its own. */
+const CORE_LIMIT = 4;
 
 // What a program returns for a call.
 const ALLOW = 0x7fff0000;
@@ -132,6 +154,8 @@ const answer = (action: number): Instruction => [0x06, 0, 0, action];
 const EQUAL = 0x15;
 const AT_LEAST = 0x35;
 const ANY_BIT = 0x45;
+/** Keep only the bits of `mask` in the loaded value. */
+const keep = (mask: number): Instruction => [0x54, 0, 0, mask];
 
 /** `action` when the loaded value compares to `operand`, else on to the next instruction. */
 const when = (
@@ -153,8 +177,15 @@ function decideBy(
   ];
 }
 
+/** The calls of `REFUSED` this architecture has. */
+const refusedOn = ({ column }: Architecture) =>
+  REFUSED.flatMap((row) => {
+    const number = row[column];
+    return number === null ? [] : [{ name: row[0], number }];
+  });
+
 function instructions(architecture: Architecture): Instruction[] {
-  const { audit, foreignFrom, column, decided } = architecture;
+  const { audit, foreignFrom, decided } = architecture;
   const refuse = fail(REFUSED_ERRNO);
   return [
     load(ARCHITECTURE),
@@ -164,7 +195,9 @@ function instructions(architecture: Architecture): Instruction[] {
     ...(foreignFrom === undefined
       ? []
       : when(AT_LEAST, foreignFrom, KILL_PROCESS)),
-    ...REFUSED.flatMap((row) => when(EQUAL, row[column], refuse)),
+    ...refusedOn(architecture).flatMap(({ number }) =>
+      when(EQUAL, number, refuse),
+    ),
     ...when(EQUAL, decided.clone3, fail(ENOSYS)),
     ...decideBy(decided.clone, 0, [
       ...when(ANY_BIT, NAMESPACE_FLAGS, refuse),
@@ -176,6 +209,16 @@ function instructions(architecture: Architecture): Instruction[] {
     ]),
     ...decideBy(decided.ioctl, 1, [
       ...TERMINAL_INPUT.flatMap((request) => when(EQUAL, request, refuse)),
+      keep(REQUEST_KIND),
+      ...SOCKET_REQUESTS.flatMap((kind) => when(EQUAL, kind, refuse)),
+      answer(ALLOW),
+    ]),
+    ...decideBy(decided.setrlimit, 0, [
+      ...when(EQUAL, CORE_LIMIT, refuse),
+      answer(ALLOW),
+    ]),
+    ...decideBy(decided.prlimit, 1, [
+      ...when(EQUAL, CORE_LIMIT, refuse),
       answer(ALLOW),
     ]),
     answer(ALLOW),
@@ -218,10 +261,7 @@ export function syscallFilter(
     );
   return ok({
     program: assemble(instructions(known)),
-    refused: REFUSED.map((row) => ({
-      name: row[0],
-      number: row[known.column],
-    })),
+    refused: refusedOn(known),
     decided: known.decided,
     foreignFrom: known.foreignFrom ?? null,
   });

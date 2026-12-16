@@ -11,9 +11,10 @@ import type { CaseInput } from "./contract.ts";
 import type { History } from "./history.ts";
 
 /**
- * A reader's answer. Facts are what JSON can hold. A gap says in a few words
- * what is lacking, so that "could not be read" is never taken for "nothing
- * was found".
+ * A reader's answer. Facts are what JSON can hold, nested at most 100 levels;
+ * others are a defect. A gap says in a few words what is lacking, so that
+ * "could not be read" is never taken for "nothing was found". A reader need
+ * not tell git's own failure from a gap: the snapshot asks the history.
  */
 export type ReaderResult =
   | { coverage: "complete"; facts: unknown }

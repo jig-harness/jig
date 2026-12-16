@@ -72,6 +72,16 @@ export function interpreterOf(start: Uint8Array): string | null {
   }
 }
 
+/**
+ * Why `pattern`, the kernel's setting for what becomes of a crashed program's
+ * memory, cannot be confined; `null` when it can. A limit stops a file and a
+ * started program, but not a service that listens for crashes.
+ */
+export const corePatternProblem = (pattern: string): string | null =>
+  pattern.startsWith("@")
+    ? "the host hands the memory of a crashed program to a service (kernel.core_pattern), which no limit on a check prevents"
+    : null;
+
 /** The libraries in a loader's listing of a program, each as a path in the system's directories. */
 export function librariesIn(
   listing: string,

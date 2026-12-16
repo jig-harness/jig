@@ -17,11 +17,13 @@
  *
  * `bodyRefusal` reads the exact text that would leave, not the values it was
  * built from. It wants the fixed fields and no other, and no unsafe text in
- * any string of the message, decoding JSON that is itself held as text, so no
- * escaping hides a value. The envelope and the instructions are held to their
- * fixed form and digest instead of the credential patterns, which would read
- * a field name like `max_tokens` as a credential, and still may hold no exact
- * sensitive value.
+ * any string of the message, nor in what such a string says once its escapes
+ * are decoded (sanitize.ts says which, and how often). Where a string is
+ * itself JSON, the strings in it are held to the same rules, invisible
+ * characters included. Text in another encoding is not decoded. The envelope
+ * and the instructions are held to their fixed form and digest instead of the
+ * credential patterns, which would read a field name like `max_tokens` as a
+ * credential, and still may hold no exact sensitive value.
  */
 import { isRecord } from "../../lib/record.ts";
 import {
@@ -139,7 +141,13 @@ function messageText({ snapshot, check }: JudgeRequest): Built<string> {
   );
 }
 
-/** The whole envelope: no field may be added, dropped or changed. */
+/**
+ * The whole envelope: no field may be added, dropped or changed. The place
+ * the model runs in is pinned to the one the configured price is for, so a
+ * workspace's own default cannot bill another. A model or workspace that
+ * refuses the pin answers 400, and that refusal is wanted: the request then
+ * runs nowhere else.
+ */
 function envelope(request: JudgeRequest, system: string, content: string) {
   return {
     model: request.route.model,
@@ -148,6 +156,7 @@ function envelope(request: JudgeRequest, system: string, content: string) {
     messages: [{ role: "user", content }],
     output_config: { effort: request.route.effort },
     service_tier: "standard_only",
+    inference_geo: "global",
   };
 }
 

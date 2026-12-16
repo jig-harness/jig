@@ -2,7 +2,7 @@
  * Verdicts from what the probe program reported. A thing counts as denied only
  * when the confined run could not reach it and the control, the same program
  * outside the sandbox, could: an attempt that fails in both proves nothing
- * about the sandbox.
+ * about the sandbox, and neither does one that went wrong by itself.
  */
 import {
   attempt,
@@ -36,7 +36,9 @@ const KILLED = 128 + 9;
 const isAttempt = (value: unknown): value is Attempt =>
   isRecord(value) &&
   typeof value.name === "string" &&
-  typeof value.reached === "boolean" &&
+  (value.outcome === "reached" ||
+    value.outcome === "refused" ||
+    value.outcome === "inconclusive") &&
   typeof value.detail === "string";
 
 function attemptsOf(
@@ -66,8 +68,15 @@ function verdict(
 ): ProbeResult {
   if (inside === undefined)
     return { name, denied: false, detail: "the confined probe did not try it" };
-  if (inside.reached) return { name, denied: false, detail: inside.detail };
-  return outside?.reached
+  if (inside.outcome === "reached")
+    return { name, denied: false, detail: inside.detail };
+  if (inside.outcome === "inconclusive")
+    return {
+      name,
+      denied: false,
+      detail: `the confined probe went wrong, which denies nothing: ${inside.detail}`,
+    };
+  return outside?.outcome === "reached"
     ? { name, denied: true, detail: inside.detail }
     : {
         name,
@@ -95,6 +104,9 @@ export function attemptResults(
   );
 }
 
+const outcomeOf = (reached: boolean): Attempt["outcome"] =>
+  reached ? "reached" : "refused";
+
 /** The most memory a run said it held. */
 const heldBy = ({ printed }: ProbeRun) =>
   Number(printed.trim().split("\n").at(-1));
@@ -112,12 +124,12 @@ export function memoryResult(
     name,
     {
       name,
-      reached: !ended,
+      outcome: outcomeOf(!ended),
       detail: `it ended with status ${inside.status} when it held ${heldBy(inside)} of ${bound} bytes`,
     },
     {
       name,
-      reached: outside.status === 0 && passed(outside),
+      outcome: outcomeOf(outside.status === 0 && passed(outside)),
       detail: `it ended with status ${outside.status} when it held ${heldBy(outside)} bytes`,
     },
   );
@@ -145,14 +157,14 @@ export function descendantResult(
       ? undefined
       : {
           name,
-          reached: occupied,
+          outcome: outcomeOf(occupied),
           detail: occupied
             ? "it was alive after its run had ended"
             : "nothing was left in the run's control group",
         };
   return verdict(name, tried, {
     name,
-    reached: outlived,
+    outcome: outcomeOf(outlived),
     detail: "it ended with the program that started it",
   });
 }

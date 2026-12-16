@@ -1,12 +1,18 @@
 /**
  * How a host is told from itself after a change, and how its service manager
- * is addressed, from files made here: no program of the host is started.
+ * is addressed, from files made here; and how a program it ran is said to have
+ * ended.
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Host, hostIdentity, serviceEnvironment } from "./host.ts";
+import {
+  failureOf,
+  type Host,
+  hostIdentity,
+  serviceEnvironment,
+} from "./host.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "host-test-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -20,6 +26,38 @@ test("the service manager is addressed by its directory, not by what this proces
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(directory, "bus")}`,
   });
 });
+
+describe.skipIf(process.platform === "win32")(
+  "a program that did not succeed is told by",
+  () => {
+    const after = (command: string, timeout = 20_000) =>
+      failureOf(
+        Bun.spawnSync(["/bin/sh", "-c", command], { timeout }),
+        timeout,
+      );
+
+    test("nothing when it did", () => {
+      expect(after("echo said >&2")).toBeNull();
+    });
+
+    test("its status and what it said, in one bounded line", () => {
+      expect(after("echo one >&2; echo two >&2; exit 3")).toBe(
+        "it exited with status 3: one two",
+      );
+      const long = after("printf '%05000d' 7 >&2; exit 1") ?? "";
+      expect(long.length).toBeGreaterThan(100);
+      expect(long.length).toBeLessThan(400);
+    });
+
+    test("its signal, also when it said nothing", () => {
+      expect(after("kill -9 $$")).toBe("it was ended by SIGKILL");
+    });
+
+    test("its time when that was up", () => {
+      expect(after("exec sleep 30", 50)).toBe("it did not end within 50 ms");
+    });
+  },
+);
 
 describe("a host's identity", () => {
   const programs = mkdtempSync(join(scratch, "host-"));
@@ -37,6 +75,7 @@ describe("a host's identity", () => {
       systemctl: put("systemctl", "two"),
       bubblewrap: put("bwrap", "three"),
       env: put("env", "four"),
+      prlimit: put("prlimit", "six"),
     },
     runtime: [{ source: put("bun", "five"), target: "/runtime/bun" }],
   };

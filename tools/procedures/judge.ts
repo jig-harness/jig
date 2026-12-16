@@ -11,6 +11,11 @@
  * leave. Until that commit every refusal gives the reservation back and no
  * byte has left this host.
  *
+ * The session ends at its own limit or at the run's deadline, whichever comes
+ * first. Both are instants on the monotonic clock and are read again at the
+ * moment of the send: a wait for a database lock stops every timer, so a
+ * signal alone would let a request leave late.
+ *
  * After it, whatever comes back is charged: at the usage the answer reports,
  * or, with none that can be priced, as the whole reservation, held until the
  * provider's usage is known. There is no second try and no other model. The
@@ -35,6 +40,7 @@ import {
   attempt,
   type Failure,
   failed,
+  JigError,
   ok,
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
@@ -78,6 +84,8 @@ export interface JudgeDeps {
   policy: SanitizePolicy;
   /** Aborts when the run ends. */
   signal: AbortSignal;
+  /** When the run's time is up, by `performance.now()`. */
+  deadline: number;
 }
 
 /** The version of the protocol the request and the answer are read in. */
@@ -93,14 +101,34 @@ export function beginReason(code: BeginCode): IncompleteReason {
 
 type Step<T> = Outcome<T, IncompleteReason>;
 
-/** The account's credential, from the reference the machine file names, within the session's time. */
-async function credentialOf(authority: Authority): Promise<Step<string>> {
+/** Why nothing may be sent any more in a session that ends at `until`; `null` while it may. */
+function tooLate(until: number, deps: JudgeDeps): Refusal | null {
+  const now = performance.now();
+  if (deps.signal.aborted || now >= deps.deadline)
+    return failed("cancelled", "the run ended before the request was made");
+  return now < until
+    ? null
+    : failed(
+        "timeout",
+        "the session's time passed before the request was sent",
+      );
+}
+
+/**
+ * The account's credential, from the reference the machine file names, by
+ * `until`. The command's time is counted in whole seconds, so it may end up
+ * to a second later. An abort does not stop the command, which has no signal.
+ */
+async function credentialOf(
+  authority: Authority,
+  until: number,
+): Promise<Step<string>> {
   const { machine, reference } = authority.credential;
   const settings = machine.credentials && {
     ...machine.credentials,
     credentialTimeoutMs: Math.min(
       machine.credentials.credentialTimeoutMs,
-      authority.limits.judgeMs,
+      until - performance.now(),
     ),
   };
   const resolved = await resolveCredential(
@@ -134,8 +162,8 @@ async function makeReady(
   deps: JudgeDeps,
 ): Promise<Step<Ready>> {
   const began = performance.now();
-  if (deps.signal.aborted)
-    return failed("cancelled", "the run ended before the request was made");
+  const late = tooLate(deps.deadline, deps);
+  if (late !== null) return late;
   const authority = deps.authority();
   if (!authority.ok) return authority;
   const { route, limits } = authority.value;
@@ -144,8 +172,9 @@ async function makeReady(
   if (!body.ok) return body;
   const worst = worstCharge(Buffer.byteLength(body.value), route, limits);
   if (!worst.ok) return worst;
-  const credential = await credentialOf(authority.value);
-  if (!credential.ok) return credential;
+  const until = Math.min(began + limits.judgeMs, deps.deadline);
+  const credential = await credentialOf(authority.value, until);
+  if (!credential.ok) return tooLate(until, deps) ?? credential;
   return ok({
     body: body.value,
     request,
@@ -153,7 +182,7 @@ async function makeReady(
     limits,
     worstMicros: worst.value,
     credential: credential.value,
-    until: began + limits.judgeMs,
+    until,
   });
 }
 
@@ -168,12 +197,7 @@ function lastLook(ready: Ready, deps: JudgeDeps): Refusal | null {
   if (!worst.ok) return worst;
   if (worst.value > ready.worstMicros)
     return failed("unaffordable", "the reservation does not cover the request");
-  return performance.now() < ready.until
-    ? null
-    : failed(
-        "timeout",
-        "the session's time passed before the request was sent",
-      );
+  return tooLate(ready.until, deps);
 }
 
 /** What came back for a request. */
@@ -182,7 +206,7 @@ interface Received {
   message: unknown;
   /** Why the exchange itself failed; `null` when the provider answered with success. */
   failure: Failure<IncompleteReason> | null;
-  /** The transport's own word that nothing left this host. */
+  /** Whether the request never reached the platform's `fetch`, so nothing left this host. */
   unsent: boolean;
 }
 
@@ -208,12 +232,14 @@ function decoded(text: string | null): unknown {
 /** Why a failed exchange leaves the case incomplete. A refused credential is a denial: every later request would meet it too. */
 function exchangeReason(
   failure: OutboundFailure,
-  signal: AbortSignal,
+  until: number,
+  { signal, deadline }: JudgeDeps,
 ): IncompleteReason {
   if (failure.code === "unauthorized") return "denied";
   if (failure.code !== "unreachable") return "provider-failure";
   if (signal.aborted) return "cancelled";
-  return failure.sent === true ? "timeout" : "provider-failure";
+  if (failure.sent !== true) return "provider-failure";
+  return until === deadline ? "cancelled" : "timeout";
 }
 
 function headersOf({ route, credential }: Ready): Record<string, string> {
@@ -226,11 +252,28 @@ function headersOf({ route, credential }: Ready): Record<string, string> {
   };
 }
 
+/** The platform's `fetch`, refused once the session is too late; `onLeave` is called as the request leaves. */
+function timelyFetch(
+  { until }: Ready,
+  deps: JudgeDeps,
+  onLeave: () => void,
+): typeof fetch {
+  const timely = async (...asked: Parameters<typeof fetch>) => {
+    const late = tooLate(until, deps);
+    if (late !== null)
+      throw new JigError(late.failure.code, late.failure.reason);
+    onLeave();
+    return fetch(...asked);
+  };
+  return Object.assign(timely, { preconnect: fetch.preconnect });
+}
+
 /** Post the request, once. */
-async function send(ready: Ready, signal: AbortSignal): Promise<Received> {
-  const { route, body } = ready;
+async function send(ready: Ready, deps: JudgeDeps): Promise<Received> {
+  const { route, body, until } = ready;
   const destination = `the judge's provider ${route.provider}`;
   let message: unknown;
+  let left = false;
   const result = await readHttp<boolean>(
     {
       system: providerSystem(route.provider),
@@ -240,8 +283,11 @@ async function send(ready: Ready, signal: AbortSignal): Promise<Received> {
       method: "POST",
       headers: headersOf(ready),
       body,
-      timeoutMs: Math.max(1, Math.floor(ready.until - performance.now())),
-      signal,
+      timeoutMs: Math.max(1, Math.floor(until - performance.now())),
+      signal: deps.signal,
+      fetchImpl: timelyFetch(ready, deps, () => {
+        left = true;
+      }),
     },
     route.identity,
     async (response, tookMs) => {
@@ -253,11 +299,12 @@ async function send(ready: Ready, signal: AbortSignal): Promise<Received> {
   );
   if (!result.ok) {
     const { failure } = result;
+    const late = left ? null : tooLate(until, deps);
     return {
       message,
-      unsent: result.unsent === true,
-      failure: {
-        code: exchangeReason(failure, signal),
+      unsent: !left,
+      failure: late?.failure ?? {
+        code: exchangeReason(failure, until, deps),
         reason: failure.reason,
       },
     };
@@ -277,19 +324,29 @@ async function send(ready: Ready, signal: AbortSignal): Promise<Received> {
 /** A number of tokens an answer gives; a field it leaves out is none. */
 const tokens = (value: unknown): unknown => value ?? 0;
 
-/**
- * The usage an answer reports, where the approved price is the price of all
- * of it: the approved model's, at the standard tier, with nothing written to
- * or read from a cache the request did not ask for. `null` otherwise.
- */
+/** Where an answer may say the model ran for the approved price to be its price: where the request pinned it, or nowhere named. */
+const PRICED_PLACES: ReadonlySet<unknown> = new Set([
+  undefined,
+  null,
+  "global",
+  "not_available",
+]);
+
+/** Whether the approved price is the price of all that `usage` reports: at the standard tier and in the pinned place, with nothing written to or read from a cache the request did not ask for. */
+function atApprovedPrice(usage: Record<string, unknown>): boolean {
+  return (
+    tokens(usage.cache_creation_input_tokens) === 0 &&
+    tokens(usage.cache_read_input_tokens) === 0 &&
+    (usage.service_tier ?? "standard") === "standard" &&
+    PRICED_PLACES.has(usage.inference_geo)
+  );
+}
+
+/** The usage an answer reports, where it is the approved model's and at the approved price; `null` otherwise. */
 function usageOf(message: unknown, model: string): Usage | null {
   if (!isRecord(message) || message.model !== model) return null;
   const usage = message.usage;
-  if (!isRecord(usage)) return null;
-  const cached =
-    tokens(usage.cache_creation_input_tokens) !== 0 ||
-    tokens(usage.cache_read_input_tokens) !== 0;
-  if (cached || (usage.service_tier ?? "standard") !== "standard") return null;
+  if (!isRecord(usage) || !atApprovedPrice(usage)) return null;
   const { input_tokens: inputTokens, output_tokens: outputTokens } = usage;
   return typeof inputTokens === "number" && typeof outputTokens === "number"
     ? { inputTokens, outputTokens }
@@ -353,6 +410,21 @@ function judgedText(
     : ok(text);
 }
 
+/** End the attempt of a request that never left, for `failure`. One that cannot be ended would keep every later attempt from beginning, so that becomes the reason, and the run ends with it. */
+function notSent(
+  attempts: Attempts,
+  launch: string,
+  failure: Failure<IncompleteReason>,
+): Refusal {
+  return releaseAttempt(attempts, launch, failure.code)
+    ? { ok: false, failure }
+    : failed(
+        "unaffordable",
+        `nothing was sent (${failure.code}: ${failure.reason}), and the attempt could not be ended, so no later one can begin`,
+        failure,
+      );
+}
+
 /** Send what is ready under the reservation `launch`, settle it, and read the judge's report. */
 async function exchange(
   launch: string,
@@ -360,11 +432,9 @@ async function exchange(
   session: JudgeSession,
   deps: JudgeDeps,
 ): Promise<Step<FrozenJudge>> {
-  const received = await send(ready, deps.signal);
-  if (received.unsent && received.failure !== null) {
-    releaseAttempt(deps.attempts, launch, received.failure.code);
-    return { ok: false, failure: received.failure };
-  }
+  const received = await send(ready, deps);
+  if (received.unsent && received.failure !== null)
+    return notSent(deps.attempts, launch, received.failure);
   const usage = usageOf(received.message, ready.route.model);
   settleJudge(deps.attempts, launch, usage);
   const text = judgedText(received, usage, ready);
@@ -405,6 +475,5 @@ export async function runJudge(
       "unaffordable",
       "the send could not be recorded first, so nothing was sent",
     );
-  releaseAttempt(deps.attempts, launch, why.failure.code);
-  return why;
+  return notSent(deps.attempts, launch, why.failure);
 }

@@ -3,9 +3,16 @@
  * ends, nor its own time when nobody is left to keep it.
  */
 import { describe, expect } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { sha256 } from "./canonical.ts";
 import { findHost } from "./host.ts";
@@ -13,6 +20,7 @@ import { launchConfined, type Profile } from "./launch.ts";
 import { DEFAULT_LIMITS } from "./sandbox.ts";
 import { occupied, scopeIn } from "./scope.ts";
 import { syscallFilter } from "./seccomp.ts";
+import { stagePrefix } from "./staging.ts";
 import { checkOf, confinementSuite, TIMEOUT } from "./test-confinement.ts";
 import { scratch } from "./test-repo.ts";
 
@@ -53,8 +61,17 @@ const read = (path: string): string => {
   }
 };
 
-/** The control group of the check that process `caller` runs, once the check's program has started in it. */
-function runningGroup(caller: number): string | null {
+/** The directory a running check's files are staged in, from its mounts. */
+function stageOf(check: string): string {
+  const name = /\/(jig-check-\w+)\/procedure /.exec(
+    read(`/proc/${check}/mountinfo`),
+  )?.[1];
+  if (name === undefined) throw new Error("the check shows no staged mount");
+  return join(dirname(stagePrefix()), name);
+}
+
+/** The control group and the staged files of the check that process `caller` runs, once the check's program has started. */
+function runningCheck(caller: number): { group: string; stage: string } | null {
   for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
     if (!read(`/proc/${pid}/status`).includes(`\nPPid:\t${caller}\n`)) continue;
     const listing = read(`/proc/${pid}/cgroup`);
@@ -62,23 +79,19 @@ function runningGroup(caller: number): string | null {
     const group = unit === undefined ? null : scopeIn(listing, unit);
     if (group === null) continue;
     const members = read(join(group, "cgroup.procs")).trim().split("\n");
-    if (
-      members.some((member) =>
-        read(`/proc/${member}/cmdline`).startsWith("/runtime/bun\0"),
-      )
-    )
-      return group;
+    const check = members.find((member) =>
+      read(`/proc/${member}/cmdline`).startsWith("/runtime/bun\0"),
+    );
+    if (check !== undefined) return { group, stage: stageOf(check) };
   }
   return null;
 }
 
-/** A process in the middle of a check, with a temporary directory of its own. */
+/** A process in the middle of a check. */
 async function midCheck() {
-  const temporary = scratch("caller");
   const caller = Bun.spawn([process.execPath, "-e", CALLER], {
     env: {
       HOME: homedir(),
-      TMPDIR: temporary,
       XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
     },
     stdout: "pipe",
@@ -87,12 +100,13 @@ async function midCheck() {
   const output = caller.stdout.getReader();
   const first = await output.read();
   expect(new TextDecoder().decode(first.value)).toBe("verified\n");
-  const group = await until("running check", () => runningGroup(caller.pid));
+  const { group, stage } = await until("running check", () =>
+    runningCheck(caller.pid),
+  );
   expect(occupied(group)).toBe(true);
   return {
     caller,
-    group,
-    temporary,
+    stage,
     /** End the caller with `signal`, and expect `status` of it. */
     async end(signal: "SIGTERM" | "SIGKILL", status: number) {
       caller.kill(signal);
@@ -114,10 +128,10 @@ describe("a check ends with the process that started it", () => {
   confinedTest(
     "when that process is asked to stop, and its staged files are removed",
     async () => {
-      const { end, temporary } = await midCheck();
-      expect(readdirSync(temporary)).toHaveLength(1);
+      const { end, stage } = await midCheck();
+      expect(existsSync(stage)).toBe(true);
       await end("SIGTERM", 143);
-      expect(readdirSync(temporary)).toEqual([]);
+      expect(existsSync(stage)).toBe(false);
     },
     TIMEOUT,
   );
@@ -125,8 +139,9 @@ describe("a check ends with the process that started it", () => {
   confinedTest(
     "when that process is killed and can do nothing about it",
     async () => {
-      const { end } = await midCheck();
+      const { end, stage } = await midCheck();
       await end("SIGKILL", 137);
+      rmSync(stage, { recursive: true });
     },
     TIMEOUT,
   );
@@ -172,6 +187,30 @@ confinedTest(
     // Its first signal is the last: the check would ignore a polite one.
     expect({ end, status }).toEqual({ end: "exited", status: 128 + 9 });
     expect(occupied(group)).toBe(false);
+  },
+  TIMEOUT,
+);
+
+confinedTest(
+  "a refusal carries what the service manager said when it could not kill the check either",
+  async () => {
+    const systemctl = join(scratch("manager"), "systemctl");
+    writeFileSync(
+      systemctl,
+      "#!/bin/sh\necho 'the unit cannot be killed' >&2\nprintf '%09000d' 7 >&2\nexit 1\n",
+    );
+    chmodSync(systemctl, 0o755);
+    const { host, ...rest } = profile();
+    const run = await launchConfined(
+      { ...rest, host: { ...host, programs: { ...host.programs, systemctl } } },
+      checkOf(""),
+      { seam: { command: () => ["/bin/sh", "-c", "exit 1"] } },
+    );
+    if (run.ok) throw new Error("a check ran without its control group");
+    expect(run.failure.code).toBe("not-confined");
+    const cause = String(run.failure.cause);
+    expect(cause).toContain("the unit cannot be killed");
+    expect(cause.length).toBeLessThan(1_000);
   },
   TIMEOUT,
 );

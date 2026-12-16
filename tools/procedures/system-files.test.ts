@@ -13,7 +13,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { interpreterOf, librariesIn, systemProgram } from "./system-files.ts";
+import {
+  corePatternProblem,
+  interpreterOf,
+  librariesIn,
+  systemProgram,
+} from "./system-files.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "system-files-test-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -34,6 +39,13 @@ function elf(loader: string | null): Uint8Array {
   bytes.set(text, 300);
   return bytes;
 }
+
+test("a kernel that hands a crashed program to a listening service is named, since no limit stops it", () => {
+  expect(corePatternProblem("@/run/example.socket")).toContain("core_pattern");
+  expect(corePatternProblem("@@/run/example.socket\n")).not.toBeNull();
+  for (const bounded of ["core\n", "|/usr/lib/example %P\n", "/var/%p", ""])
+    expect(corePatternProblem(bounded)).toBeNull();
+});
 
 describe("the loader a program names", () => {
   test("is its interpreter header's path", () => {

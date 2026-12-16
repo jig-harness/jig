@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { encodeIdentity, ownIdentity } from "../../plugin/shared/liveness.ts";
 import { withLedgerPath } from "../../plugin/shared/outbound/ledger.ts";
-import { failed, ok, type Outcome } from "../../plugin/shared/outcome.ts";
+import {
+  failed,
+  JigError,
+  ok,
+  type Outcome,
+} from "../../plugin/shared/outcome.ts";
 import { canonicalJson, sha256 } from "./canonical.ts";
 import type {
   CaseSnapshot,
@@ -482,6 +488,70 @@ describe("a run", () => {
   });
 });
 
+describe("a run whose records fail", () => {
+  test("says what a check that failed wrote, cleared like any other reason", async () => {
+    const said = new JigError("check-diagnostics", `no config at ${MARKER}`);
+    runner.respond = () =>
+      failed("check-failed", "the check exited with status 2", said);
+    const report = await run(prepared({ cases: [caseSnapshot()] }));
+    expect(report.cases[0]?.check).toEqual(
+      failed(
+        "check-failed",
+        "the check exited with status 2; the check wrote: no config at <redacted>",
+      ),
+    );
+  });
+
+  test("still reports every case when the store cannot be read any more", async () => {
+    server.respond = (name) => {
+      if (name === "U") store.db.run("ALTER TABLE attempt RENAME TO gone");
+      return answer(judgeText(name));
+    };
+    const cases = ["T", "U", "V"].map((name) => caseSnapshot(name));
+    const report = await run(prepared({ cases }));
+    expect(outline(report)).toEqual([
+      "T: complete, complete, settled",
+      "U: complete, unaffordable, unread",
+      "V: unaffordable, unaffordable, unread",
+    ]);
+    expect(report.unclosed).toBeNull();
+  });
+
+  test("starts nothing when the store cannot be read at all", async () => {
+    store.db.run("ALTER TABLE attempt RENAME TO gone");
+    expect(outline(await run())).toEqual([
+      "T: unaffordable, unaffordable, unread",
+      "U: unaffordable, unaffordable, unread",
+    ]);
+    expect(events).toEqual([]);
+  });
+
+  test("closes at its end what could not be closed on the way, and says what is still open", async () => {
+    const ledger = (body: (db: Database) => void) => {
+      const db = new Database(host.ledger);
+      body(db);
+      db.close();
+    };
+    const block = (db: Database) =>
+      db.run(
+        "CREATE TRIGGER full BEFORE INSERT ON outbound_cost_once BEGIN SELECT RAISE(ABORT, 'full'); END",
+      );
+    const free = (db: Database) => db.run("DROP TRIGGER full");
+    server.respond = (name) => {
+      ledger(name === "T" ? block : free);
+      return answer(judgeText(name));
+    };
+    expect((await run()).unclosed).toBe(0);
+    server.respond = (name) => {
+      ledger(block);
+      return answer(judgeText(name));
+    };
+    const report = await run(prepared({ cases: [caseSnapshot("V")] }));
+    expect(report.unclosed).toBe(1);
+    expect(outline(report)).toEqual(["V: complete, complete, settled"]);
+  });
+});
+
 describe("the host's grant is read again", () => {
   /** Nothing arrived at the provider, and the run ended as `reason` says. */
   function stopped(report: RunReport, first: string, reason: string): void {
@@ -590,6 +660,17 @@ describe("a run that ends early", () => {
       "V: missing-evidence, missing-evidence, none",
       "W: cancelled, cancelled, none",
     ]);
+  });
+
+  test("at its deadline while a credential is resolved waits no longer, and sends nothing", async () => {
+    host.onCredential("sleep 6");
+    const began = performance.now();
+    expect(outline(await run(prepared({ runMs: 500 })))).toEqual([
+      "T: complete, cancelled, none",
+      "U: cancelled, cancelled, none",
+    ]);
+    expect(performance.now() - began).toBeLessThan(4_000);
+    expect(server.requests).toEqual([]);
   });
 
   test("before it began starts nothing", async () => {

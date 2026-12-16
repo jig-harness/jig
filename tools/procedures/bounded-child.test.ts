@@ -1,6 +1,7 @@
 /** A child's output arrives as bytes, within its bound and its deadline, from the environment it was given and no other. */
 import { describe, expect, it } from "bun:test";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type BoundedOptions, runBounded } from "./bounded-child.ts";
 
 const PATH = process.env.PATH ?? "";
@@ -60,6 +61,31 @@ describe.skipIf(process.platform === "win32")("runBounded", () => {
       failure: { code: "child-failed", reason: "sh ran past 200 ms" },
     });
     expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
+  it("leaves no rejection unhandled when a stream cannot be cancelled at the deadline", async () => {
+    const module = JSON.stringify(join(import.meta.dir, "bounded-child.ts"));
+    const script = `
+      const cancel = ReadableStreamDefaultReader.prototype.cancel;
+      ReadableStreamDefaultReader.prototype.cancel = async function () {
+        await cancel.call(this);
+        throw new Error("cannot cancel");
+      };
+      const { runBounded } = await import(${module});
+      const got = await runBounded(["sh", "-c", "exec sleep 30"], {
+        cwd: "/", env: { PATH: process.env.PATH }, mostBytes: 9, deadlineMs: 100,
+      });
+      await Bun.sleep(0);
+      console.log(got.failure.reason);
+    `;
+    const got = await runBounded(
+      [process.execPath, "--no-env-file", "-e", script],
+      options(),
+    );
+    expect(got).toMatchObject({ ok: true });
+    expect(got.ok && Buffer.from(got.value.bytes).toString()).toBe(
+      "sh ran past 100 ms\n",
+    );
   });
 
   it("fails with the exit code, its error output kept for a log only", async () => {

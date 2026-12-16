@@ -70,9 +70,9 @@ const root = join(import.meta.dir, "..");
  * does; the worker CLI's, which spawns POSIX shell stubs and process-group
  * signals; the hub's process adapter's, which checks file modes and owners
  * and serves a Unix socket; and the procedure replay's, whose checks run in a
- * Linux sandbox and whose grants file is held to its owner and mode. Windows runs every other suite; a test
- * inside one that needs POSIX skips itself on win32 and names the work that
- * lifts the skip.
+ * Linux sandbox and whose grants file is held to its owner and mode. Windows
+ * runs every other suite; a test inside one that needs POSIX skips itself on
+ * win32 and names the work that lifts the skip.
  */
 export const POSIX_ONLY_SUITES = [
   "tools/launcher/**",

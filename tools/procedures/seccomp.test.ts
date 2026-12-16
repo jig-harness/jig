@@ -56,6 +56,7 @@ function decide(program: Uint8Array, call: Call): number {
     else if (operation === 0x15) jump(loaded === operand);
     else if (operation === 0x35) jump(loaded >= operand);
     else if (operation === 0x45) jump((loaded & operand) !== 0);
+    else if (operation === 0x54) loaded = (loaded & operand) >>> 0;
     else if (operation === 0x06) return operand;
     else throw new Defect(`unknown instruction ${operation.toString(16)}`);
   }
@@ -68,8 +69,8 @@ function programFor(architecture: string): Uint8Array {
   return filter.value.program;
 }
 
-/** Calls refused whatever their arguments: name, number on x86-64, number on arm64. */
-const REFUSED: readonly (readonly [string, number, number])[] = [
+/** Calls refused whatever their arguments: name, number on x86-64, number on arm64 (`null` where it has no such call). */
+const REFUSED: readonly (readonly [string, number, number | null])[] = [
   ["socket", 41, 198],
   ["connect", 42, 203],
   ["bind", 49, 200],
@@ -113,6 +114,8 @@ const REFUSED: readonly (readonly [string, number, number])[] = [
   ["name_to_handle_at", 303, 264],
   ["open_by_handle_at", 304, 265],
   ["syslog", 103, 116],
+  ["inotify_init", 253, null],
+  ["inotify_init1", 294, 26],
 ];
 
 /** Calls an ordinary program makes: name, number on x86-64, number on arm64. */
@@ -143,8 +146,12 @@ describe.each(ARCHITECTURES)(
   ({ name, arch, column }) => {
     const ask = (nr: number, ...args: number[]) =>
       decide(programFor(name), { arch, nr, args });
+    const refused = REFUSED.flatMap(([call, ...numbers]) => {
+      const number = numbers[column - 1];
+      return typeof number === "number" ? [[call, number] as const] : [];
+    });
 
-    test.each(REFUSED.map((row) => [row[0], row[column]] as const))(
+    test.each(refused)(
       "refuses %s with the filter's own errno",
       (_call, nr) => {
         expect(ask(nr)).toBe(REFUSE);
@@ -160,9 +167,9 @@ describe.each(ARCHITECTURES)(
             a.name.localeCompare(b.name),
           ),
       ).toEqual(
-        REFUSED.map((row) => ({ name: row[0], number: row[column] })).sort(
-          (a, b) => a.name.localeCompare(b.name),
-        ),
+        refused
+          .map(([call, number]) => ({ name: call, number }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
       );
     });
 
@@ -209,6 +216,33 @@ describe.each(ARCHITECTURES)(
         expect(ask(ioctl, 0, request + high)).toBe(REFUSE);
       }
       expect(ask(ioctl, 0, 0x5401)).toBe(ALLOW);
+    });
+
+    test("ioctl asks no socket about the network devices of where it was made", () => {
+      const ioctl = column === 1 ? 16 : 29;
+      const devices = [0x8900, 0x8910, 0x8912, 0x8927, 0x8946, 0x89ff];
+      const wireless = [0x8b00, 0x8b01, 0x8b1b, 0x8bff];
+      // With the direction and size a newer request carries in its high half.
+      const sized = [0x80108906, 0xc0108910];
+      for (const request of [...devices, ...wireless, ...sized])
+        expect([request, ask(ioctl, 1, request)]).toEqual([request, REFUSE]);
+      // FIONREAD, FIONBIO, FIOCLEX, TIOCGWINSZ, TCGETS2, FICLONE and the neighbours of both ranges.
+      for (const request of [
+        ...[0x541b, 0x5421, 0x5451, 0x5413, 0x802c542a, 0x40049409],
+        ...[0x88ff, 0x8a00, 0x8aff, 0x8c00, 0x0089, 0x890000],
+      ])
+        expect([request, ask(ioctl, 1, request)]).toEqual([request, ALLOW]);
+    });
+
+    test("the limit on core dumps stays as it was set, and every other limit is the check's", () => {
+      const [setrlimit, prlimit] = column === 1 ? [160, 302] : [164, 261];
+      const CORE = 4;
+      expect(ask(setrlimit, CORE)).toBe(REFUSE);
+      expect(ask(prlimit, 0, CORE)).toBe(REFUSE);
+      for (const other of [0, 3, 5, 7]) {
+        expect(ask(setrlimit, other)).toBe(ALLOW);
+        expect(ask(prlimit, CORE, other)).toBe(ALLOW);
+      }
     });
 
     test("a call from another architecture ends the process", () => {

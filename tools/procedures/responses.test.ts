@@ -8,6 +8,7 @@ import {
 } from "../../plugin/shared/credentials.ts";
 import { canonicalJson, sha256 } from "./canonical.ts";
 import type { CaseManifest, IncompleteReason } from "./contract.ts";
+import { decodeOutput } from "./output.ts";
 import {
   type FrozenCheck,
   type FrozenJudge,
@@ -252,14 +253,19 @@ describe("an exact secret or a control character anywhere", () => {
     [
       "written in escapes",
       checkText({ findings: [finding({ claim: "@" })] }).replace("@", escaped),
-      "$.findings[0].claim ",
+      "$ ",
     ],
     [
-      "in a field the format does not have",
-      checkText({ [`a${CANARY}`]: [{ b: "@" }] }).replace("@", escaped),
+      "a control character in a field the format does not have",
+      checkText({ [`a${CANARY}`]: [{ b: "@" }] }).replace("@", "\\u001b"),
       "$.<unknown key>[0].<unknown key> ",
     ],
-    ["in a key", checkText({ "@": 1 }).replace("@", escaped), "$.<key 5> "],
+    [
+      "a control character in a key",
+      checkText({ "@": 1 }).replace("@", "\\u001b"),
+      "$.<key 5> ",
+    ],
+    ["an invisible character", checkText({ "\u200b": 1 }), "$.<key 5> "],
     ["in text that is no JSON", `oops ${MARKER}`, "$ "],
     [
       "a terminal escape",
@@ -611,6 +617,66 @@ describe("sanitizeDiagnostic", () => {
     expect(got).toStartWith("(cut) ");
     expect(got).toEndWith("😀 the end");
     expect(got.isWellFormed()).toBe(true);
+  });
+
+  describe("of error output that was dropped at its bound", () => {
+    const DROPPED = "[the rest of standard error was dropped at its bound]";
+    /** What a check printed, as it arrives when its bound was `keep` characters. */
+    const cutAt = (printed: string, keep: number): string => {
+      const read = decodeOutput(
+        { bytes: new Uint8Array(0), exceeded: false },
+        {
+          bytes: new TextEncoder().encode(printed).slice(0, keep),
+          exceeded: true,
+        },
+      );
+      if (!read.ok) throw new Error(read.failure.reason);
+      return read.value.stderr;
+    };
+    const spaced = ["correct", "horse", "battery 0451"].join(" ");
+    const values: [string, string, SanitizePolicy][] = [
+      ["a value the policy names", MARKER, policy],
+      ["one that holds spaces", spaced, { version: 1, exact: [spaced] }],
+      [
+        "one written as codes",
+        [...MARKER]
+          .map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
+          .join(""),
+        policy,
+      ],
+      ["a credential of a known shape", VENDOR, policy],
+    ];
+    for (const [what, value, named] of values)
+      it(`leaves no part of ${what} that the bound cut`, () => {
+        const before = `${"line of words\n".repeat(40)}at `;
+        for (let kept = 1; kept < value.length; kept++) {
+          const text = cutAt(`${before}${value} more`, before.length + kept);
+          const got = sanitizeDiagnostic(text, named);
+          expect(got).toEndWith(DROPPED);
+          expect(got).toStartWith("line of words\n");
+          expect(got.replace(DROPPED, "")).toMatch(
+            /^(?:line of words\n)*(?:line(?: of)?)?(?: ?at)?(?: <redacted>)?\s*$/,
+          );
+        }
+      });
+
+    it("keeps no part of a remembered secret, or of text without a space", () => {
+      const close = openSecretScope("diagnostic-cut");
+      try {
+        const secret = ["opaque", "remembered phrase"].join(" ");
+        rememberSecret(secret);
+        const before = "line of words\n".repeat(40);
+        const text = cutAt(before + secret, before.length + secret.length - 2);
+        const got = sanitizeDiagnostic(text, { version: 1, exact: [] });
+        expect(got).not.toContain("opaque");
+        expect(got).toContain("line of words");
+      } finally {
+        close();
+      }
+      expect(sanitizeDiagnostic(cutAt("x".repeat(500), 400), policy)).toBe(
+        DROPPED,
+      );
+    });
   });
 
   it("masks before it cuts, so no half of a secret is left at the edge", () => {

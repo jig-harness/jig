@@ -1,8 +1,8 @@
 /**
  * The files a check is given, as copies in a directory of their own. The check
- * can read where its mounts come from, so the directory's name says nothing of
- * the host: it is random, outside the home directory and open to its owner
- * alone. Each file is compared with its recorded digest after it was written
+ * can read where its mounts come from, so the directory's path says nothing of
+ * the host: it is a random name in `/tmp`, never in a directory a variable or
+ * the user chose. It is open to its owner alone. Each file is compared with its recorded digest after it was written
  * there, so what the check runs is what was recorded. The whole directory is
  * removed when the launch ends, and when this process is told to stop.
  */
@@ -13,11 +13,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { registerCleanup } from "../../plugin/shared/cleanup.ts";
 import {
@@ -31,17 +29,8 @@ import type { StagedFile } from "./contract.ts";
 import type { ReadOnlyMount } from "./sandbox.ts";
 import { pathProblem } from "./staged-paths.ts";
 
-const inside = (path: string, directory: string) =>
-  path === directory || path.startsWith(`${directory}/`);
-
-/** The host's temporary directory, or the system's own when that one is in the home directory. */
-function neutralRoot(): string {
-  const chosen = realpathSync(tmpdir());
-  return inside(chosen, realpathSync(homedir())) ? "/tmp" : chosen;
-}
-
-/** How the path of every staging directory starts. */
-export const stagePrefix = (): string => join(neutralRoot(), "jig-check-");
+/** How the path of every staging directory starts: in the system's own temporary directory, whatever the environment calls its own. */
+export const stagePrefix = (): string => "/tmp/jig-check-";
 
 export interface Stage {
   directory: string;

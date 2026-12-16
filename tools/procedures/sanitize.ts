@@ -4,10 +4,20 @@
  * partial and refusing. It looks for three things:
  *
  * - the exact values the caller's policy names (a host marker, the home
- *   directory, an inherited secret), as written and as JSON escapes them;
+ *   directory, an inherited secret);
  * - fixed patterns: credential shapes, email addresses, account identifiers;
- * - control characters other than newline and tab, halves of a surrogate
- *   pair, and the marks that make displayed text read in another order.
+ * - characters a reader does not see: control characters other than newline
+ *   and tab, halves of a surrogate pair, the marks that make displayed text
+ *   read in another order, and those a display ignores. The joiners and
+ *   selectors inside some emoji are among the last, so evidence that holds
+ *   such an emoji is partial: a joiner can as well split a secret.
+ *
+ * The first two are looked for in the text and in what it says once its
+ * escapes are decoded: those of JSON (`\/`, `\u002f`) and a two-digit
+ * `\x2f`, again and again, as JSON held in JSON needs. What only decoding
+ * shows has no place in the text that could be masked, so the whole text is,
+ * and so is one with escapes left after the last pass. Any other encoding,
+ * such as base64 or a URL's `%2F`, is not decoded.
  *
  * `sanitizeText` and `sanitizeValue` depend on the text and the policy alone,
  * so one input has one result in every process. `unsafeString`,
@@ -21,6 +31,7 @@
 import { scryptSync } from "node:crypto";
 import { isMapping } from "../../plugin/shared/config-layers.ts";
 import {
+  exactSecretReserve,
   maskCredentialShapes,
   occurrenceRanges,
   redactExact,
@@ -37,13 +48,13 @@ export interface SanitizePolicy {
 }
 
 export interface Sanitized {
-  /** The text without control characters, every exact value and pattern hit masked. */
+  /** The text without control characters, every exact value and pattern hit masked; only the mark when an escape hides one. */
   text: string;
   /** Whether it held a value the policy names. */
   exact: boolean;
   /** How many pattern hits were masked; 0 when the patterns changed nothing. */
   masked: number;
-  /** Whether control characters were removed. */
+  /** Whether control characters, or others a reader does not see, were removed. */
   control: boolean;
 }
 
@@ -51,17 +62,57 @@ export interface Sanitized {
 const MARK = "<redacted>";
 
 /** The version of the fixed patterns. Raise it when they mask something else: the policy's digest names it. */
-const RULES = 1;
+const RULES = 2;
 
-const CONTROL = /[[\p{Cc}--[\n\t]]\p{Cs}‪-‮⁦-⁩]/gv;
+const CONTROL =
+  /[[\p{Cc}--[\n\t]]\p{Cs}\p{Bidi_Control}\p{Default_Ignorable_Code_Point}]/gv;
 
 /** The most masking passes before a text that still changes is masked whole. */
 const MOST_PASSES = 8;
+
+/** The most times a text's escapes are decoded; one with more left is masked whole. */
+const MOST_DECODINGS = 8;
 
 /** The most levels of a value that are walked; a deeper place counts as unsafe. */
 const MOST_LEVELS = 100;
 
 const withoutControls = (text: string): string => text.replace(CONTROL, "");
+
+/** An escape as JSON writes it, or `\xXX`. */
+const ESCAPE = /\\(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|(["\\/bfnrt]))/g;
+
+const SHORT_ESCAPES: Record<string, string> = {
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+};
+
+const decodeEscapes = (text: string): string =>
+  text.replace(ESCAPE, (_, four?: string, two?: string, short = ""): string => {
+    const code = four ?? two;
+    return code === undefined
+      ? (SHORT_ESCAPES[short] ?? short)
+      : String.fromCharCode(Number.parseInt(code, 16));
+  });
+
+/**
+ * What `text` says once its escapes are decoded, then once those of the
+ * result are, and so on, each without control characters. `deeper` says that
+ * some are left after the last.
+ */
+function decodings(text: string): { texts: string[]; deeper: boolean } {
+  const texts: string[] = [];
+  let at = text;
+  for (;;) {
+    const next = withoutControls(decodeEscapes(at));
+    if (next === at) return { texts, deeper: false };
+    if (texts.length === MOST_DECODINGS) return { texts, deeper: true };
+    texts.push(next);
+    at = next;
+  }
+}
 
 /**
  * An identifier of the policy that gives none of its values away: one digest
@@ -108,6 +159,18 @@ function maskPatterns(text: string): { text: string; masked: number } {
   return { text: MARK, masked: 1 };
 }
 
+/** What masked text still says behind its escapes: a value of `exact`, a pattern hit or too many escapes to read, or nothing. */
+function hiddenIn(
+  text: string,
+  exact: readonly string[],
+): "exact" | "pattern" | null {
+  const { texts, deeper } = decodings(text);
+  if (texts.some((one) => exact.some((value) => one.includes(value))))
+    return "exact";
+  const hit = deeper || texts.some((one) => maskPatterns(one).masked > 0);
+  return hit ? "pattern" : null;
+}
+
 function sanitizeWith(text: string, exact: readonly string[]): Sanitized {
   const plain = withoutControls(text);
   const ranges = occurrenceRanges(plain, exact);
@@ -115,11 +178,19 @@ function sanitizeWith(text: string, exact: readonly string[]): Sanitized {
     plain,
     ranges.map((range) => ({ ...range, mark: MARK })),
   );
-  return {
-    ...maskPatterns(cleared),
+  const clean = maskPatterns(cleared);
+  const found = {
     // Removing a control character can join a value or break one that holds it.
     exact: ranges.length > 0 || exact.some((value) => text.includes(value)),
     control: plain !== text,
+  };
+  const hidden = hiddenIn(clean.text, exact);
+  if (hidden === null) return { ...clean, ...found };
+  return {
+    text: MARK,
+    masked: clean.masked + (hidden === "pattern" ? 1 : 0),
+    exact: found.exact || hidden === "exact",
+    control: found.control,
   };
 }
 
@@ -222,9 +293,13 @@ export function sanitizeValue(
     : ok({ value: walked.value, masked, control });
 }
 
-/** Whether `text` holds a secret this process remembers. */
-const holdsRemembered = (text: string): boolean =>
-  redactExact(text, "") !== text;
+/** Whether `text` holds a secret this process remembers, as written or once its escapes are decoded. */
+function holdsRemembered(text: string): boolean {
+  const plain = withoutControls(text);
+  return [text, plain, ...decodings(plain).texts].some(
+    (one) => redactExact(one, "") !== one,
+  );
+}
 
 /** The JSON path of the first string in `value` that `bad` refuses; null when there is none. */
 function firstPlace(
@@ -234,8 +309,7 @@ function firstPlace(
 ): string | null {
   const exact = spellings(policy);
   const visit: Visit = (text) => {
-    if (holdsRemembered(text) || holdsRemembered(withoutControls(text)))
-      return null;
+    if (holdsRemembered(text)) return null;
     const found = sanitizeWith(text, exact);
     return bad(found) ? null : found.text;
   };
@@ -261,7 +335,7 @@ export function unsafeString(
   );
 }
 
-/** Like `unsafeString`, leaving pattern hits to the caller: only exact values, remembered secrets and control characters. */
+/** Like `unsafeString`, leaving to the caller pattern hits and a text with too many escapes to read: only exact values, remembered secrets and control characters. */
 export function forbiddenString(
   value: unknown,
   policy: SanitizePolicy,
@@ -269,13 +343,33 @@ export function forbiddenString(
   return firstPlace(value, policy, (found) => found.exact || found.control);
 }
 
-/** Whether `text`, read as it stands, holds an exact value or a remembered secret. */
+/** Whether `text` holds an exact value or a remembered secret, as written or behind as many escapes as are decoded. */
 export function holdsSecret(text: string, policy: SanitizePolicy): boolean {
   return holdsRemembered(text) || sanitizeText(text, policy).exact;
+}
+
+/** The most characters an escape writes one character with. */
+const LONGEST_ESCAPE = 6;
+
+/**
+ * A masked text whose end was cut off before it was masked, without what can
+ * be the first part of a longer value there. That is as many characters as
+ * the longest value the policy names or this process remembers may take, each
+ * written as an escape, and then all of the last word, since a credential
+ * shape holds no space unless a quote opens it, and an open quote is masked
+ * to the end.
+ */
+export function withoutCutEnd(masked: string, policy: SanitizePolicy): string {
+  const lengths = policy.exact.map((value) => value.length);
+  const longest = Math.max(exactSecretReserve(), ...lengths);
+  let end = Math.max(0, masked.length - longest * LONGEST_ESCAPE);
+  while (end > 0 && /\S/.test(masked[end - 1] ?? "")) end--;
+  return masked.slice(0, end);
 }
 
 /** `text` with everything `unsafeString` would refuse masked or removed, for a local record. */
 export function maskForRecord(text: string, policy: SanitizePolicy): string {
   const plain = withoutControls(redactExact(text, MARK));
-  return sanitizeText(redactExact(plain, MARK), policy).text;
+  const clear = sanitizeText(redactExact(plain, MARK), policy).text;
+  return holdsRemembered(clear) ? MARK : clear;
 }

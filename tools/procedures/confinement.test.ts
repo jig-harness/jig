@@ -91,6 +91,24 @@ describe("a confined check", () => {
   );
 
   confinedTest(
+    "prints to pipes, and holds no socket of the host's",
+    async () => {
+      const { stdout } = outputOf(
+        await run(
+          `import { readlinkSync } from "node:fs";
+          console.log(JSON.stringify([0, 1, 2].map((fd) => readlinkSync("/proc/self/fd/" + fd))));`,
+          { request: "x".repeat(4_000_000) },
+        ),
+      );
+      const [input, ...output] = JSON.parse(stdout) as string[];
+      expect(input).not.toStartWith("socket:");
+      for (const stream of output) expect(stream).toStartWith("pipe:");
+      expect(output).toHaveLength(2);
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
     "may start a program of its own and write in its scratch directory",
     async () => {
       const { stdout } = outputOf(

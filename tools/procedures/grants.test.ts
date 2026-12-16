@@ -15,8 +15,8 @@ import {
   currentAuthority,
   hostSources,
   POLICY_MAX_AGE,
+  placeProblem,
   preparedAuthority,
-  workingTreeOf,
 } from "./grants.ts";
 import {
   type GrantsDoc,
@@ -192,11 +192,24 @@ describe("a grants file this host cannot rely on", () => {
     symlinkSync(join(host.dir, "procedures"), outward);
     symlinkSync(join(tree, "inner"), inward);
     for (const directory of [outward, inward]) {
-      expect(workingTreeOf(directory)).not.toBeNull();
+      expect(placeProblem(directory)).toContain("Git working tree");
       // One that does not exist yet is judged by the nearest above it that does.
-      expect(workingTreeOf(join(directory, "a", "b"))).not.toBeNull();
+      expect(placeProblem(join(directory, "a", "b"))).toContain(
+        "Git working tree",
+      );
     }
-    expect(workingTreeOf(join(host.dir, "a", "b"))).toBeNull();
+    expect(placeProblem(join(host.dir, "a", "b"))).toBeNull();
+  });
+
+  test("a directory whose links lead nowhere that can be told is not taken for a safe place", () => {
+    const loop = join(host.dir, "loop");
+    symlinkSync(loop, loop);
+    expect(placeProblem(join(loop, "a"))).toContain("ELOOP");
+    const named = currentAuthority(host.request, {
+      ...host.sources,
+      grantsFile: join(loop, "host.yaml"),
+    });
+    expect(named).toMatchObject({ failure: { code: "denied" } });
   });
 
   test("is denied when it is longer than any grants file", () => {
@@ -388,6 +401,22 @@ describe("a request the host's grant does not cover", () => {
 });
 
 describe("the machine file's account", () => {
+  test("is denied when another user may write the file, or it is not a file of this user's", () => {
+    for (const mode of [0o620, 0o602]) {
+      chmodSync(host.sources.machineFile, mode);
+      expect(denial()).toContain("writable by group or others");
+    }
+    chmodSync(host.sources.machineFile, 0o644);
+    expect(denial()).toBe("granted");
+    rmSync(host.sources.machineFile);
+    mkdirSync(host.sources.machineFile);
+    expect(denial()).toContain("not a regular file");
+    if (process.getuid?.() === 0) return;
+    rmSync(host.sources.machineFile, { recursive: true });
+    symlinkSync("/etc/passwd", host.sources.machineFile);
+    expect(denial()).toContain("not owned by this user");
+  });
+
   const refused: [string, (entry: Record<string, unknown>) => void, string][] =
     [
       [

@@ -23,6 +23,7 @@ const history = (changes: ReturnType<History["changedPaths"]>): History => ({
   gitVersion: "2.53.0",
   changedPaths: () => changes,
   readFile: async () => failed("not-found", "no such file"),
+  gitFailure: () => null,
   close: () => undefined,
 });
 

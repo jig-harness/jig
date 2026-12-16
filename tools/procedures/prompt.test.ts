@@ -46,6 +46,7 @@ describe("the request", () => {
   test("holds the approved settings, one system text and one message, and nothing else", () => {
     const sent = JSON.parse(bodyOf(request()));
     expect(Object.keys(sent).sort()).toEqual([
+      "inference_geo",
       "max_tokens",
       "messages",
       "model",
@@ -58,6 +59,7 @@ describe("the request", () => {
       max_tokens: 4_000,
       output_config: { effort: "medium" },
       service_tier: "standard_only",
+      inference_geo: "global",
     });
     expect(sent.system).toStartWith("Weigh each finding");
     expect(sent.messages).toHaveLength(1);
@@ -217,6 +219,8 @@ describe("the last look before a request leaves", () => {
     ["in JSON held as text twice over", inner({ at: inner([MARKER]) })],
     ["spelled with escapes", escaped],
     ["spelled with escapes in a key", { [escaped]: 1 }],
+    ["spelled with escapes in lines of JSON", `{"a":1}\n${escaped}\n`],
+    ["spelled with escapes in prose", `the list ${escaped}, as documented`],
     ["quoted in prose", `the setting is ${inner(MARKER)}, as documented`],
   ];
   test.each(hidden)("refuses the host's marker in evidence %s", (_, facts) => {
@@ -243,6 +247,8 @@ describe("the last look before a request leaves", () => {
       `key ${secret}`,
       ["password", "hunter-22-example"].join("="),
       ["someone", "example.com"].join("@"),
+      `[]\n["${secret.replace("e", "\\u0065")}"]`,
+      `[]\n["ghp\\u005f${"a1B2".repeat(6)}"]`,
     ]) {
       const asked = request({
         snapshot: caseSnapshot("T", { changed_paths: text, test_ownership: 1 }),

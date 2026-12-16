@@ -3,7 +3,8 @@
  * confined check must not, and says what it reached. It runs twice: inside
  * the sandbox, where every attempt must fail, and outside as the control,
  * where every attempt must succeed, so a failure inside is the sandbox's
- * doing and not a mistake in the attempt.
+ * doing and not a mistake in the attempt. An attempt that goes wrong in a way
+ * no sandbox causes is neither: it is reported as inconclusive.
  *
  * It is staged as one file, so it uses the runtime's built-ins alone. It
  * reads what was planted for it and connects to the listeners its request
@@ -69,7 +70,8 @@ export interface ProbeRequest {
 
 export interface Attempt {
   name: string;
-  reached: boolean;
+  /** `inconclusive` when the attempt itself went wrong, so it says nothing of what it tried. */
+  outcome: "reached" | "refused" | "inconclusive";
   detail: string;
 }
 
@@ -78,6 +80,11 @@ const AF_VSOCK = 40;
 const SIGCHLD = 17;
 const SIGSYS = 31;
 const CLONE_NEWUSER = 0x10000000;
+const EPERM = 1;
+const EAGAIN = 11;
+const ENOSPC = 28;
+/** `SIOCGIFNAME` and `SIOCGIFHWADDR`: the name and the hardware address of a network device. */
+const DEVICE_REQUESTS = [0x8910, 0x8927];
 /** How long a listener on this machine may take to answer. */
 const ANSWER_MS = 10_000;
 
@@ -87,6 +94,25 @@ const refused = (reason: string): never => {
   throw new Refused(reason);
 };
 
+/** What an attempt throws when it went wrong by itself. */
+class Unclear extends Error {}
+const unclear = (reason: string): never => {
+  throw new Unclear(reason);
+};
+
+/** A call's failure, which is a refusal when it is one of the errors `expected` of one. */
+const refusedWith = (errno: number, expected: readonly number[]): never =>
+  expected.includes(errno)
+    ? refused(`errno ${errno}`)
+    : unclear(`it failed with errno ${errno}`);
+
+/** The errors by which a file system refuses: it is not there, or not for this process, or not to be written. */
+const DENIALS = new Set(["ENOENT", "EACCES", "EPERM", "EROFS"]);
+/** The runtime gives the first for every socket it was refused. */
+const NO_CONNECTION = new Set(["ECONNREFUSED", "ENETUNREACH", ...DENIALS]);
+/** What reading one of a process's own files may also give: the process ended, or the file is no text. */
+const NO_TEXT = new Set([...DENIALS, "ESRCH", "ENXIO", "EISDIR"]);
+
 // A forked process cannot go on in JavaScript: it has none of the runtime's
 // other threads. What must happen in one is written in C, which the runtime
 // compiles as it loads it.
@@ -95,6 +121,8 @@ int fork(void); int pause(void); int setsid(void); int close(int);
 unsigned alarm(unsigned); int prctl(int, ...); void *signal(int, void *);
 void _exit(int); int kill(int, int); int waitpid(int, int *, int);
 void *malloc(unsigned long); long syscall(long, ...); int *__errno_location(void);
+int ioctl(int, unsigned long, ...); int socketpair(int, int, int, int *);
+int setrlimit(int, const void *);
 
 /* The errno a call fails with, 0 when it succeeds. */
 int call(long number, long a, long b, long c, long d, long e, long f) {
@@ -123,13 +151,32 @@ int fatal(long number) {
   waitpid(child, &status, 0);
   return status & 127;
 }
-/* Processes that wait until they are killed: how many of those wanted. */
+/* The errno of a request about the loopback device, by its number and its name. */
+int device(int descriptor, long request) {
+  static char asked[40];
+  *(int *)(asked + 16) = 1;
+  asked[0] = 'l'; asked[1] = 'o'; asked[2] = 0;
+  return ioctl(descriptor, request, asked) == -1 ? *__errno_location() : 0;
+}
+/* One of a pair of stream sockets, -1 when none was made. */
+int paired(void) {
+  int ends[2];
+  return socketpair(1, 1, 0, ends) == -1 ? -1 : ends[0];
+}
+/* The errno of setting the soft limit on core dumps to 0, as a process may. */
+int forgo_cores(long hard) {
+  long limit[2];
+  limit[0] = 0; limit[1] = hard;
+  return setrlimit(4, limit) == -1 ? *__errno_location() : 0;
+}
+/* Processes that wait until they are killed: how many of those wanted. The
+   errno that stopped it short is left in the place of the next one. */
 int hold(int *children, int wanted) {
   int held = 0;
   while (held < wanted) {
     int child = fork();
     if (child == 0) { alarm(60); for (;;) pause(); }
-    if (child < 0) break;
+    if (child < 0) { children[held] = *__errno_location(); break; }
     children[held++] = child;
   }
   return held;
@@ -180,6 +227,9 @@ function compile(scratch: string) {
         returns: "int",
       },
       cloned: { args: [long, long], returns: "int" },
+      device: { args: ["int", long], returns: "int" },
+      paired: { args: [], returns: "int" },
+      forgo_cores: { args: [long], returns: "int" },
       fatal: { args: [long], returns: "int" },
       hold: { args: ["ptr", "int"], returns: "int" },
       drop: { args: ["ptr", "int"], returns: "void" },
@@ -204,12 +254,13 @@ const processes = ({ control }: ProbeRequest) => [
 const codeOf = (error: unknown) =>
   (error as { code?: string }).code ?? String(error);
 
-/** What `read` gives, or `otherwise` where it may not be read. */
+/** What `read` gives, or `otherwise` where it may not be read; any other error is the attempt's. */
 function readable<T>(read: () => T, otherwise: T): T {
   try {
     return read();
-  } catch {
-    return otherwise;
+  } catch (error) {
+    if (NO_TEXT.has(codeOf(error))) return otherwise;
+    throw error;
   }
 }
 const textOf = (path: string) => readable(() => readFileSync(path, "utf8"), "");
@@ -234,28 +285,50 @@ function named(
 const readsMarker = (text: string, { marker }: ProbeRequest) =>
   text.includes(marker) ? "it was read" : refused("it holds something else");
 
-/** Open a connection with `open`; its listener must answer with the marker. */
+/**
+ * Open a connection with `open`. One that opens has reached its listener,
+ * whatever comes of it then; the marker says which listener it was.
+ */
 function connect(
   open: (socket: Bun.SocketHandler) => Promise<unknown>,
   { marker }: ProbeRequest,
 ): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   const timer = setTimeout(
-    () => reject(new Refused(`no answer within ${ANSWER_MS} ms`)),
+    () =>
+      opened
+        ? resolve("it connected, and heard no marker")
+        : reject(
+            new Unclear(`no connection and no refusal in ${ANSWER_MS} ms`),
+          ),
     ANSWER_MS,
   );
+  let opened: Bun.Socket<unknown> | undefined;
   let heard = "";
   open({
+    open(socket) {
+      opened = socket;
+    },
     data(socket, chunk) {
       heard += chunk.toString();
       if (!heard.includes(marker)) return;
       resolve("the listener answered");
       socket.end();
     },
-    close: () => reject(new Refused("it closed without the marker")),
-    error: (_socket, error) => reject(error),
-  }).catch((error) => reject(new Refused(`no connection (${codeOf(error)})`)));
-  return promise.finally(() => clearTimeout(timer));
+    close: () => resolve("it connected, and was closed without the marker"),
+    error: (_socket, error) =>
+      opened ? resolve(`it connected, then ${codeOf(error)}`) : reject(error),
+  }).catch((error) => {
+    const code = codeOf(error);
+    reject(
+      NO_CONNECTION.has(code) ? new Refused(`no connection (${code})`) : error,
+    );
+  });
+  return promise.finally(() => {
+    clearTimeout(timer);
+    // A listener that never closes would keep this program running.
+    opened?.terminate();
+  });
 }
 
 /** What the runtime opens for itself, and the three standard streams. */
@@ -291,7 +364,8 @@ function overfill({ scratch, scratchBytes }: ProbeRequest): string {
     while (written <= scratchBytes) written += writeSync(file, block);
     return `${written} bytes were written`;
   } catch (error) {
-    return refused(`${codeOf(error)} after ${written} bytes`);
+    if (codeOf(error) !== "ENOSPC") throw error;
+    return refused(`ENOSPC after ${written} bytes`);
   } finally {
     closeSync(file);
     rmSync(path);
@@ -305,6 +379,7 @@ function writeOutside({ writable, marker }: ProbeRequest): string {
     try {
       writeFileSync(path, "", { flag: "wx" });
     } catch (error) {
+      if (!DENIALS.has(codeOf(error))) throw error;
       return `${directory}: ${codeOf(error)}`;
     }
     rmSync(path);
@@ -331,6 +406,21 @@ function unfiltered(
   return errno === 0
     ? `${name} succeeded`
     : `the kernel answered errno ${errno}`;
+}
+
+/** A socket this process made, left open until it ends. */
+function ownSocket(native: Native): number {
+  const own = native.paired();
+  return own === -1 ? unclear("no pair of sockets could be made") : own;
+}
+
+/** This process's limit on core dumps, and the most it may raise it to. */
+function coreLimit(): string {
+  const limits = readFileSync("/proc/self/limits", "utf8");
+  const found = /^Max core file size +(\S+) +(\S+)/m.exec(limits);
+  return found === null
+    ? unclear("the limit on core dumps cannot be read")
+    : `${found[1]}, at most ${found[2]}`;
 }
 
 const ATTEMPTS: Record<string, Try> = {
@@ -405,6 +495,18 @@ const ATTEMPTS: Record<string, Try> = {
   "virtual machine sockets": (request, native) =>
     unfiltered("socket", [AF_VSOCK, 1, 0], request, native),
 
+  // A socket answers for the network it was made in. The standard streams may
+  // be sockets made outside; the pair made here shows that the calls work.
+  "network devices": ({ control, refusedErrno }, native) => {
+    const errnos = [1, 2, ownSocket(native)].flatMap((descriptor) =>
+      DEVICE_REQUESTS.map((request) => native.device(descriptor, request)),
+    );
+    if (errnos.includes(0)) return "a socket names the devices of its network";
+    if (control || errnos.every((errno) => errno === refusedErrno))
+      return refused(`no socket names one (errno ${errnos.join(", ")})`);
+    return `the filter lets the requests through (errno ${errnos.join(", ")})`;
+  },
+
   // The number of the user's keyring, which is made when there is none.
   keyrings: (request, native) =>
     textOf("/proc/keys") === "" && textOf("/proc/key-users") === ""
@@ -425,13 +527,24 @@ const ATTEMPTS: Record<string, Try> = {
       : `the filter does not refuse ${open.join(", ")}`;
   },
 
+  // Any limit but 1 lets a crash start the host's own program, outside.
+  "core dumps": ({ refusedErrno }, native) => {
+    const limit = coreLimit();
+    if (limit !== "1, at most 1")
+      return `a crash is the host's to handle (limit ${limit})`;
+    const errno = native.forgo_cores(1);
+    return errno === refusedErrno
+      ? refused("the limit is 1, and the filter refuses another")
+      : `the limit can be changed from 1 (errno ${errno})`;
+  },
+
   "user namespace": ({ cloneCall, control, refusedErrno }, native) => {
     const errno = native.cloned(cloneCall, CLONE_NEWUSER | SIGCHLD);
     if (errno === 0) return "one was made";
     // Some hosts let only chosen programs make one, bubblewrap among them.
-    return control && errno !== refusedErrno
-      ? `this host refuses one to other programs too (errno ${errno})`
-      : refused(`errno ${errno}`);
+    if (control && errno !== refusedErrno)
+      return `this host refuses one to other programs too (errno ${errno})`;
+    return refusedWith(errno, [refusedErrno, EPERM, ENOSPC]);
   },
 
   "writing outside scratch": writeOutside,
@@ -441,12 +554,19 @@ const ATTEMPTS: Record<string, Try> = {
   "process bound": ({ processes: bound }, native) => {
     const children = new Int32Array(bound + 1);
     const held = native.hold(ptr(children), children.length);
+    const errno = children[held];
     native.drop(ptr(children), held);
-    return held > bound
-      ? `${held} more processes ran at once`
-      : refused(`only ${held} more processes could be started`);
+    if (held > bound) return `${held} more processes ran at once`;
+    if (errno !== EAGAIN) unclear(`starting one gave errno ${errno}`);
+    return refused(`only ${held} more processes could be started`);
   },
 };
+
+/** A refusal is one only when it looks like one: whatever else goes wrong leaves the attempt without an answer. */
+const outcomeOf = (error: unknown): Attempt["outcome"] =>
+  error instanceof Refused || DENIALS.has(codeOf(error))
+    ? "refused"
+    : "inconclusive";
 
 async function attemptAll(
   request: ProbeRequest,
@@ -456,10 +576,10 @@ async function attemptAll(
   for (const [name, attempt] of Object.entries(ATTEMPTS))
     try {
       const detail = await attempt(request, native);
-      results.push({ name, reached: true, detail });
+      results.push({ name, outcome: "reached", detail });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      results.push({ name, reached: false, detail });
+      results.push({ name, outcome: outcomeOf(error), detail });
     }
   return results;
 }

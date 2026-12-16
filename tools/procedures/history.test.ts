@@ -193,6 +193,7 @@ describe("changedPaths", () => {
         reason: "example/app: the list of changed paths is too long",
       },
     });
+    expect(history.gitFailure()).toBeNull();
     history.close();
   });
 
@@ -218,6 +219,7 @@ describe("changedPaths", () => {
         reason: "example/app: a changed path is not valid UTF-8",
       },
     });
+    expect(history.gitFailure()).toBeNull();
     history.close();
   });
 });
@@ -301,6 +303,12 @@ describe("readFile", () => {
     };
     expect(await code(history, "dir")).toBe("unreadable");
     expect(await code(history, "module")).toBe("unreadable");
+    expect(await code(history, "module/file")).toBe("unreadable");
+    expect(await code(history, "module/dir/file")).toBe("unreadable");
+    expect(await code(history, "dir/file/below")).toBe("not-found");
+    expect(await code(history, "dir/none/file")).toBe("not-found");
+    expect(await code(history, "none/file")).toBe("not-found");
+    expect(history.gitFailure()).toBeNull();
     const linked = await open(shared.repo.gitDir);
     expect(await code(linked, "link.txt")).toBe("unreadable");
     history.close();
@@ -322,10 +330,17 @@ describe("readFile", () => {
     expect(before).toBeGreaterThan(0);
     const history = await open(gitDir, { base, head });
     const unreadable = { ok: false, failure: { code: "unreadable" } };
-    expect(await history.changedPaths()).toMatchObject(unreadable);
     expect(await history.readFile("head", "kept.txt", 100)).toMatchObject(
       unreadable,
     );
+    const first = history.gitFailure();
+    expect(first).toMatchObject({
+      code: "unreadable",
+      reason: "example/app: a file at the head could not be read",
+      cause: { code: "child-failed", reason: "git exited 128" },
+    });
+    expect(await history.changedPaths()).toMatchObject(unreadable);
+    expect(history.gitFailure()).toBe(first);
     expect(lacking()).toBe(before);
     history.close();
     // Ordinary git in the same clone would have fetched it.
@@ -353,6 +368,7 @@ describe("readFile", () => {
       "base",
       "changedPaths",
       "close",
+      "gitFailure",
       "gitVersion",
       "head",
       "readFile",
@@ -486,6 +502,12 @@ describe("openHistory refuses", () => {
   it("what it cannot read: an absent commit, a parent cut off, no repository", async () => {
     const absent = "0123456789abcdef0123456789abcdef01234567";
     expect(await refusal(repo.gitDir, { base, head: absent })).toBe(noHead);
+    const input = { gitDir: repo.gitDir, repository, base, head: absent };
+    expect(await openHistory(input)).toMatchObject({
+      failure: {
+        cause: { code: "child-failed", reason: "the object is not there" },
+      },
+    });
     const longer = { base: "a".repeat(64), head: "b".repeat(64) };
     expect(await refusal(repo.gitDir, longer)).toBe(noHead);
     const parent = scratch("procedures-shallow");

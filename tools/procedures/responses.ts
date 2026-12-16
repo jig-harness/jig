@@ -9,7 +9,8 @@
  *
  * Nothing is repaired. A field the format does not have, a key given twice, a
  * finding without its disposition or a reference outside the case refuses the
- * whole response, and so does a secret or a control character anywhere in it.
+ * whole response, and so does a secret, a control character or an invisible
+ * one anywhere in it.
  * A refusal names the place and the rule and quotes none of the response,
  * which can hold whatever the check read or the model wrote.
  */
@@ -23,12 +24,14 @@ import {
 } from "../../plugin/shared/outcome.ts";
 import { canonicalJson, sha256 } from "./canonical.ts";
 import type { CaseManifest, IncompleteReason } from "./contract.ts";
+import { DROPPED } from "./output.ts";
 import {
   forbiddenString,
   holdsSecret,
   maskForRecord,
   type SanitizePolicy,
   sanitizeText,
+  withoutCutEnd,
 } from "./sanitize.ts";
 
 /** One observation of a check, or one a judge adds. */
@@ -194,7 +197,7 @@ function readObject(
     ? ok(parsed.value)
     : failed(
         "unsafe-output",
-        `${placeOnly(place)} holds a secret or a control character`,
+        `${placeOnly(place)} holds a secret, a control character or an invisible one`,
       );
 }
 
@@ -463,17 +466,26 @@ export function parseJudgeResponse(
 
 const CUT = "(cut) ";
 
+/** `text` masked, without the end that its bound may have cut a secret at. */
+function maskWhole(text: string, policy: SanitizePolicy): string {
+  if (!text.endsWith(DROPPED)) return maskForRecord(text, policy);
+  const printed = maskForRecord(text.slice(0, -DROPPED.length), policy);
+  return withoutCutEnd(printed, policy) + DROPPED;
+}
+
 /**
  * A program's error output or a failure's text, fit for a local record:
  * secrets and pattern hits masked, control characters removed, and only the
  * end of a long one kept, which is where a failing program says why. It is
- * masked before it is cut, so the cut leaves no part of a secret.
+ * masked before it is cut, so the cut leaves no part of a secret. Error
+ * output that was already cut at its bound, which its last line says, can end
+ * inside a secret that no longer matches, so it loses its end as well.
  */
 export function sanitizeDiagnostic(
   text: string,
   policy: SanitizePolicy,
 ): string {
-  const clear = maskForRecord(text, policy).trim();
+  const clear = maskWhole(text, policy).trim();
   if (clear.length <= MOST_DIAGNOSTIC) return clear;
   const end = clear.slice(CUT.length - MOST_DIAGNOSTIC);
   // The cut can fall between the halves of one character.

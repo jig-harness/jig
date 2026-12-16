@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { expectSpawnExited } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   ledgerReport,
   withLedgerPath,
 } from "../../plugin/shared/outbound/ledger.ts";
 import { daySpend } from "../../plugin/shared/outbound/provider-budget.ts";
 import { capDay } from "../../plugin/shared/outbound/provider-money.ts";
+import { failed } from "../../plugin/shared/outcome.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import { canonicalJson } from "./canonical.ts";
 import { type CaseSnapshot, CEILINGS } from "./contract.ts";
@@ -84,6 +86,7 @@ async function judge(
   signal: AbortSignal = new AbortController().signal,
   authority = (): ReturnType<typeof preparedAuthority> =>
     preparedAuthority(host.request, host.sources, binding),
+  runMs = 60_000,
 ): Promise<Judged> {
   const outcome = await withLedgerPath(host.ledger, () =>
     runJudge(
@@ -93,6 +96,7 @@ async function judge(
         attempts: store,
         policy: POLICY,
         signal,
+        deadline: performance.now() + runMs,
       },
     ),
   );
@@ -155,6 +159,7 @@ describe("a judge session", () => {
     await judge();
     const body = server.requests[0]?.body ?? "";
     expect(Object.keys(JSON.parse(body)).sort()).toEqual([
+      "inference_geo",
       "max_tokens",
       "messages",
       "model",
@@ -344,6 +349,68 @@ describe("nothing is sent", () => {
     prepare();
     nothingSent(await judge(), "timeout");
   });
+
+  test("once the run's time is up, and a credential is waited for no longer than that", async () => {
+    host.onCredential("sleep 6");
+    const began = performance.now();
+    nothingSent(await judge(undefined, undefined, undefined, 500), "cancelled");
+    expect(performance.now() - began).toBeLessThan(4_000);
+  });
+
+  /** Run `wait` in the store's write that commits the send, where no timer can fire. */
+  function beforeSending(wait: () => void): void {
+    const query = store.db.query.bind(store.db);
+    store.db.query = ((sql: string) => {
+      if (sql.includes("SET state = 'sending'")) wait();
+      return query(sql);
+    }) as typeof store.db.query;
+  }
+
+  test("when the run's time passes in the last look, or in the write that commits the send", async () => {
+    let reads = 0;
+    const slow = () => {
+      reads += 1;
+      if (reads === 2) Bun.sleepSync(1_600);
+      return preparedAuthority(host.request, host.sources, binding);
+    };
+    nothingSent(await judge(undefined, undefined, slow, 1_500), "cancelled");
+    beforeSending(() => Bun.sleepSync(1_600));
+    nothingSent(
+      await judge(undefined, undefined, undefined, 1_500),
+      "cancelled",
+    );
+  });
+
+  test("when the run's time passes while the shared budget is locked", async () => {
+    const locked = join(host.dir, "locked");
+    const release = join(host.dir, "release");
+    const script = `
+      const { Database } = require("bun:sqlite");
+      const [ledger, locked, release] = process.argv.slice(-3);
+      const db = new Database(ledger);
+      db.run("PRAGMA busy_timeout = 10000");
+      db.run("BEGIN IMMEDIATE");
+      require("node:fs").writeFileSync(locked, "");
+      const until = performance.now() + 20_000;
+      while (!(await Bun.file(release).exists()) && performance.now() < until) await Bun.sleep(2);
+      await Bun.sleep(2_500);
+      db.run("COMMIT");
+    `;
+    let holder: Bun.Subprocess<"ignore", "ignore", "pipe"> | undefined;
+    beforeSending(() => {
+      holder = Bun.spawn(
+        [process.execPath, "-e", script, "--", host.ledger, locked, release],
+        { stdin: "ignore", stdout: "ignore", stderr: "pipe" },
+      );
+      const until = performance.now() + 10_000;
+      while (!existsSync(locked) && performance.now() < until) Bun.sleepSync(2);
+      writeFileSync(release, "");
+    });
+    const result = await judge(undefined, undefined, undefined, 2_000);
+    if (holder === undefined) throw new Error("the send was never recorded");
+    await expectSpawnExited(holder, 0);
+    nothingSent(result, "cancelled");
+  }, 30_000);
 });
 
 /** The request left, so its whole reservation, or its known charge, is held everywhere. */
@@ -450,6 +517,15 @@ describe("a request that left is charged or held", () => {
       null,
     ],
     [
+      "usage at another region's price",
+      () =>
+        answer(judgeText(), {
+          usage: { input_tokens: 1, output_tokens: 1, inference_geo: "us" },
+        }),
+      "provider-failure",
+      null,
+    ],
+    [
       "an answer cut at the output limit",
       () => answer(judgeText(), { stop_reason: "max_tokens" }),
       "too-large",
@@ -515,6 +591,63 @@ describe("a request that left is charged or held", () => {
     server.respond = respond;
     held(await judge(), reason, micros);
     expect(server.requests).toHaveLength(1);
+  });
+
+  test("at its reported usage, wherever the answer names no region of its own price", async () => {
+    for (const [at, geo] of [undefined, null, "not_available"].entries()) {
+      const usage = {
+        input_tokens: 1_000,
+        output_tokens: 300,
+        inference_geo: geo,
+      };
+      server.respond = (name) => answer(judgeText(name), { usage });
+      const result = await judge(caseSnapshot(`T${at}`));
+      expect(code(result)).toBe("complete");
+      expect(result.charge).toEqual({ state: "settled", micros: 10_000 });
+    }
+  });
+
+  test("when the store cannot be read after the answer, and the answer is not used", async () => {
+    server.respond = () => {
+      store.db.run("ALTER TABLE attempt RENAME TO gone");
+      return answer(judgeText());
+    };
+    const result = await judge();
+    store.db.run("ALTER TABLE gone RENAME TO attempt");
+    expect(result).toMatchObject({
+      outcome: {
+        failure: {
+          code: "unaffordable",
+          reason: expect.stringContaining("could not be stored"),
+        },
+      },
+      charge: { state: "unread" },
+    });
+    expect(attempted()).toMatchObject({ state: "sending", response: null });
+  });
+
+  test("an attempt that cannot be ended is named, since it holds the place of every later one", async () => {
+    store.db.run(
+      "CREATE TRIGGER full BEFORE UPDATE ON attempt WHEN NEW.state = 'released' BEGIN SELECT RAISE(ABORT, 'full'); END",
+    );
+    let reads = 0;
+    const revoked = (): ReturnType<typeof preparedAuthority> => {
+      reads += 1;
+      return reads === 1
+        ? preparedAuthority(host.request, host.sources, binding)
+        : failed("denied", "the grant is gone");
+    };
+    const before = await judge(undefined, undefined, revoked);
+    store.db.run("DROP TRIGGER full");
+    expect(before.outcome).toMatchObject({
+      failure: {
+        code: "unaffordable",
+        reason: expect.stringMatching(
+          /denied: the grant is gone.*not be ended/,
+        ),
+      },
+    });
+    expect(attempted()).toMatchObject({ state: "reserved" });
   });
 
   test("when its charge cannot be recorded, and the answer is not used", async () => {

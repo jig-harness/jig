@@ -5,7 +5,8 @@
  * `JIG_REQUIRE_CONFINEMENT=1` makes that absence a failing test instead.
  */
 import { expect, test } from "bun:test";
-import { readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { readdirSync, readlinkSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { Defect, type Outcome } from "../../plugin/shared/outcome.ts";
 import { sha256 } from "./canonical.ts";
@@ -17,6 +18,7 @@ import type {
   StagedFile,
 } from "./contract.ts";
 import { type Examination, examineHost } from "./examination.ts";
+import { stagePrefix } from "./staging.ts";
 
 /** How long one test with real launches may take on a busy machine. */
 export const TIMEOUT = 120_000;
@@ -44,12 +46,11 @@ export function outputOf(run: Outcome<CheckOutput, RunnerCode>): CheckOutput {
   return run.value;
 }
 
-/** The processes that work in `directory` or below it, where it is gone too. */
-export function processesIn(directory: string): string[] {
-  const within = `${realpathSync(directory)}/`;
+/** The processes that work in a staging directory, where it is gone too. */
+export function stagedProcesses(): string[] {
   return readdirSync("/proc").filter((name) => {
     try {
-      return readlinkSync(`/proc/${name}/cwd`).startsWith(within);
+      return readlinkSync(`/proc/${name}/cwd`).startsWith(stagePrefix());
     } catch (error) {
       swallow(error, "no process, or one that has ended since");
       return false;
@@ -57,16 +58,34 @@ export function processesIn(directory: string): string[] {
   });
 }
 
-/** Expect that whoever had `directory` for its temporary files left none of them and no process. */
-export async function expectNothingLeftIn(directory: string): Promise<void> {
-  // A killed process may take a moment; a forgotten one lasts for a minute.
-  const deadline = performance.now() + 10_000;
-  while (processesIn(directory).length > 0 && performance.now() < deadline)
-    await Bun.sleep(5);
-  expect({
-    processes: processesIn(directory),
-    files: readdirSync(directory),
-  }).toEqual({ processes: [], files: [] });
+/** Every staging directory on this machine, and every process that works in one. */
+function traces(): string[] {
+  const prefix = stagePrefix();
+  const directories = readdirSync(dirname(prefix))
+    .filter((name) => name.startsWith(basename(prefix)))
+    .map((name) => join(dirname(prefix), name));
+  return [...directories, ...stagedProcesses()];
+}
+
+/**
+ * Starts watching for what checks leave on this machine; the function it
+ * gives expects that nothing made since then stays. Another run on the
+ * machine makes traces too, but each of those goes away by itself, while a
+ * forgotten directory stays and a forgotten process lasts for a minute.
+ */
+export function watchTraces(): () => Promise<void> {
+  const before = new Set(traces());
+  return async () => {
+    const made = traces().filter((trace) => !before.has(trace));
+    const left = () => {
+      const now = new Set(traces());
+      return made.filter((trace) => now.has(trace));
+    };
+    const deadline = performance.now() + 30_000;
+    while (left().length > 0 && performance.now() < deadline)
+      await Bun.sleep(5);
+    expect(left()).toEqual([]);
+  };
 }
 
 export async function confinementSuite(name: string): Promise<{

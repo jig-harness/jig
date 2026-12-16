@@ -39,12 +39,14 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { dirname, join } from "node:path";
 import { jigHome } from "../../plugin/shared/config-layers.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
 import {
   decodeIdentity,
   encodeIdentity,
   isAliveSync,
   ownIdentity,
 } from "../../plugin/shared/liveness.ts";
+import { log } from "../../plugin/shared/log.ts";
 import {
   attempt,
   Defect,
@@ -70,7 +72,7 @@ import {
 } from "../../plugin/shared/records/db.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import type { IncompleteReason } from "./contract.ts";
-import { type JudgeRoute, type Limits, workingTreeOf } from "./grants.ts";
+import { type JudgeRoute, type Limits, placeProblem } from "./grants.ts";
 
 /** One case of one procedure in one study. */
 export interface CaseKey {
@@ -128,11 +130,12 @@ export interface Usage {
   outputTokens: number;
 }
 
-/** What a judge costs: nothing, a known amount, or a reservation nobody may spend until the provider's usage is known. */
+/** What a judge costs: nothing, a known amount, a reservation nobody may spend until the provider's usage is known, or what a store that cannot be read does not say. */
 export type Charge =
   | { state: "none" }
   | { state: "settled"; micros: number }
-  | { state: "unresolved"; reservedMicros: number };
+  | { state: "unresolved"; reservedMicros: number }
+  | { state: "unread" };
 
 /** What one judge request is charged to, and the most it can cost. */
 export interface JudgeCharge {
@@ -229,12 +232,8 @@ const LIVE = "state IN ('prepared', 'reserved', 'sending')";
 export function openAttempts(
   path: string = join(jigHome(), "procedures", "attempts.sqlite"),
 ): Outcome<Attempts, "unrecorded"> {
-  const tree = workingTreeOf(dirname(path));
-  if (tree !== null)
-    return failed(
-      "unrecorded",
-      `${path} lies in the Git working tree ${tree}; attempts are kept outside every checkout`,
-    );
+  const problem = placeProblem(dirname(path));
+  if (problem !== null) return failed("unrecorded", `${path} ${problem}`);
   const opened = openDatabase({ path, migrations: MIGRATIONS });
   if (!opened.ok) return failed("unrecorded", opened.failure.reason);
   // A commit that says "sending" must outlive the machine's power, not only this process.
@@ -277,9 +276,21 @@ export function findAttempt(
   return row === null ? null : attemptOf(row);
 }
 
+/** What `read` answers; `null`, with the error logged, when the store could not be read. */
+function readOrNull<T>(what: string, read: () => T): T | null {
+  const answer = attempt("unrecorded", what, read);
+  if (answer.ok) return answer.value;
+  swallow(answer.failure.cause, what);
+  return null;
+}
+
 /** What the case's judge has cost so far, or may have, whichever run asked it. */
 export function chargeFor(store: Attempts, key: CaseKey): Charge {
-  const made = findAttempt(store, key, "judge");
+  const read = readOrNull("a judge's charge could not be read", () => ({
+    made: findAttempt(store, key, "judge"),
+  }));
+  if (read === null) return { state: "unread" };
+  const { made } = read;
   if (made === null) return { state: "none" };
   return made.chargedMicros === null
     ? { state: "unresolved", reservedMicros: made.reservedMicros }
@@ -345,7 +356,7 @@ export function worstCharge(
     : ok(micros);
 }
 
-/** Run one write; whether it changed exactly the one row it names. A write that fails changed nothing. */
+/** Run one write; whether it changed exactly the one row it names. A write that fails changed nothing, and the log says which of the two it was. */
 function changed(
   store: Attempts,
   sql: string,
@@ -354,7 +365,13 @@ function changed(
   const written = attempt("unrecorded", "the attempt was not recorded", () =>
     store.db.query(sql).run(...values),
   );
-  return written.ok && written.value.changes === 1;
+  if (!written.ok) {
+    swallow(written.failure.cause, "an attempt's record could not be written");
+    return false;
+  }
+  if (written.value.changes === 1) return true;
+  log.debug("no attempt was in the state a write to its record asks for");
+  return false;
 }
 
 interface Admission {
@@ -471,11 +488,28 @@ function reservationOf(row: Row): Omit<Reservation, "at" | "zone"> {
   };
 }
 
-function rowOf(store: Attempts, launch: string): Row {
-  const row = store.db
-    .query("SELECT * FROM attempt WHERE launch = ?")
-    .get(launch) as Row | null;
-  if (row === null) throw new Defect(`no attempt has the launch ${launch}`);
+/** The rows `where` picks; `null` when the store could not be read. */
+function rowsWhere(
+  store: Attempts,
+  where: string,
+  ...values: SQLQueryBindings[]
+): Row[] | null {
+  return readOrNull(
+    "the attempts could not be read",
+    () =>
+      store.db
+        .query(`SELECT * FROM attempt WHERE ${where}`)
+        .all(...values) as Row[],
+  );
+}
+
+/** The launch's row; `null` when the store could not be read. */
+function rowOf(store: Attempts, launch: string): Row | null {
+  const rows = rowsWhere(store, "launch = ?", launch);
+  if (rows === null) return null;
+  const [row] = rows;
+  if (row === undefined)
+    throw new Defect(`no attempt has the launch ${launch}`);
   return row;
 }
 
@@ -494,6 +528,13 @@ export function reserveJudge(
   });
   if (!admitted.ok) return admitted;
   const row = rowOf(store, admitted.value);
+  if (row === null) {
+    releaseAttempt(store, admitted.value, "unaffordable");
+    return failed(
+      "unrecorded",
+      "the attempt could not be read back, so nothing was reserved or sent",
+    );
+  }
   const held = reservePass({
     ...reservationOf(row),
     zone: row.zone,
@@ -572,10 +613,30 @@ function closed(row: Row): boolean {
   );
 }
 
-/** Close the launch's shared reservation and remember it; one that does not close stays marked, for `recover` to close. */
-function closeHeld(store: Attempts, launch: string): void {
-  if (closed(rowOf(store, launch)))
-    changed(store, "UPDATE attempt SET held = 0 WHERE launch = ?", launch);
+/** Close the attempt's shared reservation and remember it; whether both were done. One that does not close stays marked, for `closeReservations`. */
+function closeHeld(store: Attempts, row: Row): boolean {
+  return (
+    closed(row) &&
+    changed(store, "UPDATE attempt SET held = 0 WHERE launch = ?", row.launch)
+  );
+}
+
+/** The same for the launch that has just ended. */
+function closeEnded(store: Attempts, launch: string): void {
+  const row = rowOf(store, launch);
+  if (row !== null) closeHeld(store, row);
+}
+
+/**
+ * Close the shared reservations and write the ledger rows of ended attempts
+ * that an earlier try could not; how many are still open, for a later call,
+ * or `null` when the store could not be read.
+ */
+export function closeReservations(store: Attempts): number | null {
+  const open = rowsWhere(store, `held = 1 AND NOT ${LIVE}`);
+  return open === null
+    ? null
+    : open.filter((row) => !closeHeld(store, row)).length;
 }
 
 /**
@@ -596,7 +657,7 @@ export function releaseAttempt(
     currentMs(),
     launch,
   );
-  if (released) closeHeld(store, launch);
+  if (released) closeEnded(store, launch);
   return released;
 }
 
@@ -615,8 +676,8 @@ function chargeOf(row: Row, usage: Usage | null): number | null {
 
 /**
  * Settle a request that left: at its reported usage, or, with none, keeping
- * its whole reservation. Where the write does not land (`false`) the attempt
- * is still `sending`, which `recover` later ends as unresolved.
+ * its whole reservation. Where the store fails (`false`) the attempt is
+ * still `sending`, which `recover` later ends as unresolved.
  */
 export function settleJudge(
   store: Attempts,
@@ -624,6 +685,7 @@ export function settleJudge(
   usage: Usage | null,
 ): boolean {
   const row = rowOf(store, launch);
+  if (row === null) return false;
   const charged = chargeOf(row, usage);
   const settled = changed(
     store,
@@ -636,14 +698,15 @@ export function settleJudge(
     currentMs(),
     launch,
   );
-  if (settled) closeHeld(store, launch);
+  if (settled) closeEnded(store, launch);
   return settled;
 }
 
 /**
  * Store what an attempt came to, once: its frozen response or the reason it
  * has none. A check ends with it. The answer is what to go on with: a result
- * that could not be stored is not used, since no later run would find it.
+ * that could not be stored is not used, since no later run would find it. The
+ * failure then names what the attempt had come to.
  */
 export function recordOutcome<T extends FrozenResponse>(
   store: Attempts,
@@ -666,30 +729,48 @@ export function recordOutcome<T extends FrozenResponse>(
     response?.redactions ?? null,
     launch,
   );
-  return stored
-    ? outcome
+  if (stored) return outcome;
+  const unstored =
+    "the result could not be stored, so it is not used and no limit holds";
+  return outcome.ok
+    ? failed("unaffordable", unstored)
     : failed(
         "unaffordable",
-        "the result could not be stored, so it is not used and no limit holds",
+        `${unstored}; it was ${outcome.failure.code}: ${outcome.failure.reason}`,
+        outcome.failure,
       );
 }
 
-/** Whether the attempt's process is known to have ended; one that cannot be judged is taken to live. */
+/** Whether the attempt's process is known to have ended. One that cannot be judged is taken to live, and the log says so, since its attempt keeps every other from beginning. */
 function ownerDied(row: Row): boolean {
   const owner = decodeIdentity(row.owner);
-  const verdict = owner === null ? null : isAliveSync(owner);
-  return verdict?.ok === true && verdict.value.state === "dead";
+  const verdict =
+    owner === null
+      ? failed("unreadable", "its record names no process")
+      : isAliveSync(owner);
+  if (verdict.ok) return verdict.value.state === "dead";
+  log.warn(
+    "an attempt's process cannot be judged, so the attempt is taken to be live",
+    { launch: row.launch, why: verdict.failure.reason },
+  );
+  return false;
+}
+
+/** What `recover` did. */
+export interface Recovered {
+  /** How many attempts of dead processes it ended. */
+  ended: number;
+  /** What `closeReservations` left open. */
+  unclosed: number | null;
 }
 
 /**
  * End the attempts whose processes died, and close the shared reservations an
- * earlier end could not; how many attempts it ended. Nothing is sent, and a
- * second call finds nothing left to do.
+ * earlier end could not. Nothing is sent, and a second call finds nothing left
+ * to do.
  */
-export function recover(store: Attempts, now: number = currentMs()): number {
-  const live = store.db
-    .query(`SELECT * FROM attempt WHERE ${LIVE}`)
-    .all() as Row[];
+export function recover(store: Attempts, now: number = currentMs()): Recovered {
+  const live = rowsWhere(store, LIVE) ?? [];
   const ended = live.filter(
     (row) =>
       ownerDied(row) &&
@@ -703,11 +784,7 @@ export function recover(store: Attempts, now: number = currentMs()): number {
         row.state,
       ),
   );
-  const open = store.db
-    .query(`SELECT launch FROM attempt WHERE held = 1 AND NOT ${LIVE}`)
-    .all() as { launch: string }[];
-  for (const { launch } of open) closeHeld(store, launch);
-  return ended.length;
+  return { ended: ended.length, unclosed: closeReservations(store) };
 }
 
 /**
@@ -722,7 +799,7 @@ export function reconcile(
   usage: Usage,
 ): boolean {
   const row = rowOf(store, launch);
-  const charged = chargeOf(row, usage);
+  const charged = row === null ? null : chargeOf(row, usage);
   return (
     charged !== null &&
     changed(

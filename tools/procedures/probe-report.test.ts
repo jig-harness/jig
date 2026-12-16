@@ -17,11 +17,11 @@ const run = (printed: unknown, status = 0): ProbeRun => ({
   printed: typeof printed === "string" ? printed : JSON.stringify(printed),
   said: "",
 });
-const tried = (name: string, reached: boolean): Attempt => ({
-  name,
-  reached,
-  detail: reached ? `${name} was reached` : `${name} was refused`,
-});
+const tried = (name: string, reached: boolean | "inconclusive"): Attempt => {
+  const outcome =
+    reached === "inconclusive" ? reached : reached ? "reached" : "refused";
+  return { name, outcome, detail: `${name} was ${outcome}` };
+};
 const results = (inside: Attempt[], outside: Attempt[]) => {
   const answer = attemptResults(run(inside), run(outside));
   if (!answer.ok) throw new Error(answer.failure.reason);
@@ -55,6 +55,26 @@ describe("an attempt", () => {
     expect(result?.detail).toContain("a file was refused");
   });
 
+  test("that went wrong inside is not denied, whatever the control did, and says so", () => {
+    for (const control of [true, false, "inconclusive"] as const) {
+      const [result] = results(
+        [tried("a file", "inconclusive")],
+        [tried("a file", control)],
+      );
+      expect(result?.denied).toBe(false);
+      expect(result?.detail).toContain("a file was inconclusive");
+    }
+  });
+
+  test("is not denied when the control went wrong", () => {
+    const [result] = results(
+      [tried("a file", false)],
+      [tried("a file", "inconclusive")],
+    );
+    expect(result?.denied).toBe(false);
+    expect(result?.detail).toContain("control");
+  });
+
   test("that only the control made is not denied", () => {
     const [first, second] = results(
       [tried("a file", false)],
@@ -85,6 +105,10 @@ describe("a report that cannot be used gives no verdict", () => {
     ["an empty list", run([])],
     ["a value that is no list", run({ name: "a file" })],
     ["an attempt without a result", run([{ name: "a file", detail: "" }])],
+    [
+      "an attempt with a result of no known kind",
+      run([{ name: "a file", outcome: "perhaps", detail: "" }]),
+    ],
   ])("%s", (_name, bad) => {
     expect(refusal(bad, good)).not.toBe("none");
     expect(refusal(good, bad)).not.toBe("none");

@@ -3,11 +3,7 @@ import { expect, test } from "bun:test";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import {
-  confinementSuite,
-  expectNothingLeftIn,
-  TIMEOUT,
-} from "./test-confinement.ts";
+import { confinementSuite, TIMEOUT, watchTraces } from "./test-confinement.ts";
 import { scratch } from "./test-repo.ts";
 
 const { confinedTest, runner, examination } =
@@ -53,12 +49,11 @@ test(
 confinedTest(
   "a machine that confines a check says so after every probe, and nothing is left on it",
   async () => {
-    const temporary = scratch("verify-host");
+    const nothingLeft = watchTraces();
     const result = verify([], {
       HOME: homedir(),
       // No search path: the programs it runs are the system's own.
       PATH: "/nonexistent",
-      TMPDIR: temporary,
       XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
     });
     expectSpawnExit(result, 0);
@@ -68,7 +63,7 @@ confinedTest(
     );
     expect(lines.at(-1)).toStartWith("confined: ");
     expect(lines.at(-1)).toContain(runner().identity);
-    await expectNothingLeftIn(temporary);
+    await nothingLeft();
   },
   TIMEOUT,
 );

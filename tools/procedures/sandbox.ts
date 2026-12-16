@@ -40,7 +40,7 @@ export const DEFAULT_LIMITS: ConfinementLimits = {
 };
 
 /** Changes whenever what a verified host promises changes, so an earlier verification no longer counts. */
-export const PROFILE_VERSION = 1;
+export const PROFILE_VERSION = 2;
 
 /** Where a check finds its parts. */
 export const RUNTIME = "/runtime/bun";
@@ -127,6 +127,7 @@ export interface HostPrograms {
   systemctl: string;
   bubblewrap: string;
   env: string;
+  prlimit: string;
 }
 
 /** The control group's bounds, and how it ends when this process is no longer there to end it. */
@@ -155,6 +156,11 @@ function scopeProperties(
  * `unit`. `env -i` empties the environment before bubblewrap starts: it stays
  * the sandbox's first process, whose environment the check can read. Nothing
  * here names the host, since the check reads this command line too.
+ *
+ * `prlimit` bounds a core dump at one byte. Where the host hands a crashed
+ * program's memory to a program of its own, that one runs outside every
+ * sandbox, and only this exact limit keeps the kernel from starting it: it
+ * ignores any other, zero included.
  */
 export function scopeCommand(launch: {
   programs: HostPrograms;
@@ -176,6 +182,8 @@ export function scopeCommand(launch: {
       property,
     ]),
     "--",
+    launch.programs.prlimit,
+    "--core=1:1",
     launch.programs.env,
     "-i",
     launch.programs.bubblewrap,

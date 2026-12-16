@@ -5,6 +5,7 @@
  * (`run` in `plugin/shared/proc.ts` decodes output as text, which replaces
  * the bytes of a path that is not valid UTF-8.)
  */
+import { swallow } from "../../plugin/shared/errors.ts";
 import {
   attempt,
   failed,
@@ -41,7 +42,13 @@ async function collect(
 ): Promise<Bounded> {
   const reader = stream.getReader();
   // A descendant can hold the pipe open after the child is gone.
-  stop.addEventListener("abort", () => void reader.cancel(), { once: true });
+  const cancel = () =>
+    reader
+      .cancel()
+      .catch((error) =>
+        swallow(error, "a stopped child's stream may break; nothing reads it"),
+      );
+  stop.addEventListener("abort", () => void cancel(), { once: true });
   const kept: Uint8Array[] = [];
   let size = 0;
   for (

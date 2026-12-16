@@ -50,6 +50,8 @@ import {
   openSync,
   readFileSync,
   realpathSync,
+  type Stats,
+  statSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -78,6 +80,7 @@ import {
   PROVIDER_PROFILE_HOSTS,
 } from "../../plugin/dispatch/lib/provider-environment.ts";
 import { isMapping, jigHome } from "../../plugin/shared/config-layers.ts";
+import { errnoCode } from "../../plugin/shared/errors.ts";
 import {
   attempt,
   failed,
@@ -176,50 +179,66 @@ function treeAbove(dir: string): string | null {
   }
 }
 
-/** `dir` with every link resolved; a directory that does not exist yet is judged by the nearest one above it that does. */
-function resolvedDirectory(dir: string): string {
-  for (let at = resolve(dir); ; at = dirname(at)) {
-    const real = attempt("unresolved", at, () => realpathSync(at));
-    if (real.ok || dirname(at) === at) return real.ok ? real.value : at;
+/** `path` with every link resolved; one that does not exist yet is judged by the nearest directory above it that does. Any other failure leaves open where it leads. */
+function resolvedPath(path: string): Outcome<string, "unresolved"> {
+  for (let at = resolve(path); ; at = dirname(at)) {
+    const real = attempt("unresolved", `${at} cannot be resolved`, () =>
+      realpathSync(at),
+    );
+    if (real.ok || errnoCode(real.failure.cause) !== "ENOENT") return real;
+    if (dirname(at) === at) return real;
   }
 }
 
 /**
- * The Git working tree the directory `dir` lies in, as it is named or where
- * its links lead; `null` when it lies in none. A host's private files live in
- * none: a commit could write them, and a checkout could show them.
+ * Why the directory `dir` is no place for a host's private files; `null` when
+ * it is one. They live in no Git working tree, neither as `dir` is named nor
+ * where its links lead: a commit could write them, and a checkout could show
+ * them. A directory whose links cannot be followed is no such place either.
  */
-export function workingTreeOf(dir: string): string | null {
-  return treeAbove(dir) ?? treeAbove(resolvedDirectory(dir));
+export function placeProblem(dir: string): string | null {
+  const real = resolvedPath(dir);
+  const tree = treeAbove(dir) ?? (real.ok ? treeAbove(real.value) : null);
+  if (tree !== null)
+    return `lies in the Git working tree ${tree}, and a host's private files live outside every checkout`;
+  return real.ok ? null : `cannot be placed: ${real.failure.reason}`;
+}
+
+/** The same of the file `file`, which may itself be a link to another directory. */
+function filePlaceProblem(file: string): string | null {
+  const real = resolvedPath(file);
+  return (
+    placeProblem(dirname(file)) ??
+    (real.ok
+      ? placeProblem(dirname(real.value))
+      : `cannot be placed: ${real.failure.reason}`)
+  );
 }
 
 /** The most of a grants file that is read. */
 const LONGEST_GRANTS = 256 * 1024;
 
-/** Why the opened file is not one this user alone decides; `null` when it is. */
-function unsafeFile(fd: number): string | null {
-  const stat = fstatSync(fd);
+/** Why a file is not one this user alone decides; `null` when it is. */
+function unsafeFile(stat: Stats): string | null {
   if (!stat.isFile()) return "is not a regular file";
   if (stat.uid !== process.getuid?.()) return "is not owned by this user";
-  if ((stat.mode & 0o022) !== 0)
-    return "is writable by group or others; run chmod 600 on it";
-  return stat.size > LONGEST_GRANTS ? "is too large for a grants file" : null;
+  return (stat.mode & 0o022) === 0
+    ? null
+    : "is writable by group or others; run chmod 600 on it";
 }
 
 /** The grants file's text, checked on the descriptor it is read from, so nothing can be put in its place in between. */
 function grantsText(file: string): Denied<string> {
-  const tree =
-    workingTreeOf(dirname(file)) ??
-    workingTreeOf(dirname(resolvedDirectory(file)));
-  if (tree !== null)
-    return denied(
-      `${file} lies in the Git working tree ${tree}; a host's grants live outside every checkout`,
-    );
+  const problem = filePlaceProblem(file);
+  if (problem !== null) return denied(`${file} ${problem}`);
   const read = attempt("denied", `${file} grants nothing`, () => {
     // A named pipe would hold an ordinary open until someone writes to it.
     const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
-      const refusal = unsafeFile(fd);
+      const stat = fstatSync(fd);
+      const refusal =
+        unsafeFile(stat) ??
+        (stat.size > LONGEST_GRANTS ? "is too large for a grants file" : null);
       return refusal === null
         ? ok(readFileSync(fd, "utf8"))
         : denied(`${file} ${refusal}`);
@@ -571,11 +590,22 @@ function routeOf(
   });
 }
 
-/** The machine file's account of that name. */
+/** Why the machine file is not one this user alone decides; `null` when it is, or there is none. It may lie in a checkout, as a host's own configuration often does. */
+function unsafeMachineFile(file: string): string | null {
+  const stat = attempt("denied", "cannot be examined", () =>
+    statSync(file, { throwIfNoEntry: false }),
+  );
+  if (!stat.ok) return stat.failure.reason;
+  return stat.value === undefined ? null : unsafeFile(stat.value);
+}
+
+/** The machine file's account of that name. The file names the price, the cap and the command that gives the credential, so it is held to the same owner and mode as the grants. */
 function accountOf(
   name: string,
   file: string,
 ): Denied<{ machine: MachineConfig; account: MachineAccount }> {
+  const unsafe = unsafeMachineFile(file);
+  if (unsafe !== null) return denied(`the machine file ${file} ${unsafe}`);
   const read = readMachineConfig(file);
   if (!read.ok)
     return denied(`the machine file does not read: ${read.failure.reason}`);

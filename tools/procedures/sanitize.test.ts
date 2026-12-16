@@ -6,6 +6,8 @@ import {
 } from "../../plugin/shared/credentials.ts";
 import {
   forbiddenString,
+  holdsSecret,
+  maskForRecord,
   policyDigest,
   type SanitizePolicy,
   sanitizeText,
@@ -54,6 +56,93 @@ describe("sanitizeText", () => {
     });
   });
 
+  /** `text` with every character written as a JSON escape. */
+  const inEscapes = (text: string, form = "\\u"): string =>
+    [...text]
+      .map((c) => {
+        const code = c.charCodeAt(0).toString(16);
+        return form + code.padStart(form === "\\x" ? 2 : 4, "0");
+      })
+      .join("");
+  const quoted = (text: string): string => JSON.stringify(text).slice(1, -1);
+  const slashes = HOME.replaceAll("/", "\\/");
+  const spelled: [string, string][] = [
+    ["its slashes escaped", slashes],
+    ["its slashes escaped in JSON held as text", quoted(slashes)],
+    ["its first character as a code", `\\u002F${HOME.slice(1)}`],
+    ["every character as a code", inEscapes(HOME)],
+    ["every character as a two-digit code", inEscapes(HOME, "\\x")],
+    [
+      "an invisible character between two codes",
+      `${inEscapes(HOME.slice(0, 5))}\\u200b${HOME.slice(5)}`,
+    ],
+    ["codes four texts deep", quoted(quoted(quoted(inEscapes(HOME))))],
+  ];
+  for (const [how, hidden] of spelled)
+    it(`masks a whole text that holds an exact value with ${how}`, () => {
+      const lines = `{"a":1}\n{"at":"${hidden}/x"}\n`;
+      expect(lines).not.toContain(HOME);
+      const got = sanitizeText(lines, policy);
+      expect(got).toMatchObject({ text: "<redacted>", exact: true });
+      expect(sanitizeValue([lines], policy).ok).toBe(false);
+      expect(forbiddenString([lines], policy)).toBe("$[0]");
+      expect(holdsSecret(lines, policy)).toBe(true);
+      expect(maskForRecord(lines, policy)).toBe("<redacted>");
+    });
+
+  it("masks a whole text that hides a credential or an address behind escapes", () => {
+    for (const hidden of [
+      VENDOR.replace("p", "\\u0070"),
+      MAIL.replace("@", "\\u0040"),
+      `log\\n${VENDOR}`,
+      '{\\"password\\": \\"hunter-22\\"}',
+    ]) {
+      const text = `{"line":"${hidden}"}\n{}`;
+      const got = sanitizeText(text, none);
+      expect(got).toMatchObject({ text: "<redacted>", exact: false });
+      expect(got.masked).toBeGreaterThan(0);
+      expect(unsafeString([text], none)).toBe("$[0]");
+    }
+  });
+
+  it("finds a remembered secret behind escapes, outside every digest", () => {
+    const close = openSecretScope("sanitize-escapes");
+    try {
+      const secret = ["opaque", "remembered", "value"].join("_");
+      rememberSecret(secret);
+      const text = `{"a":"${inEscapes(secret)}"}`;
+      expect(sanitizeText(text, none)).toMatchObject({ text, masked: 0 });
+      expect(unsafeString([text], none)).toBe("$[0]");
+      expect(forbiddenString([text], none)).toBe("$[0]");
+      expect(holdsSecret(text, none)).toBe(true);
+      expect(maskForRecord(text, none)).toBe("<redacted>");
+    } finally {
+      close();
+    }
+  });
+
+  it("leaves text with harmless escapes as it is", () => {
+    const text =
+      'const re = /^\\/api\\/(\\w+)\\u001b\\x41$/;\nconst s = "a\\\\b \\"c\\"\\n";';
+    expect(sanitizeText(text, policy)).toEqual({
+      text,
+      exact: false,
+      masked: 0,
+      control: false,
+    });
+  });
+
+  it("masks a text whose escapes are nested too deep to read", () => {
+    let text = "\\u0061";
+    for (let i = 0; i < 7; i++) text = quoted(text);
+    expect(sanitizeText(text, none)).toMatchObject({ text, masked: 0 });
+    for (const deep of [quoted(text), "\\".repeat(100_000)])
+      expect(sanitizeText(deep, none)).toMatchObject({
+        text: "<redacted>",
+        masked: 1,
+      });
+  });
+
   it("finds an exact value that itself holds a control character", () => {
     const keyed: SanitizePolicy = {
       version: 1,
@@ -90,6 +179,23 @@ describe("sanitizeText", () => {
     expect(got).toMatchObject({ text: "a[31mb\ncd", control: true, masked: 0 });
   });
 
+  it("removes every invisible character, an emoji's joiner included", () => {
+    const invisible =
+      "\u00ad\u034f\u061c\u115f\u180e\u200b\u200d\u200e\u200f\u202e\u2060\u2066\u3164\ufe0f\ufeff\u{e0041}";
+    for (const character of invisible) {
+      const split = `${MARKER.slice(0, 4)}${character}${MARKER.slice(4)}`;
+      expect(sanitizeText(split, policy)).toMatchObject({
+        text: "<redacted>",
+        exact: true,
+        control: true,
+      });
+    }
+    expect(sanitizeText("\u{1f469}\u200d\u{1f4bb}", none)).toMatchObject({
+      text: "\u{1f469}\u{1f4bb}",
+      control: true,
+    });
+  });
+
   it("never reads this process's remembered secrets, so every process gets one answer", () => {
     const close = openSecretScope("sanitize-test");
     try {
@@ -117,6 +223,15 @@ describe("sanitizeText", () => {
       "token:0123456789ab",
       HOME,
       "\u0007",
+      "\\\\",
+      "\\/",
+      "\\n",
+      "\\x40",
+      "\\u0070",
+      "\\u200b",
+      HOME.replaceAll("/", "\\/"),
+      VENDOR.replace("p", "\\u0070"),
+      JSON.stringify(JSON.stringify({ token: VENDOR })),
     ];
     let seed = 20261216;
     const next = (below: number) => {
@@ -248,7 +363,7 @@ describe("policyDigest", () => {
       HOME,
       JSON.stringify([HOME]),
       JSON.stringify({ exact: [HOME], version: 1 }),
-      JSON.stringify({ exact: [HOME], rules: 1, version: 1 }),
+      JSON.stringify({ exact: [HOME], rules: 2, version: 1 }),
     ])
       expect(digest).not.toBe(guess(text));
   });

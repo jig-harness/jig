@@ -25,12 +25,14 @@ import { swallow } from "../../plugin/shared/errors.ts";
 import {
   attempt,
   failed,
+  JigError,
   ok,
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
 import { CEILINGS, type CheckLaunch, type RunnerCode } from "./contract.ts";
-import { type Host, serviceEnvironment } from "./host.ts";
+import { failureOf, type Host, lineOf, serviceEnvironment } from "./host.ts";
 import { type BoundedOutput, readBounded } from "./output.ts";
+import { openPipe } from "./pipe.ts";
 import {
   type ConfinementLimits,
   DESCRIPTORS,
@@ -170,7 +172,9 @@ function stagingFailure(failure: {
 }
 
 interface Started {
-  child: Bun.Subprocess<Uint8Array, "pipe", "pipe">;
+  child: Bun.Subprocess<Uint8Array, number, number>;
+  /** The host's ends of the check's output and error streams. */
+  output: { stdout: number; stderr: number };
   unit: string;
   /** Holds the sandbox back until something is written to it. */
   gate: number;
@@ -210,35 +214,44 @@ function start(
     openSync(files.filter, "r"),
     openSync(files.status, "wx", 0o600),
   ] as const;
-  try {
-    const child = Bun.spawn(seam.command?.(command, sandbox) ?? command, {
-      cwd: "/",
-      env: {
-        ...serviceEnvironment(host.runtimeDirectory),
-        ...options.environment,
-      },
-      // In the order of `DESCRIPTORS`, from 3. The runtime marks every other
-      // descriptor of this process to close when the launcher starts.
-      stdio: [
-        new TextEncoder().encode(check.request),
-        "pipe",
-        "pipe",
-        handed[0],
-        handed[1],
-        "socket-fd",
-        handed[2],
-        ...(seam.descriptors ?? []),
-      ],
-    });
-    return {
-      child,
-      unit,
-      gate: child.stdio[DESCRIPTORS.gate] as number,
-      statusFile: files.status,
-    };
-  } finally {
-    for (const descriptor of handed) closeSync(descriptor);
-  }
+  // This process's copies of what the launcher is handed, and the ends of the
+  // check's streams it reads, which it keeps once the launcher has started.
+  using mine = new DisposableStack();
+  for (const descriptor of handed) mine.adopt(descriptor, closeSync);
+  using kept = new DisposableStack();
+  const stream = () => {
+    const { read, write } = openPipe();
+    mine.adopt(write, closeSync);
+    return { read: kept.adopt(read, closeSync), write };
+  };
+  const [stdout, stderr] = [stream(), stream()];
+  const child = Bun.spawn(seam.command?.(command, sandbox) ?? command, {
+    cwd: "/",
+    env: {
+      ...serviceEnvironment(host.runtimeDirectory),
+      ...options.environment,
+    },
+    // In the order of `DESCRIPTORS`, from 3. The runtime marks every other
+    // descriptor of this process to close when the launcher starts.
+    stdio: [
+      new TextEncoder().encode(check.request),
+      stdout.write,
+      stderr.write,
+      handed[0],
+      handed[1],
+      "socket-fd",
+      handed[2],
+      ...(seam.descriptors ?? []),
+    ],
+  });
+  kept.move();
+  return {
+    child,
+    output: { stdout: stdout.read, stderr: stderr.read },
+    unit,
+    gate: child.stdio[DESCRIPTORS.gate] as number,
+    statusFile: files.status,
+  };
 }
 
 /** The run's time, which no caller raises over the protocol's. */
@@ -263,25 +276,53 @@ async function enterScope(
   return null;
 }
 
-/** Ask the service manager to kill the unit, where the kernel cannot kill the group at once. */
-function killUnit(host: Host, unit: string): void {
-  Bun.spawnSync(
-    [host.programs.systemctl, "--user", "kill", "--signal=SIGKILL", unit],
-    { env: serviceEnvironment(host.runtimeDirectory), timeout: END_MS },
-  );
+/** The service manager's own kill of a unit, where the kernel cannot kill the group at once. */
+class UnitKill {
+  /** Why the service manager did not kill the unit, when it was asked and did not. */
+  failure: JigError | null = null;
+  readonly #host: Host;
+  readonly #unit: string;
+  constructor(host: Host, unit: string) {
+    this.#host = host;
+    this.#unit = unit;
+  }
+  run(): void {
+    const { programs, runtimeDirectory } = this.#host;
+    const asked = attempt("not-killed", "it could not be started", () =>
+      Bun.spawnSync(
+        [programs.systemctl, "--user", "kill", "--signal=SIGKILL", this.#unit],
+        { env: serviceEnvironment(runtimeDirectory), timeout: END_MS },
+      ),
+    );
+    const problem = asked.ok
+      ? failureOf(asked.value, END_MS)
+      : asked.failure.reason;
+    if (problem !== null)
+      this.failure = new JigError(
+        "not-killed",
+        `the service manager did not kill the check's unit: ${problem}`,
+        asked.ok ? {} : { cause: asked.failure.cause },
+      );
+  }
 }
-
-/** What the launcher or bubblewrap said, for a person: one bounded line. */
-const said = (output: BoundedOutput) =>
-  new TextDecoder()
-    .decode(output.bytes)
-    .replace(/\p{Cc}+/gu, " ")
-    .trim()
-    .slice(0, 500) || "it said nothing";
 
 interface Output {
   stdout: BoundedOutput;
   stderr: BoundedOutput;
+}
+
+/** Read the pipe to its end and close it then, not before: its number would be another file's while something still reads it. */
+async function readPipe(
+  descriptor: number,
+  limit: number,
+  onExceeded: () => void,
+): Promise<BoundedOutput> {
+  try {
+    const stream = Bun.file(descriptor).stream();
+    return await readBounded(stream, limit, onExceeded);
+  } finally {
+    closeSync(descriptor);
+  }
 }
 
 /** Both streams once they end; they do when the group is empty, so waiting longer means something else holds them. */
@@ -361,7 +402,7 @@ async function resultOf(
   const status = statusOf(started);
   if (end === "exited" && status === null)
     return notConfined(
-      `the sandbox could not be set up: ${said(output.stderr)}`,
+      `the sandbox could not be set up: ${lineOf(output.stderr.bytes) || "it said nothing"}`,
     );
   return ok({
     // A check may print past its bound and exit before the reader sees it.
@@ -387,20 +428,21 @@ async function notStarted(
 /** Run a started launcher to its end, once its control group holds the limits. */
 async function supervise(
   started: Started,
-  { host, limits }: Profile,
+  { limits }: Profile,
   check: CheckLaunch,
+  kill: UnitKill,
   leaveScope: boolean,
 ): Promise<Outcome<ConfinedRun, RunnerCode>> {
-  const { child, unit } = started;
+  const { child } = started;
   // A process told to stop ends the launcher, and with it what waits at the
   // gate; once the group is known, everything in it.
   using _launcher = registerCleanup(() => child.kill("SIGKILL"));
   const overflow = Promise.withResolvers<End>();
   const reading: Promise<Output> = Promise.all([
-    readBounded(child.stdout, limits.outputBytes, () =>
+    readPipe(started.output.stdout, limits.outputBytes, () =>
       overflow.resolve("too-large"),
     ),
-    readBounded(child.stderr, limits.diagnosticBytes, () => undefined),
+    readPipe(started.output.stderr, limits.diagnosticBytes, () => undefined),
   ]).then(([stdout, stderr]) => ({ stdout, stderr }));
   const group = await enterScope(started, check.signal);
   if (group === null) {
@@ -408,7 +450,7 @@ async function supervise(
     // at its gate, and ends with the unit.
     child.kill("SIGKILL");
     await child.exited;
-    killUnit(host, unit);
+    kill.run();
     return check.signal?.aborted
       ? failed("cancelled", "the check was cancelled before it started")
       : await notStarted(
@@ -420,7 +462,7 @@ async function supervise(
   const end = () =>
     endScope(group, {
       deadlineMs: END_MS,
-      killUnit: () => killUnit(host, unit),
+      killUnit: () => kill.run(),
     });
   using _ended = registerCleanup(() => {
     if (!leaveScope) void end();
@@ -460,13 +502,18 @@ export async function launchConfined(
       () => start(directory, staged.value, profile, check, options),
     );
     if (!started.ok) return started;
+    const kill = new UnitKill(profile.host, started.value.unit);
     try {
-      return await supervise(
+      const run = await supervise(
         started.value,
         profile,
         check,
+        kill,
         options.seam?.leaveScope ?? false,
       );
+      if (run.ok || run.failure.code !== "not-confined") return run;
+      const { reason, cause } = run.failure;
+      return notConfined(reason, cause ?? kill.failure ?? undefined);
     } finally {
       closeSync(started.value.gate);
     }

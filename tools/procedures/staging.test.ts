@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { sha256 } from "./canonical.ts";
 import type { StagedFile } from "./contract.ts";
 import { openStage, stageCopies, stageFiles } from "./staging.ts";
@@ -46,6 +47,27 @@ describe.skipIf(process.platform === "win32")("a stage", () => {
     stage.value.remove();
     expect(existsSync(directory)).toBe(false);
     stage.value.remove();
+  });
+
+  test("is where no variable of its caller's says, since a check can read its path", () => {
+    const named = join(scratch, "a-host-name");
+    mkdirSync(named);
+    const source = `
+      import { openStage } from ${JSON.stringify(join(import.meta.dir, "staging.ts"))};
+      const stage = openStage();
+      if (!stage.ok) throw new Error(stage.failure.reason);
+      console.log(stage.value.directory);
+      stage.value.remove();`;
+    const { exitCode, stdout, stderr } = Bun.spawnSync(
+      [process.execPath, "-e", source],
+      {
+        env: { ...process.env, TMPDIR: named },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit({ exitCode, stdout, stderr }, 0);
+    expect(stdout.toString()).toMatch(/^\/tmp\/jig-check-\w+\n$/);
   });
 
   test("writes each file read-only, with exactly the bytes given", () => {

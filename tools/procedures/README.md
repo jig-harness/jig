@@ -28,16 +28,18 @@ Nothing outside the machine is contacted.
 
 The machine needs Linux on x86-64 or arm64, `bwrap`
 ([bubblewrap](https://github.com/containers/bubblewrap)) allowed to create
-user namespaces, and a systemd user manager with the cpu, memory and pids
-controllers. With any of them missing no check runs. There is no weaker mode.
+user namespaces, `prlimit` from util-linux, and a systemd user manager with
+the cpu, memory and pids controllers. A machine whose kernel hands crashes to
+a listening service (a `core_pattern` that starts with `@`) is refused. With
+anything missing no check runs. There is no weaker mode.
 
 ## What a replay guarantees
 
 | Step | Guarantee | Where |
 | --- | --- | --- |
-| Freeze | Git reads two named commits and nothing else: no ref, working tree, local setting or later commit. The same inputs give the same manifest and digest. A field that is not part of a case, such as why it was chosen, is refused. | `history.ts`, `readers.ts`, `snapshot.ts` |
+| Freeze | Git reads two named commits and nothing else: no ref, working tree, local setting or later commit. The same inputs give the same manifest and digest. A field that is not part of a case, such as why it was chosen, is refused. When Git itself fails there is no snapshot, not a partial one. | `history.ts`, `readers.ts`, `snapshot.ts` |
 | Clean | Evidence, responses and diagnostics are cleared of credentials, addresses and the values the host names. Evidence that loses something is incomplete and is not sent. | `sanitize.ts`, `responses.ts` |
-| Confine | A check has no network, host files, inherited variables or descriptors, a bounded scratch directory, and limits on memory, processes and time. When it ends, so does everything it started. | `confinement.ts`, `launch.ts`, `sandbox.ts`, `seccomp.ts`, `scope.ts` |
+| Confine | A check has no network, host files, inherited variables or descriptors, a bounded scratch directory, and limits on memory, processes and time. When it ends, so does everything it started. | `confinement.ts`, `launch.ts`, `sandbox.ts`, `seccomp.ts`, `scope.ts`, `pipe.ts` |
 | Allow | The host's grants are read from disk again before each check and twice before each request. A withdrawn grant, or a route or price that changed, ends the run. | `grants.ts` |
 | Pay | The worst case is reserved before a request leaves. One that left is charged at the reported usage, or keeps its whole reservation until the usage is known. A crash neither loses a charge nor repeats a request. | `spend.ts` |
 | Judge | One request with no tools, to the one approved model, never retried. The exact text that would leave is examined last. | `prompt.ts`, `judge.ts` |
@@ -53,7 +55,8 @@ judge. `grants.ts` opens with an example. The account is a pay-per-token
 ([provider accounts](../../design/provider-accounts.md)) with a daily cap and a
 price for the model, since otherwise no worst case can be reserved. The
 file must belong to you, be writable by you alone and lie outside every Git
-working tree.
+working tree. The machine file sets the price and the cap, so it must belong
+to you and be writable by you alone as well.
 
 To stop a replay that is running, remove its grant. The next check or
 request is refused.
@@ -65,11 +68,14 @@ request is refused.
   (16,000). That is stricter than the protocol: a larger case is reported as
   too large, although it may have had fewer tokens.
 - **A credential of no known shape is found only by its value.** The policy a
-  case is frozen under must name the values that matter on this host.
+  case is frozen under must name the values that matter on this host. Both are
+  also found behind JSON escapes, but not behind base64 or URL encoding.
+- **An answer with an invisible character is refused**, which includes some
+  emoji.
 - **A check can read the processor model, memory size and load** from `/proc`,
   which Bun needs.
-- **A killed replay may leave a `jig-check-*` directory** in the temporary
-  directory. It holds copies of the check, its inputs and the runtime.
+- **A killed replay may leave a `jig-check-*` directory** in `/tmp`. It
+  holds copies of the check, its inputs and the runtime.
 
 ## Tests
 

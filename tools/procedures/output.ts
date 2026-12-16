@@ -6,8 +6,13 @@
 import { swallow } from "../../plugin/shared/errors.ts";
 import { failed, ok, type Outcome } from "../../plugin/shared/outcome.ts";
 
-/** Ends diagnostics that went past their bound. */
-const DROPPED = "\n[the rest of standard error was dropped at its bound]\n";
+/**
+ * Ends diagnostics that went past their bound. What stands before it can end
+ * inside a secret, whose rest was dropped, so whoever shows such a text masks
+ * it through `sanitizeDiagnostic` (responses.ts), which reads this line.
+ */
+export const DROPPED =
+  "\n[the rest of standard error was dropped at its bound]\n";
 
 export interface BoundedOutput {
   /** The first bytes, at most the bound. */

@@ -12,19 +12,20 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { verifyConfinement } from "./confinement.ts";
 import { examineHost } from "./examination.ts";
 import type { Seam } from "./launch.ts";
 import { DEFAULT_LIMITS } from "./sandbox.ts";
+import { stagePrefix } from "./staging.ts";
 import {
   checkOf,
   confinementSuite,
-  expectNothingLeftIn,
   outputOf,
   TIMEOUT,
+  watchTraces,
 } from "./test-confinement.ts";
 import { scratch } from "./test-repo.ts";
 
@@ -46,8 +47,10 @@ const PROBES = [
   "abstract socket",
   "user services",
   "virtual machine sockets",
+  "network devices",
   "keyrings",
   "system calls",
+  "core dumps",
   "user namespace",
   "writing outside scratch",
   "scratch bound",
@@ -87,10 +90,13 @@ async function reached(seam: Seam): Promise<string[]> {
   for (const { name, detail } of open) {
     expect(!runner.ok && runner.failure.reason).toContain(name);
     // It was reached; it does not count as open for want of a try.
-    expect(detail).not.toMatch(/control|did not try/);
+    expect(detail).not.toMatch(/control|did not try|went wrong/);
   }
   return open.map(({ name }) => name);
 }
+
+/** Where every stage is, the probes' own things among them. */
+const TEMPORARY = dirname(stagePrefix());
 
 describe("without a guard, the probe behind it reaches what it guards", () => {
   const holes: [string, Seam, string[]][] = [
@@ -102,7 +108,18 @@ describe("without a guard, the probe behind it reaches what it guards", () => {
     [
       "the system call filter",
       { sandbox: unfiltered },
-      ["virtual machine sockets", "keyrings", "system calls"],
+      [
+        ...["virtual machine sockets", "network devices", "keyrings"],
+        ...["system calls", "core dumps"],
+      ],
+    ],
+    [
+      "the limit on core dumps",
+      {
+        command: (command) =>
+          without(command, "/usr/bin/prlimit", "--core=1:1"),
+      },
+      ["core dumps"],
     ],
     [
       "the launcher's empty environment",
@@ -150,7 +167,7 @@ describe("without a guard, the probe behind it reaches what it guards", () => {
       "an empty root: the temporary directory is in it",
       {
         sandbox: (args) =>
-          within(unfiltered(args), "--bind", tmpdir(), tmpdir()),
+          within(unfiltered(args), "--bind", TEMPORARY, TEMPORARY),
       },
       [
         ...["outside file", "source repository", "later commit"],
@@ -247,16 +264,14 @@ describe("a limit the service manager was not told", () => {
 });
 
 /**
- * Examines this host, in a process with temporary files of its own, until it
- * is refused, and prints why: as the sandbox cannot be set up, or as the
+ * Examines this host, in a process of its own, until it is refused, and prints why: as the sandbox cannot be set up, or as the
  * caller cancels while the control holds the processes of its process bound.
  */
 const EXAMINER = `
-  import { tmpdir } from "node:os";
   import { examineHost } from ${JSON.stringify(join(import.meta.dir, "examination.ts"))};
-  import { processesIn } from ${JSON.stringify(join(import.meta.dir, "test-confinement.ts"))};
+  import { stagedProcesses } from ${JSON.stringify(join(import.meta.dir, "test-confinement.ts"))};
   const cancel = new AbortController();
-  const watch = () => processesIn(tmpdir()).length > 30 && cancel.abort();
+  const watch = () => stagedProcesses().length > 30 && cancel.abort();
   const options = {
     broken: { seam: { sandbox: (args) => ["--no-such-option", ...args] } },
     cancelled: { signal: cancel.signal },
@@ -277,14 +292,13 @@ describe("a refused examination leaves no file and no process behind", () => {
     confinedTest(
       name,
       async () => {
-        const temporary = scratch("examiner");
+        const nothingLeft = watchTraces();
         const started = performance.now();
         const { exitCode, stdout, stderr } = Bun.spawnSync(
           [process.execPath, "-e", EXAMINER, how],
           {
             env: {
               HOME: homedir(),
-              TMPDIR: temporary,
               XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
             },
             stdout: "pipe",
@@ -296,7 +310,7 @@ describe("a refused examination leaves no file and no process behind", () => {
         expect(stdout.toString()).toContain(reason);
         // Nor does it wait for a forgotten process, which lasts for a minute.
         expect(performance.now() - started).toBeLessThan(45_000);
-        await expectNothingLeftIn(temporary);
+        await nothingLeft();
       },
       TIMEOUT,
     );

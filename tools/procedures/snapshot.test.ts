@@ -9,6 +9,7 @@ import {
   rememberSecret,
 } from "../../plugin/shared/credentials.ts";
 import { spawnSync } from "../../plugin/shared/guarded-git-spawn.ts";
+import { Defect } from "../../plugin/shared/outcome.ts";
 import { canonicalJson, digestOf, sha256 } from "./canonical.ts";
 import type { CaseSnapshot } from "./contract.ts";
 import {
@@ -24,6 +25,7 @@ import {
   GIT_ENV,
   gitIn,
   scratch,
+  scratchRepo,
 } from "./test-repo.ts";
 
 const MARKER = ["marker", "outside", "0451"].join("-");
@@ -456,6 +458,60 @@ describe("the case input", () => {
     });
   });
 
+  it("is refused when git fails a reader, whatever the reader made of it", async () => {
+    const { repo, base, head } = comparison();
+    repo.git("config", "uploadpack.allowFilter", "true");
+    const parent = scratch("procedures-blobless");
+    const from = `file://${repo.dir}`;
+    gitIn(parent, ["clone", "-q", "--bare", "--filter=blob:none", from, "p"]);
+    const source = { gitDir: join(parent, "p") };
+    const throws: EvidenceReader = {
+      ...settingsReader,
+      async read(history) {
+        await history.readFile("head", "kept.txt", 100);
+        throw new Error("no settings");
+      },
+    };
+    for (const [reader, what] of [
+      [changedPathsReader, "the changed paths"],
+      // It states a file it cannot read as null and calls that complete.
+      [settingsReader, "a file at the base"],
+      [throws, "a file at the head"],
+    ] as const)
+      expect(
+        await buildSnapshot(
+          raw({ base, head }, { required: [reader.name] }),
+          source,
+          [reader],
+          policy,
+        ),
+      ).toEqual({
+        ok: false,
+        failure: {
+          code: "unreadable",
+          reason: `example/app: ${what} could not be read`,
+          cause: expect.objectContaining({ reason: "git exited 128" }),
+        },
+      });
+  });
+
+  it("keeps a gap that is a property of the commits", async () => {
+    const repo = scratchRepo();
+    const base = repo.commit("one");
+    const blob = gitIn(repo.dir, ["hash-object", "-w", "--stdin"], "x");
+    const odd = Buffer.concat([
+      Buffer.from(`100644 blob ${blob}\tb`),
+      Buffer.from([0xff, 0x00]),
+    ]);
+    const tree = gitIn(repo.dir, ["mktree", "-z"], odd);
+    const head = repo.git("commit-tree", tree, "-p", base, "-m", "two");
+    const over = { required: ["changed_paths"] };
+    const { manifest } = await built({ repo, base, head }, over);
+    expect(manifest.evidence[0]?.gap).toBe(
+      "example/app: a changed path is not valid UTF-8",
+    );
+  });
+
   it("may name any repository a forge can, and a reader by one letter", async () => {
     const over = { repository: "Example_1/.github", required: ["P"] };
     const got = await build(shared, over, []);
@@ -543,12 +599,6 @@ describe("readers", () => {
       }),
     ],
     ["rejects", giving(() => Promise.reject(new Error(`at ${MARKER}`)))],
-    [
-      "gives facts JSON cannot hold",
-      giving({ coverage: "complete", facts: { at: new Map([[MARKER, 1]]) } }),
-    ],
-    ["gives no facts", giving({ coverage: "complete", facts: undefined })],
-    ["gives another coverage", giving({ coverage: "full", facts: 1 } as never)],
     ["gives nothing", giving(undefined as never)],
     [
       "gives a gap that is no text",
@@ -574,6 +624,57 @@ describe("readers", () => {
       });
       expect(written(got.value)).not.toContain(MARKER);
     });
+
+  const defects: [string, ReaderResult][] = [
+    [
+      "facts JSON cannot hold",
+      { coverage: "complete", facts: { at: new Map([[MARKER, 1]]) } },
+    ],
+    ["no facts", { coverage: "complete", facts: undefined }],
+    ["another coverage", { coverage: "full", facts: 1 } as never],
+  ];
+  for (const [what, result] of defects)
+    it(`that give ${what} are a defect, which no manifest hides`, async () => {
+      const got = await only(giving(result)).catch((error) => error);
+      expect(got).toBeInstanceOf(Defect);
+      expect(String(got)).not.toContain(MARKER);
+    });
+
+  it("that throw are logged, with nothing of the evidence the error quotes", async () => {
+    const here = import.meta.dir;
+    const dir = scratch("procedures-reader-log");
+    writeFileSync(
+      join(dir, "throws.ts"),
+      `
+      import { buildSnapshot } from ${JSON.stringify(join(here, "snapshot.ts"))};
+      const reader = { name: "given", version: "1", read: async () => {
+        throw new Error("no such row at ${MARKER} of ${MAIL}");
+      } };
+      const got = await buildSnapshot(
+        ${JSON.stringify(raw(shared, { required: ["given"] }))},
+        { gitDir: ${JSON.stringify(shared.repo.gitDir)} },
+        [reader],
+        ${JSON.stringify(policy)},
+      );
+      console.log(got.ok && got.value.manifest.evidence[0].gap);
+      `,
+    );
+    const result = spawnSync(
+      process.execPath,
+      ["--no-env-file", join(dir, "throws.ts")],
+      {
+        cwd: dir,
+        env: { PATH: GIT_ENV.PATH, TMPDIR: dir, HOME: dir, JIG_LOG: "debug" },
+      },
+    );
+    expectSpawnExit({ ...result, exitCode: result.status }, 0);
+    expect(result.stdout).toBe("reader failed\n");
+    expect(result.stderr).toContain("the given reader failed");
+    expect(result.stderr).toContain("no such row at <redacted> of <redacted>");
+    expect(result.stderr).toContain("throws.ts:");
+    for (const held of [MARKER, MAIL])
+      expect(result.stderr).not.toContain(held);
+  });
 
   it("that give part of the facts keep them, and their gap is sanitized", async () => {
     const gap = `${MAIL} at ${MARKER}\u001b[0m\n  moved`;
@@ -621,6 +722,11 @@ describe("evidence", () => {
       "$[0]",
     ],
     ["written as JSON inside a string", JSON.stringify({ a: MARKER }), "$"],
+    [
+      "spelled with an escape in a line of JSON",
+      { lines: `{"a":1}\n{"at":"\\u006d${MARKER.slice(1)}"}\n` },
+      "$.lines",
+    ],
   ];
   for (const [where, facts, place] of cases)
     it(`with a value the policy names refuses the case: ${where}`, async () => {
@@ -633,6 +739,24 @@ describe("evidence", () => {
         },
       });
     });
+
+  it("with a path that spells such a value in escapes refuses the case", async () => {
+    const repo = scratchRepo();
+    const base = repo.commit("one");
+    const blob = gitIn(repo.dir, ["hash-object", "-w", "--stdin"], "x");
+    const name = `x\\u006d${MARKER.slice(1)}`;
+    const tree = gitIn(
+      repo.dir,
+      ["mktree", "-z"],
+      `100644 blob ${blob}\t${name}\0`,
+    );
+    const head = repo.git("commit-tree", tree, "-p", base, "-m", "two");
+    const over = { required: ["changed_paths"] };
+    expect(await build({ repo, base, head }, over)).toMatchObject({
+      ok: false,
+      failure: { code: "unsafe-evidence" },
+    });
+  });
 
   it("with a pattern hit is masked and partial, so the case is incomplete", async () => {
     const facts = { owner: MAIL, list: ["password: hunter-22 x", "kept"] };
@@ -694,7 +818,7 @@ describe("evidence", () => {
       return got.ok && got.value.manifest.evidence[0]?.gap;
     };
     expect(await asked(nested(99))).toBeNull();
-    expect(await asked(nested(100))).toBe("reader failed");
+    await expect(asked(nested(100))).rejects.toBeInstanceOf(Defect);
   });
 
   it("is the same whatever secrets this process remembers", async () => {

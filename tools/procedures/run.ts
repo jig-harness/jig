@@ -25,8 +25,10 @@
  * A reason in a report was cleared of what the run's policy names.
  */
 import {
+  attempt,
   type Failure,
   failed,
+  JigError,
   ok,
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
@@ -71,9 +73,11 @@ import {
   beginCheck,
   type Charge,
   chargeFor,
+  type Arm,
   findAttempt,
   type FrozenResponse,
   INTERRUPTED,
+  closeReservations,
   recordOutcome,
   recover,
   worstCharge,
@@ -158,6 +162,8 @@ export interface RunReport {
   /** The digest of the prepared run. */
   digest: string;
   cases: CaseResult[];
+  /** How many ended attempts the shared budget or the cost ledger has not taken in yet, which the next run tries again; `null` when the store could not be read. */
+  unclosed: number | null;
 }
 
 /** The longest delay a timer keeps; it fires at once for a longer one. */
@@ -331,6 +337,8 @@ export function prepareRun(
 interface Run extends RunDeps {
   prepared: PreparedRun;
   signal: AbortSignal;
+  /** The same deadline, by `performance.now()`: a wait for a database lock holds the signal's timer back. */
+  deadline: number;
 }
 
 /** What one arm of a case came to, and whether this run made the attempt. */
@@ -424,6 +432,23 @@ function checkRequest(
   });
 }
 
+/** `reason`, with what the check wrote to standard error, cleared. */
+function withOutput(
+  reason: string,
+  stderr: string,
+  policy: SanitizePolicy,
+): string {
+  return stderr.trim() === ""
+    ? reason
+    : `${reason}; the check wrote: ${sanitizeDiagnostic(stderr, policy)}`;
+}
+
+/** The raw standard error the runner hands over as the cause of a failed check; empty when there is none. */
+const diagnosticsIn = (cause: unknown): string =>
+  cause instanceof JigError && cause.code === "check-diagnostics"
+    ? cause.message
+    : "";
+
 /** Run the case's check and freeze its report. */
 async function checked(
   { prepared, runner, signal }: Run,
@@ -437,17 +462,32 @@ async function checked(
     timeoutMs: prepared.limits.checkMs,
     signal,
   });
-  if (!ran.ok)
-    return failed(RUNNER_REASONS[ran.failure.code], ran.failure.reason);
+  if (!ran.ok) {
+    const { code, reason, cause } = ran.failure;
+    return failed(
+      RUNNER_REASONS[code],
+      withOutput(reason, diagnosticsIn(cause), policy),
+    );
+  }
   const { stdout, stderr } = ran.value;
   const report = parseCheckResponse(stdout, snapshot.manifest, policy);
-  return report.ok || stderr.trim() === ""
+  return report.ok
     ? report
     : failed(
         report.failure.code,
-        `${report.failure.reason}; the check wrote: ${sanitizeDiagnostic(stderr, policy)}`,
+        withOutput(report.failure.reason, stderr, policy),
       );
 }
+
+/** The case's earlier attempt in `arm`, or `null`. A store that cannot be read holds no limit, so it ends the run. */
+const storedAttempt = (
+  { attempts }: Run,
+  { manifest }: CaseSnapshot,
+  arm: Arm,
+): Outcome<Attempt | null, "unaffordable"> =>
+  attempt("unaffordable", "the attempts could not be read", () =>
+    findAttempt(attempts, manifest, arm),
+  );
 
 /** The case's check report: the stored one, or the one a first attempt gives now. */
 async function checkArm(
@@ -458,11 +498,12 @@ async function checkArm(
   const { manifest, digest } = snapshot;
   const authority = authorityNow(run);
   if (!authority.ok) return fresh(authority);
-  const stored = findAttempt(attempts, manifest, "check");
-  if (stored !== null)
+  const stored = storedAttempt(run, snapshot, "check");
+  if (!stored.ok) return fresh(stored);
+  if (stored.value !== null)
     return {
       fresh: false,
-      outcome: storedOutcome(stored, snapshot, (text) =>
+      outcome: storedOutcome(stored.value, snapshot, (text) =>
         parseCheckResponse(text, manifest, prepared.input.policy),
       ),
     };
@@ -483,21 +524,28 @@ async function judgeArm(
   snapshot: CaseSnapshot,
   check: FrozenCheck,
 ): Promise<ArmResult<FrozenJudge>> {
-  const { prepared, attempts, signal } = run;
+  const { prepared, attempts, signal, deadline } = run;
   const { instance, policy } = prepared.input;
   const { manifest } = snapshot;
-  const stored = findAttempt(attempts, manifest, "judge");
-  if (stored !== null)
+  const stored = storedAttempt(run, snapshot, "judge");
+  if (!stored.ok) return fresh(stored);
+  if (stored.value !== null)
     return {
       fresh: false,
-      outcome: storedOutcome(stored, snapshot, (text) =>
+      outcome: storedOutcome(stored.value, snapshot, (text) =>
         parseJudgeResponse(text, manifest, check, policy),
       ),
     };
   return fresh(
     await runJudge(
       { instructions: instance.instructions, snapshot, check },
-      { authority: () => authorityNow(run), attempts, policy, signal },
+      {
+        authority: () => authorityNow(run),
+        attempts,
+        policy,
+        signal,
+        deadline,
+      },
     ),
   );
 }
@@ -598,25 +646,25 @@ const notBegun = ({ code, reason }: Failure<IncompleteReason>) => ({
 
 /**
  * Make the prepared run and report every case of it. It ends what earlier
- * processes left open first, and returns once nothing of its own is left
- * running.
+ * processes left open first, tries once more at its end to close what it could
+ * not on the way, and returns once nothing of its own is left running.
  */
 export async function runPrepared(
   prepared: PreparedRun,
   deps: RunDeps,
 ): Promise<RunReport> {
-  recover(deps.attempts);
-  const deadline = AbortSignal.timeout(prepared.input.runMs);
+  const { runMs } = prepared.input;
+  const deadline = performance.now() + runMs;
+  const timer = AbortSignal.timeout(runMs);
   const signal =
-    deps.signal === undefined
-      ? deadline
-      : AbortSignal.any([deadline, deps.signal]);
-  const run: Run = { ...deps, prepared, signal };
+    deps.signal === undefined ? timer : AbortSignal.any([timer, deps.signal]);
+  const run: Run = { ...deps, prepared, signal, deadline };
+  recover(deps.attempts);
   const cases: CaseResult[] = [];
   let end: Failure<IncompleteReason> | null = null;
   for (const { snapshot, incomplete } of prepared.cases) {
     const began = performance.now();
-    if (signal.aborted) end ??= STOPPED;
+    if (signal.aborted || began >= deadline) end ??= STOPPED;
     const without: Failure<IncompleteReason> | null =
       incomplete ?? (end === null ? null : notBegun(end));
     const pair: Pair =
@@ -624,5 +672,9 @@ export async function runPrepared(
     end ??= pair.stop;
     cases.push(resultOf(run, snapshot, pair, performance.now() - began));
   }
-  return { digest: prepared.digest, cases };
+  return {
+    digest: prepared.digest,
+    cases,
+    unclosed: closeReservations(deps.attempts),
+  };
 }

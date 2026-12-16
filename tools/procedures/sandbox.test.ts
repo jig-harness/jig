@@ -28,6 +28,7 @@ const command = scopeCommand({
     systemctl: "/usr/bin/systemctl",
     bubblewrap: "/usr/bin/bwrap",
     env: "/usr/bin/env",
+    prlimit: "/usr/bin/prlimit",
   },
   unit: "example.scope",
   limits: DEFAULT_LIMITS,
@@ -80,9 +81,11 @@ describe("the scope", () => {
     ]);
   });
 
-  test("starts bubblewrap with an empty environment and its arguments out of sight", () => {
+  test("starts bubblewrap without core dumps, with an empty environment and its arguments out of sight", () => {
     expect(command.slice(command.indexOf("--"))).toEqual([
       "--",
+      "/usr/bin/prlimit",
+      "--core=1:1",
       "/usr/bin/env",
       "-i",
       "/usr/bin/bwrap",

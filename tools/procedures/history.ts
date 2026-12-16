@@ -6,8 +6,11 @@
  * the source's objects, with an environment holding just what is named here.
  * So the source's configuration, attributes, grafts, shallow boundary,
  * replacement objects, refs, index and working tree are never read, and
- * nothing can be fetched. What an identifier names cannot change, so the same
- * two commits give the same answers whatever the repository became since.
+ * nothing can be fetched. An identifier is the hash of what it names, so the
+ * same two commits give the same answers whatever the repository became since.
+ * The object store itself is trusted to hold that: git does not hash an object
+ * again when it reads one, so whoever can write to the store could put other
+ * content under an identifier unnoticed.
  *
  * A caller names a commit as `base` or `head` and has no way to name another:
  * a later fix in the same object store is out of its reach.
@@ -50,7 +53,8 @@ export interface History {
   /**
    * The first `maxBytes` of the regular file at `path`, a repository-relative
    * name taken as it is written. A link, a directory or a submodule there is
-   * `unreadable`, since the path does exist.
+   * `unreadable`, since the path does exist, and so is a path inside a
+   * submodule, whose files this repository does not hold.
    */
   readFile(
     revision: "base" | "head",
@@ -62,6 +66,13 @@ export interface History {
       "unreadable" | "not-found"
     >
   >;
+  /**
+   * The first time git itself failed an answer (past its deadline, with an
+   * error, for want of an object); null while it has not. That says nothing
+   * of the two commits, and a reader may have taken it for a gap of theirs,
+   * so no evidence read from this history may be kept then.
+   */
+  gitFailure(): Failure<"unreadable"> | null;
   /** Remove the temporary repository. Nothing can be read afterwards. */
   close(): void;
 }
@@ -197,10 +208,15 @@ const canBeInTree = (path: string): boolean =>
   !path.includes("\0") &&
   path.split("/").every((part) => !["", ".", ".."].includes(part));
 
-/** The object of the regular file git lists at `path`, `other` for anything else there, null for nothing. */
-function fileObject(listed: string, path: string): string | null {
+/** What a tree holds at a path. */
+type Entry = { kind: "file"; id: string } | { kind: "submodule" | "other" };
+
+/** The entry git lists at `path`; null when it lists none. */
+function entryIn(listed: string, path: string): Entry | null {
   if (!listed.endsWith(`\t${path}\0`)) return null;
-  return /^100\d{3} blob ([0-9a-f]+)\t/.exec(listed)?.[1] ?? "other";
+  const id = /^100\d{3} blob ([0-9a-f]+)\t/.exec(listed)?.[1];
+  if (id !== undefined) return { kind: "file", id };
+  return { kind: listed.startsWith("160000 ") ? "submodule" : "other" };
 }
 
 /** How git states a commit: its identifier and size, then the raw object, whose parents are in order. */
@@ -237,26 +253,71 @@ interface Says {
 /** What the reads of one comparison share. */
 interface Source {
   git: Git;
-  says: Says;
+  /** A failure that is a property of the two commits. */
+  unreadable: Says["unreadable"];
+  /** A failure of git's own, which `gitFailure` then answers. */
+  gitFailed: Says["unreadable"];
   trees: { base: string; head: string };
 }
 
 async function changedPaths(
   source: Source,
 ): Promise<Outcome<ChangedPath[], "unreadable">> {
-  const { git, trees } = source;
-  const { unreadable } = source.says;
+  const { git, trees, unreadable, gitFailed } = source;
   const got = await git([...COMPARE, trees.base, trees.head]);
   if (!got.ok)
-    return unreadable("the changed paths could not be read", got.failure);
+    return gitFailed("the changed paths could not be read", got.failure);
   if (got.value.more)
     return unreadable("the list of changed paths is too long");
   const listed = exactText(got.value.bytes);
   if (listed === null) return unreadable("a changed path is not valid UTF-8");
   const changes = parseChanges(listed);
   return changes === null
-    ? unreadable("the list of changed paths has another form")
+    ? gitFailed("the list of changed paths has another form")
     : ok(changes);
+}
+
+/** What the tree of `revision` holds at `path`. */
+async function entryAt(
+  { git, trees, gitFailed }: Source,
+  revision: "base" | "head",
+  path: string,
+): Promise<Outcome<Entry | null, "unreadable">> {
+  const listed = await git([
+    "--literal-pathspecs",
+    "ls-tree",
+    "-z",
+    revision === "head" ? trees.head : trees.base,
+    "--",
+    path,
+  ]);
+  return listed.ok
+    ? ok(entryIn(Buffer.from(listed.value.bytes).toString(), path))
+    : gitFailed(
+        `a path at the ${revision} could not be looked up`,
+        listed.failure,
+      );
+}
+
+/** What the tree holds at `path`, or a submodule when the path leads into one: its closest parent that is there decides. */
+async function entryOrSubmodule(
+  source: Source,
+  revision: "base" | "head",
+  path: string,
+): ReturnType<typeof entryAt> {
+  const own = await entryAt(source, revision, path);
+  if (!own.ok || own.value !== null) return own;
+  for (
+    let end = path.lastIndexOf("/");
+    end > 0;
+    end = path.lastIndexOf("/", end - 1)
+  ) {
+    const parent = await entryAt(source, revision, path.slice(0, end));
+    if (!parent.ok) return parent;
+    if (parent.value !== null)
+      return ok(parent.value.kind === "submodule" ? parent.value : null);
+  }
+  return own;
 }
 
 async function readFile(
@@ -267,32 +328,23 @@ async function readFile(
 ): ReturnType<History["readFile"]> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
     throw new Defect("a file is read up to a whole number of bytes");
-  const { git, trees } = source;
-  const { unreadable } = source.says;
   const absent = failed("not-found", `no such file at the ${revision}`);
   if (!canBeInTree(path)) return absent;
-  const listed = await git([
-    "--literal-pathspecs",
-    "ls-tree",
-    "-z",
-    revision === "head" ? trees.head : trees.base,
-    "--",
-    path,
-  ]);
-  if (!listed.ok)
-    return unreadable(
-      `a path at the ${revision} could not be looked up`,
-      listed.failure,
-    );
-  const id = fileObject(Buffer.from(listed.value.bytes).toString(), path);
-  if (id === null) return absent;
-  if (id === "other")
-    return unreadable(`a path at the ${revision} is no regular file`);
+  const entry = await entryOrSubmodule(source, revision, path);
+  if (!entry.ok) return entry;
+  if (entry.value === null) return absent;
+  if (entry.value.kind !== "file")
+    return source.unreadable(`a path at the ${revision} is no regular file`);
   const mostBytes = Math.min(maxBytes, MOST_BYTES);
-  const got = await git(["cat-file", "blob", id], { mostBytes });
+  const got = await source.git(["cat-file", "blob", entry.value.id], {
+    mostBytes,
+  });
   return got.ok
     ? ok({ bytes: got.value.bytes, truncated: got.value.more })
-    : unreadable(`a file at the ${revision} could not be read`, got.failure);
+    : source.gitFailed(
+        `a file at the ${revision} could not be read`,
+        got.failure,
+      );
 }
 
 /** Whether the two identifiers can name a commit and its parent at all; says what is wrong when not. */
@@ -410,7 +462,7 @@ export async function openHistory(input: {
   const { gitDir, repository, base, head } = input;
   const says: Says = {
     unreadable: (what, failure) =>
-      failed("unreadable", `${repository}: ${what}`, failure?.cause),
+      failed("unreadable", `${repository}: ${what}`, failure),
     invalid: (what) => failed("invalid", `${repository}: ${what}`),
   };
   const wrong = wrongIds(base, head);
@@ -434,7 +486,17 @@ export async function openHistory(input: {
     return begun;
   }
   const { gitVersion, trees } = begun.value;
-  const source: Source = { git, says, trees };
+  let broken: Failure<"unreadable"> | null = null;
+  const source: Source = {
+    git,
+    unreadable: says.unreadable,
+    gitFailed: (what, failure) => {
+      const said = says.unreadable(what, failure);
+      broken ??= said.failure;
+      return said;
+    },
+    trees,
+  };
   return ok({
     base,
     head,
@@ -442,6 +504,7 @@ export async function openHistory(input: {
     changedPaths: () => changedPaths(source),
     readFile: (revision, path, maxBytes) =>
       readFile(source, revision, path, maxBytes),
+    gitFailure: () => broken,
     close,
   });
 }

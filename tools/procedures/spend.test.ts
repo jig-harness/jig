@@ -1,11 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { encodeIdentity, ownIdentity } from "../../plugin/shared/liveness.ts";
+import { log } from "../../plugin/shared/log.ts";
+import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import {
   expectSpawnExited,
   expectSpawnKilled,
 } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { ok } from "../../plugin/shared/outcome.ts";
+import { failed, ok } from "../../plugin/shared/outcome.ts";
 import {
   ledgerReport,
   withLedgerPath,
@@ -23,6 +26,7 @@ import {
   type AttemptState,
   beginCheck,
   chargeFor,
+  closeReservations,
   type CaseKey,
   findAttempt,
   markSending,
@@ -244,6 +248,80 @@ describe("an attempt", () => {
   });
 });
 
+describe("a store that fails", () => {
+  const blockUpdates = () =>
+    store.db.run(
+      "CREATE TRIGGER full BEFORE UPDATE ON attempt BEGIN SELECT RAISE(ABORT, 'full'); END",
+    );
+
+  test("keeps what the attempt came to in the reason, and logs what SQLite said", () => {
+    const begun = beginCheck(store, key(), MANIFEST, authority.limits);
+    if (!begun.ok) throw new Error(begun.failure.reason);
+    blockUpdates();
+    const debug = spyOn(log, "debug").mockImplementation(() => undefined);
+    try {
+      const came = failed("timeout", "the check did not end");
+      expect(recordOutcome(store, begun.value, came)).toMatchObject({
+        failure: {
+          code: "unaffordable",
+          reason: expect.stringContaining("timeout: the check did not end"),
+          cause: came.failure,
+        },
+      });
+      expect(debug.mock.calls[0]?.[1]?.error).toMatchObject({
+        message: "full",
+      });
+    } finally {
+      debug.mockRestore();
+    }
+  });
+
+  test("answers a failed read as a failure of its own, and throws nothing", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    store.db.run("ALTER TABLE attempt RENAME TO gone");
+    const usage = { inputTokens: 1, outputTokens: 1 };
+    expect(here(() => settleJudge(store, launch, usage))).toBe(false);
+    expect(here(() => releaseAttempt(store, launch, "cancelled"))).toBe(false);
+    expect(reconcile(store, launch, usage)).toBe(false);
+    expect(chargeFor(store, key())).toEqual({ state: "unread" });
+    expect(here(() => recover(store))).toEqual({ ended: 0, unclosed: null });
+  });
+
+  test("says how many reservations are still open, and closes them once it can", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    // The ledger's row alone cannot be written; its settlement can.
+    here(() => {
+      const db = new Database(host.ledger);
+      db.run(
+        "CREATE TRIGGER full BEFORE INSERT ON outbound_cost_once BEGIN SELECT RAISE(ABORT, 'full'); END",
+      );
+      settleJudge(store, launch, { inputTokens: 1_000, outputTokens: 300 });
+      expect(recover(store)).toEqual({ ended: 0, unclosed: 1 });
+      expect(closeReservations(store)).toBe(1);
+      db.run("DROP TRIGGER full");
+      db.close();
+      expect(closeReservations(store)).toBe(0);
+    });
+    expect(ledgerRows()).toMatchObject([{ requests: 1, cost: 10_000 }]);
+  });
+
+  test("takes an owner that cannot be judged to live, and says so", () => {
+    reserved();
+    const unjudged = encodeIdentity({ ...ownIdentity(), start: "" });
+    store.db.query("UPDATE attempt SET owner = ?").run(unjudged);
+    const warn = spyOn(log, "warn").mockImplementation(() => undefined);
+    try {
+      expect(here(() => recover(store)).ended).toBe(0);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(judged()?.state).toBe("reserved");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 describe("what is refused before anything is sent", () => {
   const settle: Record<
     Exclude<AttemptState, "released">,
@@ -322,6 +400,14 @@ describe("what is refused before anything is sent", () => {
       failure: { code: "unrecorded" },
     });
     expect(existsSync(path)).toBe(false);
+  });
+
+  test("a store whose place cannot be told", () => {
+    const loop = join(host.dir, "loop");
+    symlinkSync(loop, loop);
+    expect(openAttempts(join(loop, "a", "attempts.sqlite"))).toMatchObject({
+      failure: { code: "unrecorded", reason: expect.stringContaining("ELOOP") },
+    });
   });
 });
 
@@ -424,7 +510,12 @@ describe("a run that ends without settling", () => {
 
   const RESERVE =
     "const launch = spend.reserveJudge(store, input.key, input.manifest, charge).value";
-  const again = () => here(() => recover(store));
+  /** How many attempts one more recovery ends; it leaves nothing open behind it. */
+  const again = () => {
+    const { ended, unclosed } = here(() => recover(store));
+    expect(unclosed).toBe(0);
+    return ended;
+  };
 
   test("before its reservation was recorded: both budgets get it back", async () => {
     await killedAfter(RESERVE);

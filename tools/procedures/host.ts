@@ -26,6 +26,7 @@ import { sha256 } from "./canonical.ts";
 import { type HostPrograms, type ReadOnlyMount, RUNTIME } from "./sandbox.ts";
 import { hasUnifiedGroups } from "./scope.ts";
 import {
+  corePatternProblem,
   inSystemLibraries,
   interpreterOf,
   librariesIn,
@@ -34,6 +35,8 @@ import {
 
 /** How long the loader may take to list a program's libraries. */
 const LISTING_MS = 10_000;
+
+const CORE_PATTERN = "/proc/sys/kernel/core_pattern";
 
 /** A file up to this size is identified by its bytes, a larger one by its size and time. */
 const HASHED_BYTES = 1024 * 1024;
@@ -56,6 +59,7 @@ function findPrograms(): Outcome<HostPrograms, "not-confined"> {
     systemctl: "systemctl",
     bubblewrap: "bwrap",
     env: "env",
+    prlimit: "prlimit",
   };
   const found: HostPrograms = { ...names };
   for (const [key, name] of Object.entries(names)) {
@@ -64,6 +68,32 @@ function findPrograms(): Outcome<HostPrograms, "not-confined"> {
     found[key as keyof HostPrograms] = program.value;
   }
   return ok(found);
+}
+
+/** What a program said on standard error, for a person: one bounded line. */
+export const lineOf = (said: Uint8Array): string =>
+  new TextDecoder()
+    .decode(said)
+    .replace(/\p{Cc}+/gu, " ")
+    .trim()
+    .slice(0, 300);
+
+/** How a program that did not succeed ended, with what it said; `null` when it did succeed. */
+export function failureOf(
+  child: Pick<
+    Bun.SyncSubprocess<"ignore", "pipe">,
+    "exitCode" | "signalCode" | "exitedDueToTimeout" | "stderr"
+  >,
+  timeoutMs: number,
+): string | null {
+  if (child.exitCode === 0) return null;
+  const end = child.exitedDueToTimeout
+    ? `it did not end within ${timeoutMs} ms`
+    : child.signalCode
+      ? `it was ended by ${child.signalCode}`
+      : `it exited with status ${child.exitCode}`;
+  const said = lineOf(child.stderr);
+  return said === "" ? end : `${end}: ${said}`;
 }
 
 function startOf(path: string): Uint8Array {
@@ -95,9 +125,10 @@ function findRuntime(bun: string): Outcome<ReadOnlyMount[], "not-confined"> {
     }),
   );
   if (!listing.ok) return listing;
-  if (listing.value.exitCode !== 0)
+  const problem = failureOf(listing.value, LISTING_MS);
+  if (problem !== null)
     return missing(
-      `the loader could not list the runtime's libraries: ${listing.value.stderr.toString().trim().slice(0, 300)}`,
+      `the loader could not list the runtime's libraries: ${problem}`,
     );
   const libraries = librariesIn(listing.value.stdout.toString());
   if (!libraries.ok) return libraries;
@@ -144,6 +175,13 @@ export function findHost(
     );
   if (!hasUnifiedGroups())
     return missing("the host has no unified control group hierarchy");
+  const cores = attempt(
+    "not-confined",
+    "what the host does with a crashed program's memory could not be read",
+    () => corePatternProblem(readFileSync(CORE_PATTERN, "utf8")),
+  );
+  if (!cores.ok) return cores;
+  if (cores.value !== null) return missing(cores.value);
   const programs = findPrograms();
   if (!programs.ok) return programs;
   const runtimeDirectory = findServiceManager();
