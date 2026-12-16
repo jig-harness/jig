@@ -53,7 +53,6 @@ const entry = (over: object = {}) => ({
   text: "| `review.enabled` | `false`; whether a review runs |",
   default: literal(false),
   ignored: "not-stated",
-  effect: "stated",
   more: false,
   ...over,
 });
@@ -166,14 +165,6 @@ describe("the documented default", () => {
     expect(causes(entry(), code)).toEqual([["default", "stale-default"]]);
   });
 
-  test("that the entry says there is none of, while omission gives one, is a finding", () => {
-    const reference = entry({ default: { kind: "none" } });
-    const code = behavior({
-      runs: [run("omitted", ...flag(true)), on("supplied"), off("supplied")],
-    });
-    expect(causes(reference, code)).toEqual([["default", "stale-default"]]);
-  });
-
   test("that the code passes on alike and a consumer acts on otherwise is a finding", () => {
     const same = { enabled: "set" };
     const code = behavior({
@@ -252,7 +243,7 @@ describe("the documented default", () => {
     },
   );
 
-  test("that the entry says there is none of, beside words that may name one, is a question", () => {
+  test("that the entry says there is none of, while omission gives one, is a question", () => {
     const code = behavior({
       runs: [
         run("omitted", { every: 6 }, DOES),
@@ -261,9 +252,8 @@ describe("the documented default", () => {
       ],
     });
     const none = { default: { kind: "none" } };
-    expect(causes(entry(none), code)).toEqual([["default", "stale-default"]]);
-    expect(causes(entry({ ...none, more: true }), code)).toEqual([
-      ["question", "none-beside-more"],
+    expect(causes(entry(none), code)).toEqual([
+      ["question", "none-though-valued"],
     ]);
   });
 
@@ -305,16 +295,16 @@ describe("an option that is accepted", () => {
     );
   });
 
-  test("and dropped, which the entry does not say, is one", () => {
+  test("and dropped, which the entry does not say, is a question", () => {
     const { answer } = checked(
       { settings: [entry(none)] },
       { settings: [dropped()] },
     );
     expect(answer.findings).toMatchObject([
-      { kind: "ignored-option", cause: "undocumented-ignored-option" },
+      { kind: "question", cause: "unsaid-ignored-option" },
     ]);
     expect(answer.findings[0]?.claim).toBe(
-      'src/config.ts reviewSettings accepts "90m" and "7h" for review.enabled and passes on the same settings as without it. Its entry in docs/SETTINGS.md does not say that it is ignored.',
+      'src/config.ts reviewSettings accepts "90m" and "7h" for review.enabled and passes on the same settings as without it. Its entry in docs/SETTINGS.md does not plainly say that it is ignored.',
     );
   });
 
@@ -325,28 +315,6 @@ describe("an option that is accepted", () => {
       ignored: "stated",
     });
     expect(causes(reference, dropped())).toEqual([]);
-  });
-
-  test("and dropped, where the entry says more than its effect, is a question", () => {
-    expect(causes(entry({ ...none, more: true }), dropped())).toEqual([
-      ["question", "unread-ignored-option"],
-    ]);
-  });
-
-  test("and dropped, where the entry describes no effect, is a question", () => {
-    const silent = entry({ ...none, effect: "not-stated" });
-    expect(causes(silent, dropped())).toEqual([
-      ["question", "unsaid-ignored-option"],
-    ]);
-  });
-
-  test("and dropped, where the entry states a default and no effect, is a question", () => {
-    const reference = entry({ default: literal("1h"), effect: "not-stated" });
-    const documented = run("documented default", {}, null, { value: "1h" });
-    const code = dropped({ runs: [...dropped().runs, documented] });
-    expect(causes(reference, code)).toEqual([
-      ["question", "unsaid-ignored-option"],
-    ]);
   });
 
   test("and has an effect, where the wording may say it is ignored, is a question", () => {

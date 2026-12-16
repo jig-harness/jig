@@ -1,7 +1,7 @@
 /**
  * What a configuration reference says of one setting: the table row as it is
  * written, the default the row states, whether it says that the setting is
- * ignored, whether it describes an effect, and whether it says more than that.
+ * ignored, and whether it says more than that.
  *
  * Prose is read by a few fixed rules. A default is the first clause of the
  * table's default column, and only when that clause is one value or a word
@@ -32,13 +32,10 @@ export interface ReferenceEntry {
    * Words about something that is plainly another thing do not count.
    */
   ignored: "stated" | "not-stated" | "unclear";
-  /** Whether the text says what the setting does, such as "how often a pass starts". */
-  effect: "stated" | "not-stated";
   /**
-   * Whether the entry holds anything beside its default, plain words on what
-   * the setting does and plain words that it is ignored: another value, a
-   * fallback, a condition, a remark. These rules do not know what such words
-   * mean, so a check that would contradict the entry has to ask instead.
+   * Whether the entry holds anything beside its default and plain words that
+   * the setting is ignored. Such words can limit what the entry says to a
+   * case, and these rules do not know what they mean.
    */
   more: boolean;
 }
@@ -48,8 +45,6 @@ interface Row {
   text: string;
   header: string[];
   cells: string[];
-  /** What stands around the table: the heading it is under, and the paragraphs right before and after it. */
-  around: string;
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
@@ -84,42 +79,15 @@ function proseLines(markdown: string): string[] {
   });
 }
 
-/** The paragraph of `lines` that ends, or for a `step` of 1 starts, next to the line `at`; a heading is none. */
-function paragraphAt(lines: string[], at: number, step: 1 | -1): string {
-  const said: string[] = [];
-  let next = at + step;
-  while (lines[next]?.trim() === "") next += step;
-  for (; /^\s*[^\s#|]/.test(lines[next] ?? ""); next += step)
-    said.push(lines[next] ?? "");
-  return (step === 1 ? said : said.reverse()).join(" ");
-}
-
-/** What stands around the table whose header is the line `at`. */
-function aroundTable(lines: string[], at: number): string {
-  const isRow = (line: string) => line.trimStart().startsWith("|");
-  const length = lines.slice(at).findIndex((line) => !isRow(line));
-  const last = length < 0 ? lines.length - 1 : at + length - 1;
-  const heading = lines.slice(0, at).findLast((line) => /^#+ /.test(line));
-  return [
-    heading ?? "",
-    paragraphAt(lines, at, -1),
-    paragraphAt(lines, last, 1),
-  ].join(" ");
-}
-
 /** Every row of every table, in order. */
 function rowsOf(markdown: string): Row[] {
   const lines = proseLines(markdown);
-  let around = "";
   const rows: Row[] = [];
   let header: string[] | null = null;
   for (const [at, text] of lines.entries()) {
     if (!text.trimStart().startsWith("|")) header = null;
-    else if (DELIMITER.test(text.trim())) {
-      header = cellsOf(lines[at - 1] ?? "");
-      around = aroundTable(lines, at - 1);
-    } else if (header !== null)
-      rows.push({ text, header, cells: cellsOf(text), around });
+    else if (DELIMITER.test(text.trim())) header = cellsOf(lines[at - 1] ?? "");
+    else if (header !== null) rows.push({ text, header, cells: cellsOf(text) });
   }
   return rows;
 }
@@ -204,7 +172,7 @@ const DEFAULT_TITLE =
 
 /** Whether a row's first cell holds names and nothing else. */
 const isBareKey = (cells: string[]): boolean =>
-  /^(?:\s*,|\s*\/|\s+and\b|\s)*$/.test((cells[0] ?? "").replace(CODE, ""));
+  /^(?:[\s,/]|\band\b)*$/.test((cells[0] ?? "").replace(CODE, ""));
 
 /** The default the one row that names the setting states. */
 function defaultIn({ header, cells }: Row, name: string): DocumentedDefault {
@@ -285,18 +253,6 @@ const ANOTHER =
 const ONLY_DEFAULT =
   /^(?:defaults? to )?(?:none|unset|absent|not set|true|false|x{3,}|-?\d+(?:\.\d+)?)(?: by default)?$/i;
 
-const DOES =
-  "(?:turns|enables|disables|runs|starts|stops|limits|caps|bounds|sets|chooses|selects|decides|controls|allows|lets|makes|keeps|sends|adds|shows|writes|names|gives)";
-/** What a setting does, by the words such a clause opens with. */
-const DESCRIBES = new RegExp(
-  String.raw`^(?:${IT} )?(?:how|whether|which|what|who|where|the (?:most|least|fewest|longest|shortest|largest|smallest)|${DOES})\b`,
-  "i",
-);
-/** A clause that opens like one of those and denies it: "sets nothing". */
-const DENIES = new RegExp(
-  String.raw`^(?:${IT} )?${DOES} (?:\w+ly |almost )?(?:no|nothing|none)\b|\b(?:makes no difference|(?:changes|sets|controls|affects) nothing)\b`,
-  "i",
-);
 /** Words for one more place a setting can stand in, where alone it may be ignored. */
 const ELSEWHERE = /\b(?:also|too|there|elsewhere|repositor(?:y|ies))\b/i;
 /** Whether a clause limits what its sentence says to a case or a place. */
@@ -326,10 +282,6 @@ function clausesOf(statement: string): string[] {
 const ofAnother = (statement: string): boolean =>
   !PERHAPS_IT.test(statement) && ANOTHER.test(clausesOf(statement)[0] ?? "");
 
-/** Whether a clause says what the setting does. */
-const describes = (clause: string): boolean =>
-  DESCRIBES.test(clause) && !DENIES.test(clause);
-
 /** Whether a statement names nothing that a later "it" could mean beside the setting: a default alone, or a word for retired. */
 function keepsSubject(statement: string): boolean {
   const [clause, ...more] = clausesOf(statement);
@@ -337,34 +289,18 @@ function keepsSubject(statement: string): boolean {
   return more.length === 0 && ONLY_RETIRED.test(clause);
 }
 
-/** A clause on what a setting does, in the plainest form: "how often a review looks for work". */
-const PLAIN_EFFECT = /^(?:how (?:often|long|many|much|old)|whether) [a-z ]+$/i;
-/** A code span as `statementsOf` leaves it: nobody read what it holds. */
-const CODE_SPAN = /x{3,}/;
-/** Words that can limit, deny or date such a clause, or give a value in it. */
-const QUALIFIES =
-  /\b(?:but|which|that|without|unless|if|when|while|until|except|otherwise|instead|or|no|not|none|never|nothing|used|once|will|would|later|planned|reserved|yet|default|left|omitted|unset|absent|only|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|half|hourly|daily|weekly|nightly|\w*(?:second|minute|hour|day|week|month)s?|\w+ed|was|were|should|would|meant|formerly|previously|previous|former|earlier|before|rather|has to|is to|on top|addition|beyond|beside|lieu|old|older|new|newer|future|upcoming|releases?|versions?|usual|built|place|overrides?)\b/i;
 /** A clause that says the setting is ignored, with nothing that limits it. */
 const PLAIN_IGNORED = new RegExp(
   `^(?:and )?(?:${IT} )?(?:is |has )?(?:(?:still |now )?(?:read|accepted|parsed)(?: with any value| as an? [a-z]+)? (?:and|but) )?(?:ignored|no effect|unused|not used)$`,
   "i",
 );
 
-/**
- * Whether a statement is read in full: the default that opens the entry, or
- * one clause of two plain forms. Any other wording counts as unread, also
- * where its sense seems clear, since what is taken as read can turn an entry
- * into a contradiction.
- */
+/** Whether a statement is the default that opens the entry, or says plainly that the setting is ignored. */
 function isRead(statement: string, at: number): boolean {
-  const read = at === 0 ? clausesOf(statement) : allClausesOf(statement);
-  const [clause, ...more] = read;
+  const [clause, ...more] =
+    at === 0 ? clausesOf(statement) : allClausesOf(statement);
   if (clause === undefined) return true;
-  const isPlain =
-    PLAIN_EFFECT.test(clause) &&
-    !QUALIFIES.test(clause) &&
-    !CODE_SPAN.test(clause);
-  return more.length === 0 && (isPlain || PLAIN_IGNORED.test(clause));
+  return more.length === 0 && PLAIN_IGNORED.test(clause);
 }
 
 /** Whether a statement opens with the setting's own name. */
@@ -406,14 +342,12 @@ const PLAIN_TITLES = [
 const asideOf = ({ header, cells }: Row): string =>
   [header[0] ?? "", (cells[0] ?? "").replace(CODE, " ")].join(" ");
 
-/** Whether a row has words on the setting only in its default and its meaning, under a heading and beside paragraphs that speak of nothing ignored or retired. */
-const isPlainRow = ({ header, cells, around }: Row): boolean =>
+/** Whether a row has words on the setting only in its default and its meaning. */
+const isPlainRow = ({ header, cells }: Row): boolean =>
   cells.length <= header.length &&
   header.every((title, at) => PLAIN_TITLES[at]?.test(title)) &&
   codeIn(cells[0] ?? "").length === 1 &&
-  isBareKey(cells) &&
-  !RETIRED.test(around) &&
-  !WITHOUT_EFFECT.test(around);
+  isBareKey(cells);
 
 /**
  * Whether the row says that the setting it names is ignored. A pronoun, or no
@@ -435,12 +369,6 @@ function ignoredIn(row: Row, name: string): ReferenceEntry["ignored"] {
   return hints ? "unclear" : "not-stated";
 }
 
-/** Whether the row says what the setting does. */
-const effectIn = (row: Row, name: string): ReferenceEntry["effect"] =>
-  statementsOf(row, name).some((said) => describes(clausesOf(said)[0] ?? ""))
-    ? "stated"
-    : "not-stated";
-
 /** What the tables of `reference` say of the setting they name `name`. */
 export function readEntry(reference: string, name: string): ReferenceEntry {
   const rows = rowsOf(reference).filter(({ cells }) =>
@@ -452,7 +380,6 @@ export function readEntry(reference: string, name: string): ReferenceEntry {
       text: null,
       default: { kind: "missing" },
       ignored: "not-stated",
-      effect: "not-stated",
       more: false,
     };
   const text = rows.map((one) => one.text).join("\n");
@@ -461,14 +388,12 @@ export function readEntry(reference: string, name: string): ReferenceEntry {
         text,
         default: ambiguous(`${rows.length} rows name it`),
         ignored: "unclear",
-        effect: "not-stated",
         more: true,
       }
     : {
         text,
         default: defaultIn(row, name),
         ignored: ignoredIn(row, name),
-        effect: effectIn(row, name),
         more: !isPlainRow(row) || !statementsOf(row, name).every(isRead),
       };
 }

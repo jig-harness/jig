@@ -74,7 +74,7 @@ check does not say that it does.
 | --- | --- |
 | The reference and the code agree | No finding |
 | They disagree | A finding of kind `default` or `ignored-option` |
-| The wording is open, two forms of a default may or may not amount to the same, or a value is passed on and nothing shows its effect | A finding of kind `question`, for a person |
+| The entry leaves the matter out, its wording is open, two forms of a default may or may not amount to the same, or a value is passed on and nothing shows its effect | A finding of kind `question`, for a person |
 | A piece is missing or could not be observed | The case is incomplete |
 
 ## Limits worth knowing
@@ -91,13 +91,12 @@ check does not say that it does.
 - **A file that code reads beside itself is not there.** A reader of a setting
   that asks for its own place is a gap. A module it imports is not checked for
   that, and neither is a path relative to the working directory.
-- **The reference is read by a few fixed rules.** A default has to be the first
-  clause of its table cell. Anything else is a question, not a contradiction.
-  Most real entries add a condition or an example that the rules do not read.
-  The check then asks about an option that is ignored, also where a person
-  would call it a contradiction. The judge, who sees the words, may say so.
-  Words of the kind "retired" or "ignored" in the heading or the paragraphs
-  around a table have the same result, and the evidence quotes the row alone.
+- **The reference is read by a few fixed rules.** The check contradicts an
+  entry in two cases only: its default opens with a value that the code does
+  not have, or all it says beside a default is that a working setting is
+  ignored. What an entry leaves out is always a question, since the reference
+  may say it in other words or around the table, and the evidence quotes the
+  row alone. The judge, who sees the row, decides.
 - **Silence is no proof of good wording.** Words the rules do not know, on a
   setting that works, give no finding.
 

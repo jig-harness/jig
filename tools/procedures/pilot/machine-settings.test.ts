@@ -208,7 +208,7 @@ describe("the check through the contract", () => {
     [
       "an option read and ignored, and not described so",
       cadence("none; how often a review looks for work"),
-      ["ignored-option review.cadence undocumented-ignored-option"],
+      ["question review.cadence unsaid-ignored-option"],
     ],
     [
       "an option read and ignored, and described as without effect",

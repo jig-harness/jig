@@ -23,9 +23,7 @@ interface Entry {
   file: string;
   default: Fields;
   ignored: "stated" | "not-stated" | "unclear";
-  /** Whether the entry says what the setting does. */
-  described: boolean;
-  /** Whether it says more than its default, that effect and that it is ignored, in plain words. */
+  /** Whether it says more than its default and, in plain words, that it is ignored. */
   more: boolean;
 }
 
@@ -95,9 +93,7 @@ function list<T>(
 
 function entryOf(value: unknown, what: string): Entry {
   const entry = fields(value, what);
-  const { ignored, effect } = entry;
-  if (effect !== "stated" && effect !== "not-stated")
-    return incomplete(`${what} does not say whether an effect is described`);
+  const { ignored } = entry;
   if (typeof entry.more !== "boolean")
     return incomplete(`${what} does not say whether the entry says more`);
   if (ignored !== "stated" && ignored !== "not-stated" && ignored !== "unclear")
@@ -107,7 +103,6 @@ function entryOf(value: unknown, what: string): Entry {
     file: text(entry.file, `${what}.file`),
     default: fields(entry.default, `${what}.default`),
     ignored,
-    described: effect === "stated",
     more: entry.more,
   };
 }
@@ -294,19 +289,12 @@ function noneFinding(entry: Entry, observed: Observation): Finding | null {
       claim: `${said}. ${omission(first, observed)} The words can mean that too.`,
       recommendation: `Should the entry of ${setting} name the value that leaving it out gives?`,
     };
-  return entry.more
-    ? {
-        kind: "question",
-        cause: "none-beside-more",
-        claim: `${said}, beside words that this check does not read. ${omission(contrary, observed)}`,
-        recommendation: `Does the rest of the entry give that value? If so, begin the entry with it.`,
-      }
-    : {
-        kind: "default",
-        cause: "stale-default",
-        claim: `${said}. ${omission(contrary, observed)}`,
-        recommendation: START,
-      };
+  return {
+    kind: "question",
+    cause: "none-though-valued",
+    claim: `${said}. ${omission(contrary, observed)}`,
+    recommendation: `Does the reference give that value in other words? If not, begin the entry of ${setting} with it.`,
+  };
 }
 
 function ambiguousFinding(entry: Entry, observed: Observation): Finding {
@@ -385,38 +373,24 @@ function unseenFinding({ file }: Entry, observed: Observation): Finding {
 }
 
 /**
- * What the entry should say of a setting that the code reads and drops. It is
- * contradicted only when it describes an effect and says nothing more, since
- * the rest could take the effect back. A default it states is no effect.
+ * What to ask of a setting that the code reads and drops. What an entry leaves
+ * out may stand anywhere in a reference, in words no rule knows, so that it
+ * says nothing plainly is a question and never a contradiction.
  */
 function droppedFinding(entry: Entry, observed: Observation): Finding {
   const { setting, file } = entry;
   const dropped = `${observed.reader} accepts ${acceptedValues(observed)} for ${setting} and passes on the same settings as without it.`;
-  if (entry.ignored === "unclear")
-    return {
-      kind: "question",
-      cause: "unclear-ignored-option",
-      claim: `${dropped} The entry in ${file} has words of something ignored, retired or without effect, and they do not settle that this setting is.`,
-      recommendation: `Does the entry mean that ${setting} itself is ignored? If so, it could say that in one clause.`,
-    };
-  if (entry.described && entry.more)
-    return {
-      kind: "question",
-      cause: "unread-ignored-option",
-      claim: `${dropped} The entry in ${file} describes an effect of it, beside words that this check does not read.`,
-      recommendation: `Does the rest of the entry say that ${setting} does nothing? If not, the entry should say that it is ignored.`,
-    };
-  return entry.described
+  return entry.ignored === "unclear"
     ? {
-        kind: "ignored-option",
-        cause: "undocumented-ignored-option",
-        claim: `${dropped} Its entry in ${file} does not say that it is ignored.`,
-        recommendation: `Say in the entry that ${setting} is accepted and ignored, or give it the effect the entry describes.`,
+        kind: "question",
+        cause: "unclear-ignored-option",
+        claim: `${dropped} Its entry in ${file} has words of something ignored, retired or without effect, and they do not settle that this setting is.`,
+        recommendation: `Does the entry mean that ${setting} itself is ignored? If so, it could say that in one clause.`,
       }
     : {
         kind: "question",
         cause: "unsaid-ignored-option",
-        claim: `${dropped} The entry in ${file} names no effect of it that the rules of this check know, and does not say that it is ignored.`,
+        claim: `${dropped} Its entry in ${file} does not plainly say that it is ignored.`,
         recommendation: `Is ${setting} meant to do anything? If not, the entry should say that it is ignored.`,
       };
 }
