@@ -40,7 +40,8 @@ function poolIssue(value: unknown): value is PoolIssue {
     isRecord(value) &&
     validIssueCore(value) &&
     validIssueOptions(value) &&
-    (value.nativeRow === undefined || nativeRow(value.nativeRow))
+    value.nativeRow !== undefined &&
+    nativeRow(value.nativeRow)
   );
 }
 
@@ -122,7 +123,13 @@ function nativeRow(value: unknown): value is DispatchRawIssue {
 }
 
 function nativeRowCore(value: unknown): value is Record<string, unknown> {
-  return isRecord(value) && isString(value.identifier) && "value" in value;
+  return (
+    isRecord(value) &&
+    isString(value.identifier) &&
+    isRecord(value.value) &&
+    "issue" in value.value &&
+    Array.isArray(value.value.children)
+  );
 }
 
 function nativeRowRelations(value: Record<string, unknown>): boolean {

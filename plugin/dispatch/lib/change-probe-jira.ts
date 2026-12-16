@@ -308,6 +308,7 @@ async function wakeScope(
 interface PreparedScope {
   scope: JiraProbeScope;
   previous: ScopeState;
+  savedPaths: string[];
 }
 
 function prepareScopes(
@@ -315,17 +316,21 @@ function prepareScopes(
   kept: Kept | null,
   now: number,
 ): PreparedScope[] {
-  return scopes.map((scope) => ({
-    scope,
-    previous: {
-      checkedAt: now - INDEX_LAG_MS - JIRA_DEFAULT_PROBE_MS,
-      retryAt: null,
-      cost: ESTIMATED_POINTS,
-      ...kept?.scopes[scope.id],
-      owner: scope.owner,
-      paths: scope.paths,
-    },
-  }));
+  return scopes.map((scope) => {
+    const saved = kept?.scopes[scope.id];
+    return {
+      scope,
+      savedPaths: saved?.paths ?? [],
+      previous: {
+        checkedAt: now - INDEX_LAG_MS - JIRA_DEFAULT_PROBE_MS,
+        retryAt: null,
+        cost: ESTIMATED_POINTS,
+        ...saved,
+        owner: scope.owner,
+        paths: scope.paths,
+      },
+    };
+  });
 }
 
 function floorWait(
@@ -371,12 +376,12 @@ async function readScopes(
   const ordered = scopes.map(
     (_, index) => scopes[(start + index) % scopes.length] as PreparedScope,
   );
-  for (const { scope, previous } of ordered) {
+  for (const { scope, previous, savedPaths } of ordered) {
     const result = await probeScope(scope, previous, now, deps);
     // A repository can be temporarily unreadable while another repository
     // shares its scope. Keep its older cursor and paths until it returns, so
     // advancing the readable repository cannot skip its recovery window.
-    const droppedPaths = (previous.paths ?? []).filter(
+    const droppedPaths = savedPaths.filter(
       (path) => !scope.paths.includes(path),
     );
     if (droppedPaths.length > 0) {

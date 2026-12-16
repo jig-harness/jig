@@ -54,6 +54,7 @@ const savedIssue = {
   isEpic: false,
   hasOpenChildren: false,
   truncated: [],
+  nativeRow: { identifier: "APP-7", value: { issue: {}, children: [] } },
 };
 
 function savedSnapshot(issue: unknown = savedIssue, relations: unknown[] = []) {
@@ -177,7 +178,10 @@ describe("the Jira change probe", () => {
       snapshotOf(
         savedSnapshot({
           ...savedIssue,
-          nativeRow: { identifier: "APP-7", value: { id: "native" } },
+          nativeRow: {
+            identifier: "APP-7",
+            value: { issue: {}, children: [] },
+          },
         }),
       ),
     ).not.toBeNull();

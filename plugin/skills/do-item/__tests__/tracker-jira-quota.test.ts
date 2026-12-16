@@ -99,15 +99,17 @@ describe("the Jira transport's budget record", () => {
     const home = mkdtempSync(join(tmpdir(), "jira-legacy-window-"));
     const quota = join(import.meta.dir, "../scripts/lib/tracker/jira/quota.ts");
     const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
+    const time = join(import.meta.dir, "../../../shared/time.ts");
     const script = `
       const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
+      const { currentMs } = await import(${JSON.stringify(time)});
       const { jiraBudgetKeys, jiraQuotaOwner } = await import(${JSON.stringify(quota)});
       const store = sqliteBudgetStore();
       const legacy = credentialKey("jira", "app quota");
       const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
       store.update(legacy, () => ({
         requests: { limit: null, remaining: null, resetAt: null },
-        complexity: { limit: 100, remaining: 0, resetAt: 2000000 },
+        complexity: { limit: 100, remaining: 0, resetAt: currentMs() + 100000 },
         limitedUntil: null, why: null, observedAt: 0,
       }));
       jiraQuotaOwner("https://example.atlassian.net", "Bearer token");
@@ -123,7 +125,7 @@ describe("the Jira transport's budget record", () => {
       expect(JSON.parse(run.stdout.toString())).toMatchObject({
         limit: 100,
         remaining: 0,
-        resetAt: 2_000_000,
+        resetAt: expect.any(Number),
       });
     } finally {
       rmSync(home, { recursive: true, force: true });

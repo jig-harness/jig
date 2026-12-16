@@ -79,12 +79,17 @@ function restrictiveWindow(
   current: BudgetWindow,
   legacy: BudgetWindow,
 ): BudgetWindow {
-  if (!hasLowerRemaining(current, legacy)) return current;
+  if (!hasLowerRemaining(current, legacy) || !activeWindow(legacy))
+    return current;
   return {
     ...legacy,
     resetAt: Math.max(legacy.resetAt ?? 0, current.resetAt ?? 0) || null,
     readAt: Math.max(legacy.readAt ?? 0, current.readAt ?? 0) || null,
   };
+}
+
+function activeWindow(window: BudgetWindow): boolean {
+  return window.resetAt !== null && window.resetAt > currentMs();
 }
 
 function hasLowerRemaining(
