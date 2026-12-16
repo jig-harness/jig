@@ -145,8 +145,22 @@ function childTypeUnder(
       "refused",
       `${parent.name} is a sub-task, and Jira gives a sub-task no children`,
     );
-  if (parent.level === 0)
-    return settings.subtaskType ?? onlySubtaskType(types, project);
+  if (parent.level === 0) {
+    const configured = settings.subtaskType;
+    if (configured === null) return onlySubtaskType(types, project);
+    const found = types.find((t) => same(t.name, configured));
+    if (found === undefined)
+      throw new TrackerConfigError(
+        "issue_tracker.jira.subtask_type",
+        `issue_tracker.jira.subtask_type names '${configured}', which is no issue type of ${project}`,
+      );
+    if (!found.subtask)
+      throw new TrackerConfigError(
+        "issue_tracker.jira.subtask_type",
+        `issue_tracker.jira.subtask_type names '${configured}', which is not a sub-task issue type of ${project}; name a sub-task issue type, or remove the setting to use the project's one sub-task type`,
+      );
+    return found.name;
+  }
   const child = types.find((t) => same(t.name, settings.issueType));
   const sameType =
     parent.issueType !== null && same(parent.issueType, settings.issueType);
@@ -245,6 +259,13 @@ export function jiraTracker(client: Client): Tracker {
           "unresolved",
           `the pending parent's issue type depends on its type; give it as "parentPending": {"type": "<the parent's type>"}`,
         );
+      // `true` says nothing of the pending parent's own parent: under a
+      // standard issue it would be a sub-task, which takes no children.
+      if (fallback.levelKnown && parentLevel(fallback) === 0)
+        throw new TrackerRequestError(
+          "unresolved",
+          `"parentPending": true does not say whether the pending parent itself has a parent, and under a standard issue it would be a sub-task with no children; give it as "parentPending": {"type": "<the parent's type>"}, with "parent": "<its parent's key>" when it has one`,
+        );
       return fallback;
     }
     if (pending.parent === undefined) return stores.rootType(pending.type);
@@ -261,6 +282,11 @@ export function jiraTracker(client: Client): Tracker {
   /** A draft's parent as it will be once filed. */
   async function pendingParent(pending: PendingParent): Promise<ParentRef> {
     const type = await pendingType(pending);
+    if (!type.levelKnown)
+      throw new TrackerRequestError(
+        "unresolved",
+        `the pending parent's issue type '${type.name}' has no hierarchy level in the create metadata of ${project}, so whether it can take a child cannot be told; file the parent first and give its key as parent`,
+      );
     const typeDecides =
       stores.keepsTypeNatively &&
       (pending === true || pending.parent === undefined);

@@ -155,10 +155,61 @@ describe("Jira: a child checked before its parent is filed", () => {
     );
   });
 
-  it("takes true as a standard parent where the fallback is standard", async () => {
-    const { t } = site(undefined, true);
-    const out = await placed(t, child(), { parentPending: true });
-    expect(out.nativeType).toBe("Sub-task");
+  it("refuses true under a standard fallback, which does not say whether the pending parent has its own parent", async () => {
+    for (const native of [false, true]) {
+      const { t, calls } = site(undefined, native);
+      await expect(placed(t, child(), { parentPending: true })).rejects.toThrow(
+        /sub-task/,
+      );
+      expect(writes(calls)).toEqual([]);
+    }
+  });
+
+  it("refuses a configured subtask_type that is not a sub-task", async () => {
+    const base = config("Epic", true);
+    const { t, calls } = jira(routes(SITE), {
+      ...base,
+      issue_tracker: {
+        ...base.issue_tracker,
+        jira: {
+          ...(base.issue_tracker.jira as Record<string, unknown>),
+          subtask_type: "Task",
+        },
+      },
+    });
+    await expect(
+      placed(t, child({ type: "feature" }), {
+        parentPending: { type: "feature" },
+      }),
+    ).rejects.toThrow(/not a sub-task/);
+    expect(writes(calls)).toEqual([]);
+  });
+
+  it("refuses a pending parent whose issue type has no hierarchy level in create metadata", async () => {
+    const base = config("Epic", true);
+    const types = {
+      ...TYPES,
+      issueTypes: TYPES.issueTypes.map((t) =>
+        t.name === "Epic" ? { id: t.id, name: t.name, subtask: t.subtask } : t,
+      ),
+    };
+    const { t, calls } = jira(
+      routes({ ...SITE, "GET issue/createmeta/ENG/issuetypes": types }),
+      {
+        ...base,
+        issue_tracker: {
+          ...base.issue_tracker,
+          facets: {
+            ...(base.issue_tracker.facets as Record<string, unknown>),
+            type: { store: "native", values: { docs: "Epic" } },
+          },
+        },
+      },
+    );
+    await expect(
+      placed(t, child(), { parentPending: { type: "docs" } }),
+    ).rejects.toThrow(/hierarchy level/);
+    expect(writes(calls)).toEqual([]);
   });
 
   it("refuses true with an Epic fallback, and asks for the parent's type where a native store decides", async () => {
