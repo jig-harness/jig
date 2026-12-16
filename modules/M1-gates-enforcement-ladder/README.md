@@ -253,6 +253,22 @@ behind is a place the rule silently no longer applies.
      discovers every hook's test and runs it in CI, so a new hook enters the
      gate without a second list to maintain.
 
+## Before retiring a check
+
+Ask what would get through without it. A quiet check may prevent a rare
+failure, or its results may have stopped arriving. Compare the same changes
+with and without the check in a [local review](check-review.md). Leave live
+enforcement alone while the owner weighs the evidence.
+
+For example, the build maintainer traced two blocking jobs to the same
+formatter, inputs, settings and trigger. Each caught the same bad indentation
+and passed the clean change. If the maintainer approves retirement, the entry
+beside the gates reads “Retired the separate format job. The required build
+still runs the formatter before merge. We lose the separate job result.
+All known format checks remain. Restore if the build skips a covered path or misses the
+indentation example.” Keep the comparison with that entry and
+[recheck the decision](../M8-learning-loop/#when-to-revisit-a-check).
+
 ## Maturity levels
 
 - **Lite** — gate set documented + runnable with one command; hooks optional;

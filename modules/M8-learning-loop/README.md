@@ -61,6 +61,21 @@ missed. Then:
    blocking (feeds [M7](../M7-pr-lifecycle-review/)'s precision bar), kept
    advisory, or killed.
 
+### When to revisit a check
+
+Repeat [M1’s comparison](../M1-gates-enforcement-ladder/check-review.md)
+when the reviewer model or instructions, tool version, check policy or mix
+of changes shifts. Replay the same required fixtures on each version and
+sample the new work separately. A replacement that covered yesterday’s
+cases can miss today’s. Keep earlier results separate and link the new
+decision to the old one.
+
+After an approved change, name who will check the next comparable live
+sample and when. Compare missed blockers, false alarms, time and cost with
+the original sample. Keep the outcome open if evidence is incomplete.
+Reopen on a recurring miss and take the recorded restoration condition to
+the owner. Keep the required fixtures even when a check retires.
+
 ## Count the work a review creates
 
 When comparing [review lenses](../../GLOSSARY.md#review-lens), include the
