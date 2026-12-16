@@ -82,12 +82,23 @@ function repositoryScope(value: unknown): RepositoryScope | null {
     (value.identity !== null && typeof value.identity !== "string")
   )
     return null;
-  return {
-    site: value.site,
-    apiBase: value.apiBase,
-    project: value.project,
-    identity: value.identity,
-  };
+  try {
+    const settings = parseJiraSettings({
+      site: value.site,
+      api_base: value.apiBase,
+    });
+    requireSite(settings);
+    requestBase(settings);
+    return {
+      site: value.site,
+      apiBase: value.apiBase,
+      project: value.project,
+      identity: value.identity,
+    };
+  } catch (error) {
+    swallow(error, "read a saved Jira probe scope");
+    return null;
+  }
 }
 
 export interface JiraProbeScope {
@@ -124,7 +135,14 @@ function fetchRepositories(
   const dropped: string[] = [];
   for (const { path, stages } of machine.repositories) {
     if (stages.length === 0) continue;
-    const cached = cache.get(cacheKey(path));
+    let cached: unknown;
+    try {
+      cached = cache.get(cacheKey(path));
+    } catch (error) {
+      swallow(error, "read a saved Jira probe scope");
+      dropped.push(path);
+      continue;
+    }
     if (cached === null || cached === undefined) continue;
     const scope = repositoryScope(cached);
     if (scope === null) {
@@ -173,7 +191,10 @@ export function hasJiraProbeScope(
   const read = readCache((cache) => fetchRepositories(machine, cache));
   if (!read.ok) return read;
   if (!read.value.ok) return read.value;
-  return ok(read.value.value.repositories.length > 0);
+  return ok(
+    read.value.value.repositories.length > 0 ||
+      read.value.value.dropped.length > 0,
+  );
 }
 
 /** Resolve one credential for the host's Jira transport, then gather every repository and watched key of each scope. */
@@ -237,12 +258,41 @@ function combineScopes(
   for (const { path, stages, scope } of repos) {
     const { project, identity } = scope;
     // Recheck the outbound destination under this job's host policy, including any removed allowlist entry.
-    const settings = parseJiraSettings({
-      site: scope.site,
-      api_base: scope.apiBase,
-    });
-    const site = requireSite(settings);
-    const base = requestBase(settings);
+    let site: string;
+    let base: string;
+    try {
+      const settings = parseJiraSettings({
+        site: scope.site,
+        api_base: scope.apiBase,
+      });
+      site = requireSite(settings);
+      base = requestBase(settings);
+    } catch (error) {
+      swallow(error, "validate a saved Jira probe scope");
+      dropped.push(path);
+      continue;
+    }
+    const identities = [
+      ...(stages.includes("pickup") ? people : []),
+      ...(identity === null ? [] : [identity]),
+    ];
+    const keys = identities.map((person) =>
+      cachedNativeProbeKeysResult(
+        "jira",
+        site,
+        project,
+        credential,
+        person,
+        cache,
+      ),
+    );
+    const unreadable = keys.find((result) => !result.ok);
+    if (unreadable !== undefined && !unreadable.ok) return unreadable;
+    const watched = keys.flatMap((result) => (result.ok ? result.value : []));
+    if (!watched.every((key) => KEY.test(key))) {
+      dropped.push(path);
+      continue;
+    }
     const id = JSON.stringify([site, project, jiraBudgetKey(base, header)]);
     const combined: JiraProbeScope = scopes.get(id) ?? {
       id,
@@ -256,29 +306,8 @@ function combineScopes(
       transport: connect(base),
     };
     combined.paths.push(path);
-    const identities = [
-      ...(stages.includes("pickup") ? people : []),
-      ...(identity === null ? [] : [identity]),
-    ];
     combined.identities = [...new Set([...combined.identities, ...identities])];
-    const keys = identities.map((person) =>
-      cachedNativeProbeKeysResult(
-        "jira",
-        site,
-        project,
-        credential,
-        person,
-        cache,
-      ),
-    );
-    const unreadable = keys.find((result) => !result.ok);
-    if (unreadable !== undefined && !unreadable.ok) return unreadable;
-    combined.keys = [
-      ...new Set([
-        ...combined.keys,
-        ...keys.flatMap((result) => (result.ok ? result.value : [])),
-      ]),
-    ];
+    combined.keys = [...new Set([...combined.keys, ...watched])];
     scopes.set(id, combined);
   }
   return ok({

@@ -38,6 +38,15 @@ interface JiraBudgetKeys {
   app: string;
 }
 
+/** Carry the old, host-wide app hold into an identity-specific record once. */
+function migrateLegacyAppQuota(keys: JiraBudgetKeys): void {
+  const legacy = credentialKey("jira", "app quota");
+  if (keys.app === legacy) return;
+  const prior = budget.read(legacy);
+  if (prior === null) return;
+  budget.update(keys.app, (current) => current ?? prior);
+}
+
 export function jiraBudgetKeys(
   base: string,
   header: string,
@@ -63,6 +72,7 @@ function activeQuotaOwner(
   keys: JiraBudgetKeys,
   governor?: BudgetGovernor,
 ): string {
+  migrateLegacyAppQuota(keys);
   const local = budget.read(keys.credential);
   const tenantAt = local?.complexity.answeredAt;
   const globalAt = local?.windows?.[GLOBAL]?.answeredAt;

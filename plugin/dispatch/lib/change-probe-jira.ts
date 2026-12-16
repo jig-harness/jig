@@ -416,13 +416,21 @@ async function runJiraProbe(
       effectiveProbeShare("jira", machine.probeShare),
       deps.allowance,
     );
-    if (waiting !== null) return { ...report, status: "waiting", ...waiting };
+    if (waiting !== null)
+      return {
+        ...report,
+        status: "waiting",
+        ...waiting,
+        ...(dropped.length === 0 ? {} : { dropped }),
+      };
   }
   const next: Kept = {
     v: 1,
     startedAt: kept?.startedAt ?? now,
     nextScope: kept?.nextScope ?? 0,
-    scopes: {},
+    // Keep cursors for temporarily unreadable repositories. Dropping one
+    // must not erase its boundary before a later healthy read can reconcile it.
+    scopes: { ...(kept?.scopes ?? {}) },
   };
   const { reports, woke } = await readScopes(scopes, next, now, apply, deps);
   const unkept = apply ? keepState(dir, next, woke) : undefined;

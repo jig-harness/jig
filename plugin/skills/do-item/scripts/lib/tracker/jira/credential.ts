@@ -40,12 +40,12 @@ export const JIRA_TOKEN_COMMAND_TIMEOUT_MS = 30_000;
 export type JiraCredential =
   | { kind: "basic"; email: string; token: string }
   | { kind: "bearer"; token: string }
-  | { kind: "command"; argv: string[] };
+  | { kind: "command"; argv: string[]; appIdentity?: string };
 
 /**
  * The identity Jira's global app-quota pool is shared by across sites: a
  * Basic account's email (stable across token rotations), a token command's
- * words (stable across the tokens it prints), or a Bearer token. `null`
+ * configured `JIRA_APP_IDENTITY` (or its words when absent), or a Bearer token. `null`
  * when the credential offers no identity.
  */
 export function jiraAppIdentity(credential: JiraCredential): string | null {
@@ -55,7 +55,7 @@ export function jiraAppIdentity(credential: JiraCredential): string | null {
     case "bearer":
       return `bearer:${credential.token}`;
     case "command":
-      return `command:${JSON.stringify(credential.argv)}`;
+      return `command:${credential.appIdentity ?? JSON.stringify(credential.argv)}`;
   }
 }
 
@@ -91,7 +91,14 @@ export function resolveJiraCredential(
         "token-command",
         `JIRA_TOKEN_COMMAND cannot be read as a command: ${words.failure.reason}`,
       );
-    return ok({ kind: "command", argv: words.value });
+    const appIdentity = env.JIRA_APP_IDENTITY?.trim();
+    return ok({
+      kind: "command",
+      argv: words.value,
+      ...(appIdentity === undefined || appIdentity === ""
+        ? {}
+        : { appIdentity }),
+    });
   }
   const email = env.JIRA_EMAIL?.trim();
   const token = env.JIRA_API_TOKEN?.trim();
@@ -171,7 +178,10 @@ export function jiraAuthorization(
   if (credential.kind === "command") {
     const timeoutMs = opts.timeoutMs ?? JIRA_TOKEN_COMMAND_TIMEOUT_MS;
     if (opts.runner !== undefined)
-      return commandAuthorization(credential.argv, opts.runner, timeoutMs);
+      return {
+        ...commandAuthorization(credential.argv, opts.runner, timeoutMs),
+        appIdentity: jiraAppIdentity(credential),
+      };
     // Every tracker a process opens shares the token, so the command runs
     // once for the process, not once for each tracker.
     const key = JSON.stringify(credential.argv);

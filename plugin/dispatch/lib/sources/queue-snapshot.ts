@@ -34,15 +34,43 @@ export interface Snapshot {
 }
 
 function poolIssue(value: unknown): value is PoolIssue {
-  return isRecord(value) && isString(value.identifier);
+  return (
+    isRecord(value) &&
+    isString(value.identifier) &&
+    isString(value.title) &&
+    (value.url === null || isString(value.url)) &&
+    typeof value.priority === "number" &&
+    Number.isFinite(value.priority) &&
+    (value.type === null || isString(value.type)) &&
+    (value.size === null || isString(value.size)) &&
+    isString(value.createdAt) &&
+    isRecord(value.state) &&
+    isString(value.state.id) &&
+    isString(value.state.name) &&
+    Array.isArray(value.labels) &&
+    value.labels.every(isString) &&
+    typeof value.isEpic === "boolean" &&
+    typeof value.hasOpenChildren === "boolean" &&
+    Array.isArray(value.truncated) &&
+    value.truncated.every(isString)
+  );
 }
 
 function queueRelation(value: unknown): boolean {
-  return isRecord(value) && isString(value.issue);
+  return (
+    isRecord(value) &&
+    isString(value.issue) &&
+    (value.state === null || isString(value.state))
+  );
 }
 
 function queueParent(value: unknown): value is QueueParent {
-  return isRecord(value) && poolIssue(value.issue);
+  return (
+    isRecord(value) &&
+    poolIssue(value.issue) &&
+    isString(value.description) &&
+    (value.parent === null || isString(value.parent))
+  );
 }
 
 function heldIssue(value: unknown): value is HeldIssue {

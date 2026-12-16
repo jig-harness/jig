@@ -3521,6 +3521,7 @@ so it is hashed.
 The scheduled tick, and the change probes and the local loop beside it, read no shell profile:
 a variable their runs need reaches them only through the installed job's own
 environment. That holds for the tracker credentials (`JIRA_TOKEN_COMMAND`,
+`JIRA_APP_IDENTITY` when independent command credentials share command words,
 `JIRA_BEARER_TOKEN`, `JIRA_EMAIL` and `JIRA_API_TOKEN`, `LINEAR_API_KEY`;
 [environment variables](#environment-variables)) and for the variable each
 `notify.channels[].url_env` names. The install writes its own variables

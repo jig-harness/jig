@@ -381,8 +381,16 @@ async function linearProbeMain(
 }
 
 function formatJira(report: JiraProbeReport): string {
-  if (report.status !== "probed")
-    return `Jira probe: ${report.status}${report.reason === undefined ? "" : ` (${report.reason})`}${report.next === undefined ? "" : `, floor ${report.floorSeconds}s, next at ${report.next}`}`;
+  if (report.status !== "probed") {
+    const lines = [
+      `Jira probe: ${report.status}${report.reason === undefined ? "" : ` (${report.reason})`}${report.next === undefined ? "" : `, floor ${report.floorSeconds}s, next at ${report.next}`}`,
+    ];
+    for (const path of report.dropped ?? [])
+      lines.push(
+        `  the saved Jira scope for ${path} is invalid, so its repository waits for the sweep until a tick records it again`,
+      );
+    return lines.join("\n");
+  }
   const lines = report.scopes.flatMap((scope) => [
     `  ${scope.project}: ${scope.status}, ${scope.calls} answered search(es), estimated ${scope.estimatedPoints} Jira points, hourly quota ${scope.hourlyAllowance ?? "unobserved"}${scope.remaining == null ? "" : `, ${scope.remaining} remaining`}${scope.quotaResetsAt == null ? "" : `, resets at ${scope.quotaResetsAt}`}${scope.until === undefined ? "" : `, retry after ${scope.until}`}${scope.reason === undefined ? "" : ` (${scope.reason})`}`,
     ...(scope.status === "changed"
@@ -495,6 +503,7 @@ async function hubProbeMain(
   options: ProbeOptions,
   machine: MachineConfig,
   deps: Partial<HubProbeDeps>,
+  jira: () => Promise<JiraProbeReport>,
 ): Promise<number | null> {
   if (!hubProbeEnabled(options, machine)) return null;
   const report = await probeHub(
@@ -521,10 +530,21 @@ async function hubProbeMain(
       console.error(`jig dispatch probe: ${line.trim()}`);
     return null;
   }
-  console.log(options.json ? formatJson(report) : formatHubProbe(report));
-  return report.status === "probed" && report.unkept !== undefined
-    ? PROBE_UNKEPT_EXIT
-    : 0;
+  const tracker =
+    options.apply || options.service !== undefined
+      ? null
+      : await jiraDryRun(machine, jira);
+  if (options.json)
+    console.log(
+      formatJson(tracker === null ? report : { ...report, jira: tracker }),
+    );
+  else {
+    console.log(formatHubProbe(report));
+    if (tracker !== null) console.log(formatJira(tracker));
+  }
+  if (report.status === "probed" && report.unkept !== undefined)
+    return PROBE_UNKEPT_EXIT;
+  return tracker === null ? 0 : jiraProbeExit(tracker);
 }
 
 /** Print the forge probe and any Jira preview requested alongside it. */
@@ -576,14 +596,14 @@ export async function probeMain(
   // of the job falls back only while the hub does not answer.
   const ownService = readsJira(options, machine);
   useFallbackCountsFor(machine, ownService ? true : undefined);
-  const hubExit = await hubProbeMain(options, machine, hubDeps);
-  if (hubExit !== null) return hubExit;
   const jira = () =>
     probeJira(machine, options.apply, {
       ...liveJiraProbe,
       wake: (path, reason) => wakeHere(path, reason, "probe:jira"),
       ...jiraDeps,
     });
+  const hubExit = await hubProbeMain(options, machine, hubDeps, jira);
+  if (hubExit !== null) return hubExit;
   if (options.jira === true) {
     const report = await jira();
     console.log(options.json ? formatJson(report) : formatJira(report));
