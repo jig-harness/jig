@@ -493,6 +493,25 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.437.3] - 2026-12-16
+
+### Fixed
+
+- A drive whose reviewer's check ends neutral and says it will not retry
+  (in its title or its summary) now stops on its first read (from the forge
+  or the hub's copy) as `REVIEWER_FAILED` (exit `7`), instead of polling.
+  The dispatcher raises the need at that first stop, rather than re-arming
+  the same head up to
+  `dispatch.reviewer_failures_before_escalation` times. Its notice says to
+  re-run the reviewer's check or push a new commit.
+- The need for a drive stopped by the reviewer's skip (`REVIEW_SKIPPED`,
+  exit `22`) or failed check (`REVIEWER_FAILED`, exit `7`) no longer offers
+  `Re-arm the drive`, which would stop the same way on the same head. It
+  offers `Investigate` and hold instead, and names what a re-arm needs
+  first: a re-run of the reviewer's check (GitHub's rerequest action) or a
+  new commit, then the manual re-arm (`/jig:drive-pr` in the driving
+  workspace) once that review appears or the head changes.
+
 ## [0.437.2] - 2026-12-16
 
 ### Fixed
@@ -15770,7 +15789,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.437.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.437.3...HEAD
+[0.437.3]: https://github.com/jig-harness/jig/compare/v0.437.2...v0.437.3
 [0.437.2]: https://github.com/jig-harness/jig/compare/v0.437.1...v0.437.2
 [0.437.1]: https://github.com/jig-harness/jig/compare/v0.437.0...v0.437.1
 [0.437.0]: https://github.com/jig-harness/jig/compare/v0.436.0...v0.437.0
