@@ -6,12 +6,17 @@
  * both are shown, and the page decides nothing.
  */
 import type { LogRow } from "../../plugin/dispatch/lib/log.ts";
+import type { ActivityInterval } from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import { clock as clockLabel, lengthOf } from "./format.ts";
 import type { Forges } from "./links.ts";
 import { type RowClock, type RowView, rowView } from "./log-view.ts";
 import { StageChip } from "./icon-word.tsx";
 import { Mark } from "./marks.tsx";
 import type { LogFilter } from "./search.ts";
 import { stageMeaning } from "./status.ts";
+import { observationMs } from "./relay-model.ts";
+import type { Clock } from "./view.ts";
+import { intervalDuration } from "./work-view.ts";
 
 export interface WorkView {
   heading: string;
@@ -103,5 +108,71 @@ export function WorkRuns({
         </ol>
       )}
     </div>
+  );
+}
+
+const ACTIVITY_LABELS: Record<ActivityInterval["kind"], string> = {
+  active: "Active",
+  waiting: "Waiting",
+  stalled: "Stalled",
+  review: "Review",
+  ci: "Build and checks",
+  unknown: "Unknown",
+};
+
+function IntervalTime({ at, zone }: { at: string; zone: string }) {
+  const ms = observationMs(at);
+  return ms === null ? (
+    <>?</>
+  ) : (
+    <time dateTime={at} title={at}>
+      {clockLabel(ms, zone)}
+    </time>
+  );
+}
+
+export function WorkIntervals({
+  intervals,
+  clock,
+}: {
+  intervals?: readonly ActivityInterval[] | undefined;
+  clock: Clock;
+}) {
+  const distinct = new Map(
+    intervals?.map((interval) => [JSON.stringify(interval), interval]),
+  );
+  return (
+    <details className="relayEvidenceFold">
+      <summary>Activity intervals</summary>
+      {intervals === undefined ? (
+        <p>Activity intervals unavailable.</p>
+      ) : intervals.length === 0 ? (
+        <p>No activity intervals recorded.</p>
+      ) : (
+        <ol className="relayIntervals">
+          {[...distinct].map(([key, interval]) => {
+            const duration = intervalDuration(interval, clock.nowMs);
+            return (
+              <li key={key}>
+                <b>{ACTIVITY_LABELS[interval.kind]}</b>
+                <span>
+                  {duration === null ? "Duration unknown" : lengthOf(duration)}
+                </span>
+                <span className="relayMuted">
+                  <IntervalTime at={interval.from} zone={clock.timeZone} />
+                  {" → "}
+                  {interval.to === null ? (
+                    "Open"
+                  ) : (
+                    <IntervalTime at={interval.to} zone={clock.timeZone} />
+                  )}
+                </span>
+                {interval.detail && <span>{interval.detail}</span>}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </details>
   );
 }

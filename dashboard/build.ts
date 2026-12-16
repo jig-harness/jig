@@ -25,6 +25,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { cli } from "../lib/cli.ts";
 import { Refused } from "./src/refused.tsx";
 import relayShellStyles from "./src/relay-shell.css" with { type: "text" };
+import relayWorkMergeStyles from "./src/relay-work-merge.css" with {
+  type: "text",
+};
 import styles from "./src/styles.css" with { type: "text" };
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -174,7 +177,7 @@ async function buildStyles(): Promise<string> {
   const built = await Bun.build({
     entrypoints: ["/virtual/dashboard.css"],
     files: {
-      "/virtual/dashboard.css": `${styles}\n${relayShellStyles}`,
+      "/virtual/dashboard.css": `${styles}\n${relayShellStyles}\n${relayWorkMergeStyles}`,
     },
     target: "browser",
     minify: true,

@@ -3,7 +3,7 @@
  * resolvers (`links.ts`). Renders an external link when a safe `http:`/`https:`
  * URL resolves, and a clean plain identifier whenever no link is available.
  */
-import { useContext, useMemo } from "react";
+import { type ComponentProps, useContext, useMemo } from "react";
 import {
   type Forges,
   forgesOf,
@@ -11,6 +11,32 @@ import {
   resolvePrLink,
 } from "./links.ts";
 import { StandingSource } from "./pr.tsx";
+import { withParam } from "./search.ts";
+
+/** A shareable Relay detail address that keeps the page's state on ordinary clicks. */
+export function RelayDetailLink({
+  view,
+  selected,
+  ...props
+}: Omit<ComponentProps<"a">, "href" | "onClick"> & {
+  view: "work" | "merge" | "inbox";
+  selected?: string;
+}) {
+  const hash = `#${view}${selected === undefined ? "" : `/${encodeURIComponent(selected)}`}`;
+  const search = typeof location === "undefined" ? "" : location.search;
+  return (
+    <a
+      {...props}
+      href={`${withParam(search, "view", view)}${hash}`}
+      onClick={(event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+          return;
+        event.preventDefault();
+        location.hash = hash;
+      }}
+    />
+  );
+}
 
 export interface WorkRecordLinkProps {
   repo: string;

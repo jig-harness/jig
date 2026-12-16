@@ -8,7 +8,10 @@ import { StandingSource, useCurrentLine } from "./pr.tsx";
  * it. Keys and the palette reach every card (`keys.ts`, `palette.tsx`).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { RowsAnswer } from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import type {
+  LineSnapshot,
+  RowsAnswer,
+} from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { receiptUrl } from "./api.ts";
 import { PanelBoundary } from "./boundary.tsx";
 import { CapacityView } from "./capacity.tsx";
@@ -43,7 +46,8 @@ import { LogPanel } from "./log-panel.tsx";
 import { type Forges, forgesOf } from "./links.ts";
 import type { RowClock } from "./log-view.ts";
 import { MergeFlash, MergePanel, useFlash } from "./merge.tsx";
-import { type FlashView, mergeNowCount } from "./merge-view.ts";
+import type { MergeCandidate } from "./merge-ranking.ts";
+import { type FlashView, mergeNowCount, rankedMerge } from "./merge-view.ts";
 import { NeedsPanel } from "./needs.tsx";
 import { answerBand, hasNeedRows, unreadText } from "./needs-view.ts";
 import { Palette } from "./palette.tsx";
@@ -64,8 +68,7 @@ import {
   useStateRead,
 } from "./reads.ts";
 import { Refused } from "./refused.tsx";
-import { WorkRecordLink } from "./relay-links.tsx";
-import { relayWorkItems } from "./relay-model.ts";
+import { relayWorkItems, type RelayWorkItem } from "./relay-model.ts";
 import { RelayShell, viewHref, WorkSubNav } from "./relay-shell.tsx";
 import { type Steering, useSteering, ViewFilter } from "./steering.tsx";
 import { TicksPanel } from "./ticks.tsx";
@@ -87,6 +90,7 @@ import {
 import { schemeOf, type Theme, useTheme } from "./theme.ts";
 import { staleBanners, timerBanner } from "./view.ts";
 import { WindowPanel } from "./window-panel.tsx";
+import { RelayWorkPanel } from "./relay-work.tsx";
 
 /** How often ages move between reads. */
 const AGES_MOVE_MS = 20_000;
@@ -266,7 +270,48 @@ function useScopedView(
     () => ({ ...rawView, line: filteredLine }),
     [rawView, filteredLine],
   );
-  return { view, hosts, hostScope, setHostScope };
+  return { view, source: rawView.line, hosts, hostScope, setHostScope };
+}
+
+interface RelayViewState {
+  items: RelayWorkItem[];
+  order: MergeCandidate[];
+  source: LineSnapshot | null;
+  selected: string | null;
+  moved: boolean;
+  moveFirst: (key: string) => void;
+  resetOrder: () => void;
+  decisions: number;
+}
+
+function useRelayViews(
+  view: PageView,
+  source: LineSnapshot | null,
+  selected: string | null,
+) {
+  const { line } = view;
+  const items = useMemo(() => relayWorkItems(line), [line]);
+  const [mergeMoves, setMergeMoves] = useState<string[]>([]);
+  const current = view.pastTense ? null : line;
+  const order = rankedMerge(current, mergeMoves, source);
+  const relay: RelayViewState = {
+    items,
+    order,
+    source,
+    selected,
+    moved: mergeMoves.length > 0,
+    moveFirst: (key) =>
+      setMergeMoves((previous) => [
+        key,
+        ...previous.filter((id) => id !== key),
+      ]),
+    resetOrder: () => setMergeMoves([]),
+    decisions:
+      line?.needs.reduce((count, need) => count + need.decisions.length, 0) ??
+      0,
+  };
+  const [flash, dismissFlash] = useFlash(current, order);
+  return { relay, flash, dismissFlash };
 }
 
 function Page({
@@ -293,15 +338,24 @@ function Page({
 }) {
   const { filter, setFilter } = history;
   const [popupRoot, setPopupRoot] = useState<HTMLElement | null>(null);
-  const { view, hosts, hostScope, setHostScope } = useScopedView(
+  const { view, source, hosts, hostScope, setHostScope } = useScopedView(
     state,
     rows,
     onHostScope,
   );
   const { line, clock } = view;
-  const [tab, setTabNow] = usePageTab(view.answer !== null, line, onHistoryTab);
-  const counts = tabCounts(line, clock, rows.data?.total ?? null);
-  const [flash, dismissFlash] = useFlash(line);
+  const [tab, setTabNow, selected] = usePageTab(
+    view.answer !== null,
+    line,
+    onHistoryTab,
+  );
+  const { relay, flash, dismissFlash } = useRelayViews(view, source, selected);
+  const counts = tabCounts(
+    line,
+    clock,
+    rows.data?.total ?? null,
+    relay.items.length,
+  );
   const [grouping, setGrouping] = useQueueGrouping();
   const main = useRef<HTMLElement | null>(null);
   const steer = useSteering(main, {
@@ -381,6 +435,7 @@ function Page({
               filterKey={JSON.stringify(steer.cardFilter)}
               grouping={grouping}
               capacity={capacity}
+              relay={relay}
             />
           </main>
           <footer className="foot">
@@ -482,6 +537,7 @@ function ViewBody({
   filterKey,
   grouping,
   capacity,
+  relay,
 }: {
   tab: ViewId;
   view: PageView;
@@ -493,6 +549,7 @@ function ViewBody({
   filterKey: string;
   grouping: QueueGrouping;
   capacity: CapacityRead;
+  relay: RelayViewState;
 }) {
   const { line, clock } = view;
   const today = hostDay(clock.nowMs, clock.timeZone);
@@ -519,6 +576,7 @@ function ViewBody({
         filterActive={filterActive}
         filterKey={filterKey}
         grouping={grouping}
+        relay={relay}
       />
     );
   return (
@@ -579,67 +637,6 @@ function Banners({ view }: { view: PageView }) {
   );
 }
 
-function WorkSummaryStrip({ view }: { view: PageView }) {
-  const { line } = view;
-  const forges = useMemo(() => forgesOf(line), [line]);
-  const workItems = useMemo(() => relayWorkItems(line, forges), [line, forges]);
-  if (workItems.length === 0) return null;
-  const noun = workItems.length === 1 ? "piece of work" : "pieces of work";
-  return (
-    <section className="relayWorkStrip" aria-label="Work summary">
-      <span className="mut">
-        {workItems.length} {noun} across the line:
-      </span>
-      <span className="relayWorkStripLinks">
-        {workItems.slice(0, 6).map((item) => {
-          const isPr = item.prNumber !== null;
-          return (
-            <WorkRecordLink
-              key={item.id}
-              repo={item.repo}
-              kind={isPr ? "pr" : "issue"}
-              identifier={isPr ? item.prNumber : item.issueKey}
-              url={isPr ? item.prUrl : item.issueUrl}
-              forges={forges}
-            />
-          );
-        })}
-      </span>
-    </section>
-  );
-}
-
-function WorkPanels({
-  view,
-  filterActive,
-  filterKey,
-  grouping,
-}: {
-  view: PageView;
-  filterActive: boolean;
-  filterKey: string;
-  grouping: QueueGrouping;
-}) {
-  const { line, clock } = view;
-  return (
-    <div className="relayWorkStack">
-      <WorkSummaryStrip view={view} />
-      <PanelBoundary name="What is running" className="pLine" reads={line}>
-        <LinePanel line={line} clock={clock} local={view.local} />
-      </PanelBoundary>
-      <PanelBoundary name="What is coming" className="pQueue" reads={line}>
-        <QueuePanel
-          line={line}
-          clock={clock}
-          grouping={grouping}
-          filterActive={filterActive}
-          filterKey={filterKey}
-        />
-      </PanelBoundary>
-    </div>
-  );
-}
-
 /** One of the card views, its panel behind its own defect boundary. */
 function CardView({
   tab,
@@ -647,28 +644,35 @@ function CardView({
   filterActive,
   filterKey,
   grouping,
+  relay,
 }: {
   tab: ViewId;
   view: PageView;
   filterActive: boolean;
   filterKey: string;
   grouping: QueueGrouping;
+  relay: RelayViewState;
 }) {
   const { line, clock } = view;
   const { tokens } = useKeptTokens();
   if (tab === "work")
     return (
-      <WorkPanels
-        view={view}
-        filterActive={filterActive}
-        filterKey={filterKey}
-        grouping={grouping}
-      />
+      <PanelBoundary name="All work" className="relayWork" reads={line}>
+        <RelayWorkPanel
+          line={line}
+          items={relay.items}
+          clock={clock}
+          mergeOrder={relay.order}
+          selected={relay.selected}
+          decisions={relay.decisions}
+          stale={view.pastTense}
+        />
+      </PanelBoundary>
     );
   if (tab === "merge")
     return (
       <PanelBoundary name="Ready to merge" className="pMerge" reads={line}>
-        <MergePanel line={line} clock={clock} />
+        <MergePanel line={line} clock={clock} {...relay} />
       </PanelBoundary>
     );
   if (tab === "running")

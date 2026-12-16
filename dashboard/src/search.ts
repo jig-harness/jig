@@ -72,7 +72,6 @@ export function relayTabOf(view: ViewId): RelayTabId | null {
 
 /** The views whose cards the view's own filter narrows; History's log has its own filters. */
 export const FILTERED_VIEWS: ReadonlySet<ViewId> = new Set([
-  "work",
   "merge",
   "needs",
   "running",
@@ -246,7 +245,13 @@ export function hashRouteOf(hash: string): {
   const [segment = "", selected] = cleaned.split("/");
   const view = resolveViewName(segment);
   if (view === null) return { view: null, selected: null };
-  return { view, selected: selected && selected !== "" ? selected : null };
+  if (!selected) return { view, selected: null };
+  try {
+    return { view, selected: decodeURIComponent(selected) };
+  } catch (cause) {
+    if (!(cause instanceof URIError)) throw cause;
+    return { view, selected: null };
+  }
 }
 
 /** The view the address names (`?view=` first, then `#hash`); `null` when it names none, and the page picks one from the line. */
@@ -295,19 +300,25 @@ export function replaceParam(name: string, value: string | null): void {
  */
 export function useView(
   opening: ViewId | null,
-): [ViewId, (view: ViewId) => void] {
-  const [named, setNamed] = useState(() =>
-    viewOf(location.search, location.hash),
-  );
+): [ViewId, (view: ViewId) => void, string | null] {
+  const [route, setRoute] = useState(() => {
+    const view = viewOf(location.search, location.hash);
+    const hash = hashRouteOf(location.hash);
+    return { view, selected: view === hash.view ? hash.selected : null };
+  });
   const [settled, setSettled] = useState<ViewId | null>(null);
-  if (named === null && settled === null && opening !== null)
+  if (route.view === null && settled === null && opening !== null)
     setSettled(opening);
 
   useEffect(() => {
     const onHash = () => {
-      const fromHash = hashRouteOf(location.hash).view;
-      if (fromHash === null) return;
-      setNamed(fromHash);
+      const current = hashRouteOf(location.hash);
+      const fromHash = current.view;
+      if (fromHash === null) {
+        setRoute({ view: viewOf(location.search), selected: null });
+        return;
+      }
+      setRoute(current);
       try {
         history.replaceState(
           null,
@@ -325,7 +336,7 @@ export function useView(
   }, []);
 
   const change = useCallback((next: ViewId) => {
-    setNamed(next);
+    setRoute({ view: next, selected: null });
     const nextHash =
       hashRouteOf(location.hash).view !== null ? "" : location.hash;
     try {
@@ -340,7 +351,7 @@ export function useView(
     }
     window.scrollTo({ top: 0 });
   }, []);
-  return [named ?? settled ?? "needs", change];
+  return [route.view ?? settled ?? "needs", change, route.selected];
 }
 
 /** The filter in the address, and how to change it. */
