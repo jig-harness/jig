@@ -18,6 +18,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
+import { shellQuote } from "../../../shared/cli.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
+import { commitPolicyBase } from "../../../../lib/test-helpers/policy-base.ts";
 
 export const SCRIPTS = join(import.meta.dir, "..", "scripts");
 const SHARED = join(import.meta.dir, "..", "..", "..", "shared");
@@ -147,9 +151,47 @@ function setUpStubForge(): void {
       "remote",
       "add",
       "origin",
-      "git@github.com:acme/widgets.git",
+      "https://github.com/acme/widgets.git",
     ],
     { encoding: "utf8", env: gitCleanEnv() },
+  );
+  // The base-branch policy the standalone scripts under test resolve: a
+  // commit carrying no configuration, reachable as the remote's default
+  // branch, so `review.draft_skipping_reviewers` reads empty rather than
+  // failing closed.
+  const policyBase = commitPolicyBase(repoDir, null).DRIVE_PR_POLICY_BASE;
+  checkedSpawn(
+    "git",
+    ["-C", repoDir, "update-ref", "refs/remotes/origin/main", policyBase],
+    { encoding: "utf8", env: gitCleanEnv() },
+  );
+  checkedSpawn(
+    "git",
+    [
+      "-C",
+      repoDir,
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    ],
+    { encoding: "utf8", env: gitCleanEnv() },
+  );
+  // `git` for the scripts under test: the base-branch refresh queries the
+  // remote, which a throwaway repository never reaches, so the policy base's
+  // `ls-remote` and `fetch` answer from the commit above and every other
+  // call goes to the real `git`.
+  writeFakeProgram(
+    join(binDir, "git"),
+    `#!/usr/bin/env sh
+case " $* " in
+  *" ls-remote --refs origin refs/heads/main "*)
+    printf '%s\\trefs/heads/main\\n' ${shellQuote(policyBase)}
+    exit 0 ;;
+  *" fetch --quiet --no-write-fetch-head origin ${policyBase} "*)
+    exit 0 ;;
+esac
+exec ${shellQuote(requireUnshimmedGit())} "$@"
+`,
   );
 
   // Fixture-driven `gh`. Answers only what the scripts actually ask; anything
@@ -210,6 +252,9 @@ case "$1 $2" in
       *"--json headRefOid"*)
         [ -f "$FIX/head" ] || { echo "gh-stub: no head fixture" >&2; exit 1; }
         cat "$FIX/head" ;;
+      *"--json baseRefName,url"*)
+        printf '{"baseRefName":"main","url":"https://github.com/acme/widgets/pull/%s"}\\n' "$(cat "$FIX/number")" ;;
+      *"--json baseRefName"*) echo main ;;
       *) echo "gh-stub: unhandled pr view: $*" >&2; exit 1 ;;
     esac ;;
   "pr checks")

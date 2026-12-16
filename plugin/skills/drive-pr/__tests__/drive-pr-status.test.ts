@@ -25,6 +25,7 @@ import {
   stickyBody,
   binDir,
   writeFixture,
+  gitCleanEnv,
   probeIn,
   probe,
   useDrivePrSuite,
@@ -763,7 +764,7 @@ describe("drive-status.ts --bump-attempt", () => {
     const proc = Bun.spawn(
       scriptArgv(join(SCRIPTS, "drive-state.ts"), ...args),
       {
-        env: { ...process.env, DRIVE_PR_STATE_DIR: stateDir },
+        env: { ...gitCleanEnv(), DRIVE_PR_STATE_DIR: stateDir },
         stdout: "pipe",
         stderr: "pipe",
       },
