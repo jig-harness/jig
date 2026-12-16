@@ -173,7 +173,7 @@ const runsNoTest = (script: string): boolean =>
     .flatMap((line) => line.split(/\$\(|[`;&|()]/))
     .every(isQuiet);
 
-const ENV_REDIRECT = /\s*>>\s*(?:"\$\{?GITHUB_ENV\}?"|\$\{?GITHUB_ENV\}?)\s*$/;
+const ENV_REDIRECT = />>\s*(?:"\$\{?GITHUB_ENV\}?"|\$\{?GITHUB_ENV\}?)\s*$/;
 const ENV_ASSIGNMENT =
   /^(?:echo|printf)\s+(?:-[a-z]+\s+)?(?:"([^"]*)"|'([^']*)'|(\S+))\s*$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;

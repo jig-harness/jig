@@ -14,6 +14,7 @@ import {
   deepestProfile,
 } from "../../../plugin/skills/change-areas/scripts/lib/catalog.ts";
 import { matchSeedAreas } from "../../../plugin/skills/change-areas/scripts/lib/resolve.ts";
+import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
 import type { Routing } from "./routing.ts";
 
 /** In the order the groups are listed. */
@@ -71,7 +72,7 @@ export class Ownership {
 
   private testsOf(areas: string[]): string[] {
     const dirs = areas.flatMap((id) => ownTestDirs(this.members.areas[id]));
-    return [...new Set(dirs)].sort();
+    return [...new Set(dirs)].sort(byCodeUnit);
   }
 
   /** Whether an area of `areas` asks for every test itself. */
@@ -152,7 +153,7 @@ export class Ownership {
 
   private under({ owner }: OwnershipGroup, held: string[]): string[] {
     return owner === "missing" || owner === "no-area"
-      ? [...new Set(held.map((path) => this.placeOf(path)))].sort()
+      ? [...new Set(held.map((path) => this.placeOf(path)))].sort(byCodeUnit)
       : [commonPlace(held)];
   }
 }

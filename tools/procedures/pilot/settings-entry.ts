@@ -54,7 +54,7 @@ const DELIMITER = /^\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?$/;
 function cellsOf(line: string): string[] {
   const cells: string[] = [];
   let cell = "";
-  for (const part of line.trim().match(/\\.|[^\\]|\\$/gsu) ?? []) {
+  for (const part of line.trim().match(/(?:\\[\s\S]?|[^\\])/gsu) ?? []) {
     if (part === "|") {
       cells.push(cell.trim());
       cell = "";
@@ -92,15 +92,128 @@ function rowsOf(markdown: string): Row[] {
   return rows;
 }
 
-const CODE = /(`+)(.+?)\1(?!`)/g;
+/** One code span in a line: where it starts and ends, and the text between its backticks. */
+interface CodeSpan {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** A line break ends a code span, so a span stays on one line. */
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
+
+/** The runs of backticks in `text`, and the end of each run for every backtick in it. */
+function backtickRuns(text: string): {
+  runs: [number, number][];
+  runEnds: number[];
+} {
+  const runs: [number, number][] = [];
+  const runEnds = new Array<number>(text.length).fill(-1);
+  for (let at = 0; at < text.length; ) {
+    if (text[at] !== "`") {
+      at++;
+      continue;
+    }
+    let end = at;
+    while (text[end] === "`") end++;
+    runs.push([at, end]);
+    for (let place = at; place < end; place++) runEnds[place] = end;
+    at = end;
+  }
+  return { runs, runEnds };
+}
+
+/** For each place in `text`, the place of the next line break at or after it. */
+function nextBreaks(text: string): number[] {
+  const next = new Array<number>(text.length + 1).fill(text.length);
+  for (let at = text.length - 1; at >= 0; at--)
+    next[at] = LINE_BREAK.test(text[at] ?? "")
+      ? at
+      : (next[at + 1] ?? text.length);
+  return next;
+}
+
+/** Where a closing run of `open` backticks starts for a span opened at `at`, or -1. */
+function closingOf(
+  at: number,
+  open: number,
+  ownEnd: number,
+  runs: readonly (readonly [number, number])[],
+  nextBreak: readonly number[],
+): number {
+  const contentStart = at + open;
+  const same = ownEnd - open;
+  if (open < ownEnd - at && same > contentStart) return same;
+  for (const [start, end] of runs) {
+    if (end <= ownEnd || end - start < open) continue;
+    const candidate = end - open;
+    if (candidate <= contentStart) continue;
+    return (nextBreak[contentStart] ?? end) < candidate ? -1 : candidate;
+  }
+  return -1;
+}
+
+/** The code span at `at` of `text`, or null when none opens there. */
+function codeSpanAt(
+  text: string,
+  at: number,
+  runs: readonly (readonly [number, number])[],
+  runEnds: readonly number[],
+  nextBreak: readonly number[],
+): CodeSpan | null {
+  if (text[at] !== "`") return null;
+  const ownEnd = runEnds[at] ?? at;
+  for (let open = ownEnd - at; open >= 1; open--) {
+    const close = closingOf(at, open, ownEnd, runs, nextBreak);
+    if (close >= 0)
+      return {
+        start: at,
+        end: close + open,
+        text: text.slice(at + open, close),
+      };
+  }
+  return null;
+}
+
+/** Every code span in `text`, with the backticks that open and close it. */
+function codeSpansIn(text: string): CodeSpan[] {
+  const spans: CodeSpan[] = [];
+  const { runs, runEnds } = backtickRuns(text);
+  const nextBreak = nextBreaks(text);
+  let at = 0;
+  while (at < text.length) {
+    const span = codeSpanAt(text, at, runs, runEnds, nextBreak);
+    if (span === null) {
+      at++;
+      continue;
+    }
+    spans.push(span);
+    at = span.end;
+  }
+  return spans;
+}
+
+/** `text` with each code span replaced by what `replace` gives for it. */
+function replacingCode(
+  text: string,
+  replace: (span: CodeSpan) => string,
+): string {
+  let kept = "";
+  let at = 0;
+  for (const span of codeSpansIn(text)) {
+    kept += text.slice(at, span.start) + replace(span);
+    at = span.end;
+  }
+  return kept + text.slice(at);
+}
 
 /** The contents of every code span in `text`. */
 const codeIn = (text: string): string[] =>
-  [...text.matchAll(CODE)].map((found) => (found[2] ?? "").trim());
+  codeSpansIn(text).map((span) => span.text.trim());
 
 /** `text` with each code span's content replaced by as many letters, so punctuation inside one ends nothing. */
 const withoutCode = (text: string): string =>
-  text.replace(CODE, (span) => "x".repeat(span.length));
+  replacingCode(text, (span) => "x".repeat(span.end - span.start));
 
 /** The column that states what holds when a setting is left out. */
 const DEFAULT_COLUMN = /^(?:default\b|when absent$)/i;
@@ -121,7 +234,7 @@ const ambiguous = (why: string): DocumentedDefault => ({
 });
 
 /** Text that stands for a value given elsewhere: the dotted name of another setting, or a template to fill in. */
-const STANDS_FOR_ANOTHER = /^[a-z]\w*(?:\.[\w-]+)+$|<[^>]*>|\$/i;
+const STANDS_FOR_ANOTHER = /^[a-z]\w*(?:\.[\w-]+)+$|<[^<>]*>|\$/i;
 
 /** The value that `written` is in a machine file, which is YAML. */
 function literalOf(written: string): DocumentedDefault {
@@ -145,7 +258,7 @@ function literalOf(written: string): DocumentedDefault {
 function valuesIn(clause: string): string[] | null {
   const values = codeIn(clause);
   if (values.length === 0) return BARE.test(clause) ? [clause] : null;
-  const rest = clause.replace(CODE, "").replace(/,|\/|\band\b/g, "");
+  const rest = replacingCode(clause, () => "").replace(/,|\/|\band\b/g, "");
   return rest.trim() === "" ? values : null;
 }
 
@@ -180,7 +293,7 @@ const DEFAULT_TITLE =
 
 /** Whether a row's first cell holds names and nothing else. */
 const isBareKey = (cells: string[]): boolean =>
-  /^(?:[\s,/]|\band\b)*$/.test((cells[0] ?? "").replace(CODE, ""));
+  /^(?:[\s,/]|\band\b)*$/.test(replacingCode(cells[0] ?? "", () => ""));
 
 function defaultColumn(header: string[]): number | null {
   const columns = header.flatMap((title, at) =>
@@ -298,7 +411,7 @@ const ONLY_RETIRED = new RegExp(
 /** Every clause of one statement. */
 const allClausesOf = (statement: string): string[] =>
   statement
-    .replace(/[.!?]+$/, "")
+    .replace(/(^|[^.!?])[.!?]+$/, "$1")
     .split(/[,:]\s+/)
     .map((clause) => clause.trim())
     .filter((clause) => clause !== "");
@@ -353,12 +466,9 @@ function statesIgnored(statement: string): boolean {
 
 /** The statements of a row beside its first cell, with `name` in them as NAMED. Code in them can end none. */
 function statementsOf({ cells }: Row, name: string): string[] {
-  const text = cells
-    .slice(1)
-    .join(". ")
-    .replace(CODE, (span, _ticks, code: string) =>
-      code.trim() === name ? NAMED : "x".repeat(span.length),
-    );
+  const text = replacingCode(cells.slice(1).join(". "), (span) =>
+    span.text.trim() === name ? NAMED : "x".repeat(span.end - span.start),
+  );
   return text.split(/(?<=[.!?])\s+|;\s*/).filter((said) => said !== "");
 }
 
@@ -371,7 +481,7 @@ const PLAIN_TITLES = [
 
 /** What stands around the names in a row's first cell, and that column's title: the place for a remark such as "(retired)". */
 const asideOf = ({ header, cells }: Row): string =>
-  [header[0] ?? "", (cells[0] ?? "").replace(CODE, " ")].join(" ");
+  [header[0] ?? "", replacingCode(cells[0] ?? "", () => " ")].join(" ");
 
 /** Whether a row has words on the setting only in its default and its meaning. */
 const isPlainRow = ({ header, cells }: Row): boolean =>
@@ -392,7 +502,7 @@ function ignoredIn(row: Row, name: string): ReferenceEntry["ignored"] {
     alone &&
     statesIgnored(said) &&
     (namesIt(said) || statements.slice(0, at).every(keepsSubject));
-  if (statements.some(states)) return "stated";
+  if (statements.some((said, at) => states(said, at))) return "stated";
   const hints = [asideOf(row), ...statements].some(
     (said) =>
       RETIRED.test(said) || (WITHOUT_EFFECT.test(said) && !ofAnother(said)),
@@ -425,6 +535,8 @@ export function readEntry(reference: string, name: string): ReferenceEntry {
         text,
         default: defaultIn(row, name),
         ignored: ignoredIn(row, name),
-        more: !isPlainRow(row) || !statementsOf(row, name).every(isRead),
+        more:
+          !isPlainRow(row) ||
+          !statementsOf(row, name).every((said, at) => isRead(said, at)),
       };
 }

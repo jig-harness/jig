@@ -20,6 +20,7 @@ import {
   ok,
   type Outcome,
 } from "../../../plugin/shared/outcome.ts";
+import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
 import type { History } from "../history.ts";
 import { scanStaticImports } from "../resolve/paths.ts";
 
@@ -114,7 +115,7 @@ export async function modulesFor(
   const files = new Map<string, Uint8Array>();
   let total = 0;
   const asked = new Set(entries);
-  let next = [...asked].sort();
+  let next = [...asked].sort(byCodeUnit);
   while (next.length > 0) {
     if (files.size + next.length > MOST_FILES)
       return unavailable(`its code needs over ${MOST_FILES} modules`);
@@ -129,7 +130,7 @@ export async function modulesFor(
     if (total > MOST_BYTES)
       return unavailable(`its code is over ${MOST_BYTES} bytes`);
     const wanted = new Set(read.value.flatMap((module) => module.imports));
-    next = [...wanted].filter((path) => !files.has(path)).sort();
+    next = [...wanted].filter((path) => !files.has(path)).sort(byCodeUnit);
   }
   return ok(new Map([...files].sort(([a], [b]) => (a < b ? -1 : 1))));
 }
