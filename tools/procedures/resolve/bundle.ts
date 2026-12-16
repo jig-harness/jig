@@ -7,18 +7,12 @@
  * commit, every traversed tree and every read blob against their Git object
  * identifiers.
  */
-import {
-  lstatSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, resolve } from "node:path";
 import { registerCleanup } from "../../../plugin/shared/cleanup.ts";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
-import { ok } from "../../../plugin/shared/outcome.ts";
+import { ok, type Outcome } from "../../../plugin/shared/outcome.ts";
 import { type Bounded, runBounded } from "../bounded-child.ts";
 import { sha256 } from "../canonical.ts";
 import {
@@ -35,6 +29,7 @@ import {
   MAX_ASSET_BYTES,
   parseGitTree,
   readConfinedLocalFile,
+  safeLstat,
   scanStaticImports,
   validateSafeRelativePath,
 } from "./paths.ts";
@@ -51,6 +46,7 @@ const DEADLINE_MS = 60_000;
 const MOST_BYTES = 16 * 1024 * 1024;
 const MAX_TRANSITIVE_IMPORTS = 64;
 const QUALIFIED_NAME = /^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)+$/;
+const NESTED_CATALOG_NAMES = new Set(["catalog.yaml", "catalog.yml"]);
 
 export interface VerifiedFile {
   path: string;
@@ -84,33 +80,35 @@ export interface CatalogBundleHandle {
     relativePath: string,
     field: string,
   ): Promise<ResolveOutcome<VerifiedFile>>;
-  packageReader(packageDir: string): PackageReader;
+  packageReader(packageDir: string, definitionPath?: string): PackageReader;
   close(): void;
 }
 
 type GitRun = (
   args: string[],
   options?: { input?: string; mostBytes?: number },
-) => Promise<{ ok: true; value: Bounded } | { ok: false; reason: string }>;
+) => Promise<Outcome<Bounded, "child-failed">>;
 
 function resolveObjectsDir(
   gitDir: string,
   location: string,
 ): ResolveOutcome<string> {
   const resolved = resolve(gitDir);
-  const candidate = statSync(join(resolved, ".git"), { throwIfNoEntry: false })
-    ? join(resolved, ".git")
-    : resolved;
+  const top = safeLstat(resolved, undefined, location);
+  if (!top.ok) return top;
+  let candidate = resolved;
+  if (top.value?.isDirectory()) {
+    const nested = safeLstat(join(resolved, ".git"), undefined, location);
+    if (!nested.ok) return nested;
+    if (nested.value !== undefined) candidate = join(resolved, ".git");
+  }
   const objects = objectsDirectory(candidate);
   return objects.ok
     ? objects
     : resolveFailed(
         "unreadable",
         `${location}: local Git object store could not be opened`,
-        {
-          location,
-          cause: objects.failure,
-        },
+        { location, cause: objects.failure },
       );
 }
 
@@ -124,10 +122,13 @@ async function readVerifiedGitObject(
 ): Promise<ResolveOutcome<Uint8Array>> {
   const typeCheck = await git(["cat-file", "-t", oid]);
   if (!typeCheck.ok) {
+    const missing = /not a valid object name|missing/i.test(
+      `${typeCheck.failure.reason} ${String(typeCheck.failure.cause ?? "")}`,
+    );
     return resolveFailed(
-      "missing-file",
-      `${location}: pinned Git object ${oid} is missing or unreadable`,
-      { location },
+      missing ? "missing-file" : "unreadable",
+      `${location}: pinned Git object ${oid} ${missing ? "is missing" : "could not be inspected"}`,
+      { location, cause: typeCheck.failure },
     );
   }
   const actualType = Buffer.from(typeCheck.value.bytes)
@@ -143,10 +144,17 @@ async function readVerifiedGitObject(
   const raw = await git(["cat-file", expectedType, oid], {
     mostBytes: maxBytes,
   });
-  if (!raw.ok || raw.value.more) {
+  if (!raw.ok) {
     return resolveFailed(
       "unreadable",
       `${location}: could not read Git ${expectedType} ${oid}`,
+      { location, cause: raw.failure },
+    );
+  }
+  if (raw.value.more) {
+    return resolveFailed(
+      "unreadable",
+      `${location}: Git ${expectedType} ${oid} exceeds size limit`,
       { location },
     );
   }
@@ -183,7 +191,7 @@ function validateCatalogEntry(
       { field, location },
     );
   }
-  if (posix.basename(safe.value) === "catalog.yaml") {
+  if (NESTED_CATALOG_NAMES.has(posix.basename(safe.value))) {
     return resolveFailed(
       "nested-source",
       `${field} in ${location} must not point to a nested catalog`,
@@ -218,10 +226,7 @@ function parseCatalogManifest(
     return resolveFailed(
       "invalid-type",
       `${location}.version must be ${CATALOG_VERSION}`,
-      {
-        field: "version",
-        location,
-      },
+      { field: "version", location },
     );
   }
   if (!isMapping(parsed.value.procedures)) {
@@ -246,36 +251,46 @@ async function initIsolatedGit(
   algorithm: "sha1" | "sha256",
   location: string,
 ): Promise<ResolveOutcome<{ git: GitRun; close: () => void }>> {
-  const tempDir = mkdtempSync(join(tmpdir(), "jig-catalog-"));
+  let tempDir: string;
+  try {
+    tempDir = mkdtempSync(join(tmpdir(), "jig-catalog-"));
+  } catch (error) {
+    return resolveFailed(
+      "unreadable",
+      `${location}: failed to create isolated temporary Git directory`,
+      { location, cause: error },
+    );
+  }
   const cleanup = registerCleanup(() =>
     rmSync(tempDir, { recursive: true, force: true }),
   );
   const close = () => cleanup[Symbol.dispose]();
   const env = gitEnvironment(objects);
-  const git: GitRun = async (args, options = {}) => {
-    const res = await runBounded(["git", `--git-dir=${tempDir}`, ...args], {
+  const git: GitRun = (args, options = {}) =>
+    runBounded(["git", `--git-dir=${tempDir}`, ...args], {
       cwd: tempDir,
       env,
       mostBytes: MOST_BYTES,
       deadlineMs: DEADLINE_MS,
       ...options,
     });
-    return res.ok
-      ? { ok: true, value: res.value }
-      : { ok: false, reason: res.failure.reason };
-  };
+
   const versionOut = await git(["version"]);
+  if (!versionOut.ok) {
+    close();
+    return resolveFailed("unreadable", `${location}: git could not be run`, {
+      location,
+      cause: versionOut.failure,
+    });
+  }
   if (
-    !versionOut.ok ||
     usableVersion(Buffer.from(versionOut.value.bytes).toString("utf8")) === null
   ) {
     close();
     return resolveFailed(
       "unreadable",
       `${location}: git 2.45 or newer is required`,
-      {
-        location,
-      },
+      { location },
     );
   }
   const init = await git([
@@ -292,7 +307,7 @@ async function initIsolatedGit(
     return resolveFailed(
       "unreadable",
       `${location}: failed to initialize isolated bare Git directory`,
-      { location },
+      { location, cause: init.failure },
     );
   }
   return ok({ git, close });
@@ -400,9 +415,7 @@ export async function openCatalogBundle(input: {
     return resolveFailed(
       "tampered",
       `${location}: verified commit does not name a valid tree`,
-      {
-        location,
-      },
+      { location },
     );
   }
 
@@ -518,18 +531,17 @@ export async function openCatalogBundle(input: {
       });
     },
     readRepoFile,
-    packageReader(packageDir) {
+    packageReader(packageDir, definitionPath) {
+      const loc =
+        definitionPath ??
+        (packageDir ? `${packageDir}/procedure.yaml` : "procedure.yaml");
       return {
         origin: "catalog",
         source: repository,
         revision: input.revision,
         treeId,
         async readFile(relativePath, field) {
-          const valid = validateSafeRelativePath(
-            relativePath,
-            field,
-            packageDir ? `${packageDir}/procedure.yaml` : "procedure.yaml",
-          );
+          const valid = validateSafeRelativePath(relativePath, field, loc);
           if (!valid.ok) return valid;
           const file = await readRepoFile(
             packageDir ? `${packageDir}/${valid.value}` : valid.value,
@@ -599,14 +611,14 @@ export function openInlineDirectory(input: {
   rootDir: string;
   sourceLabel: string;
 }): ResolveOutcome<PackageReader> {
-  const stat = lstatSync(input.rootDir, { throwIfNoEntry: false });
+  const inspected = safeLstat(input.rootDir, undefined, input.sourceLabel);
+  if (!inspected.ok) return inspected;
+  const stat = inspected.value;
   if (stat === undefined) {
     return resolveFailed(
       "missing-file",
       `${input.sourceLabel}: trusted directory does not exist`,
-      {
-        location: input.sourceLabel,
-      },
+      { location: input.sourceLabel },
     );
   }
   if (stat.isSymbolicLink()) {
@@ -620,9 +632,7 @@ export function openInlineDirectory(input: {
     return resolveFailed(
       "invalid-type",
       `${input.sourceLabel}: trusted directory path is not a directory`,
-      {
-        location: input.sourceLabel,
-      },
+      { location: input.sourceLabel },
     );
   }
   let realRoot: string;
@@ -632,10 +642,7 @@ export function openInlineDirectory(input: {
     return resolveFailed(
       "unreadable",
       `${input.sourceLabel}: trusted directory could not be resolved`,
-      {
-        location: input.sourceLabel,
-        cause: error,
-      },
+      { location: input.sourceLabel, cause: error },
     );
   }
   return ok({

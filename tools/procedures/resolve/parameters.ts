@@ -4,6 +4,7 @@
  */
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
+import type { SanitizePolicy } from "../sanitize.ts";
 import { validateRepoPathPattern } from "./paths.ts";
 import { parseDurationMs, validateProcedureDefinition } from "./schema.ts";
 import type {
@@ -132,18 +133,20 @@ function validateDurationValue(
     spec.min === undefined
       ? ok(undefined)
       : parseDurationMs(spec.min, `${field}.min`, location);
+  if (!min.ok) return min;
   const max =
     spec.max === undefined
       ? ok(undefined)
       : parseDurationMs(spec.max, `${field}.max`, location);
-  if (min.ok && min.value !== undefined && ms.value < min.value) {
+  if (!max.ok) return max;
+  if (min.value !== undefined && ms.value < min.value) {
     return resolveFailed(
       "invalid-type",
       `${field} in ${location} must be at least ${spec.min}`,
       { field, location },
     );
   }
-  if (max.ok && max.value !== undefined && ms.value > max.value) {
+  if (max.value !== undefined && ms.value > max.value) {
     return resolveFailed(
       "invalid-type",
       `${field} in ${location} must be at most ${spec.max}`,
@@ -216,7 +219,14 @@ export function bindParameters(
       if (!checked.ok) return checked;
       bound[name] = checked.value;
     } else if (spec.default !== undefined) {
-      bound[name] = structuredClone(spec.default);
+      const checkedDefault = validateParamValue(
+        structuredClone(spec.default),
+        spec,
+        field,
+        location,
+      );
+      if (!checkedDefault.ok) return checkedDefault;
+      bound[name] = checkedDefault.value;
     } else if (spec.required) {
       return resolveFailed(
         "invalid-type",
@@ -231,35 +241,60 @@ export function bindParameters(
   return ok(bound);
 }
 
+function collectOverrideEntry(
+  key: string,
+  value: unknown,
+  location: string,
+  prefix: string,
+  seen: Set<string>,
+): ResolveOutcome<readonly { path: string; value: unknown }[]> {
+  const path = prefix ? `${prefix}.${key}` : key;
+  if (key.includes(".")) {
+    return resolveFailed(
+      "undeclared-override",
+      `overrides.${path} in ${location} must use nested mappings rather than dotted keys`,
+      { field: `overrides.${path}`, location },
+    );
+  }
+  if (value === null || value === undefined) {
+    return resolveFailed(
+      "undeclared-override",
+      `overrides.${path} in ${location} cannot be null (removing constraints is forbidden)`,
+      { field: `overrides.${path}`, location },
+    );
+  }
+  if (isMapping(value)) {
+    if (Object.keys(value).length === 0) {
+      return resolveFailed(
+        "undeclared-override",
+        `overrides.${path} in ${location} must name a concrete leaf override`,
+        { field: `overrides.${path}`, location },
+      );
+    }
+    return collectOverrideLeaves(value, location, path, seen);
+  }
+  if (seen.has(path)) {
+    return resolveFailed(
+      "duplicate-key",
+      `overrides.${path} in ${location} is specified more than once`,
+      { field: `overrides.${path}`, location },
+    );
+  }
+  seen.add(path);
+  return ok([{ path, value }]);
+}
+
 function collectOverrideLeaves(
   overrides: Readonly<Record<string, unknown>>,
   location: string,
   prefix = "",
+  seen: Set<string> = new Set(),
 ): ResolveOutcome<readonly { path: string; value: unknown }[]> {
   const leaves: { path: string; value: unknown }[] = [];
   for (const [key, value] of Object.entries(overrides)) {
-    const path = prefix ? `${prefix}.${key}` : key;
-    if (value === null || value === undefined) {
-      return resolveFailed(
-        "undeclared-override",
-        `overrides.${path} in ${location} cannot be null (removing constraints is forbidden)`,
-        { field: `overrides.${path}`, location },
-      );
-    }
-    if (isMapping(value)) {
-      if (Object.keys(value).length === 0) {
-        return resolveFailed(
-          "undeclared-override",
-          `overrides.${path} in ${location} must name a concrete leaf override`,
-          { field: `overrides.${path}`, location },
-        );
-      }
-      const nested = collectOverrideLeaves(value, location, path);
-      if (!nested.ok) return nested;
-      leaves.push(...nested.value);
-      continue;
-    }
-    leaves.push({ path, value });
+    const entry = collectOverrideEntry(key, value, location, prefix, seen);
+    if (!entry.ok) return entry;
+    leaves.push(...entry.value);
   }
   return ok(leaves);
 }
@@ -291,7 +326,10 @@ export function applyOverrides(
   rawDefinition: Record<string, unknown>,
   overrides: Readonly<Record<string, unknown>>,
   location: string,
-  options: { allowedReaders?: readonly string[] | undefined } = {},
+  options: {
+    allowedReaders?: readonly string[] | undefined;
+    sanitizePolicy?: SanitizePolicy | undefined;
+  } = {},
 ): ResolveOutcome<ProcedureDefinition> {
   if (Object.keys(overrides).length === 0) return ok(definition);
   const leaves = collectOverrideLeaves(overrides, location);
@@ -321,5 +359,6 @@ export function applyOverrides(
     allowedReaders: options.allowedReaders,
     expectedName: definition.name,
     forbidCatalogFields: true,
+    sanitizePolicy: options.sanitizePolicy,
   });
 }

@@ -51,8 +51,9 @@ one committed state.
 [procedures/resolve/](procedures/resolve/README.md) resolves inline and
 pinned local catalog procedures, validates typed parameters and explicitly
 overridable leaves, keeps requested settings, effective capabilities and
-provenance distinct, and builds offline Jig Exchange previews without
-executing checks or making network calls.
+provenance distinct, and builds offline
+[Jig Exchange](../GLOSSARY.md#jig-exchange) previews without executing checks
+or making network calls.
 
 [review-capacity/](review-capacity/README.md) is an experimental, read-only
 study of a dispatcher's outcome log: whether holding new pickups while a

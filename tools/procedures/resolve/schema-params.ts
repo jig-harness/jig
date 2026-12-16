@@ -186,10 +186,7 @@ function checkMinMaxOrder(
     return resolveFailed(
       "invalid-type",
       `${field} in ${location} has min > max`,
-      {
-        field,
-        location,
-      },
+      { field, location },
     );
   }
   return ok(true);
@@ -197,6 +194,8 @@ function checkMinMaxOrder(
 
 function parseDefaultPaths(
   raw: unknown,
+  minItems: number | undefined,
+  maxItems: number | undefined,
   field: string,
   location: string,
 ): ResolveOutcome<string[] | undefined> {
@@ -205,6 +204,14 @@ function parseDefaultPaths(
     return resolveFailed(
       "invalid-type",
       `${field}.default in ${location} must be a list of path patterns`,
+      { field: `${field}.default`, location },
+    );
+  }
+  const min = minItems ?? 1;
+  if (raw.length < min || (maxItems !== undefined && raw.length > maxItems)) {
+    return resolveFailed(
+      "invalid-type",
+      `${field}.default in ${location} violates min_items/max_items bounds`,
       { field: `${field}.default`, location },
     );
   }
@@ -255,7 +262,13 @@ function parsePathsSpec(
     location,
   );
   if (!order.ok) return order;
-  const defVal = parseDefaultPaths(raw.default, field, location);
+  const defVal = parseDefaultPaths(
+    raw.default,
+    minItems.value,
+    maxItems.value,
+    field,
+    location,
+  );
   if (!defVal.ok) return defVal;
   return ok({
     type: "paths",
@@ -264,6 +277,79 @@ function parsePathsSpec(
     ...(minItems.value === undefined ? {} : { min_items: minItems.value }),
     ...(maxItems.value === undefined ? {} : { max_items: maxItems.value }),
   });
+}
+
+function parseStringEnum(
+  raw: unknown,
+  field: string,
+  location: string,
+): ResolveOutcome<readonly string[] | undefined> {
+  if (raw === undefined) return ok(undefined);
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return resolveFailed(
+      "invalid-type",
+      `${field}.enum in ${location} must be a non-empty list of strings`,
+      { field: `${field}.enum`, location },
+    );
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (typeof item !== "string" || /[\p{Cc}]/u.test(item)) {
+      return resolveFailed(
+        "invalid-type",
+        `${field}.enum[${i}] in ${location} must be a string without control characters`,
+        { field: `${field}.enum[${i}]`, location },
+      );
+    }
+    if (seen.has(item)) {
+      return resolveFailed(
+        "duplicate-key",
+        `${field}.enum[${i}] in ${location} repeats ${JSON.stringify(item)}`,
+        { field: `${field}.enum[${i}]`, location },
+      );
+    }
+    seen.add(item);
+    out.push(item);
+  }
+  return ok(out);
+}
+
+function checkStringDefault(
+  rawDefault: unknown,
+  minLen: number | undefined,
+  maxLen: number | undefined,
+  allowedEnum: readonly string[] | undefined,
+  field: string,
+  location: string,
+): ResolveOutcome<string | undefined> {
+  if (rawDefault === undefined) return ok(undefined);
+  if (typeof rawDefault !== "string" || /[\p{Cc}]/u.test(rawDefault)) {
+    return resolveFailed(
+      "invalid-type",
+      `${field}.default in ${location} must be a string without control characters`,
+      { field: `${field}.default`, location },
+    );
+  }
+  if (
+    (minLen !== undefined && rawDefault.length < minLen) ||
+    (maxLen !== undefined && rawDefault.length > maxLen)
+  ) {
+    return resolveFailed(
+      "invalid-type",
+      `${field}.default in ${location} falls outside length bounds`,
+      { field: `${field}.default`, location },
+    );
+  }
+  if (allowedEnum !== undefined && !allowedEnum.includes(rawDefault)) {
+    return resolveFailed(
+      "invalid-type",
+      `${field}.default in ${location} must be one of ${allowedEnum.join(", ")}`,
+      { field: `${field}.default`, location },
+    );
+  }
+  return ok(rawDefault);
 }
 
 function parseStringSpec(
@@ -286,28 +372,8 @@ function parseStringSpec(
     location,
   );
   if (!keys.ok) return keys;
-  if (raw.default !== undefined && typeof raw.default !== "string") {
-    return resolveFailed(
-      "invalid-type",
-      `${field}.default in ${location} must be a string`,
-      {
-        field: `${field}.default`,
-        location,
-      },
-    );
-  }
-  if (
-    raw.enum !== undefined &&
-    (!Array.isArray(raw.enum) ||
-      raw.enum.length === 0 ||
-      raw.enum.some((entry) => typeof entry !== "string"))
-  ) {
-    return resolveFailed(
-      "invalid-type",
-      `${field}.enum in ${location} must be a non-empty list of strings`,
-      { field: `${field}.enum`, location },
-    );
-  }
+  const parsedEnum = parseStringEnum(raw.enum, field, location);
+  if (!parsedEnum.ok) return parsedEnum;
   const minLen = optionalIntBound(
     raw.min_length,
     0,
@@ -324,14 +390,23 @@ function parseStringSpec(
   if (!maxLen.ok) return maxLen;
   const order = checkMinMaxOrder(minLen.value, maxLen.value, field, location);
   if (!order.ok) return order;
+  const defVal = checkStringDefault(
+    raw.default,
+    minLen.value,
+    maxLen.value,
+    parsedEnum.value,
+    field,
+    location,
+  );
+  if (!defVal.ok) return defVal;
 
   return ok({
     type: "string",
     ...(required === undefined ? {} : { required }),
-    ...(raw.default === undefined ? {} : { default: raw.default as string }),
+    ...(defVal.value === undefined ? {} : { default: defVal.value }),
     ...(minLen.value === undefined ? {} : { min_length: minLen.value }),
     ...(maxLen.value === undefined ? {} : { max_length: maxLen.value }),
-    ...(raw.enum === undefined ? {} : { enum: raw.enum as string[] }),
+    ...(parsedEnum.value === undefined ? {} : { enum: parsedEnum.value }),
   });
 }
 
@@ -358,26 +433,31 @@ function parseNumericSpec(
       return resolveFailed(
         "invalid-type",
         `${field}.${key} in ${location} must be a ${type}`,
-        {
-          field: `${field}.${key}`,
-          location,
-        },
+        { field: `${field}.${key}`, location },
       );
     }
   }
-  const order = checkMinMaxOrder(
-    raw.min as number | undefined,
-    raw.max as number | undefined,
-    field,
-    location,
-  );
+  const min = raw.min as number | undefined;
+  const max = raw.max as number | undefined;
+  const defNum = raw.default as number | undefined;
+  const order = checkMinMaxOrder(min, max, field, location);
   if (!order.ok) return order;
+  if (
+    defNum !== undefined &&
+    ((min !== undefined && defNum < min) || (max !== undefined && defNum > max))
+  ) {
+    return resolveFailed(
+      "invalid-type",
+      `${field}.default in ${location} falls outside [min, max]`,
+      { field: `${field}.default`, location },
+    );
+  }
   return ok({
     type,
     ...(required === undefined ? {} : { required }),
-    ...(raw.default === undefined ? {} : { default: raw.default as number }),
-    ...(raw.min === undefined ? {} : { min: raw.min as number }),
-    ...(raw.max === undefined ? {} : { max: raw.max as number }),
+    ...(defNum === undefined ? {} : { default: defNum }),
+    ...(min === undefined ? {} : { min }),
+    ...(max === undefined ? {} : { max }),
   });
 }
 
@@ -398,10 +478,7 @@ function parseBooleanSpec(
     return resolveFailed(
       "invalid-type",
       `${field}.default in ${location} must be a boolean`,
-      {
-        field: `${field}.default`,
-        location,
-      },
+      { field: `${field}.default`, location },
     );
   }
   return ok({
@@ -487,10 +564,7 @@ export function parseParameterSpec(
     return resolveFailed(
       "invalid-type",
       `${field} in ${location} must be a mapping`,
-      {
-        field,
-        location,
-      },
+      { field, location },
     );
   }
   if (raw.required !== undefined && typeof raw.required !== "boolean") {

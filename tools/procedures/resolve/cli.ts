@@ -3,9 +3,9 @@
  * Offline CLI for resolving pinned/inline procedures and previewing verified
  * local Jig Exchange packages.
  */
-import { readFileSync } from "node:fs";
 import { cli, strictOptions } from "../../../lib/cli.ts";
 import { ExitError, USAGE_EXIT } from "../../../plugin/shared/cli.ts";
+import { readRegularFileNoFollow } from "./paths.ts";
 import {
   previewCatalogProcedure,
   previewStudyInstance,
@@ -13,17 +13,21 @@ import {
 } from "./preview.ts";
 import { resolveStudyProcedures } from "./resolve.ts";
 import type {
-  EvaluationEvidenceRecord,
   LocalCatalogSource,
   ResolvedProcedure,
   ResolveFailure,
 } from "./types.ts";
+import { MAX_YAML_BYTES } from "./yaml.ts";
 
 const USAGE =
   "usage: bun tools/procedures/resolve/cli.ts <resolve|preview> ...";
 
-function usageError(message: string): never {
-  throw new ExitError(USAGE_EXIT, `${message}\n${USAGE}`);
+function usageError(message: string, cause?: unknown): never {
+  throw new ExitError(
+    USAGE_EXIT,
+    `${message}\n${USAGE}`,
+    cause === undefined ? undefined : { cause },
+  );
 }
 
 function failRefusal(failure: ResolveFailure): number {
@@ -50,21 +54,29 @@ function parseCatalogFlags(values: readonly string[]): LocalCatalogSource[] {
   });
 }
 
-function readEvidenceFile(
-  path: string | undefined,
-): EvaluationEvidenceRecord[] {
+function readEvidenceFile(path: string | undefined): readonly unknown[] {
   if (path === undefined) return [];
+  const bytes = readRegularFileNoFollow(
+    path,
+    "--evidence",
+    path,
+    MAX_YAML_BYTES,
+  );
+  if (!bytes.ok) usageError(bytes.failure.reason, bytes.failure.cause);
+  let raw: unknown;
   try {
-    const raw = JSON.parse(readFileSync(path, "utf8"));
-    if (!Array.isArray(raw)) {
-      usageError("--evidence file must contain a JSON array");
-    }
-    return raw as EvaluationEvidenceRecord[];
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.value);
+    raw = JSON.parse(text);
   } catch (error) {
     usageError(
       `could not read --evidence JSON: ${error instanceof Error ? error.message : String(error)}`,
+      error,
     );
   }
+  if (!Array.isArray(raw)) {
+    usageError("--evidence file must contain a JSON array");
+  }
+  return raw;
 }
 
 function summarizeResolved(resolved: ResolvedProcedure) {
@@ -120,7 +132,7 @@ interface PreviewCliValues {
 
 async function executePreview(
   values: PreviewCliValues,
-  evidence: readonly EvaluationEvidenceRecord[],
+  evidence: readonly unknown[],
 ) {
   if (values.study !== undefined) {
     if (!values.repository || !values.instance) {

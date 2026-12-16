@@ -4,7 +4,9 @@
  * [ADR-0032](../../../docs/adr/ADR-0032-procedure-permissions.md)).
  */
 import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
+import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
+import { parseMs } from "../../../plugin/shared/time.ts";
 import { digestOf } from "../canonical.ts";
 import { normalizeRepository } from "../store/identity.ts";
 import {
@@ -23,6 +25,7 @@ import type {
   HostPolicy,
   LocalCatalogSource,
   ProcedureDefinition,
+  RecordedAsset,
   RejectedEvidence,
   ResolvedProcedure,
   ResolveOutcome,
@@ -32,6 +35,12 @@ import { resolveFailed } from "./types.ts";
 
 const DESCRIPTIVE_LABEL =
   "Author-supplied descriptive metadata (untrusted; not authoritative for capabilities or execution)";
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const VALID_PROVENANCE = new Set<EvaluationEvidenceRecord["provenance"]>([
+  "author-evaluated",
+  "independently-reproduced",
+]);
 
 export interface PreviewCatalogInput {
   catalogRepository: string;
@@ -48,8 +57,191 @@ export interface PreviewCatalogInput {
       }
     | undefined;
   policy?: HostPolicy | undefined;
-  evidence?: readonly EvaluationEvidenceRecord[] | undefined;
+  evidence?: readonly unknown[] | undefined;
   expectedProfileDigest?: string | null | undefined;
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function validateMeasuredCost(
+  raw: unknown,
+  field: string,
+): ResolveOutcome<{ amount: number; unit: string } | null> {
+  if (raw === null) return ok(null);
+  if (!isMapping(raw)) {
+    return resolveFailed(
+      "invalid-type",
+      `${field} must be null or {amount, unit}`,
+      {
+        field,
+      },
+    );
+  }
+  const amount = raw.amount;
+  const unit = raw.unit;
+  if (
+    typeof amount !== "number" ||
+    !Number.isFinite(amount) ||
+    amount < 0 ||
+    typeof unit !== "string" ||
+    unit.trim().length === 0
+  ) {
+    return resolveFailed(
+      "invalid-type",
+      `${field} must have a finite non-negative amount and non-empty unit`,
+      { field },
+    );
+  }
+  return ok({ amount, unit: unit.trim() });
+}
+
+function checkEvidenceDigests(
+  raw: Readonly<Record<string, unknown>>,
+  field: string,
+): ResolveOutcome<{
+  revision: string;
+  settingsDigest: string;
+  executableInputsDigest: string;
+  profileDigest: string;
+}> {
+  if (
+    typeof raw.revision !== "string" ||
+    raw.revision.length === 0 ||
+    typeof raw.settingsDigest !== "string" ||
+    typeof raw.executableInputsDigest !== "string" ||
+    typeof raw.profileDigest !== "string"
+  ) {
+    return resolveFailed(
+      "invalid-type",
+      `${field} must carry string revision, settingsDigest, executableInputsDigest and profileDigest`,
+      { field },
+    );
+  }
+  return ok({
+    revision: raw.revision,
+    settingsDigest: raw.settingsDigest,
+    executableInputsDigest: raw.executableInputsDigest,
+    profileDigest: raw.profileDigest,
+  });
+}
+
+function checkEvidenceMeta(
+  raw: Readonly<Record<string, unknown>>,
+  field: string,
+): ResolveOutcome<{
+  evaluatedAt: string;
+  provenance: EvaluationEvidenceRecord["provenance"];
+  method: string;
+  model: string | null;
+}> {
+  if (
+    typeof raw.provenance !== "string" ||
+    !VALID_PROVENANCE.has(
+      raw.provenance as EvaluationEvidenceRecord["provenance"],
+    )
+  ) {
+    return resolveFailed(
+      "invalid-type",
+      `${field}.provenance must be "author-evaluated" or "independently-reproduced"`,
+      { field: `${field}.provenance` },
+    );
+  }
+  if (
+    typeof raw.evaluatedAt !== "string" ||
+    !Number.isFinite(parseMs(raw.evaluatedAt)) ||
+    typeof raw.method !== "string" ||
+    raw.method.trim().length === 0 ||
+    (raw.model !== null && typeof raw.model !== "string")
+  ) {
+    return resolveFailed(
+      "invalid-type",
+      `${field} must carry a valid evaluatedAt instant, method and string-or-null model`,
+      { field },
+    );
+  }
+  return ok({
+    evaluatedAt: raw.evaluatedAt,
+    provenance: raw.provenance as EvaluationEvidenceRecord["provenance"],
+    method: raw.method.trim(),
+    model: raw.model,
+  });
+}
+
+function checkEvidenceCounts(
+  raw: Readonly<Record<string, unknown>>,
+  field: string,
+): ResolveOutcome<{
+  caseCount: number;
+  exclusions: number;
+  falseAlarms: number;
+  inconclusive: number;
+}> {
+  if (
+    !isNonNegativeInt(raw.caseCount) ||
+    !isNonNegativeInt(raw.exclusions) ||
+    !isNonNegativeInt(raw.falseAlarms) ||
+    !isNonNegativeInt(raw.inconclusive)
+  ) {
+    return resolveFailed(
+      "invalid-type",
+      `${field} counts must be non-negative integers`,
+      { field },
+    );
+  }
+  return ok({
+    caseCount: raw.caseCount,
+    exclusions: raw.exclusions,
+    falseAlarms: raw.falseAlarms,
+    inconclusive: raw.inconclusive,
+  });
+}
+
+function validateEvidenceRecord(
+  raw: unknown,
+  index: number,
+): ResolveOutcome<EvaluationEvidenceRecord> {
+  const field = `evidence[${index}]`;
+  if (!isMapping(raw)) {
+    return resolveFailed("invalid-type", `${field} must be an object`, {
+      field,
+    });
+  }
+  if (raw.version !== 1) {
+    return resolveFailed("invalid-type", `${field}.version must be 1`, {
+      field: `${field}.version`,
+    });
+  }
+  const digests = checkEvidenceDigests(raw, field);
+  if (!digests.ok) return digests;
+  const meta = checkEvidenceMeta(raw, field);
+  if (!meta.ok) return meta;
+  const counts = checkEvidenceCounts(raw, field);
+  if (!counts.ok) return counts;
+  const cost = validateMeasuredCost(raw.measuredCost, `${field}.measuredCost`);
+  if (!cost.ok) return cost;
+
+  return ok({
+    version: 1,
+    ...digests.value,
+    ...meta.value,
+    ...counts.value,
+    measuredCost: cost.value,
+  });
+}
+
+function validateEvidenceList(
+  candidates: readonly unknown[] | undefined,
+): ResolveOutcome<readonly EvaluationEvidenceRecord[]> {
+  if (candidates === undefined) return ok([]);
+  const valid: EvaluationEvidenceRecord[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const parsed = validateEvidenceRecord(candidates[i], i);
+    if (!parsed.ok) return parsed;
+    valid.push(parsed.value);
+  }
+  return ok(valid);
 }
 
 type EvidenceMismatch = RejectedEvidence["mismatches"][number];
@@ -71,8 +263,11 @@ function recordMismatches(
   if (record.executableInputsDigest !== expected.inputsDigest) {
     mismatches.push("executableInputsDigest");
   }
+  const validExpectedProfile =
+    expected.profileDigest !== null && SHA256_HEX.test(expected.profileDigest);
   if (
-    expected.profileDigest === null ||
+    !validExpectedProfile ||
+    !SHA256_HEX.test(record.profileDigest) ||
     record.profileDigest !== expected.profileDigest
   ) {
     mismatches.push("profileDigest");
@@ -103,7 +298,7 @@ function matchEvaluationEvidence(input: {
     }
     if (record.provenance === "author-evaluated") {
       authorEvaluated.push(record);
-    } else {
+    } else if (record.provenance === "independently-reproduced") {
       independentlyReproduced.push(record);
     }
   }
@@ -169,14 +364,29 @@ function descriptiveSection(
   };
 }
 
+function resolveProfileDigestForEvidence(
+  hostBinding: string | null,
+  callerExpected: string | null,
+): string | null {
+  if (hostBinding !== null) {
+    // Never let a caller override the real host grant's binding; if caller passed a different one, treat as mismatch (null).
+    return callerExpected === null || callerExpected === hostBinding
+      ? hostBinding
+      : null;
+  }
+  return callerExpected;
+}
+
 function previewFromResolved(
   resolved: ResolvedProcedure,
   evidenceCandidates: readonly EvaluationEvidenceRecord[],
   expectedProfileDigest: string | null,
 ): ExchangePreview {
   const settings = resolved.requested.executableSettings;
-  const effectiveProfileDigest =
-    expectedProfileDigest ?? resolved.capabilities.granted.hostBinding;
+  const effectiveProfileDigest = resolveProfileDigestForEvidence(
+    resolved.capabilities.granted.hostBinding,
+    expectedProfileDigest,
+  );
   const expectedRevision =
     resolved.provenance.revision ?? resolved.provenance.definitionDigest;
 
@@ -267,16 +477,17 @@ async function collectStandaloneDigests(
   definition: ProcedureDefinition,
   definitionPath: string,
   definitionSha256: string,
+  definitionBytes: number,
   packageDir: string,
 ): Promise<
   ResolveOutcome<{
     program: readonly { path: string; sha256: string }[];
     prompt: { path: string; sha256: string } | null;
     discovery: ValidatedDiscovery | null;
-    assets: readonly { path: string; sha256: string }[];
+    assets: readonly RecordedAsset[];
   }>
 > {
-  const reader = bundle.packageReader(packageDir);
+  const reader = bundle.packageReader(packageDir, definitionPath);
   const programAssets = await collectProgramAssets(
     reader,
     definition.check.program,
@@ -308,6 +519,66 @@ async function collectStandaloneDigests(
   if (!validatedDisc.ok) return validatedDisc;
   const discovery = validatedDisc.value?.discovery ?? null;
 
+  const assets: RecordedAsset[] = [
+    {
+      path: bundle.catalogPath,
+      sha256: bundle.catalogSha256,
+      role: "catalog",
+      bytes: bundle.catalogBytes,
+    },
+    {
+      path: definitionPath,
+      sha256: definitionSha256,
+      role: "definition",
+      bytes: definitionBytes,
+    },
+    {
+      path: programAssets.value.entry.path,
+      sha256: programAssets.value.entry.sha256,
+      role: "check-program",
+      bytes: programAssets.value.entry.bytes.byteLength,
+    },
+    ...programAssets.value.imports.map((f) => ({
+      path: f.path,
+      sha256: f.sha256,
+      role: "check-import" as const,
+      bytes: f.bytes.byteLength,
+    })),
+    ...(promptFile.value === null
+      ? []
+      : [
+          {
+            path: promptFile.value.path,
+            sha256: promptFile.value.sha256,
+            role: "prompt" as const,
+            bytes: promptFile.value.bytes.byteLength,
+          },
+        ]),
+    ...(validatedDisc.value === null
+      ? []
+      : [
+          {
+            path: validatedDisc.value.discovery.docs,
+            sha256: validatedDisc.value.discovery.docsDigest,
+            role: "discovery-docs" as const,
+            bytes: validatedDisc.value.docsBytes,
+          },
+          ...(validatedDisc.value.discovery.example !== undefined &&
+          validatedDisc.value.discovery.exampleDigest !== null &&
+          validatedDisc.value.exampleBytes !== null
+            ? [
+                {
+                  path: validatedDisc.value.discovery.example,
+                  sha256: validatedDisc.value.discovery.exampleDigest,
+                  role: "discovery-example" as const,
+                  bytes: validatedDisc.value.exampleBytes,
+                },
+              ]
+            : []),
+        ]),
+  ];
+  assets.sort((a, b) => byCodeUnit(a.path, b.path));
+
   const program = [
     {
       path: programAssets.value.entry.path,
@@ -318,30 +589,13 @@ async function collectStandaloneDigests(
       sha256: f.sha256,
     })),
   ];
-  const discoveryAssets =
-    discovery === null
-      ? []
-      : [
-          { path: discovery.docs, sha256: discovery.docsDigest },
-          ...(discovery.example !== undefined &&
-          discovery.exampleDigest !== null
-            ? [{ path: discovery.example, sha256: discovery.exampleDigest }]
-            : []),
-        ];
-  const assets = [
-    { path: bundle.catalogPath, sha256: bundle.catalogSha256 },
-    { path: definitionPath, sha256: definitionSha256 },
-    ...program,
-    ...(prompt === null ? [] : [prompt]),
-    ...discoveryAssets,
-  ].sort((a, b) => byCodeUnit(a.path, b.path));
-
   return ok({ program, prompt, discovery, assets });
 }
 
 async function previewStandaloneBundle(
   bundle: CatalogBundleHandle,
   input: PreviewCatalogInput,
+  evidence: readonly EvaluationEvidenceRecord[],
 ): Promise<ResolveOutcome<ExchangePreview>> {
   const loaded = await loadCatalogDefinition(bundle, input.qualifiedName, {
     allowedReaders: input.policy?.allowedReaders,
@@ -356,6 +610,7 @@ async function previewStandaloneBundle(
     definition,
     definitionPath,
     definitionFile.sha256,
+    definitionFile.bytes.byteLength,
     packageDir,
   );
   if (!digests.ok) return digests;
@@ -421,7 +676,7 @@ async function previewStandaloneBundle(
       settingsDigest,
       inputsDigest: executableInputsDigest,
       profileDigest: input.expectedProfileDigest ?? null,
-      candidates: input.evidence ?? [],
+      candidates: evidence,
     }),
     directory: {
       available: false,
@@ -445,6 +700,9 @@ export async function previewCatalogProcedure(
   );
   if (!auth.ok) return auth;
 
+  const validEvidence = validateEvidenceList(input.evidence);
+  if (!validEvidence.ok) return validEvidence;
+
   if (input.localContext !== undefined) {
     const resolved = await resolveCatalogProcedure({
       repository: input.localContext.repository,
@@ -463,7 +721,7 @@ export async function previewCatalogProcedure(
       ? ok(
           previewFromResolved(
             resolved.value,
-            input.evidence ?? [],
+            validEvidence.value,
             input.expectedProfileDigest ?? null,
           ),
         )
@@ -478,7 +736,11 @@ export async function previewCatalogProcedure(
   });
   if (!bundle.ok) return bundle;
   try {
-    return await previewStandaloneBundle(bundle.value, input);
+    return await previewStandaloneBundle(
+      bundle.value,
+      input,
+      validEvidence.value,
+    );
   } finally {
     bundle.value.close();
   }
@@ -491,9 +753,12 @@ export async function previewStudyInstance(input: {
   instanceId: string;
   catalogs?: readonly LocalCatalogSource[] | undefined;
   policy?: HostPolicy | undefined;
-  evidence?: readonly EvaluationEvidenceRecord[] | undefined;
+  evidence?: readonly unknown[] | undefined;
   expectedProfileDigest?: string | null | undefined;
 }): Promise<ResolveOutcome<ExchangePreview>> {
+  const validEvidence = validateEvidenceList(input.evidence);
+  if (!validEvidence.ok) return validEvidence;
+
   const resolved = await resolveStudyProcedures({
     repository: input.repository,
     studyFile: input.studyFile,
@@ -514,15 +779,32 @@ export async function previewStudyInstance(input: {
   return ok(
     previewFromResolved(
       target,
-      input.evidence ?? [],
+      validEvidence.value,
       input.expectedProfileDigest ?? null,
     ),
   );
 }
 
+/** Escape Markdown structural characters in untrusted author-supplied inline text. */
+function escapeInlineMarkdown(text: string): string {
+  return text
+    .replace(/[\r\n]+/g, " ")
+    .replace(/([\\`*_{}[\]()#+\-.!<>|])/g, "\\$1");
+}
+
+/** Render untrusted multi-line prose strictly inside a Markdown blockquote so it cannot spoof headings or sections. */
+function quotedUntrustedLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => `> ${line.replace(/^(\s*)(#{1,6}\s)/, "$1\\$2")}`);
+}
+
 /** Render an `ExchangePreview` as safe plain Markdown. */
 export function renderPreviewMarkdown(preview: ExchangePreview): string {
-  const heading = preview.descriptive.title ?? preview.source.qualifiedName;
+  const heading =
+    preview.descriptive.title !== null
+      ? escapeInlineMarkdown(preview.descriptive.title)
+      : preview.source.qualifiedName;
   const costText =
     preview.evidence.measuredCost === "unknown"
       ? "unknown"
@@ -554,8 +836,8 @@ export function renderPreviewMarkdown(preview: ExchangePreview): string {
   } else {
     lines.push(
       `> ${preview.descriptive.label}`,
-      "",
-      preview.descriptive.summary ?? "",
+      ">",
+      ...quotedUntrustedLines(preview.descriptive.summary ?? ""),
       "",
     );
     lines.push(`- **Topics:** ${preview.descriptive.topics.join(", ")}`);

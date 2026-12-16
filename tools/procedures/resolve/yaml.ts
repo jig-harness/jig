@@ -1,8 +1,8 @@
 /**
  * Strict, bounded YAML parsing for procedures, catalogs, studies and discovery
- * blocks. Uses the vendored `js-yaml` parser (which rejects duplicate mapping
- * keys) and enforces byte, depth, node-count, alias-free and JSON-value limits
- * before any schema code sees the result.
+ * blocks. Rejects duplicate keys, YAML merge keys (`<<:`), anchors/aliases
+ * (`&a`/`*a`), explicit YAML tags (`!!...`), excess size/depth/nodes, and
+ * non-JSON scalar types before any schema code runs.
  */
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
@@ -13,7 +13,6 @@ import { type ResolveOutcome, resolveFailed } from "./types.ts";
 export const MAX_YAML_BYTES = 256 * 1024;
 const MAX_YAML_DEPTH = 32;
 const MAX_YAML_NODES = 10_000;
-const MAX_ALIAS_TOKENS = 16;
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -32,6 +31,104 @@ function invalidAt(
     field: path || undefined,
     location,
   });
+}
+
+function advanceQuoted(
+  line: string,
+  index: number,
+  quote: "'" | '"',
+): { nextIndex: number; closed: boolean } {
+  const ch = line[index] ?? "";
+  if (quote === '"' && ch === "\\") {
+    return { nextIndex: index + 1, closed: false };
+  }
+  if (ch !== quote) return { nextIndex: index, closed: false };
+  if (quote === "'" && line[index + 1] === "'") {
+    return { nextIndex: index + 1, closed: false };
+  }
+  return { nextIndex: index, closed: true };
+}
+
+/**
+ * Strip single- and double-quoted string bodies and trailing `#` comments from
+ * one YAML line so structural tokens (`<<:`, `&anchor`, `*alias`, `!!tag`) can
+ * be checked without false positives inside prose strings or comments.
+ */
+function stripQuotedAndComment(line: string): string {
+  let out = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < line.length; i++) {
+    if (quote !== null) {
+      const step = advanceQuoted(line, i, quote);
+      i = step.nextIndex;
+      if (step.closed) quote = null;
+      continue;
+    }
+    const ch = line[i] ?? "";
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += " ";
+      continue;
+    }
+    if (ch === "#" && (i === 0 || /\s/.test(line[i - 1] ?? ""))) break;
+    out += ch;
+  }
+  return out;
+}
+
+const BLOCK_SCALAR_HEADER = /:\s*[|>][+-]?\d*\s*$/;
+const MERGE_KEY = /(?:^|[{,\s])<<\s*:/;
+const ANCHOR_OR_ALIAS = /(?:^|[\s,[\]{:])[&*][A-Za-z0-9_-]+/;
+const EXPLICIT_TAG = /(?:^|[\s,[\]{:])![A-Za-z0-9_!/-]+/;
+
+function checkForbiddenLineTokens(
+  code: string,
+  location: string,
+): ResolveOutcome<true> {
+  if (MERGE_KEY.test(code)) {
+    return resolveFailed(
+      "duplicate-key",
+      `${location} uses YAML merge key (<<:), which is forbidden`,
+      { location },
+    );
+  }
+  if (ANCHOR_OR_ALIAS.test(code)) {
+    return resolveFailed(
+      "invalid-yaml",
+      `${location} uses YAML anchors or aliases, which are forbidden`,
+      { location },
+    );
+  }
+  if (EXPLICIT_TAG.test(code)) {
+    return resolveFailed(
+      "invalid-yaml",
+      `${location} uses an explicit YAML tag, which is forbidden`,
+      { location },
+    );
+  }
+  return ok(true);
+}
+
+/** Reject forbidden YAML syntax (merge keys, anchors/aliases, explicit tags) outside block/quoted scalars. */
+function checkForbiddenYamlSyntax(
+  text: string,
+  location: string,
+): ResolveOutcome<true> {
+  let blockIndent: number | null = null;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const indent = rawLine.match(/^ */)?.[0].length ?? 0;
+    if (blockIndent !== null) {
+      if (rawLine.trim() === "" || indent > blockIndent) continue;
+      blockIndent = null;
+    }
+    const code = stripQuotedAndComment(rawLine);
+    const checked = checkForbiddenLineTokens(code, location);
+    if (!checked.ok) return checked;
+    if (BLOCK_SCALAR_HEADER.test(code)) {
+      blockIndent = indent;
+    }
+  }
+  return ok(true);
 }
 
 function pushArray(
@@ -147,7 +244,14 @@ function validateTree(
   return ok(root);
 }
 
-/** Parse YAML strictly, enforcing size, depth, node, alias and duplicate-key rules. */
+/** Check js-yaml's structured YAMLException.reason (not the snippet-bearing message). */
+function isDuplicateMappingError(error: unknown): boolean {
+  if (!(error instanceof Error) || error.name !== "YAMLException") return false;
+  const reason = (error as { reason?: unknown }).reason;
+  return typeof reason === "string" && reason === "duplicated mapping key";
+}
+
+/** Parse YAML strictly, enforcing size, depth, node, alias, merge-key and duplicate-key rules. */
 export function parseStrictYaml(
   text: string,
   location: string,
@@ -160,21 +264,15 @@ export function parseStrictYaml(
       { location },
     );
   }
-  const aliasMatches = text.match(/(?:^|[\s,[\]{:])\*[A-Za-z0-9_-]+/gm);
-  if (aliasMatches !== null && aliasMatches.length > MAX_ALIAS_TOKENS) {
-    return resolveFailed(
-      "invalid-yaml",
-      `${location} contains too many YAML alias references`,
-      { location },
-    );
-  }
+  const syntax = checkForbiddenYamlSyntax(text, location);
+  if (!syntax.ok) return syntax;
 
   let parsed: unknown;
   try {
     parsed = load(text);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (/duplicated mapping key/i.test(message)) {
+    if (isDuplicateMappingError(error)) {
       return resolveFailed(
         "duplicate-key",
         `${location}: duplicate mapping key (${message})`,

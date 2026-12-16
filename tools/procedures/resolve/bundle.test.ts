@@ -316,4 +316,39 @@ describe("verified local catalog bundles and inline directories", () => {
     expect(escapedPath.ok).toBe(false);
     if (!escapedPath.ok) expect(escapedPath.failure.code).toBe("path-escape");
   });
+
+  test("scans .tsx check programs for transitive imports and handles linked .git files without throwing", async () => {
+    const fixture = createCatalogFixture({
+      checkSource: 'import { x } from "../escape.tsx";\nexport const v = x;\n',
+    });
+    fixture.repo.write(
+      "ci/efficiency/check.tsx",
+      'import { x } from "../escape.tsx";\nexport const v = x;\n',
+    );
+    const rev = fixture.repo.commit("add tsx check");
+    // Pass a .git file (like a linked worktree) rather than a directory.
+    const linkedDir = scratch("linked-gitfile");
+    const gitFile = join(linkedDir, ".git");
+    writeFileSync(gitFile, `gitdir: ${fixture.repo.gitDir}\n`);
+
+    const opened = await openCatalogBundle({
+      gitDir: gitFile,
+      repository: fixture.repository,
+      revision: rev,
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    try {
+      const reader = opened.value.packageReader("ci/efficiency");
+      const scanned = await collectProgramAssets(
+        reader,
+        "check.tsx",
+        "ci/efficiency/procedure.yaml",
+      );
+      expect(scanned.ok).toBe(false);
+      if (!scanned.ok) expect(scanned.failure.code).toBe("path-escape");
+    } finally {
+      opened.value.close();
+    }
+  });
 });

@@ -2,6 +2,7 @@
  * Schema validators for procedure definitions (`procedure.yaml` or inline) and
  * consumer study configuration (`study.yaml` `procedures:` section).
  */
+import { posix } from "node:path";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
 import { ACCESS, type Access } from "../grants.ts";
@@ -9,7 +10,11 @@ import { COMMIT_ID } from "../history.ts";
 import type { SanitizePolicy } from "../sanitize.ts";
 import { normalizeRepository } from "../store/identity.ts";
 import { validateDiscoveryBlock } from "./discovery.ts";
-import { validateRepoPathPattern, validateSafeRelativePath } from "./paths.ts";
+import {
+  SCANNED_SOURCE_EXTENSIONS,
+  validateRepoPathPattern,
+  validateSafeRelativePath,
+} from "./paths.ts";
 import {
   checkAllowedKeys,
   parseDurationMs,
@@ -281,6 +286,14 @@ function parseCheck(
       "unauthorized",
       `check.runtime in ${location} must be one of ${PILOT_RUNTIMES.join(", ")}`,
       { field: "check.runtime", location },
+    );
+  }
+  const ext = posix.extname(program.value).toLowerCase();
+  if (!SCANNED_SOURCE_EXTENSIONS.has(ext)) {
+    return resolveFailed(
+      "invalid-type",
+      `check.program in ${location} must use a supported JS/TS extension (${program.value})`,
+      { field: "check.program", location },
     );
   }
   return ok({ program: program.value, runtime: raw.runtime as PilotRuntime });

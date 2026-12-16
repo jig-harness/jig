@@ -103,8 +103,10 @@ const MAX_TITLE_LEN = 120;
 const MAX_SUMMARY_LEN = 500;
 const MAX_TOPICS = 16;
 
+/** Unclosed or closed HTML tags, comments, unsafe URI schemes, or Markdown links/images/headings. */
 const UNSAFE_MARKUP_OR_URI =
-  /<\/?[A-Za-z][^>]*>|<!--|-->|(?:javascript|vbscript|data|file):/i;
+  /<\/?[A-Za-z]|<!--|-->|(?:javascript|vbscript|data|file):|!?\[[^\]]*\]\([^)]*\)/i;
+const MARKDOWN_HEADING_LINE = /^\s*#{1,6}\s/m;
 
 const DEFAULT_SANITIZE: SanitizePolicy = { version: 1, exact: [] };
 
@@ -172,11 +174,12 @@ function validatePlainText(
   }
   if (
     UNSAFE_MARKUP_OR_URI.test(raw) ||
+    MARKDOWN_HEADING_LINE.test(raw) ||
     unsafeString(raw, options.policy) !== null
   ) {
     return resolveFailed(
       "unsafe-text",
-      `${field} in ${location} contains unsafe text, markup, control characters or private identifiers`,
+      `${field} in ${location} contains unsafe text, markup, headings, links, control characters or private identifiers`,
       { field, location },
     );
   }

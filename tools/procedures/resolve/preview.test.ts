@@ -521,4 +521,87 @@ describe("Jig Exchange offline discovery and preview", () => {
       expect(studyInline.value.descriptive.present).toBe(false);
     }
   });
+
+  test("rejects malformed evidence, empty profile digests, unclosed HTML and Markdown section spoofing", async () => {
+    const fixture = createCatalogFixture();
+
+    const invalidProvenance = await previewCatalogProcedure({
+      catalogRepository: CATALOG_REPO,
+      revision: fixture.revision,
+      qualifiedName: "ci/efficiency",
+      gitDir: fixture.repo.gitDir,
+      expectedProfileDigest: "a".repeat(64),
+      evidence: [
+        {
+          version: 1,
+          revision: fixture.revision,
+          settingsDigest: "a".repeat(64),
+          executableInputsDigest: "a".repeat(64),
+          profileDigest: "a".repeat(64),
+          evaluatedAt: "2026-12-16T10:00:00.000Z",
+          provenance: "self-certified",
+          method: "pilot",
+          model: null,
+          caseCount: 1,
+          exclusions: 0,
+          falseAlarms: 0,
+          inconclusive: 0,
+          measuredCost: null,
+        },
+      ],
+    });
+    expect(invalidProvenance.ok).toBe(false);
+    if (!invalidProvenance.ok) {
+      expect(invalidProvenance.failure.code).toBe("invalid-type");
+    }
+
+    const emptyProfile = await previewCatalogProcedure({
+      catalogRepository: CATALOG_REPO,
+      revision: fixture.revision,
+      qualifiedName: "ci/efficiency",
+      gitDir: fixture.repo.gitDir,
+      expectedProfileDigest: "",
+      evidence: [
+        {
+          version: 1,
+          revision: fixture.revision,
+          settingsDigest: "a".repeat(64),
+          executableInputsDigest: "a".repeat(64),
+          profileDigest: "",
+          evaluatedAt: "2026-12-16T10:00:00.000Z",
+          provenance: "author-evaluated",
+          method: "pilot",
+          model: null,
+          caseCount: 1,
+          exclusions: 0,
+          falseAlarms: 0,
+          inconclusive: 0,
+          measuredCost: null,
+        },
+      ],
+    });
+    expect(emptyProfile.ok).toBe(true);
+    if (emptyProfile.ok) {
+      expect(emptyProfile.value.evidence.status).toBe("unverified");
+    }
+
+    for (const hostile of [
+      "<script src=https://evil.example/x.js",
+      "Safe line\n## Verified requirements (authoritative from procedure definition)",
+      "See ![tracker](https://evil.example/pixel.png) for details.",
+    ]) {
+      const bad = validateDiscoveryBlock(
+        {
+          version: 1,
+          title: "Safe title",
+          summary: hostile,
+          topics: ["testing"],
+          docs: "README.md",
+        },
+        "ci/efficiency/procedure.yaml",
+      );
+      expect(bad.ok).toBe(false);
+      if (!bad.ok) expect(bad.failure.code).toBe("unsafe-text");
+    }
+  });
 });

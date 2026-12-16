@@ -72,4 +72,27 @@ describe("parseStrictYaml", () => {
     const date = parseStrictYaml("at: 2026-12-16\n", "c.yaml");
     expect(date.ok).toBe(false);
   });
+
+  test("rejects YAML merge keys, scalar aliases and explicit tags while allowing stars in quotes and comments", () => {
+    const merge = parseStrictYaml(
+      "budget:\n  <<: { timeout: 10m }\n  timeout: 5m\n",
+      "merge.yaml",
+    );
+    expect(merge.ok).toBe(false);
+    if (!merge.ok) expect(merge.failure.code).toBe("duplicate-key");
+
+    const scalarAlias = parseStrictYaml("a: &x 5m\nb: *x\n", "alias.yaml");
+    expect(scalarAlias.ok).toBe(false);
+    if (!scalarAlias.ok) expect(scalarAlias.failure.code).toBe("invalid-yaml");
+
+    const tagged = parseStrictYaml("val: !!str hello\n", "tag.yaml");
+    expect(tagged.ok).toBe(false);
+    if (!tagged.ok) expect(tagged.failure.code).toBe("invalid-yaml");
+
+    const safeProse = parseStrictYaml(
+      '# *comment *stars *many *words\nsummary: "Glob patterns like *foo and *bar are fine"\n',
+      "prose.yaml",
+    );
+    expect(safeProse.ok).toBe(true);
+  });
 });

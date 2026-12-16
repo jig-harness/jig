@@ -531,4 +531,111 @@ describe("resolveStudyProcedures and resolveCatalogProcedure", () => {
       host.cleanup();
     }
   });
+
+  test("enforces host profile match, fails closed without verified confinement, applies policy ceilings and rejects dotted overrides", async () => {
+    const fixture = createCatalogFixture({
+      access: ["snapshot.read", "judge.send"],
+    });
+    const host = testHost();
+    try {
+      // 1. Omitting runnerConfined fails closed (authorized: false).
+      const unconfined = await resolveCatalogProcedure({
+        repository: CONSUMER_REPO,
+        instanceId: "service-tests",
+        alias: "engineering",
+        catalogRepository: CATALOG_REPO,
+        revision: fixture.revision,
+        qualifiedName: "ci/efficiency",
+        gitDir: fixture.repo.gitDir,
+        with: { paths: ["services/**"] },
+        overrides: { budget: { timeout: "5m" } },
+        policy: { grants: host.sources },
+      });
+      expect(unconfined.ok).toBe(true);
+      if (!unconfined.ok) return;
+      expect(unconfined.value.capabilities.authorized).toBe(false);
+      expect(unconfined.value.capabilities.missing).toContain(
+        "runner:confinement",
+      );
+
+      // 2. Host ceiling tightening applies even to omitted procedure budget fields.
+      const tightened = await resolveCatalogProcedure({
+        repository: CONSUMER_REPO,
+        instanceId: "service-tests",
+        alias: "engineering",
+        catalogRepository: CATALOG_REPO,
+        revision: fixture.revision,
+        qualifiedName: "ci/efficiency",
+        gitDir: fixture.repo.gitDir,
+        with: { paths: ["services/**"] },
+        overrides: { budget: { timeout: "5m" } },
+        policy: {
+          grants: host.sources,
+          runnerConfined: true,
+          ceilings: { inputTokens: 4_000 },
+        },
+      });
+      expect(tightened.ok).toBe(true);
+      if (!tightened.ok) return;
+      expect(tightened.value.capabilities.authorized).toBe(true);
+      expect(tightened.value.capabilities.granted.limits?.inputTokens).toBe(
+        4_000,
+      );
+      const execInst = toProcedureInstance(tightened.value);
+      expect(execInst.ok).toBe(true);
+      if (execInst.ok) {
+        expect(execInst.value.limits.inputTokens).toBe(4_000);
+      }
+
+      // 3. Mismatched host profile denies authorization.
+      host.grant((doc) => {
+        doc.profiles.auditor = {
+          account: "judge",
+          model: "example-model-1",
+          effort: "low",
+          destination: "127.0.0.1",
+        };
+        const repo = doc.repositories[CONSUMER_REPO];
+        if (!repo) throw new Error("missing repo");
+        const instGrant = repo.instances["service-tests"];
+        if (!instGrant) throw new Error("missing instance");
+        instGrant.profile = "auditor";
+      });
+      const wrongProfile = await resolveCatalogProcedure({
+        repository: CONSUMER_REPO,
+        instanceId: "service-tests",
+        alias: "engineering",
+        catalogRepository: CATALOG_REPO,
+        revision: fixture.revision,
+        qualifiedName: "ci/efficiency",
+        gitDir: fixture.repo.gitDir,
+        with: { paths: ["services/**"] },
+        overrides: { budget: { timeout: "5m" } },
+        policy: { grants: host.sources, runnerConfined: true },
+      });
+      expect(wrongProfile.ok).toBe(true);
+      if (!wrongProfile.ok) return;
+      expect(wrongProfile.value.capabilities.authorized).toBe(false);
+      expect(wrongProfile.value.capabilities.missing).toContain(
+        "profile:investigator",
+      );
+
+      // 4. Dotted keys in overrides are refused.
+      const dotted = await resolveCatalogProcedure({
+        repository: CONSUMER_REPO,
+        instanceId: "service-tests",
+        alias: "engineering",
+        catalogRepository: CATALOG_REPO,
+        revision: fixture.revision,
+        qualifiedName: "ci/efficiency",
+        gitDir: fixture.repo.gitDir,
+        with: { paths: ["services/**"] },
+        overrides: { "budget.timeout": "4m" },
+      });
+      expect(dotted.ok).toBe(false);
+      if (!dotted.ok) expect(dotted.failure.code).toBe("undeclared-override");
+    } finally {
+      host.cleanup();
+    }
+  });
 });

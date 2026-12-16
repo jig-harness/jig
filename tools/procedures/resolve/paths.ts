@@ -1,7 +1,7 @@
 /**
- * Path confinement, cryptographic Git object verification, safe local file
- * reading (without following symlinks) and static import discovery for check
- * programs.
+ * Path confinement, cryptographic Git object verification, TOCTOU-safe local
+ * file reading (without following symlinks) and static import discovery for
+ * check programs.
  */
 import { createHash } from "node:crypto";
 import {
@@ -12,6 +12,7 @@ import {
   openSync,
   readFileSync,
   realpathSync,
+  type Stats,
 } from "node:fs";
 import { posix, relative, resolve, sep } from "node:path";
 import { ok } from "../../../plugin/shared/outcome.ts";
@@ -24,6 +25,18 @@ const MAX_SEGMENT_BYTES = 255;
 
 const CONTROL_OR_BACKSLASH = /[\p{Cc}\\]/u;
 const WINDOWS_DRIVE = /^[A-Za-z]:/;
+
+/** JS/TS source extensions supported and statically scanned for Bun check programs. */
+export const SCANNED_SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
+  ".ts",
+  ".mts",
+  ".cts",
+  ".tsx",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".jsx",
+]);
 
 function hasUnsafePathChars(raw: string): boolean {
   return (
@@ -191,14 +204,32 @@ export function parseGitTree(
   return ok(entries);
 }
 
+/** Safe `lstatSync` wrapper that converts non-ENOENT OS errors to `ResolveOutcome`. */
+export function safeLstat(
+  target: string,
+  field: string | undefined,
+  location: string,
+): ResolveOutcome<Stats | undefined> {
+  try {
+    return ok(lstatSync(target, { throwIfNoEntry: false }));
+  } catch (error) {
+    return resolveFailed("unreadable", `${location}: could not inspect path`, {
+      field,
+      location,
+      cause: error,
+    });
+  }
+}
+
 function walkConfinedSegments(
   realRoot: string,
   relPath: string,
   field: string,
   location: string,
-): ResolveOutcome<string> {
+): ResolveOutcome<{ path: string; stat: Stats }> {
   const segments = relPath.split("/");
   let current = realRoot;
+  let lastStat: Stats | undefined;
   for (let i = 0; i < segments.length; i++) {
     current = resolve(current, segments[i] ?? "");
     const rel = relative(realRoot, current);
@@ -209,7 +240,9 @@ function walkConfinedSegments(
         { field, location },
       );
     }
-    const stat = lstatSync(current, { throwIfNoEntry: false });
+    const inspected = safeLstat(current, field, location);
+    if (!inspected.ok) return inspected;
+    const stat = inspected.value;
     if (stat === undefined) {
       return resolveFailed(
         "missing-file",
@@ -231,55 +264,102 @@ function walkConfinedSegments(
         { field, location },
       );
     }
+    lastStat = stat;
   }
-  return ok(current);
+  return lastStat === undefined
+    ? resolveFailed("missing-file", `${field} in ${location} was not found`, {
+        field,
+        location,
+      })
+    : ok({ path: current, stat: lastStat });
 }
 
-function readOpenedFile(
-  fd: number,
-  realRoot: string,
-  fullPath: string,
-  relPath: string,
-  field: string,
+/**
+ * Open a regular file with `O_NONBLOCK | O_NOFOLLOW`, verify its type, size
+ * bound and optional expected `(dev, ino)` identity, and return bounded bytes.
+ */
+export function readRegularFileNoFollow(
+  filePath: string,
+  field: string | undefined,
   location: string,
   maxBytes: number,
-): ResolveOutcome<{ path: string; bytes: Uint8Array; sha256: string }> {
+  verifyAfterOpen?: (opened: {
+    dev: bigint;
+    ino: bigint;
+  }) => ResolveOutcome<true>,
+): ResolveOutcome<Uint8Array> {
+  const noFollow = constants.O_NOFOLLOW ?? 0;
+  let fd: number;
+  try {
+    fd = openSync(
+      filePath,
+      constants.O_RDONLY | constants.O_NONBLOCK | noFollow,
+    );
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ELOOP") {
+      return resolveFailed(
+        "symlink-refused",
+        `${location} is a symbolic link`,
+        {
+          field,
+          location,
+          cause: error,
+        },
+      );
+    }
+    return resolveFailed(
+      code === "ENOENT" ? "missing-file" : "unreadable",
+      `${location} could not be opened`,
+      { field, location, cause: error },
+    );
+  }
+
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) {
       return resolveFailed(
         "invalid-type",
-        `${field} in ${location} is not a regular file (${relPath})`,
-        { field, location },
+        `${location} is not a regular file`,
+        {
+          field,
+          location,
+        },
       );
     }
     if (stat.size > maxBytes) {
       return resolveFailed(
         "unreadable",
-        `${field} in ${location} exceeds the ${maxBytes}-byte asset limit`,
+        `${location} exceeds the ${maxBytes}-byte limit`,
         { field, location },
       );
     }
-    const realRel = relative(realRoot, realpathSync(fullPath));
-    if (realRel.startsWith("..") || realRel === "") {
-      return resolveFailed(
-        "path-escape",
-        `${field} in ${location} resolved outside its root directory`,
-        { field, location },
-      );
+    if (verifyAfterOpen !== undefined) {
+      const held = fstatSync(fd, { bigint: true });
+      const checked = verifyAfterOpen({ dev: held.dev, ino: held.ino });
+      if (!checked.ok) return checked;
     }
     const bytes = new Uint8Array(readFileSync(fd));
-    return ok({ path: relPath, bytes, sha256: sha256(bytes) });
+    if (bytes.byteLength > maxBytes) {
+      return resolveFailed(
+        "unreadable",
+        `${location} exceeded the ${maxBytes}-byte limit while reading`,
+        { field, location },
+      );
+    }
+    return ok(bytes);
   } catch (error) {
-    return resolveFailed(
-      "unreadable",
-      `${field} in ${location} could not be read (${relPath})`,
-      { field, location, cause: error },
-    );
+    return resolveFailed("unreadable", `${location} could not be read`, {
+      field,
+      location,
+      cause: error,
+    });
+  } finally {
+    closeSync(fd);
   }
 }
 
-/** Safely read a regular file strictly inside `rootDir` without following symlinks. */
+/** Safely read a regular file strictly inside `rootDir` without following symlinks or TOCTOU swaps. */
 export function readConfinedLocalFile(
   rootDir: string,
   relativePath: string,
@@ -301,61 +381,56 @@ export function readConfinedLocalFile(
     );
   }
 
-  const walked = walkConfinedSegments(
+  const before = walkConfinedSegments(
     realRoot,
     validPath.value,
     field,
     location,
   );
-  if (!walked.ok) return walked;
+  if (!before.ok) return before;
 
-  const noFollow = constants.O_NOFOLLOW ?? 0;
-  let fd: number;
-  try {
-    fd = openSync(
-      walked.value,
-      constants.O_RDONLY | constants.O_NONBLOCK | noFollow,
-    );
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ELOOP") {
-      return resolveFailed(
-        "symlink-refused",
-        `${field} in ${location} is a symbolic link`,
-        { field, location, cause: error },
+  const bytes = readRegularFileNoFollow(
+    before.value.path,
+    field,
+    `${field} in ${location} (${validPath.value})`,
+    maxBytes,
+    (opened) => {
+      // Re-walk every segment without following symlinks and confirm the opened fd matches the confined inode.
+      const after = walkConfinedSegments(
+        realRoot,
+        validPath.value,
+        field,
+        location,
       );
-    }
-    return resolveFailed(
-      code === "ENOENT" ? "missing-file" : "unreadable",
-      `${field} in ${location} could not be opened (${validPath.value})`,
-      { field, location, cause: error },
-    );
-  }
-
-  try {
-    return readOpenedFile(
-      fd,
-      realRoot,
-      walked.value,
-      validPath.value,
-      field,
-      location,
-      maxBytes,
-    );
-  } finally {
-    closeSync(fd);
-  }
+      if (!after.ok) return after;
+      const same =
+        BigInt(after.value.stat.dev) === opened.dev &&
+        BigInt(after.value.stat.ino) === opened.ino;
+      return same
+        ? ok(true)
+        : resolveFailed(
+            "tampered",
+            `${field} in ${location} changed while being opened`,
+            { field, location },
+          );
+    },
+  );
+  return bytes.ok
+    ? ok({
+        path: validPath.value,
+        bytes: bytes.value,
+        sha256: sha256(bytes.value),
+      })
+    : bytes;
 }
 
 const ALLOWED_BUILTIN_PREFIXES = ["node:", "bun:"] as const;
-const SOURCE_EXTENSIONS = new Set([
-  ".ts",
-  ".mts",
-  ".cts",
-  ".js",
-  ".mjs",
-  ".cjs",
-]);
+
+function loaderForExtension(ext: string): "ts" | "tsx" | "js" | "jsx" {
+  if (ext === ".tsx") return "tsx";
+  if (ext === ".jsx") return "jsx";
+  return ext.endsWith("ts") ? "ts" : "js";
+}
 
 function classifyImportSpecifier(
   filePath: string,
@@ -387,7 +462,7 @@ function classifyImportSpecifier(
   );
 }
 
-/** Scan static import/export/require specifiers of a JS/TS file without executing it. */
+/** Scan static import/export/require specifiers of a JS/TS/JSX/TSX file without executing it. */
 export function scanStaticImports(
   filePath: string,
   bytes: Uint8Array,
@@ -395,7 +470,7 @@ export function scanStaticImports(
   location: string,
 ): ResolveOutcome<readonly string[]> {
   const ext = posix.extname(filePath).toLowerCase();
-  if (!SOURCE_EXTENSIONS.has(ext)) return ok([]);
+  if (!SCANNED_SOURCE_EXTENSIONS.has(ext)) return ok([]);
 
   let source: string;
   try {
@@ -410,8 +485,9 @@ export function scanStaticImports(
 
   let scanned: ReturnType<Bun.Transpiler["scanImports"]>;
   try {
-    const loader = ext.endsWith("ts") ? "ts" : "js";
-    scanned = new Bun.Transpiler({ loader }).scanImports(source);
+    scanned = new Bun.Transpiler({
+      loader: loaderForExtension(ext),
+    }).scanImports(source);
   } catch (error) {
     return resolveFailed(
       "invalid-type",

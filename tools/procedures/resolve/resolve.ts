@@ -3,7 +3,6 @@
  * ([ADR-0032](../../../docs/adr/ADR-0032-procedure-permissions.md),
  * [pilot protocol](../../../docs/procedure-pilot.md)).
  */
-import { lstatSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
@@ -27,6 +26,7 @@ import {
 } from "./capabilities.ts";
 import { verifyDiscoveryAssets } from "./discovery.ts";
 import { applyOverrides, bindParameters } from "./parameters.ts";
+import { readRegularFileNoFollow } from "./paths.ts";
 import { parseStudyProcedures } from "./schema.ts";
 import type {
   AssetDiff,
@@ -57,25 +57,42 @@ export interface ResolveStudyInput {
   instanceId?: string | undefined;
 }
 
+function resolveSelectionPaths(
+  def: ProcedureDefinition,
+  boundParameters: Readonly<Record<string, unknown>>,
+): ResolveOutcome<{ paths: readonly string[]; pathsFrom: string | null }> {
+  if ("paths_from" in def.selection) {
+    const pathsFrom = def.selection.paths_from;
+    const val = boundParameters[pathsFrom];
+    if (
+      !Array.isArray(val) ||
+      val.length === 0 ||
+      val.some((item) => typeof item !== "string")
+    ) {
+      return resolveFailed(
+        "invalid-type",
+        `selection.paths_from (${pathsFrom}) must resolve to a non-empty list of paths`,
+      );
+    }
+    return ok({ paths: [...val], pathsFrom });
+  }
+  const paths = [...def.selection.paths];
+  if (paths.length === 0) {
+    return resolveFailed(
+      "invalid-type",
+      "selection.paths must be a non-empty list of paths",
+    );
+  }
+  return ok({ paths, pathsFrom: null });
+}
+
 function buildExecutableSettings(
   def: ProcedureDefinition,
   boundParameters: Readonly<Record<string, unknown>>,
 ): ResolveOutcome<ExecutableSettings> {
-  const pathsFrom =
-    "paths_from" in def.selection ? def.selection.paths_from : null;
-  let paths: readonly string[];
-  if (pathsFrom !== null) {
-    const val = boundParameters[pathsFrom];
-    if (!Array.isArray(val) || val.some((item) => typeof item !== "string")) {
-      return resolveFailed(
-        "invalid-type",
-        `selection.paths_from (${pathsFrom}) did not resolve to a list of paths`,
-      );
-    }
-    paths = [...val];
-  } else {
-    paths = [...(def.selection as { paths: readonly string[] }).paths];
-  }
+  const selection = resolveSelectionPaths(def, boundParameters);
+  if (!selection.ok) return selection;
+  const { paths, pathsFrom } = selection.value;
 
   const extraParams: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(boundParameters)) {
@@ -246,7 +263,10 @@ async function assembleResolved(
     input.rawDefinition,
     input.suppliedOverrides,
     input.location,
-    { allowedReaders: input.policy?.allowedReaders },
+    {
+      allowedReaders: input.policy?.allowedReaders,
+      sanitizePolicy: input.policy?.sanitizePolicy,
+    },
   );
   if (!effectiveDef.ok) return effectiveDef;
 
@@ -302,10 +322,10 @@ async function assembleResolved(
         : { path: instructionsFile.path, sha256: instructionsFile.sha256 },
   });
 
-  const provenanceCore = {
+  // Exclude consumer-local `alias` from `sourceDigest` so two consumers pinning the same bundle share source provenance.
+  const provenanceDigestInput = {
     origin: input.origin,
     source: input.source,
-    alias: input.alias,
     qualifiedName: effectiveDef.value.name,
     revision: input.revision,
     treeId: input.treeId,
@@ -314,8 +334,9 @@ async function assembleResolved(
     assets: recordedAssets,
   };
   const provenance: ProcedureProvenance = {
-    ...provenanceCore,
-    sourceDigest: digestOf(provenanceCore),
+    ...provenanceDigestInput,
+    alias: input.alias,
+    sourceDigest: digestOf(provenanceDigestInput),
   };
 
   const repo = normalizeRepository(input.repository);
@@ -345,6 +366,10 @@ async function assembleResolved(
     contract: {
       parameters: structuredClone(input.baseDefinition.parameters),
       overridable: [...input.baseDefinition.overridable],
+      pathsFromParam:
+        "paths_from" in effectiveDef.value.selection
+          ? effectiveDef.value.selection.paths_from
+          : null,
     },
     discovery,
   });
@@ -422,7 +447,7 @@ export async function resolveCatalogProcedure(input: {
       rawDefinition,
       suppliedWith: input.with ?? {},
       suppliedOverrides: input.overrides ?? {},
-      reader: bundle.value.packageReader(packageDir),
+      reader: bundle.value.packageReader(packageDir, definitionPath),
       policy: input.policy,
       enforceCeilings: input.enforceCeilings ?? true,
       location: definitionPath,
@@ -433,39 +458,17 @@ export async function resolveCatalogProcedure(input: {
 }
 
 function readTrustedStudyFile(studyFile: string): ResolveOutcome<string> {
-  const stat = lstatSync(studyFile, { throwIfNoEntry: false });
-  if (stat === undefined) {
-    return resolveFailed("missing-file", `study file not found: ${studyFile}`, {
-      location: studyFile,
-    });
-  }
-  if (stat.isSymbolicLink()) {
-    return resolveFailed(
-      "symlink-refused",
-      `study file must not be a symbolic link`,
-      {
-        location: studyFile,
-      },
-    );
-  }
-  if (!stat.isFile()) {
-    return resolveFailed("invalid-type", `study file is not a regular file`, {
-      location: studyFile,
-    });
-  }
-  if (stat.size > MAX_YAML_BYTES) {
-    return resolveFailed(
-      "invalid-yaml",
-      `study file exceeds ${MAX_YAML_BYTES}-byte limit`,
-      {
-        location: studyFile,
-      },
-    );
-  }
+  const bytes = readRegularFileNoFollow(
+    studyFile,
+    undefined,
+    studyFile,
+    MAX_YAML_BYTES,
+  );
+  if (!bytes.ok) return bytes;
   try {
-    return ok(readFileSync(studyFile, "utf8"));
+    return ok(new TextDecoder("utf-8", { fatal: true }).decode(bytes.value));
   } catch (error) {
-    return resolveFailed("unreadable", `could not read study file`, {
+    return resolveFailed("invalid-yaml", `${studyFile} is not valid UTF-8`, {
       location: studyFile,
       cause: error,
     });
@@ -600,18 +603,19 @@ function diffAssets(
   beforeAssets: readonly RecordedAsset[],
   afterAssets: readonly RecordedAsset[],
 ): AssetDiff[] {
-  const prevMap = new Map(beforeAssets.map((a) => [a.path, a]));
-  const nextMap = new Map(afterAssets.map((a) => [a.path, a]));
-  const paths = [...new Set([...prevMap.keys(), ...nextMap.keys()])].sort(
+  const keyOf = (a: RecordedAsset) => `${a.role}:${a.path}`;
+  const prevMap = new Map(beforeAssets.map((a) => [keyOf(a), a]));
+  const nextMap = new Map(afterAssets.map((a) => [keyOf(a), a]));
+  const keys = [...new Set([...prevMap.keys(), ...nextMap.keys()])].sort(
     byCodeUnit,
   );
   const diffs: AssetDiff[] = [];
-  for (const path of paths) {
-    const before = prevMap.get(path);
-    const after = nextMap.get(path);
+  for (const key of keys) {
+    const before = prevMap.get(key);
+    const after = nextMap.get(key);
     if (before === undefined && after !== undefined) {
       diffs.push({
-        path,
+        path: after.path,
         role: after.role,
         change: "added",
         beforeSha256: null,
@@ -619,7 +623,7 @@ function diffAssets(
       });
     } else if (before !== undefined && after === undefined) {
       diffs.push({
-        path,
+        path: before.path,
         role: before.role,
         change: "removed",
         beforeSha256: before.sha256,
@@ -631,7 +635,7 @@ function diffAssets(
       before.sha256 !== after.sha256
     ) {
       diffs.push({
-        path,
+        path: after.path,
         role: after.role,
         change: "modified",
         beforeSha256: before.sha256,

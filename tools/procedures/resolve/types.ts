@@ -383,6 +383,7 @@ export interface ResolvedProcedure {
   contract: {
     parameters: Readonly<Record<string, ParameterSpec>>;
     overridable: readonly OverridableLeaf[];
+    pathsFromParam: string | null;
   };
   discovery: ValidatedDiscovery | null;
 }

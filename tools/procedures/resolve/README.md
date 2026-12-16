@@ -77,7 +77,8 @@ and `2` reports a usage error in plain text.
 | `yaml.ts` | Bounded YAML parsing with duplicate-key, depth, node and alias refusal |
 | `paths.ts` | Relative-path confinement, Git object hash verification, local file reads without symlinks and static check import scanning |
 | `bundle.ts` | Verified local Git catalog bundle reader (`catalog.yaml` version 1) and trusted inline directory reader |
-| `schema.ts` | Procedure definition and `study.yaml` validation, including duration parsing and overridable allowlists |
+| `schema-params.ts` | Duration, closed-key, allowlist and typed parameter-spec validators |
+| `schema.ts` | Procedure definition and `study.yaml` validation, including overridable allowlists |
 | `discovery.ts` | Optional Jig Exchange `discovery` validation and package-confined asset verification |
 | `parameters.ts` | Typed `with` parameter binding and explicitly overridable leaf application with full revalidation |
 | `capabilities.ts` | Host source authorization, capability intersection against `grants.ts`, ceiling enforcement and `ProcedureInstance` handoff |

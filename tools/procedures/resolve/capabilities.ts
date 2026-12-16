@@ -76,14 +76,34 @@ export function requestedLimitsOf(
     checkMs: settings.budget.checkTimeoutMs,
   };
   if (settings.agent !== null) limits.judgeMs = settings.budget.judgeTimeoutMs;
-  if (settings.budget.inputTokens !== null)
+  if (settings.budget.inputTokens !== null) {
     limits.inputTokens = settings.budget.inputTokens;
-  if (settings.budget.outputTokens !== null)
+  }
+  if (settings.budget.outputTokens !== null) {
     limits.outputTokens = settings.budget.outputTokens;
+  }
   if (settings.budget.procedureMicros !== null) {
     limits.procedureMicros = settings.budget.procedureMicros;
   }
   return limits;
+}
+
+/** Tighten every limit in `CEILINGS` against the host's effective ceilings. */
+function tightenedLimitsOf(
+  requested: Partial<Limits>,
+  ceilings: Limits,
+): Partial<Limits> {
+  const out: Partial<Record<keyof Limits, number>> = {};
+  for (const key of Object.keys(CEILINGS) as (keyof Limits)[]) {
+    const req = requested[key];
+    const ceil = ceilings[key];
+    if (req !== undefined) {
+      out[key] = Math.min(req, ceil);
+    } else if (ceil < CEILINGS[key]) {
+      out[key] = ceil;
+    }
+  }
+  return out;
 }
 
 /** Enforce that requested limits do not relax the host/pilot ceilings before execution. */
@@ -148,6 +168,7 @@ function resolveHostGrant(
   instanceId: string,
   settings: ExecutableSettings,
   requestedLimits: Partial<Limits>,
+  ceilings: Limits,
   policy: HostPolicy | undefined,
 ): {
   grantedAccess: readonly Access[];
@@ -159,8 +180,9 @@ function resolveHostGrant(
 } {
   if (policy?.grants === undefined) {
     const missing = settings.access.map((acc) => `access:${acc}`);
-    if (settings.agent !== null)
+    if (settings.agent !== null) {
       missing.push(`profile:${settings.agent.profile}`);
+    }
     return {
       grantedAccess: [],
       grantedProfile: null,
@@ -175,23 +197,28 @@ function resolveHostGrant(
       repository,
       instance: instanceId,
       access: settings.access,
-      limits: requestedLimits,
+      profile: settings.agent?.profile,
+      limits: tightenedLimitsOf(requestedLimits, ceilings),
     },
     policy.grants,
   );
   if (!authority.ok) {
+    const missing = settings.access.map((acc) => `access:${acc}`);
+    if (settings.agent !== null) {
+      missing.push(`profile:${settings.agent.profile}`);
+    }
     return {
       grantedAccess: [],
       grantedProfile: null,
       grantedLimits: null,
       hostBinding: null,
-      missing: settings.access.map((acc) => `access:${acc}`),
+      missing,
       denialReason: authority.failure.reason,
     };
   }
   return {
     grantedAccess: [...settings.access],
-    grantedProfile: settings.agent?.profile ?? null,
+    grantedProfile: settings.agent === null ? null : authority.value.profile,
     grantedLimits: authority.value.limits,
     hostBinding: authority.value.binding,
     missing: [],
@@ -220,11 +247,13 @@ export function evaluateCapabilities(input: {
     instanceId,
     settings,
     requestedLimits,
+    ceilings,
     policy,
   );
   const missing = [...policyCheck.missing, ...hostCheck.missing];
   let denialReason = hostCheck.denialReason;
-  if (policy?.runnerConfined === false) {
+  // ADR-0032 §3: fail closed unless confinement has been explicitly verified.
+  if (policy?.runnerConfined !== true) {
     missing.push("runner:confinement");
     denialReason ??= "runner confinement has not been verified on this host";
   }
@@ -280,6 +309,15 @@ export function toProcedureInstance(
     }
   }
 
+  const parameters: Record<string, unknown> = {
+    ...resolved.requested.executableSettings.parameters,
+  };
+  if (resolved.contract.pathsFromParam !== null) {
+    parameters[resolved.contract.pathsFromParam] = [
+      ...resolved.requested.executableSettings.selection.paths,
+    ];
+  }
+
   return ok({
     id: resolved.id,
     repository: resolved.repository,
@@ -289,10 +327,10 @@ export function toProcedureInstance(
       ...resolved.executableAssets.program.slice(1).map((f) => ({ ...f })),
     ],
     instructions: { ...resolved.executableAssets.instructions },
-    parameters: {
-      ...resolved.requested.executableSettings.parameters,
-      paths: [...resolved.requested.executableSettings.selection.paths],
-    },
-    limits: { ...resolved.capabilities.requested.limits },
+    parameters,
+    limits:
+      resolved.capabilities.granted.limits === null
+        ? { ...resolved.capabilities.requested.limits }
+        : { ...resolved.capabilities.granted.limits },
   });
 }
