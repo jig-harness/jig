@@ -16,10 +16,11 @@ interface ScreenReader {
     facets: readonly Facet[],
     key: string,
     signal: AbortSignal,
+    options: { editOnly: true },
   ): Promise<Facet[]>;
 }
 
-/** Check only empty fields. Keep their values intact for ranking and admission. */
+/** Check only empty fields, on the screen a repair would write through. Keep their values intact for ranking and admission. */
 export async function withScreenCoverage<T extends ScreenIssue>(
   tracker: ScreenReader,
   issue: T,
@@ -40,6 +41,7 @@ export async function withScreenCoverage<T extends ScreenIssue>(
     missing,
     issue.identifier,
     signal,
+    { editOnly: true },
   );
   return { ...issue, unavailableFacets };
 }

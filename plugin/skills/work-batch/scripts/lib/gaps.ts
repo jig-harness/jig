@@ -15,6 +15,7 @@
 
 import { withScreenCoverage } from "../../../../shared/facet-screens.ts";
 import { JIRA_TIMEOUT_MS } from "../../../do-item/scripts/lib/tracker/jira/transport.ts";
+import { currentMs } from "../../../../shared/time.ts";
 import type {
   PoolIssue,
   Tracker,
@@ -139,7 +140,7 @@ export async function readPool(
   poolLabels: string[],
   policy: BatchPolicy,
   warnings: string[],
-  signal = batchScreenSignal(),
+  allowance = batchScreenAllowance(),
 ): Promise<{ issues: PoolIssue[]; sizeGaps: PoolIssue[] }> {
   const issues = await tracker.openIssues(
     policy.facets
@@ -166,7 +167,7 @@ export async function readPool(
     );
     return {
       issues,
-      sizeGaps: await batchScreens(tracker, policy, sizeGaps, signal),
+      sizeGaps: await batchScreens(tracker, policy, sizeGaps, allowance),
     };
   } catch (err) {
     warnings.push(
@@ -222,23 +223,38 @@ export function gapLines(
   ];
 }
 
-/** All screen checks in one proposal share one tracker request allowance. */
-export function batchScreenSignal() {
-  return AbortSignal.timeout(JIRA_TIMEOUT_MS);
+/**
+ * All screen checks in one proposal share one tracker request allowance. Only
+ * time spent checking screens counts, so a slow read between checks leaves it.
+ */
+export function batchScreenAllowance(total = JIRA_TIMEOUT_MS) {
+  let left = total;
+  return async <T>(check: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const signal = AbortSignal.timeout(left);
+    const started = currentMs();
+    try {
+      return await check(signal);
+    } finally {
+      left = Math.max(0, left - (currentMs() - started));
+    }
+  };
 }
+export type BatchScreenAllowance = ReturnType<typeof batchScreenAllowance>;
 
 /** Check only the fields whose absence can lead to advice about batching. */
 export async function batchScreens(
   tracker: Tracker,
   policy: BatchPolicy,
   issues: PoolIssue[],
-  signal: AbortSignal,
+  allowance: BatchScreenAllowance,
 ) {
   if (!policy.facets || !tracker.unavailableFacets) return issues;
-  const checked: PoolIssue[] = [];
-  for (const issue of issues)
-    checked.push(await withScreenCoverage(tracker, issue, signal, ["size"]));
-  return checked;
+  return allowance(async (signal) => {
+    const checked: PoolIssue[] = [];
+    for (const issue of issues)
+      checked.push(await withScreenCoverage(tracker, issue, signal, ["size"]));
+    return checked;
+  });
 }
 
 /** A seed or fixed member may be outside the sized pool. */
@@ -246,10 +262,12 @@ export async function batchIssue(
   tracker: Tracker,
   policy: BatchPolicy,
   key: string,
-  signal: AbortSignal,
+  allowance: BatchScreenAllowance,
 ) {
   const issue = await tracker.poolIssue(key);
   return issue && policy.facets
-    ? withScreenCoverage(tracker, issue, signal, ["size"])
+    ? allowance((signal) =>
+        withScreenCoverage(tracker, issue, signal, ["size"]),
+      )
     : issue;
 }

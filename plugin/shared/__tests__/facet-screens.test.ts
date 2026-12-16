@@ -24,5 +24,7 @@ test("screen reads share the caller's signal and never start after cancellation"
   await expect(
     withScreenCoverage(tracker, issue, controller.signal),
   ).rejects.toThrow();
-  expect(reads).toEqual([["Task", ["size"], "item", controller.signal]]);
+  expect(reads).toEqual([
+    ["Task", ["size"], "item", controller.signal, { editOnly: true }],
+  ]);
 });
