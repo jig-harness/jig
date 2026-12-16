@@ -254,6 +254,20 @@ changes are marked **Breaking** and say what a consumer changes.
   the link and checks
   one handoff record and demonstrates the cases. The glossary defines a
   delivery goal and an outcome check.
+- [M7](modules/M7-pr-lifecycle-review/README.md#checking-a-description-against-the-diff-a-study)
+  has a study-backed practice for checking a pull request description
+  against a blind reading of the diff: the account is written from the
+  diff and bounded code context alone before a comparison sees the
+  description, material discrepancies cite evidence in the diff, known
+  examples stay apart, and an independent grader evaluates shuffled
+  claims without arm labels. Ordinary semantic review is preserved, and
+  the practice is not checking intent. Jig adds no mandatory review or
+  gate; an experimental, read-only study
+  ([tools/blind-reading/](tools/blind-reading/README.md)) prepares the
+  frozen sample and blind packets, shuffles the claims and grades them,
+  and its [design](design/blind-reading-study.md) names the result
+  that would justify a larger trial.
+- The glossary defines a blind reading and checking intent.
 
 ### Changed
 
@@ -474,6 +488,16 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.433.0] - 2026-12-16
+
+`jig worker run` can hand a brief background from the parent session and keep a worker session across runs.
+
+### Added
+
+- `jig worker run --context-file <file>` adds up to 48 KiB of background text, masked for credentials and emails, to every brief's prompt as a section the worker treats as data and not as instructions.
+- `jig worker run --session-key <key>` continues the same Claude Code worker session across sequential runs of one parent session (one `--brief`, `--mode ro` or `inplace`), and falls back to a fresh session with the reason in the manifest's `session.note`. Records expire with `workers.ttl`.
+- The worker manifest and telemetry record whether context was attached and whether a session was reused.
 
 ## [0.432.0] - 2026-12-16
 
@@ -15593,7 +15617,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.432.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.433.0...HEAD
+[0.433.0]: https://github.com/jig-harness/jig/compare/v0.432.0...v0.433.0
 [0.432.0]: https://github.com/jig-harness/jig/compare/v0.431.0...v0.432.0
 [0.431.0]: https://github.com/jig-harness/jig/compare/v0.430.1...v0.431.0
 [0.430.1]: https://github.com/jig-harness/jig/compare/v0.430.0...v0.430.1
