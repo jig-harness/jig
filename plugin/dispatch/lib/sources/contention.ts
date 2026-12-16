@@ -115,6 +115,13 @@ function catalogRecord(
   };
 }
 
+/** Why a tick that could read the catalog holds no text of it. */
+function catalogUnread(path: string | null, contention: Contention): string {
+  return path === null
+    ? "the repository's configuration names no change-area catalog"
+    : (contention.failure ?? "the change-area catalog was not read");
+}
+
 /**
  * Decide serialization for one repository, report it, and keep its holds.
  * Only the host that owns the repository writes the holds and their rows in
@@ -140,11 +147,16 @@ export async function observeContention(
   prFiles?: FilesObservation;
   /** The catalog's text on the default branch, where this tick read it; `null` when the branch has none. */
   catalogText?: string | null;
+  /** Why `catalogText` is absent. */
+  catalogUnread?: string;
 }> {
   // A later forge read (for example merged follow-ups) must not hide a
   // complete open listing: changed-file evidence remains useful and its own
   // failed record still prevents action for this tick.
-  if (!forge.openReadable) return { serialized: UNREAD_CONTENTION };
+  const forgeUnread =
+    "the pull requests did not read this tick, so the change-area catalog was not read";
+  if (!forge.openReadable)
+    return { serialized: UNREAD_CONTENTION, catalogUnread: forgeUnread };
   const merged = new Set(forge.merged.map((m) => m.number));
   const drives = forge.drives.filter((d) => !merged.has(d.number));
   const prFiles = await observePrFiles(
@@ -174,12 +186,18 @@ export async function observeContention(
   // A complete open listing is enough to observe changed files, but it is
   // not enough to settle serialization after any later forge read failed.
   // In particular, retaining an empty drive set here would end live holds.
-  if (!forge.ok) return { serialized: UNREAD_CONTENTION, prFiles };
+  if (!forge.ok)
+    return {
+      serialized: UNREAD_CONTENTION,
+      prFiles,
+      catalogUnread: forgeUnread,
+    };
   const path = configuredCatalog(values);
   if (skipped !== null && path !== null)
     return {
       serialized: skippedContention(repo, report, drives, path, skipped, bound),
       prFiles,
+      catalogUnread: `the change-area catalog was not read: ${skipped}`,
     };
   const where = `${repo.slug}@${repo.defaultBranch}:${path ?? ""}`;
   let catalogText: string | null | undefined;
@@ -231,7 +249,9 @@ export async function observeContention(
   const observed = {
     serialized: contention,
     prFiles,
-    ...(catalogText === undefined ? {} : { catalogText }),
+    ...(catalogText === undefined
+      ? { catalogUnread: catalogUnread(path, contention) }
+      : { catalogText }),
   };
   if (forge.owner === false) return observed;
   for (const reason of settleHolds(repo.slug, contention, isoFromMs(nowMs)))

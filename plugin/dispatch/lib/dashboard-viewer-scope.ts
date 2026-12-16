@@ -15,6 +15,7 @@
 import type {
   HubHealth,
   LineAnsweredHold,
+  LineHealth,
   LineHost,
   LineNeed,
   LineReady,
@@ -27,18 +28,23 @@ import type {
   DashboardHealthSummary,
   LineSummaryCounts,
 } from "./dashboard-relay-contract.ts";
-import type { ReportedRepoLine } from "../../hub/core/feed-fold.ts";
 import type { LogRow } from "./log.ts";
 
 const SPEND_PREFIX = "spend-against-host:";
 
-/** One log row as a viewer without fleet visibility receives it: no account, transcript or diagnostic path. */
+/** One log row as a viewer without fleet visibility receives it: no account, Jig release, transcript or diagnostic path. */
 export function publicLogRow(row: LogRow): LogRow {
   if (row.kind === "ended") {
-    const { transcript: _transcript, diagnostic: _diagnostic, ...rest } = row;
+    const {
+      release: _release,
+      transcript: _transcript,
+      diagnostic: _diagnostic,
+      ...rest
+    } = row;
     return { ...rest, account: "" };
   }
-  return { ...row, account: null };
+  const { release: _release, ...rest } = row;
+  return { ...rest, account: null };
 }
 
 /** Authenticated viewer grant evaluated on the server before serialization. */
@@ -163,9 +169,10 @@ function filterHostsForViewer(
       viewerAllowsRepo(scope, repo),
     );
     if (scope.repositories !== "all" && repositories.length === 0) continue;
-    const { capacity, resources, ...base } = host;
+    const { capacity, resources, version, ...base } = host;
     kept.push({
       ...base,
+      version: fleet ? version : null,
       repositories,
       ...(fleet && capacity !== undefined ? { capacity } : {}),
       ...(fleet && resources !== undefined ? { resources } : {}),
@@ -342,6 +349,8 @@ export function filterLineSnapshotForViewer(
     localValues: _localValues,
     prioritiesEnforceReason: _prioritiesEnforceReason,
     ingested: _ingested,
+    plugin: _plugin,
+    exitStatus: _exitStatus,
     accounts: _accounts,
     lastAccount: _lastAccount,
     sessions: _sessions,
@@ -353,6 +362,7 @@ export function filterLineSnapshotForViewer(
     parks: _parks,
     settled: _settled,
     answeredHolds: _answeredHolds,
+    work: _work,
     hosts: _hosts,
     hubHealth: _hubHealth,
     health: _health,
@@ -371,12 +381,15 @@ export function filterLineSnapshotForViewer(
     scope,
     fleet,
   );
+  const work = keepReposOf(line.work, scope);
   const hosts = filterHostsPart(line.hosts, scope);
   const hubHealth = filterHubHealthPart(line.hubHealth, hosts, scope);
   const health = filterHealthPart(line.health, scope, healthScoped);
 
   const filtered: LineSnapshot = {
     ...publicBase,
+    plugin: fleet ? line.plugin : null,
+    exitStatus: fleet ? line.exitStatus : null,
     accounts: fleet ? line.accounts : [],
     lastAccount: fleet ? line.lastAccount : null,
     repos,
@@ -388,6 +401,7 @@ export function filterLineSnapshotForViewer(
     ...(parks === undefined ? {} : { parks }),
     ...(settled === undefined ? {} : { settled }),
     ...(answeredHolds === undefined ? {} : { answeredHolds }),
+    ...(work === undefined ? {} : { work }),
     ...(hosts === undefined ? {} : { hosts }),
     ...(hubHealth === undefined ? {} : { hubHealth }),
     ...(health === undefined ? {} : { health }),
@@ -399,38 +413,28 @@ export function filterLineSnapshotForViewer(
   };
 }
 
-/** Filter one hub feed `ReportedRepoLine` against `scope` before it leaves `/feed`. */
-export function filterReportedLineForViewer(
-  line: ReportedRepoLine,
+/** Withhold a `LineHealth`'s host capacity figures from a viewer without fleet visibility. */
+export function filterLineHealthForViewer(
+  health: LineHealth,
   scope: ViewerScope,
-): ReportedRepoLine | null {
-  const fleet = viewerSeesFleetResources(scope);
-  if (!viewerAllowsRepo(scope, repoSlugOf(line.repo))) return null;
+): LineHealth {
+  if (viewerSeesFleetResources(scope)) return health;
+  const gap = {
+    field: "slots",
+    reason: "what a host runs is shown to a viewer of the whole fleet only",
+  };
+  const gaps = health.gaps.some(
+    (existing) =>
+      existing.field === gap.field && existing.reason === gap.reason,
+  )
+    ? health.gaps
+    : [...health.gaps, gap];
   return {
-    ...line,
-    repo: fleet ? line.repo : { ...line.repo, path: "" },
-    sessions: line.sessions
-      .filter((session) => viewerAllowsRepo(scope, session.repo))
-      .map((session) =>
-        fleet ? session : { ...session, account: "", workspace: null },
-      ),
-    needs: line.needs
-      .filter((need) => viewerAllowsRepo(scope, need.repo))
-      .map((need) => (fleet ? need : publicNeed(need))),
-    queue: line.queue.filter((item) => viewerAllowsRepo(scope, item.repo)),
-    ready: line.ready
-      .filter((card) => viewerAllowsRepo(scope, card.repo))
-      .map((card) => filterReadyCard(card, scope)),
-    carried: line.carried.filter((entry) =>
-      viewerAllowsRepo(scope, entry.repo),
-    ),
-    parks: line.parks.filter((park) => viewerAllowsRepo(scope, park.repo)),
-    settled: line.settled.filter((entry) =>
-      viewerAllowsRepo(scope, entry.repo),
-    ),
-    answeredHolds: line.answeredHolds
-      .map((hold) => filterAnsweredHold(hold, scope, fleet))
-      .filter((hold): hold is LineAnsweredHold => hold !== null),
+    ...health,
+    busy: null,
+    slots: null,
+    hosts: health.hosts.map((host) => ({ ...host, busy: null, slots: null })),
+    gaps,
   };
 }
 

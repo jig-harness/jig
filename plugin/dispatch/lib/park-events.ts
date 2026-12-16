@@ -19,7 +19,11 @@
  * (`owner` in the machine file) writes rows. The line keeps an ingested
  * identity only while a ledger it read lists its receipt.
  */
-import { answerView, answerWords } from "../../shared/decision-card.ts";
+import {
+  answerView,
+  answerWords,
+  type ShownAnswer,
+} from "../../shared/decision-card.ts";
 import {
   parkOccurrence,
   type ResolutionReceipt,
@@ -98,6 +102,7 @@ export interface ParkLeft {
   target: string;
   /** The park's key: the decision a need on the target carried. */
   key: string;
+  kind: LinePark["kind"];
   /** The framing the park carried; `null` when it had none. */
   digest: string | null;
   /** When it was parked; the occurrence's time. */
@@ -105,6 +110,8 @@ export interface ParkLeft {
   outcome: ParkFacts["outcome"];
   /** When it left: the receipt's time, else the tick's. */
   at: string;
+  /** The answers the receipt consumed, one a person; empty when none was. */
+  answers: ShownAnswer[];
   /** The people whose answers the receipt consumed. */
   people: string[];
   /** The first answer's option, when it chose one. */
@@ -240,18 +247,21 @@ function receiptRow(slug: string, pr: number, r: ResolutionReceipt): EventRow {
 /** How a park whose receipt this tick ingested left, for the need that held it. */
 function receiptLeft(slug: string, pr: number, r: ResolutionReceipt): ParkLeft {
   const first = r.answers[0];
+  const answers = r.answers.map(answerView);
   return {
     repo: slug,
     target: `PR #${pr}`,
     key: r.key,
+    kind: r.kind,
     digest: r.digest ?? null,
     parkedAt: r.parkedAt ?? null,
     outcome: r.outcome,
     at: r.resolvedAt,
+    answers,
     people: [...new Set(r.answers.map((a) => a.author))],
     option: first?.choice?.option ?? null,
     recommended: first?.choice?.recommended ?? null,
-    words: r.answers.map((a) => answerWords(answerView(a))),
+    words: answers.map(answerWords),
     url: first?.url ?? null,
   };
 }
@@ -352,10 +362,12 @@ function carriedParks(
         repo: p.repo,
         target: `PR #${p.pr}`,
         key: p.key,
+        kind: p.kind,
         digest: p.digest ?? null,
         parkedAt: p.parkedAt ?? null,
         outcome: "removed",
         at: nowIso,
+        answers: [],
         people: [],
         option: null,
         recommended: null,

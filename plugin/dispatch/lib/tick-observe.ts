@@ -530,7 +530,7 @@ export async function observeRepo(
   );
 
   const held = heldPullRequests(labels, [...forge.open, ...forge.merged]);
-  const { serialized, prFiles, catalogText } = await timer.time("observe", () =>
+  const contention = await timer.time("observe", () =>
     pool.run(async () => {
       const skipped = await optionalSkipped(reads, context.bound);
       const threads = boundedThreads(
@@ -574,6 +574,7 @@ export async function observeRepo(
       );
     }),
   );
+  const { serialized, prFiles, catalogText, catalogUnread } = contention;
   // The footprints overlap weighs, through the tracker the tick opened.
   const overlap = await timer.time("observe", () =>
     pool.run(() =>
@@ -584,6 +585,7 @@ export async function observeRepo(
         claimed: tracked.claimed,
         records,
         catalogText,
+        catalogUnread,
         where: `${repo.slug}@${repo.defaultBranch}`,
         nowMs,
         bound: context.bound,
