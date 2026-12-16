@@ -661,14 +661,25 @@ describe("a row that stays", () => {
       (await guestLine({ needs: [{ ...need, url }] })).needs[0]?.url;
     for (const url of [PULL, "https://linear.app/acme/issue/ENG-4/fix"])
       expect(await urlOf(url)).toBe(url);
+    expect(await urlOf("https://example.com/priv")).toBeNull();
+    // An allowed page with a disallowed component keeps the row and withholds its link.
+    for (const url of [
+      "https://github.com/acme/alpha/pull/7?token=priv",
+      "https://user:priv@github.com/acme/alpha/pull/7",
+      "https://github.com/acme/alpha/pull/7#other",
+    ])
+      expect(await urlOf(url)).toBeNull();
+    // A URL that names another repository (or tracker owner) contradicts the row's envelope.
     for (const url of [
       "https://github.com/acme/secret",
       "https://github.com/acme/secret/releases/tag/v1",
       "https://github.com/acme/secret/milestone/3",
       "https://github.com/acme/alpha/../secret/pull/9",
-      "https://example.com/priv",
+      "https://linear.app/other/issue/ENG-4/fix",
     ])
-      expect(await urlOf(url)).toBeNull();
+      expect(
+        (await guestLine({ needs: [{ ...need, url }] })).needs[0]?.url,
+      ).toBeUndefined();
   });
 
   test("shows no link to another repository in any part of a question or its answer", async () => {
@@ -734,10 +745,10 @@ describe("a row that stays", () => {
       await settledBy(["acme/secret#9", "PR #7", "#3"], ["q-9", "q-7", "q-3"]),
     ).toMatchObject({
       targets: ["PR #7", "#3"],
-      questions: ["q-7", "q-3"],
+      questions: undefined,
       title: null,
     });
-    // Which of two questions belongs to which of three targets is not known.
+    // Which question belongs to which of the visible targets is not known.
     expect(
       (await settledBy(["acme/secret#9", "PR #7", "#3"], ["q-9", "q-7"]))
         .questions,
@@ -834,13 +845,14 @@ describe("what a list viewer is told about the hosts", () => {
     expect(folded).toMatchObject({ plugin: null, exitStatus: null });
   });
 
-  test("is that the log held more rows than were read, however many of them it may see", async () => {
+  test("applies its limit to visible rows, after withheld rows are filtered out", async () => {
     const unseen = ["", "", ""].map((target) =>
       happened("notices_read", { target }),
     );
     const rows = [outcome("acme/alpha", "ended 1", "PR #7"), ...unseen];
     expect(await guestLog(rows, { ...LOG, limit: 2 })).toMatchObject({
-      truncated: true,
+      total: 1,
+      truncated: false,
     });
     expect(await guestLog(rows, { ...LOG, limit: 4 })).toMatchObject({
       total: 1,

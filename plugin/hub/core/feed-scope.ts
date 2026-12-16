@@ -47,6 +47,7 @@ import {
   plain,
   posted,
   readsItem,
+  readsCommentLink,
   readsRow,
   record,
   type Shape,
@@ -314,7 +315,7 @@ export function scopeOutcome(
   if (seesFleet(grant)) return row;
   const ended = row.kind === "ended";
   if (
-    !readsRow(grant, row) ||
+    !readsRow(grant, { ...row, repo: place.repository }) ||
     (!ended && !PUBLIC_EVENTS.has(String(row.event)))
   )
     return null;
@@ -387,7 +388,12 @@ const BODY_SCOPES: ReadonlyMap<string, BodyScope> = new Map<string, BodyScope>([
   ],
   [
     "correspondence",
-    (grant, _place, body) => {
+    (grant, place, body) => {
+      if (
+        typeof body.pr !== "number" ||
+        !readsCommentLink(grant, body.url, place.repository, body.pr)
+      )
+        return null;
       const comment = shaped(CORRESPONDENCE, body, grant);
       return { key: JSON.stringify([comment.pr, comment.id]), body: comment };
     },

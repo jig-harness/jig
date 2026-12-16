@@ -52,6 +52,7 @@ const links = {
 const answers: Full<NonNullable<LineDecision["answers"]>> = [
   {
     author: "mia",
+    authenticatedBy: "forge",
     at: AT,
     url: `${PULL}#issuecomment-1`,
     choice: { option: "Keep", recommended: true, form: "approve" },
@@ -119,6 +120,7 @@ const decision = (
     answer: `${PULL}#issuecomment-1 ${AT}`,
     option: "Keep",
     author: "mia",
+    authenticatedBy: "forge",
     outcome: "refused",
     detail: "no",
   },
@@ -260,6 +262,7 @@ const work: Reported<LineWork> = {
   observedAt: AT,
   priority,
   head: "h7",
+  base: "h7",
   areas,
   diff: { files: 1, additions: 2, deletions: 3 },
   rounds: [
@@ -634,7 +637,6 @@ const POSTED: Readonly<Record<string, readonly string[]>> = {
       ".title",
       ".says",
       ".waitingFor",
-      ".command",
       ".requested[]",
       ".failing[]",
       ".evidence.releases[].title",

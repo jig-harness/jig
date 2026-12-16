@@ -55,6 +55,7 @@ const work = (fields: Partial<LineWork> = {}): LineWork => ({
   observedAt: NOW,
   priority: { value: "unset", readAt: NOW },
   head: HEAD,
+  base: null,
   areas: [],
   diff: { files: 1, additions: 2, deletions: 0 },
   rounds: [],
@@ -130,8 +131,8 @@ describe("reading a line", () => {
   it("leaves out only the evidence it cannot read", () => {
     const round = {
       round: 1,
-      head: null,
-      at: null,
+      head: HEAD,
+      at: NOW,
       newComments: 0,
       unresolved: null,
       buildFailed: false,
@@ -308,6 +309,10 @@ describe("gathering a repository's work", () => {
       diff: { files: 2, additions: 30, deletions: 4 },
       gaps: [
         {
+          field: "priority",
+          reason: "as an earlier tick read it: the tracker read did not say",
+        },
+        {
           field: "areas",
           reason:
             "as an earlier tick read it: its changed files did not read: the tick reached its read limit",
@@ -321,7 +326,11 @@ describe("gathering a repository's work", () => {
     });
     const moved = short("b".repeat(40));
     expect([moved?.areas, moved?.diff]).toEqual([null, null]);
-    expect(moved?.gaps.map((g) => g.field)).toEqual(["areas", "diff"]);
+    expect(moved?.gaps.map((g) => g.field)).toEqual([
+      "priority",
+      "areas",
+      "diff",
+    ]);
   });
 
   it("says that a head kept through a failed listing is an earlier tick's", () => {

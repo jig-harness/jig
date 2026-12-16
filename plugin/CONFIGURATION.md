@@ -2888,7 +2888,7 @@ See [the dashboard's availability and host checks](README.md#the-dispatcher)
 and [opening it from a phone](phone-access.md).
 
 Apart from the act route `dashboard.acts` turns on, the dashboard only reads. Besides the page, `GET /state`, `GET /rows`,
-`GET /receipt` and `GET /pr`, it answers three reads over what the host
+`GET /receipt` and `GET /pr`, it answers the reads over what the host
 recorded, each as `{ok: true, value}` or a coded failure, under the same token
 and host checks:
 

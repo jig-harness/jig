@@ -341,7 +341,11 @@ class ActRoute {
           `nothing was sent: the act log cannot be written (${begun.failure.reason})`,
         ),
       );
-    const ran = await this.runConfirmed(spent.value, held?.digest ?? "");
+    const ran = await this.runConfirmed(
+      spent.value,
+      held?.digest ?? "",
+      held?.asked ?? {},
+    );
     if (!ran.ok && ran.failure.code === "plan-changed")
       return this.refuse(
         described,
@@ -350,10 +354,11 @@ class ActRoute {
     return this.sent(described, ran);
   }
 
-  /** Plan `request` again and, only when the plan is still `digest`, send it; the target is held throughout. */
+  /** Plan `request` again and, only when the plan and its question are still the confirmed ones, send it; the target is held throughout. */
   private async runConfirmed(
     request: ActRequest,
     digest: string,
+    expected: ActAsked,
   ): Promise<Awaited<ReturnType<ActRunner>>> {
     const { run = spawnSend, entry = JIG } = this.options;
     const environment = sendEnvironment(
@@ -372,6 +377,12 @@ class ActRoute {
         return failed(
           "plan-changed",
           "the plan changed since it was confirmed (its target or the forge login moved); plan the act again",
+        );
+      const asked = actQuestion(this.options.root, request);
+      if (!sameAsked(asked, expected))
+        return failed(
+          "plan-changed",
+          "the question this act answers changed since it was confirmed; plan the act again",
         );
       return await run(sendArgv(entry, request, false), environment, deadline);
     } finally {
@@ -416,11 +427,13 @@ class ActRoute {
     const exit = ran.ok ? ran.value.exit : null;
     const undo = ran.ok ? planRow(ran.value.stdout, "undo") : null;
     const ended = { ...line, at: isoFromMs(this.options.now()) };
+    const sentUrl = ran.ok ? planRow(ran.value.stdout, "sent") : null;
     const wrote = appendAct(this.logPath, {
       ...ended,
       outcome: exit === 0 ? "sent" : "failed",
       exit,
       undo,
+      ...(sentUrl === null ? {} : { sentUrl }),
       ...(ran.ok ? {} : { code: ran.failure.code, reason: ran.failure.reason }),
     });
     if (!wrote.ok) {
@@ -458,6 +471,11 @@ class ActRoute {
     );
     return failure(503, read.failure.code, read.failure.reason);
   }
+}
+
+/** Whether two readings of what an act answers name the same question and framing. */
+function sameAsked(a: ActAsked, b: ActAsked): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** The question a log line names, or why it names none. */

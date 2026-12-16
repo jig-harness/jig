@@ -121,8 +121,15 @@ const ITEM = new RegExp(`^(?:(${NAME})?#\\d+|[A-Z][A-Z0-9_]*-\\d+)$`);
 const ADDRESS = new RegExp(
   `^[a-z]+@(${NAME})(?:#(?:\\d+|[A-Z][A-Z0-9_]*-\\d+))?$`,
 );
-/** Where a tracker that keeps its own site shows an item. */
-const TRACKER_PAGE = /\/(?:browse|issue)\/[A-Za-z][A-Za-z0-9_]*-\d+(?:\/|$)/;
+/** The forge a repository page is served from. */
+const FORGE_HOST = "github.com";
+/** Where a tracker that keeps its own site shows an item, under its repository owner's workspace. */
+const TRACKER_HOST = "linear.app";
+const TRACKER_PAGE =
+  /^\/([^/]+)\/(?:browse|issue)\/[A-Za-z][A-Za-z0-9_]*-\d+(?:\/|$)/;
+/** A comment's anchor on a forge page; any other query or fragment is not allowed. */
+const COMMENT_FRAGMENT =
+  /^#(?:issuecomment-|discussion_r|comment-)[A-Za-z0-9_-]+$/;
 
 /** Whether `value` has the form `form` and names no repository outside the grant. */
 function names(form: RegExp, value: unknown, grant: ViewerGrant): boolean {
@@ -143,34 +150,142 @@ export const readsItem = (grant: ViewerGrant, key: unknown): boolean =>
 export const readsTarget = (grant: ViewerGrant, target: unknown): boolean =>
   isPull(target) || readsItem(grant, target);
 
-/** Whether `url` is a page of a granted repository on its forge, or of an item on a tracker's own site. Any other address may belong to anything, so it is not readable. */
+/** Whether the grant covers a repository owned by `owner`, for a tracker workspace the owner runs. */
+function grantAllowsOwner(grant: ViewerGrant, owner: string): boolean {
+  if (grant.repositories === "all") return true;
+  return grant.repositories.some((repo) => repo.split("/")[0] === owner);
+}
+
+/** A URL with only the components a forge or tracker page uses: no credentials, query or foreign port. */
+function pageUrl(url: unknown): URL | null {
+  if (typeof url !== "string" || !URL.canParse(url)) return null;
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username !== "" || parsed.password !== "") return null;
+  if (parsed.port !== "" && parsed.port !== "443") return null;
+  if (parsed.search !== "") return null;
+  if (parsed.hash !== "" && !COMMENT_FRAGMENT.test(parsed.hash)) return null;
+  return parsed;
+}
+
+/** Whether `url` is a page of a granted repository on its forge, or of an item on its tracker's own site. Any other address may belong to anything, so it is not readable. */
 export function readsLink(grant: ViewerGrant, url: unknown): boolean {
-  if (typeof url !== "string" || !URL.canParse(url)) return false;
-  const { protocol, pathname } = new URL(url);
-  if (protocol !== "https:" && protocol !== "http:") return false;
-  const [owner, name] = pathname.split("/").slice(1);
-  return (
-    (owner !== undefined &&
+  const parsed = pageUrl(url);
+  if (parsed === null) return false;
+  if (parsed.hostname === FORGE_HOST) {
+    const segments = parsed.pathname.split("/").slice(1);
+    const [owner, name] = segments;
+    return (
+      owner !== undefined &&
+      owner !== "" &&
       name !== undefined &&
-      grantAllows(grant, `${owner}/${name}`)) ||
-    TRACKER_PAGE.test(pathname)
+      name !== "" &&
+      grantAllows(grant, `${owner}/${name}`)
+    );
+  }
+  if (parsed.hostname === TRACKER_HOST) {
+    const page = TRACKER_PAGE.exec(parsed.pathname);
+    return page !== null && grantAllowsOwner(grant, page[1] ?? "");
+  }
+  return false;
+}
+
+/** The repository an item key names, lower-cased; `null` when it names none. */
+function repoOfItem(key: unknown): string | null {
+  const found = typeof key === "string" ? ITEM.exec(key) : null;
+  return found?.[1]?.toLowerCase() ?? null;
+}
+
+/** The repository a forge page names, lower-cased; `null` for another destination. */
+function repoOfUrl(url: unknown): string | null {
+  const parsed = pageUrl(url);
+  if (parsed === null || parsed.hostname !== FORGE_HOST) return null;
+  const [owner, name] = parsed.pathname.split("/").slice(1);
+  return owner !== undefined &&
+    name !== undefined &&
+    owner !== "" &&
+    name !== ""
+    ? `${owner}/${name}`.toLowerCase()
+    : null;
+}
+
+/** Whether `url` is a comment page of pull request `pr` in `repository`: its own forge page, not another repository's. */
+export function readsCommentLink(
+  grant: ViewerGrant,
+  url: unknown,
+  repository: string,
+  pr: number,
+): boolean {
+  if (!readsLink(grant, url)) return false;
+  const parsed = pageUrl(url);
+  if (parsed === null || parsed.hostname !== FORGE_HOST) return false;
+  const [owner, name, kind, number] = parsed.pathname.split("/").slice(1);
+  return (
+    owner !== undefined &&
+    name !== undefined &&
+    kind === "pull" &&
+    number === String(pr) &&
+    `${owner}/${name}`.toLowerCase() === repository.trim().toLowerCase()
   );
+}
+
+/** The repository or tracker owner a URL names even when its other components are not allowed. */
+function destinationOf(url: unknown): {
+  repo: string | null;
+  owner: string | null;
+} {
+  if (typeof url !== "string" || !URL.canParse(url))
+    return { repo: null, owner: null };
+  const parsed = new URL(url);
+  if (parsed.hostname === FORGE_HOST) {
+    const [owner, name] = parsed.pathname.split("/").slice(1);
+    return {
+      repo:
+        owner !== undefined && name !== undefined && owner !== "" && name !== ""
+          ? `${owner}/${name}`.toLowerCase()
+          : null,
+      owner: null,
+    };
+  }
+  if (parsed.hostname === TRACKER_HOST) {
+    const page = TRACKER_PAGE.exec(parsed.pathname);
+    return { repo: null, owner: page?.[1]?.toLowerCase() ?? null };
+  }
+  return { repo: null, owner: null };
 }
 
 /**
  * Whether a row about one target may go out at all. An item's row carries the
- * item's title, so its link must be readable too; a pull request's number is
- * the granted repository's own whatever its link.
+ * item's title, and a pull request's row its link, so a link the row carries
+ * must be readable and must not name another repository than the row's own;
+ * a link that names a repository outside the grant rejects the whole row.
  */
 export function readsRow(
   grant: ViewerGrant,
-  row: { target?: unknown; url?: unknown },
+  row: { target?: unknown; url?: unknown; repo?: unknown },
 ): boolean {
-  return (
-    isPull(row.target) ||
-    (readsItem(grant, row.target) &&
-      (row.url == null || row.url === "" || readsLink(grant, row.url)))
-  );
+  if (!isPull(row.target) && !readsItem(grant, row.target)) return false;
+  const envelope =
+    typeof row.repo === "string" && row.repo.trim() !== ""
+      ? row.repo.trim().toLowerCase()
+      : null;
+  const targetRepo = repoOfItem(row.target);
+  if (envelope !== null && targetRepo !== null && targetRepo !== envelope)
+    return false;
+  if (row.url == null || row.url === "") return true;
+  if (readsLink(grant, row.url)) {
+    const urlRepo = repoOfUrl(row.url);
+    return urlRepo === null || envelope === null || urlRepo === envelope;
+  }
+  const destination = destinationOf(row.url);
+  if (destination.repo !== null)
+    return (
+      grantAllows(grant, destination.repo) &&
+      (envelope === null || destination.repo === envelope)
+    );
+  if (destination.owner !== null)
+    return grantAllowsOwner(grant, destination.owner);
+  return true;
 }
 
 const passing = (

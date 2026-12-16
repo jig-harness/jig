@@ -462,3 +462,35 @@ for (const scenario of [
     }
   });
 }
+
+it("reads the board's facts at most 20 pull requests a query, never a second page over the cap", async () => {
+  const r = await run(
+    `
+    import { readMergeFacts } from ${JSON.stringify(join(LIB, "merge-facts.ts"))};
+    const read = await readMergeFacts(
+      "example-org/repo",
+      Array.from({ length: 40 }, (_, i) => i + 1),
+      30,
+      false,
+      true,
+    );
+    console.log(JSON.stringify({ ok: read.ok }));
+  `,
+    `#!/usr/bin/env bun
+    import { appendFileSync } from "node:fs";
+    const query = process.argv.find((a) => a.startsWith("query=")) ?? "";
+    appendFileSync(process.env.MERGE_FIXTURE + "/calls", JSON.stringify(query) + "\\n");
+    console.log(JSON.stringify({ data: { repository: {} } }));
+  `,
+  );
+  expectSpawnExit(r, 0);
+  expect(JSON.parse(r.stdout)).toEqual({ ok: true });
+  const queries = r.calls
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as string);
+  const pages = queries
+    .filter((query) => query.includes("DispatchBoard"))
+    .map((query) => (query.match(/pullRequest\(number:/g) ?? []).length);
+  expect(pages).toEqual([20, 20]);
+});

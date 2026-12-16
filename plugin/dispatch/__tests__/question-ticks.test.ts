@@ -73,25 +73,34 @@ it("records each question's answer as sent, then its own receipt", async () => {
     w.setComments(7, comments as never);
     expectSpawnExit(await w.dispatch(["--repo", w.repo, "--json"]), 0);
     const line = storedLine(w);
+    const left = (line.settled ?? [])
+      .flatMap((entry) => entry.questions ?? [])
+      .map((q) => ({
+        id: q.id,
+        url: q.sent?.url ?? null,
+        outcome: q.receipt?.outcome ?? null,
+      }));
     return {
       asked: line.needs.flatMap((n) => n.decisions.map((d) => d.key)),
-      left: Object.fromEntries(
-        (line.settled ?? [])
-          .flatMap((entry) => entry.questions ?? [])
-          .map(({ sent, receipt }) => [sent?.url, receipt?.outcome ?? null]),
-      ),
+      left,
     };
   };
 
-  expect(await tick(ledger)).toEqual({ asked: ["F1", "F2"], left: {} });
+  expect(await tick(ledger)).toEqual({ asked: ["F1", "F2"], left: [] });
   expect(await tick(ledger, first)).toEqual({
     asked: ["F2"],
-    left: { [first.html_url]: null },
+    left: [{ id: expect.any(String), url: first.html_url, outcome: null }],
   });
-  expect(await tick(ledger, first, second)).toEqual({
-    asked: [],
-    left: { [first.html_url]: null, [second.html_url]: null },
-  });
+  const both = await tick(ledger, first, second);
+  expect(both.asked).toEqual([]);
+  expect(both.left).toHaveLength(2);
+  expect(both.left.map((q) => [q.url, q.outcome])).toEqual(
+    expect.arrayContaining([
+      [first.html_url, null],
+      [second.html_url, null],
+    ]),
+  );
+  expect(new Set(both.left.map((q) => q.id)).size).toBe(2);
   const receipt = (key: string, by: typeof first) => ({
     key,
     kind: "finding" as const,
@@ -106,7 +115,13 @@ it("records each question's answer as sent, then its own receipt", async () => {
     parked: [],
     resolvedParks: [receipt("F1", first), receipt("F2", second)],
   });
-  expect((await tick(ledgerComment(701, rearmed), first, second)).left).toEqual(
-    { [first.html_url]: "acted", [second.html_url]: "acted" },
+  const settled = (await tick(ledgerComment(701, rearmed), first, second)).left;
+  expect(settled).toHaveLength(2);
+  expect(settled.map((q) => [q.url, q.outcome])).toEqual(
+    expect.arrayContaining([
+      [first.html_url, "acted"],
+      [second.html_url, "acted"],
+    ]),
   );
+  expect(new Set(settled.map((q) => q.id)).size).toBe(2);
 });

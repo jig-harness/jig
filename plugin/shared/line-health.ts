@@ -13,9 +13,10 @@
  *   and number whatever the case of the name, so two hosts that saw one merge
  *   count it once. The log says a pull request merged through a drive that
  *   ended `merged`, a delegated merge, or, where it holds neither, a
- *   follow-up's start, which only a merge causes. Of several observations of
- *   the same kind the latest wins. A merge no run observed is in no row and
- *   is not counted.
+ *   follow-up's start, which only a merge causes. A delegated merge event is
+ *   the authoritative merge time; a drive ending `merged` and a follow-up's
+ *   start corroborate it, and of several such observations the earliest is
+ *   kept. A merge no run observed is in no row and is not counted.
  * - **Cycle time** runs from the first pickup that names the pull request to
  *   its merge. The distinct samples are pooled and then their median is
  *   taken, never a median of medians. A merge whose pickup no row names is
@@ -125,12 +126,12 @@ interface Merge {
   pickedUpMs: number | null;
 }
 
-/** One row's word that a pull request merged. `direct`: the row records the merge itself. */
+/** One row's word that a pull request merged; `observed` is the kind of observation it is. */
 interface MergeSeen {
   key: string;
   mergedMs: number;
   observedMs: number;
-  direct: boolean;
+  observed: "event" | "ended" | "followup";
 }
 
 /** What one pull request is keyed by across hosts. */
@@ -162,7 +163,7 @@ function delegatedMergeSeen(
   const pr = row.mergeAttempt?.pr;
   if (row.event !== DELEGATED_MERGED || pr === undefined) return null;
   const key = workKey(row.repo, pr);
-  return { key, mergedMs: observedMs, observedMs, direct: true };
+  return { key, mergedMs: observedMs, observedMs, observed: "event" };
 }
 
 /** What `row` says of a merge; `null` when it says nothing. */
@@ -174,16 +175,25 @@ function mergeSeen(row: HealthRow): MergeSeen | null {
   if (pr === null) return null;
   const key = workKey(row.repo, pr);
   if (row.class === "merged")
-    return { key, mergedMs: observedMs, observedMs, direct: true };
+    return { key, mergedMs: observedMs, observedMs, observed: "ended" };
   const started = row.stage === "followup" ? startedMs(row) : null;
   return started === null
     ? null
-    : { key, mergedMs: started, observedMs, direct: false };
+    : { key, mergedMs: started, observedMs, observed: "followup" };
 }
 
-/** Whether `a` says more of a merge than `b`: a row that records the merge before one that implies it, then the latest. */
+const OBSERVATION_RANK = { followup: 0, ended: 1, event: 2 } as const;
+
+/**
+ * Whether `a` says more of a merge than `b`: the merge event first, then a
+ * drive ending `merged`, then a follow-up that implies it; of two observations
+ * of the same kind the earliest is kept, so a later observation corroborates
+ * and never moves the merge into another window.
+ */
 function outranks(a: MergeSeen, b: MergeSeen): boolean {
-  return a.direct === b.direct ? a.observedMs > b.observedMs : a.direct;
+  if (a.observed !== b.observed)
+    return OBSERVATION_RANK[a.observed] > OBSERVATION_RANK[b.observed];
+  return a.observedMs < b.observedMs;
 }
 
 /** The pull request an ended pickup handed to its drive, by its key; `null` when the row names none. */
@@ -443,6 +453,8 @@ export function lineHealth(input: {
   rows: readonly HealthRow[];
   hosts: readonly LineHealthHost[];
   truncated: boolean;
+  /** Log rows that did not read as rows; the figures leave them out. */
+  rowsUnread?: number;
   capacityWithheld?: boolean;
   hostsUnread?: string;
 }): LineHealth {
@@ -460,9 +472,18 @@ export function lineHealth(input: {
   const cycle = cycleOf(mergedIn(span));
   const staleHosts = hosts.filter((h) => !h.current).map((h) => h.name);
   const unmeasured = durationGaps(rows, merges, span);
+  const rowsUnread = input.rowsUnread ?? 0;
   const gaps = [
     ...capacityGaps(hosts, withheld, input.hostsUnread ?? null),
     ...unmeasured,
+    ...(rowsUnread === 0
+      ? []
+      : [
+          {
+            field: "rows",
+            reason: `${rowsUnread} log rows did not read as rows, left out`,
+          },
+        ]),
   ];
   if (truncated)
     gaps.push({
@@ -483,7 +504,10 @@ export function lineHealth(input: {
       truncated ||
       unmeasured.length > 0 ||
       staleHosts.length > 0 ||
-      (!withheld && (hosts.length === 0 || silentHosts(hosts).length > 0)),
+      hosts.length === 0 ||
+      (!withheld && silentHosts(hosts).length > 0) ||
+      cycle.missing > 0 ||
+      rowsUnread > 0,
     staleHosts,
     truncated,
     busy: withheld ? null : total(hosts, "busy"),

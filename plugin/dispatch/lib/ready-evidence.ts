@@ -31,6 +31,8 @@ export interface MergeFacts {
   before: (pr: number) => LineReady | undefined;
   /** The tick's own time. */
   at: string;
+  /** The pull requests the board read could not place this tick; their facts were not read as cards. */
+  unplaced?: readonly number[];
 }
 
 /** A fact, or the reason it is not known. */
@@ -55,10 +57,11 @@ function releasesOf(
     .map(({ item, title, url }) => ({ item, title, url }));
 }
 
-/** The other Ready cards into the same branch that change some of `card`'s files, the most shared first; those whose branch or files did not all read are named apart. */
+/** The other Ready cards into the same branch that change some of `card`'s files, the most shared first; those whose branch or files did not all read, and the peers the board could not place, are named apart. */
 function recheckOf(
   card: BoardCard,
   cards: readonly BoardCard[],
+  unplaced: readonly number[],
 ): { recheck: LineRecheck[]; unread: number[] } {
   const own = new Set(card.pullDiff?.files?.map((file) => file.path));
   const beside = cards.filter(
@@ -69,6 +72,12 @@ function recheckOf(
       (other.pullDiff === undefined ||
         other.pullDiff.branch === card.pullDiff?.branch),
   );
+  const unread = new Set(
+    beside
+      .filter((other) => (other.pullDiff?.files ?? null) === null)
+      .map((other) => other.number),
+  );
+  for (const number of unplaced) if (number !== card.number) unread.add(number);
   return {
     recheck: beside
       .map((other) => ({
@@ -79,9 +88,7 @@ function recheckOf(
       }))
       .filter((other) => other.sharedFiles > 0)
       .sort((a, b) => b.sharedFiles - a.sharedFiles || a.pr - b.pr),
-    unread: beside
-      .filter((other) => (other.pullDiff?.files ?? null) === null)
-      .map((other) => other.number),
+    unread: [...unread].sort((a, b) => a - b),
   };
 }
 
@@ -92,7 +99,10 @@ function readyAt(card: BoardCard, facts: MergeFacts): string | null {
   if (before?.head !== card.head) return ready;
   return (
     before.evidence?.readyAt ??
-    (before.place === "ready" ? before.since : ready)
+    (before.place === "ready" && before.route === "facts"
+      ? before.since
+      : null) ??
+    ready
   );
 }
 
@@ -116,7 +126,11 @@ function fileFacts(
       unread: [],
     };
   }
-  const { recheck, unread } = recheckOf(card, facts.cards);
+  const { recheck, unread } = recheckOf(
+    card,
+    facts.cards,
+    facts.unplaced ?? [],
+  );
   const { catalog } = facts;
   return {
     ...(catalog === null

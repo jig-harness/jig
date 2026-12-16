@@ -98,6 +98,8 @@ export interface LineDecision {
     answer?: string;
     option: string;
     author: string;
+    /** The system that named `author`, when the dashboard's own send vouched for it. */
+    authenticatedBy?: "forge" | "tracker" | "tailnet";
     outcome: "done" | "refused" | "held" | null;
     detail: string | null;
   };
@@ -489,6 +491,8 @@ export interface LineRepo {
   icon?: string;
   /** How many pieces of work its bound left out of `LineSnapshot.work`; absent when it left none out, and for a hub viewer granted listed repositories, who is not told. */
   workOmitted?: number;
+  /** Some of its work records did not read and were left out; safe to show a listed-repository viewer, without how many or which. */
+  workUnread?: true;
   /** The slug this path last had, kept while reports find none, so a repeated failure still recovers it. On an entry that read nothing and kept an earlier part, the slug that part is under, whatever slug the newest attempt found. */
   lastSlug?: string;
   path: string;

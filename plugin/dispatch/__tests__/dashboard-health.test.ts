@@ -162,30 +162,11 @@ function feed(repositories: "all" | string[], capacity: boolean) {
     health: i === 0 ? "green" : "stale",
   }));
   const answers: Record<string, object> = {
-    snapshot: {
-      at: NOW,
-      hosts,
+    "host.capacity": {
       viewer: { id: "a@example.com", repositories },
-      projections: hosts.map(({ host }) => ({
-        host,
-        repository: "acme/web",
-        line: {
-          runId: "run-1",
-          startedAt: isoFromMs(NOW),
-          finishedAt: isoFromMs(NOW),
-          plugin: null,
-          exitStatus: 0,
-          repo: { slug: "acme/web" },
-          sessions: [],
-          needs: [],
-          queue: [],
-          ready: [],
-          carried: [],
-          parks: [],
-          settled: [],
-          answeredHolds: [],
-          ...(capacity ? { capacity: { busy: 2, slots: 4 } } : {}),
-        },
+      hosts: hosts.map((entry) => ({
+        ...entry,
+        ...(capacity ? { capacity: { busy: 2, slots: 4 } } : {}),
       })),
     },
     "log.rows": { rows: [...ROWS, ...ROWS], total: 6, truncated: false },
@@ -220,7 +201,7 @@ describe("GET /health over a hub", () => {
       staleHosts: ["west"],
     });
     // Two reads of the feed, whatever the number of rows.
-    expect(asked.map((a) => a.op)).toEqual(["snapshot", "log.rows"]);
+    expect(asked.map((a) => a.op)).toEqual(["host.capacity", "log.rows"]);
   });
 
   it("narrows to one host, and asks the hub for that host's rows", async () => {

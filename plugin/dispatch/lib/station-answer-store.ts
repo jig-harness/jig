@@ -50,6 +50,8 @@ export const CONTINUATION_STEP = "continuation";
 export interface ActedAnswer {
   option: string;
   author: string;
+  /** The system that named `author`, when the dashboard's own send vouched for it. */
+  authenticatedBy?: "forge" | "tracker" | "tailnet";
   answer: string;
   /** `null` while the step that claimed it has not written how it ended. */
   outcome: "done" | "refused" | "held" | null;
@@ -65,6 +67,8 @@ export interface AnswerRow {
   /** The answer's comment link and the time it was counted from. */
   answer: string;
   author: string;
+  /** The system that named `author`, when the dashboard's own send vouched for it. */
+  authenticatedBy?: "forge" | "tracker" | "tailnet";
   option: string;
 }
 
@@ -86,8 +90,8 @@ export function claimAnswer(
     const done = db
       .query(
         `INSERT OR IGNORE INTO station_answers
-       (repo, target, key, digest, answer, author, option, claimed_at, carry)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (repo, target, key, digest, answer, author, authenticated_by, option, claimed_at, carry)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.repo,
@@ -96,6 +100,7 @@ export function claimAnswer(
         row.digest,
         row.answer,
         row.author,
+        row.authenticatedBy ?? null,
         row.option,
         currentIso(),
         carry === null ? null : JSON.stringify(carry),
@@ -157,12 +162,13 @@ export function actedAnswer(
 ): ActedAnswer | null {
   const found = stateDb(root)
     .query(
-      `SELECT option, author, answer, outcome, detail FROM station_answers
+      `SELECT option, author, authenticated_by AS authenticatedBy, answer, outcome, detail FROM station_answers
        WHERE repo = ? AND target = ? AND key = ? AND digest = ? AND answer = ?`,
     )
     .get(row.repo, row.target, row.key, row.digest, row.answer) as {
     option: string;
     author: string;
+    authenticatedBy: string | null;
     answer: string;
     outcome: string | null;
     detail: string | null;
@@ -174,7 +180,16 @@ export function actedAnswer(
     found.outcome === "held"
       ? found.outcome
       : null;
-  return { ...found, outcome };
+  const authenticatedBy =
+    found.authenticatedBy === "tailnet" ? ("tailnet" as const) : undefined;
+  return {
+    option: found.option,
+    author: found.author,
+    ...(authenticatedBy === undefined ? {} : { authenticatedBy }),
+    answer: found.answer,
+    outcome,
+    detail: found.detail,
+  };
 }
 
 /** When the tick claimed the answer of `row`; `null` when it has not. */

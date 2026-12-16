@@ -152,7 +152,7 @@ function diffOf(listed: ListedPr | undefined): LineDiff | null {
 
 const NO_PR = "no pull request is open for it yet";
 
-type PullFacts = Pick<LineWork, "head" | "areas" | "diff">;
+type PullFacts = Pick<LineWork, "head" | "base" | "areas" | "diff">;
 
 /** Why this tick read no files of the pull request, or no areas for them; `null` when it read both. */
 function areasMissing(
@@ -205,17 +205,20 @@ const pullReads = (pr: number | null, evidence: RepoEvidence) =>
     ? { listed: undefined, files: undefined }
     : { listed: evidence.open.get(pr), files: evidence.files.get(pr) };
 
-/** The areas and the size the line before gave the same head; nothing once the head moved. */
+/** The areas, the size and the base the line before gave the same comparison; nothing once the head or base moved. */
 function keptAt(
   head: string | null,
+  base: string | null,
   before: LineWork | undefined,
 ): Pick<LineWork, "areas" | "diff"> {
-  return head !== null && before?.head === head
+  return head !== null &&
+    before?.head === head &&
+    (before.base ?? null) === base
     ? { areas: before.areas, diff: before.diff }
     : { areas: null, diff: null };
 }
 
-/** The pull request's part: its head, its areas and its size. */
+/** The pull request's part: its head, its base, its areas and its size. */
 function pullFacts(
   piece: Piece,
   { evidence }: WorkFacts,
@@ -223,9 +226,11 @@ function pullFacts(
 ): { values: PullFacts; gaps: EvidenceGap[] } {
   const { listed, files } = pullReads(piece.pr, evidence);
   const head = listed?.headRefOid ?? before?.head ?? null;
-  const kept = keptAt(head, before);
+  const base = listed?.baseRefOid ?? null;
+  const kept = keptAt(head, base, before);
   const values = {
     head,
+    base,
     areas:
       files === undefined || evidence.catalog === null
         ? kept.areas
@@ -235,23 +240,41 @@ function pullFacts(
   return { values, gaps: pullGaps(piece.pr, values, listed, evidence) };
 }
 
-/** The item's priority as this tick's tracker read gave it, else as an earlier one did. */
+/** The item's priority as this tick's tracker read gave it, else as an earlier tick read the same item. */
 function priorityOf(
   item: string | null,
   evidence: Pick<RepoEvidence, "priorities">,
   at: string,
-  before: LinePriority | null | undefined,
-): LinePriority | null {
+  before: LineWork | undefined,
+): { priority: LinePriority | null; gap: EvidenceGap | null } {
   const value = item === null ? undefined : evidence.priorities.get(item);
-  return value === undefined ? (before ?? null) : { value, readAt: at };
+  if (value !== undefined)
+    return { priority: { value, readAt: at }, gap: null };
+  const same = before !== undefined && before.item === item;
+  if (same && before.priority !== null)
+    return {
+      priority: before.priority,
+      gap: {
+        field: "priority",
+        reason: "as an earlier tick read it: the tracker read did not say",
+      },
+    };
+  return { priority: null, gap: null };
 }
 
-const roundsFrom = (piece: Piece, before: LineWork | undefined) =>
-  lineRounds({
-    drive: piece.drive?.rounds,
+const roundsFrom = (piece: Piece, before: LineWork | undefined) => {
+  const drive = piece.drive;
+  const unread =
+    drive !== undefined &&
+    drive.rounds === undefined &&
+    (drive.readFailed === true || drive.class === "unplaced");
+  return lineRounds({
+    drive: drive?.rounds,
+    ...(unread ? { driveMissing: "the drive's ledger did not read" } : {}),
     samples: piece.sessions.flatMap((s) => s.samples),
     before: before?.rounds ?? [],
   });
+};
 
 function workOf(piece: Piece, facts: WorkFacts): LineWork {
   const { pr, item } = piece;
@@ -261,19 +284,22 @@ function workOf(piece: Piece, facts: WorkFacts): LineWork {
     (item === null
       ? undefined
       : facts.before.find((w) => w.pr === null && w.item === item));
-  const priority = priorityOf(item, facts.evidence, facts.at, before?.priority);
+  const priority = priorityOf(item, facts.evidence, facts.at, before);
   const pull = pullFacts(piece, facts, before);
+  const rounds = roundsFrom(piece, before);
+  const { gap: _roundsGap, ...roundFacts } = rounds;
   return {
     repo: facts.slug,
     pr,
     item,
     observedAt: facts.at,
-    priority,
+    priority: priority.priority,
     ...pull.values,
-    ...roundsFrom(piece, before),
+    ...roundFacts,
     ...foldIntervals(before, activityOf(piece), facts.at, facts.boundMs),
     gaps: [
-      ...(priority === null
+      ...(priority.gap === null ? [] : [priority.gap]),
+      ...(priority.priority === null
         ? [
             {
               field: "priority",
@@ -284,6 +310,7 @@ function workOf(piece: Piece, facts: WorkFacts): LineWork {
             },
           ]
         : []),
+      ...(_roundsGap === undefined ? [] : [_roundsGap]),
       ...pull.gaps,
     ],
   };

@@ -551,6 +551,7 @@ describe("hub dashboard source requests", () => {
 
   test("reads the 14 days before the window and counts only the window", async () => {
     const stub = stubFeed({
+      viewer: { id: "a@x.com", repositories: "all" },
       rows: [endedRow("PR #1", 1), endedRow("PR #2", 10)],
       total: 2,
       truncated: false,

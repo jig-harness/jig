@@ -524,7 +524,7 @@ interface SnapshotAccum {
   /** The hosts with a line in view, each with whether every one of its lines carried work evidence. */
   readonly keepsWork: Map<string, boolean>;
   /** Each host's slots, from the newest of its repositories' lines. */
-  readonly capacity: Map<string, { finishedMs: number; slots: HostCapacity }>;
+  readonly capacity: Map<string, { finishedMs: number; slots?: HostCapacity }>;
   newestRunId: string;
   newestStartedAtMs: number;
   newestFinishedAtMs: number;
@@ -555,11 +555,13 @@ function appendEvidence(
     line.work !== undefined && accum.keepsWork.get(host) !== false,
   );
   const counted = accum.capacity.get(host);
-  if (
-    line.capacity !== undefined &&
-    (counted === undefined || finishedMs > counted.finishedMs)
-  )
-    accum.capacity.set(host, { finishedMs, slots: line.capacity });
+  if (line.capacity !== undefined) {
+    if (counted === undefined || finishedMs >= counted.finishedMs)
+      accum.capacity.set(host, { finishedMs, slots: line.capacity });
+  } else if (counted === undefined || finishedMs > counted.finishedMs) {
+    // The newest line reports no slots: an older line's numbers are not current.
+    accum.capacity.set(host, { finishedMs });
+  }
 }
 
 function appendProjectionLine(

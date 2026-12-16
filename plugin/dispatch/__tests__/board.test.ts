@@ -135,7 +135,7 @@ describe("the board read", () => {
     ]);
   });
 
-  it("asks the forge once however many pull requests it places, their sizes and files included", async () => {
+  it("asks its forge read once per board read, in bounded pages of 20 pull requests, their sizes and files included", async () => {
     for (const count of [1, 5, 40]) {
       const numbers = Array.from({ length: count }, (_, i) => i + 1);
       const diff = {

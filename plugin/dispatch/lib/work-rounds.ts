@@ -124,9 +124,11 @@ function withSample(
 export function lineRounds(known: {
   /** Absent when the drive's ledger did not read, or there is none. */
   drive?: DriveRounds | undefined;
+  /** Why an absent drive is an unread ledger; absent when no drive names this work. */
+  driveMissing?: string | undefined;
   samples: readonly ThreadSample[];
   before: readonly LineRound[];
-}): Pick<LineWork, "rounds" | "roundsOmitted"> {
+}): Pick<LineWork, "rounds" | "roundsOmitted"> & { gap?: EvidenceGap } {
   const newest = (rounds: ReadonlyArray<{ round: number }>): number =>
     Math.max(0, ...rounds.map((r) => r.round));
   const current =
@@ -149,5 +151,8 @@ export function lineRounds(known: {
       );
     }),
     roundsOmitted: first - 1,
+    ...(known.driveMissing === undefined
+      ? {}
+      : { gap: { field: "rounds", reason: known.driveMissing } }),
   };
 }

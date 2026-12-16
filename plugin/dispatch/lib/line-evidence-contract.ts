@@ -111,6 +111,8 @@ export interface LineWork {
   priority: LinePriority | null;
   /** The pull request's head commit. */
   head: string | null;
+  /** The base commit the file facts were compared with; `null` when unknown, absent from an older line. */
+  base?: string | null;
   /** The change areas its files belong to; `null` when they are not known, empty when its files belong to none. */
   areas: LineArea[] | null;
   diff: LineDiff | null;

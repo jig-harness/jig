@@ -64,6 +64,15 @@ interface FeedLogRowsValue {
   truncated: boolean;
 }
 
+interface FeedCapacityValue {
+  viewer?: { id: string; repositories: ViewerRepositories };
+  hosts: Array<
+    FeedHostInfo & {
+      capacity?: import("./line-evidence-contract.ts").HostCapacity;
+    }
+  >;
+}
+
 interface FeedReceiptValue {
   host: string;
   hostName: string;
@@ -354,7 +363,7 @@ export function hubDashboardSource(
       );
       if (!res.ok) return res;
       const reader = res.value.viewer;
-      if (reader !== undefined && reader.repositories !== "all")
+      if (reader === undefined || reader.repositories !== "all")
         return failed(
           "scoreboard-refused",
           "the scoreboard compares the Jig releases the hosts ran, so only a viewer granted `all` reads it",
@@ -374,14 +383,14 @@ export function hubDashboardSource(
     async health(params, nowMs, viewer) {
       const query = healthQuery(params, nowMs, tz);
       const host = params.get("host")?.trim() || null;
-      const snap = await callHubFeed<FeedSnapshotValue>(
+      const capacity = await callHubFeed<FeedCapacityValue>(
         config,
-        "snapshot",
-        {},
+        "host.capacity",
+        host === null ? {} : { host },
         viewer,
       );
-      if (!snap.ok) return snap;
-      const { hosts, projections, viewer: reader } = snap.value;
+      if (!capacity.ok) return capacity;
+      const { hosts, viewer: reader } = capacity.value;
       const log = await callHubFeed<FeedLogRowsValue>(
         config,
         "log.rows",
@@ -393,15 +402,27 @@ export function hubDashboardSource(
         viewer,
       );
       if (!log.ok) return log;
-      const line = foldHubSnapshot({ hosts, projections, health: null, nowMs });
       return ok(
         hubHealthFigures({
           query,
           rows: log.value.rows,
           truncated: log.value.truncated,
-          hosts: line?.hosts ?? [],
+          hosts: hosts
+            .filter((entry) => host === null || entry.host === host)
+            .map((entry) => ({
+              host: entry.host,
+              name: entry.name,
+              health: entry.health,
+              ...(entry.capacity === undefined
+                ? {}
+                : { capacity: entry.capacity }),
+              lastReportAt:
+                entry.lastReportAt === null
+                  ? null
+                  : isoFromMs(entry.lastReportAt),
+            })),
           host,
-          fleet: reader === undefined || reader.repositories === "all",
+          fleet: reader !== undefined && reader.repositories === "all",
         }),
       );
     },

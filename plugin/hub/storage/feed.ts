@@ -486,12 +486,14 @@ const readHostChangesImpl = implement(
 
 const readHostOutcomesImpl = implement(
   readHostOutcomes,
-  (db, partition, { fromMs, toMs, limit, repositories }) => {
+  (db, partition, { fromMs, toMs, limit, repositories, offset = 0 }) => {
     if (
       !isTime(fromMs) ||
       !isTime(toMs) ||
       !Number.isSafeInteger(limit) ||
-      limit <= 0
+      limit <= 0 ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0
     )
       return failed(
         "refused",
@@ -520,6 +522,7 @@ const readHostOutcomesImpl = implement(
       )
       .orderBy(REPORTED_AT_DESC)
       .limit(limit)
+      .offset(offset)
       .prepare();
     return ok({
       statements: [read],

@@ -21,7 +21,7 @@
  */
 import { dropped } from "../../shared/dropped.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
-import { isoFromMs } from "../../shared/time.ts";
+import { isoFromMs, parseMs } from "../../shared/time.ts";
 import {
   type FeedRouteOptions,
   loadFeedContext,
@@ -30,11 +30,13 @@ import {
 } from "./feed-context.ts";
 import {
   envelopesFromProjection,
+  type FeedHostInfo,
   type FeedRecordEnvelope,
   FOLD_VERSION,
   type HostRepoProjection,
   PROJECTION_KINDS,
 } from "./feed-fold.ts";
+import type { HostCapacity } from "../../dispatch/lib/line-evidence-contract.ts";
 import {
   findViewerGrant,
   grantAllows,
@@ -230,6 +232,67 @@ async function handleSnapshot(
       projections,
       records,
       health: filterHealthForGrant(health, visibleIds, grant),
+    }),
+  );
+}
+
+/** A host's slots from its newest repository line; `undefined` when that line carries none. */
+function newestCapacity(
+  projections: readonly HostRepoProjection[],
+): HostCapacity | undefined {
+  let newest = Number.NEGATIVE_INFINITY;
+  let slots: HostCapacity | undefined;
+  for (const projection of projections) {
+    const line = projection.line;
+    if (line === null) continue;
+    const finished = parseMs(line.finishedAt);
+    if (!Number.isFinite(finished) || finished < newest) continue;
+    if (finished > newest) {
+      newest = finished;
+      slots = line.capacity;
+    } else if (slots === undefined && line.capacity !== undefined) {
+      slots = line.capacity;
+    }
+  }
+  return slots;
+}
+
+/** The visible hosts' slots alone, for `GET /health`; no projection or record is sent. */
+async function handleHostCapacity(
+  options: FeedRouteOptions,
+  context: UnitContext,
+  grant: ViewerGrant,
+  params: Record<string, unknown>,
+): Promise<Outcome<HubResponse>> {
+  const ctx = await loadFeedContext(options, context, grant);
+  if (!ctx.ok) return ctx;
+  const asked = params.host;
+  const hostFilter =
+    typeof asked === "string" && asked.trim() !== "" ? asked.trim() : null;
+  const fleet = grant.repositories === "all";
+  const hosts: Array<FeedHostInfo & { capacity?: HostCapacity }> = [];
+  for (const host of ctx.value.hosts) {
+    if (hostFilter !== null && host.enrollment.host !== hostFilter) continue;
+    let capacity: HostCapacity | undefined;
+    if (fleet && host.repositories.length > 0) {
+      const loaded = await loadHostProjections(
+        options.ports,
+        context,
+        host,
+        ctx.value.nowMs,
+      );
+      if (!loaded.ok) return loaded;
+      capacity = newestCapacity(loaded.value);
+    }
+    hosts.push({
+      ...toFeedHostInfo(grant, host),
+      ...(capacity === undefined ? {} : { capacity }),
+    });
+  }
+  return ok(
+    okFeed({
+      viewer: { id: grant.viewer, repositories: grant.repositories },
+      hosts,
     }),
   );
 }
@@ -493,6 +556,8 @@ export function feedRoute(options: FeedRouteOptions): RequestHandler {
         return handleHello(options, context, grant);
       case "snapshot":
         return handleSnapshot(options, context, grant);
+      case "host.capacity":
+        return handleHostCapacity(options, context, grant, parsed.params);
       case "changes":
         return handleChanges(options, context, grant, parsed.params);
       case "log.rows":

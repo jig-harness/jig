@@ -403,8 +403,10 @@ receipt names the defect.
   threads, whether a check was failing and whether the pull request
   conflicted, each on its own. New comments are those on the threads open at
   the gate whose id is above every id an earlier gate saw, so a comment on a
-  thread opened and resolved between two gates is in no round's count. Every
-  round up to the current one is listed, one nobody observed as a gap. Time is
+  thread opened and resolved between two gates is in no round's count. The last
+  20 rounds up to the current one are listed, one nobody observed within that
+  window as a gap, and the older rounds left out are counted in
+  `roundsOmitted`. Time is
   folded from tick to tick: a stretch no tick observed is *unknown*, and
   only work the line itself calls stalled is *stalled*. The change areas come
   only from files read at the current head and base.
@@ -429,7 +431,8 @@ receipt names the defect.
   evidence: the answer its station took, or its park's answers and receipt,
   matched by key, framing digest and park time. An answer the tick read for a
   park is *sent* with no receipt until the re-arm's receipt is ingested, which
-  is then written onto the settled entry. A question nobody answered claims
+  is then written onto the settled entry while its receipt is absent or only
+  an inferred expiration, never over an authoritative outcome. A question nobody answered claims
   neither, and an answer still waiting when its question goes away is
   *expired*. The identifier follows a group of releases whose target moves.
   The act route finds the question on its own line and names it in the plan,

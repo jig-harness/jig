@@ -368,7 +368,7 @@ const READY: Shapes<LineReady> = {
   says: posted,
   act: plain,
   waitingFor: posted,
-  command: posted,
+  command: always(null),
   withheld: plain,
   requested: listOf(posted),
   failing: listOf(posted),
@@ -386,6 +386,7 @@ const WORK: Shapes<LineWork> = {
   observedAt: time,
   priority: PRIORITY,
   head: plain,
+  base: plain,
   areas: AREAS,
   diff: record({ files: count, additions: count, deletions: count }),
   rounds: listOf(
@@ -446,16 +447,18 @@ const SETTLED: Shapes<Omit<LineSettled, "targets" | "questions">> = {
   occurrence: linkAndWords,
 };
 
-/** The questions of the targets that stay, in their order. A list that does not match the targets one to one cannot be told apart, so it stays only when every target does. */
+/**
+ * The questions of the targets that stay, in their order. A subset of the
+ * targets cannot be matched to its questions, since one target can contribute
+ * any number of them, so they stay only when every target does.
+ */
 function settledQuestions(
   entry: LineSettled,
   kept: readonly boolean[],
 ): readonly QuestionRecord[] | undefined {
   const { questions } = entry;
   if (questions === undefined || !kept.includes(false)) return questions;
-  return questions.length === kept.length
-    ? questions.filter((_, i) => kept[i])
-    : undefined;
+  return undefined;
 }
 
 /** An entry of one answer: the targets it settled that the viewer may read; `null` when none is left. */
@@ -537,6 +540,7 @@ const REPO: Shapes<Omit<LineRepo, "path">> = {
     }),
   ),
   notes: always([]),
+  workUnread: flag,
   boardUnread: hidden,
   readyOmitted: count,
   runId: plain,

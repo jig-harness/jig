@@ -50,14 +50,14 @@ function receiverOf(need: LineNeed, decision: LineDecision): string | null {
 function countedAnswer(decision: LineDecision): Stages | null {
   const { acted } = decision;
   if (acted === undefined) return null;
-  // A counted answer is named by its comment's link and the time it counts from.
+  // A counted answer is named by its comment's link and the time it counts from, when known.
   const [url, at] = (acted.answer ?? "").split(" ");
-  if (!url || !at) return null;
+  if (!url) return null;
   return {
     sent: {
       actor: acted.author,
-      authenticatedBy: answeredOn(decision),
-      at,
+      authenticatedBy: acted.authenticatedBy ?? answeredOn(decision),
+      at: at || null,
       option: acted.option,
       url,
     },
@@ -79,7 +79,10 @@ function postedAnswer(decision: LineDecision): Stages {
           at: null,
           detail: "the question was framed again after this answer",
         };
-  return { sent: sentAs(newest, answeredOn(decision)), receipt };
+  return {
+    sent: sentAs(newest, newest.authenticatedBy ?? answeredOn(decision)),
+    receipt,
+  };
 }
 
 /** One decision's record; `known` is the identity the line before gave it. */

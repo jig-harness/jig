@@ -47,6 +47,8 @@ export interface ActLine {
   exit: number | null;
   /** How to take the act back, as `jig send` printed it; `null` when it printed none. */
   undo: string | null;
+  /** The answer comment `jig send` posted, from its plan's `sent` row; absent for another act or a send that posted none. */
+  sentUrl?: string | null;
   /** The question it answers, as the server's own line named it when it was planned; absent for another act, for an answer to several questions or to another framing than the line's, and where the line named none. */
   question?: ActQuestion;
   /** Why the line did not say which question it answers: it did not read. */
@@ -123,6 +125,24 @@ function readTail(path: string): string {
   } finally {
     closeSync(fd);
   }
+}
+
+/** The tailnet login that sent each answer comment url, from the act log's sent lines. */
+export function tailnetSenders(root: string): ReadonlyMap<string, string> {
+  const read = readActs(actLogPath(root));
+  if (!read.ok) return new Map();
+  const senders = new Map<string, string>();
+  for (const line of read.value.acts) {
+    if (
+      line.act === "send" &&
+      line.outcome === "sent" &&
+      line.tailnetLogin !== null &&
+      typeof line.sentUrl === "string" &&
+      line.sentUrl !== ""
+    )
+      senders.set(line.sentUrl, line.tailnetLogin);
+  }
+  return senders;
 }
 
 function parsedLine(raw: string): ActLine | null {

@@ -31,15 +31,15 @@ interface TickEvidence {
   at: string;
 }
 
-/** Adds each Ready card's evidence, ranked by the priority of the work it finishes. */
-function addMergeEvidence(
+/** Each Ready card with its own evidence, computed without changing the cards handed in. */
+function withMergeEvidence(
   ready: readonly LineReady[],
   report: RepoReport,
   input: RepoLineInput & { evidence: NonNullable<RepoLineInput["evidence"]> },
   work: readonly LineWork[],
   before: LineSnapshot | null,
   at: string,
-): void {
+): LineReady[] {
   const cards = report.board?.cards ?? [];
   const priorities = new Map(
     work.flatMap(
@@ -57,12 +57,14 @@ function addMergeEvidence(
     before: (pr: number) =>
       before?.ready?.find((r) => r.repo === report.slug && r.pr === pr),
     at,
+    unplaced: (report.board?.unread ?? []).map((entry) => entry.number),
   };
-  for (const entry of ready) {
+  return ready.map((entry) => {
     const card = cards.find((c) => c.number === entry.pr);
-    if (entry.repo === report.slug && card !== undefined)
-      entry.evidence = mergeEvidence(card, facts);
-  }
+    return entry.repo === report.slug && card !== undefined
+      ? { ...entry, evidence: mergeEvidence(card, facts) }
+      : entry;
+  });
 }
 
 /** The work the line before held of one repository, each piece as of the tick that observed it. */
@@ -122,6 +124,13 @@ function withKeptEvidence(
       ? {}
       : { ready: built.ready.map((card) => keptCard(card, before)) }),
     work: before?.work ?? [],
+    repos: built.repos.map((repo) => {
+      const held =
+        repo.slug === null
+          ? undefined
+          : before?.repos.find((r) => r.slug === repo.slug)?.workOmitted;
+      return held === undefined ? repo : { ...repo, workOmitted: held };
+    }),
   };
 }
 
@@ -152,6 +161,7 @@ export function withEvidence(
 ): LineSnapshot {
   const work: LineWork[] = [];
   const omitted = new Map<string, number>();
+  let ready = fresh.ready;
   for (const report of tick.reports) {
     const input = tick.inputs.get(report.path);
     const { slug } = report;
@@ -173,17 +183,19 @@ export function withEvidence(
     });
     work.push(...here.work);
     if (here.omitted > 0) omitted.set(slug, here.omitted);
-    addMergeEvidence(
-      fresh.ready ?? [],
-      report,
-      { ...input, evidence },
-      here.work,
-      before,
-      tick.at,
-    );
+    if (ready !== undefined)
+      ready = withMergeEvidence(
+        ready,
+        report,
+        { ...input, evidence },
+        here.work,
+        before,
+        tick.at,
+      );
   }
   return {
     ...fresh,
+    ...(ready === undefined ? {} : { ready }),
     needs: questionRecords(fresh.needs, before?.needs ?? []),
     work,
     repos: fresh.repos.map((repo) => {

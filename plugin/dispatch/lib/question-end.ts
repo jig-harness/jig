@@ -29,6 +29,8 @@ export interface AnswerSeen {
   /** The framing it answers: a key can be framed again with another digest. */
   digest: string;
   author: string;
+  /** The system that named `author`, when the dashboard's own send vouched for it. */
+  authenticatedBy?: AnswerSent["authenticatedBy"];
   option: string;
   answer: string;
   claimedAt: string;
@@ -149,8 +151,11 @@ export function parkStages(before: Stages, park: ParkLeft): Stages {
   if (outcome !== "answered")
     return overtaken(before, at, unansweredPark(outcome));
   const answer = namedIn(park.answers, before.sent);
+  const sent = answer === undefined ? before.sent : sentAs(answer, "forge");
+  // With no identified answer, a station receipt would be attributed to none: keep it unclaimed.
+  if (sent === null) return { sent: null, receipt: null };
   return {
-    sent: answer === undefined ? before.sent : sentAs(answer, "forge"),
+    sent,
     receipt: {
       outcome: "acted",
       at,
@@ -166,7 +171,7 @@ export function stationStages(a: AnswerSeen, decision: LineDecision): Stages {
   return {
     sent: {
       actor: a.author,
-      authenticatedBy: answeredOn(decision),
+      authenticatedBy: a.authenticatedBy ?? answeredOn(decision),
       at: at || null,
       option: a.option,
       url: url || null,

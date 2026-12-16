@@ -38,13 +38,14 @@ const count = (value: unknown): value is number =>
 function fileOf(node: unknown): ChangedFile | null {
   return isRecord(node) &&
     typeof node.path === "string" &&
+    node.path !== "" &&
     count(node.additions) &&
     count(node.deletions)
     ? { path: node.path, lines: node.additions + node.deletions }
     : null;
 }
 
-/** The whole file list of a `files` connection; `null` when it continues or an entry does not read. */
+/** The whole file list of a `files` connection; `null` when it continues, an entry does not read, or a path repeats. */
 function filesOf(connection: unknown, expected: number): ChangedFile[] | null {
   if (
     !isRecord(connection) ||
@@ -56,7 +57,10 @@ function filesOf(connection: unknown, expected: number): ChangedFile[] | null {
   const files = connection.nodes
     .map(fileOf)
     .filter((file): file is ChangedFile => file !== null);
-  return files.length === connection.nodes.length && files.length === expected
+  const unique = new Set(files.map((file) => file.path));
+  return files.length === connection.nodes.length &&
+    files.length === expected &&
+    unique.size === files.length
     ? files
     : null;
 }

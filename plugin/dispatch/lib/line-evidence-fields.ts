@@ -58,12 +58,13 @@ function isRound(value: unknown): boolean {
     gaps: Array<{ field: string }>;
   };
   const explained = new Set(round.gaps.map((gap) => gap.field));
-  return (
-    explained.has("round") ||
-    Object.keys(ROUND_FACTS).every(
-      (fact) => round[fact] !== null || explained.has(fact),
-    )
-  );
+  const fields = ["head", "at", ...Object.keys(ROUND_FACTS)];
+  // A whole-round gap is a wholly missing observation, never a partly observed one.
+  if (explained.has("round"))
+    return (
+      round.gaps.length === 1 && fields.every((field) => round[field] === null)
+    );
+  return fields.every((field) => round[field] !== null || explained.has(field));
 }
 
 const isWork = (value: unknown): boolean =>
@@ -74,6 +75,7 @@ const isWork = (value: unknown): boolean =>
     observedAt: isString,
     priority: isPriority,
     head: nullOr(isString),
+    base: (value) => value === undefined || value === null || isString(value),
     areas: isAreas,
     diff: nullOr((diff) =>
       hasFields(diff, {
@@ -214,6 +216,9 @@ function withReadableWork({ work, ...line }: Entry): Entry {
   });
   return {
     ...within(line, "repos", (repo) => noted(repo, unread)),
+    ...(isEntry(line.repo) && unread.size > 0
+      ? { repo: { ...line.repo, workUnread: true } }
+      : {}),
     work: read,
   };
 }

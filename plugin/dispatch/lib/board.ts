@@ -721,7 +721,10 @@ async function placeOne(
       .filter(([, hold]) => hold.leader === item.number)
       .map(([n]) => n)
       .sort((a, b) => a - b),
-    ...mergeReads(facts),
+    // A diff read at another head than the card's is no evidence about this card.
+    ...(drive === undefined || verifiedSha === facts.head
+      ? mergeReads(facts)
+      : {}),
     since:
       drive === undefined
         ? isoFromMs(io.now())

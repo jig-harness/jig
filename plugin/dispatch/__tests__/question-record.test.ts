@@ -420,8 +420,10 @@ describe("the record after its need left the line", () => {
       how: expect.stringContaining("its card stays open"),
     });
     expect(stages(entry)).toEqual([[["alice", "keep", NOW], null]]);
-    // Nobody answered it, or it is still asked.
-    expect(gone({})).toEqual([]);
+    // Nobody answered it: its removed occurrence is still recorded, carrying its unanswered state.
+    expect(gone({})).toHaveLength(1);
+    expect(gone({})[0]).toMatchObject({ by: "facts", who: null });
+    expect(stages(gone({})[0])).toEqual([[null, null]]);
     expect(
       leftQuestions(
         [before],

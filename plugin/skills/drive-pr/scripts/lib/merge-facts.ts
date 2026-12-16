@@ -839,6 +839,32 @@ async function readFactsPage(
  * `delegated` adds what binds a direct merge to its pull request, and `diff`
  * the size and files of its diff.
  */
+/** Reads one chunk of pull requests, retrying once without the diff when the diff makes the query fail. */
+async function readFactsChunk(
+  slug: string | null,
+  chunk: readonly number[],
+  deadline: number,
+  delegated: boolean,
+  askDiff: boolean,
+): Promise<Outcome<{ page: FactsPage; askDiff: boolean }, "unreadable">> {
+  const first = await readFactsPage(slug, chunk, deadline, delegated, askDiff);
+  if (first.ok || !askDiff)
+    return first.ok ? ok({ page: first.value, askDiff }) : first;
+  const fallback = await readFactsPage(slug, chunk, deadline, delegated, false);
+  return fallback.ok ? ok({ page: fallback.value, askDiff: false }) : fallback;
+}
+
+/** Records each partial pull request's raw node for continuation. */
+function recordPartials(
+  partialPulls: Map<number, unknown>,
+  page: FactsPage,
+): void {
+  for (const [n, facts] of page.facts.pulls) {
+    if (facts.partial !== null)
+      partialPulls.set(n, at(page.answer, "data", "repository", `pr${n}`));
+  }
+}
+
 export async function readMergeFacts(
   slug: string | null,
   numbers: readonly number[],
@@ -856,19 +882,20 @@ export async function readMergeFacts(
   };
   const deadline = currentMs() + timeoutSec * 1000;
   const partialPulls = new Map<number, unknown>();
+  let askDiff = diff;
   for (let i = 0; i < numbers.length; i += FACTS_PAGE) {
     const chunk = numbers.slice(i, i + FACTS_PAGE);
-    const next = await readFactsPage(slug, chunk, deadline, delegated, diff);
+    const next = await readFactsChunk(
+      slug,
+      chunk,
+      deadline,
+      delegated,
+      askDiff,
+    );
     if (!next.ok) return next;
-    const part = next.value.facts;
-    addPart(read, part);
-    for (const [n, facts] of part.pulls) {
-      if (facts.partial !== null)
-        partialPulls.set(
-          n,
-          at(next.value.answer, "data", "repository", `pr${n}`),
-        );
-    }
+    askDiff = next.value.askDiff;
+    addPart(read, next.value.page.facts);
+    recordPartials(partialPulls, next.value.page);
   }
   for (const [n, pull] of partialPulls) {
     const facts = read.pulls.get(n);

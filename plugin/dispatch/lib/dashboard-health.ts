@@ -20,7 +20,7 @@ import type { Outcome } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
 import type { LineHost, LineSnapshot } from "./dashboard-contract.ts";
 import { dateIn, midnightIn } from "./host-time.ts";
-import { type LogRow, rowsOf } from "./log.ts";
+import { type LogRow, parseLine } from "./log.ts";
 import { existingStateDb } from "./state.ts";
 
 const DAY_MS = 86_400_000;
@@ -70,9 +70,9 @@ export function healthQuery(
 function healthRows(
   query: HealthQuery,
   root: string,
-): { rows: LogRow[]; truncated: boolean } {
+): { rows: LogRow[]; truncated: boolean; rowsUnread: number } {
   const db = existingStateDb(root);
-  if (db === null) return { rows: [], truncated: false };
+  if (db === null) return { rows: [], truncated: false, rowsUnread: 0 };
   const found = db
     .query<{ row: string }, [number, number, number]>(
       `SELECT row FROM log
@@ -80,9 +80,15 @@ function healthRows(
        ORDER BY at_ms DESC, seq DESC LIMIT ?`,
     )
     .all(query.fromMs, query.toMs, MAX_ROWS + 1);
+  const parsed = found
+    .slice(0, MAX_ROWS)
+    .reverse()
+    .map((entry) => parseLine(entry.row));
+  const rows = parsed.filter((row): row is LogRow => row !== null);
   return {
-    rows: rowsOf(found.slice(0, MAX_ROWS).reverse()),
+    rows,
     truncated: found.length > MAX_ROWS,
+    rowsUnread: parsed.length - rows.length,
   };
 }
 
@@ -127,16 +133,21 @@ export function hubHealthFigures(input: {
   query: HealthQuery;
   rows: readonly LogRow[];
   truncated: boolean;
-  hosts: readonly LineHost[];
+  rowsUnread?: number;
+  hosts: readonly Pick<
+    LineHost,
+    "host" | "name" | "health" | "capacity" | "lastReportAt"
+  >[];
   host: string | null;
   /** Whether the viewer may read what the hosts run. */
   fleet: boolean;
 }): LineHealth {
-  const { query, rows, truncated, host, fleet } = input;
+  const { query, rows, truncated, rowsUnread, host, fleet } = input;
   return lineHealth({
     ...query,
     rows,
     truncated,
+    ...(rowsUnread === undefined ? {} : { rowsUnread }),
     capacityWithheld: !fleet,
     hosts: input.hosts
       .filter((entry) => host === null || entry.host === host)

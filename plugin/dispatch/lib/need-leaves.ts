@@ -30,6 +30,7 @@ import { isMapping } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { LineNeed, LineSettled } from "./dashboard-contract.ts";
+import type { QuestionRecord } from "./line-evidence-contract.ts";
 import { continues } from "./need-identity.ts";
 import type { ParkLeft } from "./park-events.ts";
 import {
@@ -253,7 +254,27 @@ function answeredAlone(
   );
   if (record === undefined || asked) return null;
   const end = endOf(need, decision, record, ev);
-  if (end === null || end.sent === null) return null;
+  const stages = { ...record, ...(end ?? {}) };
+  if (end === null || end.sent === null)
+    return {
+      repo: need.repo,
+      targets: [need.target],
+      cause: need.cause,
+      act: actOfLineNeed(need),
+      title: need.title,
+      url: need.url,
+      question: decision.question,
+      at,
+      outcome: "left",
+      by: "facts",
+      who: null,
+      via: null,
+      option: null,
+      recommended: null,
+      how: "its facts changed: the question left the need",
+      answer: null,
+      questions: [stages],
+    };
   const { actor, option, url } = end.sent;
   return {
     repo: need.repo,
@@ -273,7 +294,7 @@ function answeredAlone(
     how: `${option === null ? "answered" : `chose ${option}`}; its card stays open for what is still unanswered`,
     answer: url,
     occurrence: `question ${record.id} ${url ?? ""}`,
-    questions: [{ ...record, ...end }],
+    questions: [stages],
   };
 }
 
@@ -314,7 +335,9 @@ export function settleReceipts(db: Database, parks: readonly ParkLeft[]): void {
     for (const row of rows) {
       const entry = parsed(row.value);
       const questions = entry?.questions?.map((q) =>
-        q.id === id && q.version === park.digest && q.receipt === null
+        q.id === id &&
+        q.version === park.digest &&
+        (q.receipt === null || q.receipt.outcome === "expired")
           ? { ...q, ...parkStages(q, park) }
           : q,
       );
@@ -357,7 +380,7 @@ export function answersFrom(
     (
       db
         .query(
-          `SELECT key, digest, author, option, answer, claimed_at AS claimedAt, outcome, detail
+          `SELECT key, digest, author, authenticated_by AS authenticatedBy, option, answer, claimed_at AS claimedAt, outcome, detail
            FROM station_answers
            WHERE repo = ? AND target = ? AND claimed_at >= ?
            ORDER BY claimed_at DESC, rowid DESC`,
@@ -388,11 +411,37 @@ function parsed(value: string): LineSettled | null {
   }
 }
 
-/** Adds `e`'s targets and questions to the entry of the same answer. */
+/** The question record that knows more of the same occurrence: its send and receipt, when either knows them. */
+function strongerQuestion(
+  a: QuestionRecord,
+  b: QuestionRecord,
+): QuestionRecord {
+  return {
+    ...a,
+    version: a.version ?? b.version,
+    receiver: a.receiver ?? b.receiver,
+    evidence: a.evidence.length >= b.evidence.length ? a.evidence : b.evidence,
+    sent: a.sent ?? b.sent,
+    receipt: a.receipt ?? b.receipt,
+  };
+}
+
+/** Adds `e`'s targets and questions to the entry of the same answer, combining duplicate occurrences by identity. */
 function join(same: LineSettled, e: LineSettled): void {
   same.targets.push(...e.targets.filter((t) => !same.targets.includes(t)));
-  if (e.questions !== undefined)
-    same.questions = [...(same.questions ?? []), ...e.questions];
+  if (e.questions !== undefined) {
+    const byId = new Map(
+      (same.questions ?? []).map((question) => [question.id, question]),
+    );
+    for (const question of e.questions) {
+      const held = byId.get(question.id);
+      byId.set(
+        question.id,
+        held === undefined ? question : strongerQuestion(held, question),
+      );
+    }
+    same.questions = [...byId.values()];
+  }
 }
 
 /** One answer that settled several needs is one entry listing every target. */
@@ -518,7 +567,7 @@ export function readSettled(
   const unsettledPages = pagedRows((offset) => {
     const page = db
       .query(
-        `SELECT repo, target, key, digest, author, option, answer, claimed_at AS claimedAt, outcome, detail
+        `SELECT repo, target, key, digest, author, authenticated_by AS authenticatedBy, option, answer, claimed_at AS claimedAt, outcome, detail
          FROM station_answers a
          WHERE claimed_at >= ? AND outcome IN ('held', 'refused')
            AND NOT EXISTS (
@@ -584,7 +633,7 @@ export function readSettled(
   });
   const answered = db
     .query(
-      `SELECT repo, target, key, digest, author, option, answer, claimed_at AS claimedAt, outcome, detail
+      `SELECT repo, target, key, digest, author, authenticated_by AS authenticatedBy, option, answer, claimed_at AS claimedAt, outcome, detail
        FROM station_answers a
        WHERE claimed_at >= ? AND outcome IN ('held', 'refused') AND answer IN (${marks})
          AND NOT EXISTS (

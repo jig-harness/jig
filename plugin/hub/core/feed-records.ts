@@ -81,6 +81,26 @@ function readableOutcome(
       };
 }
 
+/** The most raw outcome rows one host's scan reads before it stops looking for visible ones. */
+const MAX_SCAN_ROWS = 50_000;
+/** The raw outcome rows one page of the visibility scan reads. */
+const SCAN_PAGE = 200;
+
+/** Adds the readable rows of one page to `out`. */
+function collectVisiblePage(
+  grant: ViewerGrant,
+  host: ResolvedHost,
+  items: readonly HostOutcomeRow[],
+  repoFilter: string | null,
+  out: CollectedOutcome[],
+): void {
+  for (const item of items) {
+    if (repoFilter !== null && item.repository !== repoFilter) continue;
+    const row = readableOutcome(grant, host, item);
+    if (row !== null) out.push(row);
+  }
+}
+
 async function collectOutcomesForHost(
   options: FeedRouteOptions,
   context: UnitContext,
@@ -93,30 +113,48 @@ async function collectOutcomesForHost(
     readonly repoFilter: string | null;
   },
 ): Promise<Outcome<{ rows: CollectedOutcome[]; full: boolean }>> {
-  // The read narrows to the granted repositories before its limit applies, so
-  // others' rows never push these out of the page. Rows of these that the
-  // viewer may not read still count towards it, so a full read is reported.
+  // Filter by visibility before the public result limit applies: page through
+  // the host's rows until one more visible row than the limit is found or a
+  // separate bounded scan is spent, so withheld rows never evict visible ones.
   const repositories = readRepositories(grant, query.repoFilter);
-  const rows = await options.ports.storage.run(
-    context,
-    hostPartition(host.enrollment.host),
-    readHostOutcomes,
-    {
-      fromMs: query.fromMs,
-      toMs: query.toMs,
-      limit: query.limit + 1,
-      ...(repositories === null ? {} : { repositories }),
-    },
-  );
-  if (!rows.ok) return rows;
   const out: CollectedOutcome[] = [];
-  for (const item of rows.value) {
-    if (query.repoFilter !== null && item.repository !== query.repoFilter)
-      continue;
-    const row = readableOutcome(grant, host, item);
-    if (row !== null) out.push(row);
+  let offset = 0;
+  let scanned = 0;
+  let full = false;
+  for (;;) {
+    const pageSize = Math.min(SCAN_PAGE, MAX_SCAN_ROWS - scanned);
+    if (pageSize <= 0) {
+      full = true;
+      break;
+    }
+    const rows = await options.ports.storage.run(
+      context,
+      hostPartition(host.enrollment.host),
+      readHostOutcomes,
+      {
+        fromMs: query.fromMs,
+        toMs: query.toMs,
+        limit: pageSize,
+        offset,
+        ...(repositories === null ? {} : { repositories }),
+      },
+    );
+    if (!rows.ok) return rows;
+    scanned += rows.value.length;
+    collectVisiblePage(grant, host, rows.value, query.repoFilter, out);
+    if (out.length > query.limit) {
+      full = true;
+      out.length = query.limit + 1;
+      break;
+    }
+    if (rows.value.length < pageSize) break;
+    offset += rows.value.length;
+    if (scanned >= MAX_SCAN_ROWS) {
+      full = true;
+      break;
+    }
   }
-  return ok({ rows: out, full: rows.value.length > query.limit });
+  return ok({ rows: out, full });
 }
 
 export async function handleLogRows(

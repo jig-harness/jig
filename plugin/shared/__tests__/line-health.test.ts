@@ -137,7 +137,7 @@ describe("slots across hosts", () => {
 });
 
 describe("merges", () => {
-  it("counts a pull request two hosts reported once, whatever the case of its repository, at its latest observation", () => {
+  it("counts a pull request two hosts reported once, whatever the case of its repository, at its earliest observation", () => {
     const figures = health([
       pickup(0, "#1", 7),
       merged(4, 7),
@@ -146,7 +146,7 @@ describe("merges", () => {
     expect(figures.outcomes.merged).toBe(1);
     expect(figures.days.map((d) => d.merged)).toEqual([1, 0]);
     expect(figures.cycle).toEqual({
-      medianMs: 6 * HOUR,
+      medianMs: 4 * HOUR,
       samples: 1,
       missing: 0,
     });
