@@ -54,6 +54,10 @@ async function handleRunCli(
     ...(args.timeout === undefined ? {} : { timeout: args.timeout }),
     ...(args.dir === undefined ? {} : { dir: args.dir }),
     ...(args.tools === undefined ? {} : { tools: args.tools }),
+    ...(args.contextFile === undefined
+      ? {}
+      : { contextFile: args.contextFile }),
+    ...(args.sessionKey === undefined ? {} : { sessionKey: args.sessionKey }),
     briefs: args.briefs,
     keep: args.keep,
     ...(args.tag === undefined ? {} : { tag: args.tag }),

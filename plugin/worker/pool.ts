@@ -44,6 +44,10 @@ export interface WorkerRunContext {
   reworkTag: string | null;
   briefIds: string[];
   briefPaths: string[];
+  /** The redacted `--context-file` text, shared by every brief; null without the flag. */
+  context: string | null;
+  /** The validated `--session-key`; null without the flag. */
+  sessionKey: string | null;
 }
 
 export interface PoolEntry {
@@ -65,6 +69,7 @@ export function makeUnspawnedBriefResult(params: {
   treeClean: boolean | null;
   parentSession: string | null;
   error: string;
+  sessionKey?: string | null;
 }): WorkerBriefResult {
   return {
     id: params.id,
@@ -93,6 +98,16 @@ export function makeUnspawnedBriefResult(params: {
     parent_session: params.parentSession,
     error: params.error,
     question: null,
+    context_attached: false,
+    session:
+      params.sessionKey == null
+        ? null
+        : {
+            key: params.sessionKey,
+            reused: false,
+            recorded: false,
+            note: null,
+          },
   };
 }
 
@@ -118,6 +133,7 @@ function buildCapacityRefusalEntry(
       treeClean: ctx.mode === "inplace" ? null : true,
       parentSession: ctx.parentSession,
       error: reason,
+      sessionKey: ctx.sessionKey,
     }),
     account: null,
     secrets: [],
@@ -298,6 +314,9 @@ export async function runBriefPool(params: {
         briefPath,
         inboxPath,
         briefText,
+        context: ctx.context,
+        sessionKey: ctx.sessionKey,
+        stateDir: ctx.stateDir,
         profile: params.profiles.get(account.name),
         runDir: ctx.runDir,
         outboxDir: ctx.outboxDir,

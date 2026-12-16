@@ -9,19 +9,19 @@
  */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { providerLaunchOf } from "../dispatch/lib/accounts.ts";
 import { withheldNames } from "../dispatch/lib/credential-env.ts";
 import type {
   MachineAccount,
   MachineConfig,
 } from "../dispatch/lib/machine-config.ts";
 import { spendOf } from "../dispatch/lib/provider-spend.ts";
-import { removeLaunchTranscripts } from "../dispatch/lib/provider-transcripts.ts";
 import { StageStream } from "../dispatch/lib/stream-redact.ts";
 import { resolvedModelFor } from "../dispatch/lib/worker-profiles.ts";
-import type { WorkerRoleConfig } from "../dispatch/lib/workers-config.ts";
+import {
+  WORKERS_DEFAULTS,
+  type WorkerRoleConfig,
+} from "../dispatch/lib/workers-config.ts";
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
-import { harnessNamed } from "../shared/agent-harness/index.ts";
 import { opencode } from "../shared/agent-harness/opencode.ts";
 import { swallow } from "../shared/errors.ts";
 import {
@@ -36,10 +36,17 @@ import { prepareWorkerLaunch, redactWorkerText } from "./env.ts";
 import type { LeaseHandle } from "./leases.ts";
 import { accountHarnessName, accountProviderName } from "./policy.ts";
 import {
+  finishSession,
+  planBriefSession,
+  releaseSession,
+  type SessionPlan,
+} from "./session-reuse.ts";
+import {
   accountWorkerUsage,
   recordWorkerUsageBestEffort,
   type UsageAccounting,
 } from "./telemetry.ts";
+import { bestEffortRemoveTranscript } from "./transcripts.ts";
 import {
   buildHarnessCommand,
   buildWorkerPrompt,
@@ -102,6 +109,12 @@ export interface BriefExecutionInput {
   briefPath: string;
   inboxPath: string;
   briefText: string;
+  /** Redacted `--context-file` text shared by every brief; null without the flag. */
+  context?: string | null;
+  /** The validated `--session-key`; null without the flag. */
+  sessionKey?: string | null;
+  /** The worker state root, where session records live. */
+  stateDir?: string;
   profile: string | undefined;
   runDir: string;
   outboxDir: string;
@@ -147,38 +160,6 @@ function writeOutboxMarkdown(
   writeFileSync(path, text, { mode: 0o600 });
 }
 
-function bestEffortRemoveTranscript(
-  account: MachineAccount,
-  stdout: string,
-  stderr: string,
-): void {
-  if (account.provider === undefined || account.vendor === claudeCode.name)
-    return;
-  const harness = harnessNamed(account.vendor);
-  if (harness === null) return;
-  const session = harness.sessionIdIn(`${stderr}\n${stdout}`);
-  if (session === null) return;
-  const providerLaunch = providerLaunchOf(account);
-  if (providerLaunch === undefined) return;
-  try {
-    removeLaunchTranscripts(
-      {
-        vendor: account.vendor,
-        configDir: account.configDir,
-        provider: {
-          ...providerLaunch,
-          ...(account.provider.model === undefined
-            ? {}
-            : { model: account.provider.model }),
-        },
-      },
-      [session],
-    );
-  } catch (error) {
-    swallow(error, "worker provider transcript cleanup failed");
-  }
-}
-
 function createBaseBriefResult(
   input: BriefExecutionInput,
   outboxMd: string,
@@ -212,6 +193,11 @@ function createBaseBriefResult(
     parent_session: input.parentSession,
     error: null,
     question: null,
+    context_attached: input.context != null,
+    session:
+      input.sessionKey == null
+        ? null
+        : { key: input.sessionKey, reused: false, recorded: false, note: null },
   };
 }
 
@@ -530,8 +516,10 @@ async function spawnAndCollectBrief(params: {
   outboxMd: string;
   wallStart: number;
   startedAtIso: string;
+  sessionPlan: SessionPlan | null;
 }): Promise<BriefExecutionOutcome> {
   const {
+    sessionPlan,
     input,
     prepared,
     execCwd,
@@ -558,6 +546,8 @@ async function spawnAndCollectBrief(params: {
     startedMs: spawnStart,
     briefText: input.briefText,
     profile: input.profile,
+    context:
+      input.context == null ? null : redactWorkerText(input.context, secrets),
   });
   const promptInArgv = prepared.argv.includes(WORKER_PROMPT_TOKEN);
   const argv = promptInArgv
@@ -639,6 +629,10 @@ async function spawnAndCollectBrief(params: {
       classified.question === null
         ? null
         : redactWorkerText(classified.question, secrets),
+    session:
+      sessionPlan === null
+        ? baseResult.session
+        : finishSession(sessionPlan, patched.status),
   };
 
   settleBriefAccounting({
@@ -663,6 +657,7 @@ interface BriefTeardownState {
   reservation: ActiveReservation | null;
   secrets: readonly string[];
   stopForwarder: (() => Promise<void>) | null;
+  sessionPlan: SessionPlan | null;
 }
 
 function makeAbortedOutcome(
@@ -757,6 +752,32 @@ function prepareBriefLaunch(
   });
 }
 
+/** Plan the brief's `--session-key` session, if any, and note the plan on its result. */
+function beginBriefSession(
+  input: BriefExecutionInput,
+  state: BriefTeardownState,
+  model: string | null,
+  baseResult: WorkerBriefResult,
+): WorkerBriefResult {
+  state.sessionPlan = planBriefSession({
+    key: input.sessionKey,
+    stateDir: input.stateDir,
+    parentSession: input.parentSession,
+    account: input.account,
+    mode: input.mode,
+    role: input.role,
+    targetDir: input.targetDir,
+    model,
+    ttlMs: input.machine.workers?.ttlMs ?? WORKERS_DEFAULTS.ttlMs,
+  });
+  if (state.sessionPlan === null || baseResult.session === null)
+    return baseResult;
+  return {
+    ...baseResult,
+    session: { ...baseResult.session, note: state.sessionPlan.note },
+  };
+}
+
 async function runBriefLifecycle(
   input: BriefExecutionInput,
   state: BriefTeardownState,
@@ -769,14 +790,8 @@ async function runBriefLifecycle(
     baseResult: WorkerBriefResult;
   },
 ): Promise<BriefExecutionOutcome> {
-  const {
-    wallStart,
-    startedAtIso,
-    launchId,
-    outboxMd,
-    configuredModel,
-    baseResult,
-  } = meta;
+  const { wallStart, startedAtIso, launchId, outboxMd, configuredModel } = meta;
+  let { baseResult } = meta;
   if (input.abortSignal.aborted) {
     return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
   }
@@ -813,7 +828,9 @@ async function runBriefLifecycle(
     return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
   }
 
+  baseResult = beginBriefSession(input, state, configuredModel, baseResult);
   const command = buildHarnessCommand({
+    session: state.sessionPlan?.argv ?? undefined,
     vendor: input.account.vendor,
     mode: input.mode,
     tools: input.tools,
@@ -866,6 +883,7 @@ async function runBriefLifecycle(
     outboxMd,
     wallStart,
     startedAtIso,
+    sessionPlan: state.sessionPlan,
   });
 }
 
@@ -887,6 +905,7 @@ export async function executeBrief(
     reservation: null,
     secrets: [],
     stopForwarder: null,
+    sessionPlan: null,
   };
   let worktreeRemoved = true;
   let outcome: BriefExecutionOutcome | undefined;
@@ -929,6 +948,7 @@ export async function executeBrief(
     if (state.worktree !== null) {
       worktreeRemoved = await input.removeWorktree(state.worktree.path);
     }
+    releaseSession(state.sessionPlan);
     input.lease.release();
   }
 

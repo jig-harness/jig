@@ -25,6 +25,7 @@ import { openSecretScope } from "../shared/credentials.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../shared/time.ts";
 import { redactWorkerText } from "./env.ts";
+import { readContextFile } from "./context-file.ts";
 import { parentSessionOf } from "./parent-session.ts";
 import {
   type AdmittedRolePlan,
@@ -38,6 +39,7 @@ import {
   type WorkerRunContext,
 } from "./pool.ts";
 import { KEEP_MARKER, reapExpiredRuns } from "./reaper.ts";
+import { validateSessionRequest } from "./session-reuse.ts";
 import { appendWorkerTelemetry, buildTelemetryRecord } from "./telemetry.ts";
 import {
   buildWorkerPrompt,
@@ -76,6 +78,8 @@ export interface WorkerRunOptions {
   timeout?: string;
   dir?: string;
   tools?: string;
+  contextFile?: string;
+  sessionKey?: string;
   briefs: readonly string[];
   keep?: boolean;
   tag?: string;
@@ -310,6 +314,27 @@ interface ValidatedRunInputs extends WorkerSettings {
   cliTimeoutMs: number | undefined;
   briefPaths: string[];
   targetDir: string;
+  /** The redacted `--context-file` text, or null. */
+  context: string | null;
+  sessionKey: string | null;
+}
+
+/** Check `--session-key` and `--context-file`. */
+function validateRunExtras(
+  options: WorkerRunOptions,
+  briefCount: number,
+): Outcome<{ context: string | null; sessionKey: string | null }, "usage"> {
+  const keyed =
+    options.sessionKey === undefined
+      ? ok(null)
+      : validateSessionRequest(options.sessionKey, briefCount);
+  if (!keyed.ok) return keyed;
+  const read =
+    options.contextFile === undefined
+      ? ok(null)
+      : readContextFile(options.contextFile, process.cwd());
+  if (!read.ok) return read;
+  return ok({ context: read.value, sessionKey: keyed.value });
 }
 
 function validateRunInputs(
@@ -336,6 +361,9 @@ function validateRunInputs(
     );
   }
 
+  const extras = validateRunExtras(options, briefsOutcome.value.length);
+  if (!extras.ok) return extras;
+
   const dirCheck = validateTargetDirectory(options.dir);
   if (!dirCheck.ok) return dirCheck;
 
@@ -343,6 +371,7 @@ function validateRunInputs(
   if (!settings.ok) return settings;
 
   return ok({
+    ...extras.value,
     mode: modeOutcome.value,
     tools: toolsOutcome.value,
     cliTimeoutMs,
@@ -416,6 +445,7 @@ function buildRefusalManifest(
       treeClean: null,
       parentSession: ctx.parentSession,
       error: reason,
+      sessionKey: ctx.sessionKey,
     }),
   );
   for (const brief of briefs) {
@@ -477,6 +507,7 @@ function writeSnapshotErrorManifest(
       treeClean: false,
       parentSession: ctx.parentSession,
       error,
+      sessionKey: ctx.sessionKey,
     }),
   );
   for (const brief of briefs) {
@@ -794,6 +825,7 @@ function promptBudgetProblem(params: {
   mode: WorkerMode;
   tools: readonly string[] | null;
   timeoutMs: number;
+  context: string | null;
 }): string | null {
   let profile: string | undefined;
   for (const guidance of params.profiles.values())
@@ -809,6 +841,7 @@ function promptBudgetProblem(params: {
         timeoutMs: params.timeoutMs,
         startedMs,
         briefText: brief.text,
+        context: params.context,
         ...(profile === undefined ? {} : { profile }),
       });
       const problem = promptProblem(prompt);
@@ -838,8 +871,16 @@ export async function runWorkerCommand(
       exitCode: WORKER_EXITS.USAGE,
       usageError: validated.failure.reason,
     };
-  const { mode, tools, cliTimeoutMs, briefPaths, targetDir, machine } =
-    validated.value;
+  const {
+    mode,
+    tools,
+    cliTimeoutMs,
+    briefPaths,
+    targetDir,
+    machine,
+    context,
+    sessionKey,
+  } = validated.value;
 
   const ttlMs = machine?.workers?.ttlMs ?? WORKERS_DEFAULTS.ttlMs;
   reapExpiredRuns(ttlMs, { stateDir, nowMs: runStartMs });
@@ -865,6 +906,8 @@ export async function runWorkerCommand(
       reworkTag: options.tag ?? null,
       briefIds: briefPaths.map((path, index) => deriveBriefId(index, path)),
       briefPaths,
+      context,
+      sessionKey,
     };
 
     const admitted = await admitWorkerRun(ctx, machine);
@@ -882,12 +925,17 @@ export async function runWorkerCommand(
       mode,
       tools,
       timeoutMs: cliTimeoutMs ?? plan.timeoutMs,
+      context,
     });
     if (overBudget !== null)
       return { exitCode: WORKER_EXITS.USAGE, usageError: overBudget };
     mkdirSync(ctx.inboxDir, { recursive: true, mode: 0o700 });
     mkdirSync(ctx.outboxDir, { recursive: true, mode: 0o700 });
     if (ctx.keep) writeFileSync(join(runDir, KEEP_MARKER), "", { mode: 0o600 });
+    if (context !== null)
+      writeFileSync(join(ctx.inboxDir, "context.md"), `${context}\n`, {
+        mode: 0o600,
+      });
 
     const inboxPaths = ctx.briefIds.map((id, i) => {
       const dest = join(ctx.inboxDir, `${id}.md`);

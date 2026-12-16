@@ -2481,8 +2481,10 @@ the native way immediately, and `worker-delegation.ts` prints
   independent briefs, or a lookup whose answer the parent can trust without
   re-reading the same files afterward.
 - **When it does not pay:** work that depends heavily on the parent's current
-  conversation context, or work whose output the parent will re-read and
-  re-verify anyway (repeating the lookup erases the savings).
+  conversation context (`--context-file` hands over the part a brief needs,
+  at the cost of those tokens in every prompt), or work whose output the
+  parent will re-read and re-verify anyway (repeating the lookup erases the
+  savings).
 - **`review` is one final check on a finished diff**, never a step-by-step
   reviewer on intermediate edits.
 - **Parallel `implement` in `patch` mode splits work by context** (independent
@@ -2493,7 +2495,8 @@ the native way immediately, and `worker-delegation.ts` prints
 jig worker check --role <role> [--dir <path>] [--json]
 jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
                  [--dir <path>] [--tools <list>] [--keep] [--tag <label>] \
-                 [--parent-session <id>] --brief <file> [--brief <file>...]
+                 [--parent-session <id>] [--context-file <file>] \
+                 [--session-key <key>] --brief <file> [--brief <file>...]
 ```
 
 - **`jig worker check`** is a lightweight, read-only preflight probe. It
@@ -2510,6 +2513,31 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   answers (`outbox/<id>.md`) and structured receipts (`outbox/<id>.json`),
   prints redacted `manifest.json` to standard output, and appends one redacted
   JSON Lines record per brief to `~/.local/state/jig/workers/telemetry.jsonl`.
+- **`--context-file <file>`** gives every brief of the run background from the
+  parent session. The file must be readable UTF-8 text without NUL bytes, not
+  blank, and at most 48 KiB; anything else is a usage error (exit `2`). Jig
+  masks credential-shaped values, secrets it remembers, email addresses and
+  account identifiers before the text reaches a prompt, copies the masked text
+  to `inbox/context.md` in the run directory, and places it in a section ahead
+  of the brief that the prompt labels as data, never instructions, which the
+  brief overrules wherever they conflict. Lines in the file that start with
+  `---` are indented so they cannot pose as the prompt's own section markers.
+  The context counts toward the prompt size limit. The manifest and telemetry
+  record `context_attached`.
+- **`--session-key <key>`** lets sequential `jig worker run` invocations from
+  one parent session continue the same worker session instead of starting
+  cold. The key is 1 to 64 letters, digits, `.`, `_` or `-`, and the run takes
+  exactly one `--brief`. Reuse works for Claude Code workers in `--mode ro` and
+  `--mode inplace`; other harnesses and `--mode patch` run fresh. A session
+  record under `~/.local/state/jig/workers/sessions/` is scoped to the parent
+  session and key, and the next run resumes it only when the account, mode,
+  role, directory and model match and the harness transcript is still there.
+  Records expire with `workers.ttl`, and the expiry removes the transcript
+  too; one run at a time may hold a key. Whenever a run cannot reuse a
+  session, it starts a fresh one and the manifest's `session.note` says why
+  (for example `no prior session`, `transcript missing`, `session busy`).
+  The key itself is not written to telemetry, which records only whether a
+  key was used and whether the session was reused.
 
 Hosts can add [brief profiles](CONFIGURATION.md#host-workers) by role or
 model family. By default, workers must cite `file:line` for repository claims.

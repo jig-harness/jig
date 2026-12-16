@@ -83,6 +83,21 @@ export interface WorkerBriefResult {
   parent_session: string | null;
   error: string | null;
   question: string | null;
+  /** Whether a `--context-file` section was part of this brief's prompt. */
+  context_attached: boolean;
+  /** What `--session-key` did for this brief; null without the flag. */
+  session: WorkerSessionResult | null;
+}
+
+/** The outcome of a `--session-key` request for one brief. */
+export interface WorkerSessionResult {
+  key: string;
+  /** The brief continued a prior harness session. */
+  reused: boolean;
+  /** A session record was written or refreshed for the next run. */
+  recorded: boolean;
+  /** Why a session was not reused or recorded; null when nothing needs saying. */
+  note: string | null;
 }
 
 export interface WorkerManifest {
@@ -132,6 +147,9 @@ export interface WorkerTelemetryRecord {
   cache_read_tokens: number | null;
   output_tokens: number | null;
   cost_micros: number | null;
+  context_attached: boolean;
+  session_key_used: boolean;
+  session_reused: boolean;
 }
 
 export interface WorkerCheckCandidate {

@@ -17,6 +17,7 @@ import {
   deadlineLineMs,
   type DeadlineSubject,
 } from "../shared/session-deadline.ts";
+import { CONTEXT_PREAMBLE_LINE, contextSectionLines } from "./context-file.ts";
 import { defaultModeForRole, type WorkerMode } from "./types.ts";
 
 /** Canonical read-only tool allowlist for `--mode ro`. */
@@ -194,6 +195,8 @@ export interface WorkerPromptInput {
   startedMs: number;
   briefText: string;
   profile?: string | undefined;
+  /** Redacted background from `--context-file`; fenced as data before the brief. */
+  context?: string | null | undefined;
 }
 
 /** The deadline line's words for a worker brief. */
@@ -238,6 +241,7 @@ function workerModeRule(
  */
 export function buildWorkerPrompt(input: WorkerPromptInput): string {
   const modeRule = workerModeRule(input);
+  const hasContext = input.context != null;
   const deadline = deadlineLineMs(
     input.timeoutMs,
     input.startedMs,
@@ -252,11 +256,13 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     ...(input.profile === undefined
       ? ["Cite file:line paths for claims about the repository."]
       : []),
+    ...(hasContext ? [CONTEXT_PREAMBLE_LINE] : []),
     'If the brief is too ambiguous to act on, reply with a single line starting with "BLOCKED: " followed by the question whose answer you need, and nothing else.',
     "",
     ...(input.profile === undefined
       ? []
       : ["--- BRIEF PROFILE ---", "", input.profile, ""]),
+    ...(hasContext ? contextSectionLines(input.context as string) : []),
     "--- BRIEF ---",
     "",
     input.briefText.trimEnd(),
@@ -502,6 +508,11 @@ export interface HarnessCommandInput {
    * and its name stays out of the whitelist.
    */
   withheld?: readonly string[];
+  /**
+   * Claude Code only: keep the harness session on disk under `id`, resuming it
+   * when `resume` is true. Without it the run leaves no session behind.
+   */
+  session?: { id: string; resume: boolean } | undefined;
 }
 
 export interface HarnessCommandSpec {
@@ -569,7 +580,9 @@ function buildClaudeCommand(input: HarnessCommandInput): HarnessCommandSpec {
     ...buildClaudeToolFlags(input.mode, input.tools),
     "--output-format",
     "json",
-    "--no-session-persistence",
+    ...(input.session === undefined
+      ? ["--no-session-persistence"]
+      : [input.session.resume ? "--resume" : "--session-id", input.session.id]),
     "--strict-mcp-config",
     "--setting-sources",
     "",
