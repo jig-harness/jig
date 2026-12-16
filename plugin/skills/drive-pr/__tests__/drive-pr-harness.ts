@@ -634,7 +634,13 @@ export function useDrivePrSuite(): void {
     // probe's contention real while removing only the sleeping; a test that
     // needs the production pacing sets its own value in its spawn env.
     // No attach: fixture PRs have no head to fetch (attach-pr.test.ts).
-    suiteChildEnv = { DRIVE_PR_LOCK_RETRY_MS: "25", DRIVE_PR_ATTACH: "off" };
+    suiteChildEnv = {
+      DRIVE_PR_LOCK_RETRY_MS: "25",
+      DRIVE_PR_ATTACH: "off",
+      // The scratch repos have no fetchable base branch: the drive reads this
+      // trusted environment layer when the base policy cannot be read.
+      JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "[]",
+    };
     Object.assign(process.env, suiteChildEnv);
     // The consumer configuration every probe reads: the reviewer app the
     // fixtures post as, the base branch the scratch repositories carry, and

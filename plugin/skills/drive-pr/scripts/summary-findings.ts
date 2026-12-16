@@ -75,6 +75,7 @@ import { cachedRepoView } from "./lib/gh-conditional.ts";
 import {
   DEFAULT_REVIEWED_SHA_MARKER,
   DEFAULT_STICKY_MARKER,
+  draftSkippingReviewersFor,
   isReviewerLogin,
   reviewedShaMarker,
   reviewerApp,
@@ -103,6 +104,7 @@ import {
 } from "./lib/reviewer-position.ts";
 import {
   type ReviewBodyFormat,
+  reviewerBotLogin,
   reviewerProfile,
 } from "../../../shared/reviewer-profiles.ts";
 import { reviewsBy } from "./lib/status/review-object.ts";
@@ -1083,15 +1085,16 @@ function reviewBodyFormat(): ReviewBodyFormat | undefined {
  * Print the report of a review-object reviewer, which writes no sticky: its
  * summary-only findings are the entries in the bodies of its reviews
  * (`lib/review-body.ts`), each dated against the newest review that carries
- * it. Exits 1 when its reviews cannot be read.
+ * it. `null` when its reviews cannot be read.
  */
 async function reviewBodyReportFor(
   pr: number,
   repo: string,
   comments: IssueComment[],
+  app: string,
   format: ReviewBodyFormat,
 ): Promise<SummaryReport | null> {
-  const login = `${reviewerApp()}[bot]`;
+  const login = reviewerBotLogin(app);
   const [owner = "", name = ""] = repo.split("/");
   const reviews = await reviewsBy(owner, name, String(pr), login);
   if (reviews === null) return null;
@@ -1104,10 +1107,123 @@ async function reviewBodyReportFor(
   return reviewBodyReport(report);
 }
 
+interface ReviewBodySource {
+  app: string;
+  format: ReviewBodyFormat;
+}
+
+/** The review-body format a named reviewer's built-in profile supports, if any. */
+function namedReviewBodyFormat(app: string): ReviewBodyFormat | undefined {
+  const profile = reviewerProfile(app);
+  if (profile?.evidence !== "review_object") return undefined;
+  return profile.bodyFormat;
+}
+
+/**
+ * The named draft-skipping reviewers apart from the configured reviewer
+ * whose review bodies Jig supports reading: a reviewer Ready summons whose
+ * summary-only findings the configured reviewer's gate would not read. A
+ * malformed or unreadable list names none here; the driver's wait rejects
+ * an unreadable list on its own.
+ */
+function namedReviewBodySources(): ReviewBodySource[] {
+  const configured = reviewerApp();
+  const { apps } = draftSkippingReviewersFor(null);
+  const out: ReviewBodySource[] = [];
+  for (const app of apps) {
+    if (app === configured) continue;
+    const format = namedReviewBodyFormat(app);
+    if (format === undefined) continue;
+    out.push({ app, format });
+  }
+  return out;
+}
+
+/** Two summary reports' findings and totals as one, de-duplicated by fingerprint. */
+function mergeSummaryReports(
+  first: SummaryReport,
+  second: SummaryReport,
+): SummaryReport {
+  const byFingerprint = new Map<string, SummaryFinding>();
+  for (const finding of [...first.findings, ...second.findings]) {
+    const previous = byFingerprint.get(finding.fingerprint);
+    if (previous === undefined || (previous.addressed && !finding.addressed))
+      byFingerprint.set(finding.fingerprint, finding);
+  }
+  const findings = [...byFingerprint.values()];
+  return {
+    pr: first.pr,
+    stickyCommentId: first.stickyCommentId,
+    declaredUnanchored: first.declaredUnanchored + second.declaredUnanchored,
+    total: findings.length,
+    findings,
+    unaddressed: findings.filter((f) => !f.addressed),
+    ignoredBacklog: [...first.ignoredBacklog, ...second.ignoredBacklog],
+    notBlockingBacklog: [
+      ...first.notBlockingBacklog,
+      ...second.notBlockingBacklog,
+    ],
+  };
+}
+
+/** The summary-only findings a sticky-writing configured reviewer reports. */
+async function stickySummaryReport(
+  prNumber: number,
+  repo: string,
+  issueComments: IssueComment[],
+  configuredReviewerOnly: boolean,
+  currentHead: string | undefined,
+): Promise<SummaryReport> {
+  const sticky = reviewerSticky(issueComments, configuredReviewerOnly);
+  // Selection is deliberately based on the structural body. Keep using that
+  // exact body below: parsing the raw comment after selection would let a
+  // fenced or quoted example alter the selected summary's evidence.
+  const { body: stickyBody, round: stickyRound } =
+    structuralStickyEvidence(sticky);
+  if (!sticky || stickyBody === null) return emptyReport(prNumber);
+
+  const reviewComments: ReviewComment[] = JSON.parse(
+    await slurp(
+      `repos/${repo}/pulls/${prNumber}/comments?per_page=100`,
+      "observed",
+    ),
+  ).flat();
+  const anchoredKeys =
+    stickyRound === null
+      ? []
+      : reviewComments
+          .filter((c) => isReviewerLogin(c.user?.login ?? ""))
+          .filter((c) => parseReviewRound(c.body ?? "") === stickyRound)
+          .map((c) => anchorKey(c.path, c.line ?? null));
+  const reviewedSha = reviewedShaFrom(stickyBody);
+  const addressedOptions = {
+    reviewerPosition: (sha: string) => reviewerPosition(sha, reviewedSha),
+    backlogFingerprints: backlogFingerprintsOf(stickyBody, reviewedSha),
+  };
+  const addressedOutcomes = collectAddressedOutcomes(
+    markerSourcesOf(issueComments),
+    addressedOptions,
+  );
+  return classify({
+    pr: prNumber,
+    stickyCommentId: sticky.id,
+    stickyBody,
+    stickyAuthor: sticky.user.login,
+    anchoredKeys,
+    addressedFingerprints: new Set(addressedOutcomes.keys()),
+    addressedOutcomes,
+    ...definedFields({ reviewedSha }),
+    ...definedFields({ currentHead }),
+  });
+}
+
 /**
  * Read the normal summary-only finding report in this process. Callers inside
  * a status evaluation share its observed issue-comment and review reads with
- * the other evidence gathered for that evaluation.
+ * the other evidence gathered for that evaluation. A named draft-skipping
+ * reviewer whose review bodies Jig can read is read beside the configured
+ * reviewer, and a review that cannot be read returns `null` (refusing
+ * convergence) rather than converging over findings that were not read.
  */
 export async function summaryReport(
   prNumber: number,
@@ -1117,55 +1233,46 @@ export async function summaryReport(
   currentHead?: string,
 ): Promise<SummaryReport | null> {
   try {
-    if (readsNoComments(configuredReviewerOnly, undefined))
+    const named = namedReviewBodySources();
+    if (
+      readsNoComments(configuredReviewerOnly, undefined) &&
+      named.length === 0
+    )
       return emptyReport(prNumber);
 
     const issueComments =
       comments ?? (await issueCommentsFor(repo, prNumber, undefined));
     const bodyFormat = reviewBodyFormat();
+    let report: SummaryReport | null;
     if (bodyFormat !== undefined)
-      return reviewBodyReportFor(prNumber, repo, issueComments, bodyFormat);
-    const sticky = reviewerSticky(issueComments, configuredReviewerOnly);
-    // Selection is deliberately based on the structural body. Keep using that
-    // exact body below: parsing the raw comment after selection would let a
-    // fenced or quoted example alter the selected summary's evidence.
-    const { body: stickyBody, round: stickyRound } =
-      structuralStickyEvidence(sticky);
-    if (!sticky || stickyBody === null) return emptyReport(prNumber);
-
-    const reviewComments: ReviewComment[] = JSON.parse(
-      await slurp(
-        `repos/${repo}/pulls/${prNumber}/comments?per_page=100`,
-        "observed",
-      ),
-    ).flat();
-    const anchoredKeys =
-      stickyRound === null
-        ? []
-        : reviewComments
-            .filter((c) => isReviewerLogin(c.user?.login ?? ""))
-            .filter((c) => parseReviewRound(c.body ?? "") === stickyRound)
-            .map((c) => anchorKey(c.path, c.line ?? null));
-    const reviewedSha = reviewedShaFrom(stickyBody);
-    const addressedOptions = {
-      reviewerPosition: (sha: string) => reviewerPosition(sha, reviewedSha),
-      backlogFingerprints: backlogFingerprintsOf(stickyBody, reviewedSha),
-    };
-    const addressedOutcomes = collectAddressedOutcomes(
-      markerSourcesOf(issueComments),
-      addressedOptions,
-    );
-    return classify({
-      pr: prNumber,
-      stickyCommentId: sticky.id,
-      stickyBody,
-      stickyAuthor: sticky.user.login,
-      anchoredKeys,
-      addressedFingerprints: new Set(addressedOutcomes.keys()),
-      addressedOutcomes,
-      ...definedFields({ reviewedSha }),
-      ...definedFields({ currentHead }),
-    });
+      report = await reviewBodyReportFor(
+        prNumber,
+        repo,
+        issueComments,
+        reviewerApp(),
+        bodyFormat,
+      );
+    else
+      report = await stickySummaryReport(
+        prNumber,
+        repo,
+        issueComments,
+        configuredReviewerOnly,
+        currentHead,
+      );
+    if (report === null) return null;
+    for (const source of named) {
+      const extra = await reviewBodyReportFor(
+        prNumber,
+        repo,
+        issueComments,
+        source.app,
+        source.format,
+      );
+      if (extra === null) return null;
+      report = mergeSummaryReports(report, extra);
+    }
+    return report;
   } catch (error) {
     // This boundary is evidence only: an unreadable response or reviewer
     // payload must reach evaluate() as INDETERMINATE, not reject its promise.

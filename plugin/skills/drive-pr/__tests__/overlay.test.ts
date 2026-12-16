@@ -407,40 +407,56 @@ try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e))
     expect(skippers({ base: "review: []\n" })).toContain("must be a mapping");
   });
 
-  it("answers a drive's unreadable base with the list it last read, else its own configuration", () => {
+  it("answers a drive's unreadable base with the list it last read, else its user or environment layers", () => {
     const list = (...apps: string[]) =>
       `review:\n  draft_skipping_reviewers: [${apps.join(", ")}]\n`;
     const read = (
       commits: { base?: string; bound?: string },
       lastRead: string[] | null,
-      own = list("own"),
+      own = list("checkout"),
+      extra: Record<string, string> = {},
     ) =>
       skippers(
         commits,
-        {},
+        extra,
         `draftSkippingReviewersFor(${JSON.stringify(lastRead)})`,
         own,
       );
     // Readable: the base alone, whatever was read before or is checked out.
     expect(read({ base: "review: {}\n" }, ["earlier"])).toBe(
-      '{"apps":[],"unreadable":null}',
+      '{"apps":[],"unreadable":null,"trusted":true}',
     );
     // Unreadable: a checkout that names nobody cannot empty a list read before.
     expect(read({}, ["earlier"], list())).toMatch(
       /^\{"apps":\["earlier"\],"unreadable":"the base branch's configuration cannot be read/,
     );
-    expect(read({}, null)).toContain('"apps":["own"]');
+    expect(read({}, ["earlier"], list())).toContain('"trusted":true');
+    // The pull request's checkout never answers an unreadable base.
+    expect(read({}, null)).toContain('"apps":[]');
+    expect(read({}, null)).toContain('"trusted":false');
+    expect(read({}, null, list("own"))).not.toContain("own");
+    expect(read({}, null, list("own"))).toContain('"trusted":false');
+    // A user or environment layer the drive runs under stands in.
+    const env = { JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "[own]" };
+    expect(read({}, null, list(), env)).toContain('"apps":["own"]');
+    expect(read({}, null, list(), env)).toContain('"trusted":true');
     // A branch that did read still counts when the other does not.
-    const half = read({ bound: list("bound") }, null);
+    const half = read({ bound: list("bound") }, null, list(), env);
     expect(half).toContain('"apps":["bound","own"]');
     expect(half).toContain("the base branch's configuration cannot be read");
+    expect(half).toContain('"trusted":true');
+    const bare = read({ bound: list("bound") }, null, list());
+    expect(bare).toContain('"apps":["bound"]');
+    expect(bare).toContain('"trusted":false');
     // A malformed list is never answered by another.
     expect(read({ base: list("a", "a") }, ["earlier"])).toContain(
       "must be a list of distinct",
     );
-    expect(read({}, null, list("a", "a"))).toContain(
-      "must be a list of distinct",
-    );
+    expect(
+      read({}, null, list(), {
+        JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "[a, a]",
+      }),
+    ).toContain("must be a list of distinct");
   });
 
   it("adds a stacked layer's list to the integration branch's, never removing from it", () => {

@@ -8,7 +8,9 @@
  * CI hold is released: while a named reviewer has not run on the head since
  * the Ready mark the drive waits, once they have it gates one more time so
  * what they posted is read and worked like any other round's findings, and
- * only then reports convergence. The wait is bounded per head
+ * only then reports convergence. The first positive observation on a head
+ * re-gates once even when the drive had not waited, because a reviewer can
+ * complete between the converged status read and this check. The wait is bounded per head
  * (`DRIVE_PR_READY_REVIEW_WAIT`); its expiry is a distinct stop, as is a
  * reviewer that answers it will not review the head, which no wait changes.
  */
@@ -38,24 +40,40 @@ export function readyReviewWaitSpent(context: DriveRoundContext): boolean {
 }
 
 /**
- * The reviewers to wait for, or an exit code when the list is malformed. A
- * base policy that does not read is answered by the list the drive last read,
- * or by its own configuration before it has read one, and said once on stderr
+ * The reviewers to wait for, or an exit code when the list is malformed or
+ * no trusted source names it. A base policy that does not read is answered by
+ * the list the drive last read, or by the user and environment layers it
+ * runs under (never the pull request's checkout), and said once on stderr
  * whatever that list holds: nobody to wait for must not pass for a policy
  * that names nobody.
  */
 function namedReviewers(context: DriveRoundContext): string[] | number {
   const known = context.readyReviewers;
   try {
-    const { apps, unreadable } = draftSkippingReviewersFor(known.lastRead);
+    const { apps, unreadable, trusted } = draftSkippingReviewersFor(
+      known.lastRead,
+    );
     if (unreadable === null) {
       known.lastRead = apps;
       known.unreadableSaid = false;
+    } else if (!trusted) {
+      console.error(
+        `the review has no open work on PR #${context.pr}, but review.draft_skipping_reviewers cannot be read: ${unreadable}, and no list has been read from the base branch and no user or environment layer names the reviewers to wait for.`,
+      );
+      console.error(
+        "  The list fails closed: the pull request's own configuration, an overlay and the checkout are not trusted to say which reviewers a drive must wait for.",
+      );
+      return stopFinalCi(
+        "read review.draft_skipping_reviewers",
+        `${unreadable}; no trusted list names the reviewers to wait for`,
+        "read",
+        true,
+      );
     } else if (!known.unreadableSaid) {
       known.unreadableSaid = true;
       const source =
         known.lastRead === null
-          ? "this drive's own configuration"
+          ? "the user and environment configuration this drive runs under"
           : "the list it last read";
       console.error(
         `review.draft_skipping_reviewers: ${unreadable}; taking ${source}, which names ${apps.length === 0 ? "no reviewer to wait for" : apps.join(", ")}`,
@@ -71,13 +89,22 @@ function namedReviewers(context: DriveRoundContext): string[] | number {
   }
 }
 
-/** The reviewers have run: gate once more if this drive waited, so their findings are read. */
+/**
+ * The reviewers have run: gate once more so their findings are read. The
+ * first positive observation on a head gates at once, even when the drive
+ * had not waited: a reviewer can complete between the converged status read
+ * and this check, and its findings would otherwise go unread. Bounded to one
+ * re-gate per head.
+ */
 function reported(context: DriveRoundContext, head: string): "continue" | null {
   const { wait } = context.readyReviewers;
   context.readyReviewers.wait = null;
-  if (wait?.head !== head) return null;
+  if (context.readyReviewers.reGatedHead === head) return null;
+  context.readyReviewers.reGatedHead = head;
   console.error(
-    "the reviewers that skip drafts have reported on this head; gating once more to read what they posted",
+    wait?.head === head
+      ? "the reviewers that skip drafts have reported on this head; gating once more to read what they posted"
+      : "the reviewers that skip drafts may have completed after this gate read the pull request; gating once more to read what they posted",
   );
   return "continue";
 }

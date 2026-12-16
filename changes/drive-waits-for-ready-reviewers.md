@@ -11,3 +11,5 @@ A drive that marks a draft Ready now waits for the reviewers that skip drafts be
 ### Fixed
 
 - A drive that marked a draft Ready no longer reports convergence before the reviewers named in `review.draft_skipping_reviewers` have looked at the head, and no longer asks you to run it again for their findings.
+- A named reviewer's review-body summary-only findings are read beside the configured reviewer's (for a reviewer whose built-in profile names a review-body format, today `coderabbitai`), and findings posted between the converged gate and the readiness check are read by gating once more (at most once per head).
+- A drive whose base-branch policy cannot be read no longer takes the reviewer list from the pull request's own checkout or an overlay: it uses the list it last read there, else its user or environment configuration, and fails closed (exit `1`) when no trusted list names the reviewers.

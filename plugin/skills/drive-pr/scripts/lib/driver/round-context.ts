@@ -22,6 +22,8 @@ export interface ReadyReviewers {
    * when the drive waits for none.
    */
   wait: { head: string; since: number } | null;
+  /** The head the drive already re-gated on after seeing them run; `null` before the first. */
+  reGatedHead: string | null;
 }
 
 export interface DriveRoundContext {
