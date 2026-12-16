@@ -116,8 +116,7 @@ describe("without a guard, the probe behind it reaches what it guards", () => {
     [
       "the limit on core dumps",
       {
-        command: (command) =>
-          without(command, "/usr/bin/prlimit", "--core=1:1"),
+        command: (command) => without(command, "--core=1:1"),
       },
       ["core dumps"],
     ],

@@ -47,6 +47,7 @@ import {
   constants,
   existsSync,
   fstatSync,
+  lstatSync,
   openSync,
   readFileSync,
   realpathSync,
@@ -179,14 +180,17 @@ function treeAbove(dir: string): string | null {
   }
 }
 
-/** `path` with every link resolved; one that does not exist yet is judged by the nearest directory above it that does. Any other failure leaves open where it leads. */
+const isLink = (path: string): boolean =>
+  lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
+/** `path` with every link resolved; one that does not exist yet is judged by the nearest directory above it that does. Any other failure, and a link to what does not exist, leaves open where it leads. */
 function resolvedPath(path: string): Outcome<string, "unresolved"> {
   for (let at = resolve(path); ; at = dirname(at)) {
     const real = attempt("unresolved", `${at} cannot be resolved`, () =>
       realpathSync(at),
     );
     if (real.ok || errnoCode(real.failure.cause) !== "ENOENT") return real;
-    if (dirname(at) === at) return real;
+    if (dirname(at) === at || isLink(at)) return real;
   }
 }
 
@@ -205,7 +209,7 @@ export function placeProblem(dir: string): string | null {
 }
 
 /** The same of the file `file`, which may itself be a link to another directory. */
-function filePlaceProblem(file: string): string | null {
+export function filePlaceProblem(file: string): string | null {
   const real = resolvedPath(file);
   return (
     placeProblem(dirname(file)) ??

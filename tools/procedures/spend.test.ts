@@ -288,6 +288,24 @@ describe("a store that fails", () => {
     expect(here(() => recover(store))).toEqual({ ended: 0, unclosed: null });
   });
 
+  test("counts an attempt of its own whose end it could not record", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    expect(here(() => closeReservations(store))).toBe(1);
+    expect(here(() => releaseAttempt(store, launch, "cancelled"))).toBe(true);
+    expect(here(() => closeReservations(store))).toBe(0);
+  });
+
+  test("is not opened through a link into a Git working tree", () => {
+    const tree = join(host.dir, "tree");
+    mkdirSync(join(tree, ".git"), { recursive: true });
+    const link = join(host.dir, "linked.sqlite");
+    symlinkSync(join(tree, "attempts.sqlite"), link);
+    const opened = openAttempts(link);
+    expect(opened.ok).toBe(false);
+    expect(existsSync(join(tree, "attempts.sqlite"))).toBe(false);
+  });
+
   test("says how many reservations are still open, and closes them once it can", () => {
     const launch = reserved();
     markSending(store, launch);
@@ -584,7 +602,7 @@ describe("a run that ends without settling", () => {
 
   test("a live owner's attempt is left alone", () => {
     const launch = reserved();
-    expect(again()).toBe(0);
+    expect(here(() => recover(store))).toEqual({ ended: 0, unclosed: 1 });
     expect(judged()).toMatchObject({ launch, state: "reserved" });
     expect(shared().runningMicros).toBe(WORST);
   });

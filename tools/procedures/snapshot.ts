@@ -28,7 +28,7 @@ import {
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
 import { isoOf } from "../../plugin/shared/time.ts";
-import { canonicalJson, digestOf, sha256 } from "./canonical.ts";
+import { beyondJson, canonicalJson, digestOf, sha256 } from "./canonical.ts";
 import type {
   CaseInput,
   CaseManifest,
@@ -192,6 +192,10 @@ interface Answer {
 
 const NOT_INSTALLED: Answer = { facts: null, gap: "reader not installed" };
 const READER_FAILED: Answer = { facts: null, gap: "reader failed" };
+const BEYOND_JSON: Answer = {
+  facts: null,
+  gap: "its facts nest too deep or hold a number JSON has no text for",
+};
 
 /** A reader's own words on what is lacking: on one line, sanitized and short. */
 function gapText(gap: string, policy: SanitizePolicy): string {
@@ -209,6 +213,7 @@ async function ask(
   const result = await reader.read(history, input);
   if (result.coverage === "unavailable")
     return { facts: null, gap: gapText(result.gap, policy) };
+  if (beyondJson(result.facts)) return BEYOND_JSON;
   const facts = canonicalJson(result.facts);
   if (result.coverage === "complete") return { facts, gap: null };
   if (result.coverage === "partial")
@@ -219,7 +224,10 @@ async function ask(
 /** Write to the debug log what `reader` threw, masked, since it can quote what was read. */
 function logFailure(reader: EvidenceReader, error: unknown, work: Work): void {
   const thrown = error instanceof Error ? error.stack : undefined;
-  const said = maskForRecord(thrown ?? String(error), work.policy);
+  const said = maskForRecord(
+    thrown ?? "it threw something that is not an error",
+    work.policy,
+  );
   swallow(
     new JigError("reader-failed", said),
     `the ${reader.name} reader failed; its evidence is recorded as a gap`,

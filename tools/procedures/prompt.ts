@@ -4,8 +4,8 @@
  *
  * The request is a Messages-protocol body with a fixed set of fields: the
  * approved model and effort, the most it may generate (reasoning included),
- * the standard service tier, the only one the configured price is for, one
- * system text and one user message. It has no tools, no caching, no streaming
+ * the standard service tier and global inference, the only ones the configured
+ * price is for, one system text and one user message. It has no tools, no caching, no streaming
  * and no metadata, so the judge can reach nothing and the provider is told
  * nothing else.
  *

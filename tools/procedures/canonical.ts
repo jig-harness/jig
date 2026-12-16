@@ -35,6 +35,23 @@ function write(value: unknown, levels: number): string {
   throw new Defect(`canonical JSON has no text for this ${typeof value}`);
 }
 
+/**
+ * Whether `value` holds a number that is not finite or nests too deep. Text a
+ * person wrote as JSON can parse to either (`1e999`), so data read from
+ * outside is asked before `canonicalJson` takes it for a defect.
+ */
+export function beyondJson(
+  value: unknown,
+  levels: number = MOST_LEVELS,
+): boolean {
+  if (typeof value === "number") return !Number.isFinite(value);
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    levels === 0 ||
+    Object.values(value).some((item) => beyondJson(item, levels - 1))
+  );
+}
+
 /** `value` as JSON text that equal values share, or a `Defect` for a value JSON cannot hold as it is. */
 export function canonicalJson(value: unknown): string {
   return write(value, MOST_LEVELS);

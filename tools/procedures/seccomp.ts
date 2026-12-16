@@ -79,6 +79,7 @@ const REFUSED: readonly (readonly [string, number, number | null])[] = [
   // Watches on files, whose number is bounded for the user on the whole host.
   ["inotify_init", 253, null],
   ["inotify_init1", 294, 26],
+  ["fanotify_init", 300, 262],
 ];
 
 /** Calls the filter decides by an argument, and `clone3`, which keeps its flags in memory the filter cannot read. */

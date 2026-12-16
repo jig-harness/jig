@@ -37,7 +37,7 @@
  * have held fewer tokens.
  */
 import type { Database, SQLQueryBindings } from "bun:sqlite";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { jigHome } from "../../plugin/shared/config-layers.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import {
@@ -72,7 +72,7 @@ import {
 } from "../../plugin/shared/records/db.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import type { IncompleteReason } from "./contract.ts";
-import { type JudgeRoute, type Limits, placeProblem } from "./grants.ts";
+import { type JudgeRoute, type Limits, filePlaceProblem } from "./grants.ts";
 
 /** One case of one procedure in one study. */
 export interface CaseKey {
@@ -232,7 +232,7 @@ const LIVE = "state IN ('prepared', 'reserved', 'sending')";
 export function openAttempts(
   path: string = join(jigHome(), "procedures", "attempts.sqlite"),
 ): Outcome<Attempts, "unrecorded"> {
-  const problem = placeProblem(dirname(path));
+  const problem = filePlaceProblem(path);
   if (problem !== null) return failed("unrecorded", `${path} ${problem}`);
   const opened = openDatabase({ path, migrations: MIGRATIONS });
   if (!opened.ok) return failed("unrecorded", opened.failure.reason);
@@ -624,24 +624,30 @@ function closeHeld(store: Attempts, row: Row): boolean {
 /** The same for the launch that has just ended. */
 function closeEnded(store: Attempts, launch: string): void {
   const row = rowOf(store, launch);
-  if (row !== null) closeHeld(store, row);
+  if (row?.held === 1) closeHeld(store, row);
 }
 
 /**
  * Close the shared reservations and write the ledger rows of ended attempts
  * that an earlier try could not; how many are still open, for a later call,
- * or `null` when the store could not be read.
+ * or `null` when the store could not be read. An attempt of this process whose
+ * end could not be recorded is one of them: only a later process ends it, as
+ * one its owner left behind.
  */
 export function closeReservations(store: Attempts): number | null {
   const open = rowsWhere(store, `held = 1 AND NOT ${LIVE}`);
-  return open === null
-    ? null
-    : open.filter((row) => !closeHeld(store, row)).length;
+  const left = rowsWhere(store, `held = 1 AND ${LIVE}`);
+  if (open === null || left === null) return null;
+  const here = encodeIdentity(ownIdentity());
+  return (
+    open.filter((row) => !closeHeld(store, row)).length +
+    left.filter((row) => row.owner === here).length
+  );
 }
 
 /**
- * End an attempt of which nothing left this host, and give its reservation
- * back. From `sending` only the transport's own word that the request never
+ * End an attempt of which nothing left this host, or a check that did not
+ * start, and give a reservation back. From `sending` only the transport's own word that the request never
  * left allows it.
  */
 export function releaseAttempt(
@@ -652,7 +658,7 @@ export function releaseAttempt(
   const released = changed(
     store,
     `UPDATE attempt SET state = 'released', reason = ?, ended_at = ?
-     WHERE launch = ? AND arm = 'judge' AND ${LIVE}`,
+     WHERE launch = ? AND ${LIVE}`,
     reason,
     currentMs(),
     launch,

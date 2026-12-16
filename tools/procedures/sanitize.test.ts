@@ -40,6 +40,24 @@ describe("sanitizeText", () => {
     expect(got.text).toBe("read <redacted>/a and <redacted>, <redacted>");
   });
 
+  it("masks a private key, whole or cut off, and an access key's identifier", () => {
+    const kind = ["PRIVATE", "KEY"].join(" ");
+    const begin = `-----BEGIN RSA ${kind}-----\nProc-Type: 4\n${"Ab1+".repeat(9)}`;
+    const whole = `a\n${begin}\n-----END RSA ${kind}-----\nb`;
+    expect(sanitizeText(whole, none).text).toBe("a\n<redacted>\nb");
+    expect(sanitizeText(`a\n${begin}`, none).text).toBe("a\n<redacted>");
+    const id = `AKIA${"Q2R7".repeat(4)}`;
+    expect(sanitizeText(`id ${id}.`, none).text).toBe("id <redacted>.");
+    expect(unsafeString(id, none)).not.toBeNull();
+  });
+
+  it("reads a braced escape, and one past the last character as nothing", () => {
+    const braced = HOME.replaceAll("/", "\\u{00002f}");
+    expect(sanitizeText(`"${braced}"`, policy).exact).toBe(true);
+    const past = `${MARKER.slice(0, 3)}\\u{ffffff}${MARKER.slice(3)}`;
+    expect(sanitizeText(past, policy).exact).toBe(true);
+  });
+
   it("finds an exact value as JSON escapes it and one split by a control character", () => {
     const odd = 'a"b\\c\nd-odd-marker';
     const oddPolicy: SanitizePolicy = { version: 1, exact: [odd] };

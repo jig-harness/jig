@@ -623,6 +623,25 @@ describe("the host's grant is read again", () => {
 });
 
 describe("a run that ends early", () => {
+  test("at its deadline while the store is waited for starts no check, and leaves the case its first attempt", async () => {
+    const { db } = store;
+    const query = db.query.bind(db);
+    db.query = ((sql: string) => {
+      if (sql.includes("INSERT INTO attempt")) Bun.sleepSync(400);
+      return query(sql);
+    }) as typeof db.query;
+    expect(outline(await run(prepared({ runMs: 300 })))).toEqual([
+      "T: cancelled, cancelled, none",
+      "U: cancelled, cancelled, none",
+    ]);
+    expect(runner.launches).toEqual([]);
+    db.query = query as typeof db.query;
+    expect(outline(await run())).toEqual([
+      "T: complete, complete, settled",
+      "U: complete, complete, settled",
+    ]);
+  });
+
   test("at its deadline stops the check in flight, and begins no other", async () => {
     runner.respond = untilStopped;
     expect(outline(await run(prepared({ runMs: 200 })))).toEqual([

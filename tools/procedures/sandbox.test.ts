@@ -86,6 +86,7 @@ describe("the scope", () => {
       "--",
       "/usr/bin/prlimit",
       "--core=1:1",
+      "--nofile=1024:1024",
       "/usr/bin/env",
       "-i",
       "/usr/bin/bwrap",

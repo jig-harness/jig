@@ -13,8 +13,8 @@
  *   such an emoji is partial: a joiner can as well split a secret.
  *
  * The first two are looked for in the text and in what it says once its
- * escapes are decoded: those of JSON (`\/`, `\u002f`) and a two-digit
- * `\x2f`, again and again, as JSON held in JSON needs. What only decoding
+ * escapes are decoded: those of JSON (`\/`, `\u002f`), a two-digit `\x2f` and
+ * a braced `\u{2f}`, again and again, as JSON held in JSON needs. What only decoding
  * shows has no place in the text that could be masked, so the whole text is,
  * and so is one with escapes left after the last pass. Any other encoding,
  * such as base64 or a URL's `%2F`, is not decoded.
@@ -78,8 +78,11 @@ const MOST_LEVELS = 100;
 
 const withoutControls = (text: string): string => text.replace(CONTROL, "");
 
-/** An escape as JSON writes it, or `\xXX`. */
-const ESCAPE = /\\(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|(["\\/bfnrt]))/g;
+/** An escape as JSON writes it, `\xXX`, or `\u{X}` of any length a script may give it. */
+const ESCAPE =
+  /\\(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|u\{0*([0-9A-Fa-f]{1,6})\}|(["\\/bfnrt]))/g;
+
+const LAST_CHARACTER = 0x10ffff;
 
 const SHORT_ESCAPES: Record<string, string> = {
   b: "\b",
@@ -90,12 +93,16 @@ const SHORT_ESCAPES: Record<string, string> = {
 };
 
 const decodeEscapes = (text: string): string =>
-  text.replace(ESCAPE, (_, four?: string, two?: string, short = ""): string => {
-    const code = four ?? two;
-    return code === undefined
-      ? (SHORT_ESCAPES[short] ?? short)
-      : String.fromCharCode(Number.parseInt(code, 16));
-  });
+  text.replace(
+    ESCAPE,
+    (_, four?: string, two?: string, braced?: string, short = ""): string => {
+      const code = four ?? two ?? braced;
+      if (code === undefined) return SHORT_ESCAPES[short] ?? short;
+      const point = Number.parseInt(code, 16);
+      // Past the last character there is nothing to decode, and nothing to keep.
+      return point > LAST_CHARACTER ? "" : String.fromCodePoint(point);
+    },
+  );
 
 /**
  * What `text` says once its escapes are decoded, then once those of the
@@ -138,6 +145,10 @@ function spellings(policy: SanitizePolicy): string[] {
   return [...all];
 }
 
+/** A private key's block, whole or cut off at its end, and an access key's identifier: shapes the shared masks leave. */
+const KEYS =
+  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)|\b(?:AKIA|ASIA)[A-Z2-7]{16}\b/g;
+
 const marksIn = (text: string): number => text.split(MARK).length - 1;
 
 /**
@@ -148,7 +159,7 @@ const marksIn = (text: string): number => text.split(MARK).length - 1;
 function maskPatterns(text: string): { text: string; masked: number } {
   let at = text;
   for (let pass = 0; pass < MOST_PASSES; pass++) {
-    const next = redact(maskCredentialShapes(at, MARK));
+    const next = redact(maskCredentialShapes(at.replace(KEYS, MARK), MARK));
     if (next === at)
       return {
         text: at,

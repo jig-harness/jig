@@ -116,6 +116,7 @@ const REFUSED: readonly (readonly [string, number, number | null])[] = [
   ["syslog", 103, 116],
   ["inotify_init", 253, null],
   ["inotify_init1", 294, 26],
+  ["fanotify_init", 300, 262],
 ];
 
 /** Calls an ordinary program makes: name, number on x86-64, number on arm64. */

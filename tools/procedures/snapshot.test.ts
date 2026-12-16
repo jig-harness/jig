@@ -818,7 +818,8 @@ describe("evidence", () => {
       return got.ok && got.value.manifest.evidence[0]?.gap;
     };
     expect(await asked(nested(99))).toBeNull();
-    await expect(asked(nested(100))).rejects.toBeInstanceOf(Defect);
+    expect(await asked(nested(100))).toContain("nest too deep");
+    expect(await asked(JSON.parse('{"a":[1e999]}'))).toContain("no text for");
   });
 
   it("is the same whatever secrets this process remembers", async () => {

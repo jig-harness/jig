@@ -80,6 +80,7 @@ import {
   closeReservations,
   recordOutcome,
   recover,
+  releaseAttempt,
   worstCharge,
 } from "./spend.ts";
 
@@ -489,6 +490,12 @@ const storedAttempt = (
     findAttempt(attempts, manifest, arm),
   );
 
+/** Why a run ends that its deadline or its caller stopped. */
+const STOPPED: Failure<IncompleteReason> = {
+  code: "cancelled",
+  reason: "its time passed, or its caller stopped it",
+};
+
 /** The case's check report: the stored one, or the one a first attempt gives now. */
 async function checkArm(
   run: Run,
@@ -514,6 +521,12 @@ async function checkArm(
   const begun = beginCheck(attempts, manifest, digest, prepared.limits);
   if (!begun.ok)
     return fresh(failed(beginReason(begun.failure.code), begun.failure.reason));
+  // Waiting for the store holds back the timer that would have said so.
+  if (
+    performance.now() >= run.deadline &&
+    releaseAttempt(attempts, begun.value, STOPPED.code)
+  )
+    return fresh({ ok: false, failure: STOPPED });
   const outcome = await checked(run, snapshot);
   return fresh(recordOutcome(attempts, begun.value, outcome));
 }
@@ -631,12 +644,6 @@ function resultOf(
     elapsedMs,
   };
 }
-
-/** Why a run ends that its deadline or its caller stopped. */
-const STOPPED: Failure<IncompleteReason> = {
-  code: "cancelled",
-  reason: "its time passed, or its caller stopped it",
-};
 
 /** Why a case is not begun once the run has ended for `end`. */
 const notBegun = ({ code, reason }: Failure<IncompleteReason>) => ({

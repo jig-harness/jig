@@ -28,7 +28,8 @@ Nothing outside the machine is contacted.
 
 The machine needs Linux on x86-64 or arm64, `bwrap`
 ([bubblewrap](https://github.com/containers/bubblewrap)) allowed to create
-user namespaces, `prlimit` from util-linux, and a systemd user manager with
+user namespaces, `prlimit` from util-linux with a hard core limit above zero
+for it to lower, and a systemd user manager with
 the cpu, memory and pids controllers. A machine whose kernel hands crashes to
 a listening service (a `core_pattern` that starts with `@`) is refused. With
 anything missing no check runs. There is no weaker mode.
@@ -74,6 +75,12 @@ request is refused.
   emoji.
 - **A check can read the processor model, memory size and load** from `/proc`,
   which Bun needs.
+- **Pipe buffers are counted for the whole user.** A check may hold few files
+  open, but while it runs it can still make new pipes of your other programs
+  smaller.
+- **A store that fails while a request is out** leaves its attempt live and its
+  worst case reserved, and the report counts it as unclosed. The next process
+  ends it and keeps the reservation until you settle the usage.
 - **A killed replay may leave a `jig-check-*` directory** in `/tmp`. It
   holds copies of the check, its inputs and the runtime.
 

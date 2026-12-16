@@ -49,6 +49,9 @@ export const INPUTS = "/case";
 export const SCRATCH = "/scratch";
 
 /** The host's name as a check reads it. */
+/** The most files one process of a check may hold open. Pipes count towards a bound the host's user shares, so few are allowed. */
+const MOST_FILES = 1024;
+
 const HOST_NAME = "confined-check";
 
 /**
@@ -184,6 +187,7 @@ export function scopeCommand(launch: {
     "--",
     launch.programs.prlimit,
     "--core=1:1",
+    `--nofile=${MOST_FILES}:${MOST_FILES}`,
     launch.programs.env,
     "-i",
     launch.programs.bubblewrap,

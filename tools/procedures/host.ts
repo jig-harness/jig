@@ -223,6 +223,7 @@ export function hostIdentity(host: Host): Outcome<object, "not-confined"> {
     () => ({
       architecture: host.architecture,
       kernel: host.kernel,
+      cores: readFileSync(CORE_PATTERN, "utf8"),
       runtime: `${Bun.version}+${Bun.revision}`,
       files: [
         ...Object.values(host.programs),
