@@ -141,7 +141,7 @@ export function parseProtocol(raw: unknown): {
 /** Short SHA-256 digest (12 hex chars) of the protocol's canonical JSON form. */
 export function protocolDigest(protocol: Protocol): string {
   const ordered: Record<string, unknown> = {};
-  for (const key of Object.keys(protocol).sort()) {
+  for (const key of Object.keys(protocol).sort((a, b) => a.localeCompare(b))) {
     ordered[key] = protocol[key as keyof Protocol];
   }
   return createHash("sha256")
