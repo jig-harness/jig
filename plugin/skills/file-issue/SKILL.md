@@ -393,11 +393,11 @@ each delivers, its labels and the order between them.
 ### 8. Validate every label set
 
 **exact** — Run the `--check-tracker` mode of `validate-labels.ts` (rule 1) on the
-parent's issue and on each child's, each with its facets. While a child's
-parent is not filed yet, check a copy of its JSON file that carries
-`"parentPending": true`, so its placement is checked as a child's; that key
-belongs to the check alone, so step 10 files the child from the file
-without it (`create` refuses unknown keys). Every one passes before step 9.
+parent's issue and each child's, with their facets. While a child's parent is unfiled,
+check a copy of its JSON file with `"parentPending": {"type": "<the parent's type>"}`
+(with the parent's `"parent"` key beside `"type"` when it has one), so the
+child is checked under that type; `parentPending` is only for the check; step
+10 files without it (`create` refuses unknown keys). All pass before step 9.
 
 When [do-item](../do-item/SKILL.md) identifies a carve-out from a child of a
 planned GitHub epic, validate a standalone issue draft with the `parent`

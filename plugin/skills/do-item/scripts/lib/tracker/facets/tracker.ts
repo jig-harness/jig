@@ -38,6 +38,7 @@ import {
   type Issue,
   type IssuePatch,
   type NewIssue,
+  type PendingParent,
   type PoolIssue,
   type PoolQuery,
   type QueueIssue,
@@ -420,8 +421,15 @@ export function withFacets(
   const filedAs =
     coreFiledAs === undefined
       ? undefined
-      : (issue: NewIssue, options?: { parentPending?: boolean }) =>
-          coreFiledAs(forCore(issue), options);
+      : (issue: NewIssue, options?: { parentPending?: PendingParent }) => {
+          const pending = options?.parentPending;
+          if (typeof pending !== "object")
+            return coreFiledAs(forCore(issue), options);
+          const type = checkFacetValue(facets.type, pending.type);
+          return coreFiledAs(forCore(issue), {
+            parentPending: { ...pending, type },
+          });
+        };
 
   /** The label changes a patch's label-kept facets make, from the issue's labels. */
   async function facetLabels(
