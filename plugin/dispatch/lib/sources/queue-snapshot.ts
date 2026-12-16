@@ -40,8 +40,7 @@ function poolIssue(value: unknown): value is PoolIssue {
     isRecord(value) &&
     validIssueCore(value) &&
     validIssueOptions(value) &&
-    value.nativeRow !== undefined &&
-    nativeRow(value.nativeRow)
+    (value.nativeRow === undefined || nativeRow(value.nativeRow))
   );
 }
 
@@ -115,7 +114,7 @@ function validIssueOptions(value: Record<string, unknown>): boolean {
   );
 }
 
-/** Native carriers must retain the raw row contract for later projection. */
+/** Native carriers retain their adapter-owned payload for later projection. */
 function nativeRow(value: unknown): value is DispatchRawIssue {
   return (
     nativeRowCore(value) && nativeRowRelations(value) && nativeRowParent(value)
@@ -127,8 +126,37 @@ function nativeRowCore(value: unknown): value is Record<string, unknown> {
     isRecord(value) &&
     isString(value.identifier) &&
     isRecord(value.value) &&
-    "issue" in value.value &&
-    Array.isArray(value.value.children)
+    validNativePayload(value.value)
+  );
+}
+
+/**
+ * Most adapters retain their raw issue object, which belongs to the adapter to
+ * validate at projection time. Jira alone wraps that object in a carrier with
+ * children, so reject an incomplete carrier before an offline read can serve
+ * it. This deliberately does not impose Jira's wrapper on other adapters.
+ */
+function validNativePayload(value: Record<string, unknown>): boolean {
+  const jiraCarrier = "issue" in value || "children" in value;
+  if (!jiraCarrier) return true;
+  return (
+    jiraIssue(value.issue) &&
+    Array.isArray(value.children) &&
+    value.children.every(jiraIssue)
+  );
+}
+
+function jiraIssue(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.key) &&
+    isRecord(value.fields) &&
+    isString(value.fields.summary) &&
+    isRecord(value.fields.status) &&
+    isString(value.fields.status.id) &&
+    isString(value.fields.status.name) &&
+    isRecord(value.fields.issuetype) &&
+    isString(value.fields.issuetype.name)
   );
 }
 

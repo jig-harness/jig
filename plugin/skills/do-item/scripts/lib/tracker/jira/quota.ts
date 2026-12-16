@@ -54,6 +54,13 @@ function legacyQuotaAlreadyMigrated(
   current: BudgetRecord | null,
   prior: BudgetRecord,
 ): boolean {
+  // An expired legacy window can no longer constrain a new identity. Avoid a
+  // no-op write on every owner lookup after an upgrade left that row behind.
+  if (
+    !activeWindow(prior.complexity) &&
+    (current?.limitedUntil ?? 0) >= (prior.limitedUntil ?? 0)
+  )
+    return true;
   return (
     (current?.limitedUntil ?? 0) >= (prior.limitedUntil ?? 0) &&
     (current?.complexity.remaining ?? Infinity) <=

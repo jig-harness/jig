@@ -54,7 +54,24 @@ const savedIssue = {
   isEpic: false,
   hasOpenChildren: false,
   truncated: [],
-  nativeRow: { identifier: "APP-7", value: { issue: {}, children: [] } },
+  nativeRow: {
+    identifier: "APP-7",
+    value: {
+      issue: {
+        key: "APP-7",
+        fields: {
+          summary: "Saved issue",
+          status: {
+            id: "open",
+            name: "Open",
+            statusCategory: { key: "indeterminate" },
+          },
+          issuetype: { name: "Task" },
+        },
+      },
+      children: [],
+    },
+  },
 };
 
 function savedSnapshot(issue: unknown = savedIssue, relations: unknown[] = []) {
@@ -175,16 +192,19 @@ describe("the Jira change probe", () => {
       ),
     ).toBeNull();
     expect(
+      snapshotOf(savedSnapshot({ ...savedIssue, nativeRow: undefined })),
+    ).not.toBeNull();
+    expect(
       snapshotOf(
         savedSnapshot({
           ...savedIssue,
           nativeRow: {
             identifier: "APP-7",
-            value: { issue: {}, children: [] },
+            value: { issue: {}, children: [null] },
           },
         }),
       ),
-    ).not.toBeNull();
+    ).toBeNull();
   });
 
   it("uses one existence search for each scope and wakes it for a comment, assignment or transition", async () => {
