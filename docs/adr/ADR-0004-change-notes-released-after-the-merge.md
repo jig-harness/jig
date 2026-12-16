@@ -2,10 +2,10 @@
 title: "ADR-0004: A pull request adds a change note; the release is written after the merge"
 type: adr
 status: amended
-description: "Pull requests never add to CHANGELOG.md's open sections or move the plugin version; a release step on main writes their change notes and moves the version, and the release commit is tagged once its gates pass"
+description: "A release step on main turns change notes into a version and tags the commit once its gates pass. After the hosted hub cutover each product releases independently."
 lifecycle: permanent
-version: "1.5"
-last_updated: 2026-10-19
+version: "1.6"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-10-15
 supersedes: ~
@@ -15,7 +15,7 @@ tags: [adr, release, changelog, parallel-work]
 
 # ADR-0004: A pull request adds a change note; the release is written after the merge
 
-**Status:** Approved · **Date:** 2026-10-15 · **Deciders:** Jig's maintainers
+**Status:** Amended · **Date:** 2026-10-15 · **Deciders:** Jig's maintainers
 
 ## Context
 
@@ -190,3 +190,81 @@ longer reaches them; it remains true of a machine that follows `main`. After
 the tag jobs, the release workflow moves the `latest` channel to the newest
 tagged version, with the same App and environment, through
 `.github/workflows/channels.yml`.
+
+### 2026-12-16 — Release each product independently (v1.6)
+
+At the [installation split](ADR-0002-the-plugin-is-its-directory.md),
+apply the release rule per product. Keep `v<version>` for the plugin.
+Tag the local harness tools
+`harness-v<version>` and the [hub](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
+`hub-v<version>`. Each has its own version, change notes and changelog.
+
+Announce one [planned outage](../../design/hosted-hub.md#changing-mode-and-recovering-authority).
+Stop automatic updates on participating installations, including
+marketplace updates and scheduled upgrades. Pause channel promotion.
+Keep a verified, pinned copy of the full release offline for revocation,
+drain and recovery. Block publication of the new packages until operators
+verify that work has drained and old credentials can no longer authorize
+effects. Confirm this against running processes and access at the
+sources. Counting marketplace installations cannot establish exclusion.
+
+Use the existing channels; they never select a layout per installation.
+Enrollment is a prepared state, not activation of the smaller plugin. The
+installer records the approved full-plugin digest, matching harness manifest
+and enrollment receipt in trusted local state, then pins that installation to
+the recorded full release and keeps its marketplace and scheduled updates
+stopped. Refuse preparation when that pin cannot be held. This includes the
+[72-hour promotion delay](ADR-0002-the-plugin-is-its-directory.md) on
+`stable`.
+
+Keep both global channels on compatible full-plugin releases. Public
+marketplace installation has no authoritative inventory, so an offline or
+previously unknown installation can never establish that it may receive the
+smaller plugin. A global channel must therefore never change layout or
+deliver it.
+
+Deliver the smaller plugin only through enrollment-only, immutable marketplace
+artifacts named by signed release manifests. The installer downloads the
+approved digest, changes the prepared tool's source to it and keeps global
+marketplace and scheduled upgrades disabled. It then verifies the artifact,
+harness manifest and enrollment receipt before releasing the pin. This is an
+explicit exception to the no-parallel-channel rule: each enrollment artifact
+is an exact per-installation delivery record, not a promotable or rollbackable
+release channel, and an existing channel can never select it. Install and
+verify the smaller release on every prepared tool before considering its
+enrollment complete.
+
+The verified artifact records the trusted signed manifest sequence for that
+installation. Each later manifest names its immutable successor artifact and
+the compatible harness manifest. An enrollment updater may fetch only that
+successor, while retaining the current verified set. It verifies the new
+artifact, manifests and receipt before atomically replacing the local record;
+an interrupted or failed update keeps the current set active. It records the
+new digest only after that verification. Thus an enrolled installation can
+receive later releases without following a global channel, and a global
+channel cannot move it back to the full layout.
+
+The local launcher activates the smaller plugin only after it has verified
+the matching harness manifest; otherwise it retains the previous verified
+set and reports the opt-in repair. After enrollment, reject any promotion,
+rollback or delayed job that would restore the old layout, even with an
+ordinary rollback override. Check at the point of updating the enrollment
+artifact. Resume automatic updates only through the verified successor
+sequence after the installation acknowledges the smaller-plugin release.
+
+Request a version bump in a change note for each affected product.
+Trace [shared build inputs](ADR-0001-bun-typescript-toolchain.md) through
+the [generated contracts](ADR-0020-protocol-chapters-are-generated-and-gated.md)
+each product ships. The internal protocol package has no release of its
+own. After merge, group waiting notes by product and choose the largest
+requested bump in each group. Tag only after checks pass on the release
+commit. Publish a signed manifest for one tested set, listing each
+component's version, digest and interface versions. Promote those exact
+artifacts. Reuse unchanged components by digest when they pass with
+the new set. Test a change to each product alone and a shared change
+that reaches several.
+
+Keep operator instructions for migration and recovery with the affected
+release. A hub upgrade leaves the consumer repository's
+[`jig.reconciled`](ADR-0017-a-repository-records-the-jig-version-it-reconciled.md)
+unchanged. That field tracks plugin releases.

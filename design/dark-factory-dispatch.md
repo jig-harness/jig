@@ -33,6 +33,11 @@ can reach a person". The dispatcher is the first one Jig ships, for the
 execution line only. Its first [session runtime](../GLOSSARY.md) is Orca
 ([ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)).
 
+The [hosted hub proposal](hosted-hub.md) retires the standalone dispatcher
+at cutover. A persistent outbound subscription and local deadlines
+replace discovery ticks. The host still controls its accounts and what
+runs on them. A person can still run the skills directly without a hub.
+
 ## How it works
 
 `jig dispatch` runs one **tick**: it reads records it does not own,
