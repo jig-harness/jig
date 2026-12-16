@@ -366,6 +366,14 @@ function collectNegativeReasons(
       `${input.controls.negativeControlsViolated} negative control(s) violated by self-review`,
     );
   }
+  if (
+    input.controls.positiveControlsCaught <
+    input.controls.positiveControlsPresent
+  ) {
+    reasons.push(
+      `positive controls caught (${input.controls.positiveControlsCaught}/${input.controls.positiveControlsPresent}) did not establish that self-review detects known complexity`,
+    );
+  }
   for (const [label, group] of [
     ["model-proxy", input.comprehension.modelProxy],
     ["measured human", input.comprehension.human],

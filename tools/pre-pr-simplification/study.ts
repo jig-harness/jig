@@ -41,6 +41,7 @@ const USAGE = `usage: bun tools/pre-pr-simplification/study.ts (--cases <file> -
   --lens-views            print ordinary and review-lens self-review views and exit
   --grading-packet        print unlabeled shuffled grading packet and exit
   --scenario <name>       run a synthetic demonstration (${SCENARIOS.join(" | ")})
+  --kind <kind>           report input as observation or demonstration (default observation)
   --context-lines <n>     context lines around each diff hunk (default 10)
   --context-bytes <n>     byte cap for bounded context and local explanation (default 40000)
   --seed <n>              deterministic shuffle seed (default 1)
@@ -60,6 +61,7 @@ const CONFIG = {
     "lens-views": { type: "boolean" },
     "grading-packet": { type: "boolean" },
     scenario: { type: "string" },
+    kind: { type: "string" },
     "context-lines": { type: "string" },
     "context-bytes": { type: "string" },
     seed: { type: "string" },
@@ -83,6 +85,14 @@ function parseNonNegInt(
     return failUsage(`--${flag} must be a whole number of at least 0: ${raw}`);
   }
   return Number(raw);
+}
+
+function parseReportKind(
+  value: string | undefined,
+): "observation" | "demonstration" {
+  if (value === undefined || value === "observation") return "observation";
+  if (value === "demonstration") return "demonstration";
+  return failUsage(`--kind must be observation or demonstration: ${value}`);
 }
 
 function describeError(error: unknown): string {
@@ -183,6 +193,7 @@ function runObservation(
   options: PacketOptions,
   seed: number,
   lensPath: string,
+  kind: "observation" | "demonstration",
 ): ReportInput {
   const casesFile = needOption("cases", values.cases);
   const findingsFile = needOption("findings", values.findings);
@@ -230,7 +241,7 @@ function runObservation(
       limits,
     );
     return {
-      kind: "observation",
+      kind,
       label: casesFile,
       sample,
       packets: [...packets.values()],
@@ -359,7 +370,13 @@ function runMain(): number {
   if (values["grading-packet"]) {
     return emitGradingPacket(values, options, seed);
   }
-  const report = runObservation(values, options, seed, lensPath);
+  const report = runObservation(
+    values,
+    options,
+    seed,
+    lensPath,
+    parseReportKind(values.kind),
+  );
   process.stdout.write(values.json ? reportJson(report) : reportText(report));
   return 0;
 }

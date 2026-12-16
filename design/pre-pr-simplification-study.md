@@ -156,7 +156,7 @@ the repository can decide whether to promote a lens or add an audit criterion.
 ## Build order
 
 1. The local study tool, experimental `LENS-001` contract integration,
-   positive/negative controls, checked-in replay examples and M7 link. Built.
+   positive/negative controls, checked-in replay examples and M7 link.
 2. Run the study on a frozen sample of real pre-pull-request changes (with
    separate model-proxy and human comprehension readers) and record the outcome
    and evidence gaps.
@@ -176,3 +176,8 @@ the repository can decide whether to promote a lens or add an audit criterion.
   JSONL/JSON files and never calls a model or forge.
 - **Changes to existing pilot, maturity rules, publishing or merge policy.**
   All remain untouched.
+
+## Review
+
+The study tool and its checked-in demonstrations are implemented by this pull
+request. Running it on frozen repository changes remains the next step.

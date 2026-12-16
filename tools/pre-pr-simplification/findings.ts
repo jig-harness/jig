@@ -330,6 +330,16 @@ function validateFindingFields(
       problem: `${label} (${caseId}): guaranteeChecks (behaviour, recovery, observability, performance) required`,
     };
   }
+  if (!isInEnum(row.severity, SEVERITIES)) {
+    return {
+      problem: `${label} (${caseId}): severity must be one of ${SEVERITIES.join(", ")}`,
+    };
+  }
+  if (row.arm === "self-review" && !isNonEmptyString(row.lens)) {
+    return {
+      problem: `${label} (${caseId}): self-review findings require a lens`,
+    };
+  }
   return { arm: row.arm, file: row.file, line, category: row.category, checks };
 }
 
@@ -347,9 +357,7 @@ function parseFindingRow(
   const fields = validateFindingFields(row, label, c.id);
   if ("problem" in fields) return fields;
 
-  const severity: Severity = isInEnum(row.severity, SEVERITIES)
-    ? row.severity
-    : "WARNING";
+  const severity = row.severity as Severity;
   const burden = typeof row.burden === "string" ? row.burden.trim() : "";
   const alternative =
     typeof row.alternative === "string" ? row.alternative.trim() : "";

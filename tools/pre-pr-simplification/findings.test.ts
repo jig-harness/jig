@@ -175,6 +175,45 @@ describe("readFindings", () => {
     expect(result.findings[2]?.admissible).toBe(false);
     expect(result.findings[2]?.shorterDiffOnly).toBe(true);
   });
+
+  it("rejects invalid severities and self-review findings without a lens", () => {
+    const { cases, packets } = setup();
+    const target = [...cases.values()].find(
+      (c) => c.controlKind === "redundant-state",
+    );
+    if (!target) throw new Error("missing redundant-state");
+    const base = {
+      case: target.id,
+      arm: "self-review",
+      file: "src/worker.ts",
+      line: 9,
+      category: "redundant-state",
+      burden: "Extra durable index.",
+      alternative: "Read the durable result directly.",
+      evidence: ["src/worker.ts:9"],
+      guaranteeChecks: {
+        behaviour: { status: "preserved", note: "Same result." },
+        recovery: { status: "preserved", note: "Recovery reads result." },
+        observability: { status: "preserved", note: "Result remains." },
+        performance: { status: "preserved", note: "Constant lookup." },
+      },
+    };
+    const result = readFindings(
+      [
+        { ...base, severity: "INVALID", lens: "LENS-001@1" },
+        { ...base, severity: "WARNING" },
+      ],
+      cases,
+      packets,
+    );
+    expect(result.findings).toEqual([]);
+    expect(result.problems).toContain(
+      "finding row 1 (case-01): severity must be one of CRITICAL, WARNING, INFO",
+    );
+    expect(result.problems).toContain(
+      "finding row 2 (case-01): self-review findings require a lens",
+    );
+  });
 });
 
 describe("readExplanations", () => {

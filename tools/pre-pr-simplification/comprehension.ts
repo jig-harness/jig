@@ -162,7 +162,7 @@ export function readLimits(raw: unknown): Limits {
       raw.tolerableFalseAlarms,
       "tolerableFalseAlarms",
     ),
-    tolerableExplanationErrorIncrease: wholeNumber(
+    tolerableExplanationErrorIncrease: nonNegNumber(
       raw.tolerableExplanationErrorIncrease,
       "tolerableExplanationErrorIncrease",
     ),

@@ -52,7 +52,8 @@ bun tools/pre-pr-simplification/study.ts \
   --explanations tools/pre-pr-simplification/examples/explanations.jsonl \
   --verdicts tools/pre-pr-simplification/examples/verdicts.jsonl \
   --attempts tools/pre-pr-simplification/examples/attempts.jsonl \
-  --limits tools/pre-pr-simplification/examples/limits.json
+  --limits tools/pre-pr-simplification/examples/limits.json \
+  --kind demonstration
 
 # Inspect the whitelisted fresh-reader packets (author narrative and prior conclusions withheld).
 bun tools/pre-pr-simplification/study.ts \
@@ -98,6 +99,7 @@ bun test tools/pre-pr-simplification/
 | `--reader-packets` | | Print whitelisted fresh-reader packets and exit |
 | `--lens-views` | | Print ordinary and review-lens self-review views and exit |
 | `--grading-packet` | | Print the unlabeled shuffled grading packet and exit |
+| `--kind <kind>` | `observation` | Whether supplied inputs are frozen repository changes (`observation`) or synthetic examples (`demonstration`) |
 | `--scenario <name>` | | Synthetic demonstration: `trial-warranted`, `lost-guarantee` or `withheld` |
 | `--context-lines <n>` | `10` | Context lines around each diff hunk, within the byte cap |
 | `--context-bytes <n>` | `40000` | Maximum bytes for bounded code context and local explanations |
@@ -138,14 +140,15 @@ against predeclared limits:
 - **`warrant-broader-trial`** — complete ordinary sample meets the minimum,
   grading finished within cost and latency limits, unknown verdicts do not
   outnumber decisive verdicts, valid simplification additions meet the minimum,
-  lost guarantees and false alarms stay within tolerance, zero negative
-  controls are violated, and explanation errors on simplified mechanisms do not
-  exceed baseline tolerance. If only model-proxy readers were run, the report
-  flags that a broader trial must measure human comprehension.
+  lost guarantees and false alarms stay within tolerance, every positive
+  control is caught, zero negative controls are violated, and explanation
+  errors on simplified mechanisms do not exceed baseline tolerance. If only
+  model-proxy readers were run, the report flags that a broader trial must
+  measure human comprehension.
 - **`leave-ordinary-review-alone`** — a settled negative result when
-  simplification loses guarantees, introduces intolerable false alarms, fails a
-  negative control, raises explanation errors, or adds too few valid
-  simplifications.
+  simplification loses guarantees, introduces intolerable false alarms, misses
+  a positive control, fails a negative control, raises explanation errors, or
+  adds too few valid simplifications.
 - **`withhold-judgement`** — insufficient sample, failed grading, cost or
   latency overrun, or more unknown verdicts than decisive verdicts.
 

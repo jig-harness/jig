@@ -55,14 +55,17 @@ describe("study.ts CLI", () => {
       "--limits",
       join(EXAMPLES, "limits.json"),
     ];
-    const textRes = run(...args);
+    const textRes = run(...args, "--kind", "demonstration");
     expectSpawnExit(textRes, 0, "replay examples text");
+    expect(textRes.out).toContain(
+      "demonstration on synthetic cases, not an observation",
+    );
     expect(textRes.out).toContain("LENS-001@1");
     expect(textRes.out).toContain("Model proxies");
     expect(textRes.out).toContain("Measured human comprehension");
     expect(textRes.out).toContain("Outcome     warrant-broader-trial");
 
-    const jsonRes = run(...args, "--json");
+    const jsonRes = run(...args, "--kind", "demonstration", "--json");
     expectSpawnExit(jsonRes, 0, "replay examples json");
     const parsed = JSON.parse(jsonRes.out) as {
       graded: { outcome: string; ordinaryComplete: number };
@@ -129,6 +132,12 @@ describe("study.ts CLI", () => {
       const badJson = run("--cases", badJsonl, "--reader-packets");
       expectSpawnExit(badJson, 2, "malformed jsonl");
       expect(badJson.err).toContain("not valid JSON");
+
+      const badKind = run("--kind", "invalid");
+      expectSpawnExit(badKind, 2, "invalid report kind");
+      expect(badKind.err).toContain(
+        "--kind must be observation or demonstration",
+      );
 
       const missingArgs = run("--cases", join(EXAMPLES, "cases.jsonl"));
       expectSpawnExit(missingArgs, 2, "missing required files");

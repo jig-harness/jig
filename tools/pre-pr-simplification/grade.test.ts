@@ -54,6 +54,57 @@ describe("scenarios and grading", () => {
     );
   });
 
+  it("leaves ordinary review alone when self-review misses a positive control", () => {
+    const data = buildTrialWarrantedData();
+    const sample = selectSample(data.rawCases);
+    const cases = new Map(sample.cases.map((c) => [c.id, c]));
+    const packets = new Map(
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
+    );
+    const findings = readFindings(
+      data.rawFindings.filter((row) => row.case !== "case-01"),
+      cases,
+      packets,
+    );
+    const explanations = readExplanations(data.rawExplanations, cases, packets);
+    const packet = buildGradingPacket(
+      findings.findings,
+      explanations.explanations,
+      cases,
+      1,
+    );
+    const verdicts = [
+      ...packet.simplifications.map((entry) => ({
+        id: entry.id,
+        verdict: "valid-simplification",
+        evidence: "Graded.",
+      })),
+      ...packet.comprehensions.map((entry) => ({
+        id: entry.id,
+        verdict: "accurate",
+        evidence: "Matches established fact.",
+      })),
+    ];
+    const { attempts, onExcluded } = readAttempts(
+      data.rawAttempts,
+      cases,
+      new Set(),
+    );
+    const graded = gradeStudy(
+      sample,
+      explanations.explanations,
+      packet,
+      verdicts,
+      attempts,
+      onExcluded,
+      readLimits(data.limits),
+    );
+    expect(graded.controls.positiveControlsCaught).toBeLessThan(
+      graded.controls.positiveControlsPresent,
+    );
+    expect(graded.outcome).toBe("leave-ordinary-review-alone");
+  });
+
   it("withholds judgement and reports missing evidence when required evidence, packets, attempts or verdicts are missing", () => {
     const input = buildScenario("withheld");
     expect(input.graded.outcome).toBe("withhold-judgement");

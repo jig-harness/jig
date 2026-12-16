@@ -17,6 +17,7 @@ import type {
   PacketOptions,
   SelfReviewLensView,
 } from "./packet.ts";
+import { FRESH_READER_EXCLUDED } from "./packet.ts";
 import type { GradingPacket } from "./shuffle.ts";
 
 export interface ReportInput {
@@ -138,7 +139,7 @@ function sampleAndIsolationLines(input: ReportInput): string[] {
       "Missing case evidence",
     ),
     `Review lens ${lensLabel} (advisory WARNING cap via review lens contract): selected on ${fmt(lensSelected)} of ${fmt(input.lensViews.length)} matched cases; fresh-reader comprehension uses a separate whitelisted packet`,
-    `Isolation   ${fmt(input.packets.length)} baseline packets + ${fmt(simplifiedCount)} simplified packets (bounded to ${input.options.contextLines} context lines, ${fmt(input.options.contextBytes)} bytes); withheld: rawCaseId, authorNarrative, priorConclusions, issueText, controlKind, guarantees, establishedFacts; ${fmt(missingContext.length)} missing/truncated context notes`,
+    `Isolation   ${fmt(input.packets.length)} baseline packets + ${fmt(simplifiedCount)} simplified packets (bounded to ${input.options.contextLines} context lines, ${fmt(input.options.contextBytes)} bytes); withheld: ${FRESH_READER_EXCLUDED.join(", ")}; ${fmt(missingContext.length)} missing/truncated context notes`,
     ...listLimited(missingContext, "Missing or truncated packet context"),
     ...listLimited(input.findingProblems, "Finding validation problems"),
     ...listLimited(
