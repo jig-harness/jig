@@ -13,6 +13,7 @@ import type {
   Handoff,
   Intervention,
   Observation,
+  Recommendation,
   ReviewRecord,
 } from "./handoff.ts";
 import { parseMs } from "../../plugin/shared/time.ts";
@@ -90,9 +91,7 @@ const delivery = (): DeliveryRecord => ({
   evidence: ["gates", "live verification"],
 });
 
-const review = (
-  recommendation: ReviewRecord["recommendation"],
-): ReviewRecord => ({
+const review = (recommendation: Recommendation): ReviewRecord => ({
   recommendation,
   reviewer: "product-reviewer",
   evidence: ["outcome record", "comparison window"],
@@ -107,7 +106,7 @@ function handoff(
     admission?: Admission;
     findings?: Handoff["findings"];
     nowMs?: number;
-    recommendation?: ReviewRecord["recommendation"];
+    recommendation?: Recommendation;
   } = {},
 ): Scenario {
   return {
