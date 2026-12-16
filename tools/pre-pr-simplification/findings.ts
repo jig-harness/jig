@@ -3,8 +3,8 @@
  * concrete smaller alternative, grounded diff/context evidence, and explicit
  * checks of behaviour, recovery, observability and relevant performance
  * constraints; capped at advisory WARNING via Jig's lens rating rule) and
- * fresh-reader explanations (bound by SHA-256 digest to their whitelisted
- * packet, distinguishing model proxies from human readers).
+ * fresh-reader explanations (bound by SHA-256 digest to their variant's
+ * whitelisted packet, distinguishing model proxies from human readers).
  */
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { parseMs } from "../../plugin/shared/time.ts";
@@ -14,7 +14,11 @@ import {
   rate,
 } from "../../plugin/skills/review/scripts/lens-verdict.ts";
 import type { FrozenCase } from "./cases.ts";
-import type { ComprehensionQuestionKey, FreshReaderPacket } from "./packet.ts";
+import type {
+  CasePackets,
+  ComprehensionQuestionKey,
+  FreshReaderPacket,
+} from "./packet.ts";
 
 export const ARMS = ["ordinary", "self-review"] as const;
 export type ReviewArm = (typeof ARMS)[number];
@@ -196,6 +200,7 @@ function parseGuaranteeChecks(raw: unknown): GuaranteeChecks | null {
 }
 
 function evaluateAdmissibility(
+  c: FrozenCase,
   category: FindingCategory,
   burden: string,
   alternative: string,
@@ -229,6 +234,14 @@ function evaluateAdmissibility(
       reasons.push(`guarantee ${name} is not-checked`);
     }
   }
+  if (
+    checks.performance.status === "not-applicable" &&
+    c.guarantees.performance.length > 0
+  ) {
+    reasons.push(
+      "guarantee performance marked not-applicable despite declared performance constraints",
+    );
+  }
 
   const shorterDiffOnly = category === "style-only";
   if (shorterDiffOnly) {
@@ -248,19 +261,19 @@ function lookupCaseRow(
   raw: unknown,
   label: string,
   cases: ReadonlyMap<string, FrozenCase>,
-  packets: ReadonlyMap<string, FreshReaderPacket>,
+  packets: ReadonlyMap<string, CasePackets>,
 ):
-  | { row: Record<string, unknown>; c: FrozenCase; packet: FreshReaderPacket }
+  | { row: Record<string, unknown>; c: FrozenCase; casePackets: CasePackets }
   | { problem: string } {
   if (!isRecord(raw) || !isNonEmptyString(raw.case)) {
     return { problem: `${label}: missing case id` };
   }
   const c = cases.get(raw.case);
-  const packet = packets.get(raw.case);
-  if (c === undefined || packet === undefined) {
+  const casePackets = packets.get(raw.case);
+  if (c === undefined || casePackets === undefined) {
     return { problem: `${label}: unknown or excluded case ${raw.case}` };
   }
-  return { row: raw, c, packet };
+  return { row: raw, c, casePackets };
 }
 
 function parseOptionalLine(value: unknown): number | null | undefined {
@@ -324,12 +337,12 @@ function parseFindingRow(
   raw: unknown,
   index: number,
   cases: ReadonlyMap<string, FrozenCase>,
-  packets: ReadonlyMap<string, FreshReaderPacket>,
+  packets: ReadonlyMap<string, CasePackets>,
 ): { finding: SimplificationFinding } | { problem: string } {
   const label = `finding row ${index + 1}`;
   const found = lookupCaseRow(raw, label, cases, packets);
   if ("problem" in found) return found;
-  const { row, c, packet } = found;
+  const { row, c, casePackets } = found;
 
   const fields = validateFindingFields(row, label, c.id);
   if ("problem" in fields) return fields;
@@ -342,9 +355,10 @@ function parseFindingRow(
     typeof row.alternative === "string" ? row.alternative.trim() : "";
   const evidence = parseEvidenceStrings(row.evidence);
   const groundedEvidence = evidence.filter((ref) =>
-    isGroundedEvidence(ref, c, packet),
+    isGroundedEvidence(ref, c, casePackets.baseline),
   );
   const verdict = evaluateAdmissibility(
+    c,
     fields.category,
     burden,
     alternative,
@@ -398,7 +412,7 @@ function parseFindingRow(
 export function readFindings(
   raws: readonly unknown[],
   cases: ReadonlyMap<string, FrozenCase>,
-  packets: ReadonlyMap<string, FreshReaderPacket>,
+  packets: ReadonlyMap<string, CasePackets>,
 ): FindingsResult {
   const findings: SimplificationFinding[] = [];
   const problems: string[] = [];
@@ -442,11 +456,18 @@ function parseAllAnswers(
   return { ownership, criticalStateTransition, failureRecovery };
 }
 
+function expectedPacketForVariant(
+  variant: ReaderVariant,
+  casePackets: CasePackets,
+): FreshReaderPacket | null {
+  return variant === "baseline" ? casePackets.baseline : casePackets.simplified;
+}
+
 function validateExplanationMeta(
   row: Record<string, unknown>,
   label: string,
   c: FrozenCase,
-  packet: FreshReaderPacket,
+  casePackets: CasePackets,
 ):
   | {
       packet: string;
@@ -456,14 +477,20 @@ function validateExplanationMeta(
       frozenAtMs: number;
     }
   | { problem: string } {
-  if (!isNonEmptyString(row.packet) || row.packet !== packet.id) {
-    return {
-      problem: `${label} (${c.id}): packet digest does not match frozen fresh-reader packet ${packet.id}`,
-    };
-  }
   if (!isInEnum(row.variant, READER_VARIANTS)) {
     return {
       problem: `${label} (${c.id}): variant must be baseline or simplified`,
+    };
+  }
+  const expected = expectedPacketForVariant(row.variant, casePackets);
+  if (expected === null) {
+    return {
+      problem: `${label} (${c.id}): variant simplified has no simplified artifact snapshot on this case`,
+    };
+  }
+  if (!isNonEmptyString(row.packet) || row.packet !== expected.id) {
+    return {
+      problem: `${label} (${c.id}): packet digest does not match frozen ${row.variant} fresh-reader packet ${expected.id}`,
     };
   }
   if (!isInEnum(row.readerKind, READER_KINDS)) {
@@ -475,8 +502,10 @@ function validateExplanationMeta(
     return { problem: `${label} (${c.id}): readerId is required` };
   }
   const frozenAtMs =
-    typeof row.frozenAt === "string" ? parseMs(row.frozenAt) : null;
-  if (frozenAtMs === null) {
+    typeof row.frozenAt === "string" && row.frozenAt.trim() !== ""
+      ? parseMs(row.frozenAt)
+      : Number.NaN;
+  if (!Number.isFinite(frozenAtMs)) {
     return { problem: `${label} (${c.id}): frozenAt must be a UTC timestamp` };
   }
   return {
@@ -492,14 +521,14 @@ function parseExplanationRow(
   raw: unknown,
   index: number,
   cases: ReadonlyMap<string, FrozenCase>,
-  packets: ReadonlyMap<string, FreshReaderPacket>,
+  packets: ReadonlyMap<string, CasePackets>,
 ): { explanation: ReaderExplanation } | { problem: string } {
   const label = `explanation row ${index + 1}`;
   const found = lookupCaseRow(raw, label, cases, packets);
   if ("problem" in found) return found;
-  const { row, c, packet } = found;
+  const { row, c, casePackets } = found;
 
-  const meta = validateExplanationMeta(row, label, c, packet);
+  const meta = validateExplanationMeta(row, label, c, casePackets);
   if ("problem" in meta) return meta;
   const answers = parseAllAnswers(row.answers);
   if (answers === null) {
@@ -512,11 +541,11 @@ function parseExplanationRow(
   };
 }
 
-/** Validate fresh-reader explanations bound to their frozen whitelisted packets. */
+/** Validate fresh-reader explanations bound to their variant's frozen whitelisted packet. */
 export function readExplanations(
   raws: readonly unknown[],
   cases: ReadonlyMap<string, FrozenCase>,
-  packets: ReadonlyMap<string, FreshReaderPacket>,
+  packets: ReadonlyMap<string, CasePackets>,
 ): ExplanationsResult {
   const explanations: ReaderExplanation[] = [];
   const problems: string[] = [];

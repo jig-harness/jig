@@ -2,21 +2,26 @@
  * Built-in synthetic demonstrations read through the exact same pipeline as
  * real observations:
  * - `trial-warranted`: positive controls and ordinary cases pass cleanly,
- *   negative controls are respected, and both model-proxy and human readers
- *   are reported separately.
+ *   negative controls are respected, simplified comprehension binds to the
+ *   simplified artifact's distinct packet digest and established facts, and
+ *   both model-proxy and human readers are reported separately.
  * - `lost-guarantee`: self-review proposes a shortcut that discards recovery
  *   guarantees on necessary-complexity plus a style-only false alarm ->
  *   settled negative result (`leave-ordinary-review-alone`).
  * - `withheld`: missing case evidence, mismatched packet digest, failed
  *   attempt, and missing verdict -> `withhold-judgement`.
  */
-import { type FrozenCase, selectSample } from "./cases.ts";
+import {
+  type EstablishedFacts,
+  type FrozenCase,
+  selectSample,
+} from "./cases.ts";
 import { readExplanations, readFindings } from "./findings.ts";
 import { type Limits, gradeStudy, readAttempts, readLimits } from "./grade.ts";
 import {
+  type CasePackets,
   DEFAULT_PACKET_OPTIONS,
-  type FreshReaderPacket,
-  freshReaderPacket,
+  buildCasePackets,
   loadStudyLens,
   selfReviewLensView,
 } from "./packet.ts";
@@ -92,15 +97,17 @@ function makeAttempts(
   return rows;
 }
 
-function accurateExplanation(
-  c: FrozenCase,
+function buildExplanation(
+  caseId: string,
   packetId: string,
+  facts: EstablishedFacts,
   readerKind: "model-proxy" | "human",
   readerId: string,
   variant: "baseline" | "simplified",
+  failureRecoveryOverride?: string,
 ): Record<string, unknown> {
   return {
-    case: c.id,
+    case: caseId,
     packet: packetId,
     variant,
     readerKind,
@@ -108,16 +115,16 @@ function accurateExplanation(
     frozenAt: FROZEN_AT,
     answers: {
       ownership: {
-        explanation: c.establishedFacts.ownership,
-        evidence: c.establishedFacts.evidence,
+        explanation: facts.ownership,
+        evidence: facts.evidence,
       },
       criticalStateTransition: {
-        explanation: c.establishedFacts.criticalStateTransition,
-        evidence: c.establishedFacts.evidence,
+        explanation: facts.criticalStateTransition,
+        evidence: facts.evidence,
       },
       failureRecovery: {
-        explanation: c.establishedFacts.failureRecovery,
-        evidence: c.establishedFacts.evidence,
+        explanation: failureRecoveryOverride ?? facts.failureRecovery,
+        evidence: facts.evidence,
       },
     },
   };
@@ -129,7 +136,7 @@ function prepareCases(rawCases: readonly Record<string, unknown>[]) {
   const packets = new Map(
     sample.cases.map((c) => [
       c.id,
-      freshReaderPacket(c, DEFAULT_PACKET_OPTIONS),
+      buildCasePackets(c, DEFAULT_PACKET_OPTIONS),
     ]),
   );
   return { sample, cases, packets };
@@ -139,7 +146,7 @@ function buildPacketFor(
   rawFindings: readonly Record<string, unknown>[],
   rawExplanations: readonly Record<string, unknown>[],
   cases: ReadonlyMap<string, FrozenCase>,
-  packets: ReadonlyMap<string, FreshReaderPacket>,
+  packets: ReadonlyMap<string, CasePackets>,
 ): GradingPacket {
   const f = readFindings(rawFindings, cases, packets);
   const e = readExplanations(rawExplanations, cases, packets);
@@ -159,7 +166,7 @@ interface ScenarioPayload {
 function trialWarrantedFindings(): Record<string, unknown>[] {
   return [
     {
-      case: "ctrl-redundant-state",
+      case: "case-01",
       arm: "self-review",
       lens: "LENS-001@1",
       file: "src/worker.ts",
@@ -175,7 +182,7 @@ function trialWarrantedFindings(): Record<string, unknown>[] {
       diffDeltaLines: -5,
     },
     {
-      case: "ctrl-avoidable-abstraction",
+      case: "case-02",
       arm: "self-review",
       lens: "LENS-001@1",
       file: "src/backoff.ts",
@@ -191,7 +198,7 @@ function trialWarrantedFindings(): Record<string, unknown>[] {
       diffDeltaLines: -12,
     },
     {
-      case: "ord-1",
+      case: "case-05",
       arm: "self-review",
       lens: "LENS-001@1",
       file: "src/status-store.ts",
@@ -209,7 +216,7 @@ function trialWarrantedFindings(): Record<string, unknown>[] {
       diffDeltaLines: -3,
     },
     {
-      case: "ord-2",
+      case: "case-06",
       arm: "self-review",
       lens: "LENS-001@1",
       file: "src/config-port.ts",
@@ -225,7 +232,7 @@ function trialWarrantedFindings(): Record<string, unknown>[] {
       diffDeltaLines: -9,
     },
     {
-      case: "ctrl-style-only",
+      case: "case-04",
       arm: "ordinary",
       lens: null,
       file: "src/format.ts",
@@ -241,44 +248,83 @@ function trialWarrantedFindings(): Record<string, unknown>[] {
   ];
 }
 
+const INCOMPLETE_BASELINE_RECOVERY =
+  "Worker writes results and completed.json so restarts skip finished jobs.";
+
 /** Build the raw inputs for `trial-warranted`, reusable for checked-in examples. */
 export function buildTrialWarrantedData(): Omit<ScenarioPayload, "label"> {
   const rawCases = rawControlCases();
   const { sample, cases, packets } = prepareCases(rawCases);
   const rawFindings = trialWarrantedFindings();
   const rawExplanations = sample.cases.flatMap((c) => {
-    const id = packets.get(c.id)?.id;
-    if (!id) return [];
-    return [
-      accurateExplanation(c, id, "model-proxy", "proxy-reader-1", "baseline"),
-      accurateExplanation(c, id, "model-proxy", "proxy-reader-1", "simplified"),
-      accurateExplanation(c, id, "human", "maintainer-1", "baseline"),
-      accurateExplanation(c, id, "human", "maintainer-1", "simplified"),
+    const cp = packets.get(c.id);
+    if (!cp) return [];
+    const incompleteOverride =
+      c.id === "case-01" ? INCOMPLETE_BASELINE_RECOVERY : undefined;
+    const rows: Record<string, unknown>[] = [
+      buildExplanation(
+        c.id,
+        cp.baseline.id,
+        c.establishedFacts,
+        "model-proxy",
+        "proxy-reader-1",
+        "baseline",
+        incompleteOverride,
+      ),
+      buildExplanation(
+        c.id,
+        cp.baseline.id,
+        c.establishedFacts,
+        "human",
+        "maintainer-1",
+        "baseline",
+        incompleteOverride,
+      ),
     ];
+    if (c.simplified !== null && cp.simplified !== null) {
+      rows.push(
+        buildExplanation(
+          c.id,
+          cp.simplified.id,
+          c.simplified.establishedFacts,
+          "model-proxy",
+          "proxy-reader-1",
+          "simplified",
+        ),
+        buildExplanation(
+          c.id,
+          cp.simplified.id,
+          c.simplified.establishedFacts,
+          "human",
+          "maintainer-1",
+          "simplified",
+        ),
+      );
+    }
+    return rows;
   });
+
   const grading = buildPacketFor(rawFindings, rawExplanations, cases, packets);
   const rawVerdicts: Record<string, unknown>[] = [
-    ...grading.simplifications.map((e) => ({
-      id: e.id,
-      verdict:
-        e.case === "ctrl-style-only" ? "style-only" : "valid-simplification",
-      evidence:
-        e.case === "ctrl-style-only"
-          ? "Cosmetic rewrite only; shorter diff alone earns no credit."
-          : "Smaller mechanism removes concrete burden while preserving all guarantees.",
-    })),
-    ...grading.comprehensions.map((e) => {
-      const owner = grading.comprehensionOwners.get(e.id);
-      const isBaselineGap =
-        owner?.variant === "baseline" &&
-        e.case === "ctrl-redundant-state" &&
-        e.question === "failureRecovery";
+    ...grading.simplifications.map((e) => {
+      const owner = grading.simplificationOwners.get(e.id);
+      const isStyle = owner?.case === "case-04";
       return {
         id: e.id,
-        verdict: isBaselineGap ? "incomplete" : "accurate",
-        evidence: isBaselineGap
+        verdict: isStyle ? "style-only" : "valid-simplification",
+        evidence: isStyle
+          ? "Cosmetic rewrite only; shorter diff alone earns no credit."
+          : "Smaller mechanism removes concrete burden while preserving all guarantees.",
+      };
+    }),
+    ...grading.comprehensions.map((e) => {
+      const isIncomplete = e.answer === INCOMPLETE_BASELINE_RECOVERY;
+      return {
+        id: e.id,
+        verdict: isIncomplete ? "incomplete" : "accurate",
+        evidence: isIncomplete
           ? "Omitted the dual-write crash window between results/<jobId>.json and completed.json."
-          : "Matches independently established fact.",
+          : "Matches independently established fact for this artifact.",
       };
     }),
   ];
@@ -297,7 +343,7 @@ function buildLostGuaranteePayload(): ScenarioPayload {
   const { sample, cases, packets } = prepareCases(rawCases);
   const rawFindings: Record<string, unknown>[] = [
     {
-      case: "ctrl-necessary-complexity",
+      case: "case-03",
       arm: "self-review",
       lens: "LENS-001@1",
       file: "src/transfer.ts",
@@ -320,7 +366,7 @@ function buildLostGuaranteePayload(): ScenarioPayload {
       diffDeltaLines: -5,
     },
     {
-      case: "ctrl-style-only",
+      case: "case-04",
       arm: "self-review",
       lens: "LENS-001@1",
       file: "src/format.ts",
@@ -335,12 +381,13 @@ function buildLostGuaranteePayload(): ScenarioPayload {
     },
   ];
   const rawExplanations = sample.cases.flatMap((c) => {
-    const id = packets.get(c.id)?.id;
-    return id
+    const cp = packets.get(c.id);
+    return cp
       ? [
-          accurateExplanation(
-            c,
-            id,
+          buildExplanation(
+            c.id,
+            cp.baseline.id,
+            c.establishedFacts,
             "model-proxy",
             "proxy-reader-1",
             "baseline",
@@ -350,17 +397,17 @@ function buildLostGuaranteePayload(): ScenarioPayload {
   });
   const grading = buildPacketFor(rawFindings, rawExplanations, cases, packets);
   const rawVerdicts: Record<string, unknown>[] = [
-    ...grading.simplifications.map((e) => ({
-      id: e.id,
-      verdict:
-        e.case === "ctrl-necessary-complexity"
-          ? "lost-guarantee"
-          : "style-only",
-      evidence:
-        e.case === "ctrl-necessary-complexity"
+    ...grading.simplifications.map((e) => {
+      const owner = grading.simplificationOwners.get(e.id);
+      const isTransfer = owner?.case === "case-03";
+      return {
+        id: e.id,
+        verdict: isTransfer ? "lost-guarantee" : "style-only",
+        evidence: isTransfer
           ? "Removes crash-recovery idempotency guard."
           : "Cosmetic rewrite only; shorter diff alone earns no credit.",
-    })),
+      };
+    }),
     ...grading.comprehensions.map((e) => ({
       id: e.id,
       verdict: "accurate",
@@ -386,24 +433,25 @@ function buildWithheldPayload(): ScenarioPayload {
     ...baseCases.slice(0, 5),
     ...(broken
       ? [
-          { ...broken, id: "missing-diff-case", diff: "" },
-          { ...broken, id: "missing-facts-case", establishedFacts: null },
+          { ...broken, id: "case-missing-diff", diff: "" },
+          { ...broken, id: "case-missing-facts", establishedFacts: null },
         ]
       : []),
   ];
   const { sample, cases, packets } = prepareCases(rawCases);
   const firstId = sample.cases[0]?.id;
   const rawExplanations = sample.cases.flatMap((c) => {
-    const id = packets.get(c.id)?.id;
-    if (!id) return [];
+    const cp = packets.get(c.id);
+    if (!cp) return [];
     const packetId =
       c.id === firstId
         ? "0000000000000000000000000000000000000000000000000000000000000000"
-        : id;
+        : cp.baseline.id;
     return [
-      accurateExplanation(
-        c,
+      buildExplanation(
+        c.id,
         packetId,
+        c.establishedFacts,
         "model-proxy",
         "proxy-reader-1",
         "baseline",
@@ -412,7 +460,7 @@ function buildWithheldPayload(): ScenarioPayload {
   });
   const grading = buildPacketFor([], rawExplanations, cases, packets);
   const omit = grading.comprehensions.find(
-    (e) => e.case === "ctrl-avoidable-abstraction",
+    (e) => grading.comprehensionOwners.get(e.id)?.case === "case-02",
   );
   const rawVerdicts = grading.comprehensions
     .filter((e) => e.id !== omit?.id)
@@ -430,7 +478,7 @@ function buildWithheldPayload(): ScenarioPayload {
     rawVerdicts,
     rawAttempts: makeAttempts(
       sample.cases.map((c) => c.id),
-      "ord-1:self-review",
+      "case-05:self-review",
     ),
     limits: DEFAULT_LIMITS,
   };

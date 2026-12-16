@@ -1,10 +1,10 @@
 /**
  * End-to-end CLI tests for `tools/pre-pr-simplification/study.ts`: built-in
- * demonstrations, replay of checked-in local examples, packet/view modes,
- * and failing-check exits (invalid lens, malformed JSONL, bad options).
+ * demonstrations, replay of checked-in local examples, opaque packet/view
+ * modes, and failing-check exits (invalid lens, malformed JSONL, bad options).
  */
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -71,7 +71,7 @@ describe("study.ts CLI", () => {
     expect(parsed.graded.ordinaryComplete).toBe(3);
   });
 
-  it("prints whitelisted reader packets, lens views, and unlabeled grading packets", () => {
+  it("prints whitelisted reader packets, lens views, and unlabeled grading packets with no leaked labels", () => {
     const casesPath = join(EXAMPLES, "cases.jsonl");
     const packetsRes = run("--cases", casesPath, "--reader-packets");
     expectSpawnExit(packetsRes, 0, "reader-packets");
@@ -79,11 +79,15 @@ describe("study.ts CLI", () => {
       "Added completed.json so the worker can list finished jobs",
     );
     expect(packetsRes.out).not.toContain("Semantic review:");
+    expect(packetsRes.out).not.toContain("redundant-state");
+    expect(packetsRes.out).not.toContain("necessary-complexity");
+    expect(packetsRes.out).not.toContain("case-01");
     expect(packetsRes.out).toContain('"excluded"');
 
     const viewsRes = run("--cases", casesPath, "--lens-views");
     expectSpawnExit(viewsRes, 0, "lens-views");
     expect(viewsRes.out).toContain("LENS-001@1");
+    expect(viewsRes.out).not.toContain("redundant-state");
 
     const gradeRes = run(
       "--cases",
@@ -97,33 +101,39 @@ describe("study.ts CLI", () => {
     expectSpawnExit(gradeRes, 0, "grading-packet");
     expect(gradeRes.out).not.toContain('"arm"');
     expect(gradeRes.out).not.toContain('"readerKind"');
+    expect(gradeRes.out).not.toContain("redundant-state");
+    expect(gradeRes.out).not.toContain("case-01");
   });
 
   it("exits 2 on malformed lens files, unknown scenarios, missing arguments and malformed JSONL", () => {
     const dir = mkdtempSync(join(tmpdir(), "pre-pr-simp-"));
-    const badLens = join(dir, "bad-lens.md");
-    writeFileSync(badLens, "---\nid: not-a-lens\n---\nNo sections here.\n");
-    const badJsonl = join(dir, "bad.jsonl");
-    writeFileSync(badJsonl, "{not-json}\n");
+    try {
+      const badLens = join(dir, "bad-lens.md");
+      writeFileSync(badLens, "---\nid: not-a-lens\n---\nNo sections here.\n");
+      const badJsonl = join(dir, "bad.jsonl");
+      writeFileSync(badJsonl, "{not-json}\n");
 
-    const lensFail = run(
-      "--cases",
-      join(EXAMPLES, "cases.jsonl"),
-      "--lens",
-      badLens,
-      "--lens-views",
-    );
-    expectSpawnExit(lensFail, 2, "invalid lens");
-    expect(lensFail.err).toContain("invalid review lens");
+      const lensFail = run(
+        "--cases",
+        join(EXAMPLES, "cases.jsonl"),
+        "--lens",
+        badLens,
+        "--lens-views",
+      );
+      expectSpawnExit(lensFail, 2, "invalid lens");
+      expect(lensFail.err).toContain("invalid review lens");
 
-    const badScenario = run("--scenario", "nonexistent");
-    expectSpawnExit(badScenario, 2, "unknown scenario");
+      const badScenario = run("--scenario", "nonexistent");
+      expectSpawnExit(badScenario, 2, "unknown scenario");
 
-    const badJson = run("--cases", badJsonl, "--reader-packets");
-    expectSpawnExit(badJson, 2, "malformed jsonl");
-    expect(badJson.err).toContain("not valid JSON");
+      const badJson = run("--cases", badJsonl, "--reader-packets");
+      expectSpawnExit(badJson, 2, "malformed jsonl");
+      expect(badJson.err).toContain("not valid JSON");
 
-    const missingArgs = run("--cases", join(EXAMPLES, "cases.jsonl"));
-    expectSpawnExit(missingArgs, 2, "missing required files");
+      const missingArgs = run("--cases", join(EXAMPLES, "cases.jsonl"));
+      expectSpawnExit(missingArgs, 2, "missing required files");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

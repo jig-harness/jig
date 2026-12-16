@@ -1,11 +1,14 @@
 /**
  * Deterministic, unlabeled grading packets for independent assessment.
  *
- * Simplification findings from both arms are normalized, deduplicated when
- * equivalent, stripped of arm and control-kind labels, and shuffled by a
- * recorded seed. Fresh-reader explanations are paired with the case's
- * independently established facts, with readerKind and controlKind stripped
- * from the grader-facing view.
+ * Simplification findings from distinct arms with matching location, burden,
+ * alternative and guarantee-check statuses are merged; findings with
+ * disagreeing guarantee checks or duplicate findings from the same arm stay
+ * separate so no guarantee-dropping shortcut can ever be overwritten.
+ *
+ * The grader-facing view uses opaque item tokens (`item-...`) and strips
+ * raw case IDs, arm labels, controlKind and readerKind. Simplified-variant
+ * comprehension checks pair with the simplified artifact's established facts.
  */
 import { createHash } from "node:crypto";
 import type { FrozenCase, Guarantees } from "./cases.ts";
@@ -25,7 +28,8 @@ import {
 export interface SimplificationGradingEntry {
   id: string;
   kind: "simplification";
-  case: string;
+  /** Opaque item token — never the raw case id or controlKind. */
+  item: string;
   file: string;
   line: number | null;
   burden: string;
@@ -46,7 +50,8 @@ export interface SimplificationOwnership {
 export interface ComprehensionGradingEntry {
   id: string;
   kind: "comprehension";
-  case: string;
+  /** Opaque item token — never the raw case id or controlKind. */
+  item: string;
   question: ComprehensionQuestionKey;
   answer: string;
   evidence: string[];
@@ -71,7 +76,7 @@ export interface GradingPacket {
   comprehensionOwners: Map<string, ComprehensionOwnership>;
 }
 
-/** The grader-facing view: strictly omits arm, controlKind and readerKind. */
+/** The grader-facing view: strictly omits raw case IDs, arm, controlKind and readerKind. */
 export interface GraderView {
   seed: number;
   simplifications: SimplificationGradingEntry[];
@@ -80,6 +85,15 @@ export interface GraderView {
 
 function normalizeText(text: string): string {
   return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function statusSignature(checks: GuaranteeChecks): string {
+  return [
+    checks.behaviour.status,
+    checks.recovery.status,
+    checks.observability.status,
+    checks.performance.status,
+  ].join("|");
 }
 
 function digestOf(parts: readonly string[]): string {
@@ -115,6 +129,29 @@ function shuffleWithSeed<T>(items: readonly T[], seed: number): T[] {
   return copy;
 }
 
+function allocateGroupId(
+  baseKey: string,
+  arm: ReviewArm,
+  grouped: ReadonlyMap<
+    string,
+    { entry: SimplificationGradingEntry; owner: SimplificationOwnership }
+  >,
+): string {
+  for (let slot = 0; ; slot++) {
+    const id =
+      slot === 0
+        ? `simp-${digestOf([baseKey])}`
+        : `simp-${digestOf([baseKey, `dup-${slot}`])}`;
+    const existing = grouped.get(id);
+    if (
+      existing === undefined ||
+      existing.owner.findingsByArm[arm] === undefined
+    ) {
+      return id;
+    }
+  }
+}
+
 function buildSimplificationEntries(
   findings: readonly SimplificationFinding[],
   cases: ReadonlyMap<string, FrozenCase>,
@@ -134,29 +171,28 @@ function buildSimplificationEntries(
   for (const f of findings) {
     const c = cases.get(f.case);
     if (c === undefined) continue;
-    const key = [
+    const baseKey = [
       f.case,
+      f.file,
+      String(f.line ?? ""),
       normalizeText(f.burden),
       normalizeText(f.alternative),
+      statusSignature(f.guaranteeChecks),
     ].join("\0");
-    const id = `simp-${digestOf([key])}`;
+    const id = allocateGroupId(baseKey, f.arm, grouped);
     const existing = grouped.get(id);
     if (existing !== undefined) {
-      if (!existing.owner.arms.includes(f.arm)) {
-        existing.owner.arms.push(f.arm);
-      }
+      existing.owner.arms.push(f.arm);
       existing.owner.findingsByArm[f.arm] = f;
-      const mergedEvidence = new Set([
-        ...existing.entry.evidence,
-        ...f.evidence,
-      ]);
-      existing.entry.evidence = [...mergedEvidence].sort();
+      existing.entry.evidence = [
+        ...new Set([...existing.entry.evidence, ...f.evidence]),
+      ].sort();
       continue;
     }
     const entry: SimplificationGradingEntry = {
       id,
       kind: "simplification",
-      case: f.case,
+      item: c.opaqueId,
       file: f.file,
       line: f.line,
       burden: f.burden,
@@ -200,6 +236,11 @@ function buildComprehensionEntries(
   for (const exp of explanations) {
     const c = cases.get(exp.case);
     if (c === undefined) continue;
+    const facts =
+      exp.variant === "simplified"
+        ? c.simplified?.establishedFacts
+        : c.establishedFacts;
+    if (facts === undefined) continue;
     for (const q of COMPREHENSION_QUESTIONS) {
       const answer = exp.answers[q.key];
       const id = `comp-${digestOf([
@@ -214,12 +255,12 @@ function buildComprehensionEntries(
       entries.push({
         id,
         kind: "comprehension",
-        case: exp.case,
+        item: c.opaqueId,
         question: q.key,
         answer: answer.explanation,
         evidence: [...answer.evidence],
-        establishedFact: c.establishedFacts[q.key],
-        establishedEvidence: [...c.establishedFacts.evidence],
+        establishedFact: facts[q.key],
+        establishedEvidence: [...facts.evidence],
       });
       owners.set(id, {
         id,
@@ -253,7 +294,7 @@ export function buildGradingPacket(
   };
 }
 
-/** Strip ownership maps so the independent grader sees no arm, controlKind or readerKind. */
+/** Strip ownership maps so the independent grader sees no raw case IDs, arm, controlKind or readerKind. */
 export function graderView(packet: GradingPacket): GraderView {
   return {
     seed: packet.seed,

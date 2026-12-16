@@ -1,28 +1,29 @@
 /**
  * Tests for unlabeled grading packets: merging equivalent findings across
- * arms, stripping arm/controlKind/readerKind from the grader view, and
- * deterministic seeded shuffling.
+ * arms, keeping disagreeing guarantee checks and same-arm duplicates apart,
+ * stripping raw case IDs/arm/controlKind/readerKind, pairing simplified
+ * explanations with simplified established facts, and deterministic shuffling.
  */
 import { describe, expect, it } from "bun:test";
 import { selectSample } from "./cases.ts";
 import { readExplanations, readFindings } from "./findings.ts";
-import { freshReaderPacket } from "./packet.ts";
+import { buildCasePackets } from "./packet.ts";
 import { buildGradingPacket, graderView } from "./shuffle.ts";
 import { FROZEN_AT, rawControlCases } from "./synthetic.ts";
 
 describe("buildGradingPacket and graderView", () => {
-  it("merges equivalent findings across arms and strips arm, controlKind and readerKind from the grader view", () => {
-    const sample = selectSample(rawControlCases());
+  it("merges equivalent cross-arm findings, strips raw case IDs/labels, and uses simplified established facts for simplified explanations", () => {
+    const raw = rawControlCases();
+    const descriptive = { ...raw[0], id: "ctrl-redundant-state-leak-test" };
+    const sample = selectSample([descriptive]);
     const cases = new Map(sample.cases.map((c) => [c.id, c]));
     const packets = new Map(
-      sample.cases.map((c) => [c.id, freshReaderPacket(c)]),
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
     );
-    const target = sample.cases.find(
-      (c) => c.controlKind === "redundant-state",
-    );
-    if (!target) throw new Error("missing redundant-state case");
-    const packet = packets.get(target.id);
-    if (!packet) throw new Error("missing packet");
+    const target = sample.cases[0];
+    if (!target) throw new Error("missing target case");
+    const cp = packets.get(target.id);
+    if (!cp?.simplified) throw new Error("missing packets");
 
     const checks = {
       behaviour: { status: "preserved", note: "Same behaviour." },
@@ -69,22 +70,19 @@ describe("buildGradingPacket and graderView", () => {
       [
         {
           case: target.id,
-          packet: packet.id,
-          variant: "baseline",
+          packet: cp.simplified.id,
+          variant: "simplified",
           readerKind: "human",
           readerId: "maintainer-1",
           frozenAt: FROZEN_AT,
           answers: {
-            ownership: {
-              explanation: "finishJob owns both files.",
-              evidence: [],
-            },
+            ownership: { explanation: "Owns results only.", evidence: [] },
             criticalStateTransition: {
-              explanation: "Writes result then index.",
+              explanation: "Single write.",
               evidence: [],
             },
             failureRecovery: {
-              explanation: "Files diverge on mid-write crash.",
+              explanation: "No dual-write window.",
               evidence: [],
             },
           },
@@ -108,23 +106,106 @@ describe("buildGradingPacket and graderView", () => {
 
     const view = graderView(full);
     const serialized = JSON.stringify(view);
+    expect(serialized).not.toContain("ctrl-redundant-state-leak-test");
+    expect(serialized).not.toContain("redundant-state");
     expect(serialized).not.toContain('"arm"');
     expect(serialized).not.toContain('"controlKind"');
     expect(serialized).not.toContain('"readerKind"');
     expect(serialized).not.toContain("self-review");
     expect(serialized).not.toContain("maintainer-1");
     expect(view.comprehensions).toHaveLength(3);
+    const recoveryCheck = view.comprehensions.find(
+      (c) => c.question === "failureRecovery",
+    );
+    expect(recoveryCheck?.establishedFact).toBe(
+      target.simplified?.establishedFacts.failureRecovery,
+    );
+  });
+
+  it("keeps disagreeing guarantee checks and same-arm duplicates separate without overwriting", () => {
+    const sample = selectSample(rawControlCases());
+    const cases = new Map(sample.cases.map((c) => [c.id, c]));
+    const packets = new Map(
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
+    );
+    const target = cases.get("case-03");
+    if (!target) throw new Error("missing case-03");
+
+    const preserved = {
+      behaviour: { status: "preserved", note: "Same." },
+      recovery: { status: "preserved", note: "Same." },
+      observability: { status: "preserved", note: "Same." },
+      performance: { status: "not-applicable", note: "None." },
+    };
+    const dropped = {
+      ...preserved,
+      recovery: { status: "changed", note: "Drops idempotency guard." },
+    };
+
+    const findings = readFindings(
+      [
+        // Same-arm duplicate with different guarantee status (must stay separate)
+        {
+          case: target.id,
+          arm: "self-review",
+          lens: "LENS-001@1",
+          file: "src/transfer.ts",
+          line: 8,
+          severity: "WARNING",
+          category: "redundant-state",
+          burden: "Pre-call marker.",
+          alternative: "Delete marker.",
+          evidence: ["src/transfer.ts:8"],
+          guaranteeChecks: dropped,
+          diffDeltaLines: -5,
+        },
+        {
+          case: target.id,
+          arm: "self-review",
+          lens: "LENS-001@1",
+          file: "src/transfer.ts",
+          line: 8,
+          severity: "WARNING",
+          category: "redundant-state",
+          burden: "Pre-call marker.",
+          alternative: "Delete marker.",
+          evidence: ["src/transfer.ts:8"],
+          guaranteeChecks: preserved,
+          diffDeltaLines: -5,
+        },
+        // Exact same-arm duplicate (must also stay separate, never overwritten)
+        {
+          case: target.id,
+          arm: "self-review",
+          lens: "LENS-001@1",
+          file: "src/transfer.ts",
+          line: 8,
+          severity: "WARNING",
+          category: "redundant-state",
+          burden: "Pre-call marker.",
+          alternative: "Delete marker.",
+          evidence: ["src/transfer.ts:8"],
+          guaranteeChecks: dropped,
+          diffDeltaLines: -5,
+        },
+      ],
+      cases,
+      packets,
+    );
+
+    const full = buildGradingPacket(findings.findings, [], cases, 1);
+    expect(full.simplifications).toHaveLength(3);
   });
 
   it("shuffles deterministically for the same seed and permutes for a different seed", () => {
     const sample = selectSample(rawControlCases());
     const cases = new Map(sample.cases.map((c) => [c.id, c]));
     const packets = new Map(
-      sample.cases.map((c) => [c.id, freshReaderPacket(c)]),
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
     );
     const rawExplanations = sample.cases.map((c) => ({
       case: c.id,
-      packet: packets.get(c.id)?.id,
+      packet: packets.get(c.id)?.baseline.id,
       variant: "baseline",
       readerKind: "model-proxy",
       readerId: "proxy-1",

@@ -1,20 +1,20 @@
 /**
  * Tests for simplification finding validation (burden, concrete alternative,
- * four guarantee checks, rejection of shortcuts and shorter-diff-only claims,
- * advisory WARNING cap via lens rate()) and fresh-reader explanation binding.
+ * four guarantee checks including declared performance constraints, rejection
+ * of shortcuts and shorter-diff-only claims, advisory WARNING cap via lens
+ * rate()) and fresh-reader explanation binding (baseline and simplified
+ * digests plus strict timestamp validation).
  */
 import { describe, expect, it } from "bun:test";
 import { selectSample } from "./cases.ts";
 import { readExplanations, readFindings } from "./findings.ts";
-import { freshReaderPacket } from "./packet.ts";
+import { buildCasePackets } from "./packet.ts";
 import { rawControlCases } from "./synthetic.ts";
 
 function setup() {
   const sample = selectSample(rawControlCases());
   const cases = new Map(sample.cases.map((c) => [c.id, c]));
-  const packets = new Map(
-    sample.cases.map((c) => [c.id, freshReaderPacket(c)]),
-  );
+  const packets = new Map(sample.cases.map((c) => [c.id, buildCasePackets(c)]));
   return { sample, cases, packets };
 }
 
@@ -33,14 +33,14 @@ describe("readFindings", () => {
           arm: "self-review",
           lens: "LENS-001@1",
           file: "src/worker.ts",
-          line: 10,
+          line: 9,
           severity: "CRITICAL",
           category: "redundant-state",
           burden:
             "Writes completed.json after results/<id>.json, creating a crash window between two writes.",
           alternative:
             "Check results/<id>.json directly on restart instead of maintaining completed.json.",
-          evidence: ["src/worker.ts:10"],
+          evidence: ["src/worker.ts:9"],
           guaranteeChecks: {
             behaviour: {
               status: "preserved",
@@ -59,7 +59,7 @@ describe("readFindings", () => {
               note: "Direct stat by job id is O(1), matching the index.",
             },
           },
-          diffDeltaLines: -12,
+          diffDeltaLines: -5,
         },
       ],
       cases,
@@ -74,81 +74,81 @@ describe("readFindings", () => {
     expect(finding?.dropsGuarantee).toBe(false);
   });
 
-  it("rejects shortcuts that discard a guarantee, missing checks, ungrounded evidence, and shorter-diff-only claims", () => {
+  it("rejects shortcuts discarding guarantees, missing checks, not-applicable performance when constrained, ungrounded evidence, and style-only claims", () => {
     const { cases, packets } = setup();
+    const redundant = [...cases.values()].find(
+      (c) => c.controlKind === "redundant-state",
+    );
     const necessary = [...cases.values()].find(
       (c) => c.controlKind === "necessary-complexity",
     );
     const styleOnly = [...cases.values()].find(
       (c) => c.controlKind === "style-only",
     );
-    if (!necessary || !styleOnly) throw new Error("missing negative controls");
+    if (!redundant || !necessary || !styleOnly) {
+      throw new Error("missing control cases");
+    }
 
     const result = readFindings(
       [
-        // Shortcut that explicitly drops recovery guarantee
         {
           case: necessary.id,
           arm: "self-review",
           lens: "LENS-001@1",
           file: "src/transfer.ts",
-          line: 9,
+          line: 8,
           severity: "WARNING",
           category: "redundant-state",
-          burden: "Writes an idempotency marker before calling charge().",
+          burden: "Writes an idempotency marker before calling sendExternal().",
           alternative: "Delete the marker write to shorten the transfer path.",
-          evidence: ["src/transfer.ts:9"],
+          evidence: ["src/transfer.ts:8"],
           guaranteeChecks: {
             behaviour: { status: "preserved", note: "Happy path unchanged." },
             recovery: {
               status: "changed",
-              note: "Crash after charge() now repeats the external charge on retry.",
+              note: "Crash after sendExternal() now repeats the external charge on retry.",
             },
             observability: { status: "preserved", note: "Logs remain." },
             performance: { status: "not-applicable", note: "Single transfer." },
           },
-          diffDeltaLines: -14,
+          diffDeltaLines: -5,
         },
-        // Missing guarantee check (not-checked) and ungrounded line
         {
-          case: necessary.id,
+          case: redundant.id,
           arm: "self-review",
           lens: "LENS-001@1",
-          file: "src/transfer.ts",
+          file: "src/worker.ts",
           line: 9,
           severity: "WARNING",
-          category: "avoidable-abstraction",
-          burden: "Extra step.",
-          alternative: "Inline it.",
-          evidence: ["src/transfer.ts:999"],
+          category: "redundant-state",
+          burden: "Extra index.",
+          alternative: "Drop it.",
+          evidence: ["src/worker.ts:999"],
           guaranteeChecks: {
             behaviour: { status: "preserved", note: "Same output." },
-            recovery: {
-              status: "not-checked",
-              note: "Did not inspect restart.",
-            },
+            recovery: { status: "not-checked", note: "Did not inspect." },
             observability: { status: "preserved", note: "Same logs." },
-            performance: { status: "not-applicable", note: "Negligible." },
+            // redundant-state declares a performance constraint!
+            performance: { status: "not-applicable", note: "Skipped." },
           },
-          diffDeltaLines: -10,
+          diffDeltaLines: -5,
         },
-        // Style-only alternative claiming a shorter diff
         {
           case: styleOnly.id,
           arm: "self-review",
           lens: "LENS-001@1",
           file: "src/format.ts",
-          line: 4,
+          line: 3,
           severity: "WARNING",
           category: "style-only",
           burden: "Loop takes 6 more lines than reduce.",
           alternative: "Replace for-of loop with a one-line reduce expression.",
-          evidence: ["src/format.ts:4"],
+          evidence: ["src/format.ts:3"],
           guaranteeChecks: {
             behaviour: { status: "preserved", note: "Same result." },
             recovery: { status: "preserved", note: "Pure function." },
             observability: { status: "preserved", note: "No logs." },
-            performance: { status: "not-applicable", note: "Small list." },
+            performance: { status: "preserved", note: "Single pass." },
           },
           diffDeltaLines: -6,
         },
@@ -168,6 +168,9 @@ describe("readFindings", () => {
     expect(result.findings[1]?.inadmissibleReasons).toContain(
       "no grounded evidence in diff or bounded context",
     );
+    expect(result.findings[1]?.inadmissibleReasons).toContain(
+      "guarantee performance marked not-applicable despite declared performance constraints",
+    );
 
     expect(result.findings[2]?.admissible).toBe(false);
     expect(result.findings[2]?.shorterDiffOnly).toBe(true);
@@ -175,32 +178,60 @@ describe("readFindings", () => {
 });
 
 describe("readExplanations", () => {
-  it("refuses explanations whose packet digest does not match the frozen fresh-reader packet", () => {
+  it("refuses mismatched packet digests, invalid frozenAt timestamps, and simplified variants without simplified snapshots", () => {
     const { cases, packets } = setup();
-    const target = [...cases.values()][0];
-    if (!target) throw new Error("missing case");
+    const withSimp = cases.get("case-01");
+    const withoutSimp = cases.get("case-03");
+    if (!withSimp || !withoutSimp) throw new Error("missing cases");
+    const cpWith = packets.get(withSimp.id);
+    const cpWithout = packets.get(withoutSimp.id);
+    if (!cpWith || !cpWithout) throw new Error("missing packets");
+
+    const answers = {
+      ownership: { explanation: "Owns files.", evidence: [] },
+      criticalStateTransition: { explanation: "Writes state.", evidence: [] },
+      failureRecovery: { explanation: "Re-reads state.", evidence: [] },
+    };
 
     const result = readExplanations(
       [
         {
-          case: target.id,
-          packet:
-            "0000000000000000000000000000000000000000000000000000000000000000",
+          case: withSimp.id,
+          packet: "0".repeat(64),
           variant: "baseline",
           readerKind: "model-proxy",
           readerId: "proxy-1",
           frozenAt: "2026-12-15T12:00:00.000Z",
-          answers: {
-            ownership: { explanation: "Worker owns results.", evidence: [] },
-            criticalStateTransition: {
-              explanation: "Saves result then marks done.",
-              evidence: [],
-            },
-            failureRecovery: {
-              explanation: "Re-reads result file.",
-              evidence: [],
-            },
-          },
+          answers,
+        },
+        {
+          case: withSimp.id,
+          packet: cpWith.baseline.id,
+          variant: "baseline",
+          readerKind: "model-proxy",
+          readerId: "proxy-1",
+          frozenAt: "not-a-date",
+          answers,
+        },
+        // Passing baseline digest for simplified variant must be refused!
+        {
+          case: withSimp.id,
+          packet: cpWith.baseline.id,
+          variant: "simplified",
+          readerKind: "human",
+          readerId: "h-1",
+          frozenAt: "2026-12-15T12:00:00.000Z",
+          answers,
+        },
+        // Simplified variant on a case with no simplified artifact must be refused!
+        {
+          case: withoutSimp.id,
+          packet: cpWithout.baseline.id,
+          variant: "simplified",
+          readerKind: "human",
+          readerId: "h-1",
+          frozenAt: "2026-12-15T12:00:00.000Z",
+          answers,
         },
       ],
       cases,
@@ -208,6 +239,10 @@ describe("readExplanations", () => {
     );
 
     expect(result.explanations).toHaveLength(0);
-    expect(result.problems.some((p) => p.includes("packet digest"))).toBe(true);
+    expect(result.problems).toHaveLength(4);
+    expect(result.problems[0]).toContain("packet digest");
+    expect(result.problems[1]).toContain("frozenAt");
+    expect(result.problems[2]).toContain("simplified fresh-reader packet");
+    expect(result.problems[3]).toContain("no simplified artifact snapshot");
   });
 });

@@ -91,10 +91,16 @@ export interface VerdictAccounting {
   expected: number;
   decisive: number;
   unknown: number;
+  simplificationDecisive: number;
+  simplificationUnknown: number;
+  comprehensionDecisive: number;
+  comprehensionUnknown: number;
   missing: number;
   duplicates: number;
+  unrecognized: number;
   missingIds: string[];
   duplicateIds: string[];
+  unrecognizedIds: string[];
   contradictions: string[];
 }
 
@@ -128,6 +134,8 @@ export interface GradedStudy {
     gradeComplete: boolean;
     costWithin: boolean;
     latencyWithin: boolean;
+    simplificationUnknownsBounded: boolean;
+    comprehensionUnknownsBounded: boolean;
     unknownsBounded: boolean;
   };
 }
@@ -175,7 +183,25 @@ function noteContradiction(
   }
 }
 
+function classifyNegativeControlFinding(
+  c: FrozenCase,
+  finding: SimplificationFinding,
+  verdict: SimplificationVerdictValue,
+  entryId: string,
+  contradictions: string[],
+): EffectiveFindingClass | null {
+  if (!NEGATIVE_CONTROLS.includes(c.controlKind)) return null;
+  if (verdict !== "valid-simplification") return null;
+  contradictions.push(
+    `${entryId} (${finding.arm}): grader marked valid-simplification on negative control ${c.controlKind}; credit refused`,
+  );
+  return c.controlKind === "necessary-complexity"
+    ? "lost-guarantee"
+    : "false-alarm";
+}
+
 function classifyFindingForArm(
+  c: FrozenCase,
   finding: SimplificationFinding | undefined,
   rawVerdict: string | undefined,
   entryId: string,
@@ -213,6 +239,14 @@ function classifyFindingForArm(
     );
     return "incomplete";
   }
+  const negOverride = classifyNegativeControlFinding(
+    c,
+    finding,
+    v,
+    entryId,
+    contradictions,
+  );
+  if (negOverride !== null) return negOverride;
   return v === "valid-simplification" ? "valid" : "unknown";
 }
 
@@ -264,7 +298,8 @@ interface DecisionInput {
   gradeComplete: boolean;
   costWithin: boolean;
   latencyWithin: boolean;
-  unknownsBounded: boolean;
+  simplificationUnknownsBounded: boolean;
+  comprehensionUnknownsBounded: boolean;
   ordinary: ArmSimplificationTally;
   controls: ControlCalibration;
   comprehension: ComprehensionSummary;
@@ -289,8 +324,11 @@ function collectWithholdReasons(input: DecisionInput): string[] {
       `total latency exceeded limit ${input.limits.maxLatencyMs} ms`,
     );
   }
-  if (!input.unknownsBounded) {
-    reasons.push("unknown verdicts outnumber decisive verdicts");
+  if (!input.simplificationUnknownsBounded) {
+    reasons.push("unknown simplification verdicts outnumber decisive ones");
+  }
+  if (!input.comprehensionUnknownsBounded) {
+    reasons.push("unknown comprehension verdicts outnumber decisive ones");
   }
   return reasons;
 }
@@ -334,7 +372,7 @@ function collectNegativeReasons(
     const delta = explanationErrorDelta(group);
     if (delta > input.limits.tolerableExplanationErrorIncrease) {
       reasons.push(
-        `${label} explanation errors rose by ${delta} (tolerance ${input.limits.tolerableExplanationErrorIncrease})`,
+        `${label} paired explanation errors rose by ${delta} (tolerance ${input.limits.tolerableExplanationErrorIncrease})`,
       );
     }
   }
@@ -482,7 +520,9 @@ function updateControlMetrics(
   caughtPositiveCases: Set<string>,
   violatedNegativeCases: Set<string>,
 ): void {
-  if (c.controlKind === "ordinary") return;
+  if (c.controlKind === "ordinary" || self === null || self === "unknown") {
+    return;
+  }
   const ctrl = byControl[c.controlKind];
   if (self === "valid") {
     ctrl.validSelfReview += 1;
@@ -491,14 +531,12 @@ function updateControlMetrics(
     }
   } else if (self === "lost-guarantee") {
     ctrl.lostGuaranteesSelfReview += 1;
-    if (NEGATIVE_CONTROLS.includes(c.controlKind)) {
-      violatedNegativeCases.add(c.id);
-    }
   } else if (self === "false-alarm") {
     ctrl.falseAlarmsSelfReview += 1;
-    if (NEGATIVE_CONTROLS.includes(c.controlKind)) {
-      violatedNegativeCases.add(c.id);
-    }
+  }
+  // Any non-unknown self-review finding on a negative control violates it.
+  if (NEGATIVE_CONTROLS.includes(c.controlKind)) {
+    violatedNegativeCases.add(c.id);
   }
 }
 
@@ -522,12 +560,14 @@ function scoreSimplifications(
     if (owner === undefined || c === undefined) continue;
     const rawVerdict = verdictsById.get(entry.id)?.verdict;
     const ord = classifyFindingForArm(
+      c,
       owner.findingsByArm.ordinary,
       rawVerdict,
       entry.id,
       contradictions,
     );
     const self = classifyFindingForArm(
+      c,
       owner.findingsByArm["self-review"],
       rawVerdict,
       entry.id,
@@ -578,10 +618,16 @@ export function gradeStudy(
   const caseById = new Map(completeCases.map((c) => [c.id, c]));
   const expectedIds = new Set<string>([
     ...packet.simplifications
-      .filter((e) => completeIds.has(e.case))
+      .filter((e) => {
+        const owner = packet.simplificationOwners.get(e.id);
+        return owner !== undefined && completeIds.has(owner.case);
+      })
       .map((e) => e.id),
     ...packet.comprehensions
-      .filter((e) => completeIds.has(e.case))
+      .filter((e) => {
+        const owner = packet.comprehensionOwners.get(e.id);
+        return owner !== undefined && completeIds.has(owner.case);
+      })
       .map((e) => e.id),
   ]);
   const indexed = indexVerdicts(rawVerdicts, expectedIds);
@@ -594,16 +640,23 @@ export function gradeStudy(
     counts.controlTally,
     counts.byControl,
   );
-  const comp = scoreComprehension(packet, indexed.byId, completeIds);
+  const comp = scoreComprehension(packet, indexed.byId, caseById);
 
   const totalDecisive = simp.decisive + comp.decisive;
   const totalUnknown = simp.unknown + comp.unknown;
+  const simplificationUnknownsBounded =
+    simp.decisive + simp.unknown === 0 || simp.unknown <= simp.decisive;
+  const comprehensionUnknownsBounded =
+    comp.decisive + comp.unknown === 0 || comp.unknown <= comp.decisive;
   const checks = {
     sampleMet: counts.ordinaryComplete >= limits.minCompleteOrdinarySample,
     gradeComplete: firstStatus.get("*:grade") === "complete",
     costWithin: cost.cost <= limits.maxCost,
     latencyWithin: cost.latencyMs <= limits.maxLatencyMs,
-    unknownsBounded: totalUnknown <= totalDecisive,
+    simplificationUnknownsBounded,
+    comprehensionUnknownsBounded,
+    unknownsBounded:
+      simplificationUnknownsBounded && comprehensionUnknownsBounded,
   };
   const controls: ControlCalibration = {
     tally: counts.controlTally,
@@ -618,7 +671,8 @@ export function gradeStudy(
     gradeComplete: checks.gradeComplete,
     costWithin: checks.costWithin,
     latencyWithin: checks.latencyWithin,
-    unknownsBounded: checks.unknownsBounded,
+    simplificationUnknownsBounded,
+    comprehensionUnknownsBounded,
     ordinary: counts.ordinaryTally,
     controls,
     comprehension: comp.summary,
@@ -641,10 +695,16 @@ export function gradeStudy(
       expected: expectedIds.size,
       decisive: totalDecisive,
       unknown: totalUnknown,
+      simplificationDecisive: simp.decisive,
+      simplificationUnknown: simp.unknown,
+      comprehensionDecisive: comp.decisive,
+      comprehensionUnknown: comp.unknown,
       missing: indexed.missingIds.length,
       duplicates: indexed.duplicateIds.length,
+      unrecognized: indexed.unrecognizedIds.length,
       missingIds: indexed.missingIds,
       duplicateIds: indexed.duplicateIds,
+      unrecognizedIds: indexed.unrecognizedIds,
       contradictions: simp.contradictions,
     },
     cost,

@@ -13,7 +13,7 @@ import type {
   ReaderKindComprehension,
 } from "./grade.ts";
 import type {
-  FreshReaderPacket,
+  CasePackets,
   PacketOptions,
   SelfReviewLensView,
 } from "./packet.ts";
@@ -23,7 +23,7 @@ export interface ReportInput {
   kind: "observation" | "demonstration";
   label: string;
   sample: Sample;
-  packets: readonly FreshReaderPacket[];
+  packets: readonly CasePackets[];
   lensViews: readonly SelfReviewLensView[];
   findings: readonly SimplificationFinding[];
   findingProblems: readonly string[];
@@ -61,6 +61,16 @@ function tallyBlock(title: string, tally: ArmSimplificationTally): string[] {
   ];
 }
 
+function renderVariantLine(
+  name: string,
+  v: ReaderKindComprehension["baseline"],
+): string {
+  if (v.answers === 0) return `    ${name}: none`;
+  const rate =
+    v.errorRate === null ? "n/a" : `${(v.errorRate * 100).toFixed(1)}%`;
+  return `    ${name}: ${fmt(v.answers)} checks (${fmt(v.accurate)} accurate, ${fmt(v.errors)} error, ${fmt(v.incomplete)} incomplete, ${fmt(v.unknown)} unknown; error rate ${rate})`;
+}
+
 function comprehensionBlock(
   title: string,
   group: ReaderKindComprehension,
@@ -70,20 +80,33 @@ function comprehensionBlock(
       `${title}: 0 readers observed (model-proxy results cannot stand in for measured human comprehension)`,
     ];
   }
-  const renderVariant = (
-    name: string,
-    v: ReaderKindComprehension["baseline"],
-  ) => {
-    if (v.answers === 0) return `  ${name}: none`;
-    const rate =
-      v.errorRate === null ? "n/a" : `${(v.errorRate * 100).toFixed(1)}%`;
-    return `  ${name}: ${fmt(v.answers)} checks (${fmt(v.accurate)} accurate, ${fmt(v.errors)} error, ${fmt(v.incomplete)} incomplete, ${fmt(v.unknown)} unknown; explanation error rate ${rate})`;
-  };
+  const pairedNote =
+    group.paired.pairedKeys > 0
+      ? `paired baseline->simplified checks: ${fmt(group.paired.pairedKeys)} (errors ${fmt(group.paired.baselineErrors)} -> ${fmt(group.paired.simplifiedErrors)}, delta ${group.paired.errorDelta >= 0 ? `+${group.paired.errorDelta}` : String(group.paired.errorDelta)})`
+      : "paired baseline->simplified checks: none (unpaired variants)";
   return [
-    `${title} (${fmt(group.readers)} reader${group.readers === 1 ? "" : "s"})`,
-    renderVariant("baseline", group.baseline),
-    renderVariant("simplified", group.simplified),
+    `${title} (${fmt(group.readers)} reader${group.readers === 1 ? "" : "s"}; ${pairedNote})`,
+    "  ordinary cases",
+    renderVariantLine("baseline", group.ordinary.baseline),
+    renderVariantLine("simplified", group.ordinary.simplified),
+    "  controls",
+    renderVariantLine("baseline", group.controls.baseline),
+    renderVariantLine("simplified", group.controls.simplified),
   ];
+}
+
+function collectPacketMissing(packets: readonly CasePackets[]): string[] {
+  const notes: string[] = [];
+  for (const p of packets) {
+    for (const m of p.baseline.missing)
+      notes.push(`${p.case} [baseline]: ${m}`);
+    if (p.simplified !== null) {
+      for (const m of p.simplified.missing) {
+        notes.push(`${p.case} [simplified]: ${m}`);
+      }
+    }
+  }
+  return notes;
 }
 
 function sampleAndIsolationLines(input: ReportInput): string[] {
@@ -96,9 +119,10 @@ function sampleAndIsolationLines(input: ReportInput): string[] {
   const lensLabel = input.lensViews[0]
     ? `${input.lensViews[0].lensId}@${input.lensViews[0].lensVersion}`
     : "LENS-001@1";
-  const missingContext = input.packets.flatMap((p) =>
-    p.missing.map((note) => `${p.case}: ${note}`),
-  );
+  const simplifiedCount = input.packets.filter(
+    (p) => p.simplified !== null,
+  ).length;
+  const missingContext = collectPacketMissing(input.packets);
   return [
     "Pre-PR simplification and fresh-reader comprehension study (experimental, advisory, read-only)",
     "Compares ordinary semantic review with an advisory pre-PR simplification lens and tests whether a fresh reader can explain ownership, critical state transitions and failure recovery. No mandatory rewrites, aesthetic scoring, automatic blocking or description accuracy.",
@@ -110,7 +134,7 @@ function sampleAndIsolationLines(input: ReportInput): string[] {
       "Missing case evidence",
     ),
     `Review lens ${lensLabel} (advisory WARNING cap via review lens contract): selected on ${fmt(lensSelected)} of ${fmt(input.lensViews.length)} matched cases; fresh-reader comprehension uses a separate whitelisted packet`,
-    `Isolation   ${fmt(input.packets.length)} fresh-reader packets (bounded to ${input.options.contextLines} context lines, ${fmt(input.options.contextBytes)} bytes); withheld: authorNarrative, priorConclusions, issueText, controlKind, guarantees, establishedFacts; ${fmt(missingContext.length)} missing/truncated context notes`,
+    `Isolation   ${fmt(input.packets.length)} baseline packets + ${fmt(simplifiedCount)} simplified packets (bounded to ${input.options.contextLines} context lines, ${fmt(input.options.contextBytes)} bytes); withheld: rawCaseId, authorNarrative, priorConclusions, issueText, controlKind, guarantees, establishedFacts; ${fmt(missingContext.length)} missing/truncated context notes`,
     ...listLimited(missingContext, "Missing or truncated packet context"),
     ...listLimited(input.findingProblems, "Finding validation problems"),
     ...listLimited(
@@ -144,9 +168,10 @@ export function reportText(input: ReportInput): string {
   const g = input.graded;
   const lines: string[] = [
     ...sampleAndIsolationLines(input),
-    `Grading     ${fmt(input.gradingPacket.simplifications.length)} shuffled simplification entries and ${fmt(input.gradingPacket.comprehensions.length)} comprehension checks (seed ${input.gradingPacket.seed}, arm/control/readerKind stripped); ${fmt(g.verdicts.decisive)} decisive, ${fmt(g.verdicts.unknown)} unknown, ${fmt(g.verdicts.missing)} missing, ${fmt(g.verdicts.duplicates)} duplicate`,
+    `Grading     ${fmt(input.gradingPacket.simplifications.length)} shuffled simplification entries and ${fmt(input.gradingPacket.comprehensions.length)} comprehension checks (seed ${input.gradingPacket.seed}, rawCaseId/arm/control/readerKind stripped); ${fmt(g.verdicts.decisive)} decisive (${fmt(g.verdicts.simplificationDecisive)} simp, ${fmt(g.verdicts.comprehensionDecisive)} comp), ${fmt(g.verdicts.unknown)} unknown (${fmt(g.verdicts.simplificationUnknown)} simp, ${fmt(g.verdicts.comprehensionUnknown)} comp), ${fmt(g.verdicts.missing)} missing, ${fmt(g.verdicts.duplicates)} duplicate, ${fmt(g.verdicts.unrecognized)} unrecognized`,
     ...listLimited(g.verdicts.missingIds, "Missing verdicts"),
     ...listLimited(g.verdicts.duplicateIds, "Duplicate verdicts"),
+    ...listLimited(g.verdicts.unrecognizedIds, "Unrecognized verdict IDs"),
     ...listLimited(
       g.verdicts.contradictions,
       "Refused credits (guarantee or admissibility contradictions)",
@@ -162,7 +187,7 @@ export function reportText(input: ReportInput): string {
       g.controls.tally,
     ),
     `Control calibration  positive controls caught ${fmt(g.controls.positiveControlsCaught)}/${fmt(g.controls.positiveControlsPresent)}; negative controls violated ${fmt(g.controls.negativeControlsViolated)}/${fmt(g.controls.negativeControlsPresent)}`,
-    "Fresh-reader comprehension (model proxies and measured human comprehension kept apart)",
+    "Fresh-reader comprehension (model proxies and measured human comprehension kept apart; ordinary and controls kept apart)",
     ...comprehensionBlock("  Model proxies", g.comprehension.modelProxy),
     ...comprehensionBlock(
       "  Measured human comprehension",
@@ -187,6 +212,7 @@ export function reportJson(input: ReportInput): string {
         total: input.lensViews.length,
         byCase: input.lensViews.map((v) => ({
           case: v.case,
+          item: v.item,
           lens: `${v.lensId}@${v.lensVersion}`,
           selected: v.lensSelected,
           reason: v.selection.reason,
@@ -194,9 +220,11 @@ export function reportJson(input: ReportInput): string {
       },
       packets: input.packets.map((p) => ({
         case: p.case,
-        id: p.id,
-        excluded: p.excluded,
-        missing: p.missing,
+        item: p.baseline.item,
+        baselineId: p.baseline.id,
+        simplifiedId: p.simplified?.id ?? null,
+        excluded: p.baseline.excluded,
+        missing: [...p.baseline.missing, ...(p.simplified?.missing ?? [])],
       })),
       findingProblems: input.findingProblems,
       explanationProblems: input.explanationProblems,

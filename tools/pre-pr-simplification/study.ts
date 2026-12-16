@@ -21,7 +21,7 @@ import {
   DEFAULT_LENS_PATH,
   DEFAULT_PACKET_OPTIONS,
   type PacketOptions,
-  freshReaderPacket,
+  buildCasePackets,
   loadStudyLens,
   selfReviewLensView,
 } from "./packet.ts";
@@ -37,7 +37,7 @@ const USAGE = `usage: bun tools/pre-pr-simplification/study.ts (--cases <file> -
   --attempts <file>       run attempts with latencyMs and cost (JSONL)
   --limits <file>         predeclared study limits (JSON)
   --lens <file>           repository lens file (default: built-in LENS-001)
-  --reader-packets        print whitelisted fresh-reader packets and exit
+  --reader-packets        print whitelisted fresh-reader packets (opaque item tokens) and exit
   --lens-views            print ordinary and review-lens self-review views and exit
   --grading-packet        print unlabeled shuffled grading packet and exit
   --scenario <name>       run a synthetic demonstration (${SCENARIOS.join(" | ")})
@@ -168,7 +168,7 @@ function loadCasesAndPackets(casesFile: string, options: PacketOptions) {
   const sample = selectSample(loadJsonl(casesFile, "cases"));
   const cases = new Map(sample.cases.map((c) => [c.id, c]));
   const packets = new Map(
-    sample.cases.map((c) => [c.id, freshReaderPacket(c, options)]),
+    sample.cases.map((c) => [c.id, buildCasePackets(c, options)]),
   );
   return { sample, cases, packets };
 }
@@ -320,9 +320,14 @@ function runMain(): number {
       needOption("cases", values.cases),
       options,
     );
+    // Emit only opaque reader packets (baseline and optional simplified),
+    // never exposing raw case IDs.
     return writeJson({
       missing: sample.missing,
-      packets: [...packets.values()],
+      packets: [...packets.values()].map((p) => ({
+        baseline: p.baseline,
+        simplified: p.simplified,
+      })),
     });
   }
   if (values["lens-views"]) {
@@ -333,9 +338,19 @@ function runMain(): number {
     const { lens, text } = loadLensSafe(lensPath);
     return writeJson({
       missing: sample.missing,
-      views: sample.cases.map((c) =>
-        selfReviewLensView(c, lens, text, options),
-      ),
+      views: sample.cases.map((c) => {
+        const view = selfReviewLensView(c, lens, text, options);
+        return {
+          item: view.item,
+          head: view.head,
+          ordinary: view.ordinary,
+          lensId: view.lensId,
+          lensVersion: view.lensVersion,
+          lensSelected: view.lensSelected,
+          selection: view.selection,
+          brief: view.brief,
+        };
+      }),
     });
   }
   if (values["grading-packet"]) {

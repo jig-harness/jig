@@ -1,14 +1,20 @@
 /**
- * Tests for unlabeled shuffling, independent grading, guarantee rejection
- * (including grader contradictions), shorter-diff-only refusal, model-proxy
- * vs measured human comprehension separation, cost/latency limits, duplicate
- * verdicts, and decision outcomes.
+ * Tests for independent grading, guarantee rejection, negative-control
+ * violation detection (including valid/incomplete findings on negative
+ * controls), unpooled simplification vs comprehension unknown bounds,
+ * unrecognized verdicts, model-proxy vs measured human comprehension
+ * separation, cost/latency limits, and decision outcomes.
  */
 import { describe, expect, it } from "bun:test";
 import { selectSample } from "./cases.ts";
 import { readExplanations, readFindings } from "./findings.ts";
-import { gradeStudy, readAttempts, readLimits } from "./grade.ts";
-import { freshReaderPacket } from "./packet.ts";
+import {
+  GradeInputError,
+  gradeStudy,
+  readAttempts,
+  readLimits,
+} from "./grade.ts";
+import { buildCasePackets } from "./packet.ts";
 import { buildScenario, buildTrialWarrantedData } from "./scenarios.ts";
 import { buildGradingPacket } from "./shuffle.ts";
 
@@ -22,12 +28,16 @@ describe("scenarios and grading", () => {
     expect(input.graded.controls.positiveControlsCaught).toBe(2);
     expect(input.graded.controls.negativeControlsViolated).toBe(0);
     expect(input.graded.controls.tally.falseAlarmsAvoided).toBe(1);
-    // Model proxy and human comprehension remain strictly separated.
     expect(input.graded.comprehension.modelProxy.readers).toBe(1);
     expect(input.graded.comprehension.human.readers).toBe(1);
     expect(input.graded.comprehension.hasMeasuredHumanComprehension).toBe(true);
-    expect(input.graded.comprehension.modelProxy.baseline.incomplete).toBe(1);
-    expect(input.graded.comprehension.modelProxy.simplified.incomplete).toBe(0);
+    expect(
+      input.graded.comprehension.modelProxy.controls.baseline.incomplete,
+    ).toBe(1);
+    expect(
+      input.graded.comprehension.modelProxy.controls.simplified.incomplete,
+    ).toBe(0);
+    expect(input.graded.comprehension.modelProxy.paired.errorDelta).toBe(-1);
     expect(input.graded.humanTrialNote).toBeNull();
   });
 
@@ -53,37 +63,55 @@ describe("scenarios and grading", () => {
     expect(input.graded.verdicts.missing).toBeGreaterThan(0);
   });
 
-  it("refuses valid-simplification credit when a grader contradicts a changed guarantee or style-only finding", () => {
+  it("flags negative-control violations when self-review emits valid-claimed or incomplete findings on negative controls", () => {
     const data = buildTrialWarrantedData();
     const sample = selectSample(data.rawCases);
     const cases = new Map(sample.cases.map((c) => [c.id, c]));
     const packets = new Map(
-      sample.cases.map((c) => [c.id, freshReaderPacket(c)]),
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
     );
 
     const badFindings = [
       ...data.rawFindings,
+      // Claims preserved on necessary-complexity (negative control)
       {
-        case: "ctrl-necessary-complexity",
+        case: "case-03",
         arm: "self-review",
         lens: "LENS-001@1",
         file: "src/transfer.ts",
         line: 8,
         severity: "WARNING",
-        category: "redundant-state",
+        category: "other",
         burden: "Writes a pre-call marker.",
         alternative: "Drop marker for a shorter diff.",
         evidence: ["src/transfer.ts:8"],
         guaranteeChecks: {
           behaviour: { status: "preserved", note: "Happy path unchanged." },
-          recovery: {
-            status: "changed",
-            note: "Drops crash-recovery idempotency guard.",
-          },
+          recovery: { status: "preserved", note: "Claimed fine." },
           observability: { status: "preserved", note: "Done marker stays." },
           performance: { status: "not-applicable", note: "Single call." },
         },
         diffDeltaLines: -5,
+      },
+      // Incomplete (not-checked) finding on style-only (negative control)
+      {
+        case: "case-04",
+        arm: "self-review",
+        lens: "LENS-001@1",
+        file: "src/format.ts",
+        line: 3,
+        severity: "WARNING",
+        category: "other",
+        burden: "Loop length.",
+        alternative: "Use reduce.",
+        evidence: ["src/format.ts:3"],
+        guaranteeChecks: {
+          behaviour: { status: "preserved", note: "Same sum." },
+          recovery: { status: "not-checked", note: "Unchecked." },
+          observability: { status: "preserved", note: "None." },
+          performance: { status: "preserved", note: "Linear." },
+        },
+        diffDeltaLines: -6,
       },
     ];
     const parsedFindings = readFindings(badFindings, cases, packets);
@@ -98,8 +126,7 @@ describe("scenarios and grading", () => {
       cases,
       1,
     );
-    // Grader mistakenly labels EVERY simplification entry valid-simplification!
-    const overlyGenerousVerdicts = [
+    const generousVerdicts = [
       ...packet.simplifications.map((e) => ({
         id: e.id,
         verdict: "valid-simplification",
@@ -120,18 +147,72 @@ describe("scenarios and grading", () => {
       sample,
       parsedExplanations.explanations,
       packet,
-      overlyGenerousVerdicts,
+      generousVerdicts,
       attempts,
       onExcluded,
       readLimits(data.limits),
     );
 
+    expect(graded.controls.negativeControlsViolated).toBe(2);
     expect(graded.verdicts.contradictions.length).toBeGreaterThanOrEqual(2);
-    expect(graded.controls.tally.lostGuaranteesSelfReview).toBe(1);
     expect(graded.outcome).toBe("leave-ordinary-review-alone");
   });
 
-  it("warns when only model-proxy readers were observed and withholds when cost exceeds limits or verdicts duplicate", () => {
+  it("withholds when simplification verdicts are unknown even if comprehension verdicts are decisive, and reports unrecognized verdict IDs", () => {
+    const data = buildTrialWarrantedData();
+    const sample = selectSample(data.rawCases);
+    const cases = new Map(sample.cases.map((c) => [c.id, c]));
+    const packets = new Map(
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
+    );
+    const parsedFindings = readFindings(data.rawFindings, cases, packets);
+    const parsedExplanations = readExplanations(
+      data.rawExplanations,
+      cases,
+      packets,
+    );
+    const packet = buildGradingPacket(
+      parsedFindings.findings,
+      parsedExplanations.explanations,
+      cases,
+      1,
+    );
+    // All simplification verdicts missing/unknown, all comprehension verdicts decisive,
+    // plus one unrecognized verdict ID.
+    const onlyCompVerdicts = [
+      ...packet.comprehensions.map((e) => ({
+        id: e.id,
+        verdict: "accurate",
+        evidence: "Matches.",
+      })),
+      {
+        id: "simp-stale-id",
+        verdict: "valid-simplification",
+        evidence: "Wrong seed.",
+      },
+    ];
+    const { attempts, onExcluded } = readAttempts(
+      data.rawAttempts,
+      cases,
+      new Set(),
+    );
+    const graded = gradeStudy(
+      sample,
+      parsedExplanations.explanations,
+      packet,
+      onlyCompVerdicts,
+      attempts,
+      onExcluded,
+      readLimits(data.limits),
+    );
+
+    expect(graded.checks.comprehensionUnknownsBounded).toBe(true);
+    expect(graded.checks.simplificationUnknownsBounded).toBe(false);
+    expect(graded.verdicts.unrecognizedIds).toEqual(["simp-stale-id"]);
+    expect(graded.outcome).toBe("withhold-judgement");
+  });
+
+  it("warns when only model-proxy readers were observed and rejects grade attempts bound to a single case id", () => {
     const data = buildTrialWarrantedData();
     const proxyOnly = data.rawExplanations.filter(
       (e) => e.readerKind === "model-proxy",
@@ -139,7 +220,7 @@ describe("scenarios and grading", () => {
     const sample = selectSample(data.rawCases);
     const cases = new Map(sample.cases.map((c) => [c.id, c]));
     const packets = new Map(
-      sample.cases.map((c) => [c.id, freshReaderPacket(c)]),
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
     );
     const parsedFindings = readFindings(data.rawFindings, cases, packets);
     const parsedExplanations = readExplanations(proxyOnly, cases, packets);
@@ -168,23 +249,20 @@ describe("scenarios and grading", () => {
     expect(proxyGraded.comprehension.hasMeasuredHumanComprehension).toBe(false);
     expect(proxyGraded.humanTrialNote).toContain("model-proxy");
 
-    // Duplicate verdict + cost overrun -> withhold-judgement.
-    const dupVerdicts = [
-      ...data.rawVerdicts,
-      ...(data.rawVerdicts[0] ? [data.rawVerdicts[0]] : []),
-    ];
-    const tightLimits = readLimits({ ...data.limits, maxCost: 0.01 });
-    const withheld = gradeStudy(
-      sample,
-      parsedExplanations.explanations,
-      packet,
-      dupVerdicts,
-      attempts,
-      onExcluded,
-      tightLimits,
-    );
-    expect(withheld.outcome).toBe("withhold-judgement");
-    expect(withheld.checks.costWithin).toBe(false);
-    expect(withheld.verdicts.duplicates).toBe(1);
+    expect(() =>
+      readAttempts(
+        [
+          {
+            case: "case-01",
+            stage: "grade",
+            status: "complete",
+            latencyMs: 10,
+            cost: 0.01,
+          },
+        ],
+        cases,
+        new Set(),
+      ),
+    ).toThrow(GradeInputError);
   });
 });

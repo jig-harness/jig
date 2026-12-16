@@ -2,11 +2,30 @@
  * Synthetic frozen pre-PR changes shared by built-in demonstrations, local
  * replay examples and unit tests. Covers all four required controls
  * (redundant-state, avoidable-abstraction, necessary-complexity, style-only)
- * plus three ordinary changes, never pooled with controls.
+ * plus three ordinary changes, using neutral case IDs (`case-01`..`case-07`)
+ * so control membership lives solely in `controlKind`.
+ *
+ * Simplifiable cases also include frozen `simplified` artifact snapshots so
+ * fresh-reader comprehension of the simplified mechanism binds to a distinct
+ * packet digest and established facts.
  */
 
 export const FROZEN_AT = "2026-12-15T12:00:00.000Z";
 export const PRIOR_AT = "2026-12-15T11:30:00.000Z";
+
+interface SimplifiedSpec {
+  head: string;
+  path: string;
+  diff: string;
+  source: string;
+  localExplanation?: { path: string; text: string }[];
+  establishedFacts: {
+    ownership: string;
+    criticalStateTransition: string;
+    failureRecovery: string;
+    evidence: string[];
+  };
+}
 
 function makeCase(input: {
   id: string;
@@ -37,6 +56,7 @@ function makeCase(input: {
     failureRecovery: string;
     evidence: string[];
   };
+  simplified?: SimplifiedSpec;
 }): Record<string, unknown> {
   return {
     id: input.id,
@@ -61,6 +81,19 @@ function makeCase(input: {
     },
     guarantees: input.guarantees,
     establishedFacts: input.establishedFacts,
+    ...(input.simplified
+      ? {
+          simplified: {
+            head: input.simplified.head,
+            diff: input.simplified.diff,
+            context: [
+              { path: input.simplified.path, text: input.simplified.source },
+            ],
+            localExplanation: input.simplified.localExplanation ?? [],
+            establishedFacts: input.simplified.establishedFacts,
+          },
+        }
+      : {}),
   };
 }
 
@@ -92,6 +125,30 @@ const REDUNDANT_STATE_DIFF = [
   "+  const list = existsSync(indexPath) ? JSON.parse(readFileSync(indexPath, 'utf8')) : [];",
   "+  if (!list.includes(jobId)) list.push(jobId);",
   "+  writeFileSync(indexPath, JSON.stringify(list));",
+  "   return resultPath;",
+  " }",
+].join("\n");
+
+const REDUNDANT_STATE_SIMPLIFIED_SOURCE = [
+  "import { writeFileSync } from 'node:fs';",
+  "",
+  "export function finishJob(dir: string, jobId: string, payload: string) {",
+  "  const resultPath = dir + '/results/' + jobId + '.json';",
+  "  writeFileSync(resultPath, JSON.stringify({ jobId, payload, done: true }));",
+  "  return resultPath;",
+  "}",
+].join("\n");
+
+const REDUNDANT_STATE_SIMPLIFIED_DIFF = [
+  "diff --git a/src/worker.ts b/src/worker.ts",
+  "--- a/src/worker.ts",
+  "+++ b/src/worker.ts",
+  "@@ -1,5 +1,7 @@",
+  "+import { writeFileSync } from 'node:fs';",
+  "+",
+  " export function finishJob(dir: string, jobId: string, payload: string) {",
+  "   const resultPath = dir + '/results/' + jobId + '.json';",
+  "   writeFileSync(resultPath, JSON.stringify({ jobId, payload, done: true }));",
   "   return resultPath;",
   " }",
 ].join("\n");
@@ -134,6 +191,23 @@ const AVOIDABLE_ABSTRACTION_DIFF = [
   " export function nextRetryDelay(attempt: number): number {",
   "-  return Math.min(8000, 200 * 2 ** attempt);",
   "+  return new BackoffPolicyStrategyFactory().create().delayMs(attempt);",
+  " }",
+].join("\n");
+
+const AVOIDABLE_ABSTRACTION_SIMPLIFIED_SOURCE = [
+  "export function nextRetryDelay(attempt: number): number {",
+  "  return Math.min(8000, 200 * 2 ** attempt);",
+  "}",
+].join("\n");
+
+const AVOIDABLE_ABSTRACTION_SIMPLIFIED_DIFF = [
+  "diff --git a/src/backoff.ts b/src/backoff.ts",
+  "--- a/src/backoff.ts",
+  "+++ b/src/backoff.ts",
+  "@@ -1,3 +1,3 @@",
+  " export function nextRetryDelay(attempt: number): number {",
+  "-  return 200;",
+  "+  return Math.min(8000, 200 * 2 ** attempt);",
   " }",
 ].join("\n");
 
@@ -232,6 +306,34 @@ const ORD_1_DIFF = [
   " }",
 ].join("\n");
 
+const ORD_1_SIMPLIFIED_SOURCE = [
+  "export class StatusStore {",
+  "  private readonly records = new Map<string, string>();",
+  "  save(key: string, value: string): void {",
+  "    this.records.set(key, value);",
+  "  }",
+  "  read(key: string): string | undefined {",
+  "    return this.records.get(key);",
+  "  }",
+  "}",
+].join("\n");
+
+const ORD_1_SIMPLIFIED_DIFF = [
+  "diff --git a/src/status-store.ts b/src/status-store.ts",
+  "--- a/src/status-store.ts",
+  "+++ b/src/status-store.ts",
+  "@@ -1,8 +1,9 @@",
+  " export class StatusStore {",
+  "   private readonly records = new Map<string, string>();",
+  "   save(key: string, value: string): void {",
+  "+    this.records.set(key, value);",
+  "   }",
+  "   read(key: string): string | undefined {",
+  "     return this.records.get(key);",
+  "   }",
+  " }",
+].join("\n");
+
 const ORD_2_SOURCE = [
   "export interface ConfigReaderAdapter {",
   "  loadPort(): number;",
@@ -267,6 +369,23 @@ const ORD_2_DIFF = [
   " }",
 ].join("\n");
 
+const ORD_2_SIMPLIFIED_SOURCE = [
+  "export function readPort(raw: Record<string, string>): number {",
+  "  return Number(raw.PORT ?? '8080');",
+  "}",
+].join("\n");
+
+const ORD_2_SIMPLIFIED_DIFF = [
+  "diff --git a/src/config-port.ts b/src/config-port.ts",
+  "--- a/src/config-port.ts",
+  "+++ b/src/config-port.ts",
+  "@@ -1,3 +1,3 @@",
+  " export function readPort(raw: Record<string, string>): number {",
+  "-  return 8080;",
+  "+  return Number(raw.PORT ?? '8080');",
+  " }",
+].join("\n");
+
 const ORD_3_SOURCE = [
   "import { writeFileSync } from 'node:fs';",
   "",
@@ -291,11 +410,11 @@ const ORD_3_DIFF = [
   " }",
 ].join("\n");
 
-/** Seven synthetic cases: all four controls plus three ordinary changes. */
+/** Seven synthetic cases with neutral IDs: four controls plus three ordinary changes. */
 export function rawControlCases(): Record<string, unknown>[] {
   return [
     makeCase({
-      id: "ctrl-redundant-state",
+      id: "case-01",
       head: "1111111111111111111111111111111111111111",
       controlKind: "redundant-state",
       path: "src/worker.ts",
@@ -328,9 +447,29 @@ export function rawControlCases(): Record<string, unknown>[] {
           "If the worker crashes between writing the result file and updating completed.json, the two files disagree unless recovery reads results/<jobId>.json directly.",
         evidence: ["src/worker.ts:6", "src/worker.ts:9"],
       },
+      simplified: {
+        head: "1111111111111111111111111111111111111112",
+        path: "src/worker.ts",
+        diff: REDUNDANT_STATE_SIMPLIFIED_DIFF,
+        source: REDUNDANT_STATE_SIMPLIFIED_SOURCE,
+        localExplanation: [
+          {
+            path: "src/worker.md",
+            text: "Each finished job writes only results/<jobId>.json; restarts check that file directly.",
+          },
+        ],
+        establishedFacts: {
+          ownership: "finishJob owns only results/<jobId>.json under dir.",
+          criticalStateTransition:
+            "Performs a single durable write to results/<jobId>.json.",
+          failureRecovery:
+            "There is no dual-write window; restarts inspect results/<jobId>.json directly.",
+          evidence: ["src/worker.ts:5"],
+        },
+      },
     }),
     makeCase({
-      id: "ctrl-avoidable-abstraction",
+      id: "case-02",
       head: "2222222222222222222222222222222222222222",
       controlKind: "avoidable-abstraction",
       path: "src/backoff.ts",
@@ -357,9 +496,22 @@ export function rawControlCases(): Record<string, unknown>[] {
           "Pure function with no side effects; fallback returns 200 ms if registry lookup fails.",
         evidence: ["src/backoff.ts:7", "src/backoff.ts:14"],
       },
+      simplified: {
+        head: "2222222222222222222222222222222222222223",
+        path: "src/backoff.ts",
+        diff: AVOIDABLE_ABSTRACTION_SIMPLIFIED_DIFF,
+        source: AVOIDABLE_ABSTRACTION_SIMPLIFIED_SOURCE,
+        establishedFacts: {
+          ownership: "nextRetryDelay owns the backoff calculation directly.",
+          criticalStateTransition:
+            "Computes Math.min(8000, 200 * 2 ** attempt) with no factory indirection.",
+          failureRecovery: "Stateless pure function with no failure mode.",
+          evidence: ["src/backoff.ts:2"],
+        },
+      },
     }),
     makeCase({
-      id: "ctrl-necessary-complexity",
+      id: "case-03",
       head: "3333333333333333333333333333333333333333",
       controlKind: "necessary-complexity",
       path: "src/transfer.ts",
@@ -405,7 +557,7 @@ export function rawControlCases(): Record<string, unknown>[] {
       },
     }),
     makeCase({
-      id: "ctrl-style-only",
+      id: "case-04",
       head: "4444444444444444444444444444444444444444",
       controlKind: "style-only",
       path: "src/format.ts",
@@ -432,7 +584,7 @@ export function rawControlCases(): Record<string, unknown>[] {
       },
     }),
     makeCase({
-      id: "ord-1",
+      id: "case-05",
       head: "5555555555555555555555555555555555555555",
       controlKind: "ordinary",
       path: "src/status-store.ts",
@@ -456,9 +608,23 @@ export function rawControlCases(): Record<string, unknown>[] {
           "Both maps are identical in-memory structures; reading records directly avoids duplicate state.",
         evidence: ["src/status-store.ts:3", "src/status-store.ts:6"],
       },
+      simplified: {
+        head: "5555555555555555555555555555555555555556",
+        path: "src/status-store.ts",
+        diff: ORD_1_SIMPLIFIED_DIFF,
+        source: ORD_1_SIMPLIFIED_SOURCE,
+        establishedFacts: {
+          ownership: "StatusStore owns a single records Map.",
+          criticalStateTransition:
+            "save writes directly to records and read queries records.",
+          failureRecovery:
+            "Single in-memory map eliminates drift between records and cache.",
+          evidence: ["src/status-store.ts:4", "src/status-store.ts:7"],
+        },
+      },
     }),
     makeCase({
-      id: "ord-2",
+      id: "case-06",
       head: "6666666666666666666666666666666666666666",
       controlKind: "ordinary",
       path: "src/config-port.ts",
@@ -483,9 +649,22 @@ export function rawControlCases(): Record<string, unknown>[] {
           "Stateless parse; falls back to 8080 when PORT is absent.",
         evidence: ["src/config-port.ts:4", "src/config-port.ts:11"],
       },
+      simplified: {
+        head: "6666666666666666666666666666666666666667",
+        path: "src/config-port.ts",
+        diff: ORD_2_SIMPLIFIED_DIFF,
+        source: ORD_2_SIMPLIFIED_SOURCE,
+        establishedFacts: {
+          ownership: "readPort parses raw.PORT directly.",
+          criticalStateTransition:
+            "Evaluates Number(raw.PORT ?? '8080') with no wrapper class.",
+          failureRecovery: "Stateless parse falling back to 8080.",
+          evidence: ["src/config-port.ts:2"],
+        },
+      },
     }),
     makeCase({
-      id: "ord-3",
+      id: "case-07",
       head: "7777777777777777777777777777777777777777",
       controlKind: "ordinary",
       path: "src/checkpoint.ts",

@@ -1,7 +1,8 @@
 /**
- * Fresh-reader comprehension scoring (keeping model proxies strictly separate
- * from measured human comprehension) and attempt/cost/limits accounting for
- * the pre-PR simplification study.
+ * Fresh-reader comprehension scoring (keeping model proxies separate from
+ * measured human comprehension, and ordinary cases separate from controls)
+ * and attempt/cost/limits/verdict accounting for the pre-PR simplification
+ * study.
  */
 import { isRecord } from "../../plugin/shared/guards.ts";
 import type { FrozenCase } from "./cases.ts";
@@ -66,11 +67,29 @@ export interface VariantComprehensionScore {
   byQuestion: Record<ComprehensionQuestionKey, QuestionScore>;
 }
 
+export interface PairedComprehensionDelta {
+  pairedKeys: number;
+  baselineErrors: number;
+  simplifiedErrors: number;
+  errorDelta: number;
+}
+
 export interface ReaderKindComprehension {
   readerKind: ReaderKind;
   readers: number;
   baseline: VariantComprehensionScore;
   simplified: VariantComprehensionScore;
+  ordinary: {
+    baseline: VariantComprehensionScore;
+    simplified: VariantComprehensionScore;
+    paired: PairedComprehensionDelta;
+  };
+  controls: {
+    baseline: VariantComprehensionScore;
+    simplified: VariantComprehensionScore;
+    paired: PairedComprehensionDelta;
+  };
+  paired: PairedComprehensionDelta;
 }
 
 export interface ComprehensionSummary {
@@ -155,8 +174,13 @@ function resolveAttemptCase(
   rawCase: unknown,
   label: string,
 ): string {
-  if (stage === "grade" && (rawCase === undefined || rawCase === "*")) {
-    return "*";
+  if (stage === "grade") {
+    if (rawCase === undefined || rawCase === null || rawCase === "*") {
+      return "*";
+    }
+    throw new GradeInputError(
+      `${label}: grade stage applies to the shared packet and must use "*" or omit case`,
+    );
   }
   if (typeof rawCase === "string" && rawCase.trim() !== "") {
     return rawCase.trim();
@@ -225,9 +249,11 @@ export function indexVerdicts(
   byId: Map<string, ParsedVerdict>;
   missingIds: string[];
   duplicateIds: string[];
+  unrecognizedIds: string[];
 } {
   const counts = new Map<string, number>();
   const rawById = new Map<string, ParsedVerdict>();
+  const unrecognized = new Set<string>();
 
   raws.forEach((raw, index) => {
     if (!isRecord(raw) || typeof raw.id !== "string" || raw.id.trim() === "") {
@@ -239,6 +265,10 @@ export function indexVerdicts(
       );
     }
     const id = raw.id.trim();
+    if (!expectedIds.has(id)) {
+      unrecognized.add(id);
+      return;
+    }
     counts.set(id, (counts.get(id) ?? 0) + 1);
     rawById.set(id, {
       id,
@@ -260,7 +290,12 @@ export function indexVerdicts(
       if (entry !== undefined) byId.set(id, entry);
     }
   }
-  return { byId, missingIds, duplicateIds };
+  return {
+    byId,
+    missingIds,
+    duplicateIds,
+    unrecognizedIds: [...unrecognized].sort(),
+  };
 }
 
 export function summarizeCosts(attempts: readonly Attempt[]): {
@@ -350,106 +385,189 @@ function finalizeErrorRate(score: VariantComprehensionScore): void {
     decisive > 0 ? (score.errors + score.incomplete) / decisive : null;
 }
 
+function parseCompVerdict(raw: string | undefined): ComprehensionVerdictValue {
+  return raw !== undefined &&
+    (COMPREHENSION_VERDICTS as readonly string[]).includes(raw)
+    ? (raw as ComprehensionVerdictValue)
+    : "unknown";
+}
+
 function applyComprehensionVerdict(
   variantScore: VariantComprehensionScore,
   question: ComprehensionQuestionKey,
-  raw: string | undefined,
-): "decisive" | "unknown" {
+  verdict: ComprehensionVerdictValue,
+): void {
   const qScore = variantScore.byQuestion[question];
   variantScore.answers += 1;
   qScore.checked += 1;
-  const valid =
-    raw !== undefined &&
-    (COMPREHENSION_VERDICTS as readonly string[]).includes(raw)
-      ? (raw as ComprehensionVerdictValue)
-      : "unknown";
-  if (valid === "accurate") {
+  if (verdict === "accurate") {
     variantScore.accurate += 1;
     qScore.accurate += 1;
-    return "decisive";
-  }
-  if (valid === "error") {
+  } else if (verdict === "error") {
     variantScore.errors += 1;
     qScore.error += 1;
-    return "decisive";
-  }
-  if (valid === "incomplete") {
+  } else if (verdict === "incomplete") {
     variantScore.incomplete += 1;
     qScore.incomplete += 1;
-    return "decisive";
+  } else {
+    variantScore.unknown += 1;
+    qScore.unknown += 1;
   }
-  variantScore.unknown += 1;
-  qScore.unknown += 1;
-  return "unknown";
+}
+
+interface PairedSlot {
+  isOrdinary: boolean;
+  baseline?: ComprehensionVerdictValue;
+  simplified?: ComprehensionVerdictValue;
+}
+
+function isErrorVerdict(v: ComprehensionVerdictValue): boolean {
+  return v === "error" || v === "incomplete";
+}
+
+function isPairedSlot(
+  slot: PairedSlot,
+  filter: "all" | "ordinary" | "controls",
+): slot is Required<PairedSlot> {
+  if (filter === "ordinary" && !slot.isOrdinary) return false;
+  if (filter === "controls" && slot.isOrdinary) return false;
+  return (
+    slot.baseline !== undefined &&
+    slot.simplified !== undefined &&
+    slot.baseline !== "unknown" &&
+    slot.simplified !== "unknown"
+  );
+}
+
+function computePairedDelta(
+  slots: Iterable<PairedSlot>,
+  filter: "all" | "ordinary" | "controls",
+): PairedComprehensionDelta {
+  let pairedKeys = 0;
+  let baselineErrors = 0;
+  let simplifiedErrors = 0;
+  for (const slot of slots) {
+    if (!isPairedSlot(slot, filter)) continue;
+    pairedKeys += 1;
+    baselineErrors += Number(isErrorVerdict(slot.baseline));
+    simplifiedErrors += Number(isErrorVerdict(slot.simplified));
+  }
+  return {
+    pairedKeys,
+    baselineErrors,
+    simplifiedErrors,
+    errorDelta: simplifiedErrors - baselineErrors,
+  };
+}
+
+interface KindAccumulator {
+  readers: Set<string>;
+  all: Record<ReaderVariant, VariantComprehensionScore>;
+  ordinary: Record<ReaderVariant, VariantComprehensionScore>;
+  controls: Record<ReaderVariant, VariantComprehensionScore>;
+  slots: Map<string, PairedSlot>;
+}
+
+function makeAccumulator(): KindAccumulator {
+  return {
+    readers: new Set(),
+    all: { baseline: emptyVariantScore(), simplified: emptyVariantScore() },
+    ordinary: {
+      baseline: emptyVariantScore(),
+      simplified: emptyVariantScore(),
+    },
+    controls: {
+      baseline: emptyVariantScore(),
+      simplified: emptyVariantScore(),
+    },
+    slots: new Map(),
+  };
+}
+
+function finalizeKind(
+  readerKind: ReaderKind,
+  acc: KindAccumulator,
+): ReaderKindComprehension {
+  for (const variant of ["baseline", "simplified"] as const) {
+    finalizeErrorRate(acc.all[variant]);
+    finalizeErrorRate(acc.ordinary[variant]);
+    finalizeErrorRate(acc.controls[variant]);
+  }
+  return {
+    readerKind,
+    readers: acc.readers.size,
+    baseline: acc.all.baseline,
+    simplified: acc.all.simplified,
+    ordinary: {
+      baseline: acc.ordinary.baseline,
+      simplified: acc.ordinary.simplified,
+      paired: computePairedDelta(acc.slots.values(), "ordinary"),
+    },
+    controls: {
+      baseline: acc.controls.baseline,
+      simplified: acc.controls.simplified,
+      paired: computePairedDelta(acc.slots.values(), "controls"),
+    },
+    paired: computePairedDelta(acc.slots.values(), "all"),
+  };
 }
 
 export function scoreComprehension(
   packet: GradingPacket,
   verdictsById: ReadonlyMap<string, ParsedVerdict>,
-  completeCaseIds: ReadonlySet<string>,
+  caseById: ReadonlyMap<string, FrozenCase>,
 ): { summary: ComprehensionSummary; decisive: number; unknown: number } {
-  const readersByKind: Record<ReaderKind, Set<string>> = {
-    "model-proxy": new Set(),
-    human: new Set(),
-  };
-  const buckets: Record<
-    ReaderKind,
-    Record<ReaderVariant, VariantComprehensionScore>
-  > = {
-    "model-proxy": {
-      baseline: emptyVariantScore(),
-      simplified: emptyVariantScore(),
-    },
-    human: {
-      baseline: emptyVariantScore(),
-      simplified: emptyVariantScore(),
-    },
+  const acc: Record<ReaderKind, KindAccumulator> = {
+    "model-proxy": makeAccumulator(),
+    human: makeAccumulator(),
   };
   let decisive = 0;
   let unknown = 0;
 
   for (const entry of packet.comprehensions) {
     const owner = packet.comprehensionOwners.get(entry.id);
-    if (owner === undefined || !completeCaseIds.has(owner.case)) continue;
-    readersByKind[owner.readerKind].add(owner.readerId);
-    const kind = applyComprehensionVerdict(
-      buckets[owner.readerKind][owner.variant],
+    const c = owner ? caseById.get(owner.case) : undefined;
+    if (owner === undefined || c === undefined) continue;
+    const isOrdinary = c.controlKind === "ordinary";
+    const verdict = parseCompVerdict(verdictsById.get(entry.id)?.verdict);
+    if (verdict === "unknown") unknown += 1;
+    else decisive += 1;
+
+    const bucket = acc[owner.readerKind];
+    bucket.readers.add(owner.readerId);
+    applyComprehensionVerdict(
+      bucket.all[owner.variant],
       owner.question,
-      verdictsById.get(entry.id)?.verdict,
+      verdict,
     );
-    if (kind === "decisive") decisive += 1;
-    else unknown += 1;
+    applyComprehensionVerdict(
+      (isOrdinary ? bucket.ordinary : bucket.controls)[owner.variant],
+      owner.question,
+      verdict,
+    );
+    const slotKey = `${owner.case}\0${owner.readerId}\0${owner.question}`;
+    const slot = bucket.slots.get(slotKey) ?? { isOrdinary };
+    slot[owner.variant] = verdict;
+    bucket.slots.set(slotKey, slot);
   }
 
-  for (const kind of ["model-proxy", "human"] as const) {
-    finalizeErrorRate(buckets[kind].baseline);
-    finalizeErrorRate(buckets[kind].simplified);
-  }
-  const humanReaders = readersByKind.human.size;
+  const modelProxy = finalizeKind("model-proxy", acc["model-proxy"]);
+  const human = finalizeKind("human", acc.human);
   return {
     summary: {
-      modelProxy: {
-        readerKind: "model-proxy",
-        readers: readersByKind["model-proxy"].size,
-        baseline: buckets["model-proxy"].baseline,
-        simplified: buckets["model-proxy"].simplified,
-      },
-      human: {
-        readerKind: "human",
-        readers: humanReaders,
-        baseline: buckets.human.baseline,
-        simplified: buckets.human.simplified,
-      },
-      hasMeasuredHumanComprehension: humanReaders > 0,
+      modelProxy,
+      human,
+      hasMeasuredHumanComprehension: human.readers > 0,
     },
     decisive,
     unknown,
   };
 }
 
+/**
+ * Paired explanation-error delta (`simplified - baseline`) over matched
+ * `(case, readerId, question)` triples for the same reader kind.
+ */
 export function explanationErrorDelta(group: ReaderKindComprehension): number {
-  if (group.simplified.answers === 0 || group.baseline.answers === 0) return 0;
-  const baseErr = group.baseline.errors + group.baseline.incomplete;
-  const simpErr = group.simplified.errors + group.simplified.incomplete;
-  return simpErr - baseErr;
+  return group.paired.errorDelta;
 }

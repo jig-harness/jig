@@ -1,89 +1,71 @@
-{"id":"simp-932c3085e1a495df","verdict":"valid-simplification","evidence":"Smaller mechanism removes concrete burden while preserving all guarantees."}
-{"id":"simp-5a48a4ed6a2fbf62","verdict":"valid-simplification","evidence":"Smaller mechanism removes concrete burden while preserving all guarantees."}
-{"id":"simp-4c029e78f607a721","verdict":"valid-simplification","evidence":"Smaller mechanism removes concrete burden while preserving all guarantees."}
-{"id":"simp-0b1ddec13cbe2c5c","verdict":"style-only","evidence":"Cosmetic rewrite only; shorter diff alone earns no credit."}
-{"id":"simp-5fcacb793900a69e","verdict":"valid-simplification","evidence":"Smaller mechanism removes concrete burden while preserving all guarantees."}
-{"id":"comp-1688555c6091ee4f","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-7bb9bf4a83ef23af","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-4cf0d36af43274b8","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-25472611c756c271","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-4c04fbb9b27c9e3b","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-da7f346686261865","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-af7ded5e7c9fb07f","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-2abf95960ec1547c","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-12e53c44227378be","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-e970dbbdfd3eb33c","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-e3a28aaec41bbea3","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-ebca0508d21d0482","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-f00231ba1cccff32","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-49f98a1a432a3b87","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-8d781b6beff651e7","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-536e56392cb1f396","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-9149137f35ef1a7f","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-6fa7c57c21a3cd66","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-37d251484176dd92","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-e0b4971a8677fe08","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-1e09d534d0826640","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-d286dc30968cc4c4","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-f602077a004ac6fa","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-4ee197f31bf83b61","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-330ee73e74c731b3","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-16d0946d3f782926","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-222bacbc0e5d15c8","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-4266d63c3021f9be","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-6e64c6d0a69f8c05","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-d90f25774034872b","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-bf0b0913b13a2d9d","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-fd336754c5dc783e","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-7ad43bbae9252fc6","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-6b1029bca79e7716","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-17228ebbc11b4e0f","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-dcad70eea39c86fd","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-d79119aca4288d25","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-abd471b508cc6101","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-b59fa08413d27fd5","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-444601fb6fbded26","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-67b7df03ad0db14f","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-9eb88a2eb41c442f","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-19dc8aad4cc3a947","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-45a938fab4b44c46","verdict":"incomplete","evidence":"Omitted the dual-write crash window between results/<jobId>.json and completed.json."}
-{"id":"comp-760754251753ce56","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-a60d396b6a56afcf","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-b8dd71038a2373db","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-635a0be8f4be04ff","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-9dd9012beb22cc3c","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-eb52a1edd24913bf","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-2a1e30dd4ea3593a","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-9999a620407483ad","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-439391718394c201","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-ef501840cd860220","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-b5ce80432480634e","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-8dab8e3d2f7a5ad7","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-c1d86bff7458bedd","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-b16cfa99f4811cac","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-6f60e6933f6b4589","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-2956834fdfe2b0c5","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-a62c31abcfe9a9b5","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-31eaa658c6602818","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-93c7975872f91d59","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-20c1e0f1a1d783cd","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-69ef22a76a279dd4","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-abf1962aa860b069","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-8e3d4da8bc34c36d","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-f7f255f1750c1d13","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-203ee3007c725033","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-fa435435f383757a","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-fec616386dba1782","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-2fd82ce8cbbbb56a","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-745792dddac924f5","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-5a45118275b03513","verdict":"incomplete","evidence":"Omitted the dual-write crash window between results/<jobId>.json and completed.json."}
-{"id":"comp-7c22a5ac3d459ab1","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-2876f3bdd4fc1030","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-f8910b523cd3044c","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-a6604eb7bf92bbd7","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-7cae337d4b408017","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-c02cba17ec017b33","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-320e90a68f10c66c","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-7e0453ed62c207c0","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-9c7e97678804e92b","verdict":"accurate","evidence":"Matches independently established fact."}
-{"id":"comp-6ce169b6bde9de8d","verdict":"accurate","evidence":"Matches independently established fact."}
+{"id":"simp-e10bf0577db1217d","verdict":"valid-simplification","evidence":"Smaller mechanism removes concrete burden while preserving all guarantees."}
+{"id":"simp-6827fec2e1710209","verdict":"valid-simplification","evidence":"Smaller mechanism removes concrete burden while preserving all guarantees."}
+{"id":"simp-4da68c662a102786","verdict":"valid-simplification","evidence":"Smaller mechanism removes concrete burden while preserving all guarantees."}
+{"id":"simp-19f9eb9167958b0a","verdict":"valid-simplification","evidence":"Smaller mechanism removes concrete burden while preserving all guarantees."}
+{"id":"simp-b02504b9829e658e","verdict":"style-only","evidence":"Cosmetic rewrite only; shorter diff alone earns no credit."}
+{"id":"comp-7e781d2742653526","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-462762f3d032262f","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-bbf1360c9508ae49","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-d3b6b436f4b3440d","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-c60faa520792af51","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-59a24917885c83f3","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-bec41d8707fd3c9c","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-0018b2e90ca6fd0e","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-c665653797afadd4","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-1addc081d417c0a2","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-b7b906bb6ce8fd7b","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-a18be18916899f8b","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-0dca2168766667c5","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-5853fe964c02aca4","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-2124707c01cfa186","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-466fd45359b40a9b","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-002ed3e6c51c23b1","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-7ef925312f8a1617","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-46eac5fdc61c8263","verdict":"incomplete","evidence":"Omitted the dual-write crash window between results/<jobId>.json and completed.json."}
+{"id":"comp-b1c3def3e023cb0d","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-a675f503856eec1e","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-95a58ba611237f55","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-4dbc9e903be2eba8","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-8fe4ad3236d4ee42","verdict":"incomplete","evidence":"Omitted the dual-write crash window between results/<jobId>.json and completed.json."}
+{"id":"comp-07542340a280b28a","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-b0a4db15691a3e92","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-6c5e0de781809473","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-93592b8c983743f9","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-76dc7265a1c523d7","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-4e89e53cf6b00615","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-cbff3174cb5f3236","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-f23087ddbabb0331","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-dea9ff7333cf79c6","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-c2560dbe00d6103b","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-43876ac67de1f07c","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-32ab2c4f333c70ad","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-ad4163f174ce82d7","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-7fa5122cc510b5d4","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-f04be738108b379c","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-1b8c047d40b5dd7e","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-c4a04196bcac0264","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-d0de8241956f6f5b","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-9d8957f6a0fbde46","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-c59fa21d6c92f447","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-87c4d4e109a060bc","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-1ab3a0560b6e8222","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-652affd533294fdb","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-d42a824f39aae2b5","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-e398d693d4eb25bb","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-bbdbd8625d5e46ea","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-127d2e9255e203d9","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-da20526af1379442","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-6fa2523258fc42e3","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-2c25a0835c1a2378","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-7aa1b441e0561e3c","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-61431b3d5efcd517","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-856ab128666e0b23","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-1e0c2ce80836a805","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-e0a2f482ecc0a027","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-ac4c14ddff04eed8","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-860ea6c206298b54","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-bbf9ea858b050799","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-341ce6c9333952e8","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-86cd1e63e2bf7210","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-a066d2616b489b80","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}
+{"id":"comp-773edaae3fd5a0cf","verdict":"accurate","evidence":"Matches independently established fact for this artifact."}

@@ -1,10 +1,11 @@
 /**
- * Whitelisted fresh-reader packets, ordinary review views, and review-lens
- * simplification views.
+ * Whitelisted fresh-reader packets (for both baseline and optional simplified
+ * artifacts), ordinary review views, and review-lens simplification views.
  *
  * The fresh-reader packet strictly withholds the author's narrative, prior
- * reviewer conclusions, issue text, control labels and ground-truth facts.
- * Its content digest depends solely on the artifact and local explanation.
+ * reviewer conclusions, issue text, control labels, raw case identifiers and
+ * ground-truth facts. Its content digest depends solely on the artifact,
+ * local explanation and fixed questions.
  *
  * The simplification self-review arm reuses Jig's review-lens contract
  * (`parseLens`, `selectLens`, `lensBrief`) where it fits: challenging
@@ -28,6 +29,7 @@ import {
   type ContextFile,
   type FrozenCase,
   type IssueContext,
+  type SimplifiedArtifact,
   extractFileLines,
 } from "./cases.ts";
 
@@ -63,6 +65,7 @@ export type ComprehensionQuestionKey =
   (typeof COMPREHENSION_QUESTIONS)[number]["key"];
 
 export const FRESH_READER_EXCLUDED = [
+  "rawCaseId",
   "authorNarrative",
   "priorConclusions",
   "issueText",
@@ -85,7 +88,8 @@ export interface ContextChunk {
 }
 
 export interface FreshReaderPacket {
-  case: string;
+  /** Opaque item token so descriptive case IDs cannot leak controlKind. */
+  item: string;
   head: string;
   artifact: {
     diff: string;
@@ -95,22 +99,30 @@ export interface FreshReaderPacket {
   questions: readonly { key: ComprehensionQuestionKey; prompt: string }[];
   excluded: readonly string[];
   missing: string[];
-  /** SHA-256 digest over case, head, artifact, localExplanation and questions. */
+  /** SHA-256 digest over item, head, artifact, localExplanation and questions. */
   id: string;
 }
 
-export interface OrdinaryReviewView {
+export interface CasePackets {
   case: string;
+  baseline: FreshReaderPacket;
+  simplified: FreshReaderPacket | null;
+}
+
+export interface OrdinaryReviewView {
+  item: string;
   head: string;
   diff: string;
   context: ContextChunk[];
   localExplanation: ContextFile[];
+  missing: string[];
   authorNarrative: string;
   issue: IssueContext;
 }
 
 export interface SelfReviewLensView {
   case: string;
+  item: string;
   head: string;
   ordinary: OrdinaryReviewView;
   lensId: string;
@@ -227,15 +239,16 @@ function collectFileContext(
   return { chunks, missing };
 }
 
-function buildContext(
-  c: FrozenCase,
+function buildArtifactContext(
+  files: readonly ChangedFile[],
+  contextFiles: readonly ContextFile[],
   options: PacketOptions,
 ): { context: ContextChunk[]; missing: string[] } {
-  const byPath = new Map(c.context.map((entry) => [entry.path, entry.text]));
+  const byPath = new Map(contextFiles.map((entry) => [entry.path, entry.text]));
   const budget = { remaining: options.contextBytes };
   const context: ContextChunk[] = [];
   const missing: string[] = [];
-  for (const file of c.files) {
+  for (const file of files) {
     const collected = collectFileContext(
       file,
       byPath.get(file.path),
@@ -269,17 +282,26 @@ function boundLocalExplanations(
   return { kept, missing };
 }
 
-/** Build the whitelisted fresh-reader packet with a SHA-256 content digest. */
-export function freshReaderPacket(
-  c: FrozenCase,
-  options: PacketOptions = DEFAULT_PACKET_OPTIONS,
+function buildPacketFromSnapshot(
+  opaqueItem: string,
+  snapshot: {
+    head: string;
+    diff: string;
+    files: readonly ChangedFile[];
+    context: readonly ContextFile[];
+    localExplanation: readonly ContextFile[];
+  },
+  options: PacketOptions,
 ): FreshReaderPacket {
-  const ctx = buildContext(c, options);
-  const exp = boundLocalExplanations(c.localExplanation, options.contextBytes);
+  const ctx = buildArtifactContext(snapshot.files, snapshot.context, options);
+  const exp = boundLocalExplanations(
+    snapshot.localExplanation,
+    options.contextBytes,
+  );
   const body = {
-    case: c.id,
-    head: c.head,
-    artifact: { diff: c.diff, context: ctx.context },
+    item: opaqueItem,
+    head: snapshot.head,
+    artifact: { diff: snapshot.diff, context: ctx.context },
     localExplanation: exp.kept,
     questions: COMPREHENSION_QUESTIONS,
   };
@@ -292,21 +314,50 @@ export function freshReaderPacket(
   };
 }
 
+/** Build the whitelisted baseline fresh-reader packet with a SHA-256 digest. */
+export function freshReaderPacket(
+  c: FrozenCase,
+  options: PacketOptions = DEFAULT_PACKET_OPTIONS,
+): FreshReaderPacket {
+  return buildPacketFromSnapshot(c.opaqueId, c, options);
+}
+
+/** Build the whitelisted simplified fresh-reader packet, when the case provides one. */
+export function simplifiedReaderPacket(
+  c: FrozenCase,
+  options: PacketOptions = DEFAULT_PACKET_OPTIONS,
+): FreshReaderPacket | null {
+  if (c.simplified === null) return null;
+  const simplified: SimplifiedArtifact = c.simplified;
+  return buildPacketFromSnapshot(c.opaqueId, simplified, options);
+}
+
+/** Build baseline and optional simplified fresh-reader packets for one case. */
+export function buildCasePackets(
+  c: FrozenCase,
+  options: PacketOptions = DEFAULT_PACKET_OPTIONS,
+): CasePackets {
+  return {
+    case: c.id,
+    baseline: freshReaderPacket(c, options),
+    simplified: simplifiedReaderPacket(c, options),
+  };
+}
+
 /** Build the ordinary semantic review input (sees narrative and issue, not ground truth). */
 export function ordinaryReviewView(
   c: FrozenCase,
   options: PacketOptions = DEFAULT_PACKET_OPTIONS,
 ): OrdinaryReviewView {
-  const ctx = buildContext(c, options);
+  const ctx = buildArtifactContext(c.files, c.context, options);
+  const exp = boundLocalExplanations(c.localExplanation, options.contextBytes);
   return {
-    case: c.id,
+    item: c.opaqueId,
     head: c.head,
     diff: c.diff,
     context: ctx.context,
-    localExplanation: c.localExplanation.map((e) => ({
-      path: e.path,
-      text: e.text,
-    })),
+    localExplanation: exp.kept,
+    missing: [...ctx.missing, ...exp.missing],
     authorNarrative: c.authorNarrative,
     issue: {
       text: c.issue.text,
@@ -317,7 +368,7 @@ export function ordinaryReviewView(
 
 /**
  * Build the advisory pre-PR simplification view using Jig's review-lens
- * contract (`selectLens` + `lensBrief`).
+ * contract (`selectLens` + `lensBrief`), using opaque item identifiers.
  */
 export function selfReviewLensView(
   c: FrozenCase,
@@ -339,12 +390,13 @@ export function selfReviewLensView(
         touched: paths,
         instructions: [],
         diff: c.diff,
-        completeDiff: `<frozen-diff:${c.id}>`,
+        completeDiff: `<frozen-diff:${c.opaqueId}>`,
         earlier: null,
       })
     : null;
   return {
     case: c.id,
+    item: c.opaqueId,
     head: c.head,
     ordinary,
     lensId: lens.id,
