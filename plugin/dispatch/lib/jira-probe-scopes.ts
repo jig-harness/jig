@@ -126,6 +126,8 @@ export interface JiraProbeScopesResult {
   scopes: JiraProbeScope[];
   /** The saved repository scopes that did not read, by repository path. */
   dropped: string[];
+  /** Why a saved repository queue did not read, by repository path. */
+  droppedReasons?: Record<string, string>;
 }
 
 interface SavedRepository {
@@ -263,6 +265,7 @@ function combineScopes(
   const credential = credentialKey("jira", header);
   const people = jiraPeople(machine);
   const scopes = new Map<string, JiraProbeScope>();
+  const droppedReasons: Record<string, string> = {};
   for (const { path, stages, scope } of repos) {
     // Recheck the outbound destination under this job's host policy, including any removed allowlist entry.
     const destination = scopeDestination(scope);
@@ -283,8 +286,10 @@ function combineScopes(
     );
     // Keep the unreadable saved queue to its own repository: the other
     // repositories and Jira projects still get probed this tick.
-    if (keys.some((result) => !result.ok)) {
+    const unreadable = firstUnreadable(keys);
+    if (unreadable !== null) {
       dropped.push(path);
+      droppedReasons[path] = unreadable.failure.reason;
       continue;
     }
     const watched = watchedKeys(keys);
@@ -308,6 +313,7 @@ function combineScopes(
       ({ identities, keys }) => identities.length > 0 || keys.length > 0,
     ),
     dropped,
+    ...(Object.keys(droppedReasons).length === 0 ? {} : { droppedReasons }),
   });
 }
 
@@ -346,6 +352,13 @@ function scopeIdentities(
 
 function watchedKeys(keys: Outcome<string[], "unreadable">[]): string[] {
   return keys.flatMap((result) => (result.ok ? result.value : []));
+}
+
+function firstUnreadable(
+  keys: Outcome<string[], "unreadable">[],
+): Extract<Outcome<string[], "unreadable">, { ok: false }> | null {
+  for (const result of keys) if (!result.ok) return result;
+  return null;
 }
 
 function addProbeScope(

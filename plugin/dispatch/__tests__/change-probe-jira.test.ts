@@ -838,11 +838,32 @@ serve:
     expect(found.ok).toBe(true);
     if (!found.ok) return;
     expect(found.value.dropped).toEqual([broken]);
+    expect(found.value.droppedReasons).toEqual({
+      [broken]: "the saved jira queue for served is invalid",
+    });
     expect(found.value.scopes).toHaveLength(1);
     expect(found.value.scopes[0]).toMatchObject({
       paths: [valid],
       project: "APP",
       identities: ["served"],
     });
+    const dir = mkdtempSync(join(tmpdir(), "jira-change-probe-"));
+    try {
+      const report = await probeJira(configured.value, false, {
+        ...liveJiraProbe,
+        dir,
+        clock: { now: () => BEGIN },
+        scopes: async () => found,
+        search: async () => false,
+        wake: async () => ok("woken"),
+        allowance: () => null,
+      });
+      expect(report.dropped).toEqual([broken]);
+      expect(report.droppedReasons).toEqual({
+        [broken]: "the saved jira queue for served is invalid",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

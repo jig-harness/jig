@@ -180,6 +180,8 @@ export interface JiraProbeReport {
   unkept?: string;
   /** Saved repository scopes that did not read, so their repositories are not probed. */
   dropped?: string[];
+  /** Why a saved repository queue did not read, by repository path. */
+  droppedReasons?: Record<string, string>;
 }
 
 export interface JiraProbeDeps {
@@ -426,8 +428,14 @@ function keptDroppedScopes(kept: Kept | null, dropped: readonly string[]) {
 
 function withDropped(
   dropped: readonly string[],
-): Pick<JiraProbeReport, "dropped"> | Record<never, never> {
-  return dropped.length === 0 ? {} : { dropped: [...dropped] };
+  droppedReasons?: Readonly<Record<string, string>>,
+): Pick<JiraProbeReport, "dropped" | "droppedReasons"> | Record<never, never> {
+  return {
+    ...(dropped.length === 0 ? {} : { dropped: [...dropped] }),
+    ...(droppedReasons === undefined || Object.keys(droppedReasons).length === 0
+      ? {}
+      : { droppedReasons: { ...droppedReasons } }),
+  };
 }
 
 async function finishScopes(
@@ -435,6 +443,7 @@ async function finishScopes(
   scopes: PreparedScope[],
   kept: Kept | null,
   dropped: readonly string[],
+  droppedReasons: Readonly<Record<string, string>> | undefined,
   now: number,
   apply: boolean,
   dir: string,
@@ -459,7 +468,7 @@ async function finishScopes(
     ...report,
     status: "probed",
     scopes: reports,
-    ...withDropped(dropped),
+    ...withDropped(dropped, droppedReasons),
     ...(unkept === undefined ? {} : { unkept }),
   };
 }
@@ -476,12 +485,12 @@ async function runJiraProbe(
   const loaded = await deps.scopes(machine);
   if (!loaded.ok)
     return { ...report, status: "unreadable", reason: loaded.failure.reason };
-  const { scopes: discovered, dropped } = loaded.value;
+  const { scopes: discovered, dropped, droppedReasons } = loaded.value;
   if (discovered.length === 0)
     return {
       ...report,
       status: "probed",
-      ...withDropped(dropped),
+      ...withDropped(dropped, droppedReasons),
     };
   const scopes = prepareScopes(discovered, kept, now);
   if (apply && kept !== null) {
@@ -497,10 +506,20 @@ async function runJiraProbe(
         ...report,
         status: "waiting",
         ...waiting,
-        ...withDropped(dropped),
+        ...withDropped(dropped, droppedReasons),
       };
   }
-  return finishScopes(report, scopes, kept, dropped, now, apply, dir, deps);
+  return finishScopes(
+    report,
+    scopes,
+    kept,
+    dropped,
+    droppedReasons,
+    now,
+    apply,
+    dir,
+    deps,
+  );
 }
 
 /** Run the Jira job in isolation. Only an applying probe keeps its cursor or wakes ticks. */

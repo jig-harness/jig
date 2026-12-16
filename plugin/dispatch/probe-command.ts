@@ -401,11 +401,16 @@ function formatJiraScope(scope: JiraProbeReport["scopes"][number]): string[] {
   ];
 }
 
-function jiraDroppedLines(dropped: readonly string[] | undefined): string[] {
-  return (dropped ?? []).map(
-    (path) =>
-      `  the saved Jira scope for ${path} is invalid, so its repository waits for the sweep until a tick records it again`,
-  );
+function jiraDroppedLines(
+  dropped: readonly string[] | undefined,
+  reasons: Readonly<Record<string, string>> | undefined,
+): string[] {
+  return (dropped ?? []).map((path) => {
+    const reason = reasons?.[path];
+    return reason === undefined
+      ? `  the saved Jira scope for ${path} is invalid, so its repository waits for the sweep until a tick records it again`
+      : `  the saved Jira scope for ${path} did not read (${reason}), so its repository waits for the sweep until a tick records it again`;
+  });
 }
 
 function formatJiraStatus(
@@ -421,7 +426,7 @@ function formatJiraStatus(
 }
 
 function formatJira(report: JiraProbeReport): string {
-  const dropped = jiraDroppedLines(report.dropped);
+  const dropped = jiraDroppedLines(report.dropped, report.droppedReasons);
   if (report.status !== "probed")
     return [
       formatJiraStatus(
