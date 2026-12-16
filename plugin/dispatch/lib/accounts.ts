@@ -15,6 +15,10 @@
  * while its weight remains positive and readable and no wall holds. With no
  * account available the action waits, naming every account's slots and weights.
  *
+ * An account that caps a stage's slots (`accounts[].stage_caps`,
+ * `account-stage-caps.ts`) is closed to a new slot of that stage once the
+ * stage holds that many, while other stages fill the rest of its slots.
+ *
  * An account the machine file narrows to some stages (`accounts[].stages`,
  * `account-stages.ts`) is passed over for an action of any other stage, and
  * one narrowed to some complexity tiers (`accounts[].tiers`,
@@ -102,7 +106,17 @@ import {
   unrecordedWalls,
 } from "./launches.ts";
 import { accountOf } from "./account-of.ts";
-import { type HostDriver, unrecordedDrivers } from "./host-drivers.ts";
+import type { HostDriver } from "./host-drivers.ts";
+import { heldByAccount } from "./slot-holds.ts";
+import {
+  stageCapBlock,
+  stageCapNote,
+  stageFull,
+  type StageHeld,
+  zeroReplayStageBlock,
+  zeroStageCapBlock,
+} from "./account-stage-caps.ts";
+export { holdingRecords, sharesSlot } from "./slot-holds.ts";
 import {
   processEnvironment,
   type ProcessSettings,
@@ -409,6 +423,8 @@ export function notAdmitted(
 export interface Slots {
   account: MachineAccount;
   held: number;
+  /** The slots each launching stage's launches hold, within `held` (`slot-holds.ts`). */
+  heldByStage?: StageHeld;
   weight: { configured: number | null; reason: string };
   wall: Wall | null;
   /** A launch ended on this account's wall and the wall was never recorded: no launch is admitted until a person clears that record. */
@@ -427,66 +443,6 @@ export function slotsOf(
     record,
   );
   return table.find((s) => s.account.name === name);
-}
-
-/**
- * Whether `record` is a takeover that shares the slot of the record it
- * replaces: that record still holds, on the same account. A takeover
- * admitted on another account holds a slot of its own there.
- */
-export function sharesSlot(
-  accounts: MachineAccount[],
-  holding: ReadonlyMap<string, LaunchRecord>,
-  record: LaunchRecord,
-): boolean {
-  const replaced =
-    record.replaces === null ? undefined : holding.get(record.replaces);
-  return (
-    replaced !== undefined &&
-    accountOf(accounts, replaced) === accountOf(accounts, record)
-  );
-}
-
-/** The records that hold their slot, by id. */
-export function holdingRecords(
-  records: readonly ReadRecord[],
-): Map<string, LaunchRecord> {
-  return new Map(
-    records.filter((r) => holds(r.state)).map((r) => [r.record.id, r.record]),
-  );
-}
-
-/** The slots a set of records and the live drivers none of them accounts for hold, per listed account name. */
-function heldByAccount(
-  accounts: MachineAccount[],
-  records: ReadRecord[],
-  drivers: readonly HostDriver[],
-): Map<string, number> {
-  const holding = holdingRecords(records);
-  const held = new Map<string, number>();
-  for (const record of holding.values()) {
-    if (sharesSlot(accounts, holding, record)) continue;
-    const name = accountOf(accounts, record);
-    if (name === null) continue;
-    held.set(name, (held.get(name) ?? 0) + 1);
-  }
-  for (const { account, driver } of unrecordedDrivers(
-    accounts,
-    records,
-    drivers,
-  ))
-    if (
-      [...holding.values()].some(
-        (record) =>
-          accountOf(accounts, record) === account &&
-          record.replacesHostDriver?.clone === driver.clone &&
-          record.replacesHostDriver.pr === driver.pr &&
-          record.replacesHostDriver.since === driver.since,
-      )
-    )
-      continue;
-    else if (account !== null) held.set(account, (held.get(account) ?? 0) + 1);
-  return held;
 }
 
 /** The accounts whose launches ended on a wall that was never recorded. */
@@ -549,7 +505,8 @@ export function slotTable(
   const unrecorded = unrecordedAccounts(accounts, records, root);
   return accounts.map((account) => ({
     account,
-    held: held.get(account.name) ?? 0,
+    held: held.get(account.name)?.held ?? 0,
+    heldByStage: held.get(account.name)?.heldByStage ?? {},
     weight:
       weights === undefined
         ? { configured: 100, reason: "default 100; no local weights snapshot" }
@@ -596,12 +553,14 @@ export function refreshWalls(
 export function effectiveAccountWeight(
   slots: Slots,
   refusal: string | null = null,
+  stage?: ServedStage,
 ): number {
   return refusal !== null ||
     slots.wall !== null ||
     slots.wallUnrecorded ||
     capRefusal(slots.spend) !== null ||
-    slots.held >= slots.account.maxPerAccount
+    slots.held >= slots.account.maxPerAccount ||
+    stageCapBlock(slots, stage) !== null
     ? 0
     : (slots.weight.configured ?? 0);
 }
@@ -614,10 +573,10 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
       const passed = launchEligibilityRefusal(s.account, launch);
       if (passed !== null) return `${s.account.name} (${passed})`;
       const refused = accountRefusal(s.account, launch);
-      const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
+      const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused, launch.stage)})`;
       if (refused !== null) return `${weight} (${refused})`;
       const capped = capRefusal(s.spend);
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (${formatWallBlock(s.wall)})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
+      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${stageCapNote(s, launch.stage)}${s.wall === null ? "" : ` (${formatWallBlock(s.wall)})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
     })
     .join(", ");
 }
@@ -634,6 +593,14 @@ function zeroCapBlock(slots: Slots): string | null {
   if (slots.account.maxPerAccount !== 0) return null;
   const source = slots.account.maxPerAccountSource;
   return `${slots.account.name}: max_per_account is 0${source === undefined ? "" : ` (from ${source})`}`;
+}
+
+/** A zero cap on the account, or on the stage of its reserved launch, closes even that launch's slot. */
+function zeroReplayBlock(
+  slots: Slots,
+  record: { action?: LaunchRecord["action"] },
+): string | null {
+  return zeroCapBlock(slots) ?? zeroReplayStageBlock(slots, record);
 }
 
 /** Whether an account still satisfies the local conditions on its reserved launch. */
@@ -666,7 +633,7 @@ export function replaySlotBlock(
   if (refused !== null) return `${slots.account.name}: ${refused}`;
   const weightBlock = accountWeightBlock(slots);
   if (weightBlock !== null) return `${slots.account.name}: ${weightBlock}`;
-  const zeroCap = zeroCapBlock(slots);
+  const zeroCap = zeroReplayBlock(slots, record);
   if (zeroCap !== null) return zeroCap;
   if (
     harnessNamed(record.vendor)?.capabilities.bypassOptIn === true &&
@@ -693,9 +660,18 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (slots.wall !== null) return formatWallBlock(slots.wall);
   const capped = capRefusal(slots.spend);
   if (capped !== null) return capped;
+  return slotBlock(slots, launch.stage);
+}
+
+/** Why the account has no slot for a new launch of `stage`: a zero cap, a full account, or the stage's own cap; `null` when it has one. */
+function slotBlock(
+  slots: Slots,
+  stage: ServedStage | undefined,
+): string | null {
   return (
     zeroCapBlock(slots) ??
-    (slots.held >= slots.account.maxPerAccount ? "full" : null)
+    (slots.held >= slots.account.maxPerAccount ? "full" : null) ??
+    stageCapBlock(slots, stage)
   );
 }
 
@@ -705,10 +681,13 @@ export function hasFullAccount(
   launch: LaunchKind,
   excluded: ReadonlySet<string>,
 ): boolean {
-  return table.some(
-    (slots) =>
-      !excluded.has(slots.account.name) && closed(slots, launch) === "full",
-  );
+  return table.some((slots) => {
+    if (excluded.has(slots.account.name)) return false;
+    const why = closed(slots, launch);
+    return (
+      why === "full" || (why !== null && why === stageFull(slots, launch.stage))
+    );
+  });
 }
 
 export type Admission = { admitted: Slots } | { waits: string };
@@ -785,8 +764,15 @@ function slotWait(
       launchEligibilityRefusal(s.account, launch) === null &&
       capRefusal(s.spend) !== null,
   );
-  return capped
-    ? "no account has a free slot within its spend cap"
+  if (capped) return "no account has a free slot within its spend cap";
+  const staged = table.some(
+    (s) =>
+      !excluded.has(s.account.name) &&
+      launchEligibilityRefusal(s.account, launch) === null &&
+      stageCapBlock(s, launch.stage) !== null,
+  );
+  return staged
+    ? `no account has a free slot within its ${launch.stage} stage cap`
     : "no account has a free slot";
 }
 
@@ -855,11 +841,15 @@ export function admitTakeover(
   const closedSlot = takenSlotBlock(slots);
   if (closedSlot !== null) return { waits: closedSlot };
   // A record that no longer holds its slot gave it back: the takeover needs a free one.
-  const zeroCap = zeroCapBlock(slots);
+  const zeroCap = zeroCapBlock(slots) ?? zeroStageCapBlock(slots, "rearm");
   if (zeroCap !== null) return { waits: zeroCap };
-  if (!holds(replaced.state) && slots.held >= slots.account.maxPerAccount)
+  if (
+    !holds(replaced.state) &&
+    (slots.held >= slots.account.maxPerAccount ||
+      stageFull(slots, "rearm") !== null)
+  )
     return {
-      waits: `no free slot on ${describeSlots([slots], launch)}`,
+      waits: `no free slot on ${describeSlots([slots], { ...launch, stage: "rearm" })}`,
     };
   return { admitted: slots };
 }
@@ -892,7 +882,7 @@ export function admitHostDriverTakeover(
   if (refusal !== null) return { waits: `${slots.account.name}: ${refusal}` };
   const closedSlot = takenSlotBlock(slots);
   if (closedSlot !== null) return { waits: closedSlot };
-  const zeroCap = zeroCapBlock(slots);
+  const zeroCap = zeroCapBlock(slots) ?? zeroStageCapBlock(slots, stage);
   if (zeroCap !== null) return { waits: zeroCap };
   return { admitted: slots };
 }

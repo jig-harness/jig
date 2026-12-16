@@ -42,6 +42,7 @@ const SETTINGS: Record<string, readonly string[]> = {
     "model",
     "context_window",
     "stages",
+    "stage_caps",
     "tiers",
     "pass_timeout",
     "escalate_repairs",
@@ -230,6 +231,51 @@ function modelProblem(edits: Edit[], config: MachineConfig): string | null {
   return null;
 }
 
+/**
+ * The accounts whose ceiling the local file sets while their stage caps come
+ * from the machine file: a lower local ceiling bounds those caps rather than
+ * refusing the file, so shedding load never drops the other overrides.
+ */
+function loweredCeilings(edits: Edit[], base: MachineConfig): number[] {
+  const caps = new Set(
+    edits.filter((e) => e.key === "stage_caps").map((e) => e.account),
+  );
+  return edits
+    .filter((e) => e.key === "max_per_account" && !caps.has(e.account))
+    .map((e) => base.accounts.findIndex((entry) => entry.name === e.account))
+    .filter((index) => index >= 0);
+}
+
+/** An account entry whose stage caps above its ceiling are lowered to it. */
+function capsWithinCeiling(entry: Mapping): Mapping {
+  const max = entry.max_per_account;
+  const caps = entry.stage_caps;
+  if (typeof max !== "number" || max <= 0 || !isMapping(caps)) return entry;
+  return {
+    ...entry,
+    stage_caps: Object.fromEntries(
+      Object.entries(caps).map(([stage, cap]) => [
+        stage,
+        typeof cap === "number" && cap > max ? max : cap,
+      ]),
+    ),
+  };
+}
+
+/** Apply one account edit to the working account list; a message when it names no base account. */
+function applyAccountEdit(
+  result: Mapping,
+  accounts: Mapping[],
+  edit: Edit,
+  base: MachineConfig,
+): string | null {
+  const index = base.accounts.findIndex((entry) => entry.name === edit.account);
+  if (index < 0) return `accounts.${edit.account} does not name a base account`;
+  accounts[index] = { ...accounts[index], [edit.key]: edit.value };
+  result.accounts = accounts;
+  return null;
+}
+
 function applyEdits(
   values: unknown,
   edits: Edit[],
@@ -245,14 +291,11 @@ function applyEdits(
       applyHostEdit(result, edit);
       continue;
     }
-    const index = base.accounts.findIndex(
-      (entry) => entry.name === edit.account,
-    );
-    if (index < 0)
-      return invalid(`accounts.${edit.account} does not name a base account`);
-    accounts[index] = { ...accounts[index], [edit.key]: edit.value };
-    result.accounts = accounts;
+    const failure = applyAccountEdit(result, accounts, edit, base);
+    if (failure !== null) return invalid(failure);
   }
+  for (const index of loweredCeilings(edits, base))
+    accounts[index] = capsWithinCeiling(accounts[index] ?? {});
   const parsed = parse(result);
   if (!parsed.ok) return invalid(accountLabels(parsed.failure.reason, base));
   const problem = modelProblem(edits, parsed.value);
@@ -283,9 +326,13 @@ function record(
     accounts: config.accounts.map((account) => {
       const maxPerAccountSource =
         localSources[`accounts.${account.name}.max_per_account`];
-      return maxPerAccountSource === undefined
-        ? account
-        : { ...account, maxPerAccountSource };
+      const stageCapsSource =
+        localSources[`accounts.${account.name}.stage_caps`];
+      return {
+        ...account,
+        ...(maxPerAccountSource === undefined ? {} : { maxPerAccountSource }),
+        ...(stageCapsSource === undefined ? {} : { stageCapsSource }),
+      };
     }),
   };
 }
@@ -490,6 +537,73 @@ function fallback(
   };
 }
 
+/** Saved edits grouped so one account's edits stand or fall together, since a cap and a ceiling depend on each other; host edits go one by one. */
+function editBatches(edits: Edit[]): Edit[][] {
+  const groups = new Map<string, Edit[]>();
+  const host: Edit[][] = [];
+  for (const edit of edits) {
+    if (edit.account === undefined) {
+      host.push([edit]);
+      continue;
+    }
+    groups.set(edit.account, [...(groups.get(edit.account) ?? []), edit]);
+  }
+  return [...groups.values(), ...host];
+}
+
+type Retained = { config: MachineConfig; accepted: Edit[]; problems: string[] };
+
+const DEPENDENT_KEYS = new Set(["stage_caps", "max_per_account"]);
+
+/** Retain what a failed batch can: the cap and ceiling together first, since each depends on the other, then every other edit alone. */
+function retainBatch(
+  values: unknown,
+  batch: Edit[],
+  into: Retained,
+  base: MachineConfig,
+  parse: Parse,
+): void {
+  const pair = batch.filter((edit) => DEPENDENT_KEYS.has(edit.key));
+  const together = applyEdits(values, [...into.accepted, ...pair], base, parse);
+  const lead = pair.length > 1 && together.ok ? pair : [];
+  if (together.ok && lead.length > 0) {
+    into.accepted.push(...lead);
+    into.config = together.value;
+  }
+  for (const edit of batch) {
+    if (lead.includes(edit)) continue;
+    const single = applyEdits(values, [...into.accepted, edit], base, parse);
+    if (single.ok) {
+      into.accepted.push(edit);
+      into.config = single.value;
+    } else {
+      into.problems.push(
+        `saved setting ${edit.path}: ${single.failure.reason}`,
+      );
+    }
+  }
+}
+
+/** Retain every saved edit the current machine file still permits. */
+function retainEdits(
+  values: unknown,
+  edits: Edit[],
+  base: MachineConfig,
+  parse: Parse,
+): Retained {
+  const out: Retained = { config: base, accepted: [], problems: [] };
+  for (const batch of editBatches(edits)) {
+    const next = applyEdits(values, [...out.accepted, ...batch], base, parse);
+    if (next.ok) {
+      out.accepted.push(...batch);
+      out.config = next.value;
+    } else {
+      retainBatch(values, batch, out, base, parse);
+    }
+  }
+  return out;
+}
+
 function fallbackUnlocked(
   values: unknown,
   base: MachineConfig,
@@ -530,20 +644,11 @@ function fallbackUnlocked(
   if (all.ok)
     return { config: record(all.value, edits.value, source), problems: [] };
 
-  // Retain every saved edit the current machine file still permits.
-  const accepted: Edit[] = [];
-  const problems: string[] = [];
-  let config = base;
-  for (const edit of edits.value) {
-    const next = applyEdits(values, [...accepted, edit], base, parse);
-    if (next.ok) {
-      accepted.push(edit);
-      config = next.value;
-    } else {
-      problems.push(`saved setting ${edit.path}: ${next.failure.reason}`);
-    }
-  }
-  return { config: record(config, accepted, source), problems };
+  const kept = retainEdits(values, edits.value, base, parse);
+  return {
+    config: record(kept.config, kept.accepted, source),
+    problems: kept.problems,
+  };
 }
 
 function validateOverlay(

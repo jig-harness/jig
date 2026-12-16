@@ -674,8 +674,9 @@ disagreement between local and published framing leaves the item parked
 until the ledger catches up. Answers without a digest and legacy parks
 without one retain their time-based binding.
 
-Matching normalizes Unicode, case, phone quotes and dashes, bold marks,
-backticks and whitespace, and drops one final full stop or exclamation mark.
+Matching normalizes Unicode, case, phone quotes and dashes, the emphasis
+mark `*` (read as `_`), bold marks, backticks and whitespace, and drops one
+final full stop or exclamation mark.
 Every person's latest structured answer must choose the same option with
 the same note. If all latest answers are free, the pass receives them all
 to interpret. `jig ask` labels answers structured, free or disputed. The

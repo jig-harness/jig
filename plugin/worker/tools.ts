@@ -16,7 +16,7 @@ import {
   deadlineLineMs,
   type DeadlineSubject,
 } from "../shared/session-deadline.ts";
-import { currentMs } from "../shared/time.ts";
+import { CONTEXT_PREAMBLE_LINE, contextSectionLines } from "./context-file.ts";
 import { defaultModeForRole, type WorkerMode } from "./types.ts";
 
 /** Canonical read-only tool allowlist for `--mode ro`. */
@@ -194,6 +194,8 @@ export interface WorkerPromptInput {
   startedMs: number;
   briefText: string;
   profile?: string | undefined;
+  /** Redacted background from `--context-file`; fenced as data before the brief. */
+  context?: string | null | undefined;
   /** Soft turn budget the harness enforces on this brief; unset or `null` means none. */
   maxTurns?: number | null | undefined;
   /** Whether the launch passes `maxTurns` to the harness as a hard cap. */
@@ -262,6 +264,7 @@ function turnBudgetLine(input: WorkerPromptInput): string | null {
  */
 export function buildWorkerPrompt(input: WorkerPromptInput): string {
   const modeRule = workerModeRule(input);
+  const hasContext = input.context != null;
   const deadline = deadlineLineMs(
     input.timeoutMs,
     input.startedMs,
@@ -277,11 +280,13 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     ...(input.profile === undefined
       ? ["Cite file:line paths for claims about the repository."]
       : []),
+    ...(hasContext ? [CONTEXT_PREAMBLE_LINE] : []),
     'If the brief is too ambiguous to act on, reply with a single line starting with "BLOCKED: " followed by the question whose answer you need, and nothing else.',
     "",
     ...(input.profile === undefined
       ? []
       : ["--- BRIEF PROFILE ---", "", input.profile, ""]),
+    ...(hasContext ? contextSectionLines(input.context as string) : []),
     "--- BRIEF ---",
     "",
     input.briefText.trimEnd(),
@@ -311,50 +316,6 @@ export function promptProblem(prompt: string): string | null {
   return bytes > MAX_PROMPT_BYTES
     ? `the rendered prompt is ${bytes} bytes, more than one process argument carries (${MAX_PROMPT_BYTES})`
     : null;
-}
-
-/**
- * Why a brief rendered with the longest selected profile cannot be one process
- * argument, or null. Rendering each brief before any of them starts keeps an
- * over-limit prompt a usage error rather than a failed launch. No account is
- * chosen yet, so whether a read-only worker gets a shell is unknown: both
- * wordings are rendered and each must fit.
- */
-export function promptBudgetProblem(params: {
-  briefs: ReadonlyArray<{ path: string; text: string }>;
-  profiles: ReadonlyMap<string, string>;
-  mode: WorkerMode;
-  tools: readonly string[] | null;
-  timeoutMs: number;
-  maxTurns: number | null;
-}): string | null {
-  let profile: string | undefined;
-  for (const guidance of params.profiles.values())
-    if (
-      profile === undefined ||
-      Buffer.byteLength(guidance) > Buffer.byteLength(profile)
-    )
-      profile = guidance;
-  const startedMs = currentMs();
-  for (const brief of params.briefs) {
-    for (const readOnlyShell of [false, true]) {
-      const prompt = buildWorkerPrompt({
-        mode: params.mode,
-        tools: params.tools,
-        readOnlyShell,
-        timeoutMs: params.timeoutMs,
-        startedMs,
-        briefText: brief.text,
-        ...(profile === undefined ? {} : { profile }),
-        maxTurns: params.maxTurns,
-        // The longer of the two turn-budget wordings must fit.
-        turnCapEnforced: true,
-      });
-      const problem = promptProblem(prompt);
-      if (problem !== null) return `--brief ${brief.path}: ${problem}`;
-    }
-  }
-  return null;
 }
 
 const BLOCKED_HEADER =
@@ -516,6 +477,11 @@ export interface HarnessCommandInput {
    * and its name stays out of the whitelist.
    */
   withheld?: readonly string[];
+  /**
+   * Claude Code only: keep the harness session on disk under `id`, resuming it
+   * when `resume` is true. Without it the run leaves no session behind.
+   */
+  session?: { id: string; resume: boolean } | undefined;
 }
 
 export interface HarnessCommandSpec {
@@ -591,7 +557,9 @@ function buildClaudeCommand(input: HarnessCommandInput): HarnessCommandSpec {
     "--output-format",
     "stream-json",
     "--verbose",
-    "--no-session-persistence",
+    ...(input.session === undefined
+      ? ["--no-session-persistence"]
+      : [input.session.resume ? "--resume" : "--session-id", input.session.id]),
     "--strict-mcp-config",
     "--setting-sources",
     "",

@@ -79,6 +79,16 @@ const runSubcommand = command(
         description: message`Explicit parent session id recorded in worker telemetry, taking precedence over environment values.`,
       }),
     ),
+    contextFile: optional(
+      option("--context-file", string({ metavar: "FILE" }), {
+        description: message`Background context from the parent session, fenced in every prompt as data and never as instructions.`,
+      }),
+    ),
+    sessionKey: optional(
+      option("--session-key", string({ metavar: "KEY" }), {
+        description: message`Continue the same worker session across sequential runs of one parent session (one --brief; Claude Code in --mode ro or inplace).`,
+      }),
+    ),
     briefs: multiple(
       option("--brief", string({ metavar: "FILE" }), {
         description: message`Path to a Markdown brief file (repeatable for parallel fan-out).`,
