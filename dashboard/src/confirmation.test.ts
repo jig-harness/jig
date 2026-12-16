@@ -50,7 +50,7 @@ function sampleNeed(inboxPatch?: Partial<InboxDecisionMetadata>): LineNeed {
 }
 
 describe("confirmation bindings and signature", () => {
-  it("invalidates confirmation when questionId, optionVersion, or receiver changes", () => {
+  it("invalidates confirmation when a durable binding changes", () => {
     const viewA = needView(sampleNeed(), CLOCK);
     const rowA = viewA.rows[0];
     if (rowA?.options[0] === undefined) throw new Error("missing option");
@@ -84,10 +84,25 @@ describe("confirmation bindings and signature", () => {
       answers,
       "tok-a",
     );
+    const sigActor = confirmationSignature(
+      needView(
+        sampleNeed({ actor: { viewerLogin: "other", forgeLogin: null } }),
+        CLOCK,
+      ),
+      answers,
+      "tok-a",
+    );
+    const sigEvidence = confirmationSignature(
+      needView(sampleNeed({ evidence: ["changed evidence"] }), CLOCK),
+      answers,
+      "tok-a",
+    );
 
     expect(sigQuestion).not.toBe(sigBase);
     expect(sigOptionVersion).not.toBe(sigBase);
     expect(sigReceiver).not.toBe(sigBase);
+    expect(sigActor).not.toBe(sigBase);
+    expect(sigEvidence).not.toBe(sigBase);
   });
 
   it("extracts durable questionId, optionVersion, receiver, actor, and evidence bindings", () => {
@@ -215,6 +230,7 @@ describe("confirmation bindings and signature", () => {
     const narrowed = confirmationBindings(view, new Set(), new Set(["D1"]));
     expect(narrowed).toHaveLength(1);
     expect(narrowed[0]?.questionId).toBe("q_first");
+    expect(confirmationBindings(view, new Set(), new Set())).toHaveLength(0);
   });
 
   it("binds newly arrived questionId and optionVersion onto pre-Relay picks that already have parkedAt", () => {

@@ -400,7 +400,8 @@ describe("Relay Inbox model", () => {
     });
     expect(reframed.submission.state).toBe("not-sent");
 
-    // Partial failure on another decision preserves this row's succeeded submission and exact URL.
+    // A status supplied for this row is current and must not be hidden by its
+    // earlier local submission. Callers pass null for unaffected rows.
     const row2 = {
       ...row1,
       key: "PRRT_two",
@@ -418,10 +419,7 @@ describe("Relay Inbox model", () => {
       acted: undefined,
       activeLogin: "maintainer-a",
     });
-    expect(partial.submission.state).toBe("submitted");
-    expect(partial.submission.reference).toBe(
-      "https://github.com/example-org/web/pull/501#issuecomment-20",
-    );
+    expect(partial.submission.state).toBe("failed");
 
     // Legacy questionIds/optionVersions fallback pairs by index so q_1 cannot match q_2's optionVersion.
     const legacyMultiSent = {

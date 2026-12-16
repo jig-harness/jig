@@ -302,7 +302,12 @@ function GroupGuard({
         need={need}
         left={left}
         answeredKeys={
-          new Set(perTarget.flatMap((t) => t.commit.answers.map((a) => a.key)))
+          new Map(
+            perTarget.map((target) => [
+              target.member.rowKey,
+              new Set(target.commit.answers.map((answer) => answer.key)),
+            ]),
+          )
         }
         loginFor={(binding) =>
           send !== null ? (tokenForRepo(binding.repo)?.login ?? null) : null

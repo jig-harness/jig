@@ -110,11 +110,11 @@ export function formatCycleTime(ms: number | null): string {
 
 /** Formats a report age from either server `reportAgeMs` or `lastReportAt`. */
 function formatReportAge(host: HostHealthSummary, nowMs: number): string {
-  if (host.reportAgeMs !== null && Number.isFinite(host.reportAgeMs)) {
-    return ago(nowMs - Math.max(0, host.reportAgeMs), nowMs);
-  }
   const parsed = observationMs(host.lastReportAt);
-  return parsed === null ? "No report" : ago(parsed, nowMs);
+  if (parsed !== null) return ago(parsed, nowMs);
+  if (host.reportAgeMs !== null && Number.isFinite(host.reportAgeMs))
+    return ago(nowMs - Math.max(0, host.reportAgeMs), nowMs);
+  return "No report";
 }
 
 /**

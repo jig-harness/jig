@@ -157,7 +157,8 @@ export async function postAll(
   refusedKey?: string;
 }> {
   for (const comment of comments) {
-    if (!held())
+    if (!held()) {
+      const refusedKey = comments[urls.length]?.key;
       return {
         refused: `The token was forgotten, replaced or now answers for another owner, so the rest was not attempted: ${comments
           .slice(urls.length)
@@ -165,7 +166,9 @@ export async function postAll(
           .join(", ")}.`,
         uncertain: false,
         uncertainKey: null,
+        ...(refusedKey === undefined ? {} : { refusedKey }),
       };
+    }
     const posted = await postComment(token, to, comment.body);
     if (!posted.ok) {
       const uncertain =
@@ -323,7 +326,10 @@ export function useSend(need: NeedView, picking: Picking): Sending | null {
         decisionKey,
       }),
     send,
-    checked: () => finishSend(key, null),
+    checked: () => {
+      finishSend(key, null);
+      setPhase({ kind: "idle" });
+    },
   };
 }
 

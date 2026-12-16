@@ -294,6 +294,7 @@
 
 .healthDayBtn {
   width: 100%;
+  min-width: 44px;
   min-height: 92px;
   padding: 6px 3px;
   display: flex;

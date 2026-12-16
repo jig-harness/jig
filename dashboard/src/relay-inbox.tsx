@@ -211,7 +211,11 @@ export function DecisionBindings({
   activeLogin: string | null;
 }) {
   const sent = useSentHere(need.repo, need.target);
-  const watching = useAnswerWatch(need.repo, need.target);
+  const watching = useAnswerWatch(
+    need.repo,
+    need.target,
+    row.inbox?.questionId ?? row.key,
+  );
   const acted = need.acted.find((a) => a.key === row.key);
   const outcome = resolveDecisionOutcome({
     row,
@@ -318,7 +322,10 @@ export function GuardBindings({
 }: {
   need: NeedView;
   left?: ReadonlySet<string> | undefined;
-  answeredKeys?: ReadonlySet<string> | undefined;
+  answeredKeys?:
+    | ReadonlySet<string>
+    | ReadonlyMap<string, ReadonlySet<string>>
+    | undefined;
   loginFor: (binding: ConfirmationBinding) => string | null;
 }) {
   const bindings = confirmationBindings(need, left, answeredKeys).filter(

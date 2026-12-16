@@ -304,11 +304,13 @@ function resolveSubmission(input: {
   if (sendState?.kind === "sending") {
     return submissionFromLocalStatus(sendState, inbox, actor);
   }
-  if (newerLocal && matchedSent !== null) {
-    return submissionFromMatchedSent(matchedSent, inbox, actor);
-  }
+  // A current refusal or uncertain result must not be hidden by an older
+  // locally recorded submission while the station has not caught up yet.
   if (sendState !== null && sendState.kind !== "sent") {
     return submissionFromLocalStatus(sendState, inbox, actor);
+  }
+  if (newerLocal && matchedSent !== null) {
+    return submissionFromMatchedSent(matchedSent, inbox, actor);
   }
   if (server !== null) return submissionFromServer(server, inbox, actor);
   if (matchedSent !== null) {
@@ -452,20 +454,21 @@ export function resolveDecisionOutcome(input: {
     newerLocal || sendState?.kind === "sending" || sendState?.kind === "sent";
   const forgeLogin = forgeLoginFor(matchedSent, sendState, inbox, activeLogin);
   const actor = mergeActor(inbox?.actor, inbox?.submission.actor, forgeLogin);
+  const submission = resolveSubmission({
+    inbox,
+    matchedSent,
+    server: serverSub,
+    newerLocal,
+    sendState,
+    actor,
+  });
   return {
     questionId: inbox?.questionId ?? null,
     optionVersion: inbox?.optionVersion ?? null,
     receiver: inbox?.receiver ?? null,
-    actor,
+    actor: submission.actor ?? actor,
     evidence: inbox?.evidence ?? [],
-    submission: resolveSubmission({
-      inbox,
-      matchedSent,
-      server: serverSub,
-      newerLocal,
-      sendState,
-      actor,
-    }),
+    submission,
     receipt: resolveReceipt(row, acted, watching, hasNewerSubmission),
   };
 }

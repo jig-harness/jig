@@ -72,19 +72,30 @@ export function isWatchingAnswer(
   repo: string,
   target: string,
   now = performance.now(),
+  questionId?: string | null,
 ): boolean {
   const active = watches.get(watchKey(repo, target));
-  return active !== undefined && now < active.until;
+  return (
+    active !== undefined &&
+    now < active.until &&
+    (questionId === undefined ||
+      questionId === null ||
+      active.questionIds.includes(questionId))
+  );
 }
 
 /** React hook tracking whether `(repo, target)` is currently polling for a station receipt. */
-export function useAnswerWatch(repo: string, target: string): boolean {
+export function useAnswerWatch(
+  repo: string,
+  target: string,
+  questionId?: string | null,
+): boolean {
   useSyncExternalStore(
     subscribeAnswerWatch,
     answerWatchRevision,
     answerWatchRevision,
   );
-  return isWatchingAnswer(repo, target);
+  return isWatchingAnswer(repo, target, performance.now(), questionId);
 }
 
 function receiptSettled(decision: LineDecision, matchingUrl: boolean): boolean {

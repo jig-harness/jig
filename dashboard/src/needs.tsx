@@ -375,7 +375,7 @@ function NeedItem({
             </BareWord>
             <span className="mut">{need.classNote}</span>
           </div>
-          <InboxWorkLinks workId={workId} repo={need.repo} />
+          <InboxWorkLinks workId={workId} repo={need.repo} links={need.links} />
           <div className="goto">
             {need.noLink === null ? null : (
               <span className="noLink">{need.noLink}</span>

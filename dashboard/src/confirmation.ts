@@ -56,32 +56,49 @@ function includeRow(
   row: DecisionRow,
   answeredKeys?: ReadonlySet<string>,
 ): boolean {
-  return (
-    answeredKeys === undefined ||
-    answeredKeys.size === 0 ||
-    answeredKeys.has(row.key)
-  );
+  return answeredKeys === undefined || answeredKeys.has(row.key);
+}
+
+type AnsweredKeys =
+  | ReadonlySet<string>
+  | ReadonlyMap<string, ReadonlySet<string>>;
+
+function answeredForMember(
+  answeredKeys: AnsweredKeys | undefined,
+  member: string,
+): ReadonlySet<string> | undefined {
+  if (answeredKeys === undefined) return undefined;
+  if ("get" in answeredKeys)
+    return (answeredKeys as ReadonlyMap<string, ReadonlySet<string>>).get(
+      member,
+    );
+  return answeredKeys as ReadonlySet<string>;
 }
 
 /** Durable Inbox bindings for decisions covered by `need` (excluding left-out group members and optionally narrowed to answered keys). */
 export function confirmationBindings(
   need: NeedView,
   left: ReadonlySet<string> = new Set(),
-  answeredKeys?: ReadonlySet<string>,
+  answeredKeys?: AnsweredKeys,
 ): ConfirmationBinding[] {
   if (need.group !== undefined) {
     return need.group.members
       .filter((member) => !left.has(member.rowKey))
       .flatMap((member) =>
         member.rows.flatMap((row) => {
-          if (!includeRow(row, answeredKeys)) return [];
+          const memberKeys = answeredForMember(answeredKeys, member.rowKey);
+          if (!includeRow(row, memberKeys)) return [];
           const binding = bindingOf(member.repo, member.target, row);
           return binding === null ? [] : [binding];
         }),
       );
   }
   return need.rows.flatMap((row) => {
-    if (!includeRow(row, answeredKeys)) return [];
+    const individualKeys =
+      answeredKeys !== undefined && "get" in answeredKeys
+        ? undefined
+        : (answeredKeys as ReadonlySet<string> | undefined);
+    if (!includeRow(row, individualKeys)) return [];
     const binding = bindingOf(need.repo, need.target, row);
     return binding === null ? [] : [binding];
   });
@@ -108,6 +125,16 @@ export function confirmationSignature(
     url: need.url,
     to: need.send,
     credential,
+    bindings: confirmationBindings(need, left).map((binding) => ({
+      repo: binding.repo,
+      target: binding.target,
+      key: binding.key,
+      questionId: binding.questionId,
+      optionVersion: binding.optionVersion,
+      receiver: binding.receiver,
+      actor: binding.actor,
+      evidence: binding.evidence,
+    })),
     rows: need.rows.map(confirmed),
     answers: answers.map((a) => ({
       active: a.active,

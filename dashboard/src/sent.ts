@@ -182,9 +182,34 @@ export function postedInboxBindings(
 /** Keeps what was sent for a card; held for the page when storage refuses it. */
 export function keepSent(repo: string, target: string, sent: SentHere): void {
   const id = idOf(repo, target);
+  const previous = read(id, Date.now());
+  const byDecision = new Map(
+    (previous?.decisions ?? []).map((decision) => [decision.key, decision]),
+  );
+  for (const decision of sent.decisions ?? [])
+    byDecision.set(decision.key, decision);
+  const urls = [...new Set([...(previous?.urls ?? []), ...sent.urls])];
+  const decisions = [...byDecision.values()];
+  const merged: SentHere = {
+    ...sent,
+    urls,
+    ...(decisions.length > 0 ? { decisions } : {}),
+    questionIds: [
+      ...new Set([
+        ...(previous?.questionIds ?? []),
+        ...(sent.questionIds ?? []),
+      ]),
+    ],
+    optionVersions: [
+      ...new Set([
+        ...(previous?.optionVersions ?? []),
+        ...(sent.optionVersions ?? []),
+      ]),
+    ],
+  };
   // Do not revive an older receipt when a full store rejects this write.
-  if (!writeKept(id, JSON.stringify(sent))) writeKept(id, null);
-  held.set(id, sent);
+  if (!writeKept(id, JSON.stringify(merged))) writeKept(id, null);
+  held.set(id, merged);
   changed();
 }
 
