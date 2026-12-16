@@ -1,11 +1,11 @@
 ---
 title: "ADR-0011: The dispatcher targets Orca first"
 type: adr
-status: draft
+status: amended
 description: "Herdr stays the first runtime for workspace lifecycle; the dispatcher, which starts the execution line's stages unattended, is built for Orca first, and other runtimes come through the same session runtime interface"
 lifecycle: permanent
-version: "1.3"
-last_updated: 2026-12-01
+version: "1.4"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-10-30
 supersedes: ~
@@ -15,7 +15,7 @@ tags: [adr, workspaces, dispatcher, dark-factory]
 
 # ADR-0011: The dispatcher targets Orca first
 
-**Status:** Draft · **Date:** 2026-10-30 · **Deciders:** Jig's maintainers through pull-request review
+**Status:** Amended · **Date:** 2026-10-30 · **Deciders:** Jig's maintainers through pull-request review
 
 ## Context
 
@@ -182,3 +182,15 @@ collection are not recorded here as results, and the check that a person
 attached to a run and took one over without Orca was not separately
 confirmed. The default changed on that approval, and those checks remain
 open for the operator to record as they are run.
+
+### 2026-12-16 · The attached dispatcher (v1.4)
+
+At the [hosted hub cutover](../../design/hosted-hub.md#changing-mode-and-recovering-authority),
+the [resident dispatcher](ADR-0013-records-not-a-daemon.md) replaces the
+timer in v1.2. The simplest installation starts it alongside the hub.
+Use separate supervised processes, operating system users, state and
+credentials. The dispatcher calls out over loopback with the same identity
+checks as a remote dispatcher. It still accepts no inbound connection.
+Session runtime choices and defaults stay as in v1.3. Test that stopping
+the dispatcher leaves the hub serving readers and that a session cannot
+read the hub's database or credentials.

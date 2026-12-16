@@ -1,11 +1,11 @@
 ---
 title: "ADR-0020: A Protocol chapter is generated from the code and agrees with it by a gate"
 type: adr
-status: draft
+status: amended
 description: "Each contract Jig's parts and outside readers share has one chapter of the Jig Protocol, whose values are generated from the code's own tables and whose gate fails the build when the chapter and the code disagree; the chapter's authority is its gate, a stable chapter only grows within its own chapter version, and no specification is written by hand"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-11-22
+version: "1.1"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-11-13
 supersedes: ~
@@ -15,7 +15,7 @@ tags: [adr, protocol, docs, generated-artifacts, plugin]
 
 # ADR-0020: A Protocol chapter is generated from the code and agrees with it by a gate
 
-**Status:** Draft · **Date:** 2026-11-13 · **Deciders:** Jig's maintainers through pull-request review
+**Status:** Amended · **Date:** 2026-11-13 · **Deciders:** Jig's maintainers through pull-request review
 
 ## Context
 
@@ -137,3 +137,44 @@ is not open, a stable one that names an item, and a stable chapter that
 lost or changed a value the integration branch's copy holds without raising
 its version. That the Protocol ranks where point 4
 says is review's to hold.
+
+## Amendments
+
+### 2026-12-16 — Publish each contract with its producer (v1.1)
+
+At the [installation split](ADR-0002-the-plugin-is-its-directory.md),
+point 1 and the release consequence apply per product. Keep [one definition](../../design/hub-interfaces.md#one-definition-for-each-message)
+per operation and message version in `packages/protocol`, an internal
+workspace package. Keep it portable across clients and independent of
+server code.
+The product exposing the contract publishes its generated chapter
+and JSON Schema with its release. Readers need no agent plugin.
+
+Use the portable subset of [TypeBox](../../GLOSSARY.md#typebox) for
+new and migrated message schemas. Generate types, validators and any
+internal [Jig shapes](../../plugin/shared/shapes.ts) from that definition.
+Unmigrated contracts keep their existing definition and field spelling until
+their external readers and writers have a coordinated, versioned migration.
+An adapter may translate an external contract at its boundary; it must not
+silently rename an existing repository-supplied payload. Keep comparison
+fixtures out of shipped packages. Version deliberate changes in meaning.
+Ship only the current reader and writer for each migrated contract.
+
+Use [lower camel case](../../GLOSSARY.md#lower-camel-case) throughout
+new and migrated Jig JSON contracts, including nested fields, command
+output and tool arguments and results. Write `headSha` and `ciStatus`.
+Use lowercase dot-separated words for message kinds and lowercase
+hyphenated words for error codes and command flags. Apply the
+[naming rules](../../design/hub-interfaces.md#field-names-and-operation-names)
+without aliases. Only adapters translate external names. Preserve
+opaque values and map keys. Require [name and collision checks](../../design/hub-verification.md#what-a-change-must-show)
+before publication.
+
+Give each client only the types and validators for its operations.
+For [Eden Treaty](../../GLOSSARY.md#elysia-and-eden-treaty), generate
+type-only route declarations for that audience without server imports.
+Check generated files, including the chapters a skill needs in the
+plugin, against their sources. Keep chapter stability checks, message
+versions and [product versions](ADR-0004-change-notes-released-after-the-merge.md)
+independent. Exercise the installed readers and writers and require
+refusal of unsupported versions.
