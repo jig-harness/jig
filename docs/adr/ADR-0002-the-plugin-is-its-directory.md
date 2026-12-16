@@ -193,6 +193,11 @@ lets the agent tool discover and update these extensions. Using it to
 install a service would make a dashboard fix update every agent and tie
 a running service to an agent's cache.
 
+Keep the last full packages available for the cutover. The smaller
+plugin uses [new marketplace channels](ADR-0004-change-notes-released-after-the-merge.md).
+An automatic update on an old channel must leave the commands needed
+to stop and transfer work intact.
+
 Move skill execution tools and worker launchers into the local harness.
 Install it and any services separately. A skill invokes the harness
 through a versioned request and response interface. Resolve the executable

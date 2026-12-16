@@ -194,11 +194,21 @@ tagged version, with the same App and environment, through
 ### 2026-12-16 — Release each product independently (v1.6)
 
 At the [installation split](ADR-0002-the-plugin-is-its-directory.md),
-apply the release rule per product. Keep `v<version>` and the existing
-marketplace channels for the plugin. Tag the local harness tools
+apply the release rule per product. Keep `v<version>` for the plugin.
+Tag the local harness tools
 `harness-v<version>` and the [hub](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
 `hub-v<version>`. Each has its own version, change notes, changelog and
 rollback. A hub fix can reach operators without updating anyone's skills.
+
+Before tagging the first smaller plugin, stop automatic and manual
+promotion to `latest` and `stable`. Preserve each at its last approved
+full package. Even a delayed promotion or rollback must leave those
+tips unchanged. Publish the new plugin only to distinct channels
+(`plugin-latest` and `plugin-stable`) under the same promotion rules.
+Prevent a rollback across package layouts. Moving to a new channel is
+an explicit step in the [planned outage](../../design/hosted-hub.md#changing-mode-and-recovering-authority).
+This preserves the old tools for draining work without maintaining a
+second release line.
 
 Request a version bump in a change note for each product affected,
 including through shared build inputs. After merge, group waiting notes

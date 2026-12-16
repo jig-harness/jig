@@ -58,7 +58,9 @@ dispatcher and integration runtime protocols released within 60 days in
 either direction. Older packages can keep working when required
 capabilities still match. Test actual combinations. The independently
 released harness and plugin negotiate their local interface within their
-declared range. A wire change beyond capability negotiation requires a
+declared range. A dispatcher declares the work order and result versions
+it supports. Require one installed harness that satisfies both ranges
+and the selected task's capabilities. A wire change beyond capability negotiation requires a
 new path served alongside the old one for 60 days. Keep readers for retained
 messages or migrate them before retiring a version. Test old and new peers
 in both directions, independently of the published chapter's version.

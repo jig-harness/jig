@@ -70,6 +70,12 @@ with read-only source access and credentials limited to reporting
 observations. Each **remote host** adds a dispatcher to its local setup
 without installing the server. Each worker is a task invocation.
 
+Split the [current operator commands](../plugin/hub/command.ts) by
+where they run. The server package includes an administrative command
+for approval, revocation, backup and recovery without any agent tools.
+The dispatcher package includes host commands to join, inspect status
+and leave without installing server code.
+
 Claude Code and Codex install only the [agent plugin](../docs/adr/ADR-0002-the-plugin-is-its-directory.md)
 through their marketplaces. The same boundary applies to future adapters.
 Share one installed harness per compatible version across tools.
@@ -82,8 +88,10 @@ Exchange bounded, versioned requests and results over standard input
 and output. Explain missing or incompatible tools with the install or
 upgrade command. Never search the checkout or download code on invocation.
 The harness works without a marketplace, dispatcher or hub for local work.
-On a managed host the dispatcher invokes a compatible harness and supplies
-a scoped work order. Workers use the same lightweight plugin.
+Before claiming work, check the same selected harness against the
+dispatcher's work order and result versions and the chosen agent
+plugin's required operations. Hold the task if either check fails.
+Record the selection and verify it again when invoking the worker.
 
 Build each package with only its needed shared code and generated
 [client contracts](hub-interfaces.md#one-definition-for-each-message).
@@ -345,6 +353,13 @@ the replacement. Keep human decisions on their existing paths.
 
 Schedule downtime for a single breaking cutover. Stopping the line
 avoids running two schedulers or maintaining a compatibility layer.
+Before publishing the smaller plugin, [freeze the old channels](../docs/adr/ADR-0004-change-notes-released-after-the-merge.md).
+The [scheduled updater](../plugin/README.md#automatic-updates) runs before
+dispatch and cleanup. An untouched installation must keep its full
+package, including the commands needed to drain work and revoke access.
+Retain a verified copy locally. Pin any installation following a moving
+source branch to a full release before updating that checkout.
+
 The repository operator and hub must agree on scope and one coordinator.
 Disable starts, undo [offline owner releases](../plugin/hub/README.md#return-ownership-to-the-hub)
 while the previous peers can acknowledge revocation, then stop previous
@@ -352,7 +367,9 @@ timers, launchers and agents. Revoke obsolete credentials and drain
 outstanding effects. Reconcile claims, running processes, unacknowledged
 results, retry budgets and stops before transfer. Block
 on missing evidence. Advance a durable [authority generation](../GLOSSARY.md#authority-generation)
-outside the database backup cycle. Install compatible peers together,
+outside the database backup cycle. Only then switch every agent tool
+to the new channels and replace cache launchers with the installed
+harness. Install compatible peers together,
 enroll against the pinned identity and rebuild snapshots. Refuse mixed
 generations. This cutover alone waives the [protocol overlap window](hub-interfaces.md).
 Reversing the cutover requires the same drained transfer of the entire installation
@@ -376,6 +393,13 @@ paused.
 
 ## What would prove it works
 
+- Publish the smaller plugin while an untouched installation follows
+  each old channel. Trigger scheduled updates and verify that the
+  original release still handles the commands to drain work. After
+  migration verify no timer can invoke a cached dispatcher. Approve a
+  remote host from a server-only installation, then leave from that
+  host without server code. Give the plugin and dispatcher disjoint
+  harness requirements and expect no claim.
 - [Test installed copies](../tools/plugin/plugin.test.ts) outside the
   checkout without development dependencies. Run a local skill with only
   the plugin and harness. Require zero hub downloads. Reject server,
@@ -383,8 +407,8 @@ paused.
   Measure downloads, installed bytes per agent cache and total machine
   footprint separately, including any fetched history. Skill files outside
   script directories occupy 2,770,398 bytes. Explore a plugin around
-  three mebibytes including hooks and
-  launchers. Set a size limit only after testing the working package.
+  three mebibytes including hooks and launchers. Set a size limit only
+  after testing the working package.
   Release a hub-only change and confirm the plugin and harness retain
   their versions and exact bytes. Repeat in the other direction.
 - Replay the example with no dispatchers through the conflict. Resume a
@@ -415,4 +439,6 @@ On 2026-12-16 independent Codex reviewers examined the architecture,
 data and integrations at `dd1c23b6ae8711755080ae4415d1893c2b1bfd05`.
 The architecture reviewer examined the revised design, including
 registration and reliability, at `e985e886e365e469a349481667fbf0324c2591e2`.
+An independent Codex reviewer examined installation, release and
+upgrade boundaries at `348c9ec16bdc81f81a4f547c7c16f29941c8e672`.
 Implementation planning remains outside this review.
