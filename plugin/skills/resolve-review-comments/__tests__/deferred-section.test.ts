@@ -909,4 +909,18 @@ describe("file-deferred.ts files each entry through the tracker", () => {
       size: "small",
     });
   });
+
+  test("refuses a default size the repository lacks unless a screen can omit it", () => {
+    const entry = { ...REC, source: THREAD, text: "t" };
+    const slot = FACETS.size;
+    if (!("values" in slot)) throw new Error("no size facet");
+    const facets = { ...FACETS, size: { ...slot, values: ["medium"] } };
+    expect(entryFacets(entry, facets)).toEqual({
+      why: "its size 'small' is no size of this repository (medium)",
+    });
+    expect(entryFacets(entry, facets, true)).toMatchObject({ size: "small" });
+    expect(
+      entryFacets({ ...entry, size: "small" }, facets, true),
+    ).toHaveProperty("why");
+  });
 });
