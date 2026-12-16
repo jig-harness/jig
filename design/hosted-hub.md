@@ -474,12 +474,14 @@ outside the backup cycle and record the mode change. Only after these
 checks may the operator publish the smaller plugin and release the
 tested packages. Replace cache launchers with the installed harness.
 Verify the manifest, register hosts afresh and rebuild snapshots
-before enabling automation. Pin each participating tool to the tested
-release until its existing channel carries the approved digest, even
-through the stable promotion delay. Refuse the switch if a tool
-cannot stay pinned. Reject queued
-updates, promotions and rollbacks that cross package layouts. Resume
-automatic updates only where those rules can be enforced.
+before enabling automation. Pin each participating tool to its tested,
+immutable enrollment artifact; its existing channel remains a full-plugin
+channel and never carries that digest. Refuse the switch if a tool cannot
+stay pinned. Resume updates only through the artifact's signed successor
+sequence: verify each successor and its compatible harness before atomically
+replacing the local record, retaining the current verified set if the update
+is interrupted. Reject queued updates, promotions and rollbacks that cross
+package layouts.
 
 Use no parallel release channels, protocol overlap or fallback to
 independent dispatch. Reversing the switch requires another drained
@@ -527,6 +529,10 @@ paused.
   Expect no invocation or claim and a clear reinstall instruction.
   Replay a queued promotion of the full plugin after cutover and
   verify the smaller package remains installed.
+  Publish a later enrollment artifact, then verify an enrolled tool follows
+  its signed successor and compatible harness without following a global
+  channel. Interrupt that update before the local record changes and expect
+  the prior verified set to remain active.
 - Replay the example with no dispatchers through the conflict. Resume a
   phone after cursor expiry. Expect the same cards as a fresh browser,
   no old merge command and no host required for discovery. Include a

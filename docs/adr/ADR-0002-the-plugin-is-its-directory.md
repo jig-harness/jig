@@ -223,3 +223,9 @@ Test a missing harness and a marketplace update that changed only
 the plugin to an incompatible version. Require no launch in either
 case. Then reinstall the tested pair and run a local skill. Run these
 tests without a checkout or hub.
+
+The existing `latest` and `stable` channels remain full-plugin channels;
+neither selects the smaller layout. An enrolled installation follows only the
+immutable successor artifacts in its trusted release-manifest sequence, as
+the release rule defines. That sequence verifies a compatible harness before
+activation and keeps the current verified set when an update is interrupted.

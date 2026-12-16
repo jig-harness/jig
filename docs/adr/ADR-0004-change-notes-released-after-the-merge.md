@@ -223,24 +223,34 @@ previously unknown installation can never establish that it may receive the
 smaller plugin. A global channel must therefore never change layout or
 deliver it.
 
-Deliver the smaller plugin only through an enrollment-only, immutable
-marketplace artifact named by the signed release manifest. The installer
-downloads that exact digest, changes the prepared tool's source to it and
-keeps global marketplace and scheduled upgrades disabled. It then verifies
-the artifact, harness manifest and enrollment receipt before releasing the
-pin. This is an explicit exception to the no-parallel-channel rule: the
-enrollment artifact is an exact per-installation delivery record, not a
-promotable or rollbackable release channel, and an existing channel can
-never select it. Install and verify the smaller release on every prepared
-tool before considering its enrollment complete.
+Deliver the smaller plugin only through enrollment-only, immutable marketplace
+artifacts named by signed release manifests. The installer downloads the
+approved digest, changes the prepared tool's source to it and keeps global
+marketplace and scheduled upgrades disabled. It then verifies the artifact,
+harness manifest and enrollment receipt before releasing the pin. This is an
+explicit exception to the no-parallel-channel rule: each enrollment artifact
+is an exact per-installation delivery record, not a promotable or rollbackable
+release channel, and an existing channel can never select it. Install and
+verify the smaller release on every prepared tool before considering its
+enrollment complete.
+
+The verified artifact records the trusted signed manifest sequence for that
+installation. Each later manifest names its immutable successor artifact and
+the compatible harness manifest. An enrollment updater may fetch only that
+successor, while retaining the current verified set. It verifies the new
+artifact, manifests and receipt before atomically replacing the local record;
+an interrupted or failed update keeps the current set active. It records the
+new digest only after that verification. Thus an enrolled installation can
+receive later releases without following a global channel, and a global
+channel cannot move it back to the full layout.
 
 The local launcher activates the smaller plugin only after it has verified
 the matching harness manifest; otherwise it retains the previous verified
 set and reports the opt-in repair. After enrollment, reject any promotion,
 rollback or delayed job that would restore the old layout, even with an
 ordinary rollback override. Check at the point of updating the enrollment
-artifact. Resume automatic updates only through that verified artifact after
-the installation acknowledges the smaller-plugin release.
+artifact. Resume automatic updates only through the verified successor
+sequence after the installation acknowledges the smaller-plugin release.
 
 Request a version bump in a change note for each affected product.
 Trace [shared build inputs](ADR-0001-bun-typescript-toolchain.md) through
