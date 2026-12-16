@@ -1,5 +1,6 @@
 /** The queue reading a tick keeps between runs, validated before it serves again. */
 import { isRecord, isString, isStringArray } from "../../../shared/guards.ts";
+import { RELATION_TYPES } from "../../../skills/do-item/scripts/lib/tracker/relation-port.ts";
 import type {
   PoolIssue,
   QueueParent,
@@ -34,19 +35,36 @@ export interface Snapshot {
 }
 
 function poolIssue(value: unknown): value is PoolIssue {
+  return isRecord(value) && validIssueCore(value) && validIssueOptions(value);
+}
+
+function validIssueCore(value: Record<string, unknown>): boolean {
+  return validIssueBasics(value) && validIssueQueueFields(value);
+}
+
+function validIssueBasics(value: Record<string, unknown>): boolean {
   return (
-    isRecord(value) &&
     isString(value.identifier) &&
     isString(value.title) &&
     (value.url === null || isString(value.url)) &&
+    validIssueFacets(value) &&
+    isString(value.createdAt)
+  );
+}
+
+function validIssueFacets(value: Record<string, unknown>): boolean {
+  return (
     typeof value.priority === "number" &&
     Number.isFinite(value.priority) &&
     (value.type === null || isString(value.type)) &&
-    (value.size === null || isString(value.size)) &&
-    isString(value.createdAt) &&
-    isRecord(value.state) &&
-    isString(value.state.id) &&
-    isString(value.state.name) &&
+    (value.size === null || isString(value.size))
+  );
+}
+
+function validIssueQueueFields(value: Record<string, unknown>): boolean {
+  return (
+    validIssueState(value.state) &&
+    validAssignee(value.assignee) &&
     Array.isArray(value.labels) &&
     value.labels.every(isString) &&
     typeof value.isEpic === "boolean" &&
@@ -56,10 +74,46 @@ function poolIssue(value: unknown): value is PoolIssue {
   );
 }
 
-function queueRelation(value: unknown): boolean {
+function validIssueState(value: unknown): boolean {
   return (
     isRecord(value) &&
-    isString(value.issue) &&
+    isString(value.id) &&
+    isString(value.name) &&
+    isString(value.type)
+  );
+}
+
+function validAssignee(value: unknown): boolean {
+  return (
+    value === null ||
+    (isRecord(value) && isString(value.id) && isString(value.name))
+  );
+}
+
+function validIssueOptions(value: Record<string, unknown>): boolean {
+  return (
+    optional(value.nativeType, (entry) => entry === null || isString(entry)) &&
+    optional(value.hiddenLabels, isStringArray) &&
+    optional(value.readWarnings, isStringArray) &&
+    optional(value.unmappedFacets, facets) &&
+    optional(value.unavailableFacets, facets) &&
+    optional(value.updatedAt, isString) &&
+    optional(value.terminalAt, (entry) => entry === null || isString(entry)) &&
+    optional(
+      value.assigneeCount,
+      (entry) =>
+        typeof entry === "number" && Number.isInteger(entry) && entry >= 0,
+    ) &&
+    optional(value.hasChildren, (entry) => typeof entry === "boolean")
+  );
+}
+
+function queueRelation(value: unknown): boolean {
+  if (!isRecord(value) || !isString(value.issue)) return false;
+  return (
+    ([...RELATION_TYPES, "blocked_by", "duplicated_by"] as string[]).includes(
+      value.type as string,
+    ) &&
     (value.state === null || isString(value.state))
   );
 }
@@ -89,6 +143,12 @@ function heldIssue(value: unknown): value is HeldIssue {
 
 const optional = (value: unknown, valid: (value: unknown) => boolean) =>
   value === undefined || valid(value);
+
+const facets = (value: unknown): boolean =>
+  Array.isArray(value) &&
+  value.every(
+    (entry) => entry === "type" || entry === "priority" || entry === "size",
+  );
 
 const stringMap = (value: unknown): boolean =>
   isRecord(value) && Object.values(value).every(isString);

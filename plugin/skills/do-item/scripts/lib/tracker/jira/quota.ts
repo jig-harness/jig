@@ -44,7 +44,22 @@ function migrateLegacyAppQuota(keys: JiraBudgetKeys): void {
   if (keys.app === legacy) return;
   const prior = budget.read(legacy);
   if (prior === null) return;
-  budget.update(keys.app, (current) => current ?? prior);
+  const current = budget.read(keys.app);
+  if ((current?.limitedUntil ?? 0) >= (prior.limitedUntil ?? 0)) return;
+  budget.update(keys.app, (existing) => mergeLegacyQuota(existing, prior));
+}
+
+/** Keep a legacy hold while old and new plugin processes overlap during an upgrade. */
+function mergeLegacyQuota(
+  current: ReturnType<typeof budget.read>,
+  legacy: NonNullable<ReturnType<typeof budget.read>>,
+): NonNullable<ReturnType<typeof budget.read>> {
+  if (current === null) return legacy;
+  return {
+    ...current,
+    limitedUntil:
+      Math.max(current.limitedUntil ?? 0, legacy.limitedUntil ?? 0) || null,
+  };
 }
 
 export function jiraBudgetKeys(

@@ -57,6 +57,44 @@ describe("Jira's hourly point quota", () => {
 });
 
 describe("the Jira transport's budget record", () => {
+  it("keeps later legacy app holds when an identity-specific record already exists", () => {
+    const home = mkdtempSync(join(tmpdir(), "jira-legacy-quota-"));
+    const quota = join(import.meta.dir, "../scripts/lib/tracker/jira/quota.ts");
+    const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
+    const script = `
+      const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
+      const { jiraBudgetKeys, jiraQuotaOwner } = await import(${JSON.stringify(quota)});
+      const store = sqliteBudgetStore();
+      const record = (until) => ({
+        requests: { limit: null, remaining: null, resetAt: null },
+        complexity: { limit: null, remaining: null, resetAt: null },
+        limitedUntil: until,
+        why: null,
+        observedAt: 0,
+      });
+      const legacy = credentialKey("jira", "app quota");
+      const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
+      store.update(keys.app, () => record(100));
+      store.update(legacy, () => record(200));
+      jiraQuotaOwner("https://example.atlassian.net", "Bearer token");
+      const first = store.read(keys.app)?.limitedUntil;
+      store.update(legacy, () => record(400));
+      jiraQuotaOwner("https://example.atlassian.net", "Bearer token");
+      console.log(JSON.stringify([first, store.read(keys.app)?.limitedUntil]));
+    `;
+    try {
+      const run = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(run, 0, "later legacy quota holds are preserved");
+      expect(JSON.parse(run.stdout.toString())).toEqual([200, 400]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("observes the hourly limit and holds a refused credential before its next search", async () => {
     const base = "https://example.atlassian.net";
     const token = "fixture-jira-hourly-key";

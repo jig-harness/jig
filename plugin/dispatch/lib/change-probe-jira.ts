@@ -44,6 +44,8 @@ interface ScopeState {
   checkedAt: number;
   retryAt: number | null;
   cost: number;
+  /** Repository paths that contributed this scope, for retaining only unreadable scopes. */
+  paths?: string[];
 }
 
 interface Kept {
@@ -91,7 +93,10 @@ function validScope(value: unknown): boolean {
     typeof value.owner === "string" &&
     Number.isFinite(value.cost) &&
     Number.isFinite(value.checkedAt) &&
-    (value.retryAt === null || Number.isFinite(value.retryAt))
+    (value.retryAt === null || Number.isFinite(value.retryAt)) &&
+    (value.paths === undefined ||
+      (Array.isArray(value.paths) &&
+        value.paths.every((path) => typeof path === "string")))
   );
 }
 
@@ -317,6 +322,7 @@ function prepareScopes(
       cost: ESTIMATED_POINTS,
       ...kept?.scopes[scope.id],
       owner: scope.owner,
+      paths: scope.paths,
     },
   }));
 }
@@ -388,6 +394,48 @@ function initialReport(dir: string, report: JiraProbeReport): Kept | null {
   return null;
 }
 
+/** Keep only cursors tied to repositories whose current scope was unreadable. */
+function keptDroppedScopes(kept: Kept | null, dropped: readonly string[]) {
+  return Object.fromEntries(
+    Object.entries(kept?.scopes ?? {}).filter(([, scope]) =>
+      scope.paths?.some((path) => dropped.includes(path)),
+    ),
+  );
+}
+
+function withDropped(
+  dropped: readonly string[],
+): Pick<JiraProbeReport, "dropped"> | Record<never, never> {
+  return dropped.length === 0 ? {} : { dropped: [...dropped] };
+}
+
+async function finishScopes(
+  report: JiraProbeReport,
+  scopes: PreparedScope[],
+  kept: Kept | null,
+  dropped: readonly string[],
+  now: number,
+  apply: boolean,
+  dir: string,
+  deps: JiraProbeDeps,
+): Promise<JiraProbeReport> {
+  const next: Kept = {
+    v: 1,
+    startedAt: kept?.startedAt ?? now,
+    nextScope: kept?.nextScope ?? 0,
+    scopes: keptDroppedScopes(kept, dropped),
+  };
+  const { reports, woke } = await readScopes(scopes, next, now, apply, deps);
+  const unkept = apply ? keepState(dir, next, woke) : undefined;
+  return {
+    ...report,
+    status: "probed",
+    scopes: reports,
+    ...withDropped(dropped),
+    ...(unkept === undefined ? {} : { unkept }),
+  };
+}
+
 async function runJiraProbe(
   machine: MachineConfig,
   apply: boolean,
@@ -405,7 +453,7 @@ async function runJiraProbe(
     return {
       ...report,
       status: "probed",
-      ...(dropped.length === 0 ? {} : { dropped }),
+      ...withDropped(dropped),
     };
   const scopes = prepareScopes(discovered, kept, now);
   if (apply && kept !== null) {
@@ -421,26 +469,10 @@ async function runJiraProbe(
         ...report,
         status: "waiting",
         ...waiting,
-        ...(dropped.length === 0 ? {} : { dropped }),
+        ...withDropped(dropped),
       };
   }
-  const next: Kept = {
-    v: 1,
-    startedAt: kept?.startedAt ?? now,
-    nextScope: kept?.nextScope ?? 0,
-    // Keep cursors for temporarily unreadable repositories. Dropping one
-    // must not erase its boundary before a later healthy read can reconcile it.
-    scopes: { ...(kept?.scopes ?? {}) },
-  };
-  const { reports, woke } = await readScopes(scopes, next, now, apply, deps);
-  const unkept = apply ? keepState(dir, next, woke) : undefined;
-  return {
-    ...report,
-    status: "probed",
-    scopes: reports,
-    ...(dropped.length === 0 ? {} : { dropped }),
-    ...(unkept === undefined ? {} : { unkept }),
-  };
+  return finishScopes(report, scopes, kept, dropped, now, apply, dir, deps);
 }
 
 /** Run the Jira job in isolation. Only an applying probe keeps its cursor or wakes ticks. */

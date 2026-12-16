@@ -775,6 +775,7 @@ describe("the change probe in the budget", () => {
 
   it("previews the hub's changes without holding, waking or advancing its cursor", async () => {
     const h = hubWorld();
+    h.config.probeExplicit = ["jira"];
     // A dry run now reports Jira alongside a successful hub preview, so an
     // unreadable saved Jira scope keeps the preview's failure status.
     expect(await h.run({ apply: false })).toBe(1);

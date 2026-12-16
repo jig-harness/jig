@@ -184,7 +184,10 @@ export function jiraAuthorization(
       };
     // Every tracker a process opens shares the token, so the command runs
     // once for the process, not once for each tracker.
-    const key = JSON.stringify(credential.argv);
+    const key = JSON.stringify([
+      credential.argv,
+      credential.appIdentity ?? null,
+    ]);
     const known = SHARED.get(key);
     const shared = known ?? {
       ...commandAuthorization(credential.argv, runToken, timeoutMs),

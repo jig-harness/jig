@@ -23,6 +23,7 @@ import {
   type JiraProbeScope,
 } from "../lib/jira-probe-scopes.ts";
 import { cachedNativeProbeKeysResult } from "../lib/sources/served-reads.ts";
+import { snapshotOf } from "../lib/sources/queue-snapshot.ts";
 import {
   parseMachineConfigText,
   type MachineConfig,
@@ -38,6 +39,34 @@ const machineRead = parseMachineConfigText(
 );
 if (!machineRead.ok) throw new Error(machineRead.failure.reason);
 const machine: MachineConfig = machineRead.value;
+
+const savedIssue = {
+  identifier: "APP-7",
+  title: "Saved issue",
+  url: null,
+  priority: 2,
+  type: null,
+  size: null,
+  createdAt: "2026-02-01T10:00:00Z",
+  state: { id: "open", name: "Open", type: "started" },
+  assignee: null,
+  labels: [],
+  isEpic: false,
+  hasOpenChildren: false,
+  truncated: [],
+};
+
+function savedSnapshot(issue: unknown = savedIssue, relations: unknown[] = []) {
+  return {
+    version: 1,
+    readAt: 1000,
+    fullAt: 1000,
+    since: isoFromMs(0),
+    open: [{ issue, relations, parent: null }],
+    progress: [],
+    pool: {},
+  };
+}
 
 function fake(dir: string): {
   deps: JiraProbeDeps;
@@ -120,6 +149,27 @@ async function fixture(fn: (dir: string) => Promise<void>): Promise<void> {
 }
 
 describe("the Jira change probe", () => {
+  it("rejects incomplete saved issue and relation shapes before serving them", () => {
+    expect(
+      snapshotOf(
+        savedSnapshot({ ...savedIssue, state: { id: "open", name: "Open" } }),
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(savedSnapshot({ ...savedIssue, assignee: {} })),
+    ).toBeNull();
+    expect(
+      snapshotOf(savedSnapshot(savedIssue, [{ issue: "APP-8", state: null }])),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot(savedIssue, [
+          { issue: "APP-8", type: "blocked_by", state: "started" },
+        ]),
+      ),
+    ).not.toBeNull();
+  });
+
   it("uses one existence search for each scope and wakes it for a comment, assignment or transition", async () => {
     await fixture(async (dir) => {
       const { deps, clock, calls, wakes, issues, scope } = fake(dir);
