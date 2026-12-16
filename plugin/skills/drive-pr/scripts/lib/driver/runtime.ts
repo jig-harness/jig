@@ -18,7 +18,11 @@ interface DriverRuntime {
    */
   stopLeftWork: { leftWork: boolean; tree: string } | null;
   /** The reviewer failure the status probe measured on this drive's stop. */
-  reviewerFailure: { reviewerHead: string; reviewerApp?: string } | null;
+  reviewerFailure: {
+    reviewerHead: string;
+    reviewerApp?: string;
+    reviewerGaveUp?: true;
+  } | null;
   /**
    * The pages a check-runs listing cut short had read, for the stop that
    * reports it (`CHECK_RUNS_UNREADABLE`); `null` when none was or gh did not
