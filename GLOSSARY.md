@@ -9,6 +9,30 @@ make, use the entry's term instead.
 
 ## Core ideas
 
+<a id="fresh-reader"></a>
+
+- **Fresh reader** — a person or model that evaluates an artifact without the
+  author's narrative or earlier review conclusions, used to test whether the
+  artifact itself explains ownership, state transitions and failure recovery.
+
+<a id="model-proxy"></a>
+
+- **Model proxy** — a model used as a low-cost stand-in while evaluating an
+  artifact's readability. Its result is kept separate from measured human
+  comprehension and cannot establish a human-maintainability claim.
+
+<a id="simplification-challenge"></a>
+
+- **Simplification challenge** — an advisory review prompt that asks whether a
+  concrete mechanism can be made smaller while preserving its behavior,
+  recovery, observability and performance guarantees.
+
+<a id="study-control"></a>
+
+- **Study control** — a deliberately selected example that calibrates an
+  evaluation: a positive control should be detected, while a negative control
+  should not produce a simplification recommendation.
+
 <a id="watermark"></a>
 
 - **Watermark** — a deterministic digest of the exact scope and state a

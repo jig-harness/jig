@@ -399,8 +399,12 @@ read it as what to expect after the push rather than as permission to start.
 
 **Reviewer waits back off on the same head.** Start at `--interval` and
 double the spacing up to `review.reviewer_poll_max_seconds` (default 300
-seconds). A completed neutral check titled `Review did not complete` with
-no review of the current head ends the wait with `REVIEWER_FAILED`.
+seconds). A completed neutral check titled `Review did not complete…`, or
+one that says the reviewer will not retry (in its title, or in its summary
+under a failure title), with no review of the current head ends the wait
+with `REVIEWER_FAILED`; the stop records that the reviewer gave up, and the
+dispatcher then waits for a review of that head or a new head instead of
+re-arming it.
 
 **On a host enrolled in a hub (`hub` in the machine file), the wait holds on the hub's change feed.**
 When the pull request moves or the wait reaches `review.reviewer_poll_max_seconds`,

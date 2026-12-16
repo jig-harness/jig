@@ -140,6 +140,50 @@ describe("frameStationDecision", () => {
     );
     expect(recommendedName(EVERY[9] as StationFacts)).toBe("Clear the record");
   });
+
+  it("offers no same-head re-arm for a reviewer's skip or failed check, and names what a re-arm needs first", () => {
+    for (const exit of ["22", "7"]) {
+      const facts: StationFacts = {
+        kind: "drive",
+        pr: 7,
+        exit,
+        started: "2026-11-10T09:00:00.000Z",
+        failedRearm: null,
+      };
+      const { decision } = frameStationDecision(facts);
+      expect(checkParkedDecision(decision, decision.class)).toEqual([]);
+      expect(decision.call.options.map((o) => o.id)).toEqual([
+        "inspect",
+        "hold",
+      ]);
+      expect(decision.call.recommended).toBe("inspect");
+      expect(decision.call.options[0]?.summary).toContain("re-run");
+      expect(decision.call.options[0]?.summary).toContain("new commit");
+      expect(decision.steps.join(" ")).toContain("rerequest");
+    }
+    // Any other stop keeps its re-arm.
+    const other: StationFacts = {
+      kind: "drive",
+      pr: 7,
+      exit: "1",
+      started: null,
+      failedRearm: null,
+    };
+    expect(
+      frameStationDecision(other).decision.call.options.map((o) => o.id),
+    ).toEqual(["rearm", "hold"]);
+    // An inherited property name is not a reviewer stop either.
+    const inherited: StationFacts = {
+      kind: "drive",
+      pr: 7,
+      exit: "constructor",
+      started: null,
+      failedRearm: null,
+    };
+    expect(
+      frameStationDecision(inherited).decision.call.options.map((o) => o.id),
+    ).toEqual(["rearm", "hold"]);
+  });
 });
 
 describe("stationSendCommand", () => {

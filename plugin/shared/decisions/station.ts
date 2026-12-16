@@ -112,7 +112,7 @@ export const STATION_KEYS = {
     class: "drive-recovery",
     options: ["rearm", "inspect", "hold"],
     meaning:
-      "A drive that stopped or a takeover that could not read its holder. An unanswered liveness read offers investigation and hold, with a recovery command for once the read succeeds. Other stops offer rearm and hold.",
+      "A drive that stopped or a takeover that could not read its holder. An unanswered liveness read offers investigation and hold, with a recovery command for once the read succeeds. A stop on the reviewer's skip or failed check offers investigation and hold, naming the new review or new head a re-arm needs first. Other stops offer rearm and hold.",
   },
   launch: {
     class: "launch-recovery",
@@ -508,6 +508,8 @@ function checkout(
 
 function drive(f: Extract<StationFacts, { kind: "drive" }>): StationDecision {
   if (f.readFailure !== undefined) return driveReadFailure(f.pr, f.readFailure);
+  const reviewerStop = REVIEWER_STOPS.get(f.exit ?? "");
+  if (reviewerStop !== undefined) return driveReviewerStop(f, reviewerStop);
   const exit = f.exit === null ? "with no exit" : `with exit ${f.exit}`;
   const started = f.started === null ? "" : ` (a driver started ${f.started})`;
   const rearm =
@@ -522,6 +524,49 @@ function drive(f: Extract<StationFacts, { kind: "drive" }>): StationDecision {
     `The drive stopped ${exit}${started} and handed it to a person.${rearm}`,
     ["rearm", "hold"],
   );
+}
+
+/**
+ * The drive exits a re-arm on the same head repeats: the reviewer skipped the
+ * head (`REVIEW_SKIPPED`, 22) or its check failed (`REVIEWER_FAILED`, 7), and
+ * the drive reads the same check again. Literal exits: `shared/` imports no
+ * skill's registry.
+ */
+const REVIEWER_STOPS: ReadonlyMap<string, string> = new Map([
+  ["22", "the reviewer skipped its head"],
+  ["7", "the reviewer's check on its head failed or did not complete"],
+]);
+
+/** A reviewer's stop: no re-arm on the same head, which would read the same check and stop again. */
+function driveReviewerStop(
+  f: Extract<StationFacts, { kind: "drive" }>,
+  stopped: string,
+): StationDecision {
+  const started = f.started === null ? "" : ` (a driver started ${f.started})`;
+  const rearm =
+    f.failedRearm === null
+      ? ""
+      : ` Its re-arm under launch record ${f.failedRearm} ended without moving its ledger.`;
+  const framed = decision(
+    "drive",
+    `How should PR #${f.pr} get the review its drive stopped for?`,
+    "inspect",
+    "A re-arm on the same head reads the same reviewer check and stops the same way, so the reviewer has to review the head again, or the head has to change, before the drive can go on.",
+    `The drive stopped with exit ${f.exit}${started}: ${stopped}. The dispatcher offers no re-arm on that head.${rearm}`,
+    ["inspect", "hold"],
+  );
+  framed.decision.steps = [
+    "Have the reviewer review the current head again (re-run its check run on that head, which sends GitHub's rerequest action, or use the reviewer's own review command), or push a new commit; then re-arm the drive with the rearm label.",
+  ];
+  const inspect = framed.decision.call.options[0];
+  if (inspect !== undefined) {
+    inspect.summary =
+      "Request a new review of the head: re-run the reviewer's check run on it, or push a new commit. Re-arm the drive once the review is there or the head has changed.";
+    inspect.pay = [
+      "A person requests the review; a reviewer that fails again stops the drive again.",
+    ];
+  }
+  return framed;
 }
 
 function driveReadFailure(

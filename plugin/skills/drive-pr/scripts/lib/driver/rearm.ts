@@ -586,6 +586,7 @@ export async function recordDriveEvent(
     tree?: string;
     reviewerHead?: string;
     reviewerApp?: string;
+    reviewerGaveUp?: true;
   } | null = null,
   listingPages: number | null = null,
   until: string | null = null,
