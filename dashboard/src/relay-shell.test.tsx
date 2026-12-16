@@ -183,5 +183,21 @@ describe("shared Relay work model and WorkRecordLink", () => {
     expect(items.filter((item) => item.source === "need")).toHaveLength(
       line.needs.length + 1,
     );
+    expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
+  });
+
+  it("keeps independently selectable needs for the same target, stage and cause", () => {
+    const need = line.needs[0];
+    if (need === undefined) throw new Error("partial fixture missing need");
+    const secondReason = "A separate record also needs attention";
+    const items = relayWorkItems({
+      ...line,
+      needs: [...line.needs, { ...need, reason: secondReason }],
+    }).filter((item) => item.source === "need" && item.target === need.target);
+    expect(items.map((item) => item.reason)).toEqual([
+      need.reason,
+      secondReason,
+    ]);
+    expect(new Set(items.map((item) => item.id)).size).toBe(2);
   });
 });

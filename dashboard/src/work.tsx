@@ -31,7 +31,7 @@ import {
   WORK_KIND_ICONS,
 } from "./icons.ts";
 import { type LinkedWork, linkedWork } from "./linked.ts";
-import { type Forges, forgesOf, resolveWorkLink } from "./links.ts";
+import { forgesFor, resolveWorkLink } from "./links.ts";
 import { prNumber } from "./pr-state.ts";
 import {
   forgeStanding,
@@ -92,18 +92,6 @@ function forgeOf(url: string | null): { name: string | null; host: string } {
       host === "github.com" || host.endsWith(".github.com") ? "GitHub" : null,
     host,
   };
-}
-
-const forgesByLine = new WeakMap<LineSnapshot, Forges>();
-
-/** What the line's links tell, worked out once per line. */
-function forgesFor(line: LineSnapshot | null): Forges | null {
-  if (line === null) return null;
-  const known = forgesByLine.get(line);
-  if (known !== undefined) return known;
-  const forges = forgesOf(line);
-  forgesByLine.set(line, forges);
-  return forges;
 }
 
 /** The title the line holds for a target, where no prop gave one. */
@@ -305,18 +293,10 @@ function prShape(
 /** A pull request that leads its card: the forge's read of it and the line's story. */
 function LeadPr(props: WorkProps & { pr: string }) {
   const { line } = useContext(StandingSource);
-  const forges = forgesFor(line);
   const fact: DashboardPr | null = usePrFact(props.repo, props.target);
   const standing = useStanding(props.repo, props.pr, fact);
   const forge = forgeStanding(line, props.repo, Number(props.pr), fact);
-  const url = resolveWorkLink(
-    props.repo,
-    props.target,
-    fact?.url ?? props.url,
-    forges,
-  );
-  const title =
-    fact?.title ?? props.title ?? titleFromLine(line, props.repo, props.target);
+  const { url, title } = identityLinkAndTitle(line, props, fact);
   return (
     <Identity
       shape={prShape({ ...props, url, lead: true }, forge, standing, title)}
@@ -324,12 +304,21 @@ function LeadPr(props: WorkProps & { pr: string }) {
   );
 }
 
+function identityLinkAndTitle(
+  line: LineSnapshot | null,
+  { repo, target, url, title }: WorkProps,
+  fact?: DashboardPr | null,
+) {
+  return {
+    url: resolveWorkLink(repo, target, fact?.url ?? url, forgesFor(line)),
+    title: fact?.title ?? title ?? titleFromLine(line, repo, target),
+  };
+}
+
 /** A pull request linked from an item's card: the line names only open ones, so it reads no forge. */
 function LinkedPr(props: WorkProps & { pr: string }) {
   const { line } = useContext(StandingSource);
-  const forges = forgesFor(line);
-  const url = resolveWorkLink(props.repo, props.target, props.url, forges);
-  const title = props.title ?? titleFromLine(line, props.repo, props.target);
+  const { url, title } = identityLinkAndTitle(line, props);
   return (
     <Identity
       shape={prShape({ ...props, url, lead: false }, "open", null, title)}
@@ -341,9 +330,7 @@ function LinkedPr(props: WorkProps & { pr: string }) {
 function Item(props: WorkProps & { lead: boolean }) {
   const { line } = useContext(StandingSource);
   const words = itemWords(trackerOf(line, props.repo));
-  const forges = forgesFor(line);
-  const url = resolveWorkLink(props.repo, props.target, props.url, forges);
-  const title = props.title ?? titleFromLine(line, props.repo, props.target);
+  const { url, title } = identityLinkAndTitle(line, props);
   return (
     <Identity
       shape={{

@@ -489,6 +489,17 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.435.0] - 2026-12-16
+
+### Added
+
+- The dispatch dashboard’s Work view brings work from multiple dispatchers
+  into one searchable queue. Review rounds show gaps where comment or thread
+  counts are missing.
+- Merge suggests an order for ready pull requests and shows which holds a
+  merge could release. Preview a different first choice or move it first in
+  both Merge and Work until you reload the page.
+
 ## [0.434.0] - 2026-12-16
 
 An epic whose sub-issues are all finished now closes only on a clean acceptance verdict.
@@ -15710,7 +15721,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.434.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.435.0...HEAD
+[0.435.0]: https://github.com/jig-harness/jig/compare/v0.434.0...v0.435.0
 [0.434.0]: https://github.com/jig-harness/jig/compare/v0.433.1...v0.434.0
 [0.433.1]: https://github.com/jig-harness/jig/compare/v0.433.0...v0.433.1
 [0.433.0]: https://github.com/jig-harness/jig/compare/v0.432.0...v0.433.0

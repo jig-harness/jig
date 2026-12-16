@@ -125,6 +125,18 @@ export function forgesOf(line: LineSnapshot | null): Forges {
   return forges;
 }
 
+const forgesByLine = new WeakMap<LineSnapshot, Forges>();
+
+/** Reuse the link map for all records from one scoped line. */
+export function forgesFor(line: LineSnapshot | null): Forges | null {
+  if (line === null) return null;
+  const known = forgesByLine.get(line);
+  if (known !== undefined) return known;
+  const forges = forgesOf(line);
+  forgesByLine.set(line, forges);
+  return forges;
+}
+
 /** The pull-request bases, titles and links the targets carry; the first of a target wins. */
 function noteForges(forges: Forges, linked: Linked[]): void {
   for (const { url } of linked) {
