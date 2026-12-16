@@ -108,7 +108,7 @@ function parseCliTimeout(value: string): Outcome<number, "usage"> {
 /** Parse `--max-turns <n>` as a positive safe whole number. */
 function parseCliMaxTurns(value: string): Outcome<number, "usage"> {
   const trimmed = value.trim();
-  const parsed = /^[0-9]+$/.test(trimmed) ? Number(trimmed) : NaN;
+  const parsed = /^[0-9]+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
   if (!Number.isSafeInteger(parsed) || parsed < 1)
     return failed(
       "usage",

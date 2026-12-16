@@ -166,29 +166,26 @@ function interrupted(
   };
 }
 
-function foldEvent(
-  state: StreamState,
-  event: Record<string, unknown>,
-): StreamState {
+function foldEvent(state: StreamState, event: Record<string, unknown>): void {
   if (event.type === "assistant") foldAssistant(state, event);
   else if (event.type === "result" && isResultEvent(event)) {
     state.result = event;
     state.stale = false;
     state.textAfterResult = false;
   }
-  return state;
 }
 
 function parseStream(
   events: readonly Record<string, unknown>[],
 ): ClaudeJsonParsed {
-  const state = events.reduce(foldEvent, {
+  const state: StreamState = {
     result: null,
     stale: false,
     text: null,
     textId: null,
     textAfterResult: false,
-  });
+  };
+  for (const event of events) foldEvent(state, event);
   if (state.result === null) return interrupted(state.text ?? "", null);
   const last = completedResult(state.result, state.text);
   if (!state.stale) return last;
