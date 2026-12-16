@@ -9,7 +9,11 @@ machine settings. These are study instructions and synthetic examples.
 The [Procedures](../design/procedures.md#review) and
 [Exchange](../design/exchange.md#review) records agree. On 2026-12-15 the
 independent Codex reviewer `fresh_critique` reviewed both designs and their
-build order at `eba985beb69b3a04bbbad188ae3ca3d2f60df064`. After this protocol,
+build order at `eba985beb69b3a04bbbad188ae3ca3d2f60df064`. That review covers
+the designs at that commit. Both were edited before they merged, including
+the build rows for isolation and Exchange evaluation contributions. Those
+edits need an independent review, or a recorded disposition, before the
+work they touch is cleared. After this protocol,
 resolution with offline preview, isolation and local storage can proceed
 independently. The checks need resolution and isolation. The study needs
 all of them. Directory experiments remain separate.
@@ -20,7 +24,9 @@ Take the [trusted study example](../design/procedures.md#a-repository-uses-the-p
 independently of the history under test. For the pilot use `plugin/**` for
 machine settings and set the shared procedure's required `paths` to
 `["**"]` for repository-wide test routing. Keep the 5-minute timeout
-override. The examples below use short labels for full identifiers.
+override. The examples below use short labels for full identifiers. The
+table, pin and responses are illustrative. Concrete assets, reader versions,
+revisions and digests are frozen when the fixtures exist.
 
 | Instance | Source and assets | What the host resolves |
 | --- | --- | --- |
@@ -55,15 +61,25 @@ Keep both names on renames and all paths even when one path selects the case.
 Record exclusions with reasons before running either arm.
 
 - Set aside development cases, known incidents and matched clean controls
-  by endpoint in advance. Pair each incident with the nearest earlier
-  unused verified clean change in the same area and procedure, in
-  chronological incident order. Mark unmatched incidents separately.
+  by endpoint in advance. Take incidents in first-parent order, oldest
+  first. Pair each with the nearest earlier unused verified clean change
+  for the same procedure, within the range, whose set of change areas
+  equals the incident's under the change-area catalog at the range end.
+  Mark unmatched incidents separately.
   Keep development cases out of scoring. Report
   controls separately, including global dependencies and path-list fallbacks,
   a matching default, an accepted but ignored setting and a synthetic mismatch.
+- For machine settings, the sealed study maps each probed setting to its
+  configuration reference entry and reader files. A case covers every mapped
+  setting whose entry or reader its change edits. Exclude a change that
+  affects none, with that reason, before ranking.
 - Exclude proven path misses and, for CI, known deliberate full runs, held
   and mirrored jobs. Missing paths, revisions or routing
   inputs leave eligibility unknown. Keep such cases in the pool as incomplete.
+  Hold and mirror status and deliberate full runs need matching archived
+  event evidence. Without it, keep the CI case as a simulation of selection,
+  mark those facts unknown and count it apart from event-verified cases in
+  the paired denominator.
   Rank remaining changes per procedure by ascending SHA-256 of UTF-8
   `pilot-v1/<instance>/<full head hash>`, breaking ties by head hash.
   Take the first 30 or all if fewer. Never replace a failed pair.
@@ -102,8 +118,13 @@ enablement through the reader and the behavior it controls.
 
 Give the judge the same snapshot and frozen response as untrusted data,
 even for an empty list. Require a disposition per baseline identifier.
+D's judge response is
+`{"version":1,"case":"D","status":"complete","dispositions":[{"id":"A","decision":"uncertain","evidence":["R","S"],"reason":"The reference may describe another layer."}],"additions":[]}`.
+
 For negative control T the historical plan selects every test, and the check attributes
-that to missing ownership (B). The judge returns
+that to missing ownership (B). Its frozen response is
+`{"version":1,"case":"T","status":"complete","findings":[{"id":"B","kind":"full-suite","scope":"services/example","cause":"missing-test-owner","evidence":["F","O"],"claim":"No area covering the change owns its tests.","recommendation":"Narrow the selection."}]}`.
+The judge returns
 
 ```json
 {"version":1,"case":"T","status":"complete","dispositions":[
@@ -119,7 +140,8 @@ Additions use the check finding shape. Reject malformed, duplicate,
 wrong-case, missing or ungrounded responses, including references outside
 the case. Preserve the baseline on judge failure. Record partial evidence,
 timeouts and failed redaction as incomplete wherever required facts are lost.
-A pair requires both valid reports on the same complete required inputs.
+A pair requires both first attempts to produce valid, complete reports on
+the same complete required inputs.
 Only the first scheduled attempt per arm counts. List incomplete pairs,
 reasons, retries and their costs separately, outside paired counts.
 
@@ -132,7 +154,13 @@ Only the host may send the approved sanitized inference request. Stop on
 route drift, failed confinement probes, revoked grants or a policy violation.
 Recheck before launch and send. Never fall back or retry automatically.
 
-Run serially. Limit each check and each judge session to 5 minutes, each
+Run serially. For each procedure, run the ordinary pairs first in ranked
+order, then incidents and controls in incident order, with the check before
+the judge in each pair. Before each send, durably record the attempt and its
+reservation. On resumption, an attempt with that record and no settled
+result counts as the first attempt. Never resend it. Keep it incomplete,
+its charge recorded as unresolved and its reservation held until provider
+usage is reconciled. Limit each check and each judge session to 5 minutes, each
 request to 16,000 input and 4,000 total generated tokens including reasoning,
 and each procedure to **US$20** including controls, retries and failures.
 Reserve the enforceable worst-case charge through the
@@ -152,21 +180,22 @@ once, with evidence. Require reproducible support for confirmed, contrary
 evidence for refuted and use unknown otherwise. Absence of a fix proves
 nothing. Lock grades before restoring arm labels.
 
-Match across arms by case, normalized scope and cause. Count that group
-once per arm. Within it, merge only equivalent actions. Grade each distinct
-recommendation independently. Give the group the common actionable grade
-within that arm, or unknown for conflicting grades or incompatible actions.
-Keep factual grades visible. An observation without advice earns no action
-credit.
+Match across arms by case, normalized scope and cause, and match each
+distinct recommendation within that group by equivalence. Grade each
+distinct recommendation independently. Keep factual grades visible. An
+observation without advice earns no action credit.
 
-Compare the group's actionable grades, treating absence separately from
-unknown. Entering confirmed counts as a gain and leaving it as a loss.
-Entering refuted introduces an alarm and leaving it avoids one. Unchanged
-grades retain their status. If either action grade is unknown, record only
-uncertainty for that comparison. For example, replacing refuted advice to
-narrow selection with confirmed advice to assign an owner for the same
-gap yields one confirmed gain and one avoided alarm in a single paired
-group. Count that gain once toward the additions threshold.
+Compare recommendation by recommendation, treating absence separately from
+unknown. A confirmed one only in the assisted report is a gain and one only
+in the baseline is a loss, even if another confirmed action remains. A
+refuted one only in the assisted report introduces an alarm and one only in
+the baseline avoids one. One present in both arms retains its status,
+whatever its grade. An unknown one present in only one arm is an unknown
+difference. Count each of these outcomes at most once per group. For
+example, replacing refuted advice to narrow selection with confirmed advice
+to assign an owner for the same gap yields one confirmed gain and one
+avoided alarm in a single paired group. Count that gain once toward the
+additions threshold.
 
 | Synthetic finding | Judge | Independent grade | Paired effect |
 | --- | --- | --- | --- |
@@ -176,8 +205,9 @@ group. Count that gain once toward the additions threshold.
 | Separate control E, wording may mislead | Confirm | Unknown, ambiguous promise | Unknown retained |
 | Separate control F, disputed recommendation | Dismiss | Unknown | Unknown removed, no credit |
 
-A, B and C illustrate retention, dismissal and addition. T contributes
-its avoided alarm and gain only to the control report. None of these
+A, B and C illustrate retention, dismissal and addition. D tallies one
+valid retention. T tallies one avoided alarm and one gain, with no loss and
+no introduced alarm, only in the control report. None of these
 synthetic examples enters the ordinary sample.
 If B's recommendation were confirmed, count a valid loss. If unknown, count
 only uncertainty. A refuted addition introduces a false alarm.
@@ -189,7 +219,7 @@ Never infer missed defects or reviewer time saved.
 Apply these rules in order to ordinary cases alone.
 
 1. A stop, fewer than 20 complete pairs, missing grades or an unknown
-   actionable difference between arms calls for collecting missing evidence.
+   difference between arms calls for collecting missing evidence.
 2. Any valid loss or more than one introduced false alarm keeps checks alone.
 3. Evaluate the judge further only with at least two confirmed additions
    and at least as many avoided as introduced false alarms. Otherwise keep
@@ -201,8 +231,9 @@ Group recurrences by version 1 identity, for example
 `(Jig, machine-defaults, progress_review.enabled, stale-default)`. Preserve
 study, case, arm and attempt on each observation. For D/A record the
 maintainer's decision, reason, date and correction reference once. Recheck
-within 7 days of the correction. Require agreement on both original probes
-at the corrected revision with no behavior change. Only a complete
+within 7 days of the correction. At the corrected revision, run both
+original probes, omission and explicit enablement. Each must match its
+corrected statement and behave as it did originally. Only a complete
 same-scope recheck can resolve the finding. Missing evidence leaves
 the outcome pending, overdue after the deadline. Reopen on recurrence.
 Replay cannot close a live finding.
