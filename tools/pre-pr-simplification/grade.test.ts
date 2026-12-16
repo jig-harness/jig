@@ -224,7 +224,62 @@ describe("scenarios and grading", () => {
     expect(graded.comprehension.human.ordinary.paired.pairedKeys).toBe(0);
     expect(graded.outcome).toBe("withhold-judgement");
     expect(graded.reasons).toContain(
-      "no paired ordinary-case comprehension evidence compares baseline and simplified readings",
+      "paired ordinary-case comprehension coverage (0) is below the minimum valid-addition sample (2)",
+    );
+  });
+
+  it("withholds judgement when paired comprehension does not cover the ordinary sample", () => {
+    const data = buildTrialWarrantedData();
+    const sample = selectSample(data.rawCases);
+    const cases = new Map(sample.cases.map((c) => [c.id, c]));
+    const packets = new Map(
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
+    );
+    const findings = readFindings(data.rawFindings, cases, packets);
+    const explanations = readExplanations(
+      data.rawExplanations.filter(
+        (row) => !(row.case === "case-06" && row.variant === "simplified"),
+      ),
+      cases,
+      packets,
+    );
+    const packet = buildGradingPacket(
+      findings.findings,
+      explanations.explanations,
+      cases,
+      1,
+    );
+    const verdicts = [
+      ...packet.simplifications.map((entry) => ({
+        id: entry.id,
+        verdict: "valid-simplification",
+        evidence: "Graded.",
+      })),
+      ...packet.comprehensions.map((entry) => ({
+        id: entry.id,
+        verdict: "accurate",
+        evidence: "Matches established fact.",
+      })),
+    ];
+    const { attempts, onExcluded } = readAttempts(
+      data.rawAttempts,
+      cases,
+      new Set(),
+    );
+    const graded = gradeStudy(
+      sample,
+      explanations.explanations,
+      packet,
+      verdicts,
+      attempts,
+      onExcluded,
+      readLimits(data.limits),
+    );
+
+    expect(graded.comprehension.ordinaryPairedCases).toBe(1);
+    expect(graded.outcome).toBe("withhold-judgement");
+    expect(graded.reasons).toContain(
+      "paired ordinary-case comprehension coverage (1) is below the minimum valid-addition sample (2)",
     );
   });
 

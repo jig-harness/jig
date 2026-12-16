@@ -96,6 +96,7 @@ export interface ComprehensionSummary {
   modelProxy: ReaderKindComprehension;
   human: ReaderKindComprehension;
   hasMeasuredHumanComprehension: boolean;
+  ordinaryPairedCases: number;
 }
 
 export interface StageCost {
@@ -431,6 +432,7 @@ interface VariantCounts {
  * simplified) pair properly without overwriting or requiring the same readerId.
  */
 interface QuestionSlot {
+  caseId: string;
   isOrdinary: boolean;
   baseline: VariantCounts;
   simplified: VariantCounts;
@@ -525,6 +527,24 @@ function finalizeKind(
   };
 }
 
+function countOrdinaryPairedCases(
+  accumulators: Iterable<KindAccumulator>,
+): number {
+  const cases = new Set<string>();
+  for (const accumulator of accumulators) {
+    for (const slot of accumulator.slots.values()) {
+      if (
+        slot.isOrdinary &&
+        slot.baseline.decisive > 0 &&
+        slot.simplified.decisive > 0
+      ) {
+        cases.add(slot.caseId);
+      }
+    }
+  }
+  return cases.size;
+}
+
 export function scoreComprehension(
   packet: GradingPacket,
   verdictsById: ReadonlyMap<string, ParsedVerdict>,
@@ -561,6 +581,7 @@ export function scoreComprehension(
     if (verdict !== "unknown") {
       const slotKey = `${owner.case}\0${owner.question}`;
       const slot = bucket.slots.get(slotKey) ?? {
+        caseId: owner.case,
         isOrdinary,
         baseline: { decisive: 0, errors: 0 },
         simplified: { decisive: 0, errors: 0 },
@@ -578,6 +599,7 @@ export function scoreComprehension(
       modelProxy,
       human,
       hasMeasuredHumanComprehension: human.readers > 0,
+      ordinaryPairedCases: countOrdinaryPairedCases(Object.values(acc)),
     },
     decisive,
     unknown,

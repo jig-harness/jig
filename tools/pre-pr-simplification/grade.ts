@@ -310,9 +310,7 @@ interface DecisionInput {
 
 function hasPairedOrdinaryComprehension(input: DecisionInput): boolean {
   return (
-    input.comprehension.modelProxy.ordinary.paired.pairedKeys +
-      input.comprehension.human.ordinary.paired.pairedKeys >
-    0
+    input.comprehension.ordinaryPairedCases >= input.limits.minValidAdditions
   );
 }
 
@@ -430,7 +428,7 @@ function decideOutcome(input: DecisionInput): {
     return {
       outcome: "withhold-judgement",
       reasons: [
-        "no paired ordinary-case comprehension evidence compares baseline and simplified readings",
+        `paired ordinary-case comprehension coverage (${input.comprehension.ordinaryPairedCases}) is below the minimum valid-addition sample (${input.limits.minValidAdditions})`,
       ],
       humanTrialNote: null,
     };
