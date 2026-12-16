@@ -30,8 +30,8 @@ import { log } from "../../shared/log.ts";
 import { currentMs } from "../../shared/time.ts";
 import { failureText } from "./text.ts";
 import type { Lock } from "../receipts.ts";
-import { holdingRecords, sharesSlot, slotsOf, type Slots } from "./accounts.ts";
-import { shiftHeld, shiftRecordHeld } from "./slot-holds.ts";
+import { slotsOf, type Slots } from "./accounts.ts";
+import { sharesAnySlot, shiftHeld, shiftRecordHeld } from "./slot-holds.ts";
 import {
   liveReservations,
   type Reservation,
@@ -283,9 +283,10 @@ function countRecord(state: ApplyState, record: LaunchRecord): void {
   const slots: Slots | undefined = slotsOf(state.table, record);
   if (
     slots !== undefined &&
-    !sharesSlot(
+    !sharesAnySlot(
       state.table.map((s) => s.account),
-      holdingRecords(state.records),
+      state.records,
+      state.drivers,
       record,
     )
   )

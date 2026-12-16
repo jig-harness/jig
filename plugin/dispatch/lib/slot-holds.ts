@@ -9,7 +9,12 @@ import { accountOf } from "./account-of.ts";
 import { launchStage } from "./account-cursor.ts";
 import { shiftStageHeld, type StageHeld } from "./account-stage-caps.ts";
 import type { ServedStage } from "./account-stages.ts";
-import { type HostDriver, unrecordedDrivers } from "./host-drivers.ts";
+import {
+  type HostDriver,
+  type HostDrivers,
+  unrecordedDriverMatches,
+  unrecordedDrivers,
+} from "./host-drivers.ts";
 import { holds, type LaunchRecord, type ReadRecord } from "./launches.ts";
 import type { MachineAccount } from "./machine-config.ts";
 
@@ -100,4 +105,44 @@ export function shiftRecordHeld(
   sign: 1 | -1,
 ): void {
   if (slots !== undefined) shiftHeld(slots, launchStage(record), sign);
+}
+
+/** Whether a takeover shares the slot of the record or live host driver it replaces on the same account. */
+export function sharesAnySlot(
+  accounts: MachineAccount[],
+  records: readonly ReadRecord[],
+  drivers: HostDrivers | undefined,
+  record: LaunchRecord,
+): boolean {
+  if (
+    record.replaces !== null &&
+    sharesSlot(accounts, holdingRecords(records), record)
+  )
+    return true;
+  return drivers?.ok === true && record.replacesHostDriver !== undefined
+    ? unrecordedDriverMatches(
+        accounts,
+        records,
+        drivers.value,
+        accountOf(accounts, record) ?? undefined,
+        record.replacesHostDriver,
+      )
+    : false;
+}
+
+/**
+ * Take a record out of the slot counts: its own slot goes back unless it
+ * shared one, and a holding takeover that replaced it now holds the slot
+ * under its own stage. `records` is the set after the removal.
+ */
+export function releaseRecordHeld(
+  slots: { held: number; heldByStage?: StageHeld } | undefined,
+  records: readonly ReadRecord[],
+  removed: LaunchRecord,
+  shared: boolean,
+): void {
+  if (shared) return;
+  shiftRecordHeld(slots, removed, -1);
+  for (const { record } of records.filter((r) => holds(r.state)))
+    if (record.replaces === removed.id) shiftRecordHeld(slots, record, 1);
 }

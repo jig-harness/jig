@@ -13,7 +13,7 @@ release: minor
   falls back to an account that escalates repairs, as it does under
   `max_per_account: 0`). A local `max_per_account` below a machine-file cap
   lowers that cap rather than refusing the local file. A takeover that shares its
-  replaced record's slot is never refused by a cap. Waits name the capped
+  replaced record's slot is never refused by a cap with room left in it. Waits name the capped
   stage and its `held/cap`; the receipt and `jig dispatch line --json`
   (`stageCaps`) show each capped stage's occupancy. See
   [CONFIGURATION.md](../plugin/CONFIGURATION.md).

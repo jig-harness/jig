@@ -568,17 +568,38 @@ function fallbackUnlocked(
   if (all.ok)
     return { config: record(all.value, edits.value, source), problems: [] };
 
-  // Retain every saved edit the current machine file still permits.
+  // Retain every saved edit the current machine file still permits; the edits
+  // of one account stand or fall together, since a cap and a ceiling depend on each other.
   const accepted: Edit[] = [];
   const problems: string[] = [];
   let config = base;
+  const groups = new Map<string, Edit[]>();
   for (const edit of edits.value) {
-    const next = applyEdits(values, [...accepted, edit], base, parse);
+    const key = edit.account === undefined ? "" : `account:${edit.account}`;
+    const group = groups.get(key) ?? [];
+    group.push(edit);
+    groups.set(key, group);
+  }
+  const batches = [
+    ...[...groups].filter(([key]) => key !== "").map(([, group]) => group),
+    ...(groups.get("") ?? []).map((edit) => [edit]),
+  ];
+  for (const batch of batches) {
+    const next = applyEdits(values, [...accepted, ...batch], base, parse);
     if (next.ok) {
-      accepted.push(edit);
+      accepted.push(...batch);
       config = next.value;
-    } else {
-      problems.push(`saved setting ${edit.path}: ${next.failure.reason}`);
+      continue;
+    }
+    // A batch that fails together may still hold edits that stand alone.
+    for (const edit of batch) {
+      const single = applyEdits(values, [...accepted, edit], base, parse);
+      if (single.ok) {
+        accepted.push(edit);
+        config = single.value;
+      } else {
+        problems.push(`saved setting ${edit.path}: ${single.failure.reason}`);
+      }
     }
   }
   return { config: record(config, accepted, source), problems };

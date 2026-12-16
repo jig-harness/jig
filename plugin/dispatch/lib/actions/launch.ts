@@ -14,15 +14,10 @@ import {
   notAdmitted,
   refreshWalls,
   replaySlotBlock,
-  holdingRecords,
-  sharesSlot as takeoverShares,
   type Slots,
   slotsOf,
 } from "../accounts.ts";
-import {
-  unrecordedDriverMatches,
-  takeoverHostDriver,
-} from "../host-drivers.ts";
+import { takeoverHostDriver } from "../host-drivers.ts";
 import { servesLaunch } from "../account-tiers.ts";
 import {
   admission,
@@ -68,7 +63,11 @@ import type {
   Stage,
 } from "../types.ts";
 import { detachedField, type SessionsReport } from "../runtime/port.ts";
-import { shiftRecordHeld } from "../slot-holds.ts";
+import {
+  releaseRecordHeld,
+  shiftRecordHeld,
+  sharesAnySlot,
+} from "../slot-holds.ts";
 import { leftBehind } from "./followup-lane.ts";
 import { openRoomWait, takeOpen } from "./open-budget.ts";
 import { type Admitting, type ActYield, slowly } from "../act-yield.ts";
@@ -323,24 +322,12 @@ async function callLaunch(
 }
 /** Whether a takeover shares the slot of the record or live host driver it replaces on the same account. */
 function sharesSlot(state: ApplyState, record: LaunchRecord): boolean {
-  if (
-    record.replaces !== null &&
-    takeoverShares(
-      state.table.map((s) => s.account),
-      holdingRecords(state.records),
-      record,
-    )
-  )
-    return true;
-  return state.drivers?.ok === true && record.replacesHostDriver !== undefined
-    ? unrecordedDriverMatches(
-        state.table.map((s) => s.account),
-        state.records,
-        state.drivers.value,
-        slotsOf(state.table, record)?.account.name,
-        record.replacesHostDriver,
-      )
-    : false;
+  return sharesAnySlot(
+    state.table.map((s) => s.account),
+    state.records,
+    state.drivers,
+    record,
+  );
 }
 
 /** A lost earlier answer might have started the wrapper, so only known failures release it. */
@@ -353,8 +340,12 @@ function release(state: ApplyState, record: LaunchRecord): void {
   removeRecord(record.id, state.root);
   giveBackLaunch(record);
   state.records = state.records.filter((r) => r.record.id !== record.id);
-  if (!sharesSlot(state, record))
-    shiftRecordHeld(slotsOf(state.table, record), record, -1);
+  releaseRecordHeld(
+    slotsOf(state.table, record),
+    state.records,
+    record,
+    sharesSlot(state, record),
+  );
 }
 
 /** What a record acts on, as a launch's outcome names it. */
@@ -908,8 +899,12 @@ export function dropPendingRecord(
     return false;
   giveBackLaunch(record);
   state.records = state.records.filter((r) => r.record.id !== record.id);
-  if (!sharesSlot(state, record))
-    shiftRecordHeld(slotsOf(state.table, record), record, -1);
+  releaseRecordHeld(
+    slotsOf(state.table, record),
+    state.records,
+    record,
+    sharesSlot(state, record),
+  );
   return true;
 }
 
