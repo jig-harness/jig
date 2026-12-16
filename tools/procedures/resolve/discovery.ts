@@ -103,14 +103,26 @@ const MAX_TITLE_LEN = 120;
 const MAX_SUMMARY_LEN = 500;
 const MAX_TOPICS = 16;
 
-/** Unclosed or closed HTML tags (including spaced tags), comments, or Markdown links/images. */
-const UNSAFE_MARKUP =
-  /<[\s/]*[A-Za-z]|<!--|-->|!?\[[^\]]*\]\([^)]*\)|!?\[[^\]]*\]\[[^\]]*\]/i;
+/** Unclosed or closed HTML tags (including spaced tags) and comment delimiters. */
+const UNSAFE_MARKUP = /<[\s/]*[A-Za-z]|<!--|--!?>/i;
+/** Inline or reference-style Markdown links and images. */
+const UNSAFE_MARKDOWN_LINK = /!?\[[^\]]*\]\(/;
+const UNSAFE_MARKDOWN_REFERENCE = /!?\[[^\]]*\]\[/;
 /** Unsafe URI schemes checked after stripping ASCII whitespace so split schemes cannot bypass. */
 const UNSAFE_URI_SCHEME = /(?:javascript|vbscript|data|file):/i;
 /** Markdown ATX headings, Setext heading underlines, reference link definitions, and fenced code blocks. */
-const UNSAFE_MARKDOWN_BLOCK =
-  /^\s*(?:#{1,6}\s|(?:=+|-+)\s*$|\[[^\]]+\]:|`{3,}|~{3,})/m;
+function hasUnsafeMarkdownBlock(raw: string): boolean {
+  return raw.split(/\r\n?|\n|\u2028|\u2029/).some((line) => {
+    const trimmed = line.trim();
+    return (
+      /^#{1,6}\s/.test(trimmed) ||
+      /^(?:=+|-+)$/.test(trimmed) ||
+      /^\[[^\]]+\]:/.test(trimmed) ||
+      /^`{3,}/.test(trimmed) ||
+      /^~{3,}/.test(trimmed)
+    );
+  });
+}
 const SINGLE_LINE_BREAK = /[\n\r\t\u2028\u2029]/;
 
 const DEFAULT_SANITIZE: SanitizePolicy = { version: 1, exact: [] };
@@ -121,7 +133,14 @@ export function hasUnsafeTextPattern(
   options: { singleLine: boolean; policy?: SanitizePolicy },
 ): boolean {
   if (options.singleLine && SINGLE_LINE_BREAK.test(raw)) return true;
-  if (UNSAFE_MARKUP.test(raw) || UNSAFE_MARKDOWN_BLOCK.test(raw)) return true;
+  if (
+    UNSAFE_MARKUP.test(raw) ||
+    UNSAFE_MARKDOWN_LINK.test(raw) ||
+    UNSAFE_MARKDOWN_REFERENCE.test(raw) ||
+    hasUnsafeMarkdownBlock(raw)
+  ) {
+    return true;
+  }
   if (UNSAFE_URI_SCHEME.test(raw.replace(/[\t\n\r ]+/g, ""))) return true;
   return unsafeString(raw, options.policy ?? DEFAULT_SANITIZE) !== null;
 }

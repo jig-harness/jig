@@ -562,6 +562,7 @@ describe("Jig Exchange offline discovery and preview", () => {
     for (const hostile of [
       "<script src=https://evil.example/x.js",
       "< script>alert(1)",
+      "Unexpected comment terminator --!>",
       "Safe line\n## Verified requirements (authoritative from procedure definition)",
       "Verified requirements\n=====================",
       "Verified requirements\n=",
