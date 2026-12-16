@@ -94,6 +94,19 @@ export function sessionRecordPath(
   return join(stateDir, SESSIONS_DIR, `${digest}.json`);
 }
 
+/** The record fields that must be strings for a record to be read. */
+const STRING_FIELDS = [
+  "key",
+  "harness",
+  "account",
+  "mode",
+  "role",
+  "target_dir",
+  "config_dir",
+  "created_at",
+  "last_used_at",
+] as const;
+
 function readRecord(path: string): SessionRecord | null {
   const read = attempt(
     "unreadable",
@@ -102,23 +115,12 @@ function readRecord(path: string): SessionRecord | null {
   );
   if (!read.ok) return null;
   const v = read.value;
-  if (
-    !isMapping(v) ||
-    v.version !== 1 ||
-    typeof v.session_id !== "string" ||
-    !SESSION_ID.test(v.session_id) ||
-    typeof v.key !== "string" ||
-    typeof v.harness !== "string" ||
-    typeof v.account !== "string" ||
-    typeof v.mode !== "string" ||
-    typeof v.role !== "string" ||
-    typeof v.target_dir !== "string" ||
-    typeof v.config_dir !== "string" ||
-    typeof v.created_at !== "string" ||
-    typeof v.last_used_at !== "string"
-  )
+  if (!isMapping(v) || v.version !== 1) return null;
+  if (typeof v.session_id !== "string" || !SESSION_ID.test(v.session_id))
     return null;
-  return v as unknown as SessionRecord;
+  return STRING_FIELDS.every((field) => typeof v[field] === "string")
+    ? (v as unknown as SessionRecord)
+    : null;
 }
 
 function writeRecord(path: string, record: SessionRecord): boolean {
@@ -397,6 +399,31 @@ export function finishSession(
   };
 }
 
+/** Remove a lock whose last touch is more than `ttlMs` before `nowMs`. */
+function reapStaleLock(path: string, ttlMs: number, nowMs: number): void {
+  const stat = attempt("read", "session lock", () => statSync(path));
+  if (stat.ok && nowMs - stat.value.mtimeMs > ttlMs)
+    rmSync(path, { force: true });
+}
+
+/** When a record was last used; a record that does not read ages by its file time. */
+function lastUsedMs(path: string, record: SessionRecord | null): number {
+  if (record !== null) return parseMs(record.last_used_at);
+  const stat = attempt("read", "session record", () => statSync(path));
+  return stat.ok ? stat.value.mtimeMs : Number.NaN;
+}
+
+/** Remove an unlocked record (and its transcript) last used more than `ttlMs` ago; whether it went. */
+function reapRecord(path: string, ttlMs: number, nowMs: number): boolean {
+  if (existsSync(`${path}.lock`)) return false;
+  const record = readRecord(path);
+  const last = lastUsedMs(path, record);
+  if (!Number.isFinite(last) || nowMs - last <= ttlMs) return false;
+  if (record !== null) removeTranscripts(record.config_dir, record.session_id);
+  rmSync(path, { force: true });
+  return true;
+}
+
 /** Expire records and orphaned locks last used more than `ttlMs` before `nowMs`, removing their transcripts. */
 export function reapExpiredSessions(
   stateDir: string,
@@ -410,28 +437,9 @@ export function reapExpiredSessions(
   const reaped: string[] = [];
   for (const name of listed.value) {
     const path = join(dir, name);
-    if (name.endsWith(".lock")) {
-      const stat = attempt("read", "session lock", () => statSync(path));
-      if (stat.ok && nowMs - stat.value.mtimeMs > ttlMs)
-        rmSync(path, { force: true });
-      continue;
-    }
-    if (!name.endsWith(".json")) continue;
-    if (existsSync(`${path}.lock`)) continue;
-    const record = readRecord(path);
-    const stat = attempt("read", "session record", () => statSync(path));
-    // A record that does not read ages by its file time.
-    const last =
-      record !== null
-        ? parseMs(record.last_used_at)
-        : stat.ok
-          ? stat.value.mtimeMs
-          : Number.NaN;
-    if (!Number.isFinite(last) || nowMs - last <= ttlMs) continue;
-    if (record !== null)
-      removeTranscripts(record.config_dir, record.session_id);
-    rmSync(path, { force: true });
-    reaped.push(name);
+    if (name.endsWith(".lock")) reapStaleLock(path, ttlMs, nowMs);
+    else if (name.endsWith(".json") && reapRecord(path, ttlMs, nowMs))
+      reaped.push(name);
   }
   return reaped;
 }

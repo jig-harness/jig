@@ -424,6 +424,57 @@ function redactManifest(
   return { json, manifest: cleanManifest };
 }
 
+/** The fields every manifest of a run opens with. */
+function manifestHeader(
+  ctx: WorkerRunContext,
+  repo: string,
+  finishedMs: number,
+  runWallMs: number,
+) {
+  return {
+    version: 1,
+    run_id: ctx.runId,
+    role: ctx.role,
+    mode: ctx.mode,
+    dir: ctx.targetDir,
+    repo,
+    state_dir: ctx.runDir,
+    keep: ctx.keep,
+    started_at: ctx.startedAt,
+    finished_at: isoFromMs(finishedMs),
+    wall_ms: runWallMs,
+  } as const;
+}
+
+/** One result per brief of a run that never spawned a worker. */
+function unspawnedBriefs(
+  ctx: WorkerRunContext,
+  params: {
+    inboxPathOf: (id: string, index: number) => string;
+    status: "refused" | "failed";
+    wallMs: number;
+    treeClean: boolean | null;
+    error: string;
+  },
+): WorkerBriefResult[] {
+  return ctx.briefIds.map((id, i) =>
+    makeUnspawnedBriefResult({
+      id,
+      briefPath: ctx.briefPaths[i] ?? "",
+      inboxPath: params.inboxPathOf(id, i),
+      outboxDir: ctx.outboxDir,
+      status: params.status,
+      role: ctx.role,
+      mode: ctx.mode,
+      wallMs: params.wallMs,
+      treeClean: params.treeClean,
+      parentSession: ctx.parentSession,
+      error: params.error,
+      sessionKey: ctx.sessionKey,
+    }),
+  );
+}
+
 function buildRefusalManifest(
   ctx: WorkerRunContext,
   repo: string,
@@ -432,22 +483,13 @@ function buildRefusalManifest(
 ): WorkerManifest {
   const finishedMs = currentMs();
   const runWallMs = Math.max(0, finishedMs - ctx.runStartMs);
-  const briefs = ctx.briefIds.map((id, i) =>
-    makeUnspawnedBriefResult({
-      id,
-      briefPath: ctx.briefPaths[i] ?? "",
-      inboxPath: join(ctx.inboxDir, `${id}.md`),
-      outboxDir: ctx.outboxDir,
-      status: "refused",
-      role: ctx.role,
-      mode: ctx.mode,
-      wallMs: runWallMs,
-      treeClean: null,
-      parentSession: ctx.parentSession,
-      error: reason,
-      sessionKey: ctx.sessionKey,
-    }),
-  );
+  const briefs = unspawnedBriefs(ctx, {
+    inboxPathOf: (id) => join(ctx.inboxDir, `${id}.md`),
+    status: "refused",
+    wallMs: runWallMs,
+    treeClean: null,
+    error: reason,
+  });
   for (const brief of briefs) {
     appendWorkerTelemetry(
       buildTelemetryRecord({
@@ -466,17 +508,7 @@ function buildRefusalManifest(
   }
   return redactManifest(
     {
-      version: 1,
-      run_id: ctx.runId,
-      role: ctx.role,
-      mode: ctx.mode,
-      dir: ctx.targetDir,
-      repo,
-      state_dir: ctx.runDir,
-      keep: ctx.keep,
-      started_at: ctx.startedAt,
-      finished_at: isoFromMs(finishedMs),
-      wall_ms: runWallMs,
+      ...manifestHeader(ctx, repo, finishedMs, runWallMs),
       exit_code: WORKER_EXITS.REFUSED,
       tree_clean: null,
       refusal: { code, reason },
@@ -494,22 +526,13 @@ function writeSnapshotErrorManifest(
 ): WorkerManifest {
   const finishedMs = currentMs();
   const runWallMs = Math.max(0, finishedMs - ctx.runStartMs);
-  const briefs = ctx.briefIds.map((id, i) =>
-    makeUnspawnedBriefResult({
-      id,
-      briefPath: ctx.briefPaths[i] ?? "",
-      inboxPath: inboxPaths[i] ?? "",
-      outboxDir: ctx.outboxDir,
-      status: "failed",
-      role: ctx.role,
-      mode: ctx.mode,
-      wallMs: runWallMs,
-      treeClean: false,
-      parentSession: ctx.parentSession,
-      error,
-      sessionKey: ctx.sessionKey,
-    }),
-  );
+  const briefs = unspawnedBriefs(ctx, {
+    inboxPathOf: (_id, i) => inboxPaths[i] ?? "",
+    status: "failed",
+    wallMs: runWallMs,
+    treeClean: false,
+    error,
+  });
   for (const brief of briefs) {
     writeFileSync(
       brief.outbox_md,
@@ -538,17 +561,7 @@ function writeSnapshotErrorManifest(
   }
   const { json, manifest } = redactManifest(
     {
-      version: 1,
-      run_id: ctx.runId,
-      role: ctx.role,
-      mode: ctx.mode,
-      dir: ctx.targetDir,
-      repo,
-      state_dir: ctx.runDir,
-      keep: ctx.keep,
-      started_at: ctx.startedAt,
-      finished_at: isoFromMs(finishedMs),
-      wall_ms: runWallMs,
+      ...manifestHeader(ctx, repo, finishedMs, runWallMs),
       exit_code: WORKER_EXITS.FAILED,
       tree_clean: false,
       refusal: null,
@@ -790,17 +803,7 @@ function finalizeRunManifest(params: {
   const allSecrets = presentEntries.flatMap((entry) => entry.secrets);
   const { json, manifest } = redactManifest(
     {
-      version: 1,
-      run_id: ctx.runId,
-      role: ctx.role,
-      mode: ctx.mode,
-      dir: ctx.targetDir,
-      repo,
-      state_dir: ctx.runDir,
-      keep: ctx.keep,
-      started_at: ctx.startedAt,
-      finished_at: isoFromMs(finishedMs),
-      wall_ms: runWallMs,
+      ...manifestHeader(ctx, repo, finishedMs, runWallMs),
       exit_code: exitCode,
       tree_clean: treeClean,
       refusal: allRefused && firstRefusal ? firstRefusal : null,
