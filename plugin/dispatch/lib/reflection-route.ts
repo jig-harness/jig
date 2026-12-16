@@ -1,7 +1,8 @@
 /**
- * The reflection route: each class that recurs (`recurring.ts`) recorded as
- * one finding in the reflection store per week, at the end of a tick, after
- * every launch. It records and never steers: it changes no cap, expectation,
+ * The reflection route: each class that recurs (`recurring.ts`), and each
+ * infrastructure anomaly of the newest line that repeats or is terminal
+ * (`reflection-anomalies.ts`), recorded as one finding in the reflection store
+ * per week, at the end of a tick, after every launch. It records and never steers: it changes no cap, expectation,
  * nudge or other dial, and what to change stays a person's decision in
  * `/jig:review-reflections`.
  *
@@ -53,7 +54,12 @@ import {
   storeCommand,
 } from "../../skills/reflect/scripts/lib/store-client.ts";
 import { stateRoot } from "../receipts.ts";
-import type { RecurringClass } from "./dashboard-contract.ts";
+import type { LineNeed, RecurringClass } from "./dashboard-contract.ts";
+import {
+  anomalyFindingEvent,
+  anomalyFindingId,
+  recordableAnomalies,
+} from "./reflection-anomalies.ts";
 import { dateIn, hostTimeZone, isoWeekIn, wallClockIn } from "./host-time.ts";
 import {
   addFinding,
@@ -128,7 +134,12 @@ export interface RouteOptions {
   root?: string;
   /** What the tick has left of its deadline, which an append's deadline is cut to; `null` for no limit. */
   timeLeftMs?: number | null;
+  /** The newest line's needs, whose repeated or terminal infrastructure anomalies are recorded (`reflection-anomalies.ts`); read once, only when a repository's route is on. */
+  needs?: () => readonly LineNeed[];
 }
+
+/** The options with the newest line's needs read once. */
+type RunOptions = Omit<RouteOptions, "needs"> & { needs: readonly LineNeed[] };
 
 /**
  * The repository's reflection settings: its default branch's configuration
@@ -352,7 +363,7 @@ interface RepoRun {
   db: Database;
   repo: RepoReflection;
   settings: ReflectionSettings;
-  options: RouteOptions;
+  options: RunOptions;
   timeZone: string;
   report: ReflectionReport;
   /** When the tick's time for the route ends, in epoch milliseconds; `null` for no limit. */
@@ -376,16 +387,55 @@ const failure = (
   reason,
 });
 
-/**
- * Keep a pending finding for each recurring class of the repository not
- * found before this week; in a tick that only reports, list them instead.
- */
-function findRecurrences(run: RepoRun): "no-time" | undefined {
-  const { db, repo, options, timeZone, report } = run;
+/** A finding the route may make: what names it, and its event, built only when it is kept. */
+interface Candidate {
+  found: (repository: string, week: string) => RecurrenceFinding;
+  event: (repository: string, week: string) => FindingEvent;
+}
+
+/** The repository's recurring classes and recordable anomalies, as findings it may make. */
+function candidates(run: RepoRun): Candidate[] {
+  const { db, repo, options, timeZone } = run;
   const recurring = [
     ...recurringClasses(db, options.nowMs, timeZone, repo.slug),
     ...stewardRecurrences(db, repo.slug, options.nowMs),
-  ];
+  ].map(
+    (r): Candidate => ({
+      found: (repository, week) => ({
+        id: findingId(repository, r, week),
+        repo: repo.slug,
+        stage: r.stage,
+        class: r.class,
+        week,
+      }),
+      event: (repository) =>
+        findingEvent(db, r, repository, options.nowMs, timeZone),
+    }),
+  );
+  const anomalies = recordableAnomalies(options.needs, repo.slug).map(
+    (need): Candidate => ({
+      found: (repository, week) => ({
+        id: anomalyFindingId(repository, need, week),
+        repo: repo.slug,
+        stage: need.stage,
+        class: need.signature,
+        week,
+      }),
+      event: (repository, week) =>
+        anomalyFindingEvent(need, repository, options.nowMs, week),
+    }),
+  );
+  return [...recurring, ...anomalies];
+}
+
+/**
+ * Keep a pending finding for each recurring class and each recordable
+ * anomaly of the repository not found before this week; in a tick that only
+ * reports, list them instead.
+ */
+function findRecurrences(run: RepoRun): "no-time" | undefined {
+  const { db, repo, options, timeZone, report } = run;
+  const recurring = candidates(run);
   if (recurring.length === 0) return undefined;
   // The Git reads below start only with time left to finish them.
   if (options.apply && secondsLeft(run) < 1) return "no-time";
@@ -399,20 +449,17 @@ function findRecurrences(run: RepoRun): "no-time" | undefined {
     return undefined;
   }
   const week = isoWeekIn(timeZone, options.nowMs);
+  const seen = new Set<string>();
   for (const r of recurring) {
-    const found = {
-      id: findingId(id.value, r, week),
-      repo: repo.slug,
-      stage: r.stage,
-      class: r.class,
-      week,
-    };
-    if (hasFinding(db, found.id)) continue;
+    const found = r.found(id.value, week);
+    // Two incidents of one signature on a stage (different causes) are one finding.
+    if (seen.has(found.id) || hasFinding(db, found.id)) continue;
+    seen.add(found.id);
     if (!options.apply) {
       report.would.push(found);
       continue;
     }
-    const event = findingEvent(db, r, id.value, options.nowMs, timeZone);
+    const event = r.event(id.value, week);
     addFinding(db, { ...found, event: JSON.stringify(event), at: event.at });
   }
   return undefined;
@@ -540,7 +587,7 @@ async function routeBody(run: RepoRun): Promise<void> {
 async function routeRepo(
   db: Database,
   repo: RepoReflection,
-  options: RouteOptions,
+  options: RunOptions,
   report: ReflectionReport,
   deadline: number | null,
 ): Promise<void> {
@@ -598,8 +645,8 @@ export async function routeRecurrences(
   // gets what the ones before it left, not the tick's whole allowance again.
   const deadline =
     options.timeLeftMs == null ? null : currentMs() + options.timeLeftMs;
-  for (const repo of repos)
-    await routeRepo(db, repo, options, report, deadline);
+  const run: RunOptions = { ...options, needs: options.needs?.() ?? [] };
+  for (const repo of repos) await routeRepo(db, repo, run, report, deadline);
   const empty = Object.values(report).every((list) => list.length === 0);
   return empty ? null : report;
 }

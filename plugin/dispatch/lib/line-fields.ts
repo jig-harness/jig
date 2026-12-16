@@ -285,6 +285,18 @@ export const NEED_FIELDS: Fields = {
     value === undefined || value === null || isString(value),
   covers: (value) =>
     value === undefined || (Array.isArray(value) && value.every(isString)),
+  // Open: a category a later version adds reads as text, so this reader keeps the line.
+  category: isOptionalString,
+  signature: isOptionalString,
+  incident: (value) =>
+    value === undefined ||
+    hasFields(value, {
+      signature: isString,
+      count: isNumber,
+      targets: (v) => Array.isArray(v) && v.every(isString),
+      firstSeen: isTime,
+      lastSeen: isTime,
+    }),
   decisions: listOf(DECISION_FIELDS),
   workspaces: Array.isArray,
   workspace: (value) =>

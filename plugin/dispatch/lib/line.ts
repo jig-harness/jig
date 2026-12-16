@@ -23,6 +23,11 @@ import { itemBases, itemLinkFrom } from "../../shared/item-links.ts";
 import { actOfNeed, NEED_ACTS, type NeedAct } from "../../shared/acts.ts";
 import { decisionOf } from "./line-decision.ts";
 import {
+  anomalySignature,
+  categoryOf,
+  withIncidents,
+} from "./line-anomalies.ts";
+import {
   type StationContext,
   stationContextOf,
   stationDecision,
@@ -497,6 +502,10 @@ function needOf(
       : view.stored.notified.get(action.notice.key);
   return withNeedInboxMetadata({
     cause: action.cause,
+    ...categoryOf(
+      { cause: action.cause, decisions },
+      anomalySignature(action, view.records),
+    ),
     act,
     stage: stageOfNeed(action),
     repo: view.slug,
@@ -899,7 +908,7 @@ export function buildLine(input: LineInput): LineSnapshot {
         );
       })
       .filter((s): s is LineSession => s !== null),
-    needs: [
+    needs: withIncidents([
       ...outboundNeeds(input, input.previousNeeds ?? [], input.finishedAt),
       ...localSettingsNeeds(input),
       ...views.flatMap((v) =>
@@ -911,7 +920,7 @@ export function buildLine(input: LineInput): LineSnapshot {
         input.previousNeeds ?? [],
         input.finishedAt,
       ),
-    ],
+    ]),
     answeredHolds: views.flatMap((view) =>
       view.report.quiet
         .filter((entry) => entry.class === "answered-hold")

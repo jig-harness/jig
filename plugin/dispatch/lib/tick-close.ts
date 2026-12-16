@@ -2,12 +2,14 @@
 import { currentMs } from "../../shared/time.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { timeLeftMs } from "./actions/launch.ts";
+import { readLine } from "./line-store.ts";
 import { routeRecurrences } from "./reflection-route.ts";
 import type { TickContext } from "./tick-context.ts";
 import { lowBudget, OPTIONAL_READS } from "./tick-reads.ts";
 
 /**
- * The reflection route, after every launch: each class that recurs recorded
+ * The reflection route, after every launch: each class that recurs, and each
+ * repeated or terminal infrastructure anomaly of the newest line, recorded
  * where reflection is on. What it did goes on the receipt; a failure there
  * leaves the tick's exit status as it is.
  */
@@ -26,6 +28,11 @@ export async function routeReflection(
     apply: apply !== null,
     nowMs: currentMs(),
     timeLeftMs: apply === null ? null : timeLeftMs(apply),
+    // The line this tick writes comes after the route: the tick before's line holds the anomalies it records.
+    needs: () => {
+      const line = readLine();
+      return line.ok ? (line.value?.needs ?? []) : [];
+    },
   });
   if (reflection !== null) receipt.reflection = reflection;
 }
