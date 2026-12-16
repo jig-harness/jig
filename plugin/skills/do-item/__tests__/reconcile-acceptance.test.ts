@@ -506,7 +506,36 @@ describe("withEpicFact", () => {
   it("reads an epic from its label or native type, and an ordinary parent from neither", () => {
     expect(listing({ parentLabels: ["EPIC"] })).toBe(true);
     expect(listing({ parentNativeType: "epic" })).toBe(true);
-    expect(listing({ parentLabels: ["feature"] })).toBe(false);
+    expect(
+      listing({ parentLabels: ["feature"], parentNativeType: "Story" }),
+    ).toBe(false);
+  });
+
+  it("stays unknown where epics are told by type and no type was read", () => {
+    for (const parentNativeType of [null, undefined])
+      expect(
+        listing({
+          parentLabels: ["feature"],
+          ...(parentNativeType === undefined ? {} : { parentNativeType }),
+        }),
+      ).toBeUndefined();
+    const held = reconcileParentStatus(
+      withEpicFact(finished({ parentNativeType: null }), labels),
+    );
+    expect(held).toMatchObject({
+      verdict: "acceptance_required",
+      parentState: null,
+    });
+    expect(held.reason).toContain("native type");
+  });
+
+  it("needs no type where epics are told by label alone", () => {
+    expect(
+      withEpicFact(finished({ parentLabels: ["feature"] }), {
+        ...labels,
+        epicTypes: [],
+      }).parentIsEpic,
+    ).toBe(false);
   });
 
   it("keeps what the answers say", () => {
@@ -623,7 +652,7 @@ describe("the acceptance carried by the tracker's answers", () => {
 });
 
 describe("reconcile_parent_status.ts end to end", () => {
-  const run = (input: unknown) => {
+  const run = (input: unknown, overlay?: string) => {
     const dir = mkdtempSync(join(tmpdir(), "jig-reconcile-acceptance-"));
     try {
       const file = join(dir, "reconcile-input.json");
@@ -631,7 +660,14 @@ describe("reconcile_parent_status.ts end to end", () => {
       return spawnSync(
         process.execPath,
         [join(SCRIPTS, "reconcile_parent_status.ts"), "--input", file],
-        { encoding: "utf8", timeout: 30_000, env: gitCleanEnv() },
+        {
+          encoding: "utf8",
+          timeout: 30_000,
+          env: {
+            ...gitCleanEnv(),
+            ...(overlay === undefined ? {} : { JIG_OVERLAY: overlay }),
+          },
+        },
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -658,8 +694,8 @@ describe("reconcile_parent_status.ts end to end", () => {
     complete: true,
     ...(comments === undefined ? {} : { comments }),
   });
-  const decided = (input: unknown) => {
-    const r = run(input);
+  const decided = (input: unknown, overlay?: string) => {
+    const r = run(input, overlay);
     expectSpawnExit(
       { exitCode: r.status, stdout: r.stdout, stderr: r.stderr },
       0,
@@ -734,6 +770,29 @@ describe("reconcile_parent_status.ts end to end", () => {
       ).toMatchObject({ verdict: "acceptance_required", parentState: null });
     },
   );
+
+  it("tells a type-marked epic from its native type, and holds a parent whose type was not read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-reconcile-epic-type-"));
+    try {
+      const overlay = join(dir, "jig.yaml");
+      writeFileSync(
+        overlay,
+        "issue_tracker:\n  adapter: linear\n  team: ENG\n  labels:\n    epic_types: [Epic]\n",
+      );
+      const input = answers();
+      const verdictFor = (nativeType: unknown) =>
+        decided(
+          { ...input, parent: { ...input.parent, labels: [], nativeType } },
+          overlay,
+        ).verdict;
+      expect(verdictFor("Epic")).toBe("acceptance_required");
+      expect(verdictFor(null)).toBe("acceptance_required");
+      expect(verdictFor({ name: "Epic" })).toBe("acceptance_required");
+      expect(verdictFor("Story")).toBe("set_status");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("rolls up an ordinary parent that does not say whether it is an epic", () => {
     const input = answers();

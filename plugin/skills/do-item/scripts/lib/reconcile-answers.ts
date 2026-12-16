@@ -257,22 +257,21 @@ export function listingFromAnswers(input: AnswersInput): ReconcileInput {
 /**
  * The listing with whether its parent is an epic, for answers that do not say
  * (a harness's own integration): read from the parent's labels and native type
- * by the one epic test, so an ordinary parent keeps its own rules and an epic
- * is never taken for one.
+ * by the one epic test. Where the repository recognizes epics by type and the
+ * answer carries none, the type may not have been read, so the fact stays
+ * unknown and the parent is held to an epic's acceptance.
  */
 export function withEpicFact(
   listing: ReconcileInput,
   labels: TrackerLabels,
 ): ReconcileInput {
   if (listing.parentIsEpic !== undefined) return listing;
+  const nativeType = listing.parentNativeType ?? null;
   const names = listing.parentLabels.map((l) =>
     typeof l === "string" ? l : (l.name ?? ""),
   );
-  return {
-    ...listing,
-    parentIsEpic: isEpic(
-      { labels: names, nativeType: listing.parentNativeType ?? null },
-      labels,
-    ),
-  };
+  const parentIsEpic = isEpic({ labels: names, nativeType }, labels);
+  if (!parentIsEpic && nativeType === null && labels.epicTypes.length > 0)
+    return listing;
+  return { ...listing, parentIsEpic };
 }

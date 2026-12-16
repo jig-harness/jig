@@ -323,7 +323,7 @@ const ACCEPTANCE_BLOCKS: Record<
 > = {
   absent: {
     verdict: "acceptance_required",
-    reason: `All sub-issues are finished, but the epic's acceptance was not supplied, so a verdict or waiver it may carry is unknown. Where the skill's scripts can run, supply its comments (list_comments.ts --verified). Where it has no verdict, run /jig:accept-epic. Leave the epic open.`,
+    reason: `All sub-issues are finished, but the epic's acceptance was not supplied, so a verdict or waiver it may carry is unknown. Where the skill's scripts can run, supply its comments (list_comments.ts --verified). Where it has no verdict, run /jig:accept-epic. Where the parent is no epic, supply its isEpic or its native type. Leave the epic open.`,
   },
   unread: {
     verdict: "acceptance_required",
