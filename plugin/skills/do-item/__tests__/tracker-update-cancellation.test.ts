@@ -116,12 +116,9 @@ it("stops a Jira issue type read when its only caller gives up, and shares it wh
   const run = async (second: boolean) => {
     const first = new AbortController();
     const other = new AbortController();
-    const { client, calls } = jira((_c, n) => {
-      if (n === 0) {
-        queueMicrotask(() => first.abort(new Error("gave up")));
-        return types(0);
-      }
-      return types(n);
+    const { client, calls } = jira((c, n) => {
+      if (n === 0) queueMicrotask(() => first.abort(new Error("gave up")));
+      return types(Number(c.query.startAt ?? 0));
     });
     const a = client.issueTypes(first.signal);
     const b = second ? client.issueTypes(other.signal) : null;
@@ -131,5 +128,5 @@ it("stops a Jira issue type read when its only caller gives up, and shares it wh
     return calls.length;
   };
   expect(await run(false)).toBe(1);
-  expect(await run(true)).toBe(3);
+  expect(await run(true)).toBe(5);
 });

@@ -8,12 +8,12 @@ import {
   jiraAuthorization,
   resolveJiraCredential,
 } from "../scripts/lib/tracker/jira/credential.ts";
+import { offsetPages } from "../scripts/lib/tracker/jira/offset-pages.ts";
 import {
   defaultTransport,
   httpTransport,
   type JiraApiError,
   type JiraTransport,
-  offsetPages,
   searchPages,
 } from "../scripts/lib/tracker/jira/transport.ts";
 import {
@@ -548,18 +548,27 @@ describe("Jira request budget across credential modes", () => {
 describe("Jira pagers", () => {
   const paged =
     (pages: unknown[]): JiraTransport =>
-    async (req) =>
-      pages[
-        req.path === "search/jql"
-          ? pages.findIndex(
-              (_, i) =>
-                i ===
-                Number(
-                  (req.body as { nextPageToken?: string }).nextPageToken ?? 0,
-                ),
-            )
-          : Number(req.query?.startAt ?? 0) / 2
-      ];
+    async (req) => {
+      if (req.path === "search/jql")
+        return pages[
+          pages.findIndex(
+            (_, i) =>
+              i ===
+              Number(
+                (req.body as { nextPageToken?: string }).nextPageToken ?? 0,
+              ),
+          )
+        ];
+      const startAt = Number(req.query?.startAt ?? 0);
+      if (Number(req.query?.maxResults) === 1 && startAt > 0) {
+        const values = pages.flatMap((p) => {
+          const list = (p as { values?: unknown }).values;
+          return Array.isArray(list) ? list : [];
+        });
+        return { values: startAt < values.length ? [values[startAt]] : [] };
+      }
+      return pages[startAt / 2];
+    };
 
   it("reads offset pages to isLast or total", async () => {
     const t = paged([
@@ -658,6 +667,151 @@ describe("Jira pagers", () => {
       { ...opts, dropRepeats: true },
     );
     expect(tail.map((v) => v.name)).toEqual(["a", "b"]);
+  });
+
+  it("retries a page once when a deletion shifts a name onto the previous page", async () => {
+    let names = ["alpha", "beta", "gamma", "delta", "epsilon"];
+    const requests: Array<{ startAt: number; maxResults: number }> = [];
+    const t: JiraTransport = async (req) => {
+      const startAt = Number(req.query?.startAt ?? 0);
+      const maxResults = Number(req.query?.maxResults ?? 1000);
+      requests.push({ startAt, maxResults });
+      const values = names.slice(startAt, startAt + maxResults);
+      const page = {
+        values,
+        startAt,
+        maxResults,
+        isLast: startAt + maxResults >= names.length,
+      };
+      if (startAt === 0 && maxResults === 2)
+        names = names.filter((name) => name !== "alpha");
+      return page;
+    };
+    const read = await offsetPages(
+      t,
+      { method: "GET", path: "label" },
+      {
+        items: "values",
+        idOf: () => undefined,
+        where: "labels",
+        strings: true,
+        pageSize: 2,
+        dropRepeats: true,
+      },
+    );
+    expect(read.map((v) => v.name)).toEqual([
+      "alpha",
+      "beta",
+      "gamma",
+      "delta",
+      "epsilon",
+    ]);
+    expect(requests).toEqual([
+      { startAt: 0, maxResults: 2 },
+      { startAt: 2, maxResults: 2 },
+      { startAt: 1, maxResults: 1 },
+      { startAt: 1, maxResults: 2 },
+      { startAt: 3, maxResults: 2 },
+      { startAt: 2, maxResults: 1 },
+    ]);
+  });
+
+  it("recovers a deletion on the last page too", async () => {
+    let names = ["alpha", "beta", "gamma", "delta"];
+    const requests: Array<{ startAt: number; maxResults: number }> = [];
+    const t: JiraTransport = async (req) => {
+      const startAt = Number(req.query?.startAt ?? 0);
+      const maxResults = Number(req.query?.maxResults ?? 1000);
+      requests.push({ startAt, maxResults });
+      const values = names.slice(startAt, startAt + maxResults);
+      const page = {
+        values,
+        startAt,
+        maxResults,
+        isLast: startAt + maxResults >= names.length,
+      };
+      if (startAt === 0 && maxResults === 2)
+        names = names.filter((name) => name !== "alpha");
+      return page;
+    };
+    const read = await offsetPages(
+      t,
+      { method: "GET", path: "label" },
+      {
+        items: "values",
+        idOf: () => undefined,
+        where: "labels",
+        strings: true,
+        pageSize: 2,
+        dropRepeats: true,
+      },
+    );
+    expect(read.map((v) => v.name)).toEqual([
+      "alpha",
+      "beta",
+      "gamma",
+      "delta",
+    ]);
+    expect(requests).toEqual([
+      { startAt: 0, maxResults: 2 },
+      { startAt: 2, maxResults: 2 },
+      { startAt: 1, maxResults: 1 },
+      { startAt: 1, maxResults: 2 },
+    ]);
+  });
+
+  it("bounds a later movement to one retry per page", async () => {
+    let names = ["a", "b", "c", "d", "e", "f", "g"];
+    const requests: Array<{ startAt: number; maxResults: number }> = [];
+    const t: JiraTransport = async (req) => {
+      const startAt = Number(req.query?.startAt ?? 0);
+      const maxResults = Number(req.query?.maxResults ?? 1000);
+      requests.push({ startAt, maxResults });
+      const values = names.slice(startAt, startAt + maxResults);
+      const page = {
+        values,
+        startAt,
+        maxResults,
+        isLast: startAt + maxResults >= names.length,
+      };
+      if (startAt === 0 && maxResults === 2)
+        names = names.filter((name) => name !== "a");
+      if (startAt === 1 && maxResults === 2)
+        names = names.filter((name) => name !== "b");
+      return page;
+    };
+    const read = await offsetPages(
+      t,
+      { method: "GET", path: "label" },
+      {
+        items: "values",
+        idOf: () => undefined,
+        where: "labels",
+        strings: true,
+        pageSize: 2,
+        dropRepeats: true,
+      },
+    );
+    expect(read.map((v) => v.name)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+      "g",
+    ]);
+    expect(requests).toEqual([
+      { startAt: 0, maxResults: 2 },
+      { startAt: 2, maxResults: 2 },
+      { startAt: 1, maxResults: 1 },
+      { startAt: 1, maxResults: 2 },
+      { startAt: 3, maxResults: 2 },
+      { startAt: 2, maxResults: 1 },
+      { startAt: 2, maxResults: 2 },
+      { startAt: 4, maxResults: 2 },
+      { startAt: 3, maxResults: 1 },
+    ]);
   });
 
   it("refuses a repeated terminal page that leaves a reported total unread", async () => {

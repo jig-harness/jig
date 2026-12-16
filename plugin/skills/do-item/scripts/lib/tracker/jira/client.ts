@@ -44,6 +44,7 @@ import {
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 import { KEY, ORDER, openClause, quote } from "./jql.ts";
 import type { JiraModel } from "./model.ts";
+import { offsetPages } from "./offset-pages.ts";
 import type { JiraSettings, LinkedRelation } from "./settings.ts";
 import {
   abortedError,
@@ -51,9 +52,9 @@ import {
   JiraApiError,
   JIRA_CREDENTIAL_HELP,
   type JiraTransport,
-  offsetPages,
   searchPages,
 } from "./transport.ts";
+import { confirmAccount, type Get, searchAccount } from "./user-search.ts";
 
 export interface ChangelogEntry {
   createdAt: string;
@@ -217,82 +218,6 @@ function allowedOf(meta: unknown): string[] | null {
 /** An Atlassian account id: the 24-hex form or the `<n>:<uuid>` form. */
 const ACCOUNT_ID = /^(?:[0-9a-f]{24}|\d+:[0-9a-f-]{36})$/;
 
-type Get = (
-  path: string,
-  query?: Record<string, string | number>,
-  signal?: AbortSignal,
-) => Promise<unknown>;
-
-/** An account id, confirmed to name a user. */
-async function confirmAccount(
-  get: Get,
-  who: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  try {
-    const u = record(
-      await get("user", { accountId: who }, signal),
-      `user ${who}`,
-    );
-    return str(u.accountId, `user ${who}.accountId`);
-  } catch (err) {
-    if (err instanceof JiraApiError && err.notFound)
-      throw new TrackerRequestError(
-        "unresolved",
-        `no Jira user has the account id ${who}`,
-      );
-    throw err;
-  }
-}
-
-/** Every user a user search for `who` finds, page by page. */
-async function searchUsers(
-  get: Get,
-  who: string,
-  signal?: AbortSignal,
-): Promise<Record<string, unknown>[]> {
-  const users: Record<string, unknown>[] = [];
-  for (let startAt = 0; ; startAt += USERS_PAGE) {
-    const page = await get(
-      "user/search",
-      { query: who, startAt, maxResults: USERS_PAGE },
-      signal,
-    );
-    if (!Array.isArray(page))
-      throw new JiraApiError(`user search for '${who}': expected a list`);
-    users.push(
-      ...page.map((u, i) => record(u, `user search for '${who}'[${i}]`)),
-    );
-    if (users.length >= USERS_CEILING)
-      throw new TrackerRequestError(
-        "unresolved",
-        `Jira user search for '${who}' reached its ${USERS_CEILING}-account ceiling, so its matches are not a complete census; name the account by its id`,
-      );
-    if (page.length < USERS_PAGE) return users;
-  }
-}
-
-/** The one account whose email or display name is `who`, ignoring case. */
-async function searchAccount(
-  get: Get,
-  who: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  const named = (v: unknown) => typeof v === "string" && same(v, who);
-  const ids = new Set(
-    (await searchUsers(get, who, signal))
-      .filter((u) => named(u.emailAddress) || named(u.displayName))
-      .map((u) => str(u.accountId, "user.accountId")),
-  );
-  if (ids.size === 1) return [...ids][0] as string;
-  throw new TrackerRequestError(
-    "unresolved",
-    ids.size === 0
-      ? `no Jira user has the email or display name '${who}' (an email is matched only when the account shares it); name the account by its id`
-      : `${ids.size} Jira users have the email or display name '${who}'; name the account by its id`,
-  );
-}
-
 /** A field's JQL clause name: `cf[10050]` for `customfield_10050`, else its id. */
 function clauseOf(id: string): string {
   const custom = /^customfield_(\d+)$/.exec(id);
@@ -343,12 +268,6 @@ function matchOf(
     `${at}: the field '${name}' is of type ${JSON.stringify(type)}${items === undefined ? "" : ` of ${JSON.stringify(items)}`}; only single-line text, number, select, checkbox, labels and version fields read as labels`,
   );
 }
-
-/** The page size of a user search. */
-const USERS_PAGE = 50;
-
-/** Jira documents at most this many accounts per user search. */
-const USERS_CEILING = 1000;
 
 export interface ClientOptions {
   project: string;
