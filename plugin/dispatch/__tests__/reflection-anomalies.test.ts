@@ -110,6 +110,8 @@ function route(
 
 describe("anomalies recorded in the reflection store", () => {
   it("aggregates one signature's evidence and attributes host faults through an enabled route", () => {
+    const incident = INCIDENT.incident;
+    if (incident === undefined) throw new Error("fixture has no incident");
     const anomalies = recordableAnomalies(
       [
         { ...INCIDENT, cause: "followup-failed" },
@@ -118,7 +120,7 @@ describe("anomalies recorded in the reflection store", () => {
           cause: "needs-person",
           target: "PR #104",
           incident: {
-            ...INCIDENT.incident!,
+            ...incident,
             members: [
               { target: "PR #104", since: "2026-11-04T11:30:00.000Z" },
               { target: "PR #105", since: "2026-11-04T11:45:00.000Z" },
