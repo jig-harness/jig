@@ -71,3 +71,23 @@ describe("canonical JSON", () => {
     expect(digestOf({ a: 1 })).toMatch(/^[0-9a-f]{64}$/);
   });
 });
+
+describe("spellings that must and must not merge", () => {
+  it("drops current-directory segments inside a scope", () => {
+    for (const spelling of ["a/./b", "a/././b", "./a/b/.", "a\\.\\b"])
+      expect(normalizeScope(spelling)).toBe("a/b");
+    expect(normalizeScope("./.")).toBe(".");
+  });
+
+  it("keeps the path case of a host other than GitHub", () => {
+    expect(normalizeRepository("https://Git.Example.com/team/App.git")).toBe(
+      "git.example.com/team/App",
+    );
+    expect(normalizeRepository("git@git.example.com:team/app.git")).toBe(
+      "git.example.com/team/app",
+    );
+    expect(normalizeRepository("https://GitHub.com/Example/App")).toBe(
+      "example/app",
+    );
+  });
+});

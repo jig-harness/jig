@@ -147,6 +147,9 @@ function reportFiles(
   const markdown = markdownOf(model);
   const json = join(directory, "report.json");
   const md = join(directory, "report.md");
+  // The old Markdown goes first, so a write that fails or is killed never
+  // leaves it beside a newer JSON.
+  removeFile(md);
   const first = writeAtomically(
     directory,
     "report.json",
@@ -170,6 +173,24 @@ function requireStore(env: Env, repository: string): Outcome<void, StoreCode> {
       );
 }
 
+const OPEN_ATTEMPTS = 100;
+const OPEN_WAIT_MS = 50;
+
+/**
+ * Open the database, again while it is locked: processes creating one new
+ * store at once can be refused without the busy timeout being waited out.
+ */
+function openSettled(path: string): ReturnType<typeof openDatabase> {
+  let opened = openDatabase({ path, migrations: MIGRATIONS });
+  for (let tried = 1; tried < OPEN_ATTEMPTS; tried += 1) {
+    if (opened.ok || !opened.failure.reason.includes("database is locked"))
+      break;
+    Bun.sleepSync(OPEN_WAIT_MS);
+    opened = openDatabase({ path, migrations: MIGRATIONS });
+  }
+  return opened;
+}
+
 /**
  * Open the store of one repository, creating it unless only an `existing` one
  * will do. One process holds one connection to it, so closing the store closes
@@ -189,7 +210,7 @@ export function openStore(
   if (!prepared.ok) return prepared;
   const directory = prepared.value;
   const path = join(directory, DATABASE_FILE);
-  const opened = openDatabase({ path, migrations: MIGRATIONS });
+  const opened = openSettled(path);
   if (!opened.ok)
     return failed("unopenable", opened.failure.reason, opened.failure.cause);
   const db = opened.value;

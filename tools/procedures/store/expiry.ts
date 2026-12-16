@@ -10,8 +10,9 @@
  * and overwritten, since the store keeps `secure_delete` on from its first
  * write. The write-ahead log is then truncated, so no older page image keeps
  * them. When the log cannot be truncated (another connection holds it) the
- * result says so. A replayed bundle or settlement never restores expired
- * bytes: the row stays, empty.
+ * result says so. The latest cutoff is kept, in the same transaction, so no
+ * writer stores bytes dated at or before it afterwards: not a replay, a late
+ * arrival or a process writing while the log is emptied.
  */
 import type { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
@@ -43,8 +44,8 @@ export function retentionCutoff(
 }
 
 /**
- * Clear the bytes of bundles older than the retention; returns how many. The
- * caller holds the write transaction.
+ * Clear the bytes of bundles older than the retention and keep the cutoff;
+ * returns how many. The caller holds the write transaction.
  */
 export function clearExpired(
   db: Database,
@@ -57,6 +58,10 @@ export function clearExpired(
     )
     .run(isoFromMs(asOfMs), cutoff).changes;
   if (cleared > 0) db.run("UPDATE store_meta SET revision = revision + 1");
+  db.query(
+    `UPDATE store_meta SET expired_through = ?, expired_at = ?
+     WHERE expired_through IS NULL OR expired_through < ?`,
+  ).run(cutoff, isoFromMs(asOfMs), cutoff);
   return cleared;
 }
 

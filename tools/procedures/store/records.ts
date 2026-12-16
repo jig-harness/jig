@@ -506,6 +506,22 @@ function holdsToken(text: string): boolean {
 const withoutToken = (text: string): string =>
   holdsToken(text) ? "<redacted>" : text;
 
+/** Far past any record's shape, and far short of what recursion can walk. */
+const MAX_DEPTH = 32;
+
+/** Whether the value nests past the bound, looked for without recursion. */
+function tooDeep(value: unknown): boolean {
+  const pending: [unknown, number][] = [[value, 0]];
+  for (;;) {
+    const next = pending.pop();
+    if (next === undefined) return false;
+    const [item, depth] = next;
+    if (item === null || typeof item !== "object") continue;
+    if (depth >= MAX_DEPTH) return true;
+    for (const child of Object.values(item)) pending.push([child, depth + 1]);
+  }
+}
+
 /** Read one versioned record from untrusted JSON. */
 export function parseRecord(raw: unknown): Outcome<ParsedRecord, RecordCode> {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw))
@@ -520,6 +536,7 @@ export function parseRecord(raw: unknown): Outcome<ParsedRecord, RecordCode> {
       `type must be one of ${Object.keys(SHAPES).join(", ")}`,
     );
   const shape: Shape = SHAPES[type as keyof typeof SHAPES];
+  if (tooDeep(raw)) return invalid(type, "it nests too deeply");
   if (JSON.stringify(redactStrings(raw, withoutToken)) !== JSON.stringify(raw))
     return failed(
       "unsanitized",

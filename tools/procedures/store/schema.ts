@@ -12,7 +12,9 @@ export const MIGRATIONS: readonly Migration[] = [
 CREATE TABLE store_meta (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   repository TEXT NOT NULL,
-  revision INTEGER NOT NULL
+  revision INTEGER NOT NULL,
+  expired_through TEXT,
+  expired_at TEXT
 );
 CREATE TABLE studies (
   id TEXT PRIMARY KEY,
@@ -23,6 +25,7 @@ CREATE TABLE bundles (
   study TEXT NOT NULL,
   digest TEXT NOT NULL,
   at TEXT NOT NULL,
+  first_at TEXT NOT NULL,
   size INTEGER NOT NULL,
   content TEXT,
   expired_at TEXT,

@@ -4,7 +4,7 @@
  * (pairs, findings, verdicts) is a pure function of these.
  */
 import type { Database } from "bun:sqlite";
-import { parseMs } from "../../../plugin/shared/time.ts";
+import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
 import type { Goal, Intervention } from "../../outcome-check/handoff.ts";
 import { parseHandoff } from "../../outcome-check/record.ts";
 import { sha256Hex } from "./identity.ts";
@@ -144,12 +144,18 @@ interface BundleRow {
   content: string | null;
 }
 
-/** Every bundle, its bytes checked against its digest. */
-function bundleFacts(db: Database): BundleFact[] {
+/**
+ * Every bundle first recorded by the instant, its bytes checked against its
+ * digest. Which bytes are there is as it is now: expired text cannot come
+ * back, so no view shows it as evidence.
+ */
+function bundleFacts(db: Database, asOf: string): BundleFact[] {
   const facts: BundleFact[] = [];
   const rows = db
-    .query("SELECT study, digest, content FROM bundles ORDER BY study, digest")
-    .iterate() as IterableIterator<BundleRow>;
+    .query(
+      "SELECT study, digest, content FROM bundles WHERE first_at <= ? ORDER BY study, digest",
+    )
+    .iterate(asOf) as IterableIterator<BundleRow>;
   for (const { study, digest, content } of rows)
     facts.push({
       study,
@@ -169,10 +175,13 @@ function bundleText(
   db: Database,
   study: string,
   digest: string,
+  asOf: string,
 ): string | null {
   const row = db
-    .query("SELECT content FROM bundles WHERE study = ? AND digest = ?")
-    .get(study, digest) as { content: string | null } | null;
+    .query(
+      "SELECT content FROM bundles WHERE study = ? AND digest = ? AND first_at <= ?",
+    )
+    .get(study, digest, asOf) as { content: string | null } | null;
   const content = row?.content ?? null;
   return content !== null && sha256Hex(content) === digest ? content : null;
 }
@@ -224,7 +233,7 @@ export function loadFacts(db: Database, asOfMs: number): Facts {
     rechecks: eventsOf<RecheckRecord>(db, "recheck").filter((item) =>
       before(item.at),
     ),
-    bundles: bundleFacts(db),
-    text: (study, digest) => bundleText(db, study, digest),
+    bundles: bundleFacts(db, isoFromMs(asOfMs)),
+    text: (study, digest) => bundleText(db, study, digest, isoFromMs(asOfMs)),
   };
 }

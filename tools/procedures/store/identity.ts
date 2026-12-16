@@ -4,12 +4,14 @@
  * instance, the normalized scope and the normalized cause. Spelling must
  * never split a cause in two, so each part is normalized first:
  *
- * - repository: trimmed, lowercased, without a scheme, a user, a trailing
- *   slash or a trailing `.git`. `github.com` is dropped and any other host
- *   kept (`git@github.com:Example/App.git` is `example/app`).
+ * - repository: trimmed, NFC, without a scheme, a user, a trailing slash or
+ *   a trailing `.git`. A GitHub name, with or without `github.com`, is
+ *   lowercased and loses the host (`git@github.com:Example/App.git` is
+ *   `example/app`). Any other host is kept and lowercased, its path's case
+ *   kept, since it may tell two repositories apart.
  * - instance: trimmed, Unicode NFC.
  * - scope: trimmed, NFC, backslashes as slashes, repeated slashes collapsed,
- *   a leading `./` and a trailing `/` removed. Case is kept, because paths
+ *   `.` segments and a trailing `/` removed. Case is kept, because paths
  *   and setting names are case-sensitive.
  * - cause: trimmed, NFC, lowercased, each run of spaces, underscores and
  *   hyphens as one `-`.
@@ -42,16 +44,20 @@ export function digestOf(value: unknown): string {
 }
 
 export function normalizeRepository(text: string): string {
-  return text
+  const bare = text
     .trim()
     .normalize("NFC")
-    .toLowerCase()
-    .replace(/^[a-z][a-z+]*:\/\//, "")
+    .replace(/^[a-z][a-z+]*:\/\//i, "")
     .replace(/^[^@/]+@/, "")
-    .replace(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+):(?:\d+\/)?/, "$1/")
-    .replace(/^github\.com\//, "")
+    .replace(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+):(?:\d+\/)?/i, "$1/")
     .replace(/\/+$/, "")
-    .replace(/\.git$/, "");
+    .replace(/\.git$/i, "");
+  const [first = "", ...rest] = bare.split("/");
+  const host = first.toLowerCase();
+  if (host === "github.com") return rest.join("/").toLowerCase();
+  // `owner/name` with no host is GitHub's, which ignores case.
+  if (rest.length < 2 && !host.includes(".")) return bare.toLowerCase();
+  return [host, ...rest].join("/");
 }
 
 export function normalizeInstance(text: string): string {
@@ -65,7 +71,9 @@ export function normalizeScope(text: string): string {
     .normalize("NFC")
     .replaceAll("\\", "/")
     .replace(/\/{2,}/g, "/")
-    .replace(/^(\.\/)+/, "")
+    .split("/")
+    .filter((segment) => segment !== ".")
+    .join("/")
     .replace(/\/+$/, "");
   return scope === "" ? "." : scope;
 }

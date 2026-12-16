@@ -109,17 +109,21 @@ function putStudy(
 
 /**
  * Keep one text of a study. Records that share a text share its row, retained
- * for the latest of them whichever arrived first. Only a later record brings
- * back bytes that expired, never a replay; a replay does repair a damaged copy.
+ * for the latest of them whichever arrived first and known from the earliest.
+ * A record dated at or before an expiry's cutoff never brings bytes with it,
+ * however late it arrives; a later one does. A replay repairs a damaged copy.
  */
 function keepText(
   db: Database,
   text: Pick<BundleRecord, "study" | "digest" | "at" | "content">,
-): void {
+): boolean {
   const held = db
-    .query("SELECT at, content FROM bundles WHERE study = ? AND digest = ?")
+    .query(
+      "SELECT at, first_at, content FROM bundles WHERE study = ? AND digest = ?",
+    )
     .get(text.study, text.digest) as {
     at: string;
+    first_at: string;
     content: string | null;
   } | null;
   const damaged =
@@ -129,18 +133,37 @@ function keepText(
       text.study,
       text.digest,
     );
+  const at = damaged && held.at > text.at ? held.at : text.at;
+  const firstAt =
+    held !== null && held.first_at < text.at ? held.first_at : text.at;
+  const horizon = db
+    .query("SELECT expired_through, expired_at FROM store_meta")
+    .get() as { expired_through: string | null; expired_at: string | null };
+  const stale =
+    horizon.expired_through !== null && at <= horizon.expired_through;
   db.query(
-    `INSERT INTO bundles (study, digest, at, size, content) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO bundles (study, digest, at, first_at, size, content, expired_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (study, digest) DO UPDATE
-     SET at = excluded.at, content = excluded.content, expired_at = NULL
+     SET at = excluded.at, content = excluded.content,
+         expired_at = excluded.expired_at
      WHERE excluded.at > bundles.at`,
   ).run(
     text.study,
     text.digest,
-    damaged && held.at > text.at ? held.at : text.at,
+    at,
+    firstAt,
     Buffer.byteLength(text.content),
-    text.content,
+    stale ? null : text.content,
+    stale ? horizon.expired_at : null,
   );
+  const written = inserted(db);
+  const earlier = db
+    .query(
+      "UPDATE bundles SET first_at = ? WHERE study = ? AND digest = ? AND first_at > ?",
+    )
+    .run(firstAt, text.study, text.digest, firstAt).changes;
+  return written || earlier > 0;
 }
 
 function putBundle(db: Database, record: BundleRecord): Result {
@@ -149,8 +172,7 @@ function putBundle(db: Database, record: BundleRecord): Result {
     .get(record.study);
   if (known === null)
     return failed("unknown-study", `no study ${record.study}`);
-  keepText(db, record);
-  return created("bundle", record.digest, inserted(db));
+  return created("bundle", record.digest, keepText(db, record));
 }
 
 function studyOf(db: Database, id: string): StudyRecord | null {
@@ -485,6 +507,14 @@ function aboutFinding(
     return failed(
       "unknown-finding",
       `no settled attempt reported ${record.finding}`,
+    );
+  if (
+    record.type === "intervention" &&
+    normalizeRepository(record.intervention.repository) !== repository
+  )
+    return failed(
+      "wrong-repository",
+      `this store holds ${repository}, not ${record.intervention.repository}`,
     );
   // No recheck could match both scopes, and an intervention is never edited.
   if (

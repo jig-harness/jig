@@ -465,3 +465,32 @@ describe("order independence", () => {
     }
   });
 });
+
+describe("rechecks of two interventions at one instant", () => {
+  it("lets the one that finds the cause win whatever the record digests", () => {
+    for (const note of ["a", "b", "c", "d", "e", "f"]) {
+      const { store } = seeded();
+      put(store, intervention(FID));
+      const later = put(
+        store,
+        intervention(FID, {
+          intervention: {
+            repository: "example/app",
+            change: "pr-13",
+            at: "2026-12-17T12:00:00.000Z",
+          },
+        }),
+      );
+      put(
+        store,
+        recheck(KEY, {
+          probes: [
+            { probe: "omission", result: "cause-found", evidence: [note] },
+          ],
+        }),
+      );
+      put(store, recheck(later.id));
+      expect(statusOf(store)).toBe("reopened");
+    }
+  });
+});

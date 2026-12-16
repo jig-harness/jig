@@ -4,8 +4,11 @@ A repeated run of a maintenance check can report the same cause again and
 again, or lose the reason a person once rejected it. A merged fix says
 nothing about whether the problem went away. This store keeps one private,
 transactional record per repository, so a repeat observation updates one
-cause, a decision keeps its reason, and an intervention keeps the baseline,
-due date and rule for reopening it. It serves the manual pilot in
+[finding](../../../GLOSSARY.md#finding), a person's decision (its
+[disposition](../../../GLOSSARY.md#disposition)) keeps its reason, and an
+[intervention](../../../GLOSSARY.md#intervention) keeps the baseline,
+due date and rule for reopening it, for a later
+[recheck](../../../GLOSSARY.md#recheck). It serves the manual pilot in
 [the frozen protocol](../../../docs/procedure-pilot.md) and implements the
 record in [Jig Procedures](../../../design/procedures.md#findings-and-follow-up).
 
@@ -24,8 +27,8 @@ bun tools/procedures/store/cli.ts report --repository example/app
 bun tools/procedures/store/cli.ts expire --repository example/app --retention-days 90
 ```
 
-`report` and `expire` read the store as of now, or of `--as-of <instant>`. All
-three print one JSON object when done (exit 0). Exit 1 means the store refused,
+`report` and `expire` read the store as of now, or of `--as-of <instant>`. Each
+command prints one JSON object when done (exit 0). Exit 1 means the store refused,
 with one JSON object and its stable code on stderr; 2 is a usage error, in
 plain text. **`expire` deletes text for good**: read [Expiry](#expiry) first.
 
@@ -46,7 +49,9 @@ mistyped name cannot look like one with nothing to report.
 ## Principle
 
 Store immutable facts and derive every state on read. A record is never
-edited by a later one, so the order facts arrive in cannot change a report.
+edited by a later one, so the order facts arrive in cannot change a report's
+findings, verdicts or counts. `storeRevision` is bookkeeping, the number of
+writes that changed the store, and can depend on that order.
 The same content again is a no-op and different content under the same key is
 a `conflict`: the first result stands. A record that refers to something the
 store does not hold (a mistyped key, or a fact that arrived early) is refused
@@ -68,7 +73,9 @@ The store is `<jig home>/procedures/<slug>-<16 hex of sha256(repository)>/`
   directory, are refused.
 - Reports are written to an exclusive temporary file and renamed, so an
   existing link is replaced, never followed. Both are written under the store's
-  write lock, after sweeping what an interrupted write left behind.
+  write lock, after sweeping what an interrupted write left behind. The old
+  `report.md` is removed first, so an interrupted write can leave it missing
+  but never older than `report.json`.
 
 ## Records
 
@@ -102,9 +109,10 @@ finding ids, or evidence outside that case's manifest.
 
 Version 1 of a finding's identity is the digest of the version, the normalized
 repository, the instance, the normalized scope and the normalized cause. The
-rules are in [identity.ts](identity.ts): repository is lowercased without a
-scheme, user, port, trailing slash or `.git`, and without `github.com`, while
-any other host stays part of the name; scope has slashes and `./` normalized
+rules are in [identity.ts](identity.ts): repository loses its
+scheme, user, port, trailing slash or `.git`; a GitHub name is lowercased
+without `github.com`, while any other host stays part of the name and keeps its
+path's case; scope has slashes and `.` segments normalized
 and keeps its case; cause is lowercased with runs of spaces, underscores and
 hyphens as one `-`. A new rule needs a new version and a mapping.
 
@@ -170,7 +178,9 @@ the future clears text that is still inside its retention today.
 The report is no backup: it quotes only each finding's latest claim and
 recommendation, and `expire` replaces it with one without them. To keep the
 text, copy the whole store directory while nothing has it open. Digests,
-evidence references, decisions, costs and every state stay. The report names
+evidence references, decisions, costs and every state stay. A report as of an
+earlier instant leaves out text first recorded after it, but never shows
+expired text as present. The report names
 each missing, expired or damaged bundle (bytes that no longer match their
 digest) with the comparisons that can no longer be reproduced.
 
@@ -183,8 +193,10 @@ cleared, and `walTruncated`; when that is `false` the log may still hold the
 text, because another process had the store open, so run it again. The report
 it leaves describes the `--as-of` instant; run `report` for the present.
 
-A replayed bundle or settlement never restores expired bytes; only a later
-record of the same text does. Recording a damaged bundle again repairs it.
+The latest cutoff is remembered. A bundle or settlement dated at or before it
+is stored without its bytes, however late it arrives, so neither a replay nor a
+process writing during `expire` restores them; only a record dated after the
+cutoff does. Recording a damaged bundle again repairs it.
 Nothing but bundle text expires, so put no excerpt in an attempt's reason, a
 decision or a recheck's evidence.
 

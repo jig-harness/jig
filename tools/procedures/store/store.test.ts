@@ -7,9 +7,11 @@ import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -19,9 +21,12 @@ import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { openDatabase } from "../../../plugin/shared/records/db.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import { truncateLog } from "./expiry.ts";
+import { loadFacts } from "./facts.ts";
+import { parseMs } from "../../../plugin/shared/time.ts";
 import { escapeMarkdown, renderMarkdown } from "./markdown.ts";
 import { storeSlug } from "./location.ts";
 import { MIGRATIONS } from "./schema.ts";
+import type { Store } from "./store.ts";
 import {
   AS_OF,
   bundle,
@@ -35,6 +40,7 @@ import {
   REPOSITORY,
   openExample,
   put,
+  refusal,
   reservation,
   settle,
   scratch,
@@ -43,6 +49,7 @@ import {
   study,
   GOAL,
   seeded,
+  sha,
   studyCase,
 } from "./test-data.ts";
 
@@ -336,7 +343,7 @@ describe("expiry", () => {
     const store = openExample(scratch());
     const { id } = put(store, study());
     put(store, bundle(id, "fresh", { at: "2026-12-24T00:00:00.001Z" }));
-    const kept = store.expire(AS_OF, 7);
+    const kept = store.expire(AS_OF, 8);
     expect(kept.ok && kept.value.expiredBundles).toBe(0);
     put(store, bundle(id, "a week old", { at: "2026-12-24T00:00:00.000Z" }));
     const expired = store.expire(AS_OF, 7);
@@ -708,4 +715,121 @@ describe("command", () => {
       walTruncated: true,
     });
   });
+});
+
+describe("facts that must not cross the store's boundaries", () => {
+  it("refuses an intervention made in another repository", () => {
+    const { store } = seeded();
+    expect(
+      refusal(
+        store,
+        intervention(FID, {
+          intervention: {
+            repository: "example/other",
+            change: "pr-12",
+            at: "2026-12-17T00:00:00.000Z",
+          },
+        }),
+      ),
+    ).toBe("wrong-repository");
+  });
+
+  it("refuses a record nested too deeply to walk", () => {
+    const { store } = seeded();
+    let deep: unknown = "leaf";
+    for (let level = 0; level < 300_000; level += 1) deep = [deep];
+    expect(refusal(store, study({ sources: deep }))).toBe("invalid-record");
+  });
+});
+
+describe("expiry that stays done", () => {
+  const text = "An excerpt that must stay erased.";
+
+  it("never stores bytes dated at or before an earlier cutoff", () => {
+    const { store, studyId } = seeded();
+    put(store, bundle(studyId, text));
+    const expired = store.expire(AS_OF, 0);
+    expect(expired.ok).toBe(true);
+    // Later than the expired row, still older than the cutoff.
+    put(store, bundle(studyId, text, { at: "2026-12-16T00:45:00.000Z" }));
+    // A text the store never held, as old.
+    put(store, bundle(studyId, "Another old excerpt."));
+    expect(filesText(store.directory).includes(text)).toBe(false);
+    expect(filesText(store.directory).includes("Another old excerpt.")).toBe(
+      false,
+    );
+    // A record dated after the cutoff brings the text back.
+    put(store, bundle(studyId, text, { at: "2027-01-02T00:00:00.000Z" }));
+    expect(filesText(store.directory).includes(text)).toBe(true);
+  });
+
+  it("leaves a bundle out of a view of before it was first recorded", () => {
+    const { store, studyId } = seeded();
+    const digest = sha("Recorded late.");
+    put(
+      store,
+      bundle(studyId, "Recorded late.", { at: "2026-12-20T00:00:00.000Z" }),
+    );
+    put(
+      store,
+      bundle(studyId, "Recorded late.", { at: "2026-12-25T00:00:00.000Z" }),
+    );
+    const early = loadedBundles(store, "2026-12-19T00:00:00.000Z");
+    const between = loadedBundles(store, "2026-12-21T00:00:00.000Z");
+    expect(early).not.toContain(digest);
+    expect(between).toContain(digest);
+  });
+});
+
+describe("reports after a failed write", () => {
+  it("never leaves an older Markdown report beside a failed JSON one", () => {
+    const { store } = seeded();
+    expect(store.report(AS_OF).ok).toBe(true);
+    const json = join(store.directory, "report.json");
+    // A directory in the JSON report's place makes its write fail.
+    rmSync(json);
+    mkdirSync(join(json, "blocker"), { recursive: true });
+    expect(store.report(AS_OF).ok).toBe(false);
+    expect(existsSync(join(store.directory, "report.md"))).toBe(false);
+  });
+});
+
+function loadedBundles(store: Store, asOf: string): string[] {
+  const opened = openDatabase({
+    path: join(store.directory, "state.sqlite"),
+    migrations: MIGRATIONS,
+  });
+  if (!opened.ok) throw new Defect(opened.failure.reason);
+  return loadFacts(opened.value, parseMs(asOf)).bundles.map(
+    (item) => item.digest,
+  );
+}
+
+describe("first creation", () => {
+  it("lets several processes create one store at once", async () => {
+    const module = JSON.stringify(join(import.meta.dir, "store.ts"));
+    for (let round = 0; round < 4; round += 1) {
+      const env = JSON.stringify({ JIG_HOME: scratch() });
+      // One instant for all to open at, past what a child takes to start.
+      const at = Date.now() + 500;
+      const script = `const { openStore } = await import(${module});
+        while (Date.now() < ${at});
+        const opened = openStore("example/app", ${env});
+        if (!opened.ok) { console.error(opened.failure.reason); process.exit(1); }`;
+      const children = Array.from({ length: 8 }, () =>
+        Bun.spawn([process.execPath, "-e", script], {
+          stdout: "pipe",
+          stderr: "pipe",
+        }),
+      );
+      const results = await Promise.all(
+        children.map(async (child) => ({
+          exitCode: await child.exited,
+          stdout: await new Response(child.stdout).text(),
+          stderr: await new Response(child.stderr).text(),
+        })),
+      );
+      for (const result of results) expectSpawnExit(result, 0);
+    }
+  }, 60_000);
 });

@@ -6,7 +6,8 @@
  * delivered in never matters. Novelty is separate from status.
  *
  * Presence (an observation, a recheck that finds the cause) ranks after
- * absence (a recheck that passes) so at equal times presence wins.
+ * absence (a recheck that passes), whichever intervention each follows, so at
+ * equal times presence wins.
  */
 import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
 import type { Facts, InterventionFact, StoredFinding } from "./facts.ts";
@@ -86,7 +87,7 @@ export interface Decision {
 
 interface Event {
   timeMs: number;
-  /** At one instant what a person did (0) comes before what was then seen (1). */
+  /** At one instant: what a person did (0), then a pass (1), then presence (2). */
   rank: number;
   id: string;
   apply: (state: State) => void;
@@ -169,7 +170,7 @@ function eventsFor(
   ))
     events.push({
       timeMs: item.timeMs,
-      rank: 1,
+      rank: 2,
       id: `obs:${item.study}|${item.instance}|${item.case}|${item.arm}|${item.number}|${item.local}`,
       apply: (state) => {
         // Ordered by its case's head commit: made after the change, or not.
@@ -231,7 +232,7 @@ function recheckEvents(
     const timeMs = parseMs(item.at);
     events.push({
       timeMs,
-      rank: 1,
+      rank: effect === "resolves" ? 1 : 2,
       id: `recheck:${item.id}`,
       apply: (state) => {
         const latest = state.intervention === fact.key;
