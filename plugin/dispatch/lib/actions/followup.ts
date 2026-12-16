@@ -99,6 +99,7 @@ import {
   type ApplyState,
   dropRecord,
   holdRecord,
+  workerOverfill,
   RESERVATION_NOT_KEPT,
   launchHeld,
   type Opened,
@@ -515,6 +516,12 @@ async function claimAndLaunch(
   if (!holdRecord(state, record, slots)) {
     returnCarried(record.id, state.root);
     return refused(action, RESERVATION_NOT_KEPT, name);
+  }
+  const overfull = workerOverfill(state, slots);
+  if (overfull !== null) {
+    dropRecord(state, record);
+    returnCarried(record.id, state.root);
+    return waits(action, overfull, name, "accounts");
   }
   const lost = await claim(state, repo, ctx, record);
   if (lost !== null) {
