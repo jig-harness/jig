@@ -274,7 +274,7 @@ describe("workflow_scope", () => {
         "with another source for its areas",
         (text) =>
           text.replace(
-            "      areas: ${{ steps.resolve.outputs.areas }}",
+            `      areas: \${{ steps.resolve.outputs.areas }}`,
             "      areas: ''",
           ),
       ],
@@ -282,8 +282,8 @@ describe("workflow_scope", () => {
         "with another source for its matrix",
         (text) =>
           text.replace(
-            "      matrix: ${{ steps.resolve.outputs.matrix }}",
-            "      matrix: ${{ steps.other.outputs.matrix }}",
+            `      matrix: \${{ steps.resolve.outputs.matrix }}`,
+            `      matrix: \${{ steps.other.outputs.matrix }}`,
           ),
       ],
       [
@@ -309,8 +309,8 @@ describe("workflow_scope", () => {
         "with another event variable",
         (text) =>
           text.replace(
-            "          EVENT: ${{ github.event_name }}",
-            "          EVENT: ${{ github.event.action }}",
+            `          EVENT: \${{ github.event_name }}`,
+            `          EVENT: \${{ github.event.action }}`,
           ),
       ],
       [

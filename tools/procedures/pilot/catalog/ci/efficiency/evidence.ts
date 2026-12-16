@@ -165,9 +165,12 @@ const readCause = (read: Reading, value: unknown): Cause => {
   };
 };
 
+const optionalText = (read: Reading, value: unknown): string | null =>
+  value === undefined ? null : read.text(value);
+
 const readSuite = (read: Reading, value: unknown): Suite => {
   const { suite, state, job, because, also, may } = read.fields(value);
-  const named = job === undefined ? null : read.text(job);
+  const named = optionalText(read, job);
   const nearest = named === null ? [] : [named];
   const others = read.texts(optional(also));
   const comesTo = read.oneOf(state, STATES);
@@ -175,7 +178,7 @@ const readSuite = (read: Reading, value: unknown): Suite => {
     suite: read.text(suite),
     state: comesTo,
     job: named,
-    because: because === undefined ? null : read.text(because),
+    because: optionalText(read, because),
     jobs: [...nearest, ...others, ...read.texts(optional(may))],
     runBy: [...(comesTo === "runs" ? nearest : []), ...others],
   };
@@ -192,12 +195,21 @@ interface RecordedJob {
 /** The conclusions of a job that let the ones after it run, or skip them for a reason of their own. */
 const HARMLESS = ["success", "neutral", "skipped"];
 
-/** Whether a job before `job` ended in a way that keeps the ones after it from running. */
-function isBlocked(job: string, jobs: RecordedJob[]): boolean {
+const needsOf = (name: string, jobs: RecordedJob[]): string[] => {
+  const job = jobs.find((one) => one.job === name);
+  return job?.needs ?? [];
+};
+
+function beforeOf(job: string, jobs: RecordedJob[]): Set<string> {
   const before = new Set([job]);
   for (const name of before)
-    for (const need of jobs.find((one) => one.job === name)?.needs ?? [])
-      before.add(need);
+    for (const need of needsOf(name, jobs)) before.add(need);
+  return before;
+}
+
+/** Whether a job before `job` ended in a way that keeps the ones after it from running. */
+function isBlocked(job: string, jobs: RecordedJob[]): boolean {
+  const before = beforeOf(job, jobs);
   before.delete(job);
   return jobs
     .filter((one) => before.has(one.job))

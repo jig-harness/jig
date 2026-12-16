@@ -173,45 +173,70 @@ const runsNoTest = (script: string): boolean =>
     .flatMap((line) => line.split(/\$\(|[`;&|()]/))
     .every(isQuiet);
 
+const ENV_REDIRECT = /\s*>>\s*(?:"\$\{?GITHUB_ENV\}?"|\$\{?GITHUB_ENV\}?)\s*$/;
+const ENV_ASSIGNMENT =
+  /^(?:echo|printf)\s+(?:-[a-z]+\s+)?(?:"([^"]*)"|'([^']*)'|(\S+))\s*$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const BLOCK_END = /^\}\s*>>/;
+
+const isGateVariable = (name: string): boolean =>
+  name === SKIPS_SEPARATE || Object.hasOwn(LEG_VARIABLES, name);
+
+const saidIn = (match: RegExpExecArray): string =>
+  match[1] ?? match[2] ?? match[3] ?? "";
+
+/** Whether a value of the environment file is one this reader can know. */
+const knownValue = (name: string, value: string): boolean =>
+  !isGateVariable(name) || !value.includes("$") || value.includes("${{");
+
+function writeIn(assignment: string, found: Fields): boolean {
+  const at = assignment.indexOf("=");
+  if (at <= 0) return false;
+  const name = assignment.slice(0, at);
+  const value = assignment.slice(at + 1);
+  if (!ENV_NAME.test(name)) return false;
+  if (!knownValue(name, value)) return false;
+  found[name] = value;
+  return true;
+}
+
+function assignedIn(command: string, found: Fields): boolean {
+  const match = ENV_ASSIGNMENT.exec(command.trim());
+  if (match === null) return false;
+  return writeIn(saidIn(match).replace(/\\n$/, ""), found);
+}
+
+function blockIn(lines: readonly string[], at: number, found: Fields): boolean {
+  const open = lines.lastIndexOf("{", at - 1);
+  if (open < 0) return false;
+  return lines.slice(open + 1, at).every((inside) => assignedIn(inside, found));
+}
+
+function lineIn(
+  line: string,
+  lines: readonly string[],
+  at: number,
+  found: Fields,
+): boolean {
+  if (BLOCK_END.test(line))
+    return ENV_REDIRECT.test(line) && blockIn(lines, at, found);
+  const tail = ENV_REDIRECT.exec(line);
+  if (tail === null) return false;
+  return assignedIn(line.slice(0, tail.index), found);
+}
+
+const envLines = (lines: readonly string[]): [string, number][] =>
+  lines.flatMap((line, at): [string, number][] =>
+    line.includes("GITHUB_ENV") ? [[line, at]] : [],
+  );
+
 /** The environment variables a step writes to GitHub's environment file; null when it writes some in a form not read here. */
 export function envWritten(script: string): Fields | null {
   if (!script.includes("GITHUB_ENV")) return {};
   const lines = linesOf(script);
   const found: Fields = {};
-  const redirect = /\s*>>\s*(?:"\$\{?GITHUB_ENV\}?"|\$\{?GITHUB_ENV\}?)\s*$/;
-  const assignment =
-    /^(?:echo|printf)\s+(?:-[a-z]+\s+)?(?:"([^"]*)"|'([^']*)'|(\S+))\s*$/;
-  const isGate = (name: string): boolean =>
-    name === SKIPS_SEPARATE || Object.hasOwn(LEG_VARIABLES, name);
-  const parse = (command: string): boolean => {
-    const match = assignment.exec(command.trim());
-    if (match === null) return false;
-    const said = (match[1] ?? match[2] ?? match[3] ?? "").replace(/\\n$/, "");
-    const at = said.indexOf("=");
-    if (at <= 0) return false;
-    const [name, value] = [said.slice(0, at), said.slice(at + 1)];
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return false;
-    if (isGate(name) && value.includes("$") && !value.includes("${{"))
-      return false;
-    found[name] = value;
-    return true;
-  };
-  for (let at = 0; at < lines.length; at++) {
-    const line = lines[at] ?? "";
-    if (!line.includes("GITHUB_ENV")) continue;
-    if (/^\}\s*>>/.test(line)) {
-      if (!redirect.test(line)) return null;
-      let open = at - 1;
-      while (open >= 0 && lines[open] !== "{") open--;
-      if (open < 0) return null;
-      for (const inside of lines.slice(open + 1, at))
-        if (!parse(inside)) return null;
-      continue;
-    }
-    const tail = redirect.exec(line);
-    if (tail === null) return null;
-    if (!parse(line.slice(0, tail.index))) return null;
-  }
+  for (const [line, at] of envLines(lines))
+    if (!lineIn(line, lines, at, found)) return null;
   return found;
 }
 

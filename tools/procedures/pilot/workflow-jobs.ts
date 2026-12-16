@@ -87,39 +87,61 @@ function isOutput(value: unknown, id: string, name: string): boolean {
   return found?.[1] === id && found?.[2] === name;
 }
 
+const ROUTER_EVENT = /^\$\{\{\s*github\.event_name\s*\}\}$/;
+const SET_LINE = /^set -[eux]+(?:o pipefail)?$/;
+const PLAIN_DIRECTORY = /^\.\/?$/;
+const PLAIN_SHELLS = new Set(["bash", "sh"]);
+
+/** The directory a step runs in, from the repository's root; null when that is not said. */
+const stepDirectory = (step: Fields, settings: Fields): string | null =>
+  textOf(step["working-directory"] ?? settings["working-directory"]);
+
+/** The shell that reads a step's script; null for the runner's own. */
+const stepShell = (step: Fields, settings: Fields): string | null =>
+  textOf(step.shell ?? settings.shell);
+
+/** Whether a step runs its script in the repository's root, in a shell whose rules are known here. */
+function plainPlace(step: Fields, settings: Fields): boolean {
+  const directory = stepDirectory(step, settings);
+  const shell = stepShell(step, settings);
+  const plainDirectory = directory === null || PLAIN_DIRECTORY.test(directory);
+  const plainShell = shell === null || PLAIN_SHELLS.has(shell);
+  return plainDirectory && plainShell;
+}
+
+/** Whether a step runs the router's script unchanged for a pull request. */
+function routerScript(step: Fields): boolean {
+  const lines = linesOf(String(step.run ?? "")).filter(
+    (line) => !SET_LINE.test(line),
+  );
+  const event = String(fieldsOf(step.env).EVENT ?? "");
+  return (
+    ROUTER_EVENT.test(event) &&
+    lines.length === ROUTER_SCRIPT.length &&
+    lines.every((line, at) => line === ROUTER_SCRIPT[at])
+  );
+}
+
+/** Whether a step may be the router's step at all. */
+const routerStep = (step: Fields, settings: Fields): boolean =>
+  step.uses === undefined &&
+  readConditions(step.if).all.length === 0 &&
+  plainPlace(step, settings) &&
+  routerScript(step);
+
+/** Whether `outputs` pass on the step `id`'s areas and matrix. */
+const routerOutputs = (outputs: Fields, id: string): boolean =>
+  isOutput(outputs.areas, id, "areas") &&
+  isOutput(outputs.matrix, id, "matrix");
+
 /** The step of `job` that has the router resolve a pull request's change and whose outputs the job passes on; null when none does. */
 function routerIn(job: Fields, run: Fields): string | null {
   const outputs = fieldsOf(job.outputs);
   const settings = { ...run, ...fieldsOf(fieldsOf(job.defaults).run) };
   for (const step of stepsOf(job)) {
-    const id = textOf(step.id);
-    if (id === null || step.uses !== undefined) continue;
-    if (readConditions(step.if).all.length > 0) continue;
-    const directory = textOf(
-      step["working-directory"] ?? settings["working-directory"],
-    );
-    const shell = textOf(step.shell ?? settings.shell);
-    if (
-      (directory !== null && !/^\.\/?$/.test(directory)) ||
-      (shell !== null && !["bash", "sh"].includes(shell))
-    )
-      continue;
-    if (
-      !/^\$\{\{\s*github\.event_name\s*\}\}$/.test(
-        String(fieldsOf(step.env).EVENT ?? ""),
-      )
-    )
-      continue;
-    const lines = linesOf(String(step.run ?? "")).filter(
-      (line) => !/^set -[eux]+(?:o pipefail)?$/.test(line),
-    );
-    const isScript =
-      lines.length === ROUTER_SCRIPT.length &&
-      lines.every((line, at) => line === ROUTER_SCRIPT[at]);
-    if (!isScript) continue;
-    if (!isOutput(outputs.areas, id, "areas")) continue;
-    if (!isOutput(outputs.matrix, id, "matrix")) continue;
-    return id;
+    if (!routerStep(step, settings)) continue;
+    const id = textOf(step.id) ?? "";
+    if (routerOutputs(outputs, id)) return id;
   }
   return null;
 }

@@ -242,17 +242,28 @@ function skippedVerdict(skipped: SkippedJob[]): Verdict {
   return { why: `the archived run of this change skipped ${which} ${jobs}` };
 }
 
-/** What the evidence says of a selected suite. A job that only may run it settles nothing once those that do run it were skipped. */
-function verdictOn(suite: Suite, { workflow, skippedJobs }: Evidence): Verdict {
+const settled = (suite: Suite, workflow: string): Verdict | null => {
   if (suite.state === "no-job") return { why: `no job of ${workflow} runs it` };
   if (suite.state === "skipped") return { why: stopOf(suite) };
-  const skipped = skippedJobs.filter(({ job }) => suite.jobs.includes(job));
-  if (skipped.length > 0 && skipped.length === suite.jobs.length)
-    return skippedVerdict(skipped);
-  const isRun = suite.runBy.some((name) =>
-    skipped.every(({ job }) => job !== name),
-  );
-  return isRun ? "run" : "open";
+  return null;
+};
+
+const skippedIn = (suite: Suite, skippedJobs: SkippedJob[]): SkippedJob[] =>
+  skippedJobs.filter(({ job }) => suite.jobs.includes(job));
+
+const allSkipped = (suite: Suite, skipped: SkippedJob[]): boolean =>
+  skipped.length > 0 && skipped.length === suite.jobs.length;
+
+const runsAtLeastOne = (suite: Suite, skipped: SkippedJob[]): boolean =>
+  suite.runBy.some((name) => skipped.every(({ job }) => job !== name));
+
+/** What the evidence says of a selected suite. A job that only may run it settles nothing once those that do run it were skipped. */
+function verdictOn(suite: Suite, evidence: Evidence): Verdict {
+  const fixed = settled(suite, evidence.workflow);
+  if (fixed !== null) return fixed;
+  const skipped = skippedIn(suite, evidence.skippedJobs);
+  if (allSkipped(suite, skipped)) return skippedVerdict(skipped);
+  return runsAtLeastOne(suite, skipped) ? "run" : "open";
 }
 
 /** The selected suites of which the evidence does not settle whether they run. */

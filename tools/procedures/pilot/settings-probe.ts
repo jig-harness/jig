@@ -153,11 +153,29 @@ function unfaithful(reader: string, path: readonly string[]): never {
   );
 }
 
+const SCALAR_TYPES = new Set(["string", "boolean"]);
 const isScalar = (value: unknown): boolean =>
   value === null ||
-  typeof value === "string" ||
-  typeof value === "boolean" ||
+  SCALAR_TYPES.has(typeof value) ||
   (typeof value === "number" && Number.isFinite(value));
+
+const cannotHold = (value: unknown, path: readonly string[]): boolean =>
+  typeof value !== "object" || value === null || path.length >= MOST_LEVELS;
+
+function objectIn(
+  value: object,
+  reader: string,
+  path: readonly string[],
+): unknown {
+  if (!isPlain(value)) return unfaithful(reader, path);
+  const at = (key: string, item: unknown) =>
+    plain(item, reader, [...path, key]);
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .map(([key, item]) => [key, at(key, item)]),
+  );
+}
 
 /**
  * `value` as JSON holds it, or a problem for one it cannot: a set, a date, a
@@ -171,19 +189,10 @@ function plain(
   path: readonly string[] = [],
 ): unknown {
   if (isScalar(value)) return value;
-  const deep = path.length >= MOST_LEVELS;
-  if (typeof value !== "object" || value === null || deep)
-    return unfaithful(reader, path);
-  const at = (key: string, item: unknown) =>
-    plain(item, reader, [...path, key]);
-  if (Array.isArray(value))
-    return Array.from(value, (item, i) => at(String(i), item));
-  if (!isPlain(value)) return unfaithful(reader, path);
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([, item]) => item !== undefined)
-      .map(([key, item]) => [key, at(key, item)]),
-  );
+  if (cannotHold(value, path)) return unfaithful(reader, path);
+  return Array.isArray(value)
+    ? Array.from(value, (item, i) => plain(item, reader, [...path, String(i)]))
+    : objectIn(value as object, reader, path);
 }
 
 /** The envelope a reader may put its settings or its refusal in. */
@@ -295,6 +304,11 @@ async function marked(
   return found;
 }
 
+const finished = (whole: boolean, all: boolean): boolean => whole && all;
+
+const emptyCut = (lines: string, written: string): boolean =>
+  lines.trim() === "" && written.trim() !== "";
+
 /** The whole lines that `output` begins with, or that its first one has no end. All of it is read, so nobody who writes to it has to wait. */
 async function linesOf(
   output: ReadableStream<Uint8Array>,
@@ -307,9 +321,9 @@ async function linesOf(
     if (all) written += text;
     return "more";
   });
-  if (whole && all) return written;
+  if (finished(whole, all)) return written;
   const lines = written.slice(0, written.lastIndexOf("\n") + 1);
-  return lines.trim() === "" && written.trim() !== "" ? TOO_LONG : lines;
+  return emptyCut(lines, written) ? TOO_LONG : lines;
 }
 
 let runs = 0;

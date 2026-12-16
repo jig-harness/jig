@@ -91,18 +91,19 @@ function list<T>(
   return value.map((item, at) => read(item, `${what}[${at}]`));
 }
 
+const IGNORED = new Set(["stated", "not-stated", "unclear"]);
+
 function entryOf(value: unknown, what: string): Entry {
   const entry = fields(value, what);
-  const { ignored } = entry;
   if (typeof entry.more !== "boolean")
     return incomplete(`${what} does not say whether the entry says more`);
-  if (ignored !== "stated" && ignored !== "not-stated" && ignored !== "unclear")
+  if (!IGNORED.has(entry.ignored as string))
     return incomplete(`${what} does not say whether the setting is ignored`);
   return {
     setting: text(entry.setting, `${what}.setting`),
     file: text(entry.file, `${what}.file`),
     default: fields(entry.default, `${what}.default`),
-    ignored,
+    ignored: entry.ignored as Entry["ignored"],
     more: entry.more,
   };
 }
@@ -241,31 +242,40 @@ function refusedFinding(entry: Entry, observed: Observation): Finding {
   };
 }
 
+const differentOmissions = (documented: Run, observed: Observation): Run[] =>
+  omissionsOf(observed).filter((run) => !sameOutcome(run, documented));
+
+const firstContrary = (documented: Run, others: Run[]): Run | undefined =>
+  others.find((run) => !inAnotherForm(run, documented));
+
+const chosenOther = (
+  contrary: Run | undefined,
+  others: Run[],
+): Run | undefined => (contrary === undefined ? others[0] : contrary);
+
 /** What is wrong with a default the entry states as a value. */
 function literalFinding(entry: Entry, observed: Observation): Finding | null {
   const { setting, file } = entry;
   const documented = documentedRun(entry, observed);
   if (!wasAccepted(documented)) return refusedFinding(entry, observed);
-  const others = omissionsOf(observed).filter(
-    (run) => !sameOutcome(run, documented),
-  );
-  const contrary = others.find((run) => !inAnotherForm(run, documented));
-  const other = contrary ?? others[0];
+  const others = differentOmissions(documented, observed);
+  const contrary = firstContrary(documented, others);
+  const other = chosenOther(contrary, others);
   if (other === undefined) return null;
   const claim = `${file} gives ${shown(entry.default.value)} as the default of ${setting}. With that value ${observed.reader} ${whole(documented, observed)}. ${omission(other, observed)}`;
-  return contrary === undefined
-    ? {
-        kind: "question",
-        cause: "default-of-another-form",
-        claim: `${claim} The two have different fields, and no difference in what came of them was seen.`,
-        recommendation: `Does leaving ${setting} out amount to ${shown(entry.default.value)} for everything that uses it?`,
-      }
-    : {
-        kind: "default",
-        cause: "stale-default",
-        claim,
-        recommendation: START,
-      };
+  if (contrary === undefined)
+    return {
+      kind: "question",
+      cause: "default-of-another-form",
+      claim: `${claim} The two have different fields, and no difference in what came of them was seen.`,
+      recommendation: `Does leaving ${setting} out amount to ${shown(entry.default.value)} for everything that uses it?`,
+    };
+  return {
+    kind: "default",
+    cause: "stale-default",
+    claim,
+    recommendation: START,
+  };
 }
 
 /** Whether a value can be what "none" or "unset" means: off, zero or empty. */
@@ -447,12 +457,16 @@ function unclearFinding(
   };
 }
 
+const plainStatement = (entry: Entry, observed: Observation): boolean =>
+  !entry.more || observed.consumer === null;
+
+const statedPlain = (entry: Entry, observed: Observation): boolean =>
+  entry.ignored === "stated" && plainStatement(entry, observed);
+
 /** What is wrong with the entry's words on a setting whose value has an effect or goes on. */
 function takenFinding(entry: Entry, observed: Observation): Finding | null {
   if (entry.ignored === "not-stated") return null;
-  // Words beside that statement can limit it to a case.
-  const isPlain = !entry.more || observed.consumer === null;
-  return entry.ignored === "stated" && isPlain
+  return statedPlain(entry, observed)
     ? effectiveFinding(entry, observed)
     : unclearFinding(entry, observed);
 }
@@ -463,17 +477,24 @@ const unsaidFinding = (entry: Entry, observed: Observation): Finding =>
     ? droppedFinding(entry, observed)
     : unseenFinding(entry, observed);
 
+const keptDefault = (byDefault: Finding | null): Finding[] =>
+  byDefault?.kind === "default" ? [byDefault] : [];
+
+const effectFinding = (
+  entry: Entry,
+  observed: Observation,
+  ignored: boolean,
+): Finding | null =>
+  ignored ? unsaidFinding(entry, observed) : takenFinding(entry, observed);
+
 /** Every finding on one setting: on its default, then on its effect. */
 function findingsOn(entry: Entry, observed: Observation): Finding[] {
   const byDefault = defaultFinding(entry, observed);
   const ignored = hadNoEffect(observed);
   // The default is assessed on its own, so an entry that is right about the
   // option being ignored keeps its default finding.
-  if (ignored && entry.ignored === "stated")
-    return byDefault?.kind === "default" ? [byDefault] : [];
-  const byEffect = ignored
-    ? unsaidFinding(entry, observed)
-    : takenFinding(entry, observed);
+  if (ignored && entry.ignored === "stated") return keptDefault(byDefault);
+  const byEffect = effectFinding(entry, observed, ignored);
   return [byDefault, byEffect].filter((finding) => finding !== null);
 }
 

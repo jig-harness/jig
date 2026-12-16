@@ -182,26 +182,47 @@ const DEFAULT_TITLE =
 const isBareKey = (cells: string[]): boolean =>
   /^(?:[\s,/]|\band\b)*$/.test((cells[0] ?? "").replace(CODE, ""));
 
-/** The default the one row that names the setting states. */
-function defaultIn({ header, cells }: Row, name: string): DocumentedDefault {
+function defaultColumn(header: string[]): number | null {
   const columns = header.flatMap((title, at) =>
     DEFAULT_COLUMN.test(title) ? [at] : [],
   );
-  const [column] = columns;
-  if (column === undefined || columns.length > 1)
+  return columns.length === 1 ? (columns[0] ?? null) : null;
+}
+
+const plainTitle = (title: string): boolean =>
+  DEFAULT_TITLE.test(title) || /^when absent$/i.test(title);
+
+const plainDefault = (
+  header: string[],
+  cells: string[],
+  column: number,
+): boolean => plainTitle(header[column] ?? "") && isBareKey(cells);
+
+function defaultObjection(
+  header: string[],
+  cells: string[],
+  cell: string,
+  column: number,
+): string | null {
+  const rest = withoutCode(cell).slice(firstClause(cell).length);
+  if (DEFAULT_AGAIN.test(rest))
+    return "it speaks of a default again after its first clause";
+  if (!plainDefault(header, cells, column))
+    return "its column or its name has words that can limit the default";
+  return null;
+}
+
+/** The default the one row that names the setting states. */
+function defaultIn({ header, cells }: Row, name: string): DocumentedDefault {
+  const column = defaultColumn(header);
+  if (column === null)
     return ambiguous("its table has no single column for defaults");
   const names = codeIn(cells[0] ?? "");
   const cell = cells[column] ?? "";
   const stated = statedIn(cell, names.indexOf(name), names.length);
-  const rest = withoutCode(cell).slice(firstClause(cell).length);
   if (stated.kind !== "literal") return stated;
-  if (DEFAULT_AGAIN.test(rest))
-    return ambiguous("it speaks of a default again after its first clause");
-  const title = header[column] ?? "";
-  const isPlain = DEFAULT_TITLE.test(title) || /^when absent$/i.test(title);
-  return isPlain && isBareKey(cells)
-    ? stated
-    : ambiguous("its column or its name has words that can limit the default");
+  const problem = defaultObjection(header, cells, cell, column);
+  return problem === null ? stated : ambiguous(problem);
 }
 
 const anyOf = (...words: string[]) => new RegExp(words.join("|"), "i");

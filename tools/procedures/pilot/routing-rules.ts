@@ -106,26 +106,31 @@ interface Fault {
   failure: Failure | null;
 }
 
+function absentWhy(failure: Failure | undefined): string {
+  if (failure?.code === "not-found") return "is missing";
+  return `is unreadable: ${failure?.reason ?? "no file was read"}`;
+}
+
+function unreadFault(
+  path: Edition["path"],
+  failure: Failure | undefined,
+): Fault {
+  if (failure?.code === "too-large")
+    return { what: `${path} is too large`, failure: null };
+  return { what: `${path} ${absentWhy(failure)}`, failure: failure ?? null };
+}
+
 /** How the edition of `path` at the head, read as `file`, keeps the installed one from standing in for it; null when it does not. */
 function ruleFault(
   path: Edition["path"],
   file: FileContent | undefined,
   alike: readonly Edition[],
 ): Fault | null {
-  if (file === undefined || !file.ok) {
-    const failure = file?.ok === false ? file.failure : undefined;
-    if (failure?.code === "too-large")
-      return { what: `${path} is too large`, failure: null };
-    const why =
-      failure?.code === "not-found"
-        ? "is missing"
-        : `is unreadable: ${failure?.reason ?? "no file was read"}`;
-    return { what: `${path} ${why}`, failure: failure ?? null };
-  }
+  if (file === undefined) return unreadFault(path, undefined);
+  if (!file.ok) return unreadFault(path, file.failure);
   const now = sha256(readFileSync(join(ROOT, path)));
-  return selectAlike(path, sha256(file.value), now, alike)
-    ? null
-    : { what: `${path} differs`, failure: null };
+  if (selectAlike(path, sha256(file.value), now, alike)) return null;
+  return { what: `${path} differs`, failure: null };
 }
 
 /** The failures the rule files make; null when none does. */
