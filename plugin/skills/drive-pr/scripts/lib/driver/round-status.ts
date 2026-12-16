@@ -81,6 +81,37 @@ async function previewConflictingRound(
   return null;
 }
 
+/**
+ * The reviewer failure a status probe's exit-7 stop witnessed, for the stop
+ * event the dispatcher reads (`reviewer-failure.ts`); `null` for any other
+ * stop. A neutral run is terminal here only if it said it did not complete
+ * and the probe could confirm there was no review. Other exit-7 stops keep
+ * their existing recovery rules.
+ */
+function reviewerFailureOf(
+  code: number,
+  status: Record<string, unknown>,
+): (typeof driverRuntime)["reviewerFailure"] {
+  const apiHead = (status.head as Record<string, unknown> | undefined)?.api;
+  const reviewer = status.reviewer as Record<string, unknown> | undefined;
+  if (
+    code !== DRIVE_EXIT.REVIEWER_FAILED ||
+    status.state !== "REVIEWER_FAILED" ||
+    reviewer?.conclusion !== "neutral" ||
+    typeof apiHead !== "string" ||
+    !/^[0-9a-f]{40}$/.test(apiHead)
+  )
+    return null;
+  const app = reviewer.app;
+  return {
+    reviewerHead: apiHead,
+    ...(typeof app === "string" && /^[a-z0-9-]+$/i.test(app)
+      ? { reviewerApp: app }
+      : {}),
+    ...(reviewer.gaveUp === true ? { reviewerGaveUp: true as const } : {}),
+  };
+}
+
 export async function readRoundStatus(
   context: DriveRoundContext,
   forward: string[],
@@ -125,28 +156,7 @@ export async function readRoundStatus(
   if (typeof mailboxAfterStatus === "number") return mailboxAfterStatus;
   if (mailboxAfterStatus === "resumed") return "continue";
 
-  const apiHead = (status.head as Record<string, unknown> | undefined)?.api;
-  const reviewer = status.reviewer as Record<string, unknown> | undefined;
-  const app = reviewer?.app;
-  driverRuntime.reviewerFailure =
-    code === DRIVE_EXIT.REVIEWER_FAILED &&
-    status.state === "REVIEWER_FAILED" &&
-    // A neutral run is terminal here only if it said it gave up and the
-    // probe could confirm there was no review. Other exit-7 stops keep
-    // their existing recovery rules.
-    reviewer?.conclusion === "neutral" &&
-    typeof apiHead === "string" &&
-    /^[0-9a-f]{40}$/.test(apiHead)
-      ? {
-          reviewerHead: apiHead,
-          ...(typeof app === "string" && /^[a-z0-9-]+$/i.test(app)
-            ? { reviewerApp: app }
-            : {}),
-          ...(reviewer?.gaveUp === true
-            ? { reviewerGaveUp: true as const }
-            : {}),
-        }
-      : null;
+  driverRuntime.reviewerFailure = reviewerFailureOf(code, status);
 
   // A dry run can NEVER see the real `code === 9` (PR_CONFLICTING)
   // certification: `--no-count` — part of every dry-run probe's
