@@ -116,12 +116,16 @@ the `jig dispatch report` command for its closing report. In such a pass:
   branch holds committed work, push it before a long validation step and
   after each later commit, so a deadline or an interrupted run strands
   less on the host. Where the repository's instructions require validation
-  before every push, they win and the early push is skipped. Each such push is the push step of
+  before every push, they win and the early push is skipped. Where the
+  pre-push hook may run the full gates, the required validation runs first
+  and the push follows it (the bound below says when); that early hook run
+  would otherwise spend one of the validation's two runs before it. Each such push is the push step of
   [review-and-arm.md](review-and-arm.md): `commit-prefix.ts`
   first when `pull_requests.commit_prefix` is set, since a pushed commit is
   never reworded, and it runs under the deadline timeout below. A push the
   repository's pre-push hook refuses is no stop:
-  go on with validation, fix what it found, and push after it. The pull
+  go on with validation, fix what it found, and push after it, within the
+  validation bound below. The pull
   request still opens only after validation and the pre-PR review.
 - **Validation retries are bounded.** A full run of the repository's
   gates takes a large share of the deadline, more so on a slower model, so
@@ -132,21 +136,34 @@ the `jig dispatch report` command for its closing report. In such a pass:
   or the pre-PR review runs and passes before it, and no pre-push hook
   run can satisfy it: a hook run before it counts as one of its two runs,
   and the full gate command itself still runs for it when the hook has
-  spent one. The final push's pre-push hook runs after those
-  validations: it is neither one of their runs nor a substitute for one,
-  so once a required validation has passed, the pass still makes the
-  final push even after both runs are spent. After a full run fails, it
-  fixes what the run named and reruns only those checks (the failing test
-  files or the named gate), and starts the second full run for that
-  validation only once they pass. When a check still fails after two
-  fixes, or that second full run fails, it stops retrying: it pushes
+  spent one. Where the final push's hook will run the full gates, it makes
+  no push before that validation, so no early hook run spends one of its
+  two runs; the final push's pre-push hook runs after those validations,
+  is never a substitute for one, and reserves one of that validation's two
+  runs. It therefore runs the full gate command itself at most once for
+  that validation before the final push, and a successful validation's
+  first full run leaves the final hook's run as its second. After a full
+  run fails, it fixes what the run named and reruns only those checks
+  (the failing test files or the named gate), and starts the second full
+  run for that validation only once they pass; where the final push's
+  hook reserves one of the two runs, that second full run may run before
+  the final push only when the first failed and the commit or pre-PR
+  review requires the validation to pass before it, and the final push's
+  hook then runs as the repository requires. When the final push's hook
+  fails, it fixes what it named and reruns only those checks, then
+  retries the final push at most once; a second final-hook failure stops
+  retrying. When a check still fails after two fixes, or the second full
+  run fails, it stops retrying: it pushes
   what is committed (unless the
   repository requires validation before every push, or the pre-push hook
-  runs the full gates and both runs are spent, when a push would run them
+  runs the full gates and both runs are spent before a required
+  validation has passed, when a push would run them
   again and be refused), records `failed`,
   and gives the closing report the cause `gates-failed`, its
   `gate_failure` only when the base commit and failing check are both
-  known, and a diagnosis of what failed and what it tried. For a fixed
+  known, and a diagnosis of what failed and what it tried. A second
+  final-hook failure records `failed` the same way and gives the same
+  closing report. For a fixed
   batch, the validation plan on each member's staged work before its
   commit and once over the whole batch diff before the pull request are
   required validations of their own, never retries: it runs each once

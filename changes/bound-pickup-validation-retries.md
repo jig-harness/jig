@@ -16,11 +16,14 @@ release: patch
   `gates-failed` diagnosis once the retries make no progress. A pre-push
   hook's full run counts toward the two, never as the validation itself:
   a validation required before a commit or review still runs in full
-  before it, with the hook run spending at most one of its runs. The
-  final push's hook runs after those validations, so it is neither one of
-  their runs nor a substitute for one, and the pass makes the final push
-  once a required validation has passed even after both runs are spent,
-  so a recovered validation can still push and open the pull request. A fixed
+  before it, with the hook run spending at most one of its runs. Where
+  the pre-push hook may run the full gates, the pass makes no push
+  before a required validation; the final push's hook runs after those
+  validations, never as a substitute for one, and reserves one of that
+  validation's two runs, so the pass runs the full gate command itself
+  at most once before the final push. A failed final-push hook is fixed
+  and retried once; a second failure stops retrying and records
+  `failed`. A fixed
   batch's per-member staged validation and its final whole-batch
   validation are required runs, never retries. Each run, targeted check
   and push whose pre-push hook may run the full gates has a timeout that

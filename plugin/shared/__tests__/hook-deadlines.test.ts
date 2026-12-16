@@ -312,13 +312,17 @@ describe("hook-running commands carry a deadline", () => {
     }
     // A hook run before a required validation counts as one of its two runs
     // but never satisfies it; the final push's hook runs after those
-    // validations and is neither one of their runs nor a substitute for one.
+    // validations, never substitutes for one, and reserves one of the two
+    // runs, with one retry after a failed final hook.
     const bound = doc("skills/do-item/references/dispatched-passes.md");
     expect(bound).toContain(
       "a hook run before it counts as one of its two runs, and the full gate command itself still runs for it when the hook has spent one",
     );
     expect(bound).toContain(
-      "The final push's pre-push hook runs after those validations: it is neither one of their runs nor a substitute for one",
+      "the final push's pre-push hook runs after those validations, is never a substitute for one, and reserves one of that validation's two runs",
+    );
+    expect(bound).toContain(
+      "retries the final push at most once; a second final-hook failure stops retrying",
     );
   });
 });

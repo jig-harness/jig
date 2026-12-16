@@ -124,6 +124,11 @@ describe("a pass's background work", () => {
     expect(prompt).toContain(
       "Each push whose pre-push hook may run the full gates, including the final push, runs under the timeout and cutoff the validation bound below sets",
     );
+    // A hook run before a required validation would spend one of its runs, so
+    // the validation runs first and the push follows it.
+    expect(prompt).toContain(
+      "Where the pre-push hook may run the full gates, run the required validation first and push after it",
+    );
   });
 });
 
@@ -150,69 +155,34 @@ describe("a pickup's validation retries", () => {
         .split("\n")
         .filter((l) => l.startsWith("Bound validation retries"));
       expect(line).toBeDefined();
-      expect(line).toContain(
+      const expected = [
         "at most twice for each validation the repository's plan and the skill's workflow require",
-      );
-      expect(line).toContain("only the checks it named");
-      expect(line).toContain("never in the background");
-      expect(line).toContain("two thirds of it have passed");
-      expect(line).toContain("cause gates-failed");
-      expect(line).toContain(
+        "only the checks it named",
+        "never in the background",
+        "two thirds of it have passed",
+        "cause gates-failed",
         "its gate_failure only when the base commit and the failing check are both known",
-      );
-      // A pre-push hook that runs the full gates counts as a run, so a stop
-      // path that would push through it again is ruled out.
-      expect(line).toContain(
         "a pre-push hook that runs the full gates counts as a run",
-      );
-      expect(line).toContain(
-        "where the pre-push hook runs the full gates and both runs are spent",
-      );
-      // A required validation runs before its commit or review; a hook run
-      // before it spends one of its two runs but never satisfies it, so the
-      // direct full run is still permitted. The final push's hook runs after
-      // those validations, spends none of their runs and substitutes for
-      // none, so the recovery path still pushes and opens the pull request.
-      expect(line).toContain(
+        "where the pre-push hook runs the full gates and both runs are spent before a required validation has passed",
         "A validation required before a commit or the pre-PR review runs and passes before it, and no pre-push hook run can satisfy it",
-      );
-      expect(line).toContain(
         "a hook run before it counts as one of its two runs, and the full gate command itself still runs for it when the hook has spent one",
-      );
-      expect(line).toContain(
-        "The final push's pre-push hook runs after those validations: it is neither one of their runs nor a substitute for one",
-      );
-      expect(line).toContain(
-        "once a required validation has passed, the pass still makes the final push even after both runs are spent",
-      );
-      expect(line).toContain(
+        "Where the final push's hook will run the full gates, the pass makes no push before that validation, so no early hook run spends one of its two runs",
+        "the final push's pre-push hook runs after those validations, is never a substitute for one, and reserves one of that validation's two runs",
+        "runs the full gate command itself at most once for that validation before the final push, and a successful validation's first full run leaves the final hook's run as its second",
         "start the second full run for that validation only once those pass",
-      );
-      // Where a repository requires validation before every push, that wins.
-      expect(line).toContain(
+        "that second full run may run before the final push only when the first failed and the commit or pre-PR review requires the validation to pass before it",
+        "When the final push's hook fails, fix what it named and rerun only the checks it named",
+        "then retry the final push at most once; a second final-hook failure stops retrying",
+        "A second final-hook failure records failed the same way and gives the same closing report",
         "where the repository requires validation before every push, push nothing",
-      );
-      // Validation commands carry a timeout before the deadline, and targeted
-      // reruns stop at the cutoff with them.
-      expect(line).toContain(
         "run every full run and targeted check under a timeout that ends before the deadline",
-      );
-      expect(line).toContain(
         "start no full run or targeted rerun that cannot finish before it",
-      );
-      // A push that may run the full gates through the pre-push hook runs
-      // under the same timeout and cutoff, the stop path's and final push
-      // included.
-      expect(line).toContain(
         "run every push whose pre-push hook may run the full gates",
-      );
-      expect(line).toContain(
         "the early push, the stop path's push and the final push",
-      );
-      expect(line).toContain(
         "under that same timeout ending before the deadline",
-      );
-      expect(line).toContain("start no such push that cannot finish before it");
+        "start no such push that cannot finish before it",
+      ];
+      for (const text of expected) expect(line).toContain(text);
       // A rule in the static prefix, ahead of the launch footer, so it stays cacheable.
       const footer = prompt.indexOf("\n---\n");
       expect(footer).toBeGreaterThan(0);
