@@ -327,7 +327,7 @@ schemas, ownership and retention in the
 | Attempt | Study, case, instance, arm and attempt identifier, status, timestamps, cost and evidence coverage |
 | Finding | Repository, instance, normalized scope and cause under a versioned identity rule |
 | Disposition | Observation, decision, reason, date and condition for revisiting it |
-| Outcome | Intervention reference, prior measurement, comparable follow-up, due date, verdict and reopening condition |
+| Outcome | Intervention reference, [delivery goal](../GLOSSARY.md#delivery-goal) (intended effect, scope, baseline, expected direction, tolerance for regressions, comparison window and owner), due date, comparable follow-up, verdict and reopening condition; linked once from the handoff |
 
 Keep observations separate by study and arm. Group recurring causes without
 pooling the comparison samples. A repeated observation updates last seen
@@ -336,7 +336,10 @@ condition changes. A linked intervention starts a pending recheck. Only a
 complete check over the same scope can resolve a finding. Reopen it on
 recurrence. Changed normalization or incompatible scope requires an explicit
 mapping or a new identity with a link to the earlier one. Historical replay
-cannot close live findings.
+cannot close live findings. A change with a measurable goal hands its
+[delivery goal](../GLOSSARY.md#delivery-goal) to this record once from the
+post-merge follow-up (proposed, like the record), so replaying the handoff creates no second obligation
+([the outcome check study](outcome-check-study.md)).
 
 The report leads with new or changed findings, outstanding decisions and
 interventions awaiting measurement. It separates confirmed improvements,

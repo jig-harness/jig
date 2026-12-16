@@ -188,6 +188,72 @@ changes are marked **Breaking** and say what a consumer changes.
 - Defined the planned priorities record, progress review and overview terms,
   with a design for reproducible ranking and confirmed browser actions.
 - The glossary explains the proposed [Jig Procedures](GLOSSARY.md#jig-procedure) and [Jig Exchange](GLOSSARY.md#jig-exchange) and how a listing differs from permission to run a check.
+- [M12](modules/M12-parallel-agent-ergonomics/README.md#limiting-starts-at-the-slowest-stage-a-worked-example)
+  has a worked example of limiting starts at the slowest stage: when the
+  queue waiting for a person is deep and old, hold new pickups only, keep
+  drives, conflict repair, merges and follow-ups going, resume at a lower
+  depth, let a person override the limit, and replay it over the record
+  before enforcing it, claiming no time saved. Jig enforces no such limit;
+  an experimental, read-only study of a dispatcher's outcome log replays a
+  candidate ([tools/review-capacity/](tools/review-capacity/README.md)).
+- [M11](modules/M11-process-observability/README.md#counting-waits-without-dropping-open-work)
+  says how to count waits without dropping open work: keep the waits open
+  at either edge of a window, report the oldest outstanding wait beside the
+  medians, read a stretch the record cannot speak for as unknown rather than
+  empty, and bound what the record did not see. The glossary defines a
+  start limit, a censored wait and lost readiness.
+- [M11](modules/M11-process-observability/README.md#rework-across-runs-a-worked-example)
+  has a worked example of finding rework that persists across runs, each of
+  which stays inside its own limits: compare windows of delivery evidence
+  against limits declared first, count shares of changes with their
+  denominators and coverage, keep unfinished and unknown work in, compare
+  like for like against the workload mix, warn only on a persistent change,
+  and never read a missing signal as recovery. One finding has one origin and
+  one owner, a linked repair is rechecked instead of counted, and a person
+  decides to stop and to resume.
+- [M12](modules/M12-parallel-agent-ergonomics/README.md) connects its
+  conflict analysis to that comparison: a hotspot says where conflicts
+  gather, the comparison says whether they persist, and the recorded cause
+  becomes the finding's origin.
+- [M8](modules/M8-learning-loop/README.md#a-cause-that-returns) says how a
+  cause that returns is handled: an independent check of the finding, a
+  person's approval of any change to rules, the same comparison as the
+  recheck, and a reopened finding on a return.
+- The glossary defines [recurring rework](GLOSSARY.md#recurring-rework),
+  [opposing edits](GLOSSARY.md#opposing-edits) and
+  [workload mix](GLOSSARY.md#workload-mix). An experimental, read-only
+  replay of a line's delivery evidence
+  ([tools/recurring-rework/](tools/recurring-rework/README.md)) runs the
+  comparison; nothing collects the evidence yet, no pause is automatic and no
+  maturity level asks for it.
+- M1 and M8 show how to compare the same changes with and without a gate,
+  hook or review lens, record what retirement would lose and revisit the
+  decision when the work or tools change.
+- [M6](modules/M6-feature-delivery-pipeline/README.md#where-the-delivery-goal-enters)
+  says where a delivery goal and its owner enter delivery: the PRD names
+  the intended effect and expected direction, the architecture fixes the
+  scope, and the owner is named at shaping before the pull request opens.
+  The PRD template's success metrics gain an owner column.
+- [M7](modules/M7-pr-lifecycle-review/README.md) distinguishes live
+  verification from a later outcome measurement: live verification reports
+  what the deployed environment did at the merge, while a delivery goal is
+  read over its comparison window after delivery closes. Handing the goal
+  once to the Procedures outcome record is proposed, not built. The
+  post-merge template and the delivery lifecycle say the same.
+- [M11](modules/M11-process-observability/README.md) stays focused on
+  delivery metrics and leaves a product outcome check to the Procedures
+  outcome record.
+- The [outcome check study](design/outcome-check-study.md) designs the
+  handoff from shaping through post-merge follow-up to an independent
+  outcome check: capture before the intervention, one link to the outcome
+  record, comparable windows through overlap-aware admission, a repeat
+  observation reopening a finding without a fix, a historical replay that
+  settles no live obligation, and a reviewer's retain, revisit or revert
+  recommendation with no automatic reversal. An experimental, read-only
+  tool ([tools/outcome-check/](tools/outcome-check/README.md)) simulates
+  the link and checks
+  one handoff record and demonstrates the cases. The glossary defines a
+  delivery goal and an outcome check.
 
 ### Changed
 
@@ -380,6 +446,10 @@ changes are marked **Breaking** and say what a consumer changes.
 - [M7](modules/M7-pr-lifecycle-review/README.md) no longer lists a reviewer runtime as left out by design. It now names the reviewer-evidence contract that the drive reads and a reference reviewer that implements it, planned as `jig-harness/ai-review` in its own repository. The Standard level says the automated reviewer can be any reviewer that meets the contract. Decision record: [ADR-0027](docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md).
 - M7's [mappings](modules/M7-pr-lifecycle-review/mappings.md) gain a table of the reviewers a team can add today, most with its own model key: PR-Agent, openai/codex-action, anthropics/claude-code-action, the opencode GitHub Action, CodeRabbit for public repositories and the reference reviewer. Each row says what the reviewer posts of the evidence the drive reads and whether drive-pr has a built-in profile for it.
 - The [glossary](GLOSSARY.md) defines *reviewer-evidence contract* and *reference reviewer*.
+- The delivery, documentation and review modules show how to challenge
+  unnecessary complexity and guide a fresh reader through a change. The
+  testing and measurement modules explain how to derive expected results
+  independently and account for the work of investigating review findings.
 
 ### Fixed
 
@@ -404,6 +474,45 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.430.1] - 2026-12-16
+
+### Fixed
+
+- Guarded drive passes can send review replies through `gh api graphql --input -`.
+  The guard checks the query in the JSON request and still blocks direct
+  merges, auto-merge mutations, unreadable requests and file-backed queries.
+
+## [0.430.0] - 2026-12-16
+
+Extend the dispatch dashboard snapshot, ledger, and hub feed contracts for the Relay dashboard with server-side viewer-grant filtering, per-round evidence and missing-evidence gaps, Merge ranking inputs, durable Inbox metadata, and Health aggregation.
+
+### Added
+
+- Extended `LineSnapshot`, `LineSession`, `LineReady`, `LineDecision`, `LineHost`, and the drive ledger contract with optional backward-compatible Relay fields for per-round new-comment and first-observed unresolved-thread evidence, independent build-failure and merge-conflict states, explicit missing-evidence gaps, change-area risk metadata, structured activity intervals, Merge ranking evidence with confirmed downstream dependency holds and deduplicated high-risk changed line counts, durable Inbox question IDs, option versions, receiver/actor metadata, separate send-submission vs station-receipt tracking, and server-side Health aggregation (stale-host capacity exclusion with partial-coverage flags, `(repo, pr)` merge deduplication, and pooled raw cycle-time medians). **Consumer action:** none.
+- Enforced server-side viewer-grant filtering across `StateAnswer`, `RowsAnswer`, `/capacity`, `/receipt`, hub-sourced snapshots and incremental changes so ungranted repositories and out-of-scope machine or fleet details are omitted from both individual records and derived aggregate counts before serialization. The local dashboard reads each viewer's grants from `dashboard.grants` (`all`, a repository list, or `{repositories, fleet}`), applies them through the installed and scheduled reader too, records them in the reader's settings fingerprint, and refuses rows, scoreboards or receipts it cannot scope safely. Act confirmation binds the question ID and option version to the answered decision key and station; dependency-hold references carry the target's repository and copy its metadata only when shared visibility is proven. **Consumer action:** none.
+- `/jig:accept-epic` reviews a finished epic with fresh context against its
+  designed scope and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`
+  verdict on the epic. Its script (`skills/accept-epic/scripts/accept-epic.ts`)
+  reads the epic and every child (refusing a partial list), binds the verdict
+  to a child watermark, the description's hash and the fetched integration
+  commit in an `epic-acceptance-meta` record, checks the epic's
+  `design/plan.md` and `ROADMAP.md` entries and its operator checks, and
+  refuses a verdict those facts contradict or a reviewed snapshot that went
+  stale. It never closes the epic, moves a tail or files an issue.
+- do-item's `epic-sweep.ts --close-accepted --epic <KEY>` closes an epic on a
+  newest, unedited, write-verified clean `ACCEPT` that still matches it, and
+  `--settle-followups` moves an `ACCEPT-WITH-FOLLOWUPS` verdict's person
+  checks to the standing list and its ordinary tails to the backlog without
+  closing the epic. Neither needs a sweep proposal: run without `--reply` to
+  print the confirmation line a person posts on the epic, then again with
+  the reply's link
+  ([epic-sweep.md](plugin/skills/do-item/references/epic-sweep.md)).
+
+### Changed
+
+- An epic sweep heading given as a bare item number (`61.`) matches that
+  item's heading whatever its title.
 
 ## [0.429.3] - 2026-12-15
 
@@ -15431,7 +15540,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.429.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.430.1...HEAD
+[0.430.1]: https://github.com/jig-harness/jig/compare/v0.430.0...v0.430.1
+[0.430.0]: https://github.com/jig-harness/jig/compare/v0.429.3...v0.430.0
 [0.429.3]: https://github.com/jig-harness/jig/compare/v0.429.2...v0.429.3
 [0.429.2]: https://github.com/jig-harness/jig/compare/v0.429.1...v0.429.2
 [0.429.1]: https://github.com/jig-harness/jig/compare/v0.429.0...v0.429.1

@@ -45,6 +45,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readRequestDocument, type StdinReader } from "./drive-pass-graphql.ts";
 import { PASS_GUARD_ENV, refusalForArgv } from "./drive-pass-guard.ts";
 import {
   isSameOrNested,
@@ -806,9 +807,13 @@ const SIGNAL_NUMBERS: Record<string, number> = {
   SIGTERM: 15,
 };
 
-function forwardToReal(realBinary: string, args: string[]): number {
+function forwardToReal(
+  realBinary: string,
+  args: string[],
+  input?: Uint8Array,
+): number {
   const result = Bun.spawnSync([realBinary, ...args], {
-    stdin: "inherit",
+    stdin: input ?? "inherit",
     stdout: "inherit",
     stderr: "inherit",
     env: process.env,
@@ -850,7 +855,21 @@ function envDefinedAliasRefusal(
   return `drive pass guard: refusing a git alias the invocation's own environment defines (alias.${subcommand}); run the literal subcommand instead`;
 }
 
-function runShimMain(argv: string[]): number {
+/** Only a GraphQL stdin request consumes input. Replay the inspected bytes. */
+async function checkInvocation(tool: string, args: string[]) {
+  let wantsInput = false;
+  const check = (read: StdinReader) =>
+    refusalForArgv([tool, ...args], { [PASS_GUARD_ENV]: "1" }, read);
+  const refusal = check(() => {
+    wantsInput = true;
+    return null;
+  });
+  if (!wantsInput) return { refusal, input: undefined };
+  const input = await readRequestDocument(Bun.stdin.stream());
+  return { refusal: check(() => input?.toString("utf8") ?? null), input };
+}
+
+async function runShimMain(argv: string[]): Promise<number> {
   const [configPath = "", tool = "", ...args] = argv;
   const config = configPath === "" ? null : readConfig(configPath);
   if (config === null || tool === "") {
@@ -864,7 +883,7 @@ function runShimMain(argv: string[]): number {
     process.stderr.write(`${tool}: command not found\n`);
     return 127;
   }
-  const refusal = refusalForArgv([tool, ...args], { [PASS_GUARD_ENV]: "1" });
+  const { refusal, input } = await checkInvocation(tool, args);
   if (refusal !== null) {
     if (tool === "git" && isIsolatedScratchGitOp(realBinary, args, config)) {
       return forwardToReal(realBinary, args);
@@ -879,9 +898,9 @@ function runShimMain(argv: string[]): number {
       return 2;
     }
   }
-  return forwardToReal(realBinary, args);
+  return forwardToReal(realBinary, args, input);
 }
 
 if (import.meta.main) {
-  process.exitCode = runShimMain(process.argv.slice(2));
+  process.exitCode = await runShimMain(process.argv.slice(2));
 }

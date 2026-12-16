@@ -37,6 +37,174 @@ export function listOf(fields: Fields): (value: unknown) => boolean {
     Array.isArray(value) && value.every((entry) => hasFields(entry, fields));
 }
 
+const isBoolean = (value: unknown): value is boolean =>
+  typeof value === "boolean";
+const isOptionalString = (value: unknown): boolean =>
+  value === undefined || isString(value);
+const isOptionalNullString = (value: unknown): boolean =>
+  value === undefined || value === null || isString(value);
+const isOptionalNullNumber = (value: unknown): boolean =>
+  value === undefined || value === null || isNumber(value);
+
+const GAP_FIELDS: Fields = {
+  kind: isString,
+  round: (v) => v === undefined || v === null || isNumber(v),
+  reason: isString,
+  observedAt: isOptionalString,
+};
+
+const ROUND_EVIDENCE_FIELDS: Fields = {
+  round: isNumber,
+  head: nullOr(isString),
+  newComments: nullOr(isNumber),
+  unresolvedThreads: nullOr(isNumber),
+  observedAt: nullOr(isString),
+  buildFailed: nullOr(isBoolean),
+  hasConflict: nullOr(isBoolean),
+  gaps: (v) => v === undefined || listOf(GAP_FIELDS)(v),
+};
+
+const WORK_AREA_FIELDS: Fields = {
+  area: isString,
+  highRisk: isBoolean,
+  flags: (v) => v === undefined || (Array.isArray(v) && v.every(isString)),
+  serialized: (v) => v === undefined || isBoolean(v),
+};
+
+const ACTIVITY_INTERVAL_FIELDS: Fields = {
+  kind: isString,
+  from: isString,
+  to: nullOr(isString),
+  durationMs: nullOr(isNumber),
+  detail: isOptionalString,
+};
+
+/** Optional Work evidence fields (`WorkEvidence`) on sessions and ready cards. */
+export const isOptionalWorkEvidence = (value: unknown): boolean =>
+  value === undefined ||
+  hasFields(value, {
+    head: nullOr(isString),
+    observedAt: nullOr(isString),
+    rounds: listOf(ROUND_EVIDENCE_FIELDS),
+    gaps: listOf(GAP_FIELDS),
+    changeAreas: (v) => v === undefined || listOf(WORK_AREA_FIELDS)(v),
+    additions: isOptionalNullNumber,
+    deletions: isOptionalNullNumber,
+    intervals: (v) => v === undefined || listOf(ACTIVITY_INTERVAL_FIELDS)(v),
+  });
+
+/** Optional Merge ranking evidence fields (`MergeRankingEvidence`) on ready cards. */
+export const isOptionalMergeEvidence = (value: unknown): boolean =>
+  value === undefined ||
+  hasFields(value, {
+    issuePriority: isString,
+    dependencyHoldsReleased: listOf({
+      repo: isString,
+      item: isString,
+      title: nullOr(isString),
+      url: nullOr(isString),
+      source: (v) => v === "tracker-blocks" || v === "epic-plan",
+    }),
+    highRiskChangedLines: nullOr(isNumber),
+    totalChangedLines: nullOr(isNumber),
+    changeAreas: (v) => v === undefined || listOf(WORK_AREA_FIELDS)(v),
+    baseBranch: nullOr(isString),
+    baseHead: nullOr(isString),
+    head: isString,
+    readySince: isString,
+    observedAt: nullOr(isString),
+    recheckHints: listOf({
+      pr: isNumber,
+      head: isString,
+      sharedFiles: (v) => Array.isArray(v) && v.every(isString),
+      conflictConfirmed: isBoolean,
+    }),
+    gaps: (v) => v === undefined || listOf(GAP_FIELDS)(v),
+  });
+
+const INBOX_RECEIVER_FIELDS: Fields = {
+  station: (v) =>
+    v === "drive" || v === "followup" || v === "pickup" || v === "park",
+  address: isString,
+  host: isOptionalNullString,
+  hostName: isOptionalNullString,
+};
+
+const INBOX_FIELDS: Fields = {
+  questionId: isString,
+  optionVersion: isString,
+  receiver: (v) => hasFields(v, INBOX_RECEIVER_FIELDS),
+  evidence: (v) => Array.isArray(v) && v.every(isString),
+  submission: (v) =>
+    hasFields(v, {
+      state: isString,
+      at: nullOr(isString),
+    }),
+  receipt: (v) =>
+    hasFields(v, {
+      state: isString,
+      at: nullOr(isString),
+    }),
+};
+
+/** Optional viewer-scoped aggregate summary counts (`LineSummaryCounts`). */
+export const isOptionalSummary = (value: unknown): boolean =>
+  value === undefined ||
+  hasFields(value, {
+    sessions: isNumber,
+    needs: isNumber,
+    ready: isNumber,
+    mergeNow: isNumber,
+    queue: isNumber,
+    repos: isNumber,
+    hosts: isNumber,
+    openDecisions: isNumber,
+  });
+
+/** Optional server-aggregated Health summary (`DashboardHealthSummary`). */
+export const isOptionalHealthSummary = (value: unknown): boolean =>
+  value === undefined ||
+  hasFields(value, {
+    generatedAt: isString,
+    windowDays: isNumber,
+    capacity: nullOr((v) =>
+      hasFields(v, {
+        busySlots: nullOr(isNumber),
+        totalSlots: nullOr(isNumber),
+        occupancy: nullOr(isNumber),
+        includedHosts: (h) => Array.isArray(h) && h.every(isString),
+        excludedStaleHosts: (h) => Array.isArray(h) && h.every(isString),
+        partialCoverage: isBoolean,
+      }),
+    ),
+    merges: (v) =>
+      hasFields(v, {
+        total: isNumber,
+        medianCycleMs: nullOr(isNumber),
+        cycleSampleCount: isNumber,
+      }),
+    stalled: isNumber,
+    occupancyHours: isNumber,
+    series: listOf({
+      day: isString,
+      merges: isNumber,
+      medianCycleMs: nullOr(isNumber),
+      cycleSamples: isNumber,
+      stalled: isNumber,
+      occupancyHours: isNumber,
+    }),
+    hosts: listOf({
+      host: isString,
+      name: isString,
+      health: (h) => h === "green" || h === "stale",
+      reportAgeMs: nullOr(isNumber),
+      lastReportAt: nullOr(isString),
+      repositories: (r) => Array.isArray(r) && r.every(isString),
+      includedInCapacity: isBoolean,
+    }),
+    fleetResourcesVisible: isBoolean,
+  });
+
 /** What the needs view reads of each decision. */
 const DECISION_FIELDS: Fields = {
   digest: (value) => value === undefined || isDecisionDigest(value),
@@ -99,6 +267,7 @@ const DECISION_FIELDS: Fields = {
       framedBy: (v) => v === "session" || v === "dispatcher",
       repository: (v) => v === undefined || isString(v),
     }),
+  inbox: (value) => value === undefined || hasFields(value, INBOX_FIELDS),
 };
 
 /** The fields every reader of a need relies on. */

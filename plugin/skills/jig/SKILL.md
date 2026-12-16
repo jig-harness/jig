@@ -58,7 +58,8 @@ merges.
 - **Deliver a change:** `file-issue`, `plan-epic`, which orders an epic's
   sub-issues and keeps its plan current, `do-item`, `work-batch`, `drive-pr`,
   `resolve-review-comments`, `resolve-conflicts`, `fix-ci`, `followup`,
-  which settles what a merge still owes, `operator`, which says where work
+  which settles what a merge still owes, `accept-epic`, which records
+  whether a finished epic delivered its designed scope, `operator`, which says where work
   stands and what waits on a person.
   `steward` is the dispatcher-launched pass that proposes guarded recovery
   records and frames the needs that remain a person's.

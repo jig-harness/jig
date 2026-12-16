@@ -27,6 +27,7 @@
  * (`line-followup-kept.ts`).
  */
 import type { LineRepo, LineSnapshot } from "./dashboard-contract.ts";
+import { summarizeLine } from "./dashboard-viewer-scope.ts";
 import { retainedSlug, unread } from "./line-unread.ts";
 
 /** The line with each repository's entry marked as read by the tick `runId` that started at `at`; an entry that read nothing is marked as tried then, with no reading. */
@@ -143,7 +144,7 @@ export function mergeLine(
           recentTicksMs: fresh.recentTicksMs,
           longestTickMs: Math.max(...fresh.recentTicksMs),
         };
-  return {
+  const merged: LineSnapshot = {
     ...base,
     ...durations,
     ...(base.load === undefined && previous.load !== undefined
@@ -190,6 +191,7 @@ export function mergeLine(
       ];
     }),
   };
+  return { ...merged, summary: summarizeLine(merged) };
 }
 
 /** The tracker and icon parts a retained entry keeps: the tracker `trackerKept` dates and its kept cards were read from, plus the last resolved icon when this attempt read none. */

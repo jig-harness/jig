@@ -21,10 +21,13 @@ export class EpicSweepError extends JigError<"invalid-epic-sweep"> {
   }
 }
 
-interface Entry {
+/** A status-page entry: a Markdown path and the heading its item opens with. */
+export interface StatusEntry {
   path: string;
   heading: string;
 }
+
+type Entry = StatusEntry;
 
 interface Remainder {
   title: string;
@@ -170,7 +173,9 @@ function withoutClosingHashes(value: string): string {
 
 export function containsEntry(document: string, heading: string): boolean {
   const key = headingKey(heading);
-  const itemNumber = /^\d+\.(?=\s)/.exec(key)?.[0];
+  // A numbered item matches by its number alone, so a heading given as the
+  // bare number (`61.`) names whichever title the item carries.
+  const itemNumber = /^\d+\.(?=\s|$)/.exec(key)?.[0];
   for (const line of markdownLines(document)) {
     if (line.kind !== "heading" || line.quoted || line.inItem) continue;
     const text = headingKey(
@@ -263,15 +268,26 @@ function scanLine(scan: ChecklistScan, line: MarkdownLine): boolean {
     : scanContinuation(scan, line, wasAfterBlank);
 }
 
-function operatorSteps(
+/** Whether the epic owes an operator check: its manual-ops label or a person-check state. */
+export function owesOperatorCheck(
+  epic: Issue,
+  vocabulary: ReconcileVocabulary,
+): boolean {
+  return (
+    epic.labels.includes(vocabulary.labels.manualOps) ||
+    epicChildDisposition({ ...epic, labels: [] }, vocabulary) === "person-check"
+  );
+}
+
+/**
+ * The unchecked steps of the epic's `Operator Checklist`: empty when it owes
+ * no operator check, `null` when it owes one the checklist cannot name.
+ */
+export function operatorSteps(
   epic: Issue,
   vocabulary: ReconcileVocabulary,
 ): string[] | null {
-  const owesOperatorCheck =
-    epic.labels.includes(vocabulary.labels.manualOps) ||
-    epicChildDisposition({ ...epic, labels: [] }, vocabulary) ===
-      "person-check";
-  if (!owesOperatorCheck) return [];
+  if (!owesOperatorCheck(epic, vocabulary)) return [];
   const scan: ChecklistScan = {
     steps: [],
     checklistDepth: 0,

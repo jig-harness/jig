@@ -22,12 +22,16 @@ export interface HereDocRecord {
   body?: string;
   /** Set when a shell reads this body, to inspect it once it is read. */
   asShellScript?: (doc: HereDocRecord, depth: number) => string | null;
+  /** Set when a command's check needs this body before it has been read. */
+  whenRead?: () => string | null;
 }
 
 export interface CommandInput {
   heredocs: HereDocRecord[];
   hereStrings: string[];
   externalStdin: boolean;
+  /** A here-document or here-string feeds a descriptor other than 0. */
+  otherDescriptor?: boolean;
 }
 
 export type CommandInspector = (
@@ -39,7 +43,7 @@ export type CommandInspector = (
 type Token =
   | { kind: "eof" }
   | { kind: "op"; value: string }
-  | { kind: "redir"; value: string }
+  | { kind: "redir"; value: string; fd?: string }
   | { kind: "word"; value: string; quoted: boolean; assignment: boolean };
 
 const REDIR_OPS = [
@@ -210,7 +214,17 @@ class ShellScanner {
 
   scan(stopOnParen = false): string | null {
     this.parseList(stopOnParen, false);
+    this.checkUnreadHereDocs();
     return this.refusal;
+  }
+
+  /** A deferred check whose body never arrived sees an empty one. */
+  private checkUnreadHereDocs(): void {
+    for (const doc of this.pendingHereDocs) {
+      if (!doc.whenRead) continue;
+      doc.body = "";
+      this.recordRefusal(doc.whenRead());
+    }
   }
 
   private recordRefusal(reason: string | null): void {
@@ -287,7 +301,7 @@ class ShellScanner {
       return null;
     }
     this.pos += op.length;
-    return { kind: "redir", value: op };
+    return { kind: "redir", value: op, fd: match[0] };
   }
 
   private nextToken(): Token {
@@ -344,6 +358,7 @@ class ShellScanner {
       } else if (!doc.quoted) {
         this.scanHereDocBody(body);
       }
+      if (doc.whenRead) this.recordRefusal(doc.whenRead());
     }
   }
 
@@ -828,7 +843,14 @@ class ShellScanner {
     }
   }
 
-  private consumeRedirection(op: string, input: CommandInput): void {
+  private consumeRedirection(
+    op: string,
+    fd: string | undefined,
+    input: CommandInput,
+  ): void {
+    const isStdin = fd === undefined || /^0+$/.test(fd);
+    if (!isStdin && (op === "<<" || op === "<<-" || op === "<<<"))
+      input.otherDescriptor = true;
     const target = this.nextToken();
     if (op === "<<" || op === "<<-") {
       if (target.kind === "word") {
@@ -847,7 +869,8 @@ class ShellScanner {
       if (target.kind === "word") input.hereStrings.push(target.value);
       return;
     }
-    if (op === "<" || op === "<>" || op === "<&") {
+    // An explicit descriptor 0 is replaced by any operator, `0>&3` included.
+    if (op === "<" || op === "<>" || op === "<&" || (fd && isStdin)) {
       input.externalStdin = true;
     }
   }
@@ -879,7 +902,7 @@ class ShellScanner {
     input: CommandInput,
   ): void {
     if (token.kind === "redir") {
-      this.consumeRedirection(token.value, input);
+      this.consumeRedirection(token.value, token.fd, input);
       return;
     }
     if (argv.length === 0 && token.assignment) {

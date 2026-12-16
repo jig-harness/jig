@@ -15,6 +15,7 @@ const SKILLS_DIR = resolve(import.meta.dir, "../skills");
 const FRONTMATTER = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n|$)/;
 
 const EXPLICIT_ONLY_SKILLS = [
+  "accept-epic",
   "adr",
   "audit",
   "capacity",

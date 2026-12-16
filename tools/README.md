@@ -9,6 +9,9 @@ Jig keeps those reusable command-line tools in one place.
 - `plugin/skills/<name>/SKILL.md` — agent procedures and their private
   supporting files, shipped as the `jig` plugin ([plugin/README.md](../plugin/README.md)).
 - `tools/<area>/` — operated development commands grouped by responsibility.
+  [recurring-rework/](recurring-rework/README.md) is an experimental,
+  read-only replay of delivery evidence: whether the same work is being redone
+  across runs that each stay inside their own limits.
 - `lib/` — shared code used by multiple commands, with no consumer-specific values.
   `lib/test-helpers/` and the temp-dir scope (`lib/test-tmpdir*.ts`) are the shared
   test support; `plugin/shared/guarded-git-spawn.ts` is the only sanctioned route to a raw
@@ -31,6 +34,12 @@ also open and remove worktree workspaces by hand. `protocol/` generates the
 [Jig Protocol](../GLOSSARY.md)'s chapters in `plugin/protocol/` from the
 code's own tables and checks them
 ([Protocol maintainer reference](protocol/README.md)).
+[outcome-check/](outcome-check/README.md) is an experimental, read-only
+study of one delivery goal's handoff to a later outcome check.
+
+[review-capacity/](review-capacity/README.md) is an experimental, read-only
+study of a dispatcher's outcome log: whether holding new pickups while a
+person's review queue is deep would have helped.
 
 ## Runtime choice
 

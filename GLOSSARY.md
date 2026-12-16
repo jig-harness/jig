@@ -848,6 +848,24 @@ make, use the entry's term instead.
   pull requests merge, usually because it keeps in one place something every
   change adds to (a count, a list, a version). Measuring the conflicts
   finds it; moving that fact out of the shared place removes it.
+- <a id="recurring-rework"></a>**Recurring rework** — the same work redone
+  across many runs while each run stays inside its own limits: the same
+  changes conflict again, one change undoes another, or a person steps in
+  more often. Only a comparison of windows of evidence shows it
+  ([M11](modules/M11-process-observability/README.md#rework-across-runs-a-worked-example)).
+- <a id="opposing-edits"></a>**Opposing edits** — a later change that undoes
+  an earlier one at the same path: it removes the lines the earlier change
+  added and puts back the lines it removed, each by at least a declared share
+  (where the earlier change only added, or only removed, that one side
+  decides). Replacing the lines with other lines is no undo, and two changes
+  touching the same file is only overlap. A revert someone states, and a person
+  correcting their own change, are kept apart from an undo between different
+  owners.
+- <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
+  (features, documentation, fixes) a window holds. A window with more of a
+  kind that always conflicts more shows a higher share without any change in
+  how each kind fares, so a comparison reweights each kind by the baseline's
+  mix before it calls anything worse.
 - <a id="merge-replay"></a>**Merge replay** — merging the two parents of a past merge commit again,
   without a working tree (`git merge-tree`), to see what conflicted then and
   why. Jig's conflict report replays every merge in a range of time and gives
@@ -3756,6 +3774,29 @@ make, use the entry's term instead.
   except for a notification about the stop of a session it started, which
   its row for that session already covers. One dashboard filters
   it; it is never rendered into a report file.
+- <a id="delivery-goal"></a>**Delivery goal** — a measurable
+  product-effect claim a change makes, captured at shaping before the
+  intervention: its intended effect, scope, baseline (value, unit and
+  window), expected direction, tolerance for regressions, comparison
+  window, owner, due date and conditions for reconsidering the decision;
+  a change with no measurable product effect states why no
+  [outcome check](#outcome-check) is owed. In the proposed handoff, not
+  yet built, the post-merge stage links the intervention once to a
+  Procedures outcome record, and the later check records improved,
+  regressed or inconclusive there
+  ([the outcome check study](design/outcome-check-study.md)).
+- <a id="outcome-check"></a>**Outcome check** — the later measurement of
+  a [delivery goal](#delivery-goal) against its baseline over a comparison
+  window comparable through overlap-aware admission: merged-pull-request
+  conflict share, validation waits and the same completed-work
+  denominator. It is pending before its due date, overdue after it
+  without a live observation, improved, regressed or inconclusive; a
+  historical replay never settles a live obligation and a live repeat
+  observation reopens a finding without triggering its own fix. The
+  proposal records it once in a procedure's outcome record, kept separate from
+  normal delivery closure and from live verification, which says what the
+  deployed environment did at the merge; it is not a delivery metric
+  ([M11](modules/M11-process-observability/README.md)).
 - **Failure ledger** — the *dispatcher*'s count of what failed in a row,
   a table of its state database: one row per action it retries on its own
   (a label write, a notification's delivery, a nudge, a claim end), per
@@ -3831,6 +3872,29 @@ make, use the entry's term instead.
   against it. A gauge of the *load factor*, so the *dispatcher* starts no
   more passes than the host can test in time
   ([overlap-aware admission](design/overlap-aware-admission.md#validation-capacity)).
+- <a id="start-limit"></a>**Start limit** — a rule that holds new starts
+  while the stage after them is full, so a line starts no more work than its
+  slowest stage can finish. Where that stage is a person, it holds new
+  pickups while enough work waits for them and the oldest has waited long
+  enough, and resumes once the queue drains to a lower depth. It never
+  holds what empties the queue: drives, conflict repair, merges and
+  follow-ups. Jig enforces none; its practice and an experimental study
+  come first
+  ([M12](modules/M12-parallel-agent-ergonomics/README.md#limiting-starts-at-the-slowest-stage-a-worked-example)).
+  Not the *load factor*, which holds starts while the host itself is full.
+- <a id="censored-wait"></a>**Censored wait** — a wait whose start or end
+  the record did not see: still open when the record ends, already open
+  when it begins, or begun somewhere in a stretch the record cannot speak
+  for. It is counted with the bound the record gives, such as "open at
+  least this long", never dropped and never closed at the record's edge, so
+  a measure of waiting keeps the longest waits
+  ([M11](modules/M11-process-observability/README.md#counting-waits-without-dropping-open-work)).
+- <a id="lost-readiness"></a>**Lost readiness** — a ready pull request
+  ceasing to be ready before anyone merged it, so it is driven again: it
+  fell into conflict with its base, or its head moved past the one its
+  checks verified. Counted by cause and per merged pull request, it
+  is what a slow review queue costs beyond the wait itself
+  ([the study](design/review-capacity-study.md#what-counts-as-waiting-on-a-person)).
 - **Served person** — a person a *dispatcher*'s host works for, named with
   their forge logins and tracker identities in the host's own dispatch
   file. An open item a person with write access assigned to them, and each
