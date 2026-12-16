@@ -15,6 +15,7 @@ import {
   separateProbeArgs,
 } from "../../../shared/summary-compact.ts";
 import { resolveLogin } from "./lib/state/ledger-forge.ts";
+import { announcePolicyBaseForCaller } from "./lib/driver/policy-base.ts";
 /**
  * Enumerate the review findings that exist ONLY in the reviewer's summary
  * comment — the ones that create no diff-anchorable thread — and say which of
@@ -62,8 +63,14 @@ import { resolveLogin } from "./lib/state/ledger-forge.ts";
  *
  * `--configured-reviewer-only` reads no sticky unless the repository names an
  * AI reviewer (`reviewerExpected`), and without one reports no findings before
- * reading the PR's comments at all; drive-pr's gate and its round enumeration
- * (SKILL.md § 2) pass it.
+ * reading the PR's comments at all — unless a named draft-skipping reviewer
+ * has review-body summary-only findings, which it still reads; drive-pr's gate
+ * and its round enumeration (SKILL.md § 2) pass it.
+ *
+ * A standalone run resolves the pull request's base-branch policy commit
+ * itself (a driver pass inherits its driver's in `$DRIVE_PR_POLICY_BASE`), so
+ * `review.draft_skipping_reviewers` is read from the pull request's base
+ * rather than failing closed on a missing commit.
  *
  * Exits 0 with the report on stdout; 1 if the PR's comments cannot be read.
  */
@@ -762,14 +769,22 @@ type NamedReviewBodySources =
 /**
  * The named draft-skipping reviewers apart from the configured reviewer
  * whose review bodies Jig supports reading: a reviewer Ready summons whose
- * summary-only findings the configured reviewer's gate would not read. An
- * unreadable base policy is answered by the list last read whole for this
- * repository and pull request, or a trusted user or environment layer;
- * when neither names the reviewers it fails closed, returning the refusal
- * rather than pass for a policy that names nobody, since a named
- * reviewer's review-body findings could then go unread.
+ * summary-only findings the configured reviewer's gate would not read. A
+ * standalone caller (a person's status gate, the summary CLI) resolves the
+ * pull request's base-branch policy commit first — a driver pass for this
+ * pull request already inherited its driver's — so the list is read from
+ * the pull request's base rather than failing closed on a missing
+ * `$DRIVE_PR_POLICY_BASE`. An unreadable base policy is answered by the
+ * list last read whole for this repository and pull request, or a trusted
+ * user or environment layer; when neither names the reviewers it fails
+ * closed, returning the refusal rather than pass for a policy that names
+ * nobody, since a named reviewer's review-body findings could then go
+ * unread.
  */
-function namedReviewBodySources(prNumber: number): NamedReviewBodySources {
+async function namedReviewBodySources(
+  prNumber: number,
+): Promise<NamedReviewBodySources> {
+  await announcePolicyBaseForCaller(String(prNumber));
   const configured = reviewerApp();
   const { apps, unreadable, trusted } = draftSkippingReviewersFor(
     lastReadDraftSkippingReviewers(prNumber),
@@ -889,12 +904,13 @@ export async function readSummaryReport(
   configuredReviewerOnly: boolean,
   comments?: IssueComment[],
   currentHead?: string,
+  knownNamed?: NamedReviewBodySources,
 ): Promise<SummaryReportRead> {
   const reviewsFailure = (app: string) =>
     `cannot read ${app}[bot]'s reviews of #${prNumber}`;
   try {
     const configured = reviewerApp();
-    const named = namedReviewBodySources(prNumber);
+    const named = knownNamed ?? (await namedReviewBodySources(prNumber));
     if (named.refusal !== null) return { report: null, failure: named.refusal };
     if (
       readsNoComments(configuredReviewerOnly, undefined) &&
@@ -1051,12 +1067,23 @@ export async function executeSummaryFindings(
   // The drive with no AI reviewer named reads no sticky, so it has no reason to
   // read the PR's comments either: a failed read here would hold back a
   // convergence that does not depend on them. `--check-addressed` matches
-  // answer markers, which it still has to read.
+  // answer markers, which it still has to read. A named draft-skipping
+  // reviewer with summary-only findings still has to be read, so the same
+  // secondary-source check `readSummaryReport` applies runs before this early
+  // return.
+  let named: NamedReviewBodySources | undefined;
   if (readsNoComments(configuredReviewerOnly, checkFingerprintsArg)) {
-    printCliOut(
-      formatJson(compactSummaryReport(emptyReport(prNumber)), pretty),
-    );
-    return 0;
+    named = await namedReviewBodySources(prNumber);
+    if (named.refusal !== null) {
+      printCliErr(`summary-findings: ${named.refusal}`);
+      return 1;
+    }
+    if (named.sources.length === 0) {
+      printCliOut(
+        formatJson(compactSummaryReport(emptyReport(prNumber)), pretty),
+      );
+      return 0;
+    }
   }
 
   const repoView = await cachedRepoView([
@@ -1100,6 +1127,8 @@ export async function executeSummaryFindings(
     repo,
     configuredReviewerOnly,
     issueComments,
+    undefined,
+    named,
   );
   if (summary.report === null) {
     printCliErr(`summary-findings: ${summary.failure}`);
