@@ -20,7 +20,6 @@ export function continues(earlier: NeedIdentity, later: NeedIdentity): boolean {
   return (
     later.repo === earlier.repo &&
     later.cause === earlier.cause &&
-    (earlier.covers ?? []).length > 0 &&
     itemsOf(later).some((item) => itemsOf(earlier).includes(item))
   );
 }

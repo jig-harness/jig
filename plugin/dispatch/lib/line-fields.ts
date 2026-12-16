@@ -45,6 +45,10 @@ const isOptionalNullString = (value: unknown): boolean =>
   value === undefined || value === null || isString(value);
 const isOptionalNullNumber = (value: unknown): boolean =>
   value === undefined || value === null || isNumber(value);
+const isSignature = (value: unknown): value is string =>
+  isString(value) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+const isPositiveInteger = (value: unknown): boolean =>
+  isNumber(value) && Number.isInteger(value) && value > 0;
 
 const GAP_FIELDS: Fields = {
   kind: isString,
@@ -287,8 +291,47 @@ export const NEED_FIELDS: Fields = {
     value === undefined || value === null || isString(value),
   covers: (value) =>
     value === undefined || (Array.isArray(value) && value.every(isString)),
+  // Absent fields are from snapshots written before anomalies were kept.
+  category: (value) =>
+    value === undefined || value === "anomaly" || value === "decision",
+  signature: (value) => value === undefined || isSignature(value),
+  incident: (value) =>
+    value === undefined ||
+    (hasFields(value, {
+      signature: isSignature,
+      count: isPositiveInteger,
+      members: listOf({
+        target: isString,
+        since: isTime,
+        // Older incident cards keep only their target and start. Newer cards
+        // also retain the member need, which must be as readable as a need
+        // stored directly on the line.
+        details: (v) => v === undefined || isLineNeed(v),
+      }),
+      firstSeen: isTime,
+      lastSeen: isTime,
+    }) &&
+      Array.isArray((value as { members?: unknown }).members) &&
+      (value as { members: unknown[] }).members.length ===
+        (value as { count: number }).count),
   decisions: listOf(DECISION_FIELDS),
   workspaces: Array.isArray,
   workspace: (value) =>
     value === undefined || value === null || isString(value),
 };
+
+/** Whether a persisted need's anomaly fields agree with one another. */
+export function isLineNeed(value: unknown): boolean {
+  if (!hasFields(value, NEED_FIELDS)) return false;
+  const need = value as {
+    category?: unknown;
+    signature?: unknown;
+    incident?: { signature?: unknown };
+  };
+  if (need.category !== "anomaly")
+    return need.signature === undefined && need.incident === undefined;
+  return (
+    isSignature(need.signature) &&
+    (need.incident === undefined || need.incident.signature === need.signature)
+  );
+}
