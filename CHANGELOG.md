@@ -493,6 +493,34 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.439.0] - 2026-12-16
+
+### Added
+
+- The dispatch dashboard's Inbox view binds decision cards and confirmation
+  guards to durable question IDs, option versions, target receivers,
+  authenticated actors, and recorded evidence, linking directly to related
+  Work items and forge or tracker targets while displaying browser send
+  submission and station receipt outcomes as distinct events.
+  **Consumer action:** none.
+- The dispatch dashboard's Health view shows deduplicated merges, pooled
+  cycle-time medians, stalled work counts, and session occupancy hours over
+  selectable 7-day and 14-day windows alongside host capacity and hub health,
+  excluding stale hosts from combined slot totals with explicit partial
+  coverage indicators and respecting owner-scoped visibility for machine and
+  fleet resources. **Consumer action:** none.
+
+### Fixed
+
+- Jig can now file an unsized review finding when the Jira create screen lacks
+  the size field. It still defaults to `small` where available and reports a
+  missing field when the finding specifies a size.
+- A served GitHub or Jira item whose assignment history holds no matching user assignment is no longer read again on every dispatch tick. The answer is kept with the item's update time and reported with the same reason until the item changes; a failed, rate-limited or malformed history read is still read again on the next tick. **Consumer action:** none.
+- Raised interactive control border contrast across Light and Dark themes in
+  the dispatch dashboard to meet WCAG 2.1 AA contrast thresholds and keep
+  focus rings clearly visible across Work, Merge, Inbox, and Health.
+  **Consumer action:** none.
+
 ## [0.438.0] - 2026-12-16
 
 ### Added
@@ -15810,7 +15838,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.438.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.439.0...HEAD
+[0.439.0]: https://github.com/jig-harness/jig/compare/v0.438.0...v0.439.0
 [0.438.0]: https://github.com/jig-harness/jig/compare/v0.437.3...v0.438.0
 [0.437.3]: https://github.com/jig-harness/jig/compare/v0.437.2...v0.437.3
 [0.437.2]: https://github.com/jig-harness/jig/compare/v0.437.1...v0.437.2
