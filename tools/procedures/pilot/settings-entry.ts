@@ -1,7 +1,7 @@
 /**
  * What a configuration reference says of one setting: the table row as it is
  * written, the default the row states, whether it says that the setting is
- * ignored, and whether it describes an effect.
+ * ignored, whether it describes an effect, and whether it says more than that.
  *
  * Prose is read by a few fixed rules. A default is the first clause of the
  * table's default column, and only when that clause is one value or a word
@@ -34,6 +34,13 @@ export interface ReferenceEntry {
   ignored: "stated" | "not-stated" | "unclear";
   /** Whether the text says what the setting does, such as "how often a pass starts". */
   effect: "stated" | "not-stated";
+  /**
+   * Whether the entry holds anything beside its default and plain words on
+   * what the setting does: another value, a fallback, a remark. These rules
+   * do not know what such words mean, so a check that contradicts an entry
+   * for what it leaves out has to ask instead.
+   */
+  more: boolean;
 }
 
 /** One row of a table, beside the table's header. */
@@ -202,7 +209,7 @@ const NAMED = "the setting itself";
 const IT = `(?:${NAMED}|it|this|(?:the|this) (?:setting|option|value))`;
 /** A whole clause that says it of the setting: "and ignored", "it has no effect", "accepted with any value and ignored". */
 const STATES_IGNORED = new RegExp(
-  `^(?:and |but )?(?:${IT} )?(?:is |has )?(?:still |now )?(?:${TAKEN} (?:and|but) )?(?:then )?(?:ignored|no effect|unused|not used)$`,
+  `^(?:and |but )?(?:${IT} )?(?:is |has )?(?:still |now )?(?:${TAKEN} (?:and|but) (?:then )?)?(?:ignored|no effect|unused|not used)$`,
   "i",
 );
 /** A clause with the setting as its subject, named or left out: "still read as a duration". */
@@ -210,8 +217,9 @@ const ABOUT_IT = new RegExp(
   `^(?:and |but )?(?:${IT} )?(?:is |has been |stays |remains )?(?:still |now )?${TAKEN}$`,
   "i",
 );
-/** A clause that hangs on the one before it. */
-const SUBORDINATE = /^(?:and |but )?(?:so|as|because|since|which|whatever)\b/i;
+/** A clause that hangs on the one before it and sets no condition, as "so long as" does. */
+const SUBORDINATE =
+  /^(?:and |but )?(?:so(?! long\b)|because|since|which|whatever)\b/i;
 const CONDITION =
   /^(?:if|when|where|while|until|unless|under|with|without|for|on|in|outside|after|before|once|only)\b/i;
 
@@ -238,9 +246,6 @@ const DENIES = new RegExp(
   String.raw`^(?:${IT} )?${DOES} (?:\w+ly |almost )?(?:no|nothing|none)\b|\b(?:makes no difference|(?:changes|sets|controls|affects) nothing)\b`,
   "i",
 );
-/** Words that bring in something beside the setting, which a later "it" can mean. */
-const BESIDE =
-  /x{3,}|\b(?:can|may|also|too|same|other|another|older|files?|keys?|names?|values?|entry|entries|repositor(?:y|ies))\b/i;
 /** Words for one more place a setting can stand in, where alone it may be ignored. */
 const ELSEWHERE = /\b(?:also|too|there|elsewhere|repositor(?:y|ies))\b/i;
 /** Whether a clause limits what its sentence says to a case or a place. */
@@ -270,19 +275,18 @@ const ofAnother = (statement: string): boolean =>
 const describes = (clause: string): boolean =>
   DESCRIBES.test(clause) && !DENIES.test(clause);
 
-/**
- * Whether a statement leaves "it" in the ones after it to mean the setting:
- * a default alone, a word for retired, or one clause on what the setting does
- * that brings in nothing else.
- */
+/** Whether a statement names nothing that a later "it" could mean beside the setting: a default alone, or a word for retired. */
 function keepsSubject(statement: string): boolean {
   const [clause, ...more] = clausesOf(statement);
   if (clause === undefined) return true;
-  return (
-    more.length === 0 &&
-    (ONLY_RETIRED.test(clause) || (describes(clause) && !BESIDE.test(clause)))
-  );
+  return more.length === 0 && ONLY_RETIRED.test(clause);
 }
+
+/** Whether a statement is read in full: a default, and plain words on what the setting does, with no value among them. */
+const isRead = (statement: string): boolean =>
+  clausesOf(statement).every(
+    (clause) => describes(clause) && !/x{3,}|\d/.test(clause),
+  );
 
 /** Whether a statement opens with the setting's own name. */
 const namesIt = (statement: string): boolean =>
@@ -314,8 +318,8 @@ function statementsOf({ cells }: Row, name: string): string[] {
 
 /**
  * Whether the row says that the setting it names is ignored. A pronoun, or no
- * subject at all, means the setting only while nothing else was brought in
- * before it. What is left open is `unclear`, which the check asks about.
+ * subject at all, means the setting only right after a default or a word for
+ * retired. What is left open is `unclear`, which the check asks about.
  */
 function ignoredIn(row: Row, name: string): ReferenceEntry["ignored"] {
   const statements = statementsOf(row, name);
@@ -350,6 +354,7 @@ export function readEntry(reference: string, name: string): ReferenceEntry {
       default: { kind: "missing" },
       ignored: "not-stated",
       effect: "not-stated",
+      more: false,
     };
   const text = rows.map((one) => one.text).join("\n");
   return rows.length > 1
@@ -358,11 +363,13 @@ export function readEntry(reference: string, name: string): ReferenceEntry {
         default: ambiguous(`${rows.length} rows name it`),
         ignored: "unclear",
         effect: "not-stated",
+        more: true,
       }
     : {
         text,
         default: defaultIn(row, name),
         ignored: ignoredIn(row, name),
         effect: effectIn(row, name),
+        more: !statementsOf(row, name).every(isRead),
       };
 }

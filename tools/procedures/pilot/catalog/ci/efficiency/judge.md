@@ -5,7 +5,7 @@ You review what an automated check reports about the tests selected for one past
 - `changed_paths`: every file of the change.
 - `test_ownership`: the changed paths by owner. `missing`: the areas name no tests of their own. `no-area`: no area holds the path. Either selects every test. `not-needed` (prose) and `every-test` (an area that asks for every test on purpose) are no gap.
 - `validation_plan`: the selection, rebuilt from the rules of that commit. It is simulated: it says what those rules select, not what ran. `causes` lists every reason for the whole run, each enough alone. `otherwise` is what would be selected if none of them stood, before any tests a new owner adds.
-- `workflow_scope`: the jobs that run the selected suites in an ordinary pull request run, one that is neither held back nor only repeats another. Beside the `job` of a suite, `also` lists others that run it, and `may` others that only may. `execution` is the real run, when its records were kept; `unknown` means nobody can say whether it ran or was held back. Whether a full run was asked for on purpose is never known.
+- `workflow_scope`: the jobs that run the selected suites in an ordinary pull request run, one that is neither held back nor only repeats another. Beside the `job` of a suite, `also` lists others that run it, and `may` others that may, or would if their conditions held. `execution` is the real run, when its records were kept; `unknown` means nobody can say whether it ran or was held back. Whether a full run was asked for on purpose is never known.
 
 ## How to decide
 

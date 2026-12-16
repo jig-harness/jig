@@ -44,6 +44,7 @@ describe("the default an entry states", () => {
       default: { kind: "missing" },
       ignored: "not-stated",
       effect: "not-stated",
+      more: false,
     });
   });
 
@@ -88,6 +89,7 @@ describe("the table", () => {
       default: { kind: "literal", value: "a|b" },
       ignored: "not-stated",
       effect: "not-stated",
+      more: true,
     });
   });
 
@@ -155,8 +157,15 @@ describe("whether the text says the setting is ignored", () => {
     ["`1h`; blank lines count. `review.x` is ignored", "stated"],
     ["none; deprecated. It is ignored", "stated"],
     ["none; retired since 2.0; ignored", "stated"],
-    ["`1h`; how often a review looks for work. It is ignored", "stated"],
-    ["`1h`; turns reviews on; this setting is ignored", "stated"],
+    ["`1h`; how often a review looks for work. It is ignored", "unclear"],
+    ["`1h`; turns reviews on; this setting is ignored", "unclear"],
+    ["`1h`; turns reviews on; `review.x` is ignored", "stated"],
+    ["none; accepted and then ignored", "stated"],
+    ["`6h`; how long a review holds its lock. It is then ignored", "unclear"],
+    ["`6h`; how old a lock must be; it is then ignored", "unclear"],
+    ["`6h`; ignored, as long as `review.y` is off", "unclear"],
+    ["`6h`; ignored, so long as reviews are off", "unclear"],
+    ["`6h`; ignored, provided reviews are off", "unclear"],
     ["`1h`; makes no difference", "unclear"],
     ["`1h`; accepted and dropped", "unclear"],
     ["`1h`; never takes effect", "unclear"],
@@ -218,6 +227,24 @@ describe("whether the text describes an effect", () => {
   test.each(said)("%p", (cell, expected) => {
     const entry = readEntry(table(`| \`review.x\` | ${cell} |`), "review.x");
     expect(entry.effect).toBe(expected as never);
+  });
+});
+
+describe("whether the entry says more than the rules read", () => {
+  const said: [cell: string, expected: boolean][] = [
+    ["none", false],
+    ["`1h`; how often a review looks for work", false],
+    ["`1h`. How often a review looks for work.", false],
+    ["none; falls back to `6h`", true],
+    ["unset; a review then runs every 6 hours", true],
+    ["none; how long a review waits, or 6 hours", true],
+    ["none; how long a review waits (`6h` without it)", true],
+    ["`1h`; how often a review looks for work. No code reads it", true],
+    ["`1h`; how often a review looks for work. Not wired up yet", true],
+  ];
+  test.each(said)("%p", (cell, expected) => {
+    const entry = readEntry(table(`| \`review.x\` | ${cell} |`), "review.x");
+    expect(entry.more).toBe(expected);
   });
 });
 

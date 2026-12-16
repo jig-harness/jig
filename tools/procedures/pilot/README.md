@@ -41,8 +41,8 @@ the two editions and listed both.
 names every reason that would be enough alone for a whole run, so a file that
 every test loads is not hidden behind a missing owner. A condition, a command
 or a step of the workflow that the reader does not understand leaves its suite
-`unknown`. The exception is a command in a job that never fetches the
-repository's files: it has no test to run.
+`unknown`. The exception is a command it does not know in a job that never
+fetches the repository's files: that one has no test to run.
 
 A run counts as having happened only with its archived records: the event,
 the base and head of the pull request, the merge that was tested, the workflow
@@ -83,8 +83,8 @@ check does not say that it does.
   6 of 500 changes touch a mapped setting. The protocol asks for 20 complete
   pairs, so a study needs more settings in the map or ends with a request for
   more evidence.
-- **A large change does not fit in one request.** A change of more than about a
-  hundred files can be over the protocol's limit, and so can a smaller one with
+- **A large change does not fit in one request.** A change of more than about
+  fifty files can be over the protocol's limit, and so can a smaller one with
   many findings. It is reported as too large.
 - **Past code is believed about itself.** The sandbox confines it, but code
   written to lie about what it did cannot be told from code that did it.

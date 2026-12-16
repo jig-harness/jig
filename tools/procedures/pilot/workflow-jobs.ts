@@ -81,8 +81,8 @@ const isRouter = (job: unknown): boolean =>
 /** A workflow's jobs, and what holds for all of them. */
 interface Context {
   jobs: Fields;
-  /** The variables set for every job. */
-  env: Fields;
+  /** The variables set for every job, as the workflow gives them. */
+  env: unknown;
   /** The `run` settings every job starts from. */
   run: Fields;
   isTrusted: Trust;
@@ -126,6 +126,12 @@ const distinct = <T>(items: T[]): T[] => [
   ...new Map(items.map((one) => [JSON.stringify(one), one] as const)).values(),
 ];
 
+/** The variables of some `levels`, the last of which wins; null when one is a whole expression, so that nothing here says what it sets. */
+const mergedEnv = (...levels: unknown[]): Fields | null =>
+  levels.some((env) => textOf(env) !== null && !isRecord(env))
+    ? null
+    : Object.assign({}, ...levels.map(fieldsOf));
+
 /** What one step of `job` runs of the tests; null when nothing. */
 function stepRuns(
   step: Fields,
@@ -142,7 +148,7 @@ function stepRuns(
       step["working-directory"] ?? settings["working-directory"],
     ),
     shell: textOf(step.shell ?? settings.shell),
-    env: { ...env, ...fieldsOf(job.env), ...fieldsOf(step.env) },
+    env: mergedEnv(env, job.env, step.env),
     legs,
   });
 }
@@ -214,7 +220,7 @@ export function readWorkflow(text: string): Outcome<Workflow, "unavailable"> {
   const hold = holdOf(jobs[routers[0] ?? ""]);
   const context: Context = {
     jobs,
-    env: fieldsOf(document.env),
+    env: document.env,
     run: fieldsOf(fieldsOf(document.defaults).run),
     isTrusted: trustIn(routers, hold),
   };

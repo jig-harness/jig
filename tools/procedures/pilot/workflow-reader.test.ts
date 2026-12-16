@@ -353,6 +353,9 @@ describe("workflow_scope", () => {
       );
       return facts.suites.find(({ suite }) => suite === "browser")?.state;
     };
+    // Beside an argument with ./, Bun reads the others as paths too.
+    expect(await state("./services/ brow")).toBe("no-job");
+    expect(await state(`./services/ ${dir}`)).toBe("runs");
     for (const all of [
       `./${dir}`,
       "./apps",
@@ -397,6 +400,22 @@ describe("workflow_scope", () => {
       "unknown",
       "unknown",
     ]);
+  });
+
+  it("cannot tell what a gate set runs whose variables are one whole expression", async () => {
+    const computed = `env: \${{ fromJSON(vars.GATE_ENV) }}`;
+    const places: ((text: string) => string)[] = [
+      (text) => text.replace("\njobs:\n", `\n${computed}\njobs:\n`),
+      (text) =>
+        text.replace("\n  gate-set:\n", `\n  gate-set:\n    ${computed}\n`),
+    ];
+    for (const place of places) {
+      const facts = await under((text) => place(text).replace(BROWSER_JOB, ""));
+      expect(facts.suites.map(({ state }) => state)).toEqual([
+        "unknown",
+        "unknown",
+      ]);
+    }
   });
 
   it("does not know the legs of a job whose whole strategy is an expression", async () => {

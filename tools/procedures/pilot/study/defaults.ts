@@ -25,6 +25,8 @@ interface Entry {
   ignored: "stated" | "not-stated" | "unclear";
   /** Whether the entry says what the setting does. */
   described: boolean;
+  /** Whether it says more than its default and that effect. */
+  more: boolean;
 }
 
 /** One run of the code: what it was given, what it passed on and what came of that. */
@@ -96,6 +98,8 @@ function entryOf(value: unknown, what: string): Entry {
   const { ignored, effect } = entry;
   if (effect !== "stated" && effect !== "not-stated")
     return incomplete(`${what} does not say whether an effect is described`);
+  if (typeof entry.more !== "boolean")
+    return incomplete(`${what} does not say whether the entry says more`);
   if (ignored !== "stated" && ignored !== "not-stated" && ignored !== "unclear")
     return incomplete(`${what} does not say whether the setting is ignored`);
   return {
@@ -104,6 +108,7 @@ function entryOf(value: unknown, what: string): Entry {
     default: fields(entry.default, `${what}.default`),
     ignored,
     described: effect === "stated",
+    more: entry.more,
   };
 }
 
@@ -281,18 +286,26 @@ function noneFinding(entry: Entry, observed: Observation): Finding | null {
   const contrary = valued.find(({ effective }) =>
     Object.values(effective).some((value) => value !== null && !isOff(value)),
   );
-  return settled && contrary !== undefined
+  const said = `${file} says that ${setting} has no default`;
+  if (!settled || contrary === undefined)
+    return {
+      kind: "question",
+      cause: "none-or-off",
+      claim: `${said}. ${omission(first, observed)} The words can mean that too.`,
+      recommendation: `Should the entry of ${setting} name the value that leaving it out gives?`,
+    };
+  return entry.more
     ? {
-        kind: "default",
-        cause: "stale-default",
-        claim: `${file} says that ${setting} has no default. ${omission(contrary, observed)}`,
-        recommendation: START,
+        kind: "question",
+        cause: "none-beside-more",
+        claim: `${said}, beside words that this check does not read. ${omission(contrary, observed)}`,
+        recommendation: `Does the rest of the entry give that value? If so, begin the entry with it.`,
       }
     : {
-        kind: "question",
-        cause: "none-or-off",
-        claim: `${file} says that ${setting} has no default. ${omission(first, observed)} The words can mean that too.`,
-        recommendation: `Should the entry of ${setting} name the value that leaving it out gives?`,
+        kind: "default",
+        cause: "stale-default",
+        claim: `${said}. ${omission(contrary, observed)}`,
+        recommendation: START,
       };
 }
 
@@ -373,8 +386,8 @@ function unseenFinding({ file }: Entry, observed: Observation): Finding {
 
 /**
  * What the entry should say of a setting that the code reads and drops. It is
- * contradicted only when it describes an effect and has no word against that.
- * A default it states is no effect.
+ * contradicted only when it describes an effect and says nothing more, since
+ * the rest could take the effect back. A default it states is no effect.
  */
 function droppedFinding(entry: Entry, observed: Observation): Finding {
   const { setting, file } = entry;
@@ -385,6 +398,13 @@ function droppedFinding(entry: Entry, observed: Observation): Finding {
       cause: "unclear-ignored-option",
       claim: `${dropped} The entry in ${file} has words of something ignored, retired or without effect, and they do not settle that this setting is.`,
       recommendation: `Does the entry mean that ${setting} itself is ignored? If so, it could say that in one clause.`,
+    };
+  if (entry.described && entry.more)
+    return {
+      kind: "question",
+      cause: "unread-ignored-option",
+      claim: `${dropped} The entry in ${file} describes an effect of it, beside words that this check does not read.`,
+      recommendation: `Does the rest of the entry say that ${setting} does nothing? If not, the entry should say that it is ignored.`,
     };
   return entry.described
     ? {

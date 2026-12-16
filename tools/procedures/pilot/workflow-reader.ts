@@ -226,11 +226,16 @@ function isInTests(text: string, dir: string, tests: string[]): Holds {
   return found.includes(false) ? null : true;
 }
 
-/** Whether the arguments `paths` of a test command name all tests below `dir`; null when they name a part of them. */
+/**
+ * Whether the arguments `paths` of a test command name all tests below `dir`;
+ * null when they name a part of them. One argument with `./` makes Bun read
+ * every argument as a path.
+ */
 function covers(paths: string[], dir: string, tests: string[]): Holds {
+  const arePaths = paths.some((path) => path.startsWith("./"));
   const held = paths.map((path) =>
-    path.startsWith("./")
-      ? holdsDir(path.slice(2), dir)
+    arePaths
+      ? holdsDir(path.replace(/^\.\//, ""), dir)
       : isInTests(path, dir, tests),
   );
   if (held.includes(true)) return true;

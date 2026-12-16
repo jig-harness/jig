@@ -54,6 +54,7 @@ const entry = (over: object = {}) => ({
   default: literal(false),
   ignored: "not-stated",
   effect: "stated",
+  more: false,
   ...over,
 });
 
@@ -251,6 +252,21 @@ describe("the documented default", () => {
     },
   );
 
+  test("that the entry says there is none of, beside words that may name one, is a question", () => {
+    const code = behavior({
+      runs: [
+        run("omitted", { every: 6 }, DOES),
+        run("supplied", { every: 1 }, DOES, { value: 1 }),
+        run("supplied", { every: 2 }, DOES_NOT, { value: 2 }),
+      ],
+    });
+    const none = { default: { kind: "none" } };
+    expect(causes(entry(none), code)).toEqual([["default", "stale-default"]]);
+    expect(causes(entry({ ...none, more: true }), code)).toEqual([
+      ["question", "none-beside-more"],
+    ]);
+  });
+
   test("that is ambiguous is a question, never a contradiction", () => {
     const why = "its first clause is not one plain value";
     const reference = entry({ default: { kind: "ambiguous", why } });
@@ -309,6 +325,12 @@ describe("an option that is accepted", () => {
       ignored: "stated",
     });
     expect(causes(reference, dropped())).toEqual([]);
+  });
+
+  test("and dropped, where the entry says more than its effect, is a question", () => {
+    expect(causes(entry({ ...none, more: true }), dropped())).toEqual([
+      ["question", "unread-ignored-option"],
+    ]);
   });
 
   test("and dropped, where the entry describes no effect, is a question", () => {

@@ -55,6 +55,9 @@ function scanned(bytes: Uint8Array): Uint8Array {
 const BY_PLACE =
   /\bimport\.meta\b(?!\.main\b)|\b__(?:dir|file)name\b|\b(?:import|require)\((?!\s*(?:"[^"]*"|'[^']*')\s*[,)])/;
 
+/** The line the transpiler itself puts before a module that calls `require`. */
+const ITS_OWN = /^var \{ ?require ?\} ?= ?import\.meta;/m;
+
 /** Why a module that is asked itself cannot be; `null` when it can. Its comments and types do not count. */
 function byPlace(path: string, bytes: Uint8Array): string | null {
   const loader = path.endsWith("x") ? "tsx" : "ts";
@@ -62,7 +65,7 @@ function byPlace(path: string, bytes: Uint8Array): string | null {
     new Bun.Transpiler({ loader, target: "bun" }).transformSync(scanned(bytes)),
   );
   if (!text.ok) return text.failure.reason.replace(/\n[\s\S]*/, "");
-  return BY_PLACE.test(text.value)
+  return BY_PLACE.test(text.value.replace(ITS_OWN, ""))
     ? `${path} finds a file by its own place or a computed name, which is not there in the run`
     : null;
 }

@@ -90,6 +90,14 @@ describe("a module that is asked itself", () => {
     );
   });
 
+  test("is given when it requires one fixed name", async () => {
+    const source =
+      'const { join } = require("node:path");\nexport const a = join("a", "b");';
+    expect(await found({ "src/a.ts": source }, "src/a.ts")).toEqual([
+      "src/a.ts",
+    ]);
+  });
+
   test("is refused with the parser's first line when it cannot be parsed", async () => {
     const sources = { "src/a.ts": "const a = 1;\na = 2;\nexport { a };" };
     expect(await found(sources, "src/a.ts")).toBe(

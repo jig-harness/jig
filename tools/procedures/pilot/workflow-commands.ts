@@ -33,7 +33,8 @@ export interface Script {
   directory: string | null;
   /** The shell that reads it; null for the runner's own. */
   shell: string | null;
-  env: Fields;
+  /** The variables it is given; null when nobody can tell which. */
+  env: Fields | null;
   legs: Legs;
 }
 
@@ -78,6 +79,7 @@ function runsSeparate(env: Fields): boolean | null {
 
 /** Which legs a gate set runs. */
 function gateSet({ env, legs }: Script): Runs {
+  if (env === null) return UNTOLD;
   const withSeparate = runsSeparate(env);
   const told = Object.entries(LEG_VARIABLES).map(([name, key]) =>
     env[name] === undefined
