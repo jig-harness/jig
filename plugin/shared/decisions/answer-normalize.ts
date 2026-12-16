@@ -4,6 +4,16 @@ export interface NormalizationStep {
   readonly apply: (text: string) => string;
 }
 
+/** `text` without backticks and `__`, removed until none is left: a removal can join two `_` into a new `__`. */
+function removeMarks(text: string): string {
+  let removed = text;
+  for (let before = ""; before !== removed; ) {
+    before = removed;
+    removed = removed.replace(/`|__/g, "");
+  }
+  return removed;
+}
+
 /**
  * How a person's answer and an option's name are normalized before they are
  * compared, step by step in this order, so a phone's typography still
@@ -30,10 +40,15 @@ export const ANSWER_NORMALIZATION = {
       "Turns hyphens and dashes (U+2010 to U+2015) and the minus sign (U+2212) into `-`.",
     apply: (text) => text.replace(/[\u2010-\u2015\u2212]/g, "-"),
   },
+  emphasis: {
+    meaning:
+      "Reads the emphasis mark `*` as `_`, since a tracker's rich text may write either for the other (Jira's turns `_strict_` into `*strict*`).",
+    apply: (text) => text.replaceAll("*", "_"),
+  },
   marks: {
     meaning:
-      "Removes backticks and the bold marks `**` and `__`, which a pasted or formatted answer may carry.",
-    apply: (text) => text.replace(/`|\*\*|__/g, ""),
+      "Removes backticks and the bold marks `**` and `__` (each `**` reads as `__` by now), which a pasted or formatted answer may carry, until none is left: removing one can join two `_` into another.",
+    apply: removeMarks,
   },
   "white-space": {
     meaning:
