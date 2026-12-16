@@ -206,7 +206,9 @@ reset — a harness `Transport: ECONNRESET` event or the forwarder's
 account refusal — restarts the same way
 within `drive.pass_transport_retries` (default 2) per drive, counted in the
 drive state (`transportRetries`) across re-arms and takeovers and cleared
-when the drive converges or the PR closes. It leaves the pass's work in the
+when the drive converges or the PR closes. Under a drive ledger the count is
+published before the replacement pass starts, and a failed publish stops the
+drive. It leaves the pass's work in the
 tree and tells the next pass what it inherits, and does not charge
 `drive.ci_repair_rounds` or park the account; past that budget it stops
 with a diagnostic naming the budget and what the pass left. A [`STALLED`](../../../protocol/drive-exits.md) drive gets one more

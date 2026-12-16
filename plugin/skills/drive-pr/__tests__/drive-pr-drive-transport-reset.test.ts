@@ -6,7 +6,7 @@
  * parking the account, and stops once that durable budget is spent.
  */
 import { describe, expect, it } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -119,6 +119,33 @@ describe("drive.ts restarts a pass after a transient provider transport reset", 
     expect(again.stderr).toContain("1 restart(s) already taken by this drive");
     const persisted = await state(stateDir, ["get", "999"], scratchClean.dir);
     expect(JSON.parse(persisted.stdout).transportRetries).toBe(1);
+  }, 120_000);
+
+  it("publishes the count to the drive ledger before the replacement pass", async () => {
+    const tree = ownTree("transport-ledger");
+    const { dir, stateDir } = writeFixture(
+      {
+        threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+        head: scratchClean.head,
+        reviewedSha: scratchClean.head,
+        checkRuns: [REVIEWER_RUN, DORMANT_ARM],
+      },
+      tree,
+    );
+    // The comment listing fails from the first pass on, so the ledger cannot be written, so only the publish
+    // that admits the restart can keep a second pass from running.
+    const script = `echo ran >> '${join(dir, "passes")}'\n: > '${join(dir, "paginate-fails")}'\n${OPENCODE_RESET}`;
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--", "sh", "-c", script, "pass for 999"],
+      tree,
+      { env: { ...ENV, DRIVE_PR_LEDGER: "on" } },
+    );
+    expectSpawnExit({ ...r, stdout: null }, 1);
+    expect(r.stderr).toContain("Could not publish this restart");
+    expect(r.stderr).not.toContain("Restarting: transport retry");
+    expect(readFileSync(join(dir, "passes"), "utf8")).toBe("ran\n");
   }, 120_000);
 
   it("restarts a CI-repair pass after the forwarder's 502 without charging its repair budget", async () => {

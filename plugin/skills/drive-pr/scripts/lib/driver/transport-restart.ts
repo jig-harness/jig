@@ -14,6 +14,8 @@ import {
   passLeftovers,
 } from "./restart.ts";
 import { measureStop } from "./stop-measure.ts";
+import { publishRunning } from "./ledger.ts";
+import { afterHandoff } from "./ledger-handoff.ts";
 
 /** The notice the pass after a transport reset reads in `$DRIVE_PR_PASS_NOTICE`. */
 export function transportNotice(
@@ -44,9 +46,11 @@ export type TransportRestart =
 /**
  * Admit a restart after `reset` within `context.transportRetryBudget`: the
  * next round runs with a notice naming what the pass left, without charging
- * the CI-repair budget or parking the account. A spent budget, or a count
- * that could not be recorded, returns the stop detail naming the budget and
- * what the pass left.
+ * the CI-repair budget or parking the account. Under a drive ledger the new
+ * count is published before the replacement pass is admitted, so a takeover
+ * after a crash cannot spend the same retry again. A spent budget, or a count
+ * that could not be recorded or published, returns the stop detail naming the
+ * budget and what the pass left.
  */
 export async function restartAfterTransportReset(
   reset: ProviderTransportReset,
@@ -75,6 +79,16 @@ export async function restartAfterTransportReset(
     };
   }
   if (restart.admitted) {
+    if (afterHandoff(await publishRunning(context.pr)) !== "label") {
+      console.error(
+        "  Could not publish this restart to the drive ledger, so a takeover would not see it: stopping.",
+      );
+      driverRuntime.stopLeftWork = await measureStop();
+      return {
+        kind: "stop",
+        detail: `could not publish the transient provider transport reset restart to the drive ledger; ${TRANSPORT_RETRY_SETTING} cannot be enforced across a takeover`,
+      };
+    }
     console.error(
       `  Restarting: transport retry ${restart.taken} of ${context.transportRetryBudget} for this drive (${TRANSPORT_RETRY_SETTING}). The leftovers stay in the tree for the next pass.`,
     );
