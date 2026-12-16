@@ -122,7 +122,9 @@ function gitDirectory(path: string): string {
 }
 
 /** Where the repository of `gitDir` keeps its objects. A linked worktree names the repository it shares them with in `commondir`. */
-function objectsDirectory(gitDir: string): Outcome<string, "no-objects"> {
+export function objectsDirectory(
+  gitDir: string,
+): Outcome<string, "no-objects"> {
   return attempt("no-objects", "its object store", () => {
     const own = gitDirectory(resolve(gitDir));
     const shared = join(own, "commondir");
@@ -136,7 +138,7 @@ function objectsDirectory(gitDir: string): Outcome<string, "no-objects"> {
 }
 
 /** The whole environment of a git command that borrows `objects`. */
-function gitEnvironment(objects: string): Record<string, string> {
+export function gitEnvironment(objects: string): Record<string, string> {
   return {
     PATH: process.env.PATH ?? "",
     LC_ALL: "C",
@@ -152,7 +154,7 @@ function gitEnvironment(objects: string): Record<string, string> {
 }
 
 /** The version git states, or null when it is too old or is not stated. */
-function usableVersion(stated: string): string | null {
+export function usableVersion(stated: string): string | null {
   const found = /^git version ((\d+)\.(\d+)\S*)/.exec(stated);
   if (found === null) return null;
   const [major, minor] = [Number(found[2]), Number(found[3])];
