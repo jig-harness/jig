@@ -15,6 +15,8 @@ import { armCommand, passBotsOnly, readDriveState } from "./rearm.ts";
 
 import { runConvergencePhase } from "./convergence.ts";
 
+import { readyReviewWaitSpent } from "./ready-reviewers.ts";
+
 import { loopEconomy } from "./reports.ts";
 
 import { runConflictPhase } from "./conflict.ts";
@@ -220,6 +222,8 @@ async function waitForRoundBoundary(
   if (reversed !== null) return reversed;
   // Reuse only a keep-waiting decision. Terminal claims still pass through
   // live status, release, final-ready and final status below.
+  // A deferred re-read must not carry the ready-reviewer wait past its bound.
+  if (readyReviewWaitSpent(context)) context.finalCiWait.clear();
   const skippedFinalCi = await context.finalCiWait.skip(
     0,
     context.witnessWaitLimit,
@@ -347,8 +351,8 @@ export async function runRoundIteration(
   // refuses to look at a draft and reviews a Ready PR exactly once per push:
   // marking it Ready before the first round spends that pass on the untouched
   // first draft of the branch, which is the spend this ordering exists to
-  // avoid. Not at convergence either — by then the drive is over, and the
-  // external findings it summons would land on a PR nobody is driving.
+  // avoid. Not at convergence either — every finding summoned there would cost
+  // a head the drive had already settled another round.
   //
   // Gated on a COMPLETED pass rather than on a push landing. A round that
   // adjudicated every finding as rejected/wont-fix pushes nothing and is

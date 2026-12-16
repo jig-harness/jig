@@ -139,9 +139,10 @@ spend their pass on a head the draft reviewers have already cleaned.
 
 From Ready on, the loop waits on both sets: a round counts as settled only when
 every reviewer, the ones Ready summoned included, has reported on the current
-head. A driver whose convergence covered only the draft-reviewing reviewers has
-not finished this step; run the loop again once the newly summoned reviewers
-settle.
+head. A driver keeps going until the reviewers Ready summoned have reported on
+the head, works what they post like any other round's findings, and only then
+reports convergence; where it stops waiting first, it stops without reporting
+convergence.
 
 #### Knowing when the loop is done
 

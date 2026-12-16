@@ -69,6 +69,12 @@ redundant state or avoidable abstractions preserves guarantees and whether a
 fresh reader can explain ownership, critical state transitions and failure
 recovery from the artifact and its local explanation alone.
 
+[review-finding-cost/](review-finding-cost/README.md) is an experimental,
+read-only study of downstream review costs: joining review findings to
+verification, disposition, repair, and extra rounds, and replaying whether
+requiring supporting evidence for an actionable patch reduces avoidable work
+without losing important defects.
+
 ## Runtime choice
 
 Use the exact Bun version in [mise.toml](../mise.toml), including when the target

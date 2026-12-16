@@ -425,6 +425,21 @@ export const FINAL_CI_POLL_SECONDS =
 
 const FINAL_CI_WITNESS_POLLS_DEFAULT = 180;
 
+const READY_REVIEW_WAIT_DEFAULT = 1800;
+
+/**
+ * How many seconds, per head, a converged drive on a Ready pull request waits
+ * for the reviewers `review.draft_skipping_reviewers` names to run
+ * (`DRIVE_PR_READY_REVIEW_WAIT`) before it stops with exit `4`. `0` stops on
+ * the first reviewer that has not run.
+ */
+export function readyReviewWaitSeconds(): number {
+  return wholeEnv(
+    process.env.DRIVE_PR_READY_REVIEW_WAIT,
+    READY_REVIEW_WAIT_DEFAULT,
+  );
+}
+
 /**
  * How long a drive lets GitHub schedule the workflows that removing the CI
  * hold label triggers before it re-reads the evidence.
